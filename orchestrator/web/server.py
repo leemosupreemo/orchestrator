@@ -1304,6 +1304,8 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "is_orchestrator_improvement": is_auto_improve,
         "submitted_for_inclusion": bool(job.get("submitted_for_inclusion")),
         "imported_at": job.get("imported_at"),
+        "owner_epoch": account.job_epoch(job),
+        "updated_at": job.get("updated_at"),
         "moved_to": job.get("moved_to"),
         "yolo": bool(job.get("yolo") or job.get("is_yolo")),
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
@@ -2283,7 +2285,10 @@ def apply_job_archives(archives: Any, roots: list[Path] | None = None, running: 
                             changed.append(job_id)
                 elif event.get("archived") is False and put_away.is_file() and not active.exists():
                     local = read_json_file(put_away)
-                    if local.get("status") == "archived" and float(local.get("archived_at") or 0) < at:
+                    put_away_at = float(local.get("archived_at") or 0) or account._stamp(local.get("completed_at"))
+                    if (local.get("status") == "archived" and float(local.get("archived_at") or 0) < at) or (
+                        local.get("status") == "completed" and put_away_at > 0 and put_away_at < at
+                    ):
                         restore_archived_job(root, job_id, at=float(at))
                         changed.append(job_id)
             except (OSError, UIError, ValueError):
@@ -3026,13 +3031,29 @@ def job_problem_for(job: dict[str, Any], out_dir: Path) -> dict[str, Any] | None
 
 
 def _load_job_for_read(root: Path, job_id: str) -> tuple[Path, dict[str, Any]]:
+    from orchestrator import job_sync
     try:
         path = resolve_job_path(root, job_id, include_archived=True)
-        return path, read_json_file(path)
+        local = read_json_file(path)
+        if path.parent.name == "jobs" and not local.get("moved_to") and state_ref.sharing(root, "jobs"):
+            head = state_ref.fetched(root)
+            theirs = job_sync._remote_entry(root, head, job_id) if head else None
+            ev = (job_sync._remote_events(root, head).get(job_id) or {}) if theirs else {}
+            my_name = product_sync.computer_name()
+            if (
+                theirs
+                and theirs.get("machine") not in ("", my_name)
+                and not theirs.get("moved_to")
+                and not ev.get("archived")
+                and theirs.get("status") != "archived"
+                and (account.job_epoch(theirs), str(theirs.get("updated_at") or ""))
+                > (account.job_epoch(local), str(local.get("updated_at") or ""))
+            ):
+                local = {**local, "moved_to": str(theirs["machine"])}
+        return path, local
     except UIError as exc:
         if exc.status != HTTPStatus.NOT_FOUND:
             raise
-    from orchestrator import job_sync
     shared = job_sync.shared_job_record(root, job_id)
     if not shared:
         raise UIError("Job not found", HTTPStatus.NOT_FOUND)
@@ -6061,6 +6082,7 @@ def archived_jobs(root: Path) -> list[dict[str, Any]]:
             "has_run": has_run,
             "corrupt": corrupt,
             "updated": work_ts,
+            "owner_epoch": account.job_epoch(data) if not corrupt else 0,
             "archived": True,
         })
     return items
@@ -7596,6 +7618,8 @@ class UIServer(ThreadingHTTPServer):
         repository (orchestrator/product_sync.py). Paired or not: it needs only the project's remote and the person's yes."""
         sync_health.clear_failures()
         wake = self._state_sync_wake
+        self._state_sync_running = True
+        self._last_state_sync_at = 0.0
         self.wake_state_sync = wake.set  # the heartbeat calls it when the account knows a newer shared commit
 
         def share() -> None:
@@ -7614,6 +7638,7 @@ class UIServer(ThreadingHTTPServer):
                     before = state_ref.local_heads(roots)
                     wait = product_sync.run_round(self.root)
                     job_sync.run_round(self.root, running=set(self.sessions.running_job_ids()))  # each asked for separately
+                    self._last_state_sync_at = time.time()
                     if time.time() - round_start > 300.0:
                         sync_health.clear_failures()  # machine slept mid-round (e.g. during git fetch): retry fresh
                         wait = 0.0
@@ -8577,6 +8602,8 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(res)
         elif method == "GET" and parts == ["shared-jobs"]:
             # Other computers' jobs for this project, from its repository's shared state (docs/state-sync.md, phase 2).
+            if getattr(self.server, "_state_sync_running", False) and time.time() - getattr(self.server, "_last_state_sync_at", 0.0) > 10.0:
+                self.server.wake_state_sync()
             self._json(job_sync.shared_jobs(root, product_sync.computer_name()))
         elif method == "GET" and parts == ["projects"]:
             self._json({"projects": all_projects_info(root), "active": str(safe_resolve(root))})
@@ -10103,7 +10130,10 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "POST" and len(parts) == 2 and parts[0] == "config":
             if parts[1] in OWNER_ONLY_CONFIG:
                 self._require_owner(f"change {parts[1].replace('-', ' ')} settings")
-            self._json(config_update(root, parts[1], self._body()))
+            res = config_update(root, parts[1], self._body())
+            if parts[1] == "archived-restore" and getattr(self.server, "wake_state_sync", None):
+                self.server.wake_state_sync()
+            self._json(res)
             self._audit("settings_changed", part=parts[1])  # the section only, never what it was set to
         elif method == "POST" and (parts == ["git", "check"] or parts == ["git", "labels", "repair"]):
             self._require_owner("check repository access" if parts[-1] == "check" else "repair GitHub job labels")
@@ -10486,6 +10516,10 @@ class UIHandler(BaseHTTPRequestHandler):
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
         self._audit("run_started", action=key, job=job_id)
+        if job_id and not side and getattr(self.server, "_state_sync_running", False):
+            t = threading.Timer(2.0, self.server.wake_state_sync)
+            t.daemon = True
+            t.start()
         if job_id and key in AUTO_PREVIEW_AFTER:
             self._preview_when_ready(session, root, job_id)
         if key in ("test_suite", "test_plan", "test"):

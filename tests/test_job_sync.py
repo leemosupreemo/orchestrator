@@ -372,6 +372,55 @@ class JobSyncTests(TwoComputers):
             resolved = web_server.job_image(self.root["laptop"], img["image"])
             self.assertIsNotNone(resolved)
             self.assertTrue(resolved.is_file())
+        self.assertTrue(shared[0]["archived"])
+
+    def test_restoring_archived_completed_job_on_one_computer_restores_on_other_computer(self):
+        from orchestrator.web import server as web_server
+
+        for who in ("studio", "laptop"):
+            (self.root[who] / ".orchestrator" / "jobs" / "archive" / "job-1.json").write_text(json.dumps({
+                "job_id": "job-1",
+                "title": "Habitat grounding",
+                "type": "feature",
+                "status": "completed",
+                "owner_epoch": 2,
+                "completed_at": "2026-11-27T15:40:30",
+                "archived_at": 1795818741.0,
+            }))
+        self.sync("studio")
+        self.sync("laptop")
+
+        # Studio reopens/restores the archived completed job
+        web_server.restore_archived_job(self.root["studio"], "job-1", at=1795917345.0)
+        self.assertEqual(self.sync("studio")["outcome"], "pushed")
+
+        # Laptop brings its copy back out of jobs/archive so both Macs show the same Completed list
+        res = self.sync("laptop")
+        self.assertIn("job-1", res["archived"])
+        laptop_doc, folder = self.read_job("laptop", "job-1")
+        self.assertEqual(folder, "jobs")
+        self.assertEqual(laptop_doc["status"], "completed")
+
+    def test_same_epoch_status_advance_on_other_computer_marks_stale_local_copy_moved(self):
+        from orchestrator.web import server as web_server
+
+        self.job("studio", owner_epoch=2, status="planned", updated_at="2026-11-27T10:00:00")
+        self.job("laptop", owner_epoch=2, status="planned", updated_at="2026-11-27T10:00:00")
+        self.sync("studio")
+
+        # Laptop runs the job and advances status to review-needed at a newer timestamp
+        self.job("laptop", owner_epoch=2, status="review-needed", updated_at="2026-11-27T12:00:00")
+        self.assertEqual(self.sync("laptop")["outcome"], "pushed")
+
+        # Before Studio's next write, _load_job_for_read already flags moved_to Laptop once fetched
+        state_ref.fetch(self.root["studio"])
+        _, preview = web_server._load_job_for_read(self.root["studio"], "job-1")
+        self.assertEqual(preview["moved_to"], "Laptop")
+
+        # And Studio's sync round marks its stale copy moved to Laptop instead of staying stuck on planned
+        res = self.sync("studio")
+        self.assertIn("job-1", res["moved"])
+        self.assertEqual(self.read_job("studio")[0]["moved_to"], "Laptop")
 
 
 class SharedJobsApiTests(ServerTestCase):
@@ -381,7 +430,7 @@ class SharedJobsApiTests(ServerTestCase):
 
     def test_home_reads_shared_jobs_first(self):
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn('const snaps = [...sharedItems, ...homeRemoteSnaps.snaps];', app)
+        self.assertIn('[...sharedItems, ...homeRemoteSnaps.snaps]', app)
         self.assertIn('await api("shared-jobs")', app)
         self.assertNotIn("Stop sharing jobs", app)
 

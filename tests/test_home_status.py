@@ -299,7 +299,7 @@ const source=fs.readFileSync(dir+'/app.js','utf8');
 const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'Snake',branch:'main',branches:[],dirty_files:42,machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs')return {jobs:[]};if(path==='inbox')return {elsewhere:[]};if(path==='product')return {sections:[]};if(path==='jobs/archived')return {archived:[]};throw Error('older backend');},
- sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',setupState:{complete:true},
+ sortJobs:x=>x,sortArrow:()=>'',homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',setupState:{complete:true},
  productStripHtml:()=>'<section id="product-strip"></section>',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
 let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
@@ -330,7 +330,7 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pend
    if(path==='jobs/archived')return {archived:[{id:'feature-20',job_id:'feature-20',title:'Denser grass in Camelot Hills',status:'completed',updated:Date.now()/1000-3600,archived:true}]};
    return {};
  },
- sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
+ sortJobs:x=>x,sortArrow:()=>'',homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
  productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
 let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
@@ -347,6 +347,59 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Reopen', html)
         self.assertNotIn('No jobs have run yet', html)
 
+    def test_home_shares_job_status_and_state_across_computers_without_account_active(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
+const source=fs.readFileSync(dir+'/app.js','utf8');
+const movedCalls=[];
+const context={HomeStatus,URLSearchParams,esc:Html.escape,plural:(n,w)=>`${n} ${w}${n===1?'':'s'}`,ago:()=>'2m ago',
+ projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+ state:{project:{root:'/sample',name:'DAoC-Mobile',repo:'leemo/daoc-mobile',branch:'main',branches:[],machine_count:2,model_count:1,computer:{name:'Leemos MacBook Pro'}},runs:[],you:{role:'owner'}},pages:{},
+ api:async(path,opts)=>{
+   if(path==='jobs')return {jobs:[
+     {id:'local-stale',job_id:'local-stale',title:'Habitat grounding',type:'feature',status:'planned',owner_epoch:1,updated:1795800000,updated_at:'2026-11-27T10:00:00',state:{group:'needs_you',tone:'attention',label:'Planned'}},
+   ]};
+   if(path.endsWith('/moved')){movedCalls.push(path);return {moved:true};}
+   if(path==='inbox')return {elsewhere:[]};
+   if(path==='product')return {sections:[]};
+   if(path==='jobs/archived')return {archived:[]};
+   if(path==='shared-jobs')return {synced_at:1795920000,jobs:[
+     {job_id:'local-stale',title:'Habitat grounding',type:'feature',repo:'leemo/daoc-mobile',machine:'Mac',owner_epoch:2,status:'review-needed',updated_at:'2026-11-28T20:00:00',state:{group:'needs_you',tone:'attention',label:'Needs review',reason:'Ready to merge.'}},
+     {job_id:'mac-epic',title:'Run Unity batch probe',type:'epic',repo:'leemo/daoc-mobile',machine:'Mac',owner_epoch:1,status:'backlog',updated_at:'2026-11-26T13:51:04',state:{group:'backlog',tone:'neutral',label:'Deferred slice · no plan yet'}},
+     {job_id:'mac-arch-done',title:'Denser grass',type:'feature',repo:'leemo/daoc-mobile',machine:'Mac',owner_epoch:1,status:'completed',archived:true,completed_at:'2026-11-27T21:03:06',updated_at:'2026-11-27T21:03:06',state:{group:'done',tone:'done',label:'Completed'}},
+     {job_id:'mac-arch-shelved',title:'Old stopped experiment',type:'quick-fix',repo:'leemo/daoc-mobile',machine:'Mac',owner_epoch:1,status:'archived',archived:true,updated_at:'2026-11-20T01:00:00',state:{group:'done',tone:'done',label:'Archived'}},
+   ]};
+   return {};
+ },
+ sortJobs:x=>x,sortArrow:()=>'',homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
+ jobSwipeRow:j=>`<div class="row-item" data-id="${j.id}" data-status="${j.status}" data-label="${j.state?.label||''}" data-machine="${j.remote_machine?.name||''}">${j.title} · ${j.state?.label||''}</div>`,
+ productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
+vm.createContext(context);
+let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
+vm.runInContext(source.slice(start,end),context);
+start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
+vm.runInContext(source.slice(start,end),context);
+(async()=>{const page=await context.pages.home([],new URLSearchParams());console.log(JSON.stringify({html:page.html,movedCalls}));})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        html = payload['html']
+        # Stale local Planned copy is replaced by Mac's live Needs review state and notified moved
+        self.assertIn('data-id="local-stale" data-status="review-needed" data-label="Needs review" data-machine="Mac"', html)
+        self.assertNotIn('data-label="Planned"', html)
+        self.assertEqual(payload['movedCalls'], ['jobs/local-stale/moved'])
+        # Mac's active backlog job appears on MacBook Pro even without Account.active()
+        self.assertIn('data-id="mac-epic" data-status="backlog"', html)
+        # Archived shared jobs land in #home-archived-section (never #home-finished Completed) and feed Project status
+        self.assertNotIn('id="home-finished"', html)
+        self.assertIn('id="home-archived-section"', html)
+        self.assertIn('Denser grass', html)
+        self.assertIn('Old stopped experiment', html)
+        self.assertIn('on Mac', html)
+        self.assertIn('1 job needs you', html)
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeProjectSwitchTests(unittest.TestCase):
@@ -358,7 +411,7 @@ const source=fs.readFileSync(dir+'/app.js','utf8');
 const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/A',name:'A',branches:[]},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{if(path==='jobs'){context.state.project={root:'/B',name:'B',branches:[]};return {jobs:[]};}if(path==='inbox')return {elsewhere:[]};if(path==='product')return {sections:[]};if(path==='jobs/archived')return {archived:[]};return {};},
- sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',statusLine:()=>'',
+ sortJobs:x=>x,sortArrow:()=>'',homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',statusLine:()=>'',
  productStripHtml:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
 const start=source.indexOf('pages.home = async'),end=source.indexOf('function jobHeaderActions(',start);

@@ -266,6 +266,14 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
     for _ in range(3):
         head = state_ref.fetch(root)
         _pull_pictures(root, head)
+        remote_events = _remote_events(root, head)
+        events = _merged_events(_repo_archive_events(root), remote_events)
+        for job_id, ev in events.items():
+            if ev.get("archived") is True and not ev.get("completed"):
+                theirs = _remote_entry(root, head, job_id)
+                if theirs and theirs.get("status") == "completed":
+                    ev["completed"] = True
+        archived += apply_job_archives(events, roots=[root], running=running or set())
         mine = local_entries(root, name)
         changes: dict[str, bytes | None] = {}
         moves: dict[str, dict[str, Any]] = {}
@@ -284,22 +292,28 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
             if theirs is None or (_rank(entry) >= _rank(theirs) and _canonical(entry) != _canonical(theirs)
                                   and (_rank(entry) > _rank(theirs) or theirs.get("machine") == name)):
                 changes[f"{JOBS_DIR}{job_id}.json"] = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
-            elif account.job_epoch(theirs) > account.job_epoch(entry) and theirs.get("machine") not in ("", name) and entry.get("moved_to") != theirs.get("machine"):
+            elif (
+                theirs.get("machine") not in ("", name)
+                and entry.get("moved_to") != theirs.get("machine")
+                and (
+                    account.job_epoch(theirs) > account.job_epoch(entry)
+                    or (
+                        _rank(theirs) > _rank(entry)
+                        and _canonical(theirs) != _canonical(entry)
+                        and not theirs.get("moved_to")
+                        and theirs.get("status") != "archived"
+                        and not (events.get(job_id) or {}).get("archived")
+                        and (root / ".orchestrator" / "jobs" / f"{job_id}.json").is_file()
+                    )
+                )
+            ):
                 moves[job_id] = {"to": theirs["machine"], "epoch": account.job_epoch(theirs)}
         for pic_key, pic_bytes in _pictures_to_push(root, head, list(mine)).items():
             changes[pic_key] = pic_bytes
-        remote_events = _remote_events(root, head)
-        events = _merged_events(_repo_archive_events(root), remote_events)
-        for job_id, ev in events.items():
-            if ev.get("archived") is True and not ev.get("completed"):
-                theirs = _remote_entry(root, head, job_id)
-                if theirs and theirs.get("status") == "completed":
-                    ev["completed"] = True
         if events != remote_events:
             changes[EVENTS] = json.dumps(events, sort_keys=True).encode("utf-8")
         if moves:
             moved += apply_moved_jobs(moves, roots=[root])
-        archived += apply_job_archives(events, roots=[root], running=running or set())
         if not changes:
             return {"outcome": "idle", "moved": moved, "archived": archived}
         sha = state_ref.commit(root, head, changes, "Jobs", name)
@@ -324,12 +338,15 @@ def shared_jobs(root: Path, name: str) -> dict[str, Any]:
         entry = _remote_entry(root, head, job_id)
         if entry and entry.get("machine") and entry.get("machine") != name:
             ev = events.get(job_id) or {}
+            is_archived = ev.get("archived") is True or entry.get("status") == "archived"
             if ev.get("archived") is True and ev.get("completed") and entry.get("status") != "completed":
                 entry = {
                     **entry,
                     "status": "completed",
                     "state": {"group": "done", "tone": "done", "label": "Completed", "reason": "Finished.", "next": None},
                 }
+            if is_archived:
+                entry = {**entry, "archived": True}
             out.append(entry)
     return {"jobs": out, "synced_at": state_ref.committed_at(root, head)}
 
