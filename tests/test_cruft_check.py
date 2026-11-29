@@ -214,6 +214,23 @@ class JobCruftTests(unittest.TestCase):
         accepted = {**self.job, "cruft_accepted": [first["findings"][0]["id"]]}
         self.assertEqual(len(server.job_cruft(self.root, accepted)["findings"]), 1)
 
+    def test_every_file_is_searched_only_for_a_name_that_looks_unused_in_the_source(self):
+        from unittest import mock
+        from orchestrator.web import server
+        with mock.patch.object(server, "git", side_effect=server.git) as spy:
+            server.job_cruft(self.root, self.job)
+        counts = [c.args for c in spy.call_args_list if c.args[1:3] == ("grep", "-c")]
+        every_file = [a[a.index("-F") + 1] for a in counts if a[-1] == "--"]
+        self.assertEqual(every_file, ["never_called_fn"])  # rank_everyone is used in the source: no slow search for it
+
+    def test_a_name_used_only_outside_the_source_files_is_not_called_unused(self):
+        from orchestrator.web import server
+        (self.root / "scene.prefab").write_text("method: never_called_fn\n")
+        self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", "wired up in an asset")
+        r = server.job_cruft(self.root, self.job)
+        self.assertEqual([f["kind"] for f in r["findings"]], ["duplicate"])
+
     def test_it_reports_how_many_of_the_suggested_definitions_the_change_used(self):
         from orchestrator.web import server
         suggested = [{"name": "used_helper_fn", "path": "src/util.py", "line": 5}, {"name": "format_date", "path": "src/util.py", "line": 1}]

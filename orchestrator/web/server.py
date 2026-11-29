@@ -2537,9 +2537,14 @@ def job_cruft(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
             paths = [line.split(":", 1)[1] for line in out.splitlines() if ":" in line]
             return [p for p in paths if cruft_check.existing_source(p)]
 
-        def mentions(name: str) -> int:  # in the project with the change
-            out = git(root, "grep", "-c", "-w", "-F", name, tip, "--")
-            return sum(int(line.rsplit(":", 1)[1]) for line in out.splitlines() if line.rsplit(":", 1)[-1].isdigit())
+        def mentions(name: str) -> int:  # in the project with the change; what matters is whether it is more than one
+            def count(*paths: str) -> int:
+                out = git(root, "grep", "-c", "-w", "-F", name, tip, "--", *paths)
+                return sum(int(line.rsplit(":", 1)[1]) for line in out.splitlines() if line.rsplit(":", 1)[-1].isdigit())
+
+            # Searching every file takes seconds a name in a large project: only one that looks unused in the source needs it.
+            found = count(*cruft_check.SOURCE_GLOBS)
+            return found if found > 1 else count()
 
         result = cruft_check.evaluate(added, defined_elsewhere, mentions, list(accepted))
         if suggested:  # the builder was told what already exists: did the change use any of it?
