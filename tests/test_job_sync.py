@@ -72,6 +72,27 @@ class JobSyncTests(TwoComputers):
         imported, _ = self.read_job("laptop")
         self.assertEqual(imported[model_outcomes.FIELD], job[model_outcomes.FIELD])
 
+    def test_a_job_marked_complete_before_it_was_built_keeps_its_plan_on_another_computer(self):
+        from orchestrator.web.server import import_remote_job
+
+        tasks = [{"title": "First"}, {"title": "Second"}]
+        self.job("studio", status="completed", planner="planner-model", completed_task_indices=[0],
+                 plan={"summary": "Denser grass", "tasks": tasks, "risks": ["slow"]})
+        self.job("studio", job_id="job-2", status="completed", completed_task_indices=[0, 1],
+                 plan={"summary": "All built", "tasks": tasks})
+        self.sync("studio")
+        built = self.remote_entry("job-2")
+        self.assertEqual((built["tasks_count"], built["tasks"], built["record"]), (2, [], None))  # finished: counts only
+        entry = self.remote_entry()
+        self.assertEqual((entry["status"], entry["tasks"]), ("completed", tasks))
+        import_remote_job(self.root["laptop"], {"job": entry, "source_machine_name": "Studio"})
+        imported, _ = self.read_job("laptop")
+        self.assertEqual(imported["plan"]["tasks"], tasks)
+        self.assertEqual((imported["plan"]["risks"], imported["planner"]), (["slow"], "planner-model"))
+        self.assertEqual(imported["completed_task_indices"], [0])
+        account_entry = account._job_entry(self.read_job("studio")[0], "job-1", self.root["studio"], None)
+        self.assertEqual(account_entry["tasks"], [])  # the account's snapshot holds no more project content than before
+
     def test_a_job_is_shared_and_the_other_computer_lists_it_without_taking_it(self):
         self.job("studio")
         self.assertEqual(self.sync("studio")["outcome"], "pushed")

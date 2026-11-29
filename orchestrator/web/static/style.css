@@ -4867,6 +4867,9 @@ dialog.dialog-image-viewer #dialog-body {
   line-height: var(--leading-body);
   text-align: center;
 }
+.img-error.over-preview {
+  inset: auto var(--space-2) var(--space-2);
+}
 .visual-check-job-item a {
   position: relative;
   display: block;

@@ -12233,18 +12233,19 @@ function keptImage(url, load) {
 // A spinner where a picture is still on its way. The returned function takes it away, or says why the picture didn't come.
 function imagePlaceholder(img) {
   const box = img.parentElement;
-  if (!box || img.src?.startsWith("blob:")) return () => {}; // already showing it
+  if (!box) return () => {};
+  const previewing = Boolean(img.src?.startsWith("blob:")); // a smaller copy already shows: it stays in view meanwhile
   const mark = document.createElement("span");
   mark.className = "spinner img-spinner";
   mark.setAttribute("role", "status");
   mark.setAttribute("aria-label", "Loading picture");
-  box.classList.add("img-loading");
+  if (!previewing) box.classList.add("img-loading");
   img.after(mark);
   return (error) => {
     box.classList.remove("img-loading");
     if (!error) { mark.remove(); return; }
-    box.classList.add("img-failed");
-    mark.className = "img-error";
+    if (!previewing) box.classList.add("img-failed");
+    mark.className = previewing ? "img-error over-preview" : "img-error";
     mark.removeAttribute("aria-label");
     mark.textContent = `Couldn't load this picture (${error.message}).`;
   };
@@ -16412,7 +16413,8 @@ function outputPicturesCard(outputs) {
       const parts = o.path.split("/");
       const title = [["Before", "After", ""][side(o)], parts.at(-1).replace(/\.[a-z]+$/i, "").replace(/[-_]/g, " ")].filter(Boolean).join(" · ");
       const endpoint = `job-image?path=${encodeURIComponent(o.image)}&v=${Math.round(o.mtime || 0)}-${o.size || 0}`;
-      return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View picture: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"><span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span></button>
+      // the card shows a small copy; the large view loads the picture itself
+      return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View picture: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(`${endpoint}&size=preview`)}"><span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span></button>
         <figcaption>${esc(title)}</figcaption></figure>`;
     }).join("")}</div></div></section>`;
 }

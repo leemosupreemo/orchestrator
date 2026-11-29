@@ -2784,6 +2784,36 @@ def job_image(root: Path, rel: str) -> Path | None:
     return target if target.is_file() and any(a in target.parents for a in allowed) else None
 
 
+PREVIEW_PIXELS = 960  # a thumbnail's longest side: sharp at card size on a high-density screen
+PREVIEW_FROM_BYTES = 300_000  # smaller pictures are quick enough as they are
+
+
+def job_image_preview(image: Path, folder: Path | None = None) -> Path:
+    """A small JPEG copy of a picture for its thumbnail, made once with macOS's `sips` and kept outside the project. The
+    picture itself when it is already small, may be animated, or no smaller copy can be made."""
+    info = image.stat()
+    if info.st_size < PREVIEW_FROM_BYTES or image.suffix.lower() == ".gif" or not shutil.which("sips"):
+        return image
+    folder = folder or Path(tempfile.gettempdir()) / "orchestrator-previews"
+    name = hashlib.sha256(f"{image}|{info.st_mtime_ns}|{info.st_size}".encode()).hexdigest()[:32]
+    preview = folder / f"{name}.jpg"
+    if preview.is_file():
+        return preview
+    partial = folder / f"{name}.{os.getpid()}.{threading.get_ident()}.jpg"
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        done = subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "80", "-Z", str(PREVIEW_PIXELS),
+                               str(image), "--out", str(partial)], capture_output=True, timeout=20)
+        if done.returncode != 0 or not 0 < partial.stat().st_size < info.st_size:
+            return image
+        os.replace(partial, preview)  # never serve a half-written copy
+        return preview
+    except (OSError, subprocess.TimeoutExpired):
+        return image
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def job_ux_review(root: Path, job_id: str, job: dict[str, Any]) -> dict[str, Any] | None:
     """The job's UX and design check: the summary the worker recorded plus the full result, if there is one."""
     record = job.get("ux_review")
@@ -9682,6 +9712,8 @@ class UIHandler(BaseHTTPRequestHandler):
             if not target:
                 self._error(HTTPStatus.NOT_FOUND, "Image not found")
                 return
+            if (query.get("size") or [""])[0] == "preview":
+                target = job_image_preview(target)
             self._send(HTTPStatus.OK, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "image/png", {})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "reference":
             job_path = resolve_job_path(root, parts[1])

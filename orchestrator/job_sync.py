@@ -86,6 +86,11 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
         entry = account._job_entry(job, path.stem, Path(root), repo, None)
         entry.pop("active_run", None)
         entry.update(job_id=path.stem, machine=name)
+        built = {i for i in entry["completed_task_indices"] if 0 <= i < entry["tasks_count"]}
+        if entry["status"] == "completed" and len(built) < entry["tasks_count"]:
+            # Marked complete before everything was built: any computer can reopen it, so its plan and history travel too.
+            unfinished = account._job_entry({**job, "status": "review-needed"}, path.stem, Path(root), repo, None)
+            entry.update(tasks=unfinished["tasks"], record=unfinished["record"])
         if isinstance(job.get("verification"), dict) and job["verification"]:
             entry["verification"] = _trim_extra(job["verification"])
         extra = {k: _trim_extra(job[k]) for k in EXTRA_JOB_FIELDS if job.get(k) not in (None, [], {}, "")}

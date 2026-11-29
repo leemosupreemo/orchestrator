@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,6 +48,31 @@ class OutputPicturesTests(unittest.TestCase):
             self.assertEqual(task_pic["image"], ".orchestrator/output/job-1_task_2/vegetation/20261127-205816/after/grassland.png")
             self.assertEqual(ui.job_image(root, task_pic["image"]), (task_shots / "grassland.png").resolve())
 
+    @unittest.skipUnless(shutil.which("sips"), "macOS sips required")
+    def test_a_large_picture_gets_a_small_copy_made_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "previews"
+            picture = Path(tmp) / "meadow.png"
+            width, height = 1280, 720  # noise, so the PNG is as heavy as a real screenshot
+            rows = b"".join(b"\x00" + os.urandom(width * 3) for _ in range(height))
+            chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                        + struct.pack(">I", zlib.crc32(kind + data)))
+            picture.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+            preview = ui.job_image_preview(picture, folder)
+            self.assertEqual((preview.parent, preview.suffix), (folder, ".jpg"))
+            self.assertLess(preview.stat().st_size, picture.stat().st_size / 2)
+            with patch.object(ui.subprocess, "run", side_effect=AssertionError("made again")):
+                self.assertEqual(ui.job_image_preview(picture, folder), preview)
+            self.assertEqual(list(folder.iterdir()), [preview])  # nothing half-written left behind
+
+            small = Path(tmp) / "icon.png"
+            small.write_bytes(b"\x89PNG")
+            self.assertEqual(ui.job_image_preview(small, folder), small)
+            broken = Path(tmp) / "broken.png"
+            broken.write_bytes(b"x" * ui.PREVIEW_FROM_BYTES)
+            self.assertEqual(ui.job_image_preview(broken, folder), broken)  # can't be converted: sent as it is
+
     def test_the_page_shows_the_newest_set_with_before_beside_after(self):
         script = r"""
 const fs = require('fs'), assert = require('assert');
@@ -60,6 +88,8 @@ const titles = [...html.matchAll(/<figcaption>([^<]+)</g)].map((m) => m[1]);
 assert.deepStrictEqual(titles, ['Before · grassland', 'After · grassland', 'Before · meadow', 'After · meadow']);
 assert(!html.includes('vegetation/1/'), 'an older run is not shown');
 assert(html.includes('data-auth-src="job-image?path='));
+assert(/data-auth-src="[^"]*&size=preview"/.test(html), 'the card loads a small copy');
+assert(!/data-preview-auth="[^"]*size=preview/.test(html), 'the large view loads the picture itself');
 assert(html.includes('class="img-expand-badge"'));
 assert(html.includes('#i-expand'));
 assert.strictEqual(outputPicturesCard([{path: 'output/job-1/test.log'}]), '');
@@ -108,6 +138,11 @@ eval(code.slice(start, end) + `
   assert.strictEqual(retried.src, 'blob:B');
   const changed = image('job-image?path=a&v=2'); hydrateAuthImages(page(changed));
   assert.strictEqual(asked.length, 4, 'a changed picture is downloaded again');
+  const large = image('job-image?path=c&v=1'); large.src = 'blob:small';
+  const third = hydrateAuthImages(page(large));
+  assert(marks.at(-1).className.includes('spinner') && !large.classes.has('img-loading'), 'the small copy stays in view');
+  answers[4](ok('C')); await third;
+  assert.strictEqual(large.src, 'blob:C');
   console.log('done');
 })();`);
 """
