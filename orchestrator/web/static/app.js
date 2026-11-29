@@ -5130,6 +5130,7 @@ pages.home = async (_, query) => {
   const localImportedAt = new Map(jobs.map((j) => [j.id, j.imported_at])); // a job brought back here is newer than the copy it left
   const remoteJobs = await (async () => {
     if (!p) return [];
+    if (typeof homeRemoteSnaps === "undefined") globalThis.homeRemoteSnaps = { key: null, at: 0, snaps: [], machines: [], selfName: "" };
     const canAccount = typeof Account !== "undefined" && Boolean(Account.active?.()) && typeof cpApi === "function";
     const normRepo = (v) => {
       let s = String(v || "").trim().replace(/\/+$/, "").replace(/\.git$/i, "");
