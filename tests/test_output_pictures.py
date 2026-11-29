@@ -60,6 +60,8 @@ const titles = [...html.matchAll(/<figcaption>([^<]+)</g)].map((m) => m[1]);
 assert.deepStrictEqual(titles, ['Before · grassland', 'After · grassland', 'Before · meadow', 'After · meadow']);
 assert(!html.includes('vegetation/1/'), 'an older run is not shown');
 assert(html.includes('data-auth-src="job-image?path='));
+assert(html.includes('class="img-expand-badge"'));
+assert(html.includes('#i-expand'));
 assert.strictEqual(outputPicturesCard([{path: 'output/job-1/test.log'}]), '');
 """
         result = subprocess.run(["node", "-e", script, str(APP)], capture_output=True, text=True)

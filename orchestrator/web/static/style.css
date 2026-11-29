@@ -168,6 +168,19 @@
   -webkit-tap-highlight-color: transparent;
 }
 html, body { margin: 0; height: 100%; }
+html:has(dialog[open], #palette:not([hidden])),
+body:has(dialog[open], #palette:not([hidden])) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body:has(dialog[open], #palette:not([hidden])) > .app {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+dialog, #dialog-body, .image-preview-modal-frame, #palette-list {
+  overscroll-behavior: contain;
+}
 body {
   background-color: var(--bg);
   background-image:
@@ -4100,8 +4113,8 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .ux-review-stages { margin: 0; padding-left: var(--space-5); color: var(--muted); }
 .ux-screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-3); }
 .ux-screen { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.ux-screen-preview { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
-.ux-screen img { width: 100%; max-height: 260px; object-fit: cover; object-position: top; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); }
+.ux-screen-preview { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.ux-screen img { display: block; width: 100%; max-height: 260px; object-fit: cover; object-position: top; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); }
 .output-pictures { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* before | after */
 .output-pictures .ux-screen img { object-fit: contain; max-height: none; }
 .ux-screen figcaption { font-size: var(--type-secondary); color: var(--muted); overflow-wrap: anywhere; }
@@ -4786,6 +4799,9 @@ dialog.dialog-image-viewer form {
   max-height: min(92vh, 860px);
   max-height: min(92dvh, 860px);
 }
+dialog.dialog-image-viewer .dialog-actions {
+  display: none;
+}
 .image-preview-modal-body {
   display: flex;
   flex-direction: column;
@@ -4794,7 +4810,8 @@ dialog.dialog-image-viewer form {
   width: 100%;
 }
 .image-preview-modal-frame {
-  max-height: min(65vh, 600px);
+  position: relative;
+  max-height: min(74vh, 680px);
   overflow: auto;
   display: flex;
   justify-content: center;
@@ -4808,13 +4825,50 @@ dialog.dialog-image-viewer form {
 }
 .image-preview-modal-img {
   max-width: 100%;
-  max-height: min(60vh, 560px);
+  max-height: min(70vh, 640px);
   object-fit: contain;
   border-radius: var(--r-sm);
   box-shadow: var(--shadow);
 }
-.image-preview-modal-foot {
-  width: 100%;
+.visual-check-job-item a {
+  position: relative;
+  display: block;
+}
+.img-expand-btn,
+.img-expand-badge {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: var(--z-inner);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--r-md);
+  background: rgba(15, 17, 21, 0.72);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0.85;
+  transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+.img-expand-badge {
+  pointer-events: none;
+}
+.img-expand-btn .icon,
+.img-expand-badge .icon {
+  width: 15px;
+  height: 15px;
+}
+.ux-screen-preview:hover .img-expand-badge,
+.visual-check-thumb-btn:hover .img-expand-badge,
+.visual-check-job-item a:hover .img-expand-badge,
+.img-expand-btn:hover {
+  opacity: 1;
+  background: rgba(15, 17, 21, 0.9);
+  color: #ffffff;
 }
 
 /* ---------------------------------------------------------------- feedback button & modal */

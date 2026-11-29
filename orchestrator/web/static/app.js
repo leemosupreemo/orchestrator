@@ -759,6 +759,28 @@ const closeGlobalDialog = (event) => {
 $("#dialog-close")?.addEventListener("pointerdown", closeGlobalDialog);
 $("#dialog-close")?.addEventListener("click", closeGlobalDialog);
 $("#dialog-cancel")?.addEventListener("pointerdown", closeGlobalDialog);
+
+if (typeof document !== "undefined") {
+  const blockModalBackgroundScroll = (e) => {
+    const openModal = document.querySelector("dialog[open], #palette:not([hidden])");
+    if (!openModal) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !openModal.contains(target) || target === openModal) {
+      e.preventDefault();
+      return;
+    }
+    const scroller = target.closest("#dialog-body, .image-preview-modal-frame, #palette-list, .feedback-card, textarea");
+    if (!scroller) {
+      e.preventDefault();
+      return;
+    }
+    if (e.type === "wheel" && scroller.scrollHeight <= scroller.clientHeight && scroller.scrollWidth <= scroller.clientWidth) {
+      e.preventDefault();
+    }
+  };
+  document.addEventListener("wheel", blockModalBackgroundScroll, { passive: false });
+  document.addEventListener("touchmove", blockModalBackgroundScroll, { passive: false });
+}
 $("#dialog-body")?.addEventListener("click", (event) => {
   if (event.target.closest("a[href^='#']")) closeGlobalDialog(event);
 });
@@ -10273,7 +10295,7 @@ function uxScreensHtml(screens, base) {
   return `<div class="ux-screens">${screens.map((sc) => {
     const title = `${sc.name || sc.route}${sc.width ? ` · ${sc.width} px` : ""}${sc.dark ? " · dark" : " · light"}`;
     const endpoint = `${base}/${encodeURIComponent(sc.file)}`;
-    return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View screenshot: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"></button>
+    return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View screenshot: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"><span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span></button>
       <figcaption>${esc(title)}${sc.name ? ` · ${esc(sc.route)}` : ""}</figcaption></figure>`;
   }).join("")}</div>`;
 }
@@ -10302,6 +10324,7 @@ function uxReviewCard(s, ux, visualChecks = []) {
             <a href="/api/visual-checks/${encodeURIComponent(vc.id)}/screenshots/${encodeURIComponent(img)}" target="_blank" rel="noopener" data-preview-img="/api/visual-checks/${encodeURIComponent(vc.id)}/screenshots/${encodeURIComponent(img)}" data-preview-auth="visual-checks/${encodeURIComponent(vc.id)}/screenshots/${encodeURIComponent(img)}" data-preview-title="${esc(img)}">
               <img src="/api/visual-checks/${encodeURIComponent(vc.id)}/screenshots/${encodeURIComponent(img)}" data-auth-src="visual-checks/${encodeURIComponent(vc.id)}/screenshots/${encodeURIComponent(img)}" alt="Screenshot: ${esc(img)}">
               ${typeof appearanceBadgeHtml === "function" ? appearanceBadgeHtml(img) : ""}
+              <span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span>
             </a>
             <div class="visual-check-thumb-caption muted mono">${esc(img)}</div>
           </div>
@@ -16254,27 +16277,25 @@ function openImageModal({ title, src, authSrc, fullUrl }) {
   dlg.classList.remove("dialog-compact");
   dlg.classList.add("dialog-image-viewer");
   $("#dialog-cancel").hidden = true;
+  $("#dialog-ok").hidden = true;
   $("#dialog-title").textContent = title || "Screenshot preview";
   $("#dialog-body").innerHTML = `
     <div class="image-preview-modal-body">
       <div class="image-preview-modal-frame">
         <img src="${esc(src)}" ${authSrc ? `data-auth-src="${esc(authSrc)}"` : ""} alt="${esc(title)}" class="image-preview-modal-img">
-      </div>
-      <div class="image-preview-modal-foot row align-center justify-between">
-        <span class="mono t-secondary muted">${esc(title)}</span>
-        <a class="btn small ghost" href="${esc(fullUrl || src)}" target="_blank" rel="noopener">Open full size in new tab ↗</a>
+        <a class="img-expand-btn" href="${esc(fullUrl || src)}" target="_blank" rel="noopener" aria-label="Expand image" title="Expand image"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></a>
       </div>
     </div>
   `;
   hydrateAuthImages($("#dialog-body")).then(() => {
-    const image = $("#dialog-body .image-preview-modal-img"), link = $("#dialog-body .image-preview-modal-foot a");
+    const image = $("#dialog-body .image-preview-modal-img"), link = $("#dialog-body .img-expand-btn");
     if (link && image?.src?.startsWith("blob:")) link.href = image.src;
   });
-  $("#dialog-ok").textContent = "Close";
-  $("#dialog-ok").className = "btn";
   dlg.addEventListener("close", () => {
     dlg.classList.remove("dialog-compact");
     dlg.classList.remove("dialog-image-viewer");
+    $("#dialog-ok").hidden = false;
+    $("#dialog-ok").className = "btn primary";
   }, { once: true });
   if (dlg) dlg.tabIndex = -1;
   if (!dlg.open) dlg.showModal();
@@ -16297,7 +16318,7 @@ function outputPicturesCard(outputs) {
       const parts = o.path.split("/");
       const title = [["Before", "After", ""][side(o)], parts.at(-1).replace(/\.[a-z]+$/i, "").replace(/[-_]/g, " ")].filter(Boolean).join(" · ");
       const endpoint = `job-image?path=${encodeURIComponent(o.image)}`;
-      return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View picture: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"></button>
+      return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View picture: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"><span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span></button>
         <figcaption>${esc(title)}</figcaption></figure>`;
     }).join("")}</div></div></section>`;
 }
@@ -17764,11 +17785,10 @@ function nextStep(r) {
               <button type="button" class="visual-check-thumb-btn" data-preview-img="${esc(imgUrl)}" data-preview-auth="${esc(authSrc)}" data-preview-title="${esc(img)}" aria-label="Open screenshot ${esc(img)}">
                 <img src="${esc(imgUrl)}" data-auth-src="${esc(authSrc)}" alt="Screenshot: ${esc(img)}" class="visual-check-thumb-img" loading="lazy">
                 ${badge}
-                <span class="visual-check-thumb-badge"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg> Open</span>
+                <span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span>
               </button>
               <figcaption class="visual-check-thumb-caption">
                 <span class="mono">${esc(img)}</span>
-                <a href="${esc(imgUrl)}" target="_blank" rel="noopener" class="visual-check-ext-link" title="Open full image in new tab" aria-label="Open ${esc(img)} in new tab">↗</a>
               </figcaption>
             </figure>`;
         }).join("")}
