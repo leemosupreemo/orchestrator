@@ -17,7 +17,7 @@ function deployed. Phases 3 and 4 are planned.
 | Setup profile: the portable parts of `project.json` (build and test commands, prompts), not machine paths | The repository's state ref | Firestore (`master_configs`, `machine_setups`); phase 4 |
 | PRD history, epics, features, project chat | Optional, later | Local |
 | Logs, run output, coverage caches, locks, `config/` | Stay on each computer: per machine or regenerable | Local |
-| Pairing, machine secrets, sign-in tickets, online status, update commands, push tokens, rate limits, which computer is primary, opaque AI usage pool ids and holds | The control plane: identity and rendezvous, no project content | Firestore |
+| Pairing, machine secrets, sign-in tickets, online status, update commands, push tokens, rate limits, opaque AI usage pool ids and holds | The control plane: identity and rendezvous, no project content | Firestore |
 
 ## How it travels: `refs/orchestrator/state`
 

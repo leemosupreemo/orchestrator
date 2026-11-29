@@ -544,22 +544,18 @@ def format_refinement_prompt(job: dict[str, Any], feedback: str, outcome: dict[s
     return "\n".join(lines)
 
 
+GUESS_CATEGORIES = ("product_hypothesis", "default_assumption")  # risk_engine's categories for what it had to guess
+
+
 def experience_summary(job: dict[str, Any]) -> dict[str, Any]:
     """Structured experience-workspace state exposed to the web UI for a job."""
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
     versions = job.get("experience_versions") if isinstance(job.get("experience_versions"), list) else []
     version_label = current_version_label(job)
     iteration_num = int(job.get("experience_iteration") or (len(versions) if versions else 1))
-    hypotheses = list(spec.get("product_hypotheses") or [])
-    if not hypotheses:
-        for idx, a in enumerate((spec.get("assumptions") or [])[:5], start=1):
-            if isinstance(a, dict) and a.get("text"):
-                hypotheses.append({
-                    "id": f"hyp-{idx}",
-                    "question": a.get("reason") or "Assumed default for initial version",
-                    "chosen_default": a["text"],
-                    "status": "active_hypothesis",
-                })
+    # Only real guesses the user might want otherwise: not what the planner was already sure of, nor one since corrected.
+    hypotheses = [h for h in spec.get("product_hypotheses") or [] if isinstance(h, dict)
+                  and h.get("category", "product_hypothesis") in GUESS_CATEGORIES and h.get("status") != "refined_by_user"]
     churn = job.get("churn_guardrail") if isinstance(job.get("churn_guardrail"), dict) else assess_iteration_churn(job)
     return {
         "version": version_label,

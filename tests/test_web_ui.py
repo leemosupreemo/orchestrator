@@ -901,9 +901,9 @@ class SignInPrivacyTests(unittest.TestCase):
     def test_the_sidebar_picks_the_computer_and_manages_them(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         js, html = (static / "app.js").read_text(), (static / "index.html").read_text()
-        self.assertIn('<select id="computer-select" aria-label="Primary machine" hidden></select>', html)
+        self.assertIn('<select id="computer-select" aria-label="Computer" hidden></select>', html)
         box = html[html.index('id="machine-switch"'):][:400]
-        self.assertIn('<span class="label">Primary machine</span>', box)
+        self.assertIn('<span class="label">Computer</span>', box)
         self.assertIn('id="session-computer"', box)  # the chip lives in the same labelled group
         self.assertLess(html.index('id="machine-switch"'), html.index('id="search-btn"'))
         css = (static / "style.css").read_text()

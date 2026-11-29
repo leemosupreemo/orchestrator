@@ -879,7 +879,7 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
    - When an analytics or monitoring app (Mixpanel, Amplitude, PostHog, Sentry, Datadog, New Relic) is connected, `spec.kpi_metrics` ties those success criteria to a **Primary KPI** and at least one **Guardrail / Counter-KPI** metric (e.g., error rate, latency, or abandonment counter-KPI).
    - When no analytics app is connected, Orchestrator recommends setting up analytics/KPIs **once** and then stays silent on KPIs until analytics is connected in setup.
 4. **Experience & Refine (`v0.1 → v0.2 → v0.3`)**:
-   - When a build reaches `review-needed`, the Job page folds **Version history** (with clickable **Assumed defaults** chips and **Undo last iteration**) into the top lifecycle stepper, paired with a natural feedback prompt in the hero card.
+   - When a build reaches `review-needed`, the Job page folds **Version history** (with **Assumed defaults** (only what the AI had to guess, each with a pencil button to change it) and **Undo last iteration**) into the top lifecycle stepper, paired with a natural feedback prompt in the hero card.
    - Every reaction runs through a 5-way **Change-Impact Classifier** (`visual_or_copy`, `behavior_change`, `new_capability`, `fundamental_rethink`, `undo`), locks previously accepted criteria against regression (`locked_behaviors`), and triggers an **Architectural Refactor Guardrail** when the same files are patched $\ge 3$ times across iterations.
    - The **Analytics** page tracks the 5 **Intent-Convergence Metrics**: **Time to first experience (TTFE)**, **Time per feedback iteration**, **Iterations to acceptance**, **Rework & regression rate**, and **User interaction burden**.
 5. **Lean LLM Execution & Prompt Guardrails**:

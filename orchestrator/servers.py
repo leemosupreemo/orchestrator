@@ -338,6 +338,9 @@ def summarize(expected: list[str], containers: list[dict[str, Any]]) -> str:
 
 _LABEL_PAIR = re.compile(r"([A-Za-z0-9_./-]+)=(.*?)(?=,[A-Za-z0-9_./-]+=|$)")
 _PUBLISHED_PORT = re.compile(r":(\d+)->")
+# Compose refusing the file itself, mostly because a setting it fills in (${NAME}) has no value
+_COMPOSE_FILE_ERROR = re.compile(r"invalid spec|invalid interpolation|required variable|is missing a value|invalid compose project|"
+                                 r"^yaml:|validating \S+\.ya?ml", re.I | re.M)
 _PORT_CONFLICT = re.compile(
     r"(?:exposing port\s+(tcp|udp)\s+[\d.*:]+:(\d+)\b|"
     r"listen\s+(tcp\d*|udp\d*)\s+[\d.*:]+:(\d+):\s*bind:\s*address already in use|"
@@ -489,7 +492,12 @@ def status(server: dict[str, Any], shell: Shell, *, docker: bool | None = None) 
         if labeled:
             containers = [{k: v for k, v in c.items() if k not in ("container_name", "compose_project")} for c in labeled]
             return {"state": summarize(server["services"], containers), "containers": containers, "message": ""}
-    return {"state": "unreachable", "containers": [], "message": (output.strip().splitlines() or ["docker compose didn't answer"])[-1][:200]}
+    last = (output.strip().splitlines() or ["docker compose didn't answer"])[-1][:200]
+    if not timed_out and _COMPOSE_FILE_ERROR.search(output or ""):
+        # Docker answered and has nothing of this server's: it is offline, and its settings are why it can't be asked more.
+        return {"state": "stopped", "containers": [],
+                "message": f"Docker Compose can't use {server.get('file') or 'the Compose file'} as set up on this computer: {last}"}
+    return {"state": "unreachable", "containers": [], "message": last}
 
 
 def logs(server: dict[str, Any], shell: Shell, lines: int = LOG_LINES) -> str:

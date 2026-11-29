@@ -2419,8 +2419,8 @@ dialog h2 {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-2);
-  padding: var(--container-pad-y) var(--container-pad-x);
+  gap: var(--space-5);
+  padding: var(--space-6) var(--container-pad-x);
   border: 1px solid var(--border);
   border-radius: calc(var(--space-7) + var(--space-4));
   background: color-mix(in srgb, var(--panel-2) 55%, var(--panel));
@@ -2455,25 +2455,17 @@ dialog h2 {
   padding: var(--space-1-5) var(--space-4);
   border-radius: var(--r-pill);
   border: 1px solid var(--border);
-  background: var(--panel);
   text-align: center;
   min-width: 0;
-}
-.job-oval-center.has-loops {
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
 .job-oval-iter {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   font-size: var(--type-secondary);
-  font-weight: var(--weight-bold);
-  color: var(--text);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
   white-space: nowrap;
-}
-.job-oval-center.has-loops .job-oval-iter {
-  color: var(--accent);
 }
 .job-oval-iter-sub {
   font-size: var(--type-tag);
@@ -2509,8 +2501,8 @@ dialog h2 {
   color: color-mix(in srgb, var(--muted) 65%, transparent);
 }
 .job-oval-arc-svg {
-  width: var(--space-7);
-  height: var(--space-7);
+  width: var(--space-8);
+  height: var(--space-8);
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -2588,11 +2580,29 @@ dialog h2 {
   font-size: var(--type-secondary);
   overflow-wrap: anywhere;
 }
-.job-version-history-body .btn[data-experience-chip] {
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
+.job-guesses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
   text-align: left;
+}
+.job-guess {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.job-guess-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+}
+.job-guess .btn {
+  flex: 0 0 auto;
 }
 .job-step.reset .job-step-dot { border-style: dashed; }
 .job-step {
@@ -2726,7 +2736,7 @@ dialog h2 {
 .job-step-arrow.done { background: var(--ok); }
 @container (max-width: 840px) {
   .job-oval {
-    padding: var(--space-3) var(--space-3);
+    padding: var(--space-5) var(--space-3);
     border-radius: var(--space-6);
   }
   .job-oval-row.is-bottom {
@@ -2742,9 +2752,9 @@ dialog h2 {
     padding: var(--container-pad-y) var(--container-pad-x);
   }
   .job-oval {
-    padding: var(--space-3) var(--space-2-5);
+    padding: var(--space-5) var(--space-2-5);
     border-radius: var(--space-6);
-    gap: var(--space-2);
+    gap: var(--space-4);
   }
   .job-oval-row {
     gap: var(--space-1-5);
@@ -2758,8 +2768,8 @@ dialog h2 {
     gap: var(--space-2);
   }
   .job-oval-arc-svg {
-    width: var(--space-6);
-    height: var(--space-6);
+    width: var(--space-7);
+    height: var(--space-7);
   }
   .job-oval-arrow {
     flex: 0 0 var(--space-4);
@@ -5708,7 +5718,6 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .session-computer:hover { background: var(--panel-2); }
 .session-computer .icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; color: var(--muted); }
 .session-computer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-bold); }
-.session-primary { background: var(--accent-soft); color: var(--accent); }
 .session-workers { color: var(--muted); }
 /* Under the analytics stats: the provider's region and status, lined up with the stats above. */
 .analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }

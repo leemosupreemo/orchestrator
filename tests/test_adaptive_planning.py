@@ -990,13 +990,24 @@ class ExperienceApiAndUiTests(unittest.TestCase):
             self.assertIsNotNone(perf["rework_regression_rate"])
             self.assertEqual(perf["avg_interaction_burden"], 0.0)
 
+    def test_only_real_guesses_are_offered_as_assumed_defaults(self):
+        def guess(category, status="active_hypothesis"):
+            return {"id": category + status, "question": "Q?", "chosen_default": "A", "category": category, "status": status}
+        spec = {"assumptions": [{"text": "Use the existing zone id", "reason": "Verified"}],
+                "product_hypotheses": [guess("convention"), guess("high_confidence"), guess("product_hypothesis"),
+                                       guess("default_assumption"), guess("product_hypothesis", "refined_by_user")]}
+        shown = experience_loop.experience_summary({"spec": spec})["product_hypotheses"]
+        self.assertEqual([h["category"] for h in shown], ["product_hypothesis", "default_assumption"])
+        sure = {**spec, "product_hypotheses": [guess("convention")]}
+        self.assertEqual(experience_loop.experience_summary({"spec": sure})["product_hypotheses"], [])  # no stand-ins
+
     def test_ui_includes_experience_workspace_and_convergence_metrics(self):
         app_js = (ROOT_DIR / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         for expected in (
             'class="job-stepper-history"',
             "Version history (",
             "data-experience-undo",
-            "data-experience-chip",
+            "data-experience-edit",
             "Architectural refactor guardrail active",
             "data-run-experience-version",
             "data-run-feedback-impact",

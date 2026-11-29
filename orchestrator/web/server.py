@@ -7090,10 +7090,6 @@ def build_manual(mode: str) -> Callable[[dict[str, Any], Path], list[str]]:
 # clearly labelled escape hatch in the sidebar).
 TERMINAL_ACTIONS = {"console", "wizard", "config_menu", "ai_connect", "ai_review_terminal"}  # they take typing: the AI tools' sign-ins ask questions
 
-# Work that only the project's primary computer starts (as do runs on an existing job): two computers starting work on one
-# project would overwrite each other's code on shared supporting computers.
-PRIMARY_ONLY_ACTIONS = frozenset({"new_job", "fix", "plan_epic"})
-
 # Runs that are about a job but aren't work on it: they don't show the job as Working.
 SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review", "ai_review_terminal"})  # a review only reads the job's branch
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).

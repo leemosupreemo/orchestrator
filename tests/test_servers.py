@@ -159,6 +159,17 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(servers.status(SERVER, shell)["state"], "running")
         self.assertEqual(shell.commands[-1], ("docker compose ps -a --format json", "srv"))  # read-only, in the server's folder
 
+    def test_a_compose_file_docker_cannot_use_reads_as_offline_with_the_reason(self):
+        for output in ('time="t" level=warning msg="x"\ninvalid spec: :/app/navmesh:ro: empty section between colons',
+                       "error while interpolating services.db: required variable DB_PASSWORD is missing a value",
+                       "yaml: line 4: could not find expected ':'"):
+            broken = servers.status({**SERVER, "file": "compose.profile.yml"}, FakeShell({"ps -a": (1, output)}))
+            self.assertEqual((broken["state"], broken["containers"]), ("stopped", []))
+            self.assertIn("can't use compose.profile.yml", broken["message"])
+            self.assertIn(output.splitlines()[-1], broken["message"])
+        dropped = servers.status(SERVER, FakeShell({"ps -a": (255, "ssh: connect to host studio port 22: Operation timed out")}))
+        self.assertEqual(dropped["state"], "unreachable")  # nothing says the server is off
+
     def test_a_named_compose_file_is_passed_with_dash_f_and_quoted(self):
         self.assertEqual(servers._compose({"file": "compose.profile.yml"}, "ps"), "docker compose -f compose.profile.yml ps")
         self.assertEqual(servers._compose({"file": "weird name.yml"}, "ps"), "docker compose -f 'weird name.yml' ps")

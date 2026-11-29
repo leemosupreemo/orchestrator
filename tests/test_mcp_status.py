@@ -272,7 +272,7 @@ class SessionComputerTests(unittest.TestCase):
         index = (APP.parent / "index.html").read_text(encoding="utf-8")
         self.assertIn('<button type="button" class="session-computer" id="session-computer" hidden></button>', index)
         app = APP.read_text(encoding="utf-8")
-        self.assertIn('<span class="pill session-primary">Primary</span>', app)
+        self.assertNotIn("session-primary", app)  # every computer starts work, so none is marked Primary
         self.assertIn("renderSessionComputer($(\"#session-computer\"));", app)
 
 

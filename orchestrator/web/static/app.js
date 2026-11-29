@@ -1080,6 +1080,7 @@ function addProjectsDialog(trackedProjects) {
 }
 
 const steerDrafts = new Map(); // job id -> a half-written "Tell the AI what to change" note, kept across live redraws
+const openHistories = new Set(); // job ids whose version history / assumed defaults section is open, kept the same way
 
 const dialogs = {
   // Sign in to an AI tool on the spot (from a failed job/run or blocker card): the same modal as the AI tools page,
@@ -1907,8 +1908,8 @@ function renderMachinePicker(select, machines, current) {
   if (menu.dataset.html !== menuHtml) { menu.innerHTML = menuHtml; menu.dataset.html = menuHtml; }
 }
 
-// Which computer this session is on: the currently selected machine is always the project's primary
-// (and hands some jobs to supporting computers if any are configured).
+// Which computer this session is on: its jobs run and are kept here (some handed to supporting computers if any are
+// configured).
 function renderSessionComputer(button) {
   const c = state.project?.computer;
   if (!button || !c || document.body.classList.contains("signin-gate")) { if (button) button.hidden = true; return; }
@@ -1917,13 +1918,13 @@ function renderSessionComputer(button) {
   button.hidden = false;
   button.classList.remove("is-secondary");
   button.innerHTML = `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-    <span class="session-computer-name">${esc(c.name)}</span><span class="pill session-primary">Primary</span>${workers.length ? `<span class="session-workers">+${workers.length}</span>` : ""}`;
-  const about = `This session is on ${c.name}, the primary computer for this project: jobs start here${workers.length ? ` and are handed to ${workers.join(", ")}` : ""}.`;
+    <span class="session-computer-name">${esc(c.name)}</span>${workers.length ? `<span class="session-workers">+${workers.length}</span>` : ""}`;
+  const about = `This session is on ${c.name}: this project's jobs run here${workers.length ? ` or are handed to ${workers.join(", ")}` : ""}.`;
   button.title = about;
   button.setAttribute("aria-label", about);
   button.onclick = () => {
     if (Account.isHosted()) { openAccount({ list: true }); return; }
-    formDialog(`Primary: ${c.name}`, `<p>${esc(about)}</p>
+    formDialog(c.name, `<p>${esc(about)}</p>
       <p class="muted t-secondary">${workers.length ? `Supporting computers: ${esc(workers.join(", "))}.` : "No supporting computers are set up, so every job runs here."} Jobs, history and settings for this project live on this computer.</p>`, "OK", { compact: true, cancelLabel: "Close" });
   };
 }
@@ -4479,7 +4480,7 @@ async function restoreLastBranch() {
     await api("runs", { method: "POST", body: { action: "git_checkout", params: { branch: last }, ...terminalSize() } });
     toast(`Switched to ${last}, the branch you last used`);
     setTimeout(() => refreshState().then(() => route()).catch(() => {}), 1500);
-  } catch { /* not allowed here (another computer is primary, say): it stays put, and the dropdown marks the last used one */ }
+  } catch { /* not allowed here (a job holds the folder, say): it stays put, and the dropdown marks the last used one */ }
 }
 
 // git refuses to switch when uncommitted changes would be overwritten, so offer to set them aside.
@@ -7643,16 +7644,24 @@ pages.job = async ([id]) => {
   const expVersions = exp?.versions || [];
   const expHypotheses = exp?.product_hypotheses || [];
   const expHasFold = Boolean(exp && (expVersions.length || exp.churn_guardrail?.refactor_recommended || expHypotheses.length));
+  // A guess is changed through the "Tell the AI what to change" box; an archived job is reopened first.
+  const guessBlocked = s.archived || steer ? ""
+    : activeRun ? "Wait for the run to finish" : reviewingPlan ? "Use Revise plan to change this plan" : "Deal with what this job is waiting on first";
+  const guessRow = (h) => {
+    const question = h.question || h.chosen_default, answer = h.question ? h.chosen_default : "";
+    return `<li class="job-guess"><div class="job-guess-text"><span>${esc(question)}</span>${answer ? `<span class="muted">${esc(answer)}</span>` : ""}</div>
+      <button type="button" class="btn small ghost icon-only" data-experience-edit="${esc(`Change "${question}": `)}"${s.archived ? ' data-experience-reopen="1"' : ""}${guessBlocked ? ` disabled data-why="${esc(guessBlocked)}"` : ""} aria-label="${esc(`Change: ${question}`)}" title="Change"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button></li>`;
+  };
   const experienceStepperHtml = expHasFold
     ? `<div class="job-stepper-history">
         ${exp.churn_guardrail?.refactor_recommended ? `<div class="notice warn mb-8"><strong>Architectural refactor guardrail active</strong><div class="muted">${esc(exp.churn_guardrail.directive || "Repeated changes detected; the next iteration will consolidate and refactor cleanly.")}</div></div>` : ""}
-        ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history">
+        ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
           <summary class="linklike muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">
             ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""}: ${esc(v.feedback || v.summary || "Initial prototype")}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
             ${expHypotheses.length ? `<div class="stack">
-              <div class="label">Assumed defaults in v${esc(exp.version || "0.1")} (click to change)</div>
-              <div class="row wrap gap-8">${expHypotheses.slice(0, 6).map((h) => `<button type="button" class="btn small ghost" data-experience-chip="${esc(`Change "${h.chosen_default || h.question}": `)}" title="${esc(h.question || "")}">${esc(h.chosen_default || h.question)}</button>`).join("")}</div>
+              <div class="label">Assumed defaults in v${esc(exp.version || "0.1")}</div>
+              <ul class="job-guesses">${expHypotheses.slice(0, 6).map(guessRow).join("")}</ul>
             </div>` : ""}
             ${expVersions.length >= 2 && !activeRun ? `<div><button type="button" class="btn small ghost" data-experience-undo="${esc(s.id)}">Undo last iteration</button></div>` : ""}
           </div>
@@ -7693,7 +7702,7 @@ pages.job = async ([id]) => {
     </div>
     <div class="job-oval-mid">
       <div class="job-oval-arc is-return ${returnArcTone}" aria-hidden="true" title="Cyclical loop back to Plan / Build">${returnArcSvg}</div>
-      <div class="job-oval-center${iterationNum > 1 ? " has-loops" : ""}" aria-label="Iteration ${iterationNum}: ${esc(iterSubLabel)}" title="${esc(iterSubLabel)}">
+      <div class="job-oval-center" aria-label="Iteration ${iterationNum}: ${esc(iterSubLabel)}" title="${esc(iterSubLabel)}">
         <span class="job-oval-iter">Iteration ${iterationNum}</span>
       </div>
       <div class="job-oval-arc is-continue ${rightArcTone}" aria-hidden="true">${forwardArcSvg}</div>
@@ -8156,12 +8165,34 @@ pages.job = async ([id]) => {
           }
         } catch (e) { btn.disabled = false; toast(e.message, true); }
       }));
-      view.querySelectorAll("[data-experience-chip]").forEach((btn) => btn.addEventListener("click", () => {
+      view.querySelector(".job-version-history")?.addEventListener("toggle", (e) => {
+        if (e.currentTarget.open) openHistories.add(s.id); else openHistories.delete(s.id);
+      });
+      const showSteerNote = () => { // the box with the cursor after what's in it
         const input = view.querySelector("#job-steer-text");
-        if (input) {
-          input.value = btn.dataset.experienceChip || "";
-          input.focus();
+        if (!input) return;
+        input.value = steerDrafts.get(s.id) || "";
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      view.querySelectorAll("[data-experience-edit]").forEach((btn) => btn.addEventListener("click", async () => {
+        // added to any note already there, and kept as the draft so a live redraw doesn't lose it
+        const note = [(steerDrafts.get(s.id) || "").trimEnd(), btn.dataset.experienceEdit].filter(Boolean).join("\n");
+        if (btn.dataset.experienceReopen) {
+          if (!await formDialog("Reopen this job to change it?", "<p>It leaves the archive, and your change goes in the box for telling the AI what to change. Nothing runs until you send it.</p>", "Reopen job", { compact: true })) return;
+          btn.disabled = true;
+          try { await api("config/archived-restore", { method: "POST", body: { id } }); }
+          catch (e) { btn.disabled = false; toast(e.message, true); return; }
+          steerDrafts.set(s.id, note);
+          toast("Job reopened");
+          await route();
+          showSteerNote();
+          return;
         }
+        if (!view.querySelector("#job-steer-text")) return;
+        steerDrafts.set(s.id, note);
+        showSteerNote();
       }));
       view.querySelectorAll("[data-experience-undo]").forEach((btn) => btn.addEventListener("click", async () => {
         const ok = await formDialog("Undo last iteration?", `<p>Reverts the most recent experience iteration commit and restores the previous specification snapshot.</p>`, "Undo iteration");
