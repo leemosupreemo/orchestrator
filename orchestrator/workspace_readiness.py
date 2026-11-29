@@ -45,9 +45,17 @@ TOOL_VERSIONS = {
 }
 
 
+def _tool_env() -> dict[str, str]:
+    """PATH with the folders installers use (Homebrew and the like): an SSH shell's PATH often has only the system's."""
+    import os
+    from orchestrator.ai_providers import tool_path
+    extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/share/dotnet", str(Path.home() / ".dotnet")]
+    return {**os.environ, "PATH": os.pathsep.join([tool_path(), *extra])}
+
+
 def _first_line(run: Runner, argv: list[str], cwd: Path) -> str | None:
     try:
-        done = run(argv, cwd=cwd, capture_output=True, text=True, timeout=15)
+        done = run(argv, cwd=cwd, capture_output=True, text=True, timeout=15, env=_tool_env())
     except (OSError, subprocess.SubprocessError):
         return None
     text = (done.stdout or done.stderr or "").strip().splitlines()
