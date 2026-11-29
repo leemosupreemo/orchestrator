@@ -8936,8 +8936,10 @@ process.stdout.write(JSON.stringify(items));
         # Mobile tap highlight is disabled globally
         self.assertIn("-webkit-tap-highlight-color: transparent", css)
 
-        # Dialog container suppresses default focus outline
+        # Dialog container suppresses default focus outline and dims the background with --backdrop
         self.assertIn("dialog:focus, dialog:focus-visible, #dialog:focus, #dialog:focus-visible { outline: none; }", css)
+        self.assertIn("--backdrop: rgba(10, 12, 16, .6);", css)
+        self.assertIn("dialog::backdrop { background: var(--backdrop); }", css)
 
         # Close button has no outline when not keyboard-focused, and only hovers on hover-capable pointers
         self.assertIn(".dialog-close-btn:focus:not(:focus-visible)", css)

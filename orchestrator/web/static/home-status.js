@@ -8,8 +8,16 @@
   const NOT_RUN = new Set(["planned", "designing", "backlog", "scheduled", "unknown", ""]);
   // A run that succeeded: built and ready to review or merge, or finished.
   const SUCCEEDED = new Set(["review-needed", "completed"]);
+  const NON_JOB_RUN_ACTIONS = new Set(["dev_preview", "ai_connect", "export_job", "console"]);
 
-  const stamp = (j) => Number(j.updated || j.created) || Date.parse(j.updated || j.created) / 1000 || 0;
+  const stamp = (j) => {
+    const raw = j.updated || j.completed_at || j.updated_at || j.created || j.created_at;
+    return Number(raw) || Date.parse(raw) / 1000 || 0;
+  };
+  const runStamp = (r) => {
+    const raw = r.ended || r.started;
+    return Number(raw) || Date.parse(raw) / 1000 || 0;
+  };
 
   function ago(seconds, now = Date.now() / 1000) {
     const s = Math.max(0, now - seconds);
@@ -37,9 +45,34 @@
     return `<span title="${esc(tip)}">${esc(subject)}</span>${date ? ` <span class="muted">· ${esc(date)}</span>` : ""}`;
   }
 
+  function jobLabel(j) {
+    if (j.state?.label) return j.state.label;
+    if (j.outcome) return j.outcome;
+    if (j.status === "completed") return "Completed";
+    if (j.status === "archived") return "Shelved";
+    return j.status || "";
+  }
+
+  function didRun(j) {
+    const st = String(j.status || "");
+    if (j.archived) {
+      if (st === "completed") return true;
+      if (typeof j.has_run === "boolean") return j.has_run;
+      return !NOT_RUN.has(st) && st !== "archived";
+    }
+    return !NOT_RUN.has(st) && st !== "archived";
+  }
+
   function jobLine(j, now) {
     return `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title || "Untitled job")}</a>`
-      + ` <span class="muted">· ${esc(j.state?.label || j.status || "")}${stamp(j) ? ` · ${esc(ago(stamp(j), now))}` : ""}</span>`;
+      + ` <span class="muted">· ${esc(jobLabel(j))}${stamp(j) ? ` · ${esc(ago(stamp(j), now))}` : ""}</span>`;
+  }
+
+  function runLine(r, now) {
+    const label = r.running ? "Running" : r.stopped ? "Stopped" : r.exit_code === 0 ? "Finished" : "Failed";
+    const t = runStamp(r);
+    return `<a href="#/runs/${encodeURIComponent(r.id)}">${esc(r.job_title || r.title || "Job run")}</a>`
+      + ` <span class="muted">· ${esc(label)}${t ? ` · ${esc(ago(t, now))}` : ""}</span>`;
   }
 
   function blockerRow(g) {
@@ -57,10 +90,29 @@
     return `<div class="home-status-blocker" title="${esc(g.detail || "")}"><span>${esc(g.title || "Blocked")}${waiting ? ` <span class="muted">· ${waiting}</span>` : ""}</span>${fix}</div>`;
   }
 
-  function render({ git = {}, jobs = [], runs = [], blockers = [], now } = {}) {
-    const ran = jobs.filter((j) => !NOT_RUN.has(String(j.status || ""))).sort((a, b) => stamp(b) - stamp(a));
-    const lastRun = ran[0];
-    const lastGood = ran.find((j) => SUCCEEDED.has(String(j.status || "")));
+  function render({ git = {}, jobs = [], archived = [], runs = [], blockers = [], now } = {}) {
+    const seen = new Set(jobs.map((j) => j.id).filter(Boolean));
+    const archivedEntries = (Array.isArray(archived) ? archived : [])
+      .filter((j) => j && !j.corrupt && !seen.has(j.id) && !/_task_\d+$/.test(String(j.id || "")))
+      .map((j) => ({ ...j, archived: true }));
+    const ran = jobs.concat(archivedEntries)
+      .filter(didRun)
+      .sort((a, b) => stamp(b) - stamp(a));
+    const ranIds = new Set(ran.map((j) => j.id).filter(Boolean));
+    const jobRuns = (Array.isArray(runs) ? runs : [])
+      .filter((r) => r && (r.job || r.result_job) && !NON_JOB_RUN_ACTIONS.has(String(r.action || "")))
+      .sort((a, b) => runStamp(b) - runStamp(a));
+    const latestJob = ran[0] || null;
+    const latestRun = jobRuns[0] || null;
+    const useRunForLast = Boolean(
+      latestRun && (!latestJob || (!ranIds.has(latestRun.job || latestRun.result_job) && runStamp(latestRun) > stamp(latestJob)))
+    );
+    const lastRunHtml = useRunForLast ? runLine(latestRun, now) : latestJob ? jobLine(latestJob, now) : "No jobs have run yet";
+    const lastGoodJob = ran.find((j) => SUCCEEDED.has(String(j.status || ""))) || null;
+    const lastGoodRun = !lastGoodJob ? (jobRuns.find((r) => !r.running && !r.stopped && r.exit_code === 0) || null) : null;
+    const showLastGood = lastGoodJob ? (useRunForLast || lastGoodJob !== latestJob)
+      : Boolean(lastGoodRun && (!useRunForLast || lastGoodRun !== latestRun));
+    const lastGoodHtml = lastGoodJob ? jobLine(lastGoodJob, now) : lastGoodRun ? runLine(lastGoodRun, now) : "";
     const active = runs.filter((r) => r.running && r.action !== "dev_preview" && r.action !== "ai_connect").length;
     const needsYou = jobs.filter((j) => j.state?.group === "needs_you" && !j.active_run).length;
     const pill = active ? `<span class="pill working">${active} run${active === 1 ? "" : "s"} in progress</span>`
@@ -70,8 +122,8 @@
       <div class="card-h"><h2 id="home-project-status-title">Project status</h2>${pill}</div>
       <div class="card-b"><ul class="home-status-facts">
         <li><strong>Last commit</strong><span>${commitLine(git?.last_commit, git?.last_commit_at)}</span></li>
-        <li><strong>Last job run</strong><span>${lastRun ? jobLine(lastRun, now) : "No jobs have run yet"}</span></li>
-        ${lastGood && lastGood !== lastRun ? `<li><strong>Last success</strong><span>${jobLine(lastGood, now)}</span></li>` : ""}
+        <li><strong>Last job run</strong><span>${lastRunHtml}</span></li>
+        ${showLastGood ? `<li><strong>Last success</strong><span>${lastGoodHtml}</span></li>` : ""}
         ${blockerList.length ? `<li class="home-status-blocked"><strong>Blocked</strong><span class="home-status-blockers">${blockerList.map(blockerRow).join("")}</span></li>` : ""}
       </ul></div>
     </section>`;

@@ -36,6 +36,15 @@ class OutputPicturesTests(unittest.TestCase):
             self.assertNotIn("image", outputs["output/job-1/vegetation/20261127-120000/report.md"])
             self.assertEqual(ui.job_image(root, picture["image"]), (shots / "meadow.png").resolve())
 
+            # Screenshots saved in per-task output folders (<job_id>_task_N) from earlier runs are also discovered
+            task_shots = root / ".orchestrator" / "output" / "job-1_task_2" / "vegetation" / "20261127-205816" / "after"
+            task_shots.mkdir(parents=True)
+            (task_shots / "grassland.png").write_bytes(b"\x89PNG")
+            task_outputs = {o["path"]: o for o in ui.job_detail(root, "job-1")["outputs"]}
+            task_pic = task_outputs["output/job-1_task_2/vegetation/20261127-205816/after/grassland.png"]
+            self.assertEqual(task_pic["image"], ".orchestrator/output/job-1_task_2/vegetation/20261127-205816/after/grassland.png")
+            self.assertEqual(ui.job_image(root, task_pic["image"]), (task_shots / "grassland.png").resolve())
+
     def test_the_page_shows_the_newest_set_with_before_beside_after(self):
         script = r"""
 const fs = require('fs'), assert = require('assert');

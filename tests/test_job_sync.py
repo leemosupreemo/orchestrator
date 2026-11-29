@@ -279,6 +279,38 @@ class JobSyncTests(TwoComputers):
         self.assertEqual(self.sync("studio")["moved"], ["job-1"])
         self.assertEqual(self.read_job("studio")[0]["moved_to"], "Mini")
 
+    def test_completing_and_archiving_preserves_completed_status_across_computers(self):
+        self.job("studio", owner_epoch=1)
+        self.sync("studio")
+        # Laptop took over earlier and still holds an active debugging copy
+        self.job("laptop", owner_epoch=2, status="debugging", imported_from_machine="Studio", imported_at=1795000000)
+        self.sync("laptop")
+
+        # Studio marks the job completed in its archive (e.g. Mark complete)
+        completed_doc = self.read_job("studio")[0] | {
+            "status": "completed",
+            "restore_status": "human-needed",
+            "completed_at": "2026-11-27T21:03:06",
+            "archived_at": 1795834986.0,
+        }
+        (self.root["studio"] / ".orchestrator" / "jobs" / "job-1.json").unlink()
+        (self.root["studio"] / ".orchestrator" / "jobs" / "archive" / "job-1.json").write_text(json.dumps(completed_doc))
+        self.sync("studio")
+
+        events = json.loads(git(self.remote, "show", f"{state_ref.REF}:{job_sync.EVENTS}"))
+        self.assertTrue(events["job-1"]["archived"])
+        self.assertTrue(events["job-1"]["completed"])
+
+        # Laptop applies the archive event: its archived copy and pushed shared entry stay `completed`, never downgraded to `archived`
+        self.assertEqual(self.sync("laptop")["archived"], ["job-1"])
+        laptop_doc, folder = self.read_job("laptop")
+        self.assertEqual(folder, "jobs/archive")
+        self.assertEqual(laptop_doc["status"], "completed")
+        self.assertEqual(laptop_doc["restore_status"], "debugging")
+        self.sync("laptop")
+        self.assertEqual(self.remote_entry("job-1")["status"], "completed")
+        self.assertEqual(self.remote_entry("job-1")["state"]["label"], "Completed")
+
 
 class SharedJobsApiTests(ServerTestCase):
     def test_the_web_app_can_ask_for_shared_jobs(self):

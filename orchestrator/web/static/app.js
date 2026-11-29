@@ -720,7 +720,8 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
   $("#dialog-ok").disabled = false;
   dlg.returnValue = "";
   if (!dlg.open) dlg.showModal();
-  const first = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio]), #dialog-body select");
+  // Do not auto-focus <select>: focusing a select on dialog open pops open its native dropdown menu on Safari/iOS.
+  const first = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
   if (first) {
     first.focus();
   } else {
@@ -5263,7 +5264,7 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${HomeStatus.render({git: homeGit, jobs, runs: state.runs, blockers: homeBlockers?.blockers || []})}
+      ${HomeStatus.render({git: homeGit, jobs: mergedJobs, archived: archivedJobs, runs: state.runs, blockers: homeBlockers?.blockers || []})}
       <section class="card mb-16" id="home-server-card" hidden></section>
       ${!productComplete ? productCardHtml : ""}
 
@@ -5307,9 +5308,20 @@ pages.home = async (_, query) => {
       </section>` : ""}
       ${archivedJobs.length ? `<section class="card" id="home-archived-section">
         <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedJobs.length}</span></h2></summary>
-          <div class="list">${archivedJobs.map((j) => `<div class="item"><div class="main-col"><div class="title">${esc(j.title)}</div>
-            <div class="meta"><span class="mono">${esc(j.job_id)}</span> · ${esc(j.status)}${j.corrupt ? " · this archive can't be read" : ""}</div></div>
-            <div class="side">${j.corrupt ? "" : `<button type="button" class="btn small" data-restore-job="${esc(j.id)}">Restore</button>`}</div></div>`).join("")}</div></details>
+          <div class="list">${archivedJobs.map((j) => {
+            const isCompleted = j.status === "completed";
+            const statusHtml = j.corrupt ? "this archive can't be read"
+              : isCompleted ? `<span class="pill done">Completed</span>`
+              : esc(j.outcome || (j.status === "archived" ? "Shelved" : j.status));
+            const titleHtml = j.corrupt ? `<div class="title">${esc(j.title)}</div>`
+              : `<a class="title" href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`;
+            const actionHtml = j.corrupt ? ""
+              : isCompleted ? `<button type="button" class="btn small ghost" data-restore-job="${esc(j.id)}" data-reopen-job="1">Reopen</button>`
+              : `<button type="button" class="btn small" data-restore-job="${esc(j.id)}">Restore</button>`;
+            return `<div class="item"><div class="main-col">${titleHtml}
+              <div class="meta"><span class="mono">${esc(j.job_id)}</span> · ${statusHtml}</div></div>
+              <div class="side">${actionHtml}</div></div>`;
+          }).join("")}</div></details>
       </section>` : ""}
       ${ollamaRecCardHtml}
       ${productComplete ? productCardHtml : ""}`,
@@ -5378,14 +5390,26 @@ pages.home = async (_, query) => {
         }
       }));
       $("#yolo-all")?.addEventListener("change", (e) => yoloAll(e.currentTarget, inProgress));
-      view.querySelectorAll("[data-restore-job]").forEach((b) => b.addEventListener("click", async () => {
-        b.disabled = true;
-        try { await api("config/archived-restore", { method: "POST", body: { id: b.dataset.restoreJob } }); toast("Job restored"); route(); }
-        catch (e) { b.disabled = false; toast(e.message, true); }
-      }));
     },
   };
 };
+
+if (typeof document !== "undefined") {
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-restore-job]");
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    const reopened = b.dataset.reopenJob === "1";
+    try {
+      await api("config/archived-restore", { method: "POST", body: { id: b.dataset.restoreJob } });
+      toast(reopened ? "Job reopened" : "Job restored");
+      route();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, true);
+    }
+  });
+}
 
 function jobHeaderActions(s, links = [], ctx = {}) {
   // Categorised list with subheaders: work on the job, share or export it, its settings, then ending it.
@@ -5393,7 +5417,8 @@ function jobHeaderActions(s, links = [], ctx = {}) {
   // plan card's Revise and Split, the hero's Run a fix).
   const j = { job: s.id };
   const next = s.state.next?.action;
-  const idle = !s.active_run;
+  const archived = Boolean(s.archived);
+  const idle = !s.active_run && !archived;
   const reviewed = ["review-needed", "completed"].includes(s.status);
   const canShareBuild = Boolean(idle && state.you?.role !== "member" && s.branch && ["review-needed", "debugging"].includes(s.status));
   const groups = [
@@ -5406,20 +5431,22 @@ function jobHeaderActions(s, links = [], ctx = {}) {
       idle && !ctx.planShown && !ctx.steerShown && ["planned", "designing", "human-needed", "debugging"].includes(s.status)
         && ["Revise plan…", act("revise", j), "Ask the AI to re-plan with what should change"],
       // Reviews by the AI tools themselves (tool_abilities.py), only those this computer's ready tools have
-      ...(s.branch && ctx.hasChanges ? (ctx.abilities || []).filter((a) => !a.billed || state.you?.role !== "member")
+      ...(!archived && s.branch && ctx.hasChanges ? (ctx.abilities || []).filter((a) => !a.billed || state.you?.role !== "member")
         .map((a) => [`${a.label}${a.billed ? "…" : ""}`, act(a.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job: s.id, ability: a.id }), a.what]) : []),
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
-      Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator") && !s.submitted_for_inclusion
+      !archived && Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator") && !s.submitted_for_inclusion
         && ["Submit for Prize 🏆", `data-submit-inclusion="${esc(s.id)}" data-job-title="${esc(s.title || '')}"`, "Submit this improvement to the core team for permanent inclusion"],
     ]],
     ["Links", [
       ...links.map((link) => [`${link.where ? `Open a ${link.label}` : link.label} ↗`, `data-open="${esc(link.url)}"`, link.where || "On GitHub"]),
     ]],
     ["Settings", [
-      ["Move to feature…", `data-job-feature="${esc(s.id)}"`, "Group this job under a feature"],
+      !archived && ["Move to feature…", `data-job-feature="${esc(s.id)}"`, "Group this job under a feature"],
       idle && s.status !== "completed" && ["Choose models…", act("select_models", j), "Which AI plans, builds and reviews this job"],
     ]],
     ["Finish or remove", [ // ending the job: last, and only when nothing is running
+      archived && s.status === "completed" && state.you?.role !== "member"
+        && ["Reopen", `data-restore-job="${esc(s.id)}" data-reopen-job="1"`, "Bring this job back to Home to make further changes"],
       idle && s.issue_number && [`Close issue #${s.issue_number} and finish job`, act("close_issue", { job: s.id, issue: s.issue_number }), "Closes it on GitHub and marks this job complete"],
       idle && ["Archive", `data-archive-jobs='${attrJSON([s.id])}'`, "Hide it from Home; branch and files stay. Restore from Configuration."],
       idle && ["Delete…", act("delete_job", j), "Remove the job, and optionally its changes", "danger"],
@@ -6867,7 +6894,7 @@ pages.job = async ([id]) => {
     return { stale: true };
   }
   const { summary: s, job, outputs, runs, docs, changes, links, test_summary: testSummary, pipeline: pipe, tasks: jobTasks, completed_tasks: jobCompleted, next_task: jobNextTask } = data;
-  if (job.moved_to) { // an older copy: the job lives on where it was last worked on, so show that one (and pick it up from there)
+  if (job.moved_to && !s.archived) { // an older copy: the job lives on where it was last worked on, so show that one (and pick it up from there)
     const owner = await findJobElsewhere(id, job.moved_to);
     if (owner) { location.replace(`#/remote-job/${encodeURIComponent(owner.machineId)}/${encodeURIComponent(id)}`); return { stale: true }; }
   }
@@ -6986,19 +7013,21 @@ pages.job = async ([id]) => {
     && !["completed", "archived"].includes(s.status)
     && (["debug", "resume", "execute", "schedule"].includes(next?.action)
       || ["debugging", "failed"].includes(s.status));
-  const diskBlocked = s.state.blocker_kind === "disk_full"
+  const diskBlocked = !s.archived && (s.state.blocker_kind === "disk_full"
     || localDiskBlocked
-    || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText));
+    || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText)));
   const showNextAction = next && !diskBlocked && !(signInAction && next.action === "debug");
   const heroAction = activeRun
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(activeRun.id)}">View run</a>${isStoppingActive
       ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true"><span class="spinner inline-spinner" aria-hidden="true"></span>Stopping…</button>`
       : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
+    : s.archived && s.status !== "completed" && state.you?.role !== "member"
+      ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
     : `${signInAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
       ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : ""}`;
 
-  const envSetup = data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
-  const missingTools = !activeRun && !job.moved_to && !data.remote_machine && !["completed", "archived"].includes(s.status)
+  const envSetup = !s.archived && data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
+  const missingTools = !s.archived && !activeRun && !job.moved_to && !data.remote_machine && !["completed", "archived"].includes(s.status)
     ? (Array.isArray(data.missing_tools) && data.missing_tools.length ? data.missing_tools
       : (s.state.blocker_kind === "tool" && Array.isArray(s.state.missing_tools) ? s.state.missing_tools
         : s.state.blocker_kind === "tool" && s.state.tool ? [s.state.tool] : []))
@@ -7071,7 +7100,7 @@ pages.job = async ([id]) => {
 
   const phaseOrder = ["plan", "build", "verify", "document", "review"];
   const currentPhaseIndex = phaseOrder.indexOf(currentPhase);
-  const isJobComplete = status === "completed" || status === "archived";
+  const isJobComplete = status === "completed";
   // Steps after the active phase partially reset when a new iteration loops back to Build/Verify.
   const loopingBack = isIterating && currentPhaseIndex > 0 && currentPhaseIndex < 4;
 
@@ -7132,7 +7161,7 @@ pages.job = async ([id]) => {
     ${shownBriefItems.length ? `<ul class="assumptions plan-brief-items">${shownBriefItems.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
     <div class="row wrap gap-8">
       <button type="button" class="btn small ghost" data-brief-full>Full brief</button>
-      <button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>
+      ${s.archived ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`}
     </div>
   </div>`;
   const briefEndpoint = `jobs/${encodeURIComponent(id)}/brief`;
@@ -7246,6 +7275,7 @@ pages.job = async ([id]) => {
   // build, request changes when it waits to merge, run a fix when it failed, reopen it once merged. Hidden while a run
   // works, when automatically stopped/blocked, or when the AI waits on an answer, and on plan review (its card has Revise).
   const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null
+    : s.archived ? null
     : isJobComplete ? { mode: "fix", button: "Reopen and change", hint: "Reopens this job with your note and builds it.", required: true }
     : ["merge", "complete"].includes(nextAction) ? { mode: "iterate", button: "Request changes", required: true, hint: "" }
     : hasBuildWork || ["debugging", "failed"].includes(status) ? { mode: "debug", button: "Run fix", required: false,
@@ -13661,7 +13691,7 @@ function showConfigMutationDialog(title, bodyHtml, okLabel, buildRequest, succes
   if (dlg) dlg.tabIndex = -1;
   dlg.returnValue = "";
   dlg.showModal();
-  const firstInput = $("#dialog-body input, #dialog-body select");
+  const firstInput = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
   if (firstInput) {
     firstInput.focus();
   } else {

@@ -95,7 +95,7 @@
   --dialog-padding: var(--container-pad-y) var(--container-pad-x);
   --dialog-gap: var(--container-title-gap);
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
-  --backdrop: rgba(10, 12, 16, .45);
+  --backdrop: rgba(10, 12, 16, .6);
   --shadow-2: 0 8px 24px rgba(16, 24, 40, .18), 0 1px 3px rgba(16, 24, 40, .12);  /* menus, popovers */
   --shadow-3: 0 16px 48px rgba(16, 24, 40, .28);  /* dialogs, drawers */
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

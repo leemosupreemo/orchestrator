@@ -137,6 +137,45 @@ class HomeStatusApiTests(ServerTestCase):
         res, _ = self.request('POST', '/api/home-status/suggestions', body={}, headers=UI_HEADERS, auth=False)
         self.assertEqual(res.status, 401)
 
+    def test_archived_jobs_endpoint_includes_updated_timestamp_and_archived_flag(self):
+        from orchestrator.web import server as ui
+        archive_dir = ui.jobs_dir(self.root) / 'archive'
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        (archive_dir / '20261127-feature-20.json').write_text(json.dumps({
+            'job_id': '20261127-feature-20',
+            'title': 'Vegetation pass',
+            'status': 'completed',
+            'completed_at': '2026-11-27T21:03:06',
+        }))
+        (archive_dir / '20261126-slice-backlog.json').write_text(json.dumps({
+            'job_id': '20261126-slice-backlog',
+            'title': 'Deferred slice',
+            'type': 'epic',
+            'status': 'archived',
+            'restore_status': 'backlog',
+            'updated_at': '2026-11-26T13:51:04',
+            'archived_at': 1795824416.0,
+        }))
+        res, data = self.request('GET', '/api/jobs/archived')
+        self.assertEqual(res.status, 200)
+        by_id = {j['id']: j for j in data['archived']}
+        done_item = by_id['20261127-feature-20']
+        self.assertTrue(done_item['archived'])
+        self.assertTrue(done_item['has_run'])
+        self.assertEqual(done_item['outcome'], 'Completed')
+        self.assertGreater(done_item['updated'], 0)
+        slice_item = by_id['20261126-slice-backlog']
+        self.assertFalse(slice_item['has_run'])
+        self.assertEqual(slice_item['outcome'], 'Not started')
+        self.assertLess(slice_item['updated'], done_item['updated'])
+
+        # Archived/completed job is directly viewable via GET /api/jobs/<id>
+        detail_res, detail = self.request('GET', '/api/jobs/20261127-feature-20')
+        self.assertEqual(detail_res.status, 200)
+        self.assertTrue(detail['summary']['archived'])
+        self.assertEqual(detail['summary']['state']['label'], 'Completed')
+        self.assertIsNone(detail['summary']['state']['next'])
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeStatusRenderTests(unittest.TestCase):
@@ -209,6 +248,46 @@ class HomeStatusRenderTests(unittest.TestCase):
         app = (STATIC / "app.js").read_text()
         self.assertNotIn('id="home-blockers"', app)
 
+    def test_archived_completed_job_shows_as_last_job_run_when_no_active_jobs_remain(self):
+        html = self.render({
+            'jobs': [],
+            'archived': [
+                {'id': '20261126-slice', 'title': 'Deferred slice', 'status': 'archived', 'has_run': False, 'outcome': 'Not started', 'updated': self.NOW - 60},
+                {'id': '20261127-200548-feature-20', 'title': 'Denser grass', 'status': 'completed', 'has_run': True, 'outcome': 'Completed', 'updated': self.NOW - 3 * 3600},
+                {'id': '20261120-feature-18_task_1', 'title': 'Scratch task', 'status': 'completed', 'updated': self.NOW - 60},
+                {'id': '20261127-corrupt', 'title': 'Corrupt', 'status': 'completed', 'corrupt': True, 'updated': self.NOW - 30},
+            ],
+            'runs': [],
+            'now': self.NOW,
+        })
+        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/20261127-200548-feature-20">Denser grass</a> <span class="muted">· Completed · 3h ago</span></span>', html)
+        self.assertNotIn('No jobs have run yet', html)
+        self.assertNotIn('Last success', html)
+        self.assertNotIn('Deferred slice', html)
+        self.assertNotIn('Scratch task', html)
+        self.assertNotIn('Corrupt', html)
+
+    def test_archived_completed_job_shows_as_last_success_behind_failed_active_job(self):
+        html = self.render({
+            'jobs': [self.job('j-fail', 'Wind tuning', 'failed', 1, 'Failed')],
+            'archived': [{'id': 'j-arch', 'title': 'Denser grass', 'status': 'completed', 'updated': self.NOW - 4 * 3600}],
+            'runs': [],
+            'now': self.NOW,
+        })
+        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-fail">Wind tuning</a> <span class="muted">· Failed · 1h ago</span></span>', html)
+        self.assertIn('<strong>Last success</strong><span><a href="#/jobs/j-arch">Denser grass</a> <span class="muted">· Completed · 4h ago</span></span>', html)
+
+    def test_run_history_fallback_shows_when_no_job_record_has_run_status(self):
+        html = self.render({
+            'jobs': [self.job('j-plan', 'Vegetation check', 'planned', 2, 'Planned')],
+            'archived': [],
+            'runs': [{'id': 'run-7', 'action': 'resume', 'job': 'j-plan', 'job_title': 'Vegetation check',
+                      'running': False, 'stopped': False, 'exit_code': 1, 'ended': self.NOW - 1800}],
+            'now': self.NOW,
+        })
+        self.assertIn('<strong>Last job run</strong><span><a href="#/runs/run-7">Vegetation check</a> <span class="muted">· Failed · 30m ago</span></span>', html)
+        self.assertNotIn('No jobs have run yet', html)
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeIntegrationTests(unittest.TestCase):
@@ -236,6 +315,37 @@ vm.runInContext(source.slice(start,end),context);
         self.assertNotIn('uncommitted', page['sub'])
         self.assertIn('No jobs have run yet', page['html'])
         self.assertNotIn('href="#/new?', page['html'])  # no suggestions any more
+
+    def test_home_passes_archived_jobs_to_project_status_card(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
+const source=fs.readFileSync(dir+'/app.js','utf8');
+const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+ state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
+ api:async path=>{
+   if(path==='jobs')return {jobs:[]};
+   if(path==='inbox')return {elsewhere:[]};
+   if(path==='product')return {sections:[]};
+   if(path==='jobs/archived')return {archived:[{id:'feature-20',job_id:'feature-20',title:'Denser grass in Camelot Hills',status:'completed',updated:Date.now()/1000-3600,archived:true}]};
+   return {};
+ },
+ sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
+ productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
+vm.createContext(context);
+let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
+vm.runInContext(source.slice(start,end),context);
+start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
+vm.runInContext(source.slice(start,end),context);
+(async()=>{const page=await context.pages.home([],new URLSearchParams());console.log(JSON.stringify({html:page.html}));})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = json.loads(result.stdout)['html']
+        self.assertIn('Denser grass in Camelot Hills', html)
+        self.assertIn('href="#/jobs/feature-20"', html)
+        self.assertIn('Reopen', html)
+        self.assertNotIn('No jobs have run yet', html)
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')

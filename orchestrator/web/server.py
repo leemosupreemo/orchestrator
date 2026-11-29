@@ -975,7 +975,7 @@ def question_is_blocker(text: Any) -> bool:
         return False
 
 
-def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None) -> dict[str, Any]:
+def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False) -> dict[str, Any]:
     """What the job is waiting on, in plain words, and the one action that moves
     it forward. `group` is needs_you | working | done; `tone` drives colour:
     attention (amber) = your move, working (blue), done (green), failed (red)."""
@@ -988,6 +988,11 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     def state(group, tone, label, reason, action=None, action_label=None):
         return {"group": group, "tone": tone, "label": label, "reason": reason,
                 "next": {"action": action, "label": action_label} if action else None}
+
+    if archived or status == "archived":
+        if status == "completed":
+            return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")
+        return state("done", "neutral", "Archived", "Put away from Home. Restore it to continue working on it.")
 
     if job.get("moved_to"):  # continued on another computer: owned and worked on there now
         return state("done", "neutral", f"Last worked on {job['moved_to']}",
@@ -1259,6 +1264,11 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
     is_auto_improve = bool(job.get("is_orchestrator_improvement") or tag == "improve_orchestrator" or "improve_orchestrator" in (job.get("tags") or []) or job.get("target") == "orchestrator")
     approach = job.get("approach") or job.get("execution_strategy") or "Standard workflow"
 
+    is_archived = path.parent.name == "archive"
+    job_root = (
+        path.parents[3] if is_archived and len(path.parents) > 3
+        else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
+    )
     return {
         "id": path.stem,
         "job_id": job_id,
@@ -1266,9 +1276,10 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "title": job.get("title") or job.get("summary") or path.stem,
         "type": kind,
         "kind": "Freestyle" if job.get("freestyle") else KIND_LABELS.get(str(kind), str(kind or "Job").replace("-", " ").capitalize()),
-        "status": job.get("status") or "unknown",
+        "status": ("completed" if job.get("status") == "completed" else "archived") if is_archived else (job.get("status") or "unknown"),
+        "archived": is_archived,
         "approach": approach,
-        "state": job_state(job, path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None),
+        "state": job_state(job, job_root, archived=is_archived),
         "feature": job.get("feature") or None,
         "feature_name": (feature_names or {}).get(job.get("feature") or "") if job.get("feature") else None,
         "epic": job.get("epic") or None,
@@ -1944,13 +1955,17 @@ def list_jobs(root: Path) -> list[dict[str, Any]]:
     return sorted(jobs, key=lambda j: j["updated"], reverse=True)
 
 
-def resolve_job_path(root: Path, job_id: str) -> Path:
+def resolve_job_path(root: Path, job_id: str, *, include_archived: bool = False) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", job_id or ""):
         raise UIError("Invalid job id")
     path = jobs_dir(root) / f"{job_id}.json"
-    if not path.is_file():
-        raise UIError("Job not found", HTTPStatus.NOT_FOUND)
-    return path
+    if path.is_file():
+        return path
+    if include_archived:
+        archived_path = jobs_dir(root) / "archive" / f"{job_id}.json"
+        if archived_path.is_file():
+            return archived_path
+    raise UIError("Job not found", HTTPStatus.NOT_FOUND)
 
 
 RUN_LOG = re.compile(r"(\d{8}-\d{6})-([0-9a-f]{6})-([a-z0-9_]+)\.log")
@@ -2247,10 +2262,20 @@ def apply_job_archives(archives: Any, roots: list[Path] | None = None, running: 
         for root in roots:
             active, put_away = jobs_dir(root) / f"{job_id}.json", jobs_dir(root) / "archive" / f"{job_id}.json"
             try:
-                if event.get("archived") is True and active.is_file() and not put_away.exists():
-                    local = read_json_file(active)
-                    if float(local.get("restored_at") or 0) < at and archive_jobs(root, [job_id], running or set(), at=float(at)):
-                        changed.append(job_id)
+                is_completed = bool(event.get("completed"))
+                if event.get("archived") is True:
+                    if active.is_file() and not put_away.exists():
+                        local = read_json_file(active)
+                        if float(local.get("restored_at") or 0) < at and archive_jobs(root, [job_id], running or set(), at=float(at), completed=is_completed):
+                            changed.append(job_id)
+                    elif is_completed and put_away.is_file():
+                        local = read_json_file(put_away)
+                        if local.get("status") == "archived" and float(local.get("restored_at") or 0) < at:
+                            local["status"] = "completed"
+                            if not local.get("completed_at"):
+                                local["completed_at"] = datetime.fromtimestamp(float(at)).isoformat()
+                            write_json_file(put_away, local)
+                            changed.append(job_id)
                 elif event.get("archived") is False and put_away.is_file() and not active.exists():
                     local = read_json_file(put_away)
                     if local.get("status") == "archived" and float(local.get("archived_at") or 0) < at:
@@ -2312,10 +2337,11 @@ def mark_job_moved(root: Path, job_id: str, machine_name: str) -> bool:
     return True
 
 
-def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | None = None) -> list[str]:
+def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | None = None, *, completed: bool = False) -> list[str]:
     """Put jobs away without touching their branch or files: the job file moves to the archive and remembers its
-    status, so Home's Archived filter can restore it exactly. Running jobs are left alone. `archived_at` goes to the
-    owner's other computers with the snapshot (account.job_archive_events); `at` is when another computer archived it."""
+    status, so Home's Archived filter can restore it exactly. Completed jobs stay marked `completed` so archiving across
+    computers never erases their outcome. Running jobs are left alone. `archived_at` goes to the owner's other computers
+    with the snapshot (account.job_archive_events); `at` is when another computer archived it."""
     archived = []
     folder = jobs_dir(root) / "archive"
     for job_id in job_ids:
@@ -2323,9 +2349,17 @@ def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | 
             continue
         job_path = resolve_job_path(root, job_id)
         job = read_json_file(job_path)
-        job["restore_status"] = job.get("status")
-        job["status"] = "archived"
-        job["completed_at"] = datetime.now().isoformat()
+        prev_status = job.get("status")
+        if prev_status == "completed" or completed:
+            if prev_status not in ("completed", "archived", None):
+                job["restore_status"] = prev_status
+            job["status"] = "completed"
+            if not job.get("completed_at"):
+                job["completed_at"] = datetime.now().isoformat()
+        else:
+            if prev_status != "archived":
+                job["restore_status"] = prev_status
+            job["status"] = "archived"
         job["archived_at"] = at or time.time()
         job.pop("restored_at", None)
         folder.mkdir(parents=True, exist_ok=True)
@@ -2987,17 +3021,37 @@ def job_problem_for(job: dict[str, Any], out_dir: Path) -> dict[str, Any] | None
 
 
 def job_detail(root: Path, job_id: str) -> dict[str, Any]:
-    path = resolve_job_path(root, job_id)
+    path = resolve_job_path(root, job_id, include_archived=True)
     job = read_json_file(path)
-    out_dir = runtime_dir(root) / "output" / job_id
+    out_parent = runtime_dir(root) / "output"
+    out_dir = out_parent / job_id
+    out_dirs = [d for d in [out_dir, *(sorted(out_parent.glob(f"{job_id}_task_*")) if out_parent.is_dir() else [])] if d.is_dir()]
     outputs = []
-    if out_dir.is_dir():
-        for f in sorted(out_dir.rglob("*"), key=lambda p: p.stat().st_mtime, reverse=True)[:60]:
-            if f.is_file() and "ux-review" not in f.relative_to(out_dir).parts:  # shown in its own card
-                outputs.append({"path": str(f.relative_to(runtime_dir(root))), "size": f.stat().st_size,
-                                "mtime": f.stat().st_mtime,
-                                # pictures a check saved: the page shows them (job_image serves output files by this path)
-                                **({"image": str(f.relative_to(root))} if f.suffix.lower() in IMAGE_SUFFIXES else {})})
+    if out_dirs:
+        candidates = [
+            (f, d)
+            for d in out_dirs
+            for f in d.rglob("*")
+            if f.is_file() and "ux-review" not in f.relative_to(d).parts  # shown in its own card
+        ]
+        candidates.sort(key=lambda item: item[0].stat().st_mtime, reverse=True)
+        # Keep newest general files (up to 60) plus newest check pictures so iteration logs never evict screenshots.
+        picked: list[Path] = []
+        non_img = 0
+        img_count = 0
+        for f, _ in candidates:
+            is_img = f.suffix.lower() in IMAGE_SUFFIXES
+            if is_img and img_count < 40:
+                picked.append(f)
+                img_count += 1
+            elif not is_img and non_img < 60:
+                picked.append(f)
+                non_img += 1
+        for f in picked:
+            outputs.append({"path": str(f.relative_to(runtime_dir(root))), "size": f.stat().st_size,
+                            "mtime": f.stat().st_mtime,
+                            # pictures a check saved: the page shows them (job_image serves output files by this path)
+                            **({"image": str(f.relative_to(root))} if f.suffix.lower() in IMAGE_SUFFIXES else {})})
 
     test_summary = None
     try:
@@ -5918,11 +5972,61 @@ def doc_entries(root: Path) -> list[dict[str, str]]:
 
 def archived_jobs(root: Path) -> list[dict[str, Any]]:
     folder = jobs_dir(root) / "archive"
+    if not folder.is_dir():
+        return []
+    non_run = {"planned", "designing", "backlog", "scheduled", "unknown", "", "archived"}
+    run_ts_by_job: dict[str, float] = {}
+    for rec in job_runs.recorded(runtime_dir(root)):
+        jid = str(rec.get("job") or "")
+        if jid and rec.get("action") not in ("dev_preview", "ai_connect", "export_job", "console"):
+            ts = float(rec.get("ended") or rec.get("started") or 0)
+            if ts > run_ts_by_job.get(jid, 0.0):
+                run_ts_by_job[jid] = ts
     items = []
-    for f in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True) if folder.is_dir() else []:
+    for f in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         data = read_json_file(f)
-        items.append({"id": f.stem, "job_id": data.get("job_id", f.stem), "title": data.get("title") or "Untitled",
-                      "status": data.get("status") or "unknown", "corrupt": not data})
+        corrupt = not data
+        raw_status = str(data.get("status") or "unknown")
+        prior_status = str(data.get("restore_status") or "")
+        job_run_ts = run_ts_by_job.get(f.stem, 0.0)
+        has_run = bool(
+            not corrupt and (
+                raw_status == "completed"
+                or (data.get("type") != "epic" and (
+                    raw_status not in non_run
+                    or prior_status not in non_run
+                    or job_run_ts > 0
+                ))
+            )
+        )
+        completed_ts = account._stamp(data.get("completed_at")) if raw_status == "completed" else 0.0
+        updated_ts = account._stamp(data.get("updated_at")) or account._stamp(data.get("created_at"))
+        work_ts = max(job_run_ts, completed_ts, updated_ts) or f.stat().st_mtime
+        if raw_status == "completed":
+            outcome = "Completed"
+        elif prior_status == "review-needed":
+            outcome = "Needs review"
+        elif prior_status == "human-needed":
+            outcome = "Stopped"
+        elif prior_status in ("debugging", "failed"):
+            outcome = "Failed"
+        elif prior_status in ("executing", "running", "in-progress"):
+            outcome = "Paused"
+        elif prior_status in ("backlog", "planned", "designing", "scheduled") or data.get("type") == "epic":
+            outcome = "Not started"
+        else:
+            outcome = "Shelved"
+        items.append({
+            "id": f.stem,
+            "job_id": data.get("job_id", f.stem),
+            "title": data.get("title") or "Untitled",
+            "status": raw_status,
+            "outcome": outcome,
+            "has_run": has_run,
+            "corrupt": corrupt,
+            "updated": work_ts,
+            "archived": True,
+        })
     return items
 
 
@@ -9105,7 +9209,7 @@ class UIHandler(BaseHTTPRequestHandler):
             write_json_file(job_path, job)
             self._json({"ok": True, "test_cases": test_case_view(root, test_case_lib.job_cases(job), {c["id"] for c in test_case_lib.due_cases(job)})})
         elif method in ("GET", "POST") and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "brief":
-            job_path = resolve_job_path(root, parts[1])
+            job_path = resolve_job_path(root, parts[1], include_archived=(method == "GET"))
             job = read_json_file(job_path)
             out_dir = runtime_dir(root) / "output" / parts[1]
             brief_file = out_dir / "brief.md"
@@ -9456,7 +9560,7 @@ class UIHandler(BaseHTTPRequestHandler):
             write_json_file(job_path, job)
             self._json({"ok": True, "feature": job.get("feature")})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "diff":
-            job = read_json_file(resolve_job_path(root, parts[1]))
+            job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
             if (query.get("full") or [""])[0] in ("1", "true"):
                 self._json(job_full_diff(root, job, parts[1]))
             else:
@@ -9485,7 +9589,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"blockers": job_blockers(root, job, refresh=True)})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "runs":
             # A job's runs on their own, for the run page: the job it belongs to and its sibling runs.
-            job = read_json_file(resolve_job_path(root, parts[1]))
+            job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
             self._json({"job": {"id": parts[1], "title": job.get("title") or parts[1], "status": job.get("status")},
                         **self._job_runs_view(root, parts[1], self._sessions_view(job_id=parts[1]), job)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "attach":
@@ -10048,7 +10152,7 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "export-zip":
             job_id = parts[1]
             try:
-                job_path = resolve_job_path(root, job_id)
+                job_path = resolve_job_path(root, job_id, include_archived=True)
             except UIError:
                 self._error(HTTPStatus.NOT_FOUND, "Job not found")
                 return

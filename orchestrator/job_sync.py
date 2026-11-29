@@ -123,11 +123,38 @@ def _remote_events(root: Path, head: str | None) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
+def _repo_archive_events(root: Path) -> dict[str, dict[str, Any]]:
+    """Repository archive events (`job-events.json`): adds `completed: True` when an archived job finished cleanly,
+    so applying the archive event on another computer keeps its `completed` outcome instead of downgrading to `archived`."""
+    events = account.job_archive_events([root])
+    archive_dir = Path(root) / ".orchestrator" / "jobs" / "archive"
+    out: dict[str, dict[str, Any]] = {}
+    for job_id, ev in events.items():
+        item = dict(ev)
+        if item.get("archived") is True:
+            try:
+                data = json.loads((archive_dir / f"{job_id}.json").read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("status") == "completed":
+                    item["completed"] = True
+            except (OSError, ValueError):
+                pass
+        out[job_id] = item
+    return out
+
+
 def _merged_events(mine: dict[str, dict[str, Any]], theirs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    out = dict(theirs)
+    out = {k: dict(v) for k, v in theirs.items()}
     for job_id, event in mine.items():
-        if float(event.get("at") or 0) > float((out.get(job_id) or {}).get("at") or 0):
-            out[job_id] = event
+        cur = out.get(job_id)
+        my_at = float(event.get("at") or 0)
+        cur_at = float((cur or {}).get("at") or 0)
+        if my_at > cur_at:
+            merged = dict(event)
+            if cur and cur.get("archived") is True and merged.get("archived") is True and cur.get("completed"):
+                merged["completed"] = True
+            out[job_id] = merged
+        elif cur and cur.get("archived") is True and event.get("archived") is True and event.get("completed") and not cur.get("completed"):
+            cur["completed"] = True
     return out
 
 
@@ -164,8 +191,14 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
                 changes[f"{JOBS_DIR}{job_id}.json"] = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
             elif account.job_epoch(theirs) > account.job_epoch(entry) and theirs.get("machine") not in ("", name) and entry.get("moved_to") != theirs.get("machine"):
                 moves[job_id] = {"to": theirs["machine"], "epoch": account.job_epoch(theirs)}
-        events = _merged_events(account.job_archive_events([root]), _remote_events(root, head))
-        if events != _remote_events(root, head):
+        remote_events = _remote_events(root, head)
+        events = _merged_events(_repo_archive_events(root), remote_events)
+        for job_id, ev in events.items():
+            if ev.get("archived") is True and not ev.get("completed"):
+                theirs = _remote_entry(root, head, job_id)
+                if theirs and theirs.get("status") == "completed":
+                    ev["completed"] = True
+        if events != remote_events:
             changes[EVENTS] = json.dumps(events, sort_keys=True).encode("utf-8")
         if moves:
             moved += apply_moved_jobs(moves, roots=[root])

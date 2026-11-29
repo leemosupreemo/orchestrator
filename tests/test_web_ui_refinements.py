@@ -110,3 +110,63 @@ assert.equal(prevented, 1);
 listeners.close();
 assert.equal(listeners.submit, undefined);
 """)
+
+    def test_form_dialog_does_not_auto_focus_select_dropdowns(self):
+        self.run_js(["formDialog", "showConfigMutationDialog"], """
+const queried = [];
+let dlgFocused = 0, closeBlurred = 0, textFocused = 0;
+const closeBtn = { blur: () => { closeBlurred++; } };
+const dialog = {
+  open: false,
+  tabIndex: 0,
+  returnValue: '',
+  classList: { add() {}, remove() {} },
+  showModal() { this.open = true; globalThis.document.activeElement = closeBtn; },
+  focus() { dlgFocused++; },
+  addEventListener() {},
+};
+const okBtn = { textContent: '', hidden: false, className: '', disabled: false };
+const cancelBtn = { hidden: false, textContent: '' };
+const titleEl = { textContent: '' };
+const bodyEl = { innerHTML: '' };
+const formEl = { addEventListener() {}, removeEventListener() {} };
+const textInput = { focus: () => { textFocused++; } };
+let hasTextInput = false;
+
+globalThis.document = { activeElement: null };
+globalThis.$ = (selector) => {
+  queried.push(selector);
+  if (selector === '#dialog') return dialog;
+  if (selector === '#dialog-cancel') return cancelBtn;
+  if (selector === '#dialog-title') return titleEl;
+  if (selector === '#dialog-body') return bodyEl;
+  if (selector === '#dialog-ok') return okBtn;
+  if (selector === '#dialog-close') return closeBtn;
+  if (selector === '#dialog-form') return formEl;
+  if (selector.includes('#dialog-body textarea') || selector.includes('#dialog-body input')) {
+    assert.equal(selector.includes('select'), false, `Dialog focus selector must not include select: ${selector}`);
+    return hasTextInput ? textInput : null;
+  }
+  return null;
+};
+
+// Share & export style dialog (radios + select only): should focus dialog, not the select dropdown.
+formDialog('Share & export', '<input type="radio" name="kind" value="zip" checked><select name="destination"></select>', 'Export');
+assert.equal(closeBlurred, 1);
+assert.equal(dlgFocused, 1);
+assert.equal(textFocused, 0);
+
+// Dialog with a text input: should still focus the text input.
+dialog.open = false;
+hasTextInput = true;
+formDialog('Answer', '<input type="text" name="answer">', 'Send');
+assert.equal(textFocused, 1);
+
+// showConfigMutationDialog with select only (e.g. Configure email sender): should also skip select focus.
+dialog.open = false;
+hasTextInput = false;
+showConfigMutationDialog('Configure email sender', '<select name="provider"></select>', 'Save', () => ({}), 'Saved');
+assert.equal(closeBlurred, 2);
+assert.equal(dlgFocused, 2);
+assert(queried.some((s) => s.includes('#dialog-body input')));
+""")
