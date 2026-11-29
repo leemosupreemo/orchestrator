@@ -34,6 +34,29 @@ class ModelMetadata:
     api_model_id: str | None = None
     reasoning_effort: str | None = None
 
+# What the agent a model runs in can do, for matching work to models (compute placement design, "Model capabilities").
+# Quality tiers rank only the models able to do the work.
+ABILITIES = ("repo_read", "file_edit", "shell", "structured_output", "vision", "long_context", "network", "tool_calling")
+# Run through `ollama run`: the model answers in text and has no tools, so it can't read or change the repository.
+TEXT_ONLY_FAMILIES = frozenset({"ollama", "qwen"})
+_AGENT_ABILITIES = frozenset({"repo_read", "file_edit", "shell", "structured_output", "network", "tool_calling"})
+
+
+def abilities(model: ModelMetadata) -> frozenset[str]:
+    """What `model` can do where Orchestrator runs it. Coding CLIs (Claude Code, Codex, Antigravity, OpenCode, Poolside,
+    Copilot, Hermes) are agents with repository, editing and shell tools; text-only local models only answer."""
+    found = {"structured_output"} if model.family in TEXT_ONLY_FAMILIES else set(_AGENT_ABILITIES)
+    if ModelCapability.VISION in model.capabilities:
+        found.add("vision")
+    if ModelCapability.CONTEXT in model.capabilities:
+        found.add("long_context")
+    return frozenset(found)
+
+
+def can_edit_files(model: ModelMetadata) -> bool:
+    return "file_edit" in abilities(model)
+
+
 @dataclass
 class DiscoveryResult:
     models: list[ModelMetadata]

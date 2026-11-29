@@ -650,3 +650,33 @@ class FreeModelNamingTests(unittest.TestCase):
         for model_id in ("qwen-3.7-max", "opencode/qwen-3.7-max"):
             with self.subTest(model=model_id):
                 self.assertEqual(project_chat.classify(get_model(model_id)), "balanced")
+
+
+class ModelAbilityTests(unittest.TestCase):
+    """What the agent each model runs in can do: eligibility for work comes from abilities, quality only ranks."""
+
+    def test_coding_agents_can_read_edit_and_run_commands(self):
+        for model_id in ("claude-opus-4-8", "gemini-3.5-pro", "opencode/big-pickle", "pool", "copilot", "hermes"):
+            model = model_registry.get_model(model_id)
+            if model is None:
+                continue
+            with self.subTest(model=model_id):
+                self.assertTrue({"repo_read", "file_edit", "shell", "structured_output"} <= model_registry.abilities(model))
+                self.assertTrue(model_registry.can_edit_files(model))
+
+    def test_text_only_local_models_only_answer(self):
+        for model_id in ("qwen2.5-coder", "qwen-3.7-max"):
+            with self.subTest(model=model_id):
+                model = model_registry.get_model(model_id)
+                self.assertEqual(model_registry.abilities(model) - {"long_context", "vision"}, {"structured_output"})
+                self.assertFalse(model_registry.can_edit_files(model))
+        # The same model through OpenCode is an agent, so it can edit.
+        self.assertTrue(model_registry.can_edit_files(model_registry.get_model("opencode/qwen-3.7-max")))
+
+    def test_vision_and_long_context_come_from_the_model(self):
+        meta = model_registry.ModelMetadata(id="x", family="claude", tier=model_registry.ModelTier.HIGH,
+                                            capabilities=[model_registry.ModelCapability.VISION, model_registry.ModelCapability.CONTEXT])
+        self.assertTrue({"vision", "long_context"} <= model_registry.abilities(meta))
+        plain = model_registry.ModelMetadata(id="y", family="claude", tier=model_registry.ModelTier.HIGH)
+        self.assertFalse({"vision", "long_context"} & model_registry.abilities(plain))
+        self.assertTrue(model_registry.abilities(plain) <= set(model_registry.ABILITIES))

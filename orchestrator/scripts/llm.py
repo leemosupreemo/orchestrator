@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 from common import CONFIG_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
-from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here
+from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files
 from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import usage_limits
 from orchestrator.model_attempts import AttemptAudit
@@ -230,7 +230,7 @@ def _free_only_choice(model: str, allowed_models: list[str] | None, role: str | 
     ready = set(models_ready_here(ROOT))
     edits = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
     free = [m.id for m in get_free_models() if m.id in ready and model_usable(m)
-            and not (edits and m.family in {"ollama", "qwen"})]  # text-only local CLIs can't change files
+            and not (edits and not can_edit_files(m))]  # text-only local CLIs can't change files
     if not free:
         raise RuntimeError(f"No model could answer: {FREE_ONLY_ENV} is on and no free model is ready for this step.")
     resolve = lambda mid: meta.id if (meta := get_model(mid)) else mid
@@ -295,7 +295,7 @@ def _auth_fallback_models(
         m = get_model(mid)
         if not m or not model_usable(m):
             continue
-        if role in (ModelRole.BUILDER, ModelRole.DEBUGGER) and m.family in {"ollama", "qwen"}:
+        if role in (ModelRole.BUILDER, ModelRole.DEBUGGER) and not can_edit_files(m):
             continue  # text-only local CLIs have no file-editing tools and cannot modify the repository
         if set(m.required_clis) & failed_clis:
             continue
