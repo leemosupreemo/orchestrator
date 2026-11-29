@@ -14,9 +14,10 @@ Orchestrator account can match (compute placement design, "AI tools and quota po
 Identity sources, preferring each tool's own commands:
 - Claude Code: `claude auth status --json` (sign-in method, API provider, organisation).
 - Codex: `~/.codex/auth.json` (`auth_mode`, and the ChatGPT account id when signed in with ChatGPT).
-- Gemini CLI and Antigravity: the Google sign-in in `~/.gemini` (auth type from `settings.json`, account from
-  `google_accounts.json`). They are separate products, so separate pools.
-- Everything else (API keys, OpenCode, Poolside, Copilot): unknown, for the person to group by hand.
+- Gemini CLI: the Google sign-in in `~/.gemini` (auth type from `settings.json`, account from `google_accounts.json`).
+- Everything else: unknown, for the person to group by hand. That includes API keys, OpenCode, Poolside, Copilot, and
+  Antigravity, which keeps its sign-in in its own store: the Gemini CLI's account file may be a different Google account,
+  and a wrong match would hold a subscription that still has usage.
 Ollama runs on this computer and has no pool.
 """
 from __future__ import annotations
@@ -106,7 +107,7 @@ def identity(cli: str, run: Runner = subprocess.run, home: Path | None = None) -
         return _claude(run)
     if cli == "codex":
         return _codex(home)
-    if cli in ("gemini", "agy"):
+    if cli == "gemini":
         return _google(home)
     return None
 

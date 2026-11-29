@@ -64,12 +64,11 @@ class PoolIdentityTests(unittest.TestCase):
         self.write(".codex/auth.json", {"auth_mode": "apikey", "OPENAI_API_KEY": "sk-not-real"})
         self.assertEqual(self.pool("codex"), {"id": None, "how": "unknown"})
 
-    def test_gemini_and_antigravity_on_one_google_account_are_separate_products(self):
+    def test_gemini_is_identified_by_its_google_sign_in_but_antigravity_is_not_guessed_from_it(self):
         self.write(".gemini/settings.json", {"security": {"auth": {"selectedType": "oauth-personal"}}})
         self.write(".gemini/google_accounts.json", {"active": "person@example.com"})
-        gemini, agy = self.pool("gemini"), self.pool("agy")
-        self.assertEqual((gemini["how"], agy["how"]), ("auto", "auto"))
-        self.assertNotEqual(gemini["id"], agy["id"])
+        self.assertEqual(self.pool("gemini")["how"], "auto")
+        self.assertEqual(self.pool("agy"), {"id": None, "how": "unknown"})  # its own sign-in may be another account
         self.write(".gemini/settings.json", {"security": {"auth": {"selectedType": "gemini-api-key"}}})
         self.assertEqual(self.pool("gemini")["how"], "unknown")
 

@@ -49,8 +49,7 @@ def _tool_env() -> dict[str, str]:
     """PATH with the folders installers use (Homebrew and the like): an SSH shell's PATH often has only the system's."""
     import os
     from orchestrator.ai_providers import tool_path
-    extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/share/dotnet", str(Path.home() / ".dotnet")]
-    return {**os.environ, "PATH": os.pathsep.join([tool_path(), *extra])}
+    return {**os.environ, "PATH": tool_path()}
 
 
 def _first_line(run: Runner, argv: list[str], cwd: Path) -> str | None:
