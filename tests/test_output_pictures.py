@@ -66,7 +66,11 @@ assert.strictEqual(outputPicturesCard([{path: 'output/job-1/test.log'}]), '');
 """
         result = subprocess.run(["node", "-e", script, str(APP)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("${outputPicturesCard(outputs)}", APP.read_text())
+        app_src = APP.read_text()
+        self.assertIn("${outputPicturesCard(outputs)}", app_src)
+        job_page = app_src[app_src.index("pages.job = async"):app_src.index("pages.activity = async")]
+        self.assertLess(job_page.index('id="job-hero"'), job_page.index("${outputPicturesCard(outputs)}"))
+        self.assertLess(job_page.index("${outputPicturesCard(outputs)}"), job_page.index("${jobRunsCard("))
 
     def test_project_checks_are_told_where_the_jobs_output_goes(self):
         import run_build_and_tests as rbt

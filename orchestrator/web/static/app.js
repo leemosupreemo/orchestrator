@@ -7748,6 +7748,8 @@ pages.job = async ([id]) => {
         ${machineDiskLineHtml}
       </section>`}
 
+      ${outputPicturesCard(outputs)}
+
       ${unvalidatedTestsHtml}
       ${defectsHtml}
       ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : data.blockers, data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
@@ -7796,8 +7798,6 @@ pages.job = async ([id]) => {
       </section>
 
       ${uxReviewCard(s, data.ux_review, visualChecks)}
-
-      ${outputPicturesCard(outputs)}
 
       ${jobDocsOutlineHtml({ s, featureName, docFilesChanged, otherDocs, docsIndex, relatedDocs: data.related_docs || [] })}
 
