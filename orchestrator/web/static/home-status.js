@@ -11,7 +11,8 @@
   const NON_JOB_RUN_ACTIONS = new Set(["dev_preview", "ai_connect", "export_job", "console"]);
 
   const stamp = (j) => {
-    const raw = j.updated || j.completed_at || j.updated_at || j.created || j.created_at;
+    // `worked` is when work happened; `updated` can be only when the file last changed (a restore or sync)
+    const raw = j.worked || j.updated || j.completed_at || j.updated_at || j.created || j.created_at;
     return Number(raw) || Date.parse(raw) / 1000 || 0;
   };
   const runStamp = (r) => {

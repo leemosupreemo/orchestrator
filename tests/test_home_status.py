@@ -176,6 +176,25 @@ class HomeStatusApiTests(ServerTestCase):
         self.assertEqual(detail['summary']['state']['label'], 'Completed')
         self.assertIsNone(detail['summary']['state']['next'])
 
+    def test_a_restore_or_sync_does_not_make_old_work_the_newest(self):
+        from orchestrator.web import server as ui
+        archive_dir = ui.jobs_dir(self.root) / 'archive'
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        (archive_dir / '20261127-feature-20.json').write_text(json.dumps({
+            'job_id': '20261127-feature-20', 'status': 'completed', 'completed_at': '2026-11-27T21:03:06',
+        }))
+        # Brought back just now, so its file is brand new, but nothing has happened to it since it was made.
+        (ui.jobs_dir(self.root) / '20261127-grounding.json').write_text(json.dumps({
+            'job_id': '20261127-grounding', 'status': 'completed', 'updated_at': '2026-11-27T15:40:30',
+            'restored_at': 1795917345.0,
+        }))
+        _, active = self.request('GET', '/api/jobs')
+        _, archived = self.request('GET', '/api/jobs/archived')
+        restored = next(j for j in active['jobs'] if j['id'] == '20261127-grounding')
+        done = next(j for j in archived['archived'] if j['id'] == '20261127-feature-20')
+        self.assertLess(restored['worked'], done['updated'])
+        self.assertGreater(restored['updated'], restored['worked'])  # "Last modified" still follows the file
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeStatusRenderTests(unittest.TestCase):
@@ -276,6 +295,16 @@ class HomeStatusRenderTests(unittest.TestCase):
         })
         self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-fail">Wind tuning</a> <span class="muted">· Failed · 1h ago</span></span>', html)
         self.assertIn('<strong>Last success</strong><span><a href="#/jobs/j-arch">Denser grass</a> <span class="muted">· Completed · 4h ago</span></span>', html)
+
+    def test_last_job_run_goes_by_when_work_happened_not_when_the_file_changed(self):
+        html = self.render({
+            'jobs': [{**self.job('j-restored', 'Grounding checks', 'completed', 1, 'Completed', 'done'),
+                      'worked': self.NOW - 30 * 3600}],
+            'archived': [{'id': 'j-arch', 'title': 'Denser grass', 'status': 'completed', 'updated': self.NOW - 4 * 3600}],
+            'runs': [],
+            'now': self.NOW,
+        })
+        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-arch">Denser grass</a> <span class="muted">· Completed · 4h ago</span></span>', html)
 
     def test_run_history_fallback_shows_when_no_job_record_has_run_status(self):
         html = self.render({

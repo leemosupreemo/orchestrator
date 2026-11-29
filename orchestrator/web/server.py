@@ -1947,18 +1947,41 @@ def jira_for_epics(root: Path) -> "integrations.Jira":
     return integrations.Jira(creds)
 
 
+def _last_run_times(root: Path) -> dict[str, float]:
+    """{job id: when its latest run of actual job work ended (or started, while it's going)}."""
+    out: dict[str, float] = {}
+    for rec in job_runs.recorded(runtime_dir(root)):
+        jid = str(rec.get("job") or "")
+        if jid and rec.get("action") not in ("dev_preview", "ai_connect", "export_job", "console"):
+            ts = float(rec.get("ended") or rec.get("started") or 0)
+            if ts > out.get(jid, 0.0):
+                out[jid] = ts
+    return out
+
+
+def _worked_at(job: dict[str, Any], run_ts: float) -> float:
+    """When a job was last worked on, from what it records; 0 when it records nothing. Not the file's time, which a
+    sync, an import or a restore resets."""
+    completed_ts = account._stamp(job.get("completed_at")) if job.get("status") == "completed" else 0.0
+    updated_ts = account._stamp(job.get("updated_at")) or account._stamp(job.get("created_at"))
+    return max(run_ts, completed_ts, updated_ts)
+
+
 def list_jobs(root: Path) -> list[dict[str, Any]]:
     directory = jobs_dir(root)
     if not directory.exists():
         return []
     names = _feature_names(root)
+    run_ts_by_job = _last_run_times(root)
     jobs = []
     for path in directory.glob("*.json"):
         if re.search(r"_task_\d+$", path.stem):  # scratch copy the worker makes per task; not a job
             continue
         job = read_json_file(path)
         if job:
-            jobs.append(job_summary(path, job, names))
+            summary = job_summary(path, job, names)
+            summary["worked"] = _worked_at(job, run_ts_by_job.get(path.stem, 0.0)) or summary["updated"]
+            jobs.append(summary)
     return sorted(jobs, key=lambda j: j["updated"], reverse=True)
 
 
@@ -6032,13 +6055,7 @@ def archived_jobs(root: Path) -> list[dict[str, Any]]:
     if not folder.is_dir():
         return []
     non_run = {"planned", "designing", "backlog", "scheduled", "unknown", "", "archived"}
-    run_ts_by_job: dict[str, float] = {}
-    for rec in job_runs.recorded(runtime_dir(root)):
-        jid = str(rec.get("job") or "")
-        if jid and rec.get("action") not in ("dev_preview", "ai_connect", "export_job", "console"):
-            ts = float(rec.get("ended") or rec.get("started") or 0)
-            if ts > run_ts_by_job.get(jid, 0.0):
-                run_ts_by_job[jid] = ts
+    run_ts_by_job = _last_run_times(root)
     items = []
     for f in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         data = read_json_file(f)
@@ -6056,9 +6073,7 @@ def archived_jobs(root: Path) -> list[dict[str, Any]]:
                 ))
             )
         )
-        completed_ts = account._stamp(data.get("completed_at")) if raw_status == "completed" else 0.0
-        updated_ts = account._stamp(data.get("updated_at")) or account._stamp(data.get("created_at"))
-        work_ts = max(job_run_ts, completed_ts, updated_ts) or f.stat().st_mtime
+        work_ts = _worked_at(data, job_run_ts) or f.stat().st_mtime
         if raw_status == "completed":
             outcome = "Completed"
         elif prior_status == "review-needed":
