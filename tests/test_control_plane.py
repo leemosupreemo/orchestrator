@@ -1195,3 +1195,48 @@ class UsagePoolTests(PlaneCase):
 
     def test_an_older_computer_without_pools_is_unaffected(self):
         self.assertNotIn("pools", self.beat(*self.pair())[1])
+
+
+class InventoryTests(PlaneCase):
+    """What each computer can offer reaches its owner's Computers page, whitelisted and bounded."""
+    SUMMARY = {"at": 1000.0, "chip": "M1", "cores": 8, "memory_gb": 16.0, "memory_pressure": "warning", "available_gb": 4.2,
+               "swapping": False, "load": 3.5, "thermal": "nominal", "power": "battery", "battery": 27, "low_power": True,
+               "in_use": True, "disk_free_gb": 44.2, "busy": {"builds": 1, "simulators": 0, "unity_editors": 0},
+               "tools": [{"id": "claude", "kind": "paid", "signed_in": True, "pool": "auto"},
+                         {"id": "ollama", "kind": "local", "signed_in": True, "pool": "local"}],
+               "local_models": {"installed": 6, "loaded_gb": 0.0}}
+
+    def beat_inventory(self, machine, secret, inventory):
+        return self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "inventory": inventory},
+                         machine_auth=f"Machine {machine}:{secret}")
+
+    def listed(self):
+        return self.call("GET", "/cp/machines", user="alice-token")[1]["machines"][0]["inventory"]
+
+    def test_the_owner_sees_what_each_computer_can_offer(self):
+        self.clock.t = 2000.0
+        self.beat_inventory(*self.pair(), self.SUMMARY)
+        shown = self.listed()
+        for key in ("chip", "cores", "memory_pressure", "power", "battery", "in_use", "busy", "tools", "local_models"):
+            self.assertEqual(shown[key], self.SUMMARY[key], key)
+
+    def test_anything_unexpected_is_dropped_or_bounded(self):
+        self.clock.t = 2000.0
+        bad = {**self.SUMMARY, "at": 99_999_999.0, "chip": "x" * 200, "memory_pressure": "on fire", "battery": 900,
+               "email": "a@b.c", "path": "/Users/me", "busy": {"builds": -1, "other": 3},
+               "tools": [{"id": "claude", "kind": "paid", "signed_in": "yes", "pool": "pool_abc", "account": "secret"},
+                         {"id": "../etc", "kind": "paid"}, {"id": "x", "kind": "unlimited"}]}
+        self.beat_inventory(*self.pair(), bad)
+        shown = self.listed()
+        self.assertEqual(shown["at"], 2000.0)
+        self.assertEqual(len(shown["chip"]), 40)
+        self.assertEqual(shown["memory_pressure"], "unknown")
+        self.assertIsNone(shown["battery"])
+        self.assertNotIn("email", shown)
+        self.assertNotIn("path", shown)
+        self.assertEqual(shown["busy"], {})
+        self.assertEqual(shown["tools"], [{"id": "claude", "kind": "paid", "signed_in": False, "pool": None}])
+
+    def test_a_computer_that_sends_no_inventory_keeps_an_empty_one(self):
+        self.beat(*self.pair())
+        self.assertEqual(self.listed(), {})

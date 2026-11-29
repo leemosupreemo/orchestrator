@@ -59,6 +59,15 @@ same AI subscription share usage holds (`orchestrator/usage_pools.py`, compute p
 - So the control plane can tell that two computers share a subscription (pseudonymous), not whose subscription it is.
   Computers on different Orchestrator accounts never match, even on the same subscription.
 
+## What each computer can offer
+
+The heartbeat also carries a short summary of the computer's inventory (`orchestrator/inventory.py` `summary`), kept as the
+latest values on its record and shown to its owner on the Computers page: chip, cores, memory and memory pressure, load,
+thermal state, power source and battery, whether it's in use (not for how long), free disk, how many builds, simulators
+and Unity editors are running, each AI tool's kind (paid, free with a cap, local), whether it's signed in and whether its
+usage pool is known, and how many local models are installed and how much memory they hold. No paths, model names,
+account ids or project names. Every field is whitelisted and bounded on arrival (`_inventory`).
+
 ## Jobs across computers
 
 With the heartbeat, each computer sends a snapshot of its recent jobs (`machine/sync`), carrying each job's state as its own job page shows it and the run working on it now. It is rebuilt every 10 seconds and sent when it changes, so other computers see a job pause, finish or move on within seconds. The snapshot is a read-only copy: the computer running a job is its only source of truth, and **Continue here** moves a job rather than copying it. See [Job recovery and ownership](job-recovery.md). When a snapshot shows a job imported from another of the owner's computers, the control plane records the move on that computer (`moved_jobs`) and returns it in its heartbeat reply, so it stops working on its copy.

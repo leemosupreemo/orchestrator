@@ -151,3 +151,25 @@ class RefreshTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SummaryTests(unittest.TestCase):
+    def test_the_heartbeat_summary_says_what_is_on_offer_without_paths_ids_or_idle_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            current = inventory.snapshot(runner(OUTPUTS), now=1000.0, loadavg=lambda: (3.5, 2.75, 2.0), volumes=[Path(tmp)])
+        current["ai"] = inventory.ai_tools(PROVIDERS, {"claude", "ollama"}, {"claude", "ollama"}, [],
+                                           [{"tag": "qwen3:8b", "size_bytes": 5}], [{"name": "qwen3:8b", "size_vram": 2 * 1024 ** 3}],
+                                           {"claude": {"id": "pool_" + "a" * 32, "how": "auto"}})
+        s = inventory.summary(current)
+        self.assertEqual((s["chip"], s["cores"], s["memory_gb"], s["memory_pressure"]), ("M1", 8, 16.0, "warning"))
+        self.assertEqual((s["power"], s["battery"], s["low_power"], s["in_use"]), ("battery", 27, True, False))
+        self.assertEqual(s["busy"], {"builds": 1, "simulators": 1, "unity_editors": 1})
+        self.assertEqual(s["tools"], [{"id": "claude", "kind": "paid", "signed_in": True, "pool": "auto"},
+                                      {"id": "ollama", "kind": "local", "signed_in": True, "pool": "local"}])
+        self.assertEqual(s["local_models"], {"installed": 1, "loaded_gb": 2.0})
+        text = json.dumps(s)
+        for leaked in ("pool_", "qwen3", tmp, "idle_seconds", "615"):
+            self.assertNotIn(leaked, text)
+
+    def test_no_snapshot_no_summary(self):
+        self.assertIsNone(inventory.summary({}))

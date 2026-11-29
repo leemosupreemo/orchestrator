@@ -280,3 +280,32 @@ def refresh(file: Path | None = None, run: Runner = subprocess.run,
 
 if __name__ == "__main__":
     print(json.dumps(refresh(), indent=2))
+
+
+def summary(current: dict[str, Any]) -> dict[str, Any] | None:
+    """The short form the heartbeat sends, for the person's other computers and the Computers page: what this computer
+    can offer, without paths, account ids, model names or how long the person has been away (only whether it's in use)."""
+    if not current.get("at"):
+        return None
+    hardware, memory, power = current.get("hardware") or {}, current.get("memory") or {}, current.get("power") or {}
+    ai = current.get("ai") or {}
+    gb = lambda value: round(value / 1024 ** 3, 1) if isinstance(value, (int, float)) else None
+    disks = [d.get("free_bytes") for d in current.get("disk") or [] if isinstance(d.get("free_bytes"), int)]
+    idle = current.get("idle_seconds")
+    rate = memory.get("swapouts_per_minute")
+    loaded = [m.get("memory_bytes") or 0 for m in (ai.get("local_models") or {}).get("loaded") or []]
+    return {
+        "at": current["at"],
+        "chip": hardware.get("chip"), "cores": hardware.get("cores"), "memory_gb": gb(hardware.get("memory_bytes")),
+        "memory_pressure": memory.get("pressure"), "available_gb": gb(memory.get("available_bytes")),
+        "swapping": None if rate is None else rate > 100,
+        "load": (current.get("cpu") or {}).get("load_5m"), "thermal": current.get("thermal"),
+        "power": power.get("source"), "battery": power.get("battery_percent"), "low_power": power.get("low_power_mode"),
+        "in_use": None if idle is None else idle < 300,
+        "disk_free_gb": gb(min(disks)) if disks else None,
+        "busy": {k: v for k, v in (current.get("activity") or {}).items() if k != "ollama"},
+        "tools": [{"id": t["id"], "kind": t["kind"], "signed_in": t["signed_in"], "pool": (t.get("pool") or {}).get("how")}
+                  for t in ai.get("tools") or [] if t.get("installed")],
+        "local_models": {"installed": len((ai.get("local_models") or {}).get("installed") or []),
+                         "loaded_gb": gb(sum(loaded)) if loaded else 0.0},
+    }

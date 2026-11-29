@@ -79,6 +79,12 @@ STATE_KEY_RE = re.compile(r"^[0-9a-f]{32}$")
 POOL_ID_RE = re.compile(r"^pool_[0-9a-f]{32}$")
 MAX_POOLS = 16            # pools one computer reports
 MAX_POOL_HOLD = 7 * 86400  # a hold further away than this is ignored
+# What a computer can offer (orchestrator/inventory.py summary): hardware, load, power, AI tool kinds. Kept as the latest
+# values only, for the owner's Computers page and later for placing work. Every field is whitelisted and bounded.
+INVENTORY_LEVELS = {"memory_pressure": {"normal", "warning", "critical", "unknown"}, "thermal": {"nominal", "throttled", "unknown"},
+                    "power": {"ac", "battery", "unknown"}}
+TOOL_KINDS = {"paid", "free_capped", "local"}
+TOOL_POOLS = {"auto", "unknown", "local", "manual"}
 STATE_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_JOB_ARCHIVES = 300  # the newest archive or restore of each job, per account, for every computer's heartbeat reply
 MAX_DEVICES_PER_USER = 20
@@ -131,6 +137,40 @@ class Pusher(Protocol):
         """Deliver to each token; return the tokens that are gone for good (uninstalled, revoked) so they can be dropped."""
         ...
 
+
+
+def _inventory(value: Any, now: float) -> dict[str, Any]:
+    """The whitelisted, bounded form of a computer's inventory summary; anything else is dropped."""
+    if not isinstance(value, dict):
+        return {}
+
+    def number(key: str, low: float, high: float) -> float | None:
+        v = value.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high else None
+
+    def flag(key: str) -> bool | None:
+        return value[key] if type(value.get(key)) is bool else None
+
+    out: dict[str, Any] = {"at": min(number("at", 0, now + 60) or now, now), "chip": _clean(value.get("chip"), 40),
+                           "cores": number("cores", 1, 1024), "memory_gb": number("memory_gb", 0, 4096),
+                           "available_gb": number("available_gb", 0, 4096), "load": number("load", 0, 4096),
+                           "battery": number("battery", 0, 100), "disk_free_gb": number("disk_free_gb", 0, 1_000_000),
+                           "swapping": flag("swapping"), "low_power": flag("low_power"), "in_use": flag("in_use")}
+    for key, allowed in INVENTORY_LEVELS.items():
+        out[key] = value.get(key) if value.get(key) in allowed else "unknown"
+    busy = value.get("busy") if isinstance(value.get("busy"), dict) else {}
+    out["busy"] = {k: int(busy[k]) for k in ("builds", "simulators", "unity_editors")
+                   if isinstance(busy.get(k), int) and not isinstance(busy.get(k), bool) and 0 <= busy[k] <= 999}
+    tools = value.get("tools") if isinstance(value.get("tools"), list) else []
+    out["tools"] = [{"id": _clean(t.get("id"), 20), "kind": t.get("kind"), "signed_in": t.get("signed_in") is True,
+                     "pool": t.get("pool") if t.get("pool") in TOOL_POOLS else None}
+                    for t in tools[:16] if isinstance(t, dict) and t.get("kind") in TOOL_KINDS
+                    and re.fullmatch(r"[a-z0-9_-]{1,20}", str(t.get("id") or ""))]
+    models = value.get("local_models") if isinstance(value.get("local_models"), dict) else {}
+    installed, loaded = models.get("installed"), models.get("loaded_gb")
+    out["local_models"] = {"installed": installed if isinstance(installed, int) and 0 <= installed <= 999 else 0,
+                           "loaded_gb": float(loaded) if isinstance(loaded, (int, float)) and 0 <= loaded <= 4096 else 0.0}
+    return out
 
 class MemoryStore:
     """A Store in a dict, for tests and the local emulator-free dev server."""
@@ -379,6 +419,8 @@ class ControlPlane:
                                   "api_version": api_version, "updatable": body.get("packaged") is True,
                                   "update_control": 1 if body.get("packaged") is True and type(body.get("update_control")) is int and body["update_control"] == 1 else 0,
                                   "capabilities": self._capabilities(body.get("capabilities"))}
+        if "inventory" in body:
+            fields["inventory"] = _inventory(body.get("inventory"), self.now())
         for key, limit in (("version", 40), ("name", 80), ("os", 40)):
             if body.get(key):
                 fields[key] = _clean(body[key], limit)
@@ -928,7 +970,8 @@ class ControlPlane:
                 "update_control": machine.get("update_control", 0),
                 "capabilities": self._capabilities(machine.get("capabilities")),
                 "update_operation": self._update_operation(machine_id),
-                "readiness": machine.get("readiness") or {}}
+                "readiness": machine.get("readiness") or {},
+                "inventory": machine.get("inventory") or {}}
 
     def _owned(self, user: dict[str, Any], machine_id: Any) -> tuple[str, dict[str, Any]]:
         machine_id = str(machine_id or "")
