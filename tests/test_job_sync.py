@@ -311,6 +311,68 @@ class JobSyncTests(TwoComputers):
         self.assertEqual(self.remote_entry("job-1")["status"], "completed")
         self.assertEqual(self.remote_entry("job-1")["state"]["label"], "Completed")
 
+    def test_newest_check_pictures_and_completed_shared_job_open_on_another_computer(self):
+        import os
+        from orchestrator.web import server as web_server
+
+        studio_rt = self.root["studio"] / ".orchestrator"
+        # Older retry folder (must NOT be pushed) + newest before/after set in _task_2 (MUST be pushed)
+        older = studio_rt / "output" / "job-1_task_2" / "vegetation" / "20261127-202000" / "after"
+        older.mkdir(parents=True)
+        (older / "grassland.png").write_bytes(b"\x89PNG-old")
+        os.utime(older / "grassland.png", (1795830000.0, 1795830000.0))
+
+        for side in ("before", "after"):
+            d = studio_rt / "output" / "job-1_task_2" / "vegetation" / "20261127-205816" / side
+            d.mkdir(parents=True)
+            for name in ("grassland.png", "meadow.png"):
+                p = d / name
+                p.write_bytes(f"\x89PNG-{side}-{name}".encode("utf-8"))
+                os.utime(p, (1795834900.0, 1795834900.0))
+
+        brief = studio_rt / "output" / "job-1" / "brief.md"
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        brief.write_text("# Vegetation brief\nGreener grass in Camelot Hills.\n", encoding="utf-8")
+
+        completed_doc = {
+            "job_id": "job-1",
+            "title": "[World Vegetation] Denser, greener grass",
+            "type": "feature-plan",
+            "status": "completed",
+            "owner_epoch": 1,
+            "updated_at": "2026-11-27T21:01:01",
+            "completed_at": "2026-11-27T21:03:06",
+            "archived_at": 1795834986.0,
+            "plan": {"summary": "Tune habitats", "tasks": [{"title": "Tune flora"}]},
+        }
+        (studio_rt / "jobs" / "archive" / "job-1.json").write_text(json.dumps(completed_doc))
+        self.assertEqual(self.sync("studio")["outcome"], "pushed")
+
+        tree = git(self.remote, "ls-tree", "-r", "--name-only", state_ref.REF).split()
+        pic_entries = [t for t in tree if t.startswith("job-pictures/")]
+        self.assertEqual(len(pic_entries), 4)
+        self.assertTrue(all("20261127-205816" in t for t in pic_entries))
+        self.assertFalse(any("20261127-202000" in t for t in pic_entries))
+
+        # Laptop never had a local job-1.json: syncing pulls the 4 check pictures and lets #/jobs/job-1 open directly
+        self.assertEqual(self.sync("laptop")["outcome"], "idle")
+        shared = job_sync.shared_jobs(self.root["laptop"], "Laptop")["jobs"]
+        self.assertEqual(len(shared), 1)
+        self.assertEqual(shared[0]["status"], "completed")
+        self.assertEqual(shared[0]["state"]["label"], "Completed")
+
+        detail = web_server.job_detail(self.root["laptop"], "job-1")
+        self.assertTrue(detail["summary"]["archived"])
+        self.assertEqual(detail["summary"]["status"], "completed")
+        self.assertEqual(detail["summary"]["state"]["label"], "Completed")
+        self.assertTrue(any("Greener grass in Camelot Hills." in d.get("text", "") for d in detail["docs"]))
+        images = [o for o in detail["outputs"] if o.get("image")]
+        self.assertEqual(len(images), 4)
+        for img in images:
+            resolved = web_server.job_image(self.root["laptop"], img["image"])
+            self.assertIsNotNone(resolved)
+            self.assertTrue(resolved.is_file())
+
 
 class SharedJobsApiTests(ServerTestCase):
     def test_the_web_app_can_ask_for_shared_jobs(self):

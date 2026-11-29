@@ -1294,7 +1294,12 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
                     and not question_is_blocker(job.get("human_clarification_question")) else None,  # a blocker isn't asked as a question
         "tasks_total": len(tasks) if isinstance(tasks, list) else 0,
         "tasks_done": len(completed) if isinstance(completed, list) else 0,
-        "updated": path.stat().st_mtime,
+        "updated": path.stat().st_mtime if path.exists() else (
+            account._stamp(job.get("completed_at"))
+            or account._stamp(job.get("updated_at"))
+            or account._stamp(job.get("created_at"))
+            or 0.0
+        ),
         "tag": tag,
         "is_orchestrator_improvement": is_auto_improve,
         "submitted_for_inclusion": bool(job.get("submitted_for_inclusion")),
@@ -3020,9 +3025,33 @@ def job_problem_for(job: dict[str, Any], out_dir: Path) -> dict[str, Any] | None
         return None
 
 
+def _load_job_for_read(root: Path, job_id: str) -> tuple[Path, dict[str, Any]]:
+    try:
+        path = resolve_job_path(root, job_id, include_archived=True)
+        return path, read_json_file(path)
+    except UIError as exc:
+        if exc.status != HTTPStatus.NOT_FOUND:
+            raise
+    from orchestrator import job_sync
+    shared = job_sync.shared_job_record(root, job_id)
+    if not shared:
+        raise UIError("Job not found", HTTPStatus.NOT_FOUND)
+    if shared.get("_shared_runs"):
+        job_runs.import_synced(runtime_dir(root), shared["_shared_runs"],
+                               default_machine=str(shared.get("_shared_machine") or ""))
+    # Ensure any synced check pictures in fetched-state are materialized locally before rendering
+    head = state_ref.fetched(root)
+    if head:
+        job_sync._pull_pictures(root, head)
+    return jobs_dir(root) / "archive" / f"{job_id}.json", shared
+
+
 def job_detail(root: Path, job_id: str) -> dict[str, Any]:
-    path = resolve_job_path(root, job_id, include_archived=True)
-    job = read_json_file(path)
+    path, job = _load_job_for_read(root, job_id)
+    job = dict(job)
+    shared_brief = str(job.pop("_shared_brief", "") or "")
+    job.pop("_shared_runs", None)
+    job.pop("_shared_machine", None)
     out_parent = runtime_dir(root) / "output"
     out_dir = out_parent / job_id
     out_dirs = [d for d in [out_dir, *(sorted(out_parent.glob(f"{job_id}_task_*")) if out_parent.is_dir() else [])] if d.is_dir()]
@@ -3080,13 +3109,20 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         next_t = tasks[len(completed)]
         next_task = (next_t.get("name") or next_t.get("title") or next_t.get("description")) if isinstance(next_t, dict) else str(next_t)
 
+    if shared_brief and not (out_dir / "brief.md").is_file():
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "brief.md").write_text(shared_brief, encoding="utf-8")
+        except OSError:
+            pass
+    docs = job_documents(out_dir, root=root, job=job)
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     return {
         "summary": job_summary(path, job, _feature_names(root)),
         "job": job,
         "outputs": outputs,
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
-        "docs": job_documents(out_dir, root=root, job=job),
+        "docs": docs,
         "changes": job_changes(root, job),
         "links": github_links(root, job),
         "test_summary": test_summary,
@@ -9209,8 +9245,11 @@ class UIHandler(BaseHTTPRequestHandler):
             write_json_file(job_path, job)
             self._json({"ok": True, "test_cases": test_case_view(root, test_case_lib.job_cases(job), {c["id"] for c in test_case_lib.due_cases(job)})})
         elif method in ("GET", "POST") and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "brief":
-            job_path = resolve_job_path(root, parts[1], include_archived=(method == "GET"))
-            job = read_json_file(job_path)
+            if method == "GET":
+                job_path, job = _load_job_for_read(root, parts[1])
+            else:
+                job_path = resolve_job_path(root, parts[1])
+                job = read_json_file(job_path)
             out_dir = runtime_dir(root) / "output" / parts[1]
             brief_file = out_dir / "brief.md"
             if method == "POST":
@@ -9229,7 +9268,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 text = (brief_file.read_text(encoding="utf-8", errors="replace")
                         if query.get("full") == ["1"] and brief_file.is_file() else read_limited(brief_file))
                 if text is None:
-                    text = generate_job_brief(job)
+                    text = str(job.get("_shared_brief") or "") or generate_job_brief(job)
             try:
                 rel_path = str(brief_file.relative_to(root))
             except ValueError:
@@ -9589,7 +9628,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"blockers": job_blockers(root, job, refresh=True)})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "runs":
             # A job's runs on their own, for the run page: the job it belongs to and its sibling runs.
-            job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
+            _, job = _load_job_for_read(root, parts[1])
             self._json({"job": {"id": parts[1], "title": job.get("title") or parts[1], "status": job.get("status")},
                         **self._job_runs_view(root, parts[1], self._sessions_view(job_id=parts[1]), job)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "attach":

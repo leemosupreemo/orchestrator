@@ -26,7 +26,11 @@ from orchestrator import account, job_runs, model_outcomes, state_ref, sync_heal
 
 CHECK_SECONDS = 60
 JOBS_DIR = "jobs/"
+PICTURES_DIR = "job-pictures/"
 EVENTS = "job-events.json"
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_PICTURE_BYTES = 10 * 1024 * 1024
+MAX_PICTURES_PER_JOB = 8
 IGNORED_IN_COMPARISON = ("updated_at", "machine", "active_run")   # change by the minute without saying anything new
 _TASK_SCRATCH_RE = re.compile(r"_task_\d+$")
 MAX_BRIEF_CHARS = 64_000
@@ -105,6 +109,96 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
     return out
 
 
+def _picture_set_folder(rel_parts: tuple[str, ...]) -> tuple[str, ...]:
+    folder = rel_parts[:-1]
+    if folder and folder[-1] in ("before", "after"):
+        folder = folder[:-1]
+    return folder
+
+
+def _local_pictures(root: Path, job_ids: list[str]) -> dict[str, Path]:
+    """Newest check-picture set per job (matching `outputPicturesCard`), so every computer can show a job's Pictures card."""
+    out_parent = Path(root) / ".orchestrator" / "output"
+    if not out_parent.is_dir():
+        return {}
+    selected: dict[str, Path] = {}
+    for job_id in job_ids:
+        if _TASK_SCRATCH_RE.search(job_id):
+            continue
+        dirs = [d for d in [out_parent / job_id, *sorted(out_parent.glob(f"{job_id}_task_*"))] if d.is_dir()]
+        found: list[tuple[float, Path, Path, tuple[str, ...]]] = []
+        for d in dirs:
+            for f in d.rglob("*"):
+                try:
+                    if not f.is_file() or f.is_symlink() or f.suffix.lower() not in IMAGE_SUFFIXES:
+                        continue
+                    rel = f.relative_to(d)
+                    if not rel.parts or "ux-review" in rel.parts or any(p.startswith(".") or p == ".." for p in rel.parts):
+                        continue
+                    st = f.stat()
+                    if 0 < st.st_size <= MAX_PICTURE_BYTES:
+                        found.append((st.st_mtime, f, d, rel.parts))
+                except OSError:
+                    continue
+        if not found:
+            continue
+        found.sort(key=lambda item: item[0], reverse=True)
+        _, _, newest_dir, newest_parts = found[0]
+        target_folder = _picture_set_folder(newest_parts)
+        same_set = [
+            (f, parts)
+            for _, f, d, parts in found
+            if d == newest_dir and _picture_set_folder(parts) == target_folder
+        ][:MAX_PICTURES_PER_JOB]
+        for f, parts in same_set:
+            shared_key = f"{PICTURES_DIR}{job_id}/{'/'.join(parts)}"
+            selected[shared_key] = f
+    return selected
+
+
+def _pictures_to_push(root: Path, head: str | None, job_ids: list[str]) -> dict[str, bytes]:
+    there = set(state_ref.files(root, head, PICTURES_DIR))
+    out: dict[str, bytes] = {}
+    for shared, path in _local_pictures(root, job_ids).items():
+        if shared not in there:
+            try:
+                out[shared] = path.read_bytes()
+            except OSError:
+                continue
+    return out
+
+
+def _pull_pictures(root: Path, head: str | None) -> list[str]:
+    """Copy in shared check pictures this computer doesn't have yet (union; never overwrites local files)."""
+    pulled: list[str] = []
+    out_parent = Path(root) / ".orchestrator" / "output"
+    for shared in state_ref.files(root, head, PICTURES_DIR):
+        rest = shared.removeprefix(PICTURES_DIR)
+        parts = [p for p in rest.split("/") if p]
+        if len(parts) < 2:
+            continue
+        job_id, rel_parts = parts[0], parts[1:]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", job_id) or _TASK_SCRATCH_RE.search(job_id):
+            continue
+        if any(p.startswith(".") or p == ".." for p in rel_parts):
+            continue
+        if Path(rel_parts[-1]).suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        target = out_parent / job_id / Path(*rel_parts)
+        if target.exists():
+            continue
+        content = state_ref.read(root, head, shared)
+        if content is None or len(content) == 0 or len(content) > MAX_PICTURE_BYTES:
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            pulled.append(shared)
+        except OSError:
+            continue
+    return pulled
+
+
 def _remote_entry(root: Path, head: str | None, job_id: str) -> dict[str, Any] | None:
     raw = state_ref.read(root, head, f"{JOBS_DIR}{job_id}.json")
     try:
@@ -171,6 +265,7 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
     archived: list[str] = []
     for _ in range(3):
         head = state_ref.fetch(root)
+        _pull_pictures(root, head)
         mine = local_entries(root, name)
         changes: dict[str, bytes | None] = {}
         moves: dict[str, dict[str, Any]] = {}
@@ -191,6 +286,8 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
                 changes[f"{JOBS_DIR}{job_id}.json"] = json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
             elif account.job_epoch(theirs) > account.job_epoch(entry) and theirs.get("machine") not in ("", name) and entry.get("moved_to") != theirs.get("machine"):
                 moves[job_id] = {"to": theirs["machine"], "epoch": account.job_epoch(theirs)}
+        for pic_key, pic_bytes in _pictures_to_push(root, head, list(mine)).items():
+            changes[pic_key] = pic_bytes
         remote_events = _remote_events(root, head)
         events = _merged_events(_repo_archive_events(root), remote_events)
         for job_id, ev in events.items():
@@ -218,6 +315,7 @@ def shared_jobs(root: Path, name: str) -> dict[str, Any]:
     if not state_ref.sharing(root, "jobs"):
         return {"jobs": [], "synced_at": 0}
     head = state_ref.fetched(root)
+    events = _remote_events(root, head)
     out = []
     for path in state_ref.files(root, head, JOBS_DIR):
         job_id = path.removeprefix(JOBS_DIR).removesuffix(".json")
@@ -225,8 +323,64 @@ def shared_jobs(root: Path, name: str) -> dict[str, Any]:
             continue
         entry = _remote_entry(root, head, job_id)
         if entry and entry.get("machine") and entry.get("machine") != name:
+            ev = events.get(job_id) or {}
+            if ev.get("archived") is True and ev.get("completed") and entry.get("status") != "completed":
+                entry = {
+                    **entry,
+                    "status": "completed",
+                    "state": {"group": "done", "tone": "done", "label": "Completed", "reason": "Finished.", "next": None},
+                }
             out.append(entry)
     return {"jobs": out, "synced_at": state_ref.committed_at(root, head)}
+
+
+def shared_job_record(root: Path, job_id: str) -> dict[str, Any] | None:
+    """Reconstruct a read-only job record from `refs/orchestrator/fetched-state` when a synced job isn't stored locally."""
+    root = Path(root)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", job_id or "") or _TASK_SCRATCH_RE.search(job_id):
+        return None
+    if not state_ref.sharing(root, "jobs"):
+        return None
+    head = state_ref.fetched(root)
+    entry = _remote_entry(root, head, job_id)
+    if not entry:
+        return None
+    events = _remote_events(root, head)
+    ev = events.get(job_id) or {}
+    status = str(entry.get("status") or "planned")
+    if ev.get("archived") is True:
+        status = "completed" if (ev.get("completed") or status == "completed") else "archived"
+    tasks = entry.get("tasks") if isinstance(entry.get("tasks"), list) else []
+    extra = entry.get("extra") if isinstance(entry.get("extra"), dict) else {}
+    record = entry.get("record") if isinstance(entry.get("record"), dict) else {}
+    doc: dict[str, Any] = {
+        **record,
+        **extra,
+        "job_id": job_id,
+        "title": str(entry.get("title") or job_id),
+        "type": entry.get("type") or record.get("type") or "feature",
+        "status": status,
+        "branch": entry.get("branch"),
+        "base_branch": entry.get("base_branch") or "main",
+        "issue_number": entry.get("issue_number"),
+        "pr_number": entry.get("pr_number"),
+        "updated_at": entry.get("updated_at"),
+        "created_at": entry.get("created_at"),
+        "completed_task_indices": entry.get("completed_task_indices") or [],
+        "plan": {
+            **(record.get("plan") if isinstance(record.get("plan"), dict) else {}),
+            "summary": entry.get("summary") or (record.get("plan") or {}).get("summary") or "",
+            "tasks": tasks,
+        },
+    }
+    if isinstance(entry.get("verification"), dict):
+        doc["verification"] = entry["verification"]
+    if entry.get("brief_md"):
+        doc["_shared_brief"] = str(entry["brief_md"])
+    if isinstance(entry.get("runs"), list) and entry["runs"]:
+        doc["_shared_runs"] = entry["runs"]
+        doc["_shared_machine"] = str(entry.get("machine") or "")
+    return doc
 
 
 def run_round(root: Path | None, running: set[str] | None = None) -> int:
