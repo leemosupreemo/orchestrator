@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 import os
 import re
 import shlex
@@ -448,6 +449,7 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     # Call LLM
     print_phase("agent_thinking", subtext="proposing debug fix")
     try:
+        repair_started = time.monotonic()
         raw_output, actual_model, session_id = run_llm(
             job["reviewer"], 
             full_prompt, 
@@ -468,6 +470,10 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
             job["status"] = "human-needed"
         write_json(job_path, job)
         raise
+
+    from orchestrator import step_timings
+    step_timings.record(OUTPUT_DIR.parent, job, "ai", time.monotonic() - repair_started, ok=True, model=actual_model,
+                        attempt="repair", role="debugger")
 
     # Track session IDs in the job
     if "llm_sessions" not in job:

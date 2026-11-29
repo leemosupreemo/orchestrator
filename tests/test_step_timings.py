@@ -1,0 +1,59 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from orchestrator import step_timings
+
+JOB = {"job_id": "20261129-feature_task_2", "task_of": "20261129-feature", "type": "feature-plan",
+       "plan": {"tasks": [{"title": "a"}, {"title": "b", "complexity": "small"}], "summary": "secret plan text"}}
+
+
+class StepTimingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runtime = Path(self.tmp.name)
+        self.patch = patch.object(step_timings, "computer", lambda: "Pro")
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_a_step_is_recorded_with_its_task_size_computer_and_model(self):
+        step_timings.record(self.runtime, JOB, "ai", 42.123, ok=True, model="claude-opus", attempt="first", role="builder")
+        [row] = step_timings.load(self.runtime)
+        self.assertEqual({k: row[k] for k in ("job", "task", "step", "seconds", "ok", "computer", "model", "attempt", "size", "role")},
+                         {"job": "20261129-feature", "task": 2, "step": "ai", "seconds": 42.12, "ok": True, "computer": "Pro",
+                          "model": "claude-opus", "attempt": "first", "size": "small", "role": "builder"})
+
+    def test_nothing_about_the_projects_content_is_kept(self):
+        step_timings.record(self.runtime, JOB, "build", 3.0, ok=False, output=["lines"], files={"a": 1})
+        text = step_timings.path(self.runtime).read_text()
+        self.assertNotIn("secret plan text", text)
+        self.assertNotIn("lines", text)  # only plain values are kept
+
+    def test_a_whole_job_has_no_task_number(self):
+        step_timings.record(self.runtime, {"job_id": "j1", "type": "bug-fix"}, "test", 10, ok=True, full_suite=True)
+        row = step_timings.load(self.runtime)[0]
+        self.assertEqual((row["job"], row["task"], row["size"], row["full_suite"]), ("j1", None, None, True))
+
+    def test_the_file_keeps_only_its_newest_lines(self):
+        with patch.object(step_timings, "MAX_LINES", 5):
+            for i in range(40):
+                step_timings.record(self.runtime, {"job_id": f"j{i}"}, "build", i)
+        rows = step_timings.load(self.runtime)
+        self.assertLessEqual(len(rows), 40)
+        self.assertEqual(rows[-1]["job"], "j39")
+        self.assertLess(len(rows), 40)
+
+    def test_recording_never_fails_a_job(self):
+        blocked = self.runtime / "state"
+        blocked.write_text("a file where the folder should be")
+        step_timings.record(self.runtime, JOB, "ai", 1.0)  # no exception
+        self.assertEqual(step_timings.load(self.runtime), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

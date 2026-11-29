@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -332,6 +333,7 @@ Available Tests (use for selecting test_command):
         print_phase("agent_thinking")
         status_bar.render()
         tree_before = builder_check.tree_fingerprint(ROOT)
+        ai_started = time.monotonic()
         output, actual_builder, session_id = run_llm(
             resolve_builder_model(job), 
             full_prompt, 
@@ -348,6 +350,10 @@ Available Tests (use for selecting test_command):
             write_text(summary_file, output)
             raise RuntimeError("The builder could not change any files: its writes were blocked, most likely by the AI tool's permission mode. "
                                "Nothing was built. Check that tool's permissions, then rerun the job.")
+
+        from orchestrator import step_timings
+        step_timings.record(OUTPUT_DIR.parent, job, "ai", time.monotonic() - ai_started, ok=True, model=actual_builder,
+                            attempt="first", role="builder")
 
         # Track session IDs in the job
         if "llm_sessions" not in job:

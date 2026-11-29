@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import os
 import subprocess
 import re
@@ -266,6 +267,7 @@ def run_extra_test_commands(
 
 
 def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]:
+    from orchestrator import step_timings
     out_dir = OUTPUT_DIR / job["job_id"]
     out_dir.mkdir(parents=True, exist_ok=True)
     
@@ -334,7 +336,10 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
         for attempt in range(max_retries + 1):
             print(f"      - Running build: {build_cmd} (Attempt {attempt + 1})")
             build_limit = command_timeout("build")
+            build_started = time.monotonic()
             build_result = run_shell(build_cmd, cwd=ROOT, check=False, capture=True, timeout=build_limit)
+            step_timings.record(OUTPUT_DIR.parent, job, "build", time.monotonic() - build_started,
+                                ok=build_result.returncode == 0 and not getattr(build_result, "timed_out", False))
 
             if getattr(build_result, "timed_out", False):  # don't run a hung build a second time to capture its output
                 report = timeout_report("build", build_cmd, build_limit, getattr(build_result, "stdout", "") or "")
@@ -406,7 +411,10 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     for attempt in range(max_retries + 2):  # one extra pass, for the fall back to the project's own tests below
         print(f"      - Running tests: {final_test_cmd} (Attempt {attempt + 1})")
         test_limit = command_timeout("test")
+        test_started = time.monotonic()
         test_result = run_shell(final_test_cmd, cwd=ROOT, check=False, capture=True, timeout=test_limit)
+        step_timings.record(OUTPUT_DIR.parent, job, "test", time.monotonic() - test_started,
+                            ok=test_result.returncode == 0 and not getattr(test_result, "timed_out", False), full_suite=full_suite)
         full_test_output = test_result.stdout + "\n\nSTDERR:\n" + test_result.stderr
         if getattr(test_result, "timed_out", False):
             report = timeout_report("test", final_test_cmd, test_limit, test_result.stdout)
