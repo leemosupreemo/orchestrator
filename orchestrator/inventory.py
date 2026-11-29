@@ -13,7 +13,7 @@ isn't a Mac) is None or "unknown", never a guess, so placement treats it as unkn
 - Activity: builds, simulators, Unity editors and Ollama running, since they compete with new work.
 - AI tools: each provider's tool, whether it's installed and signed in, what kind of capacity it is (paid, free with a
   cap, local), the usage holds in force, and the local models Ollama has installed and loaded (they take memory).
-  Which quota pool a sign-in draws from is added with the pool identifiers (not yet).
+  Each signed-in tool carries its usage pool (usage_pools): an opaque id shared by computers on the same subscription.
 
 `snapshot` is pure over a runner and the previous snapshot (for rates), so it is easy to test; `refresh` writes it to
 `~/.orchestrator/inventory.json`.
@@ -201,12 +201,16 @@ def tool_kind(provider: dict[str, str]) -> str:
 
 
 def ai_tools(providers: list[dict[str, str]], installed: set[str], ready: set[str], holds: list[dict[str, Any]],
-             ollama_installed: list[dict[str, Any]] | None, ollama_loaded: list[dict[str, Any]] | None) -> dict[str, Any]:
+             ollama_installed: list[dict[str, Any]] | None, ollama_loaded: list[dict[str, Any]] | None,
+             pools: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """The AI half of the inventory, pure over what was found. `ready` holds the CLIs signed in (or with a saved key);
     Ollama lists are None when its server isn't answering."""
     tools = [{"id": p["id"], "name": p["name"], "cli": p["cli"], "kind": tool_kind(p),
               "installed": p["cli"] in installed, "signed_in": p["cli"] in installed and p["cli"] in ready}
              for p in providers]
+    for tool in tools:
+        if tool["signed_in"]:
+            tool["pool"] = (pools or {}).get(tool["cli"]) or {"id": None, "how": "local" if tool["kind"] == "local" else "unknown"}
     return {
         "tools": tools,
         "holds": [{"family": h.get("family"), "kind": h.get("kind"), "until": h.get("until")} for h in holds],
@@ -235,15 +239,16 @@ def _ollama(endpoint: str) -> list[dict[str, Any]] | None:
 
 def gather_ai() -> dict[str, Any]:
     """Read this computer's AI tools now (sign-in checks are cached for a minute by the setup checklist)."""
-    from orchestrator import ai_providers, project_chat, setup_checklist
+    from orchestrator import ai_providers, project_chat, setup_checklist, usage_pools
     search = ai_providers.tool_path()
     installed = {p["cli"] for p in ai_providers.PROVIDERS if shutil.which(p["cli"], path=search)}
+    ready = set(setup_checklist.ready_llm_providers({}))
     try:
         holds = project_chat.usage_holds()
     except (OSError, ValueError):
         holds = []
-    return ai_tools(ai_providers.PROVIDERS, installed, set(setup_checklist.ready_llm_providers({})), holds,
-                    _ollama("tags"), _ollama("ps"))
+    return ai_tools(ai_providers.PROVIDERS, installed, ready, holds, _ollama("tags"), _ollama("ps"),
+                    usage_pools.pools(sorted(installed & ready)))
 
 
 def load(file: Path | None = None) -> dict[str, Any]:
