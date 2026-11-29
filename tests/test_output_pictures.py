@@ -72,6 +72,49 @@ assert.strictEqual(outputPicturesCard([{path: 'output/job-1/test.log'}]), '');
         self.assertLess(job_page.index('id="job-hero"'), job_page.index("${outputPicturesCard(outputs)}"))
         self.assertLess(job_page.index("${outputPicturesCard(outputs)}"), job_page.index("${jobRunsCard("))
 
+    def test_pictures_load_together_with_a_spinner_and_are_downloaded_once(self):
+        script = r"""
+const fs = require('fs'), assert = require('assert');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const start = code.indexOf('async function hydrateAuthImages');
+const end = code.indexOf('\n}', code.indexOf('function imagePlaceholder')) + 2;
+const asked = [], answers = [], marks = [];
+globalThis.getBackendUrl = () => ''; globalThis.getToken = () => 't';
+globalThis.fetch = (url) => { asked.push(url); return new Promise((resolve) => answers.push(resolve)); };
+globalThis.URL = { createObjectURL: (b) => 'blob:' + b, revokeObjectURL: () => {} };
+globalThis.document = { createElement: () => { const m = { setAttribute() {}, removeAttribute() {}, remove() { m.gone = true; } }; marks.push(m); return m; } };
+const image = (src) => { const classes = new Set();
+  return { dataset: { authSrc: src }, src: '', classes, after() {},
+    parentElement: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } } }; };
+const page = (...imgs) => ({ querySelectorAll: () => imgs });
+const ok = (body) => ({ ok: true, blob: async () => body });
+eval(code.slice(start, end) + `
+(async () => {
+  const a = image('job-image?path=a&v=1'), b = image('job-image?path=b&v=1');
+  const first = hydrateAuthImages(page(a, b));
+  assert.strictEqual(asked.length, 2, 'both are asked for at once');
+  assert(a.classes.has('img-loading') && marks[0].className.includes('spinner'));
+  answers[0](ok('A')); answers[1]({ ok: false, status: 404 });
+  await first;
+  assert.strictEqual(a.src, 'blob:A');
+  assert(marks[0].gone && !a.classes.has('img-loading'));
+  assert(b.classes.has('img-failed') && marks[1].textContent.includes('HTTP 404'));
+  const again = image('job-image?path=a&v=1'), retried = image('job-image?path=b&v=1');
+  const second = hydrateAuthImages(page(again, retried));
+  assert.strictEqual(again.src, 'blob:A', 'a redraw shows it at once');
+  assert.strictEqual(marks.length, 3, 'with no spinner for it');
+  assert.strictEqual(asked.length, 3, 'only the failed one is asked for again');
+  answers[2](ok('B')); await second;
+  assert.strictEqual(retried.src, 'blob:B');
+  const changed = image('job-image?path=a&v=2'); hydrateAuthImages(page(changed));
+  assert.strictEqual(asked.length, 4, 'a changed picture is downloaded again');
+  console.log('done');
+})();`);
+"""
+        result = subprocess.run(["node", "-e", script, str(APP)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("done", result.stdout)
+
     def test_project_checks_are_told_where_the_jobs_output_goes(self):
         import run_build_and_tests as rbt
         with tempfile.TemporaryDirectory() as tmp, patch.object(rbt, "OUTPUT_DIR", Path(tmp)), \

@@ -8944,7 +8944,7 @@ process.stdout.write(JSON.stringify(items));
         self.assertIn("body:has(dialog[open], #palette:not([hidden])) > .app", css)
         self.assertIn("const blockModalBackgroundScroll =", app_js)
         self.assertNotIn("Open full size in new tab", app_js)
-        self.assertIn('class="img-expand-btn"', app_js)
+        self.assertNotIn("img-expand-btn", app_js)  # one tap opens the large view: nothing in it to expand again
 
         # Close button has no outline when not keyboard-focused, and only hovers on hover-capable pointers
         self.assertIn(".dialog-close-btn:focus:not(:focus-visible)", css)

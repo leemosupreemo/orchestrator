@@ -4788,53 +4788,89 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
   transform: scale(1.02);
 }
 
-/* Modal lightbox for full size preview */
+/* The large view of a picture: the whole screen, in one tap */
+dialog.dialog-image-viewer,
+dialog.dialog-image-viewer form {
+  height: calc(100vh - var(--space-4));
+  height: calc(100dvh - var(--space-4) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: none;
+}
 dialog.dialog-image-viewer {
-  width: min(920px, calc(100vw - 24px));
-  max-height: min(92vh, 860px);
-  max-height: min(92dvh, 860px);
+  width: calc(100vw - var(--space-4));
+  max-width: calc(100vw - var(--space-4));
 }
 dialog.dialog-image-viewer form {
-  padding: var(--space-4);
-  max-height: min(92vh, 860px);
-  max-height: min(92dvh, 860px);
+  padding: var(--space-3);
+  gap: var(--space-2);
 }
 dialog.dialog-image-viewer .dialog-actions {
   display: none;
 }
+dialog.dialog-image-viewer #dialog-body {
+  display: flex;
+  overflow: hidden;
+}
 .image-preview-modal-body {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  align-items: center;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 .image-preview-modal-frame {
   position: relative;
-  max-height: min(74vh, 680px);
-  overflow: auto;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   justify-content: center;
   align-items: center;
   background: var(--panel-2);
-  border: 1px solid var(--border);
   border-radius: var(--r-md);
-  padding: var(--space-2);
-  width: 100%;
-  box-sizing: border-box;
 }
 .image-preview-modal-img {
-  max-width: 100%;
-  max-height: min(70vh, 640px);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
-  border-radius: var(--r-sm);
-  box-shadow: var(--shadow);
+}
+/* A picture still on its way, or one that didn't come */
+.img-loading,
+.img-failed {
+  position: relative;
+  min-height: 110px;
+}
+.output-pictures .img-loading,
+.output-pictures .img-failed {
+  aspect-ratio: 16 / 9;
+}
+.img-loading > img {
+  opacity: 0;
+}
+.img-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+.img-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-2);
+  background: var(--panel-2);
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-size: var(--type-secondary);
+  line-height: var(--leading-body);
+  text-align: center;
 }
 .visual-check-job-item a {
   position: relative;
   display: block;
 }
-.img-expand-btn,
 .img-expand-badge {
   position: absolute;
   top: var(--space-2);
@@ -4857,15 +4893,13 @@ dialog.dialog-image-viewer .dialog-actions {
 .img-expand-badge {
   pointer-events: none;
 }
-.img-expand-btn .icon,
 .img-expand-badge .icon {
   width: 15px;
   height: 15px;
 }
 .ux-screen-preview:hover .img-expand-badge,
 .visual-check-thumb-btn:hover .img-expand-badge,
-.visual-check-job-item a:hover .img-expand-badge,
-.img-expand-btn:hover {
+.visual-check-job-item a:hover .img-expand-badge {
   opacity: 1;
   background: rgba(15, 17, 21, 0.9);
   color: #ffffff;

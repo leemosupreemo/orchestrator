@@ -12193,16 +12193,61 @@ pages.product = async (_, query) => {
 };
 
 // Images the backend serves behind the sign-in can't be loaded by a plain <img src>; fetch them with the token instead.
+// All at once, each with a spinner until it shows. One whose address names its version (&v=…) is kept for this visit.
 async function hydrateAuthImages(root = document) {
   const backend = getBackendUrl(), token = getToken();
-  for (const img of root.querySelectorAll("img[data-auth-src]")) {
-    if (img.dataset.loaded) continue;
+  const waiting = [...root.querySelectorAll("img[data-auth-src]")].filter((img) => !img.dataset.loaded);
+  await Promise.all(waiting.map(async (img) => {
     img.dataset.loaded = "1";
-    try {
-      const res = await fetch(`${backend ?? ""}/api/${img.dataset.authSrc}`, { credentials: backend ? "omit" : "same-origin", headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      if (res.ok) img.src = URL.createObjectURL(await res.blob());
-    } catch { /* the alt text stays */ }
+    const url = `${backend ?? ""}/api/${img.dataset.authSrc}`;
+    const load = async () => {
+      const res = await fetch(url, { credentials: backend ? "omit" : "same-origin", headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return URL.createObjectURL(await res.blob());
+    };
+    const kept = /[?&]v=/.test(img.dataset.authSrc) ? keptImage(url, load) : null;
+    if (kept?.src) { img.src = kept.src; return; }
+    const settle = imagePlaceholder(img);
+    try { img.src = await (kept ? kept.loading : load()); settle(); }
+    catch (e) { settle(e); }
+  }));
+}
+
+// So a page that redraws, or the large view, shows a picture at once instead of downloading it again.
+const keptImages = new Map(); // address -> { loading, src }, oldest first
+const KEPT_IMAGES_MAX = 48; // more than one job page lists (job_detail sends up to 40)
+function keptImage(url, load) {
+  let entry = keptImages.get(url);
+  if (entry) return entry;
+  entry = { src: "", loading: load() };
+  keptImages.set(url, entry);
+  entry.loading.then((src) => { entry.src = src; }, () => keptImages.delete(url)); // a failed one is tried again next time
+  while (keptImages.size > KEPT_IMAGES_MAX) {
+    const [oldest, gone] = keptImages.entries().next().value;
+    keptImages.delete(oldest);
+    gone.loading.then((src) => URL.revokeObjectURL(src), () => {});
   }
+  return entry;
+}
+
+// A spinner where a picture is still on its way. The returned function takes it away, or says why the picture didn't come.
+function imagePlaceholder(img) {
+  const box = img.parentElement;
+  if (!box || img.src?.startsWith("blob:")) return () => {}; // already showing it
+  const mark = document.createElement("span");
+  mark.className = "spinner img-spinner";
+  mark.setAttribute("role", "status");
+  mark.setAttribute("aria-label", "Loading picture");
+  box.classList.add("img-loading");
+  img.after(mark);
+  return (error) => {
+    box.classList.remove("img-loading");
+    if (!error) { mark.remove(); return; }
+    box.classList.add("img-failed");
+    mark.className = "img-error";
+    mark.removeAttribute("aria-label");
+    mark.textContent = `Couldn't load this picture (${error.message}).`;
+  };
 }
 
 // ---------------------------------------------------------------- epics
@@ -16325,7 +16370,7 @@ function runHeader(r, family = null) {
   };
 }
 
-function openImageModal({ title, src, authSrc, fullUrl }) {
+function openImageModal({ title, src, authSrc }) {
   const dlg = $("#dialog");
   dlg.classList.remove("dialog-compact");
   dlg.classList.add("dialog-image-viewer");
@@ -16335,15 +16380,11 @@ function openImageModal({ title, src, authSrc, fullUrl }) {
   $("#dialog-body").innerHTML = `
     <div class="image-preview-modal-body">
       <div class="image-preview-modal-frame">
-        <img src="${esc(src)}" ${authSrc ? `data-auth-src="${esc(authSrc)}"` : ""} alt="${esc(title)}" class="image-preview-modal-img">
-        <a class="img-expand-btn" href="${esc(fullUrl || src)}" target="_blank" rel="noopener" aria-label="Expand image" title="Expand image"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></a>
+        <img ${src ? `src="${esc(src)}"` : ""} ${authSrc ? `data-auth-src="${esc(authSrc)}"` : ""} alt="${esc(title)}" class="image-preview-modal-img">
       </div>
     </div>
   `;
-  hydrateAuthImages($("#dialog-body")).then(() => {
-    const image = $("#dialog-body .image-preview-modal-img"), link = $("#dialog-body .img-expand-btn");
-    if (link && image?.src?.startsWith("blob:")) link.href = image.src;
-  });
+  hydrateAuthImages($("#dialog-body"));
   dlg.addEventListener("close", () => {
     dlg.classList.remove("dialog-compact");
     dlg.classList.remove("dialog-image-viewer");
@@ -16370,7 +16411,7 @@ function outputPicturesCard(outputs) {
     <div class="card-b"><div class="ux-screens output-pictures">${latest.map((o) => {
       const parts = o.path.split("/");
       const title = [["Before", "After", ""][side(o)], parts.at(-1).replace(/\.[a-z]+$/i, "").replace(/[-_]/g, " ")].filter(Boolean).join(" · ");
-      const endpoint = `job-image?path=${encodeURIComponent(o.image)}`;
+      const endpoint = `job-image?path=${encodeURIComponent(o.image)}&v=${Math.round(o.mtime || 0)}-${o.size || 0}`;
       return `<figure class="ux-screen"><button type="button" class="ux-screen-preview" data-preview-img="" data-preview-auth="${esc(endpoint)}" data-preview-title="${esc(title)}" aria-label="View picture: ${esc(title)}"><img alt="${esc(title)}" data-auth-src="${esc(endpoint)}"><span class="img-expand-badge" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span></button>
         <figcaption>${esc(title)}</figcaption></figure>`;
     }).join("")}</div></div></section>`;
@@ -16384,7 +16425,6 @@ function wireImagePreviews(root = document) {
         title: btn.dataset.previewTitle,
         src: btn.dataset.previewImg || btn.querySelector("img")?.src || "",
         authSrc: btn.dataset.previewAuth,
-        fullUrl: btn.dataset.previewImg || btn.querySelector("img")?.src || "",
       });
     };
   });
