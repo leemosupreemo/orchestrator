@@ -5155,26 +5155,21 @@ pages.home = async (_, query) => {
     };
     const myRepo = normRepo(p.repo || p.github_repo || p.git_remote || "");
     const myName = String(p.name || "").toLowerCase();
-    let snapCache = { machines: [], snaps: [], selfName: "" };
     if (canAccount) {
       let currentMachineId = "";
       try { currentMachineId = localStorage.getItem(Account.MACHINE_KEY) || ""; } catch { /* unavailable */ }
       // The control plane is a bonus here: a slow one must not hold up the local list, and Home redraws every few seconds
       // while a computer's snapshot changes about every five minutes, so the answer is kept for 30 seconds.
-      if (typeof homeRemoteSnaps === "undefined" || homeRemoteSnaps.key !== currentMachineId || Date.now() - homeRemoteSnaps.at > 30000) {
+      if (homeRemoteSnaps.key !== currentMachineId || Date.now() - homeRemoteSnaps.at > 30000) {
         const { machines = [] } = await cpApi("machines", { signal: AbortSignal.timeout(3000) }).catch(() => ({ machines: [] }));
         const others = machines.filter((m) => m.id !== currentMachineId && m.has_snapshot);
-        snapCache = {
+        homeRemoteSnaps = {
           key: currentMachineId, at: Date.now(), selfName: machines.find((m) => m.id === currentMachineId)?.name || "", machines,
           snaps: await Promise.all(others.map((m) => cpApi("machine/snapshot", { method: "POST", body: { machine_id: m.id }, signal: AbortSignal.timeout(3000) }).then((d) => ({ m, snap: d?.snapshot })).catch(() => null))),
         };
-        if (typeof homeRemoteSnaps !== "undefined") homeRemoteSnaps = snapCache;
-      } else {
-        snapCache = homeRemoteSnaps;
       }
     }
-    const homeRemoteSnapsView = snapCache;
-    const selfName = state.project?.computer?.name || homeRemoteSnapsView.selfName || "";
+    const selfName = state.project?.computer?.name || homeRemoteSnaps.selfName || "";
     // Jobs shared through the project's repository come first (docs/state-sync.md); the account's snapshots fill the gaps
     // while both are written. A shared job names its computer, matched to the account's list when there is one.
     const shared = await api("shared-jobs").catch(() => ({ jobs: [] }));
@@ -5184,16 +5179,16 @@ pages.home = async (_, query) => {
       sharedByComputer.get(entry.machine).push(entry);
     }
     const sharedItems = [...sharedByComputer].map(([name, recent_jobs]) => {
-      const acctMatch = (homeRemoteSnapsView.machines || []).find((x) => x.name === name);
-      const m = acctMatch || { id: `shared:${name}`, name, online: false, reachable: false, known_presence: Boolean(canAccount && homeRemoteSnapsView.machines?.length) };
+      const acctMatch = (homeRemoteSnaps.machines || []).find((x) => x.name === name);
+      const m = acctMatch || { id: `shared:${name}`, name, online: false, reachable: false, known_presence: Boolean(canAccount && homeRemoteSnaps.machines?.length) };
       return { m, snap: { recent_jobs, synced_at: shared.synced_at || 0 } };
     });
-    const snaps = canAccount && typeof homeRemoteSnaps !== "undefined" ? [...sharedItems, ...homeRemoteSnaps.snaps] : [...sharedItems];
+    const snaps = [...sharedItems, ...homeRemoteSnaps.snaps];
     // an archived job is still here: never offer it again as "on another computer". A copy that moved away isn't: the
     // owner's row stands in for it, with the job's real state, so it stays among the jobs rather than under Completed.
     const localActiveById = new Map(jobs.filter((j) => !j.moved_to).map((j) => [j.id, j]));
     const localArchivedById = new Map(archivedJobs.map((j) => [j.id, j]));
-    const seen = new Set([...localActiveById.keys(), ...localArchivedById.keys()]);
+    const seen = new Set(jobs.filter((j) => !j.moved_to).concat(archivedJobs).map((j) => j.id));
     const out = [];
     for (const item of snaps) {
       if (!item?.snap?.recent_jobs) continue;
@@ -5201,7 +5196,7 @@ pages.home = async (_, query) => {
         const jid = rj.job_id || rj.id;
         if (!jid || /_task_\d+$/.test(jid)) continue; // internal per-task scratch copy, not a job
         const rRepo = normRepo(rj.repo || "");
-        const same = (myRepo && rRepo) ? myRepo === rRepo : (!myName || !rj.project || String(rj.project || "").toLowerCase() === myName);
+        const same = (myRepo && rRepo) ? myRepo === rRepo : (myName && String(rj.project || "").toLowerCase() === myName);
         if (!same) continue;
         const rArchived = Boolean(rj.archived || rj.status === "archived");
         if (rArchived) {
@@ -5230,8 +5225,11 @@ pages.home = async (_, query) => {
           const rEpoch = Number(rj.owner_epoch || 0), lEpoch = Number(localActive.owner_epoch || 0);
           const rStamp = Date.parse(rj.updated_at || "") || 0;
           const lStamp = Date.parse(localActive.updated_at || "") || (Number(localActive.updated || 0) * 1000);
+          const importedFromHere = rj.imported_from_machine
+            && (rj.imported_from_machine === homeRemoteSnaps.selfName || (selfName && rj.imported_from_machine === selfName))
+            && Number(rj.imported_at || 0) > Number(localImportedAt.get(jid) || 0);
           const remoteWins = rEpoch > lEpoch
-            || (rj.imported_from_machine && selfName && rj.imported_from_machine === selfName && Number(rj.imported_at || 0) > Number(localImportedAt.get(jid) || 0))
+            || importedFromHere
             || (rEpoch === lEpoch && !isRunningNow(localActive) && rj.status !== localActive.status && rStamp > lStamp);
           if (remoteWins) {
             continuedOn.set(jid, item.m.name);
@@ -5263,14 +5261,15 @@ pages.home = async (_, query) => {
   })();
   if (!sameProject()) return {stale: true};
   archivedJobs.sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
+  const ownedElsewhere = new Set(remoteJobs.map((j) => j.id));
   jobs.forEach((j) => {
     if (!continuedOn.has(j.id) || j.moved_to) return;
     j.continued_on = continuedOn.get(j.id);
+    if (ownedElsewhere.has(j.id)) j.moved_to = j.continued_on;
     // one owner per job: this copy stops (the server refuses to run it) and reads "Last worked on …" from the next refresh
     api(`jobs/${encodeURIComponent(j.id)}/moved`, { method: "POST", body: { machine: j.continued_on } }).catch(() => {});
   });
-  const ownedElsewhere = new Set(remoteJobs.map((j) => j.id));
-  const mergedJobs = jobs.filter((j) => !((j.moved_to || j.continued_on) && ownedElsewhere.has(j.id))).concat(remoteJobs);
+  const mergedJobs = jobs.filter((j) => !(j.moved_to && ownedElsewhere.has(j.id))).concat(remoteJobs);
   const sortedJobs = sortJobs(mergedJobs);
 
   // Two sections: the work still going, and what's finished or put away. Old links with filter=done or filter=archived land on the second.
