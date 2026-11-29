@@ -95,14 +95,56 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(len(inventory._volumes([a, b, Path(tmp) / "missing"])), 1)
 
 
+PROVIDERS = [
+    {"id": "claude", "name": "Claude Code", "cli": "claude", "cost": "subscription"},
+    {"id": "gemini", "name": "Gemini CLI", "cli": "gemini", "cost": "pay-per-use"},
+    {"id": "opencode", "name": "OpenCode", "cli": "opencode", "cost": "free"},
+    {"id": "agy", "name": "Antigravity", "cli": "agy", "cost": "free-limited"},
+    {"id": "ollama", "name": "Ollama", "cli": "ollama", "cost": "free"},
+]
+
+
+class AiToolTests(unittest.TestCase):
+    def test_each_tool_says_whether_it_can_be_used_and_what_kind_of_capacity_it_is(self):
+        ai = inventory.ai_tools(PROVIDERS, installed={"claude", "opencode", "agy", "ollama"},
+                                ready={"claude", "agy", "ollama", "gemini"}, holds=[], ollama_installed=[], ollama_loaded=[])
+        tools = {t["id"]: (t["kind"], t["installed"], t["signed_in"]) for t in ai["tools"]}
+        self.assertEqual(tools, {
+            "claude": ("paid", True, True),
+            "gemini": ("paid", False, False),  # not installed here, whatever else says it's ready
+            "opencode": ("free_capped", True, False),
+            "agy": ("free_capped", True, True),
+            "ollama": ("local", True, True),
+        })
+
+    def test_free_tiers_are_never_treated_as_unlimited(self):
+        self.assertEqual(inventory.tool_kind({"id": "pool", "cost": "free"}), "free_capped")
+
+    def test_usage_holds_keep_only_what_placement_needs(self):
+        hold = {"family": "claude", "model": "claude-opus", "kind": "usage", "until": 5000.0, "at": 1.0,
+                "reason": "out of usage until 5pm"}
+        ai = inventory.ai_tools(PROVIDERS, set(), set(), [hold], None, None)
+        self.assertEqual(ai["holds"], [{"family": "claude", "kind": "usage", "until": 5000.0}])
+
+    def test_local_models_show_what_is_installed_and_what_is_holding_memory(self):
+        ai = inventory.ai_tools(PROVIDERS, {"ollama"}, {"ollama"}, [],
+                                [{"tag": "qwen3:8b", "size_bytes": 5_000_000_000}],
+                                [{"name": "qwen3:8b", "size": 6_000_000_000, "size_vram": 5_500_000_000}])
+        self.assertEqual(ai["local_models"], {"serving": True,
+                                              "installed": [{"name": "qwen3:8b", "size_bytes": 5_000_000_000}],
+                                              "loaded": [{"name": "qwen3:8b", "memory_bytes": 5_500_000_000}]})
+        self.assertFalse(inventory.ai_tools(PROVIDERS, set(), set(), [], None, None)["local_models"]["serving"])
+
+
 class RefreshTests(unittest.TestCase):
     def test_refresh_keeps_the_snapshot_private_and_uses_it_for_the_next_rate(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "inventory.json"
-            first = inventory.refresh(file, run=runner(OUTPUTS))
+            first = inventory.refresh(file, run=runner(OUTPUTS), ai=lambda: {"tools": []})
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
             self.assertEqual(json.loads(file.read_text())["memory"]["swapouts"], 324936)
             self.assertEqual(inventory.load(file)["at"], first["at"])
+            self.assertEqual(inventory.load(file)["ai"], {"tools": []})
             file.write_text('{"version": 0}')
             self.assertEqual(inventory.load(file), {})  # an older format is ignored, not misread
 

@@ -11,6 +11,9 @@ isn't a Mac) is None or "unknown", never a guess, so placement treats it as unkn
 - Power and use: on power or battery, battery level, Low Power Mode, and how long the person has been idle.
 - Disk: free and total space on each volume work would use (the home folder and temporary files).
 - Activity: builds, simulators, Unity editors and Ollama running, since they compete with new work.
+- AI tools: each provider's tool, whether it's installed and signed in, what kind of capacity it is (paid, free with a
+  cap, local), the usage holds in force, and the local models Ollama has installed and loaded (they take memory).
+  Which quota pool a sign-in draws from is added with the pool identifiers (not yet).
 
 `snapshot` is pure over a runner and the previous snapshot (for rates), so it is easy to test; `refresh` writes it to
 `~/.orchestrator/inventory.json`.
@@ -189,6 +192,60 @@ def snapshot(run: Runner = subprocess.run, *, now: float | None = None, previous
     }
 
 
+def tool_kind(provider: dict[str, str]) -> str:
+    """"local" (runs on this computer), "paid" (a subscription or pay-per-use account) or "free_capped": free tiers are
+    treated as having a cap even when it isn't published, so they are never taken as unlimited."""
+    if provider.get("id") == "ollama":
+        return "local"
+    return "paid" if provider.get("cost") in ("subscription", "pay-per-use") else "free_capped"
+
+
+def ai_tools(providers: list[dict[str, str]], installed: set[str], ready: set[str], holds: list[dict[str, Any]],
+             ollama_installed: list[dict[str, Any]] | None, ollama_loaded: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """The AI half of the inventory, pure over what was found. `ready` holds the CLIs signed in (or with a saved key);
+    Ollama lists are None when its server isn't answering."""
+    tools = [{"id": p["id"], "name": p["name"], "cli": p["cli"], "kind": tool_kind(p),
+              "installed": p["cli"] in installed, "signed_in": p["cli"] in installed and p["cli"] in ready}
+             for p in providers]
+    return {
+        "tools": tools,
+        "holds": [{"family": h.get("family"), "kind": h.get("kind"), "until": h.get("until")} for h in holds],
+        "local_models": {
+            "serving": ollama_installed is not None,
+            "installed": [{"name": m.get("tag"), "size_bytes": m.get("size_bytes")} for m in ollama_installed or []],
+            "loaded": [{"name": m.get("name"), "memory_bytes": m.get("size_vram") or m.get("size")}
+                       for m in ollama_loaded or []],
+        },
+    }
+
+
+def _ollama(endpoint: str) -> list[dict[str, Any]] | None:
+    import urllib.error
+    import urllib.request
+    from orchestrator.ollama_models import _normalize_host
+    try:
+        with urllib.request.urlopen(f"{_normalize_host(None)}/api/{endpoint}", timeout=2) as reply:
+            models = json.loads(reply.read().decode("utf-8", errors="replace")).get("models")
+    except (OSError, ValueError, AttributeError, urllib.error.URLError):
+        return None
+    if endpoint == "tags":
+        return [{"tag": m.get("name"), "size_bytes": m.get("size")} for m in models or [] if isinstance(m, dict)]
+    return [m for m in models or [] if isinstance(m, dict)]
+
+
+def gather_ai() -> dict[str, Any]:
+    """Read this computer's AI tools now (sign-in checks are cached for a minute by the setup checklist)."""
+    from orchestrator import ai_providers, project_chat, setup_checklist
+    search = ai_providers.tool_path()
+    installed = {p["cli"] for p in ai_providers.PROVIDERS if shutil.which(p["cli"], path=search)}
+    try:
+        holds = project_chat.usage_holds()
+    except (OSError, ValueError):
+        holds = []
+    return ai_tools(ai_providers.PROVIDERS, installed, set(setup_checklist.ready_llm_providers({})), holds,
+                    _ollama("tags"), _ollama("ps"))
+
+
 def load(file: Path | None = None) -> dict[str, Any]:
     try:
         data = json.loads((file or path()).read_text(encoding="utf-8"))
@@ -197,10 +254,11 @@ def load(file: Path | None = None) -> dict[str, Any]:
         return {}
 
 
-def refresh(file: Path | None = None, run: Runner = subprocess.run) -> dict[str, Any]:
+def refresh(file: Path | None = None, run: Runner = subprocess.run,
+            ai: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Take a snapshot now, keep it in `inventory.json` (readable by this user only), and return it."""
     file = file or path()
-    current = snapshot(run, previous=load(file))
+    current = {**snapshot(run, previous=load(file)), "ai": (ai or gather_ai)()}
     file.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix="inventory-", dir=file.parent)
     try:
