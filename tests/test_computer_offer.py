@@ -1,0 +1,68 @@
+"""The Computers list says what each computer can offer and what would slow it down, from its inventory summary."""
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
+SCRIPT = r"""
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/account.js');
+const A = globalThis.Account;
+const inv = JSON.parse(process.argv[2]);
+const machine = {id: 'm', name: 'Air', online: true, reachable: true, api_version: 4, connection: {state: 'connected'}, inventory: inv};
+console.log(JSON.stringify({
+  lines: A.offerLines(inv, 1000),
+  stale: A.offerLines(inv, 1000 + 16 * 60),
+  html: A.renderMachines([machine], {now: 1000}),
+  offline: A.renderMachines([{...machine, online: false, reachable: false}], {now: 1000}),
+}));
+"""
+
+HEALTHY = {"at": 990, "chip": "M1", "cores": 8, "memory_gb": 16.0, "memory_pressure": "normal", "swapping": False,
+           "thermal": "nominal", "power": "ac", "battery": 80, "low_power": False, "disk_free_gb": 44.2,
+           "busy": {"builds": 0, "simulators": 0, "unity_editors": 0},
+           "tools": [{"id": "claude", "kind": "paid", "signed_in": True, "pool": "auto"},
+                     {"id": "codex", "kind": "paid", "signed_in": True, "pool": "auto"},
+                     {"id": "ollama", "kind": "local", "signed_in": True, "pool": "local"}],
+           "local_models": {"installed": 6, "loaded_gb": 0.0}}
+
+
+def render(inventory):
+    out = subprocess.run(["node", "-e", SCRIPT, str(STATIC), json.dumps(inventory)], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+class ComputerOfferTests(unittest.TestCase):
+    def test_a_healthy_computer_says_what_it_offers_and_nothing_else(self):
+        r = render(HEALTHY)
+        self.assertEqual(r["lines"]["offer"], "M1 · 8 cores · 16 GB memory · Claude, Codex · Ollama (6 local models) · 44 GB free")
+        self.assertEqual(r["lines"]["problems"], [])
+        self.assertIn('<p class="muted account-machine-offer">M1 · 8 cores', r["html"])
+        self.assertNotIn("account-machine-problems", r["html"])
+
+    def test_what_would_slow_it_down_or_stop_it_is_said_plainly(self):
+        r = render({**HEALTHY, "memory_pressure": "warning", "swapping": True, "thermal": "throttled", "power": "battery",
+                    "battery": 27, "low_power": True, "disk_free_gb": 9.6, "busy": {"builds": 2, "unity_editors": 1},
+                    "tools": HEALTHY["tools"] + [{"id": "gemini", "kind": "paid", "signed_in": False, "pool": None}]})
+        self.assertEqual(r["lines"]["problems"], [
+            "Memory is under pressure", "Swapping to disk", "Slowed down by heat", "On battery (27%)", "Low Power Mode is on",
+            "Only 10 GB of disk free", "2 builds running", "Unity is open", "Gemini CLI isn't signed in"])
+        self.assertIn('<p class="account-machine-problems">Memory is under pressure · Swapping to disk', r["html"])
+
+    def test_old_or_missing_summaries_and_offline_computers_show_nothing(self):
+        r = render(HEALTHY)
+        self.assertEqual(r["stale"], {"offer": "", "problems": []})
+        self.assertNotIn("account-machine-offer", r["offline"])
+        self.assertEqual(render({})["lines"], {"offer": "", "problems": []})
+
+    def test_no_signed_in_tool_is_said(self):
+        r = render({**HEALTHY, "tools": []})
+        self.assertIn("No AI tool signed in", r["lines"]["offer"])
+
+    def test_names_from_the_computer_are_escaped(self):
+        r = render({**HEALTHY, "chip": "<img src=x onerror=evil()>"})
+        self.assertNotIn("<img src=x", r["html"])
+
+
+if __name__ == "__main__":
+    unittest.main()

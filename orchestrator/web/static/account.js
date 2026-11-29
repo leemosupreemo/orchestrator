@@ -48,6 +48,39 @@
 
   const escapeHtml = root.Html.escape;
 
+  // What a computer can offer (its inventory summary, sent with the heartbeat): one plain line, and what would slow it
+  // down or stop it taking work. Nothing is shown from a summary older than 15 minutes.
+  const TOOL_LABELS = {claude: "Claude", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", pool: "Poolside", ollama: "Ollama"};
+  const STALE_OFFER = 15 * 60;
+  const MIN_DISK_GB = 15;
+  function offerLines(inv, now = Date.now() / 1000) {
+    if (!inv || !inv.at || now - inv.at > STALE_OFFER) return {offer: "", problems: []};
+    const gb = (v) => `${Math.round(v)} GB`;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const tools = inv.tools || [];
+    const ready = tools.filter((t) => t.signed_in);
+    const ollama = ready.find((t) => t.id === "ollama");
+    const names = ready.filter((t) => t.id !== "ollama").map((t) => TOOL_LABELS[t.id] || t.id);
+    const models = inv.local_models?.installed || 0;
+    const offer = [inv.chip, inv.cores && `${inv.cores} cores`, inv.memory_gb && `${gb(inv.memory_gb)} memory`,
+      names.length ? names.join(", ") : "No AI tool signed in",
+      ollama && `Ollama (${plural(models, "local model")})`,
+      inv.disk_free_gb != null && `${gb(inv.disk_free_gb)} free`].filter(Boolean).join(" · ");
+    const busy = inv.busy || {};
+    const problems = [
+      inv.memory_pressure === "critical" ? "Memory is nearly full" : inv.memory_pressure === "warning" ? "Memory is under pressure" : "",
+      inv.swapping ? "Swapping to disk" : "",
+      inv.thermal === "throttled" ? "Slowed down by heat" : "",
+      inv.power === "battery" ? `On battery${inv.battery != null ? ` (${Math.round(inv.battery)}%)` : ""}` : "",
+      inv.low_power ? "Low Power Mode is on" : "",
+      inv.disk_free_gb != null && inv.disk_free_gb < MIN_DISK_GB ? `Only ${gb(inv.disk_free_gb)} of disk free` : "",
+      busy.builds ? `${plural(busy.builds, "build")} running` : "",
+      busy.unity_editors ? "Unity is open" : "",
+      ...tools.filter((t) => !t.signed_in).map((t) => `${TOOL_LABELS[t.id] || t.id} isn't signed in`),
+    ].filter(Boolean);
+    return {offer, problems};
+  }
+
   function isHosted(origin = root.location?.origin) {
     if (HOSTED_ORIGINS.includes(origin)) return true;
     try {
@@ -369,6 +402,9 @@
           <span class="account-status ${tone}" title="${failed ? "This browser could not reach Orchestrator’s web connection. Other connections, such as SSH, may still work." : "Reported by this computer. Open checks the connection from your browser."}">${status}</span>
         </div>
         <p class="muted account-machine-meta">${escapeHtml([m.os, m.version && `Orchestrator ${m.version}`, m.added_with_command && "Added with a command", m.has_snapshot && m.snapshot_synced_at && `Snapshot cached ${ago(m.snapshot_synced_at, now)}`].filter(Boolean).join(" · "))}</p>
+        ${(() => { const {offer, problems} = m.online ? offerLines(m.inventory, now) : {offer: "", problems: []};
+          return (offer ? `<p class="muted account-machine-offer">${escapeHtml(offer)}</p>` : "")
+            + (problems.length ? `<p class="account-machine-problems">${escapeHtml(problems.join(" · "))}</p>` : ""); })()}
         ${renderConnectionProgress(m, now)}
         ${failed ? `<p class="account-connection-error" role="alert">${m.online ? "Orchestrator is running, but this browser couldn’t reach its web connection." : "This browser couldn’t reach Orchestrator’s web connection."}</p>` : ""}
         ${progress && m.update_state !== "current" ? `<p class="muted account-update">${escapeHtml(progress)}</p>` : ""}
@@ -507,6 +543,6 @@
     enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineStatus,
     safeFunnelSetupURL, connectionStatus, renderConnectionProgress,
-    renderMachines, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
+    renderMachines, offerLines, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

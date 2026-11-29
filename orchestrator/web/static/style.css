@@ -4016,6 +4016,8 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-machine-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .account-machine-heading strong { overflow-wrap: anywhere; min-width: 0; }
 .account-machine-meta, .account-connection-error, .account-machine .account-update { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
+.account-machine-offer, .account-machine-problems { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
+.account-machine-problems { color: var(--warn); }
 .account-connection-error { color: var(--warn); }
 .account-machine-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
 .account-machine-more { position: relative; }
