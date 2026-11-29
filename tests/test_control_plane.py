@@ -1150,3 +1150,48 @@ class SetupCopyTests(PlaneCase):
         self.assertEqual(st, 200)
         self.assertEqual(fetched["master"]["machine_name"], "Laptop")
         self.assertEqual(fetched["master"]["profile"]["project"]["build_command"], "npm test")
+
+
+class UsagePoolTests(PlaneCase):
+    """Computers on one AI subscription share usage holds by opaque pool id, and get the account's pool secret."""
+    POOL = "pool_" + "a" * 32
+    OTHER = "pool_" + "b" * 32
+
+    def beat_pools(self, machine, secret, pools):
+        return self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "pools": pools},
+                         machine_auth=f"Machine {machine}:{secret}")[1]
+
+    def test_a_hold_on_one_computer_reaches_the_others_in_the_same_pool(self):
+        pro, air, mini = self.pair(name="Pro"), self.pair(name="Air"), self.pair(name="Mini")
+        until = self.clock.t + 3600
+        self.assertNotIn("pools", self.beat_pools(*pro, {"ids": [self.POOL], "holds": {self.POOL: until}}))
+        self.assertEqual(self.beat_pools(*air, {"ids": [self.POOL]})["pools"]["holds"],
+                         {self.POOL: {"until": until, "name": "Pro"}})
+        self.assertNotIn("pools", self.beat_pools(*mini, {"ids": [self.OTHER]}))  # a different subscription
+        self.clock.t = until + 1
+        self.assertNotIn("pools", self.beat_pools(*air, {"ids": [self.POOL]}))  # expired
+
+    def test_another_account_never_sees_the_hold(self):
+        pro = self.pair(name="Pro")
+        bob = self.pair(user="bob-token", name="Bob's Mac")
+        self.beat_pools(*pro, {"ids": [self.POOL], "holds": {self.POOL: self.clock.t + 600}})
+        self.assertNotIn("pools", self.beat_pools(*bob, {"ids": [self.POOL]}))
+
+    def test_bad_ids_far_holds_and_unreported_pools_are_ignored(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        self.beat_pools(*pro, {"ids": ["pool_XYZ", self.POOL], "holds": {
+            "pool_XYZ": self.clock.t + 60, self.OTHER: self.clock.t + 60, self.POOL: self.clock.t + 30 * 86400}})
+        self.assertNotIn("pools", self.beat_pools(*air, {"ids": [self.POOL, self.OTHER]}))
+        self.assertIsNone(self.store.get("usage_pools", "u-alice"))
+
+    def test_every_computer_on_the_account_gets_the_same_secret_and_only_when_asking(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        first = self.beat_pools(*pro, {"ids": [], "want_secret": True})["pools"]["secret"]
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.beat_pools(*air, {"ids": [], "want_secret": True})["pools"]["secret"], first)
+        self.assertNotIn("pools", self.beat_pools(*air, {"ids": []}))
+        bob = self.pair(user="bob-token", name="Bob's Mac")
+        self.assertNotEqual(self.beat_pools(*bob, {"want_secret": True})["pools"]["secret"], first)
+
+    def test_an_older_computer_without_pools_is_unaffected(self):
+        self.assertNotIn("pools", self.beat(*self.pair())[1])

@@ -124,7 +124,7 @@ class AiToolTests(unittest.TestCase):
         hold = {"family": "claude", "model": "claude-opus", "kind": "usage", "until": 5000.0, "at": 1.0,
                 "reason": "out of usage until 5pm"}
         ai = inventory.ai_tools(PROVIDERS, set(), set(), [hold], None, None)
-        self.assertEqual(ai["holds"], [{"family": "claude", "kind": "usage", "until": 5000.0}])
+        self.assertEqual(ai["holds"], [{"family": "claude", "kind": "usage", "until": 5000.0, "shared": False}])
 
     def test_local_models_show_what_is_installed_and_what_is_holding_memory(self):
         ai = inventory.ai_tools(PROVIDERS, {"ollama"}, {"ollama"}, [],

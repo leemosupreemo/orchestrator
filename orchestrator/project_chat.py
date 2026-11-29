@@ -229,6 +229,35 @@ def record_out_of_usage(model: str, message: str, now: float | None = None) -> d
     return hold
 
 
+def record_shared_hold(family: str, until: float, computer: str, now: float | None = None) -> dict[str, Any] | None:
+    """Another computer on the same subscription used up its allowance (usage_pools): leave `family` out here too until
+    `until`. A longer hold already in force is kept. Marked `shared` so it isn't reported back as this computer's."""
+    from orchestrator import usage_limits
+    global _CHECKS_MEMO
+    now = now or time.time()
+    if until <= now:
+        return None
+    with _CHECKS_LOCK:
+        path = checks_path()
+        data = _read_checks_unlocked(path)
+        current = data.get(f"limit:{family}")
+        if isinstance(current, dict) and float(current.get("until") or 0) >= until:
+            return current
+        hold = {"ok": False, "family": family, "model": family, "kind": "usage", "until": until, "at": now, "shared": True,
+                "reason": f"out of usage on {computer} (same subscription) until {usage_limits.when(until)}"}
+        data[f"limit:{family}"] = hold
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".checks-")
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+        try:
+            _CHECKS_MEMO = (path, path.stat().st_mtime, data)
+        except OSError:
+            _CHECKS_MEMO = None
+    return hold
+
+
 def usage_holds(checks: dict[str, dict[str, Any]] | None = None, now: float | None = None) -> list[dict[str, Any]]:
     """The tools out of usage right now, soonest back first: [{family, model, kind, until, reason, at}]."""
     checks = load_checks() if checks is None else checks

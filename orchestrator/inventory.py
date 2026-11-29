@@ -213,7 +213,8 @@ def ai_tools(providers: list[dict[str, str]], installed: set[str], ready: set[st
             tool["pool"] = (pools or {}).get(tool["cli"]) or {"id": None, "how": "local" if tool["kind"] == "local" else "unknown"}
     return {
         "tools": tools,
-        "holds": [{"family": h.get("family"), "kind": h.get("kind"), "until": h.get("until")} for h in holds],
+        "holds": [{"family": h.get("family"), "kind": h.get("kind"), "until": h.get("until"), "shared": bool(h.get("shared"))}
+                  for h in holds],
         "local_models": {
             "serving": ollama_installed is not None,
             "installed": [{"name": m.get("tag"), "size_bytes": m.get("size_bytes")} for m in ollama_installed or []],

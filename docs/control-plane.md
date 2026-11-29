@@ -1,6 +1,6 @@
 # Control plane
 
-Orchestrator does the work on each person's own computer. The hosted app (`https://swift-orch-web-20260923.web.app`) is how they reach it from anywhere: they sign in with Google, pick one of their computers, and use it as if it were local. The control plane is the small service behind that. It knows which computers belong to which account, whether each is online, and where browsers reach it. It never sees code, model subscriptions or integration tokens.
+Orchestrator does the work on each person's own computer. The hosted app (`https://swift-orch-web-20260923.web.app`) is how they reach it from anywhere: they sign in with Google, pick one of their computers, and use it as if it were local. The control plane is the small service behind that. It knows which computers belong to which account, whether each is online, and where browsers reach it. It never sees code, AI sign-ins or integration tokens. It does learn which of a person's computers share an AI subscription, as an opaque id (see [AI usage pools](#ai-usage-pools)).
 
 ```
 Browser ── hosted app (static UI + Firebase sign-in)
@@ -40,6 +40,24 @@ A ticket for one computer is useless on another. This is why the hosted app does
 ## Heartbeat
 
 While `orchestrator ui` runs on a paired computer, it reports every 60 seconds with its version and its `https://` address (from `--tunnel`, `--tunnel-token` with `--public-url`, or `--public-url`). If the account removed the computer, the reply says so and the computer forgets its pairing.
+
+## AI usage pools
+
+So that one computer running out of a subscription's usage doesn't send the others into the same wall, computers on the
+same AI subscription share usage holds (`orchestrator/usage_pools.py`, compute placement milestone 1):
+
+- Each computer reads the tool's own account identifier locally (Claude Code's `claude auth status`, Codex's and the
+  Google tools' sign-in files) and sends only `pool_<HMAC-SHA256(account pool secret, tool : sign-in type : scope :
+  account id)>`. The account id, emails and credentials never leave the computer. A tool whose identity can't be read
+  (an API key, OpenCode, Poolside) has no pool until the person groups it.
+- The heartbeat carries `pools`: the ids the computer draws from, the usage holds it has on them (an allowance used up;
+  a passing rate limit stays on that computer), and whether it needs the secret. The reply carries holds other computers
+  set on those pools, and the secret when asked.
+- The secret is 256 random bits made once per account (`pool_secrets`), kept on each computer in
+  `~/.orchestrator/pool_secret` (owner-only), separate from machine secrets. Holds (`usage_pools`) keep only the pool id,
+  when it ends and which computer set it, and are dropped once they end.
+- So the control plane can tell that two computers share a subscription (pseudonymous), not whose subscription it is.
+  Computers on different Orchestrator accounts never match, even on the same subscription.
 
 ## Jobs across computers
 

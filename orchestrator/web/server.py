@@ -7563,6 +7563,27 @@ class UIServer(ThreadingHTTPServer):
             return None
 
         last_sync = [0.0]
+        inventory_refreshing = threading.Event()
+
+        def pool_report() -> dict[str, Any] | None:
+            """This computer's AI usage pools for the heartbeat, from the inventory, which is refreshed in the background
+            when it is more than 5 minutes old (compute placement milestone 1)."""
+            from orchestrator import inventory, usage_pools
+            current = inventory.load()
+            if time.time() - float(current.get("at") or 0) > 300 and not inventory_refreshing.is_set():
+                inventory_refreshing.set()
+
+                def refresh() -> None:
+                    try:
+                        inventory.refresh()
+                    except Exception:
+                        pass
+                    finally:
+                        inventory_refreshing.clear()
+                threading.Thread(target=refresh, name="inventory", daemon=True).start()
+            ai = current.get("ai") or {}
+            need_secret = usage_pools.load_secret() is None
+            return usage_pools.report(ai, need_secret) if ai or need_secret else None
 
         def beat() -> bool:
             machine = account.load_machine()
@@ -7572,9 +7593,23 @@ class UIServer(ThreadingHTTPServer):
                 manager = self.connection_manager
                 connection = {"connection": manager.status(), "connection_ack": manager.ack_id} if manager else {}
                 roots = product_sync.project_roots(self.root)
+                try:
+                    pools = pool_report()
+                except Exception:
+                    pools = None
                 reply = account.heartbeat(machine, endpoint(), running=sum(1 for run in self.sessions.list() if run.get("running")),
-                                          state_heads=state_ref.local_heads(roots), **connection)
+                                          state_heads=state_ref.local_heads(roots), pools=pools, **connection)
                 sync_health.record("account", True)
+                if isinstance(reply, dict) and reply.get("pools"):
+                    try:  # the account's pool secret, and usage another computer on the same subscription used up
+                        from orchestrator import inventory, usage_pools
+                        had_secret = usage_pools.load_secret() is not None
+                        if held := usage_pools.apply_reply(reply["pools"], inventory.load().get("ai") or {}):
+                            print(f"  Out of usage on another computer (same subscription): {', '.join(sorted(set(held)))}", flush=True)
+                        if not had_secret and usage_pools.load_secret() is not None:
+                            inventory.path().unlink(missing_ok=True)  # recompute pool ids with the secret on the next beat
+                    except Exception:
+                        pass
                 if isinstance(reply, dict) and state_ref.behind(roots, reply.get("state_heads")) and getattr(self, "wake_state_sync", None):
                     self.wake_state_sync()  # another computer pushed shared state: fetch it now, not on the next minute
                 command = reply.get("connection_command") if isinstance(reply, dict) else None

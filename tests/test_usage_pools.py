@@ -114,3 +114,55 @@ class PoolIdentityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharingTests(unittest.TestCase):
+    POOL = "pool_" + "c" * 32
+    AI = {"tools": [{"cli": "claude", "pool": {"id": POOL, "how": "auto"}},
+                    {"cli": "opencode", "pool": {"id": None, "how": "unknown"}}],
+          "holds": []}
+
+    @staticmethod
+    def families(cli):
+        return {"claude": {"claude"}, "codex": {"openai"}}.get(cli, set())
+
+    def test_the_report_carries_pool_ids_and_only_this_computers_own_usage_holds(self):
+        ai = {**self.AI, "holds": [
+            {"family": "claude", "kind": "usage", "until": 900.0},
+            {"family": "claude", "kind": "rate", "until": 950.0},           # a passing rate limit stays local
+            {"family": "claude", "kind": "usage", "until": 990.0, "shared": True},  # came from elsewhere: not echoed
+            {"family": "openai", "kind": "usage", "until": 800.0},          # no pool for it here
+        ]}
+        self.assertEqual(usage_pools.report(ai, True, self.families),
+                         {"ids": [self.POOL], "holds": {self.POOL: 900.0}, "want_secret": True})
+
+    def test_a_shared_hold_holds_every_family_of_the_matching_tool(self):
+        recorded = []
+        with tempfile.TemporaryDirectory() as tmp:
+            held = usage_pools.apply_reply({"holds": {self.POOL: {"until": 5000.0, "name": "Pro"},
+                                                      "pool_" + "d" * 32: {"until": 5000.0}}},
+                                           self.AI, Path(tmp), self.families, lambda *a: recorded.append(a))
+        self.assertEqual(held, ["claude"])
+        self.assertEqual(recorded, [("claude", 5000.0, "Pro")])
+
+    def test_the_secret_arrives_once_and_is_never_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            usage_pools.apply_reply({"secret": SECRET.hex()}, {}, home, self.families, lambda *a: None)
+            self.assertEqual(usage_pools.load_secret(home), SECRET)
+            usage_pools.apply_reply({"secret": OTHER_ACCOUNT_SECRET.hex()}, {}, home, self.families, lambda *a: None)
+            self.assertEqual(usage_pools.load_secret(home), SECRET)
+
+
+class SharedHoldTests(unittest.TestCase):
+    def test_a_shared_hold_keeps_a_longer_local_one_and_is_marked_shared(self):
+        from unittest.mock import patch
+        from orchestrator import project_chat
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(project_chat, "checks_path", lambda: Path(tmp) / "model_checks.json"):
+            hold = project_chat.record_shared_hold("claude", 5000.0, "Pro", now=1000.0)
+            self.assertTrue(hold["shared"])
+            self.assertIn("Pro", hold["reason"])
+            self.assertEqual(project_chat.usage_holds(now=1000.0)[0]["until"], 5000.0)
+            self.assertEqual(project_chat.record_shared_hold("claude", 3000.0, "Air", now=1000.0)["until"], 5000.0)
+            self.assertIsNone(project_chat.record_shared_hold("claude", 500.0, "Air", now=1000.0))

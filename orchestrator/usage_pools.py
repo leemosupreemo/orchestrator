@@ -129,3 +129,50 @@ def pools(clis: list[str], run: Runner = subprocess.run, home: Path | None = Non
         ident = identity(cli, run, home) if secret else None
         found[cli] = {"id": pool_id(secret, cli, *ident), "how": "auto"} if ident else {"id": None, "how": "unknown"}
     return found
+
+
+def families_of(cli: str) -> set[str]:
+    """The model families a CLI runs, which is how usage holds are kept (project_chat: `limit:<family>`)."""
+    from orchestrator.scripts.model_registry import CLI_ALIASES, get_all_models
+    names = {cli} | {required for required, aliases in CLI_ALIASES.items() if cli in aliases and required != "qwen"}
+    return {m.family for m in get_all_models() if names & set(m.required_clis) and m.family}
+
+
+def report(ai: dict[str, Any], need_secret: bool, families: Callable[[str], set[str]] = families_of) -> dict[str, Any]:
+    """What the heartbeat says about pools: the ids this computer draws from, the usage holds it has on them (an allowance
+    used up, not a passing rate limit, and not a hold that came from another computer), and whether it needs the
+    account's secret."""
+    tools = [t for t in ai.get("tools") or [] if (t.get("pool") or {}).get("id")]
+    holds: dict[str, float] = {}
+    for hold in ai.get("holds") or []:
+        if hold.get("kind") != "usage" or hold.get("shared") or not hold.get("until"):
+            continue
+        for tool in tools:
+            if hold.get("family") in families(tool["cli"]):
+                holds[tool["pool"]["id"]] = max(float(hold["until"]), holds.get(tool["pool"]["id"], 0.0))
+    return {"ids": sorted({t["pool"]["id"] for t in tools}), "holds": holds, "want_secret": need_secret}
+
+
+def apply_reply(reply: Any, ai: dict[str, Any], home: Path | None = None, families: Callable[[str], set[str]] = families_of,
+                record: Callable[[str, float, str], Any] | None = None) -> list[str]:
+    """Keep the account's secret if it came, and hold every family of each local tool in a pool another computer used up.
+    Returns the families now held because of another computer."""
+    if not isinstance(reply, dict):
+        return []
+    if isinstance(reply.get("secret"), str) and load_secret(home) is None:
+        try:
+            store_secret(bytes.fromhex(reply["secret"]), home)
+        except ValueError:
+            pass
+    if record is None:
+        from orchestrator.project_chat import record_shared_hold as record
+    held: list[str] = []
+    for pool, hold in (reply.get("holds") or {}).items() if isinstance(reply.get("holds"), dict) else []:
+        if not isinstance(hold, dict) or not isinstance(hold.get("until"), (int, float)):
+            continue
+        for tool in ai.get("tools") or []:
+            if (tool.get("pool") or {}).get("id") == pool:
+                for family in sorted(families(tool["cli"])):
+                    record(family, float(hold["until"]), str(hold.get("name") or "another computer"))
+                    held.append(family)
+    return held

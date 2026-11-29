@@ -74,6 +74,11 @@ DONE_STATUSES = {"completed", "archived", "discarded", "done"}
 MAX_JOB_OWNERS = 500  # which computer owns each job (highest ownership number), per account
 MAX_STATE_HEADS = 200  # projects per account whose shared-state commit is passed on (a key and a commit hash, no content)
 STATE_KEY_RE = re.compile(r"^[0-9a-f]{32}$")
+# AI usage pools (orchestrator/usage_pools.py): opaque HMAC ids, so computers on one AI subscription see each other's usage
+# holds. No provider account id, email or credential reaches this service; it learns only that two computers share a pool.
+POOL_ID_RE = re.compile(r"^pool_[0-9a-f]{32}$")
+MAX_POOLS = 16            # pools one computer reports
+MAX_POOL_HOLD = 7 * 86400  # a hold further away than this is ignored
 STATE_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_JOB_ARCHIVES = 300  # the newest archive or restore of each job, per account, for every computer's heartbeat reply
 MAX_DEVICES_PER_USER = 20
@@ -414,6 +419,9 @@ class ControlPlane:
         heads = self._record_state_heads(machine_id, machine, body.get("state_heads"))
         if heads:
             reply["state_heads"] = heads  # the newest shared-state commit per project: a computer behind fetches now
+        pools = self._share_pool_holds(machine_id, machine, body.get("pools"))
+        if pools:
+            reply["pools"] = pools
         archives = (self.store.get("job_archives", machine["owner_uid"]) or {}).get("jobs")
         if isinstance(archives, dict) and archives:
             reply["job_archives"] = {k: {"archived": v.get("archived"), "at": v.get("at")} for k, v in archives.items()}
@@ -452,6 +460,50 @@ class ControlPlane:
         heads = self.store.mutate("state_heads", machine["owner_uid"], transform) if clean else \
             ((self.store.get("state_heads", machine["owner_uid"]) or {}).get("heads") or {})
         return {key: value["sha"] for key, value in heads.items() if isinstance(value, dict) and value.get("sha")}
+
+    def _share_pool_holds(self, machine_id: str, machine: dict[str, Any], reported: Any) -> dict[str, Any]:
+        """Usage holds shared between the owner's computers by pool. `reported` is {"ids": [pool ids this computer draws
+        from], "holds": {pool id: until}, "want_secret": bool}. The reply carries the holds other computers set on those
+        pools and, when asked, the account's pool secret (made once, 256 random bits, kept apart from machine secrets)."""
+        if not isinstance(reported, dict):
+            return {}
+        now = self.now()
+        ids = [i for i in reported.get("ids") or [] if isinstance(i, str) and POOL_ID_RE.match(i)][:MAX_POOLS] \
+            if isinstance(reported.get("ids"), list) else []
+        incoming: dict[str, float] = {}
+        if isinstance(reported.get("holds"), dict):
+            for key, until in list(reported["holds"].items())[:MAX_POOLS]:
+                if key in ids and isinstance(until, (int, float)) and not isinstance(until, bool) and now < until <= now + MAX_POOL_HOLD:
+                    incoming[key] = float(until)
+
+        def transform(doc):
+            holds = {k: v for k, v in ((doc or {}).get("holds") or {}).items()
+                     if isinstance(v, dict) and float(v.get("until") or 0) > now}
+            changed = len(holds) != len(((doc or {}).get("holds") or {}))
+            for key, until in incoming.items():
+                if until > float((holds.get(key) or {}).get("until") or 0):
+                    holds[key] = {"until": until, "machine_id": machine_id, "name": machine.get("name", "")}
+                    changed = True
+            return ({"owner_uid": machine["owner_uid"], "holds": holds} if changed else None), holds
+
+        if incoming:
+            holds = self.store.mutate("usage_pools", machine["owner_uid"], transform)
+        else:  # the usual heartbeat: only read, no transaction every ten seconds
+            holds = {k: v for k, v in (((self.store.get("usage_pools", machine["owner_uid"]) or {}).get("holds") or {}) if ids else {}).items()
+                     if isinstance(v, dict) and float(v.get("until") or 0) > now}
+        reply: dict[str, Any] = {}
+        theirs = {k: {"until": v["until"], "name": v.get("name", "")} for k, v in holds.items()
+                  if k in ids and v.get("machine_id") != machine_id}
+        if theirs:
+            reply["holds"] = theirs
+        if reported.get("want_secret") is True:
+            def make(doc):
+                if doc and isinstance(doc.get("secret"), str):
+                    return None, doc["secret"]
+                value = secrets.token_hex(32)
+                return {"owner_uid": machine["owner_uid"], "secret": value, "created": now}, value
+            reply["secret"] = self.store.mutate("pool_secrets", machine["owner_uid"], make)
+        return reply
 
     def _new_connection_command(self, action: str) -> dict[str, Any]:
         now = self.now()
