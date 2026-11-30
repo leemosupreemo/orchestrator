@@ -698,23 +698,27 @@ def check_platform_sdks(
                     "fix": "Open Unity Hub and sign in to activate your Personal or Pro license",
                     "route": "",
                 })
-            # Check target playback support module when delivery/build targets iOS or Android
-            combined_cmds = " ".join(str(config.get(k) or "") for k in ("build_command", "test_command", "delivery_build_command"))
-            needed_modules: list[str] = []
-            if version and (re.search(r"-buildTarget\s+iOS\b|package_ios|\.ipa\b", combined_cmds, re.I) or str(config.get("delivery_artifact") or "").endswith(".ipa")):
-                needed_modules.append("ios")
-            if version and (re.search(r"-buildTarget\s+Android\b|\.apk\b|\.aab\b", combined_cmds, re.I) or str(config.get("delivery_artifact") or "").endswith((".apk", ".aab"))):
-                needed_modules.append("android")
+            # A platform module (iOS, Android) is needed by the build or test commands, or only to make a build to send to
+            # a phone (the delivery command or artifact). Only the first stops builds and tests here: a module only
+            # delivery needs is a warning, and App delivery offers to install it when you send a build.
+            build_cmds = " ".join(str(config.get(k) or "") for k in ("build_command", "test_command"))
+            delivery = " ".join(str(config.get(k) or "") for k in ("delivery_build_command", "delivery_artifact"))
+            patterns = {"ios": r"-buildTarget\s+iOS\b|package_ios|\.ipa\b", "android": r"-buildTarget\s+Android\b|\.apk\b|\.aab\b"}
+            needed_modules = {mod: ("build" if re.search(rx, build_cmds, re.I) else "delivery")
+                              for mod, rx in patterns.items() if version and re.search(rx, f"{build_cmds} {delivery}", re.I)}
             editor_root = Path(editor_bin).parents[3] if "/Unity.app/" in editor_bin else (unity_editors_root / version)
-            for mod in needed_modules:
+            for mod, needed_by in needed_modules.items():
                 mod_path = editor_root / "PlaybackEngines" / _UNITY_MODULE_DIRS[mod]
                 if not mod_path.is_dir():
                     mod_info = describe_tool(f"unity-module:{mod}:{version}")
                     out.append({
                         "id": f"unity-module-{mod}",
-                        "status": "fail",
+                        "status": "fail" if needed_by == "build" else "warn",
                         "title": f"{mod_info['name']} isn't installed",
-                        "detail": f"Building this Unity project for {mod.upper()} requires `{_UNITY_MODULE_DIRS[mod]}` under Unity {version}.",
+                        "detail": (f"Building this Unity project for {mod.upper()} requires `{_UNITY_MODULE_DIRS[mod]}` under Unity {version}."
+                                   if needed_by == "build" else
+                                   f"Only needed to make a {mod.upper() if mod == 'ios' else 'Android'} build to send to a phone "
+                                   f"(the delivery command); builds and tests here don't need it."),
                         "fix": mod_info["manual_hint"],
                         "route": "",
                         "missing_tools": [mod_info],

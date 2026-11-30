@@ -150,9 +150,22 @@ class BuildToolsAndVersionTests(unittest.TestCase):
             )
             by_id = {f["id"]: f for f in findings}
             self.assertEqual(by_id["unity-license"]["status"], "warn")
-            self.assertEqual(by_id["unity-module-ios"]["status"], "fail")
+            # Only delivery (the .ipa sent to a phone) needs iOS support: a warning, not a stop for builds and tests.
+            self.assertEqual(by_id["unity-module-ios"]["status"], "warn")
+            self.assertIn("builds and tests here don't need it", by_id["unity-module-ios"]["detail"])
             self.assertEqual(by_id["android-jdk"]["status"], "fail")
             self.assertEqual(by_id["android-sdk"]["status"], "fail")
+            # A build command that builds for iOS does need it.
+            built = build_tools.check_platform_sdks(
+                root, {"build_command": "Unity -batchmode -buildTarget iOS -projectPath .", "delivery_build_command": "bash tools/package_ios.sh"},
+                which=lambda t: "Unity" in t, env={}, home=home, unity_editors_root=Path(tmp) / "Editors")
+            self.assertEqual({f["id"]: f for f in built}["unity-module-ios"]["status"], "fail")
+
+    def test_a_module_only_delivery_needs_doesnt_stop_jobs(self):
+        from orchestrator import manifest_deps
+        warn = {"id": "unity-module-ios", "status": "warn", "title": "Unity iOS Build Support (6000.6.6f1) isn't installed",
+                "missing_tools": [{"id": "unity-module:ios:6000.6.6f1", "name": "Unity iOS Build Support (6000.6.6f1)", "installable": True}]}
+        self.assertTrue(manifest_deps.summarize_environment_setup([warn])["ready"])     # no "before builds and tests can run" card
 
 
 class ManifestHydrationAndUnifiedSetupTests(unittest.TestCase):
