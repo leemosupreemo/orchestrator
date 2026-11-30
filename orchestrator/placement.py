@@ -125,3 +125,25 @@ def candidates(here_name: str, here_summary: dict[str, Any], fleet: list[dict[st
         found.append({"name": name, "here": False, "online": bool(other.get("online")), "helper": name.lower() in helpers,
                       "readiness": helpers.get(name.lower()), "inventory": other.get("inventory") or {}})
     return found
+
+
+def critical_order(tasks: list[Any], indices: list[int], profiles: list[dict[str, Any]] | None = None) -> list[int]:
+    """The order to start a stage's tasks when not all can run at once: the longest chain of work still waiting on each
+    task first (its own expected time plus that of the tasks that depend on it, directly or not), then the longest
+    task, then plan order. Pure; cycles in `depends_on` are ignored rather than followed forever."""
+    from orchestrator.job_runs import _resolve_explicit_deps
+    shapes = {p.get("task"): p for p in profiles or [] if isinstance(p, dict)}
+    own = {i: PRIOR_EXEC.get((shapes.get(i + 1) or {}).get("compute", "medium"), PRIOR_EXEC["medium"]) for i in range(len(tasks))}
+    dependents: dict[int, list[int]] = {i: [] for i in range(len(tasks))}
+    for i, task in enumerate(tasks):
+        for dep in _resolve_explicit_deps(task, i, tasks):
+            dependents[dep].append(i)
+    memo: dict[int, float] = {}
+
+    def chain(i: int, seen: frozenset[int]) -> float:
+        if i in memo:
+            return memo[i]
+        longest = max((chain(d, seen | {i}) for d in dependents[i] if d not in seen), default=0.0)
+        memo[i] = own[i] + longest
+        return memo[i]
+    return sorted(indices, key=lambda i: (-chain(i, frozenset()), -own[i], i))

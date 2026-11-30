@@ -2577,13 +2577,15 @@ def execute_parallel_task_wave(
             return idx, False, False, {}, set(), exc
 
     results_by_idx: dict[int, tuple[bool, bool, dict, set[str], BaseException | None]] = {}
-    from orchestrator import admission
-    max_workers, extra_leases = wave_slots(job, wave_indices)
+    from orchestrator import admission, placement
+    # When not every task can run at once, the ones others wait on (and the longest) start first.
+    start_order = placement.critical_order(tasks, wave_indices, job.get("task_profiles"))
+    max_workers, extra_leases = wave_slots(job, start_order)
     with contextlib.ExitStack() as held:
         for lease in extra_leases:
             held.enter_context(admission.holding(lease))  # renewed while the stage runs, released after
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = {pool.submit(_run_one, idx): idx for idx in wave_indices}
+            futures = {pool.submit(_run_one, idx): idx for idx in start_order}
             for fut in concurrent.futures.as_completed(futures):
                 idx, b_ok, t_ok, t_out, wt_files, err = fut.result()
                 results_by_idx[idx] = (b_ok, t_ok, t_out, wt_files, err)

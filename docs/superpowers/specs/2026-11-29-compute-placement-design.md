@@ -541,7 +541,7 @@ unauthorised result applied, and no conflicting changes.
 
 Optimise several jobs together.
 
-**Started.** Overlap checks across computers (job page and job log, from the shared jobs). Open: queued jobs placed across computers, critical-path ranking, shared consumption, reserve sizing, affinity, re-placement.
+**Started.** Overlap checks across computers (job page and job log, from the shared jobs); critical-path start order within a parallel stage (`placement.critical_order`). Open: queued jobs placed across computers, critical-path ranking across jobs, shared consumption, reserve sizing, affinity, re-placement.
 
 | Slice |
 |---|

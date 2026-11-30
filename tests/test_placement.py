@@ -134,3 +134,21 @@ console.log(JSON.stringify(ctx.placementLineHtml(JSON.parse(process.argv[2]))));
     def test_nothing_is_said_when_there_was_nothing_to_weigh(self):
         self.assertEqual(self.line(placement.decide(HEAVY, [computer("Pro", here=True)], [], NOW)), "")
         self.assertEqual(self.line(None), "")
+
+
+class CriticalOrderTests(unittest.TestCase):
+    def test_the_task_others_wait_on_starts_first_then_the_longest(self):
+        tasks = [{"title": "Docs"}, {"title": "Data model"}, {"title": "API", "depends_on": [2]}, {"title": "Screen", "depends_on": ["API"]}]
+        profiles = [{"task": 1, "compute": "high"}, {"task": 2, "compute": "low"}, {"task": 3, "compute": "medium"}, {"task": 4, "compute": "medium"}]
+        # Data model is short but API and Screen wait on it: 240 + 480 + 480 beats the 900 of Docs.
+        self.assertEqual(placement.critical_order(tasks, [0, 1], profiles), [1, 0])
+
+    def test_without_dependencies_the_longest_goes_first_and_ties_keep_plan_order(self):
+        tasks = [{"title": "a"}, {"title": "b"}, {"title": "c"}]
+        profiles = [{"task": 1, "compute": "low"}, {"task": 2, "compute": "high"}, {"task": 3, "compute": "low"}]
+        self.assertEqual(placement.critical_order(tasks, [0, 1, 2], profiles), [1, 0, 2])
+        self.assertEqual(placement.critical_order(tasks, [2, 0], None), [0, 2])
+
+    def test_a_dependency_cycle_doesnt_loop_forever(self):
+        tasks = [{"title": "a", "depends_on": [2]}, {"title": "b", "depends_on": [1]}]
+        self.assertEqual(sorted(placement.critical_order(tasks, [0, 1])), [0, 1])
