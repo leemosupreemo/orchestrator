@@ -116,3 +116,39 @@ class ParallelCheckConfigTests(unittest.TestCase):
         self.assertTrue(self.errors([True, False, True]))   # not adjacent
         self.assertTrue(self.errors([True]))                # only one
         self.assertTrue(self.errors([True] * 9))            # more than eight
+
+
+class CalibrationTests(unittest.TestCase):
+    """Timings are recorded automatically, so placement learns from what actually ran."""
+
+    def test_each_run_adds_samples_per_machine_and_check_and_keeps_the_latest_twenty(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from orchestrator import verification
+        from orchestrator.test_commands import ExtraTestCommand
+        commands = [ExtraTestCommand("a", "run a", parallel_verify=True), ExtraTestCommand("other", "x")]
+        digest = verification.command_digest(commands[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            for i in range(25):
+                verification.calibrate(runtime, "air", commands, [{"name": "a", "status": "passed", "seconds": i},
+                                                                   {"name": "other", "status": "passed", "seconds": 1}], [2.5])
+            verification.calibrate(runtime, "air", commands, [{"name": "a", "status": "blocked", "seconds": 99}])
+            data = json.loads((runtime / "config" / "verification-timings.json").read_text())
+        self.assertEqual(data["air"][digest], list(range(5, 25)))      # the newest twenty, blocked run ignored
+        self.assertEqual(len(data["air"]["setup"]), 20)
+        self.assertNotIn("other", json.dumps(data))                     # only checks that can be split
+
+    def test_a_broken_timings_file_is_replaced_not_fatal(self):
+        import tempfile
+        from pathlib import Path
+        from orchestrator import verification
+        from orchestrator.test_commands import ExtraTestCommand
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            (runtime / "config").mkdir()
+            (runtime / "config" / "verification-timings.json").write_text("{broken")
+            verification.calibrate(runtime, "local", [ExtraTestCommand("a", "x", parallel_verify=True)],
+                                   [{"name": "a", "status": "failed", "seconds": 3}])
+            self.assertIn('"local"', (runtime / "config" / "verification-timings.json").read_text())

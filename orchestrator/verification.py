@@ -52,3 +52,41 @@ def observe(
     except OSError as exc:
         print(f"      - Warning: unable to save verification measurements: {exc}")
     return results
+
+
+MAX_TIMINGS = 20  # recent samples kept per machine and check
+
+
+def calibrate(runtime: Path, machine: str, commands: list[test_commands.ExtraTestCommand], results: list[dict[str, Any]],
+              setup_seconds: list[float] | None = None) -> None:
+    """Add what just ran to `config/verification-timings.json`, so placement estimates come from measurements instead of
+    numbers entered by hand: each check's seconds under `machine` and its definition's digest, and, for a helper, how
+    long preparing its copy and the round trip took (`setup`). Blocked or skipped checks teach nothing. Never raises."""
+    import fcntl
+    import os
+    import tempfile
+    try:
+        by_name = {c.name: command_digest(c) for c in commands if c.parallel_verify}
+        samples = [(by_name[r["name"]], float(r["seconds"])) for r in results
+                   if r.get("name") in by_name and r.get("status") in ("passed", "failed") and isinstance(r.get("seconds"), (int, float))]
+        if not samples and not setup_seconds:
+            return
+        path = runtime / "config" / "verification-timings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path.with_suffix(".lock"), "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            row = data.get(machine) if isinstance(data.get(machine), dict) else {}
+            for key, value in samples + [("setup", s) for s in setup_seconds or [] if s >= 0]:
+                row[key] = ([v for v in row.get(key) or [] if isinstance(v, (int, float))] + [round(value, 3)])[-MAX_TIMINGS:]
+            data[machine] = row
+            fd, temporary = tempfile.mkstemp(prefix="timings-", dir=path.parent)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(data, stream, indent=2)
+            os.replace(temporary, path)
+    except Exception:
+        pass

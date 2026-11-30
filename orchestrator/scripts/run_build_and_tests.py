@@ -299,6 +299,7 @@ def run_extra_test_commands(
         from orchestrator import verification
 
         results = verification.observe(commands, ROOT, out_dir, job["job_id"])
+        verification.calibrate(OUTPUT_DIR.parent, job.get("assigned_machine") or "local", commands, results)
     else:
         results = test_commands.run_all(commands, ROOT, out_dir)
     print("      - Extra test commands:\n" + test_commands.summary(results))

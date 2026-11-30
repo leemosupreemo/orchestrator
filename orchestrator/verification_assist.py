@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 from orchestrator import admission, test_commands, verification_candidate
 from orchestrator.scripts.verification_worker import toolchain
+from orchestrator import verification
 from orchestrator.verification import command_digest
 from orchestrator.verification_attempts import AttemptKey, LEASE_SECONDS
 from orchestrator.verification_coordinator import run_remote_check
@@ -114,9 +116,12 @@ def _pair(
             print(f"      - Verification placement: {', '.join(m for _, m in assignments)} ({placement.reason})")
             invocation, generation = uuid4().hex, uuid4().hex
 
+            setups: dict[str, list[float]] = {}
+
             def remote(name: str, command: test_commands.ExtraTestCommand) -> dict | None:
                 if not is_current():
                     return None
+                started = time.monotonic()
                 helper, probe = probes[name]
                 digest = digests[command.name]
                 key = AttemptKey(invocation, command.name, snapshot.commit, generation, uuid4().hex, repository, digest)
@@ -127,6 +132,8 @@ def _pair(
                     timeout=command.timeout * (command.retries + 1) + 2 * LEASE_SECONDS, is_current=is_current,
                 )
                 if reply.status == "finished" and reply.result and reply.result.get("status") != "blocked":
+                    ran = float(reply.result.get("seconds") or 0)
+                    setups.setdefault(name, []).append(max(0.0, time.monotonic() - started - ran))  # copy and round trip
                     return {**reply.result, "command": command.command, "machine": name}
                 print(f"      - Verification fallback for {command.name}: {reply.status}")
                 return None
@@ -142,6 +149,10 @@ def _pair(
             if verification_candidate.worktree_candidate(root, job_owned=job_owned).tree != snapshot.tree:
                 print("      - Verification candidate changed during checks. Running them here.")
                 return None
+            done = [{**r, "name": n} for n, r in results.items() if r is not None]
+            for name in machines:
+                verification.calibrate(runtime, name, pair, [r for r in done if (r.get("machine") or owner_name) == name],
+                                       setups.get(name))
             return {name: result for name, result in results.items() if result is not None}, snapshot.tree
     except (OSError, verification_candidate.CandidateError) as exc:
         print(f"      - Verification candidate unavailable: {exc}")
@@ -190,4 +201,7 @@ def run(
                     result.update(status="blocked", reason=reason, output="")
                     (out_dir / result["log"]).write_text(reason + "\n", encoding="utf-8")
 
-    return test_commands.run_all(commands, root, out_dir, run_command=run_command, finalize=finalize)
+    ran = test_commands.run_all(commands, root, out_dir, run_command=run_command, finalize=finalize)
+    if candidate_tree is None:  # nothing was split (or it fell back): what ran here still calibrates this computer
+        verification.calibrate(runtime, job.get("assigned_machine") or "local", pair, ran)
+    return ran
