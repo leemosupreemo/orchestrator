@@ -14,6 +14,27 @@ Job runs support local observation and opt-in assistance at the extra-test stage
 
 The remaining work covers the final delivery commit check, resuming an interrupted invocation from the builder, automatic calibration and queue estimates, the compact progress display, and the live Pro-to-Air pilot. Follow [assisted verification setup](../../user-guide.md#try-assisted-verification), [helper recovery](../../job-recovery.md#verification-helper-recovery), and the [focused tests](../../build-test-commands.md#test-suite) for the current behavior.
 
+### Live Pro-to-Air trial (2026-11-29)
+
+Run by hand on DAoC-Mobile at its last commit, with the Air as a check-only helper (`takes_jobs: false`). Both checks
+passed on the Air: `protocol-tests` (411 tests, 5.2 s) and `server-profile-tests` (20 tests, 3.3 s; 11 s including the
+round trip). The first probe took about 160 s while the Air built its kept copy and cloned the submodules; later probes
+took 4 s. The trial found and fixed five problems, each now covered by a test:
+
+- Remote commands ran a bare `python3` without Orchestrator on its path; a Mac's SSH `python3` is the system 3.9. They
+  now use the machine's `python` and `orchestrator_package_path` (`orchestrator/remote_command.py`).
+- Submodules were refused outright, and DAoC-Mobile has three. They are now checked out at the candidate's recorded
+  commits and verified.
+- Tools in `/opt/homebrew/bin` (dotnet) weren't on the SSH shell's PATH, so the Air could run neither check.
+- Every probe made a fresh checkout and re-cloned the submodules, and timed out. Probes now share the kept copy, with
+  a 600 s limit for the first one.
+- A supervisor that failed silently left its check marked active while the owner renewed it. Errors now go to
+  `supervisor.log` and end the check as unavailable.
+
+Still open: stopping the owner mid-check can leave its temporary candidate ref on the remote (deleted by hand after
+the trial); a job run in assist mode end to end; DAoC-Mobile's split checks take about 11 s together, too short for a
+helper to save time, so the project stays in observe mode until Unity work can go to the Air.
+
 ## Existing entry points and constraints
 
 - `orchestrator/scripts/schedule_job.py` assigns one task group, machine and model. Keep that assignment as the job owner. Verification helpers run deterministic commands and do not consume a model or inherit the builder’s model eligibility check.
