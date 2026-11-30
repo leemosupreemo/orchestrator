@@ -8332,6 +8332,7 @@ const jobHeaderActions = () => '';
 const jobRunsCard = () => '';
 const jobChangeSummary = () => '';
 const overlapAdviceHtml = () => '';
+const wholeJobPlacementHtml = () => '';
 const wipRestoreNote = () => '';
 const strandedNote = () => '';
 const backupNote = () => '';

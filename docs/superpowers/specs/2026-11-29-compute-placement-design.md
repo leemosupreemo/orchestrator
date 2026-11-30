@@ -523,7 +523,7 @@ disappears. DAoC-Mobile is the first target because of Unity's import and build 
 
 Several computers and AI tools build one feature.
 
-**Core built** (off by default). `remote_tasks.py` and `scripts/task_worker.py`: a parallel stage's task runs on a `task_helper` in its own kept copy, its result is fenced (attempt, starting code, ownership epoch), patch-checked and applied; anything else runs it here; final verification covers the combined code. Live-tested Pro to Air with a stand-in AI. Open: sequential stages and whole-job tasks still run here; a real AI task on DAoC-Mobile.
+**Core built** (off by default). `remote_tasks.py` and `scripts/task_worker.py`: a parallel stage's task runs on a `task_helper` in its own kept copy, its result is fenced (attempt, starting code, ownership epoch), patch-checked and applied; anything else runs it here; final verification covers the combined code. Live-tested Pro to Air with a stand-in AI. Step-by-step tasks and whole non-plan jobs can run on helpers too (milestone 5). Open: a real AI task on DAoC-Mobile.
 
 | Slice | Where |
 |---|---|
@@ -541,7 +541,7 @@ unauthorised result applied, and no conflicting changes.
 
 Optimise several jobs together.
 
-**Built:** overlap checks across computers (job page and job log); critical-path start order within a stage (`placement.critical_order`) and across features in Build the plan (`plan_run.unblocks`); AI calls at once per subscription, shared across computers (`ai_slots`, heartbeat `active`/`busy`); affinity for the computer that worked on the job recently; re-placement of a stage's tasks just before it starts; step-by-step tasks run on helpers in act mode too. **Blocked:** sizing the premium reserve from remaining work, since no provider reports how much of its window is used. **Open:** whole non-plan jobs (bug fixes, quick fixes) on helpers.
+**Built:** overlap checks across computers (job page and job log); critical-path start order within a stage (`placement.critical_order`) and across features in Build the plan (`plan_run.unblocks`); AI calls at once per subscription, shared across computers (`ai_slots`, heartbeat `active`/`busy`); affinity for the computer that worked on the job recently; re-placement of a stage's tasks just before it starts; step-by-step tasks run on helpers in act mode too. **Blocked:** sizing the premium reserve from remaining work, since no provider reports how much of its window is used. Whole jobs that aren't plans (bug fixes, quick fixes) are placed like a one-task plan and can run on a helper in act mode. **Open:** nothing beyond the blocked reserve sizing.
 
 | Slice |
 |---|

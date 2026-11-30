@@ -6752,6 +6752,12 @@ function placementLineHtml(decision) {
   return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
 }
 
+// A job that isn't a plan has no task rows: where it ran (or would run best) shows under its status instead.
+function wholeJobPlacementHtml(job) {
+  if ((job?.plan?.tasks || []).length) return "";
+  return placementLineHtml((job?.placement?.decisions || []).find((d) => d.task === 1));
+}
+
 function jobRunRow(r, hidden = false, attempt = null) {
   const taskStatus = {
     running: r.running ? ["Working", "working"] : ["Interrupted", "attention"],
@@ -7833,6 +7839,7 @@ pages.job = async ([id]) => {
           ${autoStopped ? "" : backupNote(job)}
           ${s.state.steps?.length ? `<ol class="job-hero-reason blocker-steps">${s.state.steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : ""}
           ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
+          ${wholeJobPlacementHtml(job)}
           ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
           ${s.state.blocker ? `<details class="fold"><summary class="linklike muted">What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}
           ${runRel?.unreported ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}

@@ -1499,7 +1499,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             if job.get("type") == "quick-fix":
                 quick_tasks = (job.get("plan") or {}).get("tasks") or []
                 link_run_to_tasks(job_path, job, quick_tasks, list(range(len(quick_tasks))))
-            while True:
+            # act mode: a whole job the decision sends to a helper runs there; anything short of an applied result runs it here
+            remote_result = None if resume or os.environ.get("AI_DEBUG_CHILD") == "1" else run_job_remotely(job_path, job)
+            if remote_result is not None:
+                build_ok, test_ok, task_output = remote_result["build_ok"], remote_result["test_ok"], remote_result["task_output"]
+                _summary_path = OUTPUT_DIR / job["job_id"] / "builder_summary.md"
+            while remote_result is None:
                 try:
                     build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(job_path, resume=resume))
                     break
@@ -2393,6 +2398,37 @@ def _record_parallel_subrun(
         "task_attempts": attempts,
     }
     job_runs.record(runtime, summary)
+
+
+def whole_job_profile(job: dict) -> dict:
+    """A job that isn't a plan (a bug fix, a quick fix...) profiled as one task, from its title, summary, criteria and
+    likely files, so placement can weigh it like a plan's task."""
+    from orchestrator import task_profile
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    pseudo = {"title": job.get("title") or "", "description": plan.get("summary") or "",
+              "acceptance_criteria": plan.get("acceptance_criteria") or [], "likely_files": plan.get("likely_files") or []}
+    return task_profile.profile(pseudo, 1, task_profile._unity_dir(ROOT))
+
+
+def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
+    """Place a whole job that isn't a plan like a one-task plan: in explain mode record where it would run best; in `act`
+    mode run it on the helper its decision sends it to and apply the result here. None to run it here: explain or off
+    mode, a Design or Tests job (always here), no helper chosen or opted in, or anything short of a clean result."""
+    settings = project_settings()
+    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    from orchestrator.job_scope import NONPRODUCTION_TYPES
+    if mode == "off" or job.get("type") in NONPRODUCTION_TYPES:
+        return None
+    if not job.get("task_profiles"):
+        job["task_profiles"] = [whole_job_profile(job)]
+    if mode != "act":  # explain mode: say where it would run best, and run it here
+        record_placement(job)
+        write_json(job_path, job)
+        return None
+    res = run_task_remotely(job_path, job, read_json(job_path) | {"task_profiles": job["task_profiles"]}, 0)
+    if res is not None:
+        print(f"      - The job ran on {res.get('machine')}; its changes are here now.", flush=True)
+    return res
 
 
 def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> Optional[dict]:

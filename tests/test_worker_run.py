@@ -1294,3 +1294,53 @@ class SequentialRemoteTaskTests(unittest.TestCase):
         self.assertEqual(self.run_it("explain", {"build_ok": True})[0], None)
         self.assertIsNone(self.run_it("act", None)[0])                                   # the helper fell through
         self.assertIsNone(self.run_it("act", {"clarification": "Which colour?"})[0])     # asked again here
+
+
+class WholeJobPlacementTests(unittest.TestCase):
+    """A job that isn't a plan (a bug fix, a quick fix) is placed like a one-task plan."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "config").mkdir()
+        self.job_path = self.root / "fix.json"
+        self.job = {"job_id": "fix", "type": "bug-fix", "title": "Fix the payment retry",
+                    "plan": {"summary": "Retry once", "likely_files": ["app/pay.py"], "acceptance_criteria": ["retries"]}}
+        worker.write_json(self.job_path, self.job)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_it(self, mode, job=None, remote=None):
+        (self.root / "config" / "settings.json").write_text(json.dumps({"placement_mode": mode} if mode else {}))
+        job = job or dict(self.job)
+        with patch.multiple(worker, CONFIG_DIR=self.root / "config", ROOT=self.root), \
+             patch.object(worker, "record_placement") as record, \
+             patch.object(worker, "run_task_remotely", return_value=remote) as run, contextlib.redirect_stdout(io.StringIO()):
+            return worker.run_job_remotely(self.job_path, job), job, record, run
+
+    def test_its_profile_comes_from_its_description(self):
+        with patch.object(worker, "ROOT", self.root):
+            shape = worker.whole_job_profile(self.job)
+        self.assertEqual((shape["task"], shape["risk"], shape["reasoning"], shape["estimated_files"]), (1, "high", "high", 1))
+
+    def test_explain_mode_records_where_it_would_run_and_runs_it_here(self):
+        result, job, record, run = self.run_it(None)
+        self.assertIsNone(result)
+        record.assert_called_once()
+        run.assert_not_called()
+        self.assertEqual(job["task_profiles"][0]["task"], 1)
+
+    def test_act_mode_runs_it_on_the_chosen_helper(self):
+        remote = {"build_ok": True, "test_ok": True, "task_output": {}, "files": ["app/pay.py"], "machine": "Mac"}
+        result, job, record, run = self.run_it("act", remote=remote)
+        self.assertEqual(result["machine"], "Mac")
+        self.assertEqual(run.call_args.args[3], 0)
+
+    def test_off_and_design_or_test_jobs_always_stay_here(self):
+        self.assertIsNone(self.run_it("off")[0])
+        for kind in ("design", "test-audit"):
+            result, _, record, run = self.run_it("act", job={**self.job, "type": kind})
+            with self.subTest(kind):
+                self.assertIsNone(result)
+                run.assert_not_called()

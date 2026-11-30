@@ -172,3 +172,28 @@ class AffinityTests(unittest.TestCase):
         recent = [{"job": "j1", "computer": "Air", "at": NOW - 600, "step": "build", "task": 1, "seconds": 30}]
         self.assertEqual(placement.decide(HEAVY, [pro, air], [], NOW, "j1")["chosen"], "Pro")
         self.assertEqual(placement.decide(HEAVY, [pro, air], recent, NOW, "j1")["chosen"], "Air")
+
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js required")
+class WholeJobLineTests(unittest.TestCase):
+    def line(self, job):
+        script = r"""
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const ctx = {esc: (s) => String(s)};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('function placementLineHtml('), src.indexOf('function jobRunRow(')), ctx);
+console.log(JSON.stringify(ctx.wholeJobPlacementHtml(JSON.parse(process.argv[2]))));
+"""
+        out = subprocess.run(["node", "-e", script, str(APP), json.dumps(job)], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_a_job_without_tasks_says_where_it_ran_under_its_status(self):
+        decision = placement.decide(HEAVY, [computer("Pro", here=True), {**computer("Air"), "helper": False}], [], NOW)
+        decision["task"] = 1
+        self.assertIn("Ran on Mac.", self.line({"plan": {}, "placement": {"decisions": [{**decision, "ran_on": "Mac"}]}}))
+        self.assertIn("Would run best on Pro", self.line({"plan": {}, "placement": {"decisions": [decision]}}))
+
+    def test_a_plan_shows_it_per_task_instead(self):
+        self.assertEqual(self.line({"plan": {"tasks": [{"title": "a"}]}, "placement": {"decisions": [{"task": 1, "ran_on": "Mac"}]}}), "")
