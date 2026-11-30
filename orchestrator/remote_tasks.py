@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from orchestrator import admission, verification_candidate
 from orchestrator.verification_placement import PROTOCOL_VERSION
-from orchestrator.verification_transport import RemoteLease, _responses, repository_identity
+from orchestrator.verification_transport import RemoteLease, _responses, repository_identity, repository_roots
 
 MODULE = "orchestrator.scripts.task_worker"
 POLL_SECONDS = 10
@@ -108,7 +108,7 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
     name = machine.get("name") or "the helper"
     try:  # the stage's starting code: captured once before the stage's tasks start, when the caller has it
         snapshot = snapshot or verification_candidate.worktree_candidate(root, job_owned=True)
-        repository = repository_identity(root)
+        repository, roots = repository_identity(root), repository_roots(root)
     except (OSError, verification_candidate.CandidateError) as exc:
         say(f"      - Task {task_number} stays here: its starting code couldn't be prepared ({exc}).")
         return None
@@ -118,11 +118,11 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
     try:
         with verification_candidate.publish(root, "origin", snapshot) as ref, \
                 RemoteLease(machine, None, repository, admission.demand(compute), kind="task",
-                            label=f"{job_id} task {task_number}", asker=asker) as lease:
+                            label=f"{job_id} task {task_number}", asker=asker, roots=roots) as lease:
             if not lease.granted:
                 say(f"      - Task {task_number} stays here: {name} can't take it now ({lease.reason or 'no reason given'}).")
                 return None
-            wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "attempt": attempt}
+            wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "roots": roots, "attempt": attempt}
             reply = _call(machine, {**wire, "operation": "task-start", "ref": ref, "owner_epoch": epoch_at_start,
                                     "candidate": {"commit": snapshot.commit, "tree": snapshot.tree},
                                     "task_view": task_view, "timeout": timeout})

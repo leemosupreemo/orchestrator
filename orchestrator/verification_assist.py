@@ -17,7 +17,7 @@ from orchestrator.verification import command_digest
 from orchestrator.verification_attempts import AttemptKey, LEASE_SECONDS
 from orchestrator.verification_coordinator import run_remote_check
 from orchestrator.verification_placement import CheckTiming, MachineOffer, choose_placement, helper_blockers, helper_policy_blocker
-from orchestrator.verification_transport import ProbeRequest, RemoteLease, repository_identity, ssh_probe
+from orchestrator.verification_transport import ProbeRequest, RemoteLease, repository_identity, repository_roots, ssh_probe
 
 MINIMUM_DISK_BYTES = 1024 ** 3
 
@@ -78,7 +78,8 @@ def _pair(
         if not repository or not is_current():
             return None
         with verification_candidate.publish(root, "origin", snapshot) as ref, contextlib.ExitStack() as held:
-            request = ProbeRequest(repository, ref, snapshot, digests)
+            roots = repository_roots(root)
+            request = ProbeRequest(repository, ref, snapshot, digests, roots)
             probes, offers = {}, []
             for helper in helpers:
                 probe = ssh_probe(helper, allowed, request)
@@ -104,7 +105,7 @@ def _pair(
                 helper = probes[name][0]
                 lease = held.enter_context(RemoteLease(helper, allowed, repository, admission.demand("medium"),
                                                        label=str(job.get("title") or job.get("job_id") or "checks"),
-                                                       asker=owner_name))
+                                                       asker=owner_name, roots=roots))
                 if lease.granted:
                     granted.add(name)
                 else:
@@ -125,7 +126,7 @@ def _pair(
                 helper, probe = probes[name]
                 digest = digests[command.name]
                 key = AttemptKey(invocation, command.name, snapshot.commit, generation, uuid4().hex, repository, digest)
-                one = ProbeRequest(repository, ref, snapshot, {command.name: digest})
+                one = ProbeRequest(repository, ref, snapshot, {command.name: digest}, roots)
                 reply = run_remote_check(
                     out_dir / "verification" / invocation / f"{command.name}.json",
                     helper, allowed, key=key, request=one, expected_toolchain=probe.toolchains[command.name],

@@ -28,12 +28,13 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from orchestrator import verification_candidate
 from orchestrator.verification_placement import PROTOCOL_VERSION
-from orchestrator.verification_transport import MAX_MESSAGE_BYTES, repository_identity
+from orchestrator.verification_transport import MAX_MESSAGE_BYTES, project_identity
 
 RESULT_PREFIX = verification_candidate.RESULT_PREFIX
 LEASE_SECONDS = 60
@@ -75,11 +76,29 @@ def update(attempt: str, **fields: Any) -> dict[str, Any]:
     return record
 
 
+KEEP_FINISHED_DAYS = 7
+
+
+def prune(now: float | None = None) -> int:
+    """Forget finished attempts older than KEEP_FINISHED_DAYS. Returns how many were removed."""
+    now = time.time() if now is None else now
+    removed = 0
+    for path in journal_dir().glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if record.get("status") in TERMINAL and now - path.stat().st_mtime > KEEP_FINISHED_DAYS * 86400:
+            path.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 def valid_request(root: Path, request: dict) -> str:
     """Why this request can't be served here, or ""."""
     if type(request.get("protocol")) is not int or request["protocol"] != PROTOCOL_VERSION:
         return "Another Orchestrator version: update both computers."
-    if request.get("repository") != repository_identity(root):
+    if request.get("repository") != project_identity(root, request):
         return "Not the same project here."
     if not isinstance(request.get("attempt"), str) or not ATTEMPT.fullmatch(request["attempt"]):
         return "Malformed task attempt."
@@ -104,6 +123,7 @@ def start(root: Path, request: dict, raw: bytes) -> dict[str, Any]:
     known = read(attempt)
     if known is not None:
         return public(known)
+    prune()
     candidate = request.get("candidate") if isinstance(request.get("candidate"), dict) else {}
     if not isinstance(request.get("task_view"), dict) or set(candidate) != {"commit", "tree"} \
             or not isinstance(request.get("ref"), str) or type(request.get("owner_epoch")) is not int:
@@ -170,6 +190,16 @@ def _watch(attempt: str, process: subprocess.Popen, deadline: float, stop: threa
             return
 
 
+@contextmanager
+def _removed_after(view: Path):
+    """The task's view and result file are only for the run: remove them when it ends, however it ends."""
+    try:
+        yield
+    finally:
+        view.unlink(missing_ok=True)
+        view.with_suffix(".result.json").unlink(missing_ok=True)
+
+
 def supervise(root: Path, request: dict) -> None:
     from orchestrator import parallel_jobs, workspaces
     attempt = request["attempt"]
@@ -181,7 +211,7 @@ def supervise(root: Path, request: dict) -> None:
                 tempfile.TemporaryDirectory(prefix="orchestrator-remote-task-") as directory:
             opened = (verification_candidate.checkout_into(root, "origin", request["ref"], candidate, kept) if kept is not None
                       else verification_candidate.checkout(root, "origin", request["ref"], candidate, Path(directory) / "copy"))
-            with opened as copy:
+            with opened as copy, _removed_after(runtime / "jobs" / "remote" / f"{attempt}.json"):
                 views = runtime / "jobs" / "remote"
                 views.mkdir(parents=True, exist_ok=True)
                 view = views / f"{attempt}.json"

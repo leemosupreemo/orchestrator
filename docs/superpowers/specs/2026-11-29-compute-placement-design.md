@@ -1,6 +1,8 @@
 # Compute placement across computers and AI tools
 
-**Status:** proposed, revision 3 (after design review, its open questions and milestone restructuring, 2026-11-29). Nothing here is built yet.
+**Status:** revision 3 (after design review, its open questions and milestone restructuring, 2026-11-29). Milestones 1–3
+are built, milestone 4's core is built behind `placement_mode: act` (off by default); see "Built so far" below each
+milestone. Where the build differs from this text, the code and `docs/job-recovery.md` win.
 
 ## Goal
 
@@ -464,6 +466,8 @@ measurement against the baselines recorded in milestone 1. **Milestones 1–3 ar
 
 Orchestrator knows what it has, without changing how jobs run.
 
+**Built.** `inventory.py`, `usage_pools.py` (HMAC pools, shared holds, hand-made groups), `workspace_readiness.py`, `step_timings.py`, model abilities in the registry, the Computers page view and roles. Pool identity for Antigravity is left to hand grouping (its sign-in has no reliable identity source). The speed benchmark isn't built: estimates scale a prior by core count until measured timings exist.
+
 | Slice | Where |
 |---|---|
 | Machine inventory: memory pressure, swap, sustained load, GPU use, thermal state, disk, power, idle time, benchmark | `inventory.py`, from `probe_machine` and `ollama_models` |
@@ -480,6 +484,8 @@ taking work. Baselines exist for the success metrics.
 ### Milestone 2: Intelligent local execution
 
 Better decisions with one computer, before any distribution.
+
+**Built.** `task_profile.py`, the Speed vs AI usage setting (`model_router.builder_for_task`), `admission.py`, final verification with evidence reuse, and explain mode (`placement.py`, `fleet.py`). Usage bands are not built: no provider reports window usage yet.
 
 | Slice | Where |
 |---|---|
@@ -498,6 +504,8 @@ person can see where work would have gone and why.
 
 Other computers speed up deterministic work. AI implementation stays on the owner.
 
+**Built.** Worker-authoritative leases over SSH, kept copies (`workspaces.py`), splitting two to eight checks across helpers, self-calibrating timings, roles, submodule support, temporary-ref sweeping. Live-tested Pro to Air on DAoC-Mobile (both checks passed there). Open: the first Unity import on the Air needs a Unity licence there; DAoC-Mobile's split checks are too short to gain from a helper, so it stays in observe mode.
+
 | Slice | Where |
 |---|---|
 | Live two-Mac pilot of the existing verification code on the Pro and the Air (first; its fixes come before the rest) | `verification_*` |
@@ -514,6 +522,8 @@ disappears. DAoC-Mobile is the first target because of Unity's import and build 
 ### Milestone 4: Intelligent distributed implementation
 
 Several computers and AI tools build one feature.
+
+**Core built** (off by default). `remote_tasks.py` and `scripts/task_worker.py`: a parallel stage's task runs on a `task_helper` in its own kept copy, its result is fenced (attempt, starting code, ownership epoch), patch-checked and applied; anything else runs it here; final verification covers the combined code. Live-tested Pro to Air with a stand-in AI. Open: sequential stages and whole-job tasks still run here; a real AI task on DAoC-Mobile.
 
 | Slice | Where |
 |---|---|

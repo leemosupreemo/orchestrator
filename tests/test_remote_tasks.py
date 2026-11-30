@@ -235,3 +235,29 @@ class TaskPolicyTests(unittest.TestCase):
         self.assertEqual(task_policy_blocker(check_only, None), "project_policy")
         self.assertEqual(helper_policy_blocker(task_only, None), "project_policy")
         self.assertEqual(task_policy_blocker(task_only, ["local"]), "job_policy")
+
+
+class HelperCleanupTests(unittest.TestCase):
+    setUp = candidate_tests.CandidateTests.setUp
+
+    def test_the_task_files_go_when_the_task_ends(self):
+        worker = HelperTaskWorkerTests("run")
+        worker.root, worker.owner, worker.helper, worker.base = self.root, self.owner, self.helper, self.base
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            worker.start("e" * 32, {"write": "x"}, snapshot, ref)
+            self.assertEqual(worker.wait("e" * 32)["status"], "finished")
+        remote_views = self.helper / ".orchestrator" / "jobs" / "remote"
+        self.assertEqual(sorted(p.name for p in remote_views.glob("*")) if remote_views.exists() else [], [])
+
+    def test_finished_attempts_are_forgotten_after_a_week_but_running_ones_never(self):
+        task_worker.write("1" * 32, {"status": "finished"})
+        task_worker.write("2" * 32, {"status": "running"})
+        task_worker.write("3" * 32, {"status": "finished"})
+        week_ago = time.time() - 8 * 86400
+        for attempt in ("1" * 32, "2" * 32):
+            os.utime(task_worker._path(attempt), (week_ago, week_ago))
+        self.assertEqual(task_worker.prune(), 1)
+        self.assertIsNone(task_worker.read("1" * 32))
+        self.assertIsNotNone(task_worker.read("2" * 32))   # still running: kept however old
+        self.assertIsNotNone(task_worker.read("3" * 32))   # finished recently: kept

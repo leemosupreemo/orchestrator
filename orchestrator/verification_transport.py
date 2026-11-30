@@ -31,14 +31,48 @@ def repository_identity(root: Path) -> str:
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
+def repository_roots(root: Path) -> str:
+    """A fingerprint of the repository's first commits: the same in every copy whatever its remote address, so a
+    renamed repository (or one cloned under another URL) is still recognised as the same project. "" when unknown."""
+    try:
+        roots = subprocess.run(["git", "-C", str(root), "rev-list", "--max-parents=0", "HEAD"], capture_output=True,
+                               text=True, timeout=30, check=True).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return hashlib.sha256(" ".join(sorted(roots)).encode()).hexdigest() if roots else ""
+
+
+def project_identity(root: Path, request: Mapping[str, object]) -> str:
+    """The identity a helper uses for this request: the asker's when its address identity or its first-commit
+    fingerprint matches this copy, else this copy's own (which then won't match, and the request is refused)."""
+    mine = repository_identity(root)
+    asked = request.get("repository")
+    if isinstance(asked, str) and asked and asked == mine:
+        return mine
+    roots = request.get("roots")
+    if isinstance(asked, str) and asked and isinstance(roots, str) and roots and roots == repository_roots(root):
+        return asked
+    return mine
+
+
+_ROOTS: dict[str, str] = {}  # repository identity -> first-commit fingerprint, for messages that carry only the identity
+
+
+def remember_roots(repository: str, roots: str) -> None:
+    if repository and roots:
+        _ROOTS[repository] = roots
+
+
 @dataclass(frozen=True)
 class ProbeRequest:
     repository: str
     ref: str
     candidate: Candidate
     checks: Mapping[str, str]
+    roots: str = ""  # repository_roots on the asking computer
 
     def to_wire(self) -> dict:
+        remember_roots(self.repository, self.roots)
         return {"protocol": PROTOCOL_VERSION, "operation": "probe", **asdict(self)}
 
 
@@ -72,6 +106,7 @@ def ssh_attempt(
         raise ValueError("Verification start does not match the attempt.")
     wire = request.to_wire() if request else {"protocol": PROTOCOL_VERSION, "repository": key.repository}
     wire.update(operation=operation, attempt=asdict(key))
+    wire.setdefault("roots", _ROOTS.get(key.repository, ""))
     for payload in _responses(machine, allowed_machines, wire, timeout=15):
         try:
             status = AttemptStatus(**payload)
@@ -133,6 +168,7 @@ def ssh_lease(
     """Ask a helper for, renew or release a lease on its capacity (orchestrator/admission.py, decided by the helper).
     {"ok": bool, "lease_id", "reason"}; an unreachable helper counts as a refusal."""
     wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "operation": operation, **fields}
+    wire.setdefault("roots", _ROOTS.get(repository, ""))
     for payload in _responses(machine, allowed_machines, wire, timeout=30, role=role):
         if isinstance(payload.get("ok"), bool):
             return payload
@@ -145,9 +181,10 @@ class RemoteLease:
     this computer disappears the helper drops the lease within a minute by itself."""
 
     def __init__(self, machine: Mapping[str, object], allowed_machines: Collection[str] | None, repository: str,
-                 demand: dict, *, kind: str = "check", label: str = "", asker: str = "") -> None:
+                 demand: dict, *, kind: str = "check", label: str = "", asker: str = "", roots: str = "") -> None:
         self.machine, self.allowed, self.repository = machine, allowed_machines, repository
-        self.request = {"kind": kind, "label": label, "asker": asker, "demand": demand}
+        self.request = {"kind": kind, "label": label, "asker": asker, "demand": demand, "roots": roots}
+        self.roots = roots
         self.granted, self.reason, self.lease_id = False, "", None
         self._stop = None
 
@@ -161,11 +198,13 @@ class RemoteLease:
 
             def keep() -> None:
                 while not self._stop.wait(10):
-                    ssh_lease(self.machine, self.allowed, "lease-renew", self.repository, role=self.role, lease_id=self.lease_id)
+                    ssh_lease(self.machine, self.allowed, "lease-renew", self.repository, role=self.role, lease_id=self.lease_id,
+                              roots=self.roots)
             threading.Thread(target=keep, name="remote-lease", daemon=True).start()
         return self
 
     def __exit__(self, *_: object) -> None:
         if self._stop is not None:
             self._stop.set()
-            ssh_lease(self.machine, self.allowed, "lease-release", self.repository, role=self.role, lease_id=self.lease_id)
+            ssh_lease(self.machine, self.allowed, "lease-release", self.repository, role=self.role, lease_id=self.lease_id,
+                      roots=self.roots)

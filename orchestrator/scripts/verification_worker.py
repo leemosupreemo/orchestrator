@@ -19,7 +19,7 @@ from orchestrator.verification import command_digest
 from orchestrator.verification_attempts import AttemptKey, AttemptStatus, WorkerJournal
 from orchestrator.verification_execution import LeaseLost, execute
 from orchestrator.verification_placement import PROTOCOL_VERSION, WorkerProbe
-from orchestrator.verification_transport import MAX_MESSAGE_BYTES, repository_identity
+from orchestrator.verification_transport import MAX_MESSAGE_BYTES, project_identity, repository_identity
 
 VERSION_COMMANDS = {
     "dotnet": ("dotnet", "--version"),
@@ -71,7 +71,7 @@ def matches_project(request: dict, repository: str) -> bool:
 
 
 def probe(root: Path, request: dict) -> WorkerProbe:
-    repository = repository_identity(root)
+    repository = project_identity(root, request)
     free_bytes = min(shutil.disk_usage(root).free, shutil.disk_usage(tempfile.gettempdir()).free)
     unavailable = WorkerProbe(PROTOCOL_VERSION, repository, free_bytes, {}, False)
     if not matches_project(request, repository):
@@ -163,7 +163,7 @@ def run_attempt(
 
 
 def handle_attempt(root: Path, request: dict, raw: bytes, *, supervise: bool = False) -> AttemptStatus:
-    key = attempt_key(request, repository_identity(root))
+    key = attempt_key(request, project_identity(root, request))
     directory = Path(os.environ.get("ORCHESTRATOR_VERIFICATION_WORKER_DIR",
                                    str(Path.home() / ".orchestrator" / "verification-worker")))
     journal = WorkerJournal(directory)
@@ -205,7 +205,7 @@ def handle_lease(root: Path, request: dict) -> dict:
     """Another computer asks this one for capacity (compute placement, "4. Admission"): this computer decides from its
     own state and leases, and the lease lasts only while the asker renews it."""
     from orchestrator import admission
-    if not matches_project(request, repository_identity(root)):
+    if not matches_project(request, project_identity(root, request)):
         return {"ok": False, "reason": "Not the same project here."}
     operation = request["operation"]
     lease_id = request.get("lease_id")

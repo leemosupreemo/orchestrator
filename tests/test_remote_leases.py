@@ -132,3 +132,43 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(admission.role(self.base), "personal")
         admission.save_role("background", self.base)
         self.assertEqual(admission.role(self.base), "background")
+
+
+class RenamedRepositoryTests(unittest.TestCase):
+    """Two copies of one repository under different remote addresses (a renamed GitHub repository) are one project."""
+    setUp = candidate_tests.CandidateTests.setUp
+
+    def renamed_helper(self):
+        alias = self.root / "renamed.git"
+        alias.symlink_to(self.remote)  # the same repository, reached by another address
+        subprocess.run(["git", "-C", str(self.helper), "remote", "set-url", "origin", str(alias)], check=True)
+
+    def test_the_first_commit_fingerprint_recognises_a_renamed_repository(self):
+        from orchestrator.verification_transport import project_identity, repository_roots
+        self.renamed_helper()
+        owner_id, helper_id = repository_identity(self.owner), repository_identity(self.helper)
+        self.assertNotEqual(owner_id, helper_id)                               # the addresses differ
+        roots = repository_roots(self.owner)
+        self.assertEqual(roots, repository_roots(self.helper))                 # the history doesn't
+        self.assertEqual(project_identity(self.helper, {"repository": owner_id, "roots": roots}), owner_id)
+        self.assertEqual(project_identity(self.helper, {"repository": owner_id}), helper_id)     # no fingerprint: refused
+        self.assertEqual(project_identity(self.helper, {"repository": owner_id, "roots": "0" * 64}), helper_id)
+
+    def test_a_renamed_helper_grants_leases_for_the_project(self):
+        self.renamed_helper()
+        from orchestrator.verification_transport import repository_roots
+        wire = {"protocol": PROTOCOL_VERSION, "repository": repository_identity(self.owner), "operation": "lease-reserve",
+                "roots": repository_roots(self.owner), "demand": {"cores": 1, "memory_gb": 1.0}}
+        out = subprocess.run([sys.executable, "-m", "orchestrator.scripts.verification_worker", str(self.helper)],
+                             input=json.dumps(wire), text=True, capture_output=True, check=True, timeout=20,
+                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": str(self.root / "state")})
+        self.assertTrue(json.loads(out.stdout)["ok"])
+
+    def test_an_unrelated_repository_is_still_refused(self):
+        from orchestrator.verification_transport import project_identity
+        other = self.root / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        subprocess.run(["git", "-C", str(other), "-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        from orchestrator.verification_transport import repository_roots
+        request = {"repository": "f" * 64, "roots": repository_roots(other)}
+        self.assertNotEqual(project_identity(self.helper, request), "f" * 64)

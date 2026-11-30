@@ -286,6 +286,11 @@ points where it did when listed (`verification_candidate.sweep`). Any of the own
 even when the computer that made them never comes back. Refs in the older undated format are left alone. A helper
 fetches the code when a check starts, so deleting the ref afterwards never affects a running check.
 
+**Same project, different address.** A helper matches the asker's project by its remote address, or, when the addresses
+differ (a renamed GitHub repository, a clone made under the old name), by a fingerprint of the repository's first
+commits (`verification_transport.repository_roots`, `project_identity`). A fork shares those commits but can't fetch the
+asker's temporary refs from its own remote, so it falls back safely.
+
 **Capacity and roles.** Before work is sent, the owner can ask the helper for a lease (`verification_transport.RemoteLease`: reserve, renew every 10 seconds, release); the helper decides from its own memory, disk, cores and role (`orchestrator/admission.py`) and drops the lease within a minute if the owner disappears. Remote commands run the helper's own Python with Orchestrator's code on its path (`orchestrator/remote_command.py`, the machine's `python` and `orchestrator_package_path`).
 
 The helper keeps its reservation journal under `~/.orchestrator/verification-worker` by default. The owner keeps per-check attempt records under the job's `verification/<invocation-id>/` output directory and accepted check results in the job's `test_commands.json`. Candidate commits travel through temporary refs in the project's Git repository.
