@@ -284,6 +284,49 @@ class WorkerRunTests(unittest.TestCase):
             calls['send_notifications'].assert_called_once()
             calls['debug'].assert_not_called()
 
+    def test_a_plan_of_several_tasks_is_checked_once_more_with_all_of_them_together(self):
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None):
+            def project_tests(job, summary_file):
+                self.assertIsNone(job['test_command_override'])  # the project's own full tests, not a task's narrower ones
+                self.assertEqual(summary_file.name, 'final_verification.md')
+                return True, True
+            calls['run_build_and_tests'].side_effect = project_tests
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            calls['run_build_and_tests'].assert_called_once()
+            self.assertEqual(job['completed_task_indices'], [0, 1])
+            self.assertEqual(job['final_verification']['result'], 'passed')
+            calls['debug'].assert_not_called()
+
+    def test_tasks_that_pass_alone_but_not_together_go_to_the_fix_loop(self):
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None):
+            calls['run_build_and_tests'].return_value = (True, False)
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            self.assertEqual(job['completed_task_indices'], [0, 1])  # each task's own work stands
+            self.assertEqual(job['final_verification']['result'], 'failed')
+            calls['debug'].assert_called_once_with(path)
+            self.assertIn('passed one by one but not together', self.output.getvalue())
+
+    def test_code_already_verified_exactly_is_not_built_and_tested_again(self):
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None), \
+             patch.object(worker, 'already_verified', return_value=True) as verified:
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            verified.assert_called_once_with('job-1', worker.ROOT)
+            calls['run_build_and_tests'].assert_not_called()
+            self.assertEqual(job['final_verification']['result'], 'reused')
+
+    def test_a_single_task_plan_needs_no_extra_check(self):
+        with self.pipeline(self.feature_job(), results=[self.PATCHED], states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'):
+            worker.execute_job(path)
+            calls['run_build_and_tests'].assert_not_called()
+            self.assertNotIn('final_verification', worker.read_json(path))
+
     def test_a_task_inside_its_plan_goes_straight_on_to_the_next(self):
         with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
              patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None) as check:

@@ -211,10 +211,54 @@ OUTPUT_DIR_ENV = "ORCHESTRATOR_OUTPUT_DIR"
 NO_TESTS_NEEDED = {"n/a", "none", "no tests", "no specific tests", "skipped", "validated"}
 
 
+VERIFIED_FILE = "verified.json"
+
+
+def verified_code(root: Path) -> dict | None:
+    """The exact code in `root` now: its commit and a fingerprint of every uncommitted change. None when git can't say."""
+    from orchestrator import builder_check
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False)
+    fingerprint = builder_check.tree_fingerprint(root)
+    if head.returncode != 0 or fingerprint is None:
+        return None
+    return {"head": head.stdout.strip(), "changes": fingerprint}
+
+
+def record_verified(owner: str, root: Path) -> None:
+    """The build and the project's own full tests (and its extra checks) just passed on this exact code: keep that as
+    evidence, so a final check of the same code doesn't run them again (compute placement design, "Final verification")."""
+    code = verified_code(root)
+    if code:
+        write_text(OUTPUT_DIR / owner / VERIFIED_FILE, json.dumps({**code, "at": time.time()}))
+
+
+def already_verified(owner: str, root: Path) -> bool:
+    """Whether the evidence on file is for exactly the code in `root` now."""
+    try:
+        evidence = json.loads((OUTPUT_DIR / owner / VERIFIED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    code = verified_code(root)
+    return bool(code) and isinstance(evidence, dict) and all(evidence.get(k) == v for k, v in code.items())
+
+
 def run_build_and_tests(
     job: dict, summary_file: Path, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
 ) -> tuple[bool, bool]:
     """Build and run the project's tests: the main `test_command`, then the extra `test_commands` once it passes."""
+    build_ok, test_ok = _build_and_tests(job, summary_file, job_owned=job_owned, is_current=is_current)
+    execution = job.get("_test_execution") or {}
+    # Only the project's own full tests count, or the build alone in a project with no test command.
+    complete = execution.get("full_suite") or (not execution and not extract_commands()[1])
+    owner = job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or ""))
+    if build_ok and test_ok and complete and owner:
+        record_verified(owner, ROOT)
+    return build_ok, test_ok
+
+
+def _build_and_tests(
+    job: dict, summary_file: Path, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
+) -> tuple[bool, bool]:
     job.pop("_test_execution", None)
     # Where a project's own checks can leave pictures and reports for this job; the job page shows them.
     if owner := job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or "")):  # a task's checks report to its job

@@ -58,7 +58,7 @@ from common import (
 )
 from open_or_update_pr import open_or_update_pr, push_branch_for_review
 from run_builder import BuilderClarificationNeeded, run_builder
-from run_build_and_tests import DiskFullError, require_build_space, run_build_and_tests
+from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import blockers, builder_check, job_runs, model_outcomes, reuse_brief, scope_check, task_growth
@@ -1483,6 +1483,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 job.pop("retry_tasks_individually", None)
             build_ok = all_ok
             test_ok = all_ok
+            if all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
+                build_ok, test_ok = final_verification(job_path, job)
         else:
             # Original single-task execution
             builder_session_count = len(job.get("llm_sessions") or [])
@@ -2196,6 +2198,30 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
         "tests": tests,
         "complexity": "small",
     }
+
+
+def final_verification(job_path: Path, job: dict) -> tuple[bool, bool]:
+    """Every task of the plan passed on its own, but tasks can still break each other (different files, one contract), and a
+    later task can break an earlier one. So the plan's combined code gets the build and the project's own full tests once
+    more, unless they already passed on exactly this code (compute placement design, "Final verification"). A failure goes
+    to the usual fix loop, on the combined code."""
+    owner = job["job_id"]
+    if already_verified(owner, ROOT):
+        print("      - Final check: the build and the project's tests already passed on exactly this code.", flush=True)
+        ok, result = (True, True), "reused"
+    else:
+        print_phase("final verification", subtext="all tasks together")
+        print("      - Final check: building and running the project's tests on all the tasks together...", flush=True)
+        check = {**job, "test_command_override": None}
+        ok = run_build_and_tests(check, OUTPUT_DIR / owner / "final_verification.md")
+        if check.get("_test_execution"):
+            job["_test_execution"] = check["_test_execution"]
+        result = "passed" if all(ok) else "failed"
+        if result == "failed":
+            print("      - Final check FAILED: the tasks passed one by one but not together.", flush=True)
+    job["final_verification"] = {"result": result, "at": now_iso()}
+    write_json(job_path, job)
+    return ok
 
 
 def checkpoint_task(job: dict, index: int, total: int, title: str, files: list[str], *, batch_indices: list[int] | None = None) -> None:
