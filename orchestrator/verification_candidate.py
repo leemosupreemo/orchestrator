@@ -27,12 +27,12 @@ class Candidate:
 
 
 def _git(root: Path, *args: str, overrides: dict[str, str] | None = None,
-         input_text: str | None = None) -> str:
+         input_text: str | None = None, timeout: int = 120) -> str:
     env = {**os.environ, **(overrides or {}), "GIT_TERMINAL_PROMPT": "0"}
     try:
         result = subprocess.run(
             ["git", "-C", str(root), *args], env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="surrogateescape", timeout=120, check=True, input=input_text,
+            encoding="utf-8", errors="surrogateescape", timeout=timeout, check=True, input=input_text,
         )
     except subprocess.CalledProcessError as exc:
         raise CandidateError(f"git {args[0]} failed: {exc.stderr.strip()}") from exc
@@ -114,9 +114,29 @@ def _fetch_verified(root: Path, remote: str, ref: str, candidate: Candidate, fet
     tree = _git(root, "rev-parse", f"{commit}^{{tree}}").strip()
     if Candidate(commit, tree) != candidate:
         raise CandidateError("Fetched verification revision does not match the candidate.")
-    if any(row.startswith("160000 ") for row in _git(root, "ls-tree", "-r", tree).splitlines()):
-        raise CandidateError("Verification checkout requires submodule materialization.")
     return commit
+
+
+def _submodules(workspace: Path) -> None:
+    """Check out the candidate's submodules at exactly the commits its (already verified) tree records, and refuse the
+    checkout if any doesn't end up there. A kept copy keeps them, so only its first check clones them."""
+    if not any(row.startswith("160000 ") for row in _git(workspace, "ls-tree", "-r", "HEAD").splitlines()):
+        return
+    _git(workspace, "submodule", "sync", "--recursive")
+    _git(workspace, "submodule", "update", "--init", "--recursive", "--force",
+         overrides={"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}, timeout=1800)  # a first clone can be large
+    status = _git(workspace, "submodule", "status", "--recursive").splitlines()
+    if any(line[:1] in ("-", "+", "U") for line in status if line.strip()):
+        raise CandidateError("A submodule isn't at the commit the candidate records.")
+
+
+def _remove_worktree(root: Path, destination: Path) -> None:
+    """Git won't remove a worktree with submodules in it, so delete it and let git forget it."""
+    import shutil
+    _cleanup(root, "worktree", "remove", "--force", "--", str(destination))
+    if destination.exists():
+        shutil.rmtree(destination, ignore_errors=True)
+        _cleanup(root, "worktree", "prune")
 
 
 def _refuse_lfs(destination: Path) -> None:
@@ -142,9 +162,10 @@ def checkout(root: Path, remote: str, ref: str, candidate: Candidate, destinatio
              overrides={"GIT_LFS_SKIP_SMUDGE": "1"})
         try:
             _refuse_lfs(destination)
+            _submodules(destination)
             yield destination
         finally:
-            _cleanup(root, "worktree", "remove", "--force", "--", str(destination))
+            _remove_worktree(root, destination)
     finally:
         _cleanup(root, "update-ref", "-d", fetch_ref)
 
@@ -168,6 +189,7 @@ def checkout_into(root: Path, remote: str, ref: str, candidate: Candidate, works
         if _git(workspace, "rev-parse", "HEAD^{tree}").strip() != candidate.tree:
             raise CandidateError("The kept copy doesn't match the candidate after switching.")
         _refuse_lfs(workspace)
+        _submodules(workspace)
         yield workspace
     finally:
         _cleanup(root, "update-ref", "-d", fetch_ref)

@@ -86,7 +86,8 @@ def prune(root: Path, base: Path | None = None, now: float | None = None, free_g
         if (now - used < UNUSED_DAYS * 86400 and free_gb >= MIN_FREE_GB) or _leased(lock):
             continue
         subprocess.run(["git", "worktree", "remove", "--force", "--", str(copy)], cwd=root, capture_output=True, check=False)
-        shutil.rmtree(copy, ignore_errors=True)
+        shutil.rmtree(copy, ignore_errors=True)  # a copy with submodules isn't removed by git itself
+        subprocess.run(["git", "worktree", "prune"], cwd=root, capture_output=True, check=False)
         meta.unlink(missing_ok=True)
         removed.append(copy)
     return removed

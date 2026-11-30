@@ -1,4 +1,5 @@
 import subprocess
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,3 +91,64 @@ class CandidateTests(unittest.TestCase):
                     self.fail("An unmaterialized asset was accepted")
         self.assertFalse(worktree.exists())
         self.assertEqual(git(self.helper, "for-each-ref", candidate.REF_PREFIX), "")
+
+
+class SubmoduleTests(unittest.TestCase):
+    """A project with submodules (DAoC-Mobile has three) can be checked on a helper: they are checked out at exactly
+    the commits the verified candidate records."""
+
+    def setUp(self):
+        from unittest.mock import patch
+        patcher = patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow",
+                                          "GIT_CONFIG_VALUE_0": "always"})  # local file submodules, in tests only
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        lib = self.root / "lib"
+        git(self.root, "init", str(lib))
+        for repo in (lib,):
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "test@example.com")
+        (lib / "core.txt").write_text("core v1")
+        git(lib, "add", ".")
+        git(lib, "commit", "-m", "lib v1")
+        self.remote = self.root / "remote.git"
+        self.owner, self.helper = self.root / "owner", self.root / "helper"
+        git(self.root, "init", "--bare", str(self.remote))
+        git(self.root, "clone", str(self.remote), str(self.owner))
+        git(self.owner, "config", "user.name", "Test")
+        git(self.owner, "config", "user.email", "test@example.com")
+        git(self.owner, "submodule", "add", str(lib), "Core")
+        (self.owner / "app.txt").write_text("app")
+        git(self.owner, "add", ".")
+        git(self.owner, "commit", "-m", "Base with a submodule")
+        git(self.owner, "push", "origin", "HEAD")
+        git(self.root, "clone", str(self.remote), str(self.helper))
+        self.base = git(self.owner, "rev-parse", "HEAD")
+        self.lib = lib
+
+    def test_a_fresh_checkout_has_the_submodule_at_the_recorded_commit_and_is_cleaned_up(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        destination = self.root / "check"
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            with candidate.checkout(self.helper, "origin", ref, snapshot, destination) as tree:
+                self.assertEqual((tree / "Core" / "core.txt").read_text(), "core v1")
+        self.assertFalse(destination.exists())
+        self.assertNotIn(str(destination), git(self.helper, "worktree", "list"))
+
+    def test_a_kept_copy_keeps_its_submodule_and_follows_a_newer_one(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        kept = self.root / "kept"
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            with candidate.checkout_into(self.helper, "origin", ref, snapshot, kept):
+                pass
+        (self.lib / "core.txt").write_text("core v2")
+        git(self.lib, "commit", "-am", "lib v2")
+        git(self.owner / "Core", "pull", "-q", "origin", git(self.lib, "branch", "--show-current"))
+        git(self.owner, "commit", "-am", "Use lib v2")
+        newer = candidate.Candidate(git(self.owner, "rev-parse", "HEAD"), git(self.owner, "rev-parse", "HEAD^{tree}"))
+        with candidate.publish(self.owner, "origin", newer) as ref:
+            with candidate.checkout_into(self.helper, "origin", ref, newer, kept) as tree:
+                self.assertEqual((tree / "Core" / "core.txt").read_text(), "core v2")
