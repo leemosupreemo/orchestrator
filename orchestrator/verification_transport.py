@@ -14,7 +14,7 @@ from orchestrator.verification_attempts import AttemptKey, AttemptStatus
 from orchestrator.verification_candidate import Candidate
 from orchestrator.verification_placement import PROTOCOL_VERSION, WorkerProbe, helper_policy_blocker
 
-PROBE_TIMEOUT = 160
+PROBE_TIMEOUT = 600  # a helper's first probe may clone its kept copy's submodules; an unreachable one fails in seconds
 MAX_MESSAGE_BYTES = 16_384
 
 

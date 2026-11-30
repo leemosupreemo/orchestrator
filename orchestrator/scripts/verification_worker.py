@@ -81,8 +81,13 @@ def probe(root: Path, request: dict) -> WorkerProbe:
         return unavailable
     tools: dict[str, str] = {}
     try:
-        with tempfile.TemporaryDirectory(prefix="orchestrator-verification-probe-") as directory:
-            with verification_candidate.checkout(root, "origin", ref, snapshot, Path(directory) / "checkout") as worktree:
+        from orchestrator import workspaces
+        with workspaces.lease(repository) as kept, \
+                tempfile.TemporaryDirectory(prefix="orchestrator-verification-probe-") as directory:
+            # The kept copy, as checks use: after the first probe (which may clone submodules) it's quick.
+            opened = (verification_candidate.checkout_into(root, "origin", ref, snapshot, kept) if kept is not None
+                      else verification_candidate.checkout(root, "origin", ref, snapshot, Path(directory) / "checkout"))
+            with opened as worktree:
                 for command in approved:
                     cwd = (worktree / command.cwd).resolve()
                     if (not cwd.is_dir() or not cwd.is_relative_to(worktree.resolve())
