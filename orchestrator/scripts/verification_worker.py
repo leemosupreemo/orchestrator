@@ -153,8 +153,13 @@ def run_attempt(
             journal.finish(key, result)
         except LeaseLost:
             return
-        except (OSError, verification_candidate.CandidateError):
+        except (OSError, verification_candidate.CandidateError) as exc:
+            print(f"verification check {key.check} unavailable: {exc}", file=sys.stderr)
             journal.unavailable(key, "The helper could not prepare or run the verification check.")
+        except Exception:  # never leave the owner renewing a check nobody runs: say so, and log why
+            import traceback
+            traceback.print_exc()
+            journal.unavailable(key, "The helper hit an unexpected error running the verification check.")
 
 
 def handle_attempt(root: Path, request: dict, raw: bytes, *, supervise: bool = False) -> AttemptStatus:
@@ -181,10 +186,11 @@ def handle_attempt(root: Path, request: dict, raw: bytes, *, supervise: bool = F
                 with tempfile.TemporaryFile() as message:
                     message.write(raw)
                     message.seek(0)
-                    subprocess.Popen(
-                        [sys.executable, "-m", "orchestrator.scripts.verification_worker", str(root), "--supervise"],
-                        stdin=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-                    )
+                    with open(directory / "supervisor.log", "a", encoding="utf-8") as log:  # a crash leaves its reason
+                        subprocess.Popen(
+                            [sys.executable, "-m", "orchestrator.scripts.verification_worker", str(root), "--supervise"],
+                            stdin=message, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
+                        )
             except OSError:
                 journal.unavailable(key, "The helper could not start the verification supervisor.")
                 return journal.status(key)
