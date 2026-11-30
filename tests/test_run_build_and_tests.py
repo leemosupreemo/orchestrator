@@ -301,3 +301,23 @@ class RunBuildAndTestsExecutionTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class StepTimingHookTests(unittest.TestCase):
+    """The build and the main tests record how long they took (step_timings), pass or fail."""
+
+    def test_build_and_test_runs_are_timed(self):
+        from types import SimpleNamespace
+        recorded = []
+        ok = SimpleNamespace(returncode=0, stdout="ok", stderr="")
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(runner, "OUTPUT_DIR", Path(tmp) / "output"), \
+             patch.object(runner, "extract_commands", return_value=("make build", "make test")), \
+             patch.object(runner, "resolve_command", side_effect=lambda c: c), \
+             patch.object(runner, "run_shell", return_value=ok), \
+             patch.object(runner, "print_phase"), \
+             patch("orchestrator.step_timings.record", side_effect=lambda runtime, job, step, seconds, **kw: recorded.append((step, kw.get("ok")))):
+            build_ok, test_ok = runner.run_main_build_and_tests({"job_id": "j", "plan": {}}, Path(tmp) / "summary.md")
+        self.assertEqual((build_ok, test_ok), (True, True))
+        self.assertEqual([step for step, _ in recorded], ["build", "test"])
+        self.assertTrue(all(ok for _, ok in recorded))

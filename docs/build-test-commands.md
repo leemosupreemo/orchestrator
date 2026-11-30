@@ -32,7 +32,15 @@ For local observation, assisted verification, Git candidate handoff, placement, 
 python3 -m unittest tests.test_verification tests.test_verification_candidate tests.test_verification_placement tests.test_verification_attempts tests.test_verification_worker tests.test_verification_coordinator tests.test_test_commands
 ```
 
-The suite uses throwaway Git clones, a local worker subprocess, and mocked SSH transport. It covers overlapping checks, helper loss and local fallback, and rejection of stale or missing evidence. The [implementation plan](superpowers/plans/2026-11-21-two-mac-verification.md) tracks the pending live two-Mac pilot.
+The suite uses throwaway Git clones, a local worker subprocess, and mocked SSH transport. It covers overlapping checks, helper loss and local fallback, and rejection of stale or missing evidence. The live Pro-to-Air trial and what it fixed are in the [implementation plan](superpowers/plans/2026-11-21-two-mac-verification.md).
+
+For compute placement (the [design](superpowers/specs/2026-11-29-compute-placement-design.md)): the inventory and usage pools, workspace readiness, step timings, task profiles, Speed vs AI usage, admission and roles, explain-mode placement and the fleet, leases over SSH, kept copies, remote tasks, AI calls at once, final-verification evidence, overlaps across computers, the Computers page, and the heartbeat fields end to end through the real control plane, run:
+
+```bash
+python3 -m unittest tests.test_inventory tests.test_usage_pools tests.test_workspace_readiness tests.test_step_timings tests.test_task_profile tests.test_compute_strategy tests.test_admission tests.test_placement tests.test_fleet tests.test_remote_leases tests.test_workspaces tests.test_remote_tasks tests.test_ai_slots tests.test_verified_evidence tests.test_job_overlap tests.test_computer_offer tests.test_placement_heartbeat tests.test_verification_placement
+```
+
+Remote tasks and leases are tested against real throwaway Git repositories with the helper's worker as a real subprocess (a stand-in replaces the AI, `ORCHESTRATOR_REMOTE_TASK_COMMAND`); only SSH itself is replaced.
 
 ## End-to-end tests (a whole project, start to finish)
 

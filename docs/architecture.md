@@ -67,7 +67,13 @@ The system uses a tiered agent architecture:
 ## Execution Modes
 
 *   **Local**: Executes tasks directly on the host machine.
-*   **SSH (Fleet)**: Dispatches tasks to a fleet of remote macOS workers, enabling parallel builds and testing across different environments.
+*   **SSH (Fleet)**: The scheduler can hand a whole job to an SSH worker listed in the project's `machines.json` (one that doesn't set `takes_jobs: false`).
+*   **Compute placement** ([design](superpowers/specs/2026-11-29-compute-placement-design.md)): the computer that owns a job stays its only source of truth, and other computers help:
+    *   Each computer keeps an inventory of what it can offer (`inventory.py`) and shares a short summary, its AI usage pools (`usage_pools.py`, opaque ids) and usage holds through the heartbeat.
+    *   Work takes leases from the computer that runs it (`admission.py`), which decides from its own memory, disk, cores and role, locally or asked over SSH.
+    *   Explain mode (`placement.py`) records where each task would finish soonest; `placement_mode: act` acts on it.
+    *   Helpers run split checks (`verification_assist.py`) and, in act mode, plan tasks or whole jobs (`remote_tasks.py`, `scripts/task_worker.py`) in kept copies of the project (`workspaces.py`). Results are fenced and patch-checked before they're applied, and final verification builds and tests the combined plan.
+    *   AI calls at once are capped per subscription across computers (`ai_slots.py`).
 
 ## Integration Points
 

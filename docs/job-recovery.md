@@ -301,6 +301,12 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 
 | Area | Tests |
 |---|---|
+| Final verification of a plan's combined code, evidence reuse | `tests/test_worker_run.py`, `tests/test_verified_evidence.py` |
+| Local and remote leases, computer roles | `tests/test_admission.py`, `tests/test_remote_leases.py` |
+| Kept copies on helpers, submodules, temporary-ref sweeping | `tests/test_workspaces.py`, `tests/test_verification_candidate.py` |
+| Remote tasks: helper worker, fencing, applying results, fallback, clean-up | `tests/test_remote_tasks.py`, `tests/test_worker_run.py` |
+| Overlaps with jobs on other computers | `tests/test_job_overlap.py` |
+| AI calls at once per subscription, shared across computers | `tests/test_ai_slots.py`, `tests/test_placement_heartbeat.py` |
 | Blockers: detection, clearing, grouping, auto-resume, job page | `tests/test_blockers.py` |
 | Question blockers and their fixes | `tests/test_question_blockers.py` |
 | Tests passed, not committed; no fix offered for an old error | `tests/test_passed_uncommitted.py` |

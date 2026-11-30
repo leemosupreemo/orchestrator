@@ -152,6 +152,23 @@ This document catalogs the complete test matrix for Swift Orchestrator and its W
 
 ---
 
+### Category H: Compute Placement Across Computers and AI Tools
+
+| ID | Title | Type | Preconditions | Test Procedure | Expected Result | Automation |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **TC-PLACE-01** | Inventory and usage pools | BFT / SEC | Two computers on one account and one AI subscription | Refresh the inventory; send heartbeats with pool reports | Matching opaque pool ids; a usage hold on one reaches the other; no account id, email or secret leaves a computer | `test_inventory`, `test_usage_pools`, `test_placement_heartbeat` |
+| **TC-PLACE-02** | Workspace readiness | BFT | Unity, .NET, node or Python project | Read readiness locally and over SSH | Cold, prepared, warm or ready, judged by the toolchains the project's commands use | `test_workspace_readiness` |
+| **TC-PLACE-03** | Final verification and evidence reuse | BFT / EC | Plan of two tasks that pass alone | Run the plan; break them together; rerun on unchanged code | Combined build and tests run once; failure goes to the fix loop; identical code isn't tested twice | `test_worker_run`, `test_verified_evidence` |
+| **TC-PLACE-04** | Speed vs AI usage and task profiles | BFT | Small, medium, risky and text-only cases | Choose builders under each setting | Risky or hard tasks keep the Builder; text-only models never build | `test_task_profile`, `test_compute_strategy` |
+| **TC-PLACE-05** | Admission and roles | BFT / EC | Busy or calm computer; each role | Reserve local and remote leases | Refusals say why; a lone job always runs; roles limit only other computers' work | `test_admission`, `test_remote_leases` |
+| **TC-PLACE-06** | Explain-mode placement | BFT | This computer and a helper in various states | Decide per task, with affinity and re-placement | Stays here unless clearly faster; each exclusion says why | `test_placement` |
+| **TC-PLACE-07** | Distributed checks and kept copies | BFT / EC | Helpers with leases granted or refused; submodules | Split two to eight checks; reuse a kept copy | Checks spread to finish soonest; refused helpers keep none; caches survive; leftover refs are swept | `test_verification_placement`, `test_verification_worker`, `test_workspaces`, `test_verification_candidate` |
+| **TC-PLACE-08** | Remote tasks | BFT / EC / SEC | Act mode, task helper | Run a task remotely; move the job mid-run; stop renewing | Only this attempt on this code for a job still here is applied; everything else runs here | `test_remote_tasks` |
+| **TC-PLACE-09** | AI calls at once | BFT / EC | Several calls on one subscription across computers | Hold slots; report calls through the heartbeat | At most the limit run at once; other computers' calls count; never fewer than one slot | `test_ai_slots`, `test_placement_heartbeat` |
+| **TC-PLACE-10** | Overlaps across computers | BFT / POV | Open job on another computer touching the same files | Open the job page; start the job | The page names the other computer; the log warns when that job is building | `test_job_overlap`, `test_worker_run` |
+
+---
+
 ## 3. User Perspective (POV) Scenarios & Walkthroughs
 
 ### Scenario 1: First-Time Developer Onboarding (Zero Config)
