@@ -4019,6 +4019,8 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-machine-offer, .account-machine-problems { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .account-machine-problems { color: var(--warn); }
 .task-placement { margin-top: var(--space-2); line-height: 1.5; }
+.part-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.part-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
 .helper-settings { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--type-secondary); }
 .account-role { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); margin: 0; }
 .account-role small { flex-basis: 100%; }

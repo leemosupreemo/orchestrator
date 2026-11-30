@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 MAX_DEPTH = 3
 BUDGET = 2000
@@ -40,6 +40,31 @@ def find(runtime: Path, job_id: str) -> dict[str, Any] | None:
         if isinstance(data, dict):
             return data
     return None
+
+
+def finder(runtime: Path) -> Callable[[str], dict[str, Any] | None]:
+    """A lookup over every job, active and archived, read on first use and then kept: by id, and a planned part also by
+    the id of the waiting job it replaced (its `replaces`), which is the id its parent and siblings still name."""
+    loaded: dict[str, dict[str, Any]] = {}
+    replaced: dict[str, dict[str, Any]] = {}
+
+    def load() -> None:
+        for folder in (runtime / "jobs", runtime / "jobs" / "archive"):
+            for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(data, dict):
+                    loaded.setdefault(path.stem, data)  # an active copy wins over an archived one
+        replaced.update({str(j["replaces"]): j for j in loaded.values() if j.get("replaces")})
+        loaded.setdefault("", {})  # marks it loaded
+
+    def find_job(job_id: str) -> dict[str, Any] | None:
+        if not loaded:
+            load()
+        return (loaded.get(job_id) or replaced.get(job_id)) if job_id else None
+    return find_job
 
 
 def ancestors(runtime: Path, job: dict[str, Any], max_depth: int = MAX_DEPTH) -> list[dict[str, Any]]:

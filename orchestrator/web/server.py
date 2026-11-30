@@ -975,10 +975,60 @@ def question_is_blocker(text: Any) -> bool:
         return False
 
 
-def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False) -> dict[str, Any]:
+PART_STATES = {  # a waiting part of a larger job: why it hasn't started (job_parts.state)
+    "waiting": ("backlog", "idle", "Starts once that part is complete. You can make its plan now, but it would be planned without that "
+                "part's code.", "plan_epic", "Make a plan"),
+    "ready": ("backlog", "idle", "Everything it waits for is done. Its plan is made automatically, or make it now.", "plan_epic",
+              "Make a plan"),
+    "planning": ("working", "working", "A plan is being made for this part.", None, None),
+    "later": ("backlog", "idle", "Kept for later on purpose. Make a plan whenever you want it.", "plan_epic", "Make a plan"),
+}
+
+
+def _part_state(job: dict[str, Any], root: Path | None, find: Any = None) -> dict[str, Any] | None:
+    """A waiting part's state ("Waiting for Part 2", "Ready to plan"...), or None for a job that isn't part of another."""
+    from orchestrator import job_lineage, job_parts
+    above = job_lineage.parent_id(job)
+    if not above or root is None:
+        return None
+    find = find or job_lineage.finder(runtime_dir(root))
+    parent = find(above)
+    if not parent:
+        return None
+    st = job_parts.state(job, find, job_parts.numbers(parent))
+    if st["key"] not in PART_STATES:
+        return None
+    group, tone, reason, action, action_label = PART_STATES[st["key"]]
+    return {"group": group, "tone": tone, "label": st["label"], "reason": reason,
+            "next": {"action": action, "label": action_label} if action else None}
+
+
+def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, find: Any = None) -> dict[str, Any]:
+    """Add the job's place in a larger one (`part_of`) and, for a job with parts, its outcome (`outcome`): its own status
+    stays as it is, but a job whose own part is done while other parts aren't shows as in progress, not done."""
+    from orchestrator import job_lineage, job_parts
+    if root is None or not (job_lineage.parent_id(job) or job_parts.has_parts(job)):
+        return summary
+    find = find or job_lineage.finder(runtime_dir(root))
+    above = job_lineage.parent_id(job)
+    if above and (parent := find(above)):
+        numbered = job_parts.numbers(parent)
+        summary["part_of"] = {"id": above, "title": parent.get("title") or above,
+                              "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
+    if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
+        summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
+        if not out["complete"] and summary["state"].get("group") == "done":
+            summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
+                                "reason": "Its own part is finished; its other parts are still to come.", "next": None}
+    return summary
+
+
+def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False,
+              find: Any = None) -> dict[str, Any]:
     """What the job is waiting on, in plain words, and the one action that moves
     it forward. `group` is needs_you | working | done; `tone` drives colour:
-    attention (amber) = your move, working (blue), done (green), failed (red)."""
+    attention (amber) = your move, working (blue), done (green), failed (red).
+    `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
     status = job.get("status") or "unknown"
     tests = job.get("test_status")
     pr = job.get("pr_number")
@@ -1181,6 +1231,8 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                      "Waiting for you to run a fix. Add guidance below (optional) or click Run fix to let the AI try again.",
                      "debug", "Run fix")
     if status == "backlog":
+        if part := _part_state(job, root, find):
+            return part
         if job.get("deferred_from"):
             return state("backlog", "idle", "Deferred slice · no plan yet",
                          "Deferred from an earlier slice, and waiting. Make a plan when you're ready; nothing runs until then.",
@@ -1206,7 +1258,9 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         if error:
             return state("needs_you", "failed", "Paused", f"Stopped with an error: {error}", "resume", "Resume")
         return state("needs_you", "attention", "Paused", f"The worker stopped unexpectedly before finishing{progress}.", "resume", "Resume")  # the page says where Resume picks up
-    if status in {"executing", "running", "in-progress", "decomposed"}:
+    if status == "decomposed":  # split into parts: it coordinates them and never builds itself
+        return state("working", "working", "In progress", "Its parts are being planned and built.")
+    if status in {"executing", "running", "in-progress"}:
         return state("working", "working", "Building", "A worker is implementing this.")
     if status == "completed":
         return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")
@@ -1253,7 +1307,7 @@ def _feature_names(root: Path) -> dict[str, str]:
     return {f["id"]: f.get("name") or f["id"] for f in feature_store.load(runtime_dir(root))}
 
 
-def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] | None = None) -> dict[str, Any]:
+def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] | None = None, find: Any = None) -> dict[str, Any]:
     tasks = job_task_list(job)
     completed = job.get("completed_tasks") or job.get("completed_task_indices") or []
     kind = job.get("type") or job.get("job_type")
@@ -1269,7 +1323,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         path.parents[3] if is_archived and len(path.parents) > 3
         else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
     )
-    return {
+    summary = {
         "id": path.stem,
         "job_id": job_id,
         "display_id": display_id,
@@ -1279,7 +1333,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "status": ("completed" if job.get("status") == "completed" else "archived") if is_archived else (job.get("status") or "unknown"),
         "archived": is_archived,
         "approach": approach,
-        "state": job_state(job, job_root, archived=is_archived),
+        "state": job_state(job, job_root, archived=is_archived, find=find),
         "feature": job.get("feature") or None,
         "feature_name": (feature_names or {}).get(job.get("feature") or "") if job.get("feature") else None,
         "epic": job.get("epic") or None,
@@ -1312,6 +1366,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "iteration_version": experience_loop.current_version_label(job),
         "experience_iteration": int(job.get("experience_iteration") or (len(job.get("experience_versions") or []) or 1)),
     }
+    return with_parts(summary, job, job_root, find)
 
 
 def job_touched_files(job: dict[str, Any]) -> list[str]:
@@ -1994,16 +2049,35 @@ def list_jobs(root: Path) -> list[dict[str, Any]]:
         return []
     names = _feature_names(root)
     run_ts_by_job = _last_run_times(root)
+    from orchestrator import job_lineage
+    find = job_lineage.finder(runtime_dir(root))  # read only if a job here is a part of another, or has parts
     jobs = []
     for path in directory.glob("*.json"):
         if re.search(r"_task_\d+$", path.stem):  # scratch copy the worker makes per task; not a job
             continue
         job = read_json_file(path)
         if job:
-            summary = job_summary(path, job, names)
+            summary = job_summary(path, job, names, find)
             summary["worked"] = _worked_at(job, run_ts_by_job.get(path.stem, 0.0)) or summary["updated"]
             jobs.append(summary)
     return sorted(jobs, key=lambda j: j["updated"], reverse=True)
+
+
+def open_parent_jobs(root: Path, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Archived jobs whose own part is finished but whose other parts aren't, for Home's list: finishing a job archives
+    it, and it should stay in progress until all its parts are done. Read from the parts listed in `jobs`."""
+    from orchestrator import job_lineage
+    listed = {j["id"] for j in jobs}
+    wanted = {j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} - listed
+    found = []
+    for parent_id in sorted(wanted):
+        path = jobs_dir(root) / "archive" / f"{parent_id}.json"
+        if not job_lineage.SAFE_ID.fullmatch(parent_id) or not path.is_file():
+            continue
+        summary = job_summary(path, read_json_file(path), _feature_names(root))
+        if isinstance(summary.get("outcome"), dict) and not summary["outcome"]["complete"]:
+            found.append(summary)
+    return found
 
 
 def resolve_job_path(root: Path, job_id: str, *, include_archived: bool = False) -> Path:
@@ -3165,6 +3239,21 @@ def elsewhere_overlaps(root: Path, job_id: str, job: dict[str, Any]) -> list[dic
 _shared_jobs_cache: dict[tuple[str, Any], list[dict[str, Any]]] = {}
 
 
+def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
+    """The job page's Parts section: each part with its number, state and what it waits for, and the headline. None for
+    a job without parts."""
+    from orchestrator import job_lineage, job_parts
+    if not job_parts.has_parts(job):
+        return None
+    find = job_lineage.finder(runtime_dir(root))
+    out = job_parts.outcome(job, find, own_label=lambda part: job_state(part, root, find=find)["label"])
+    if out:
+        for row in out["parts"]:  # a planned part has its own id now; link to that
+            part = job if row["own"] else find(row["id"])
+            row["job_id"] = str((part or {}).get("job_id") or row["id"])
+    return out
+
+
 def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     path, job = _load_job_for_read(root, job_id)
     job = dict(job)
@@ -3260,6 +3349,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "delivery": run_result.delivery_report(job, root),
         "problem": job_problem_for(job, out_dir),  # what needs fixing, in words, for a job waiting on a fix
         "parent": job_stub(root, job.get("parent_job_id")),
+        "parts": job_parts_view(root, job),
         "pipeline": pipeline,
         "blockers": job_blockers(root, job),
         "missing_tools": missing_tools_for_job(root, job),
@@ -7817,6 +7907,10 @@ class UIServer(ThreadingHTTPServer):
                 except Exception as exc:  # a bad job file mustn't stop the loop; the run shows what's stuck
                     print(f"  Build the plan: {exc}", flush=True)
                 try:
+                    self.parts_tick(jobs)  # parts whose dependencies are done get their plans made
+                except Exception as exc:
+                    print(f"  Parts: {exc}", flush=True)
+                try:
                     self.packages_tick()
                 except Exception as exc:  # a package review is a nicety: never let it stop the loop
                     print(f"  Package review: {exc}", flush=True)
@@ -7908,6 +8002,42 @@ class UIServer(ThreadingHTTPServer):
         package_store.note_prd(rt, data["prd_hash"], running=datetime.now().astimezone().isoformat(timespec="seconds"))
         self.tasks.start(work, commit, progress=True)
         return True
+
+    def parts_tick(self, jobs: list[dict[str, Any]] | None = None) -> list[str]:
+        """Plan the next wave of parts (job_parts.ready_wave): for each job with parts, those ready (nothing they wait for
+        is open, not Later), each planned as "Make a plan" does, so its plan still waits for the person's approval. A part
+        is marked before its planning starts (`planning_since`, `auto_planned`), so it is started once, and one whose
+        planning fails waits for the person rather than being tried again. Returns the parts started."""
+        root = self.root
+        if root is None:
+            return []
+        from orchestrator import job_lineage, job_parts
+        runtime = runtime_dir(root)
+        jobs = list_jobs(root) if jobs is None else jobs
+        parents = {j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} | {j["id"] for j in jobs if j.get("outcome")}
+        if not parents:
+            return []
+        find = job_lineage.finder(runtime)
+        started: list[str] = []
+        for parent_id in sorted(parents):
+            parent = find(parent_id)
+            for part_id in job_parts.ready_wave(parent or {}, find) if parent else []:
+                if len(started) >= job_parts.WAVE_CAP:
+                    return started
+                path = jobs_dir(root) / f"{part_id}.json"
+                part = read_json_file(path) if path.is_file() else {}
+                if part.get("status") != "backlog":
+                    continue
+                write_json_file(path, {**part, "planning_since": time.time(), "auto_planned": True})
+                try:
+                    argv = build_plan_epic({"job": part_id}, root)
+                except UIError as exc:
+                    print(f"  Parts: couldn't plan {part.get('title') or part_id} ({exc})", flush=True)
+                    continue
+                self.sessions.start("new_job", f"Plan · {part.get('title') or part_id}", argv, root, self.child_env(),
+                                    runtime / "logs" / "ui")
+                started.append(part_id)
+        return started
 
     def plan_tick(self, jobs: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """Advance "Build the plan": start ready features, approve plans when asked to, and record what finished.
@@ -8889,6 +9019,7 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["jobs"]:
             running = self.server.sessions.running_job_ids()
             jobs = list_jobs(root)
+            jobs += open_parent_jobs(root, jobs)  # finished themselves, but with parts still to come
             for job in jobs:
                 job["active_run"] = job["id"] in running
             self._json({"jobs": jobs})

@@ -256,5 +256,174 @@ class PlanningAPartTests(unittest.TestCase):
                 sys.modules.update(old_modules)
 
 
+# ---- Slice 2: outcome status and planning in waves ----
+
+from orchestrator import job_parts  # noqa: E402
+
+NOW = 1_800_000_000.0
+
+
+def family(**over):
+    """A job that builds its own first story (Part 1), with parts 2 to 4."""
+    jobs = {
+        "mp": {"job_id": "mp", "title": "Multiplayer", "status": "completed", "story": {"id": "story-1", "title": "Play a match"},
+               "deferred_job_ids": ["p2", "p3", "p4"]},
+        "p2": {"job_id": "p2", "parent_job_id": "mp", "title": "Rejoin", "status": "backlog", "depends_on": ["mp"], "story": {"slice": "Next"}},
+        "p3": {"job_id": "p3", "parent_job_id": "mp", "title": "Invite", "status": "backlog", "depends_on": ["p2"], "story": {"slice": "Next"}},
+        "p4": {"job_id": "p4", "parent_job_id": "mp", "title": "Tournaments", "status": "backlog", "story": {"slice": "Later"}},
+    }
+    for key, value in over.items():
+        jobs[key] = {**jobs[key], **value}
+    return jobs
+
+
+class PartStateTests(unittest.TestCase):
+    def labels(self, jobs):
+        find = jobs.get
+        out = job_parts.outcome(jobs["mp"], find, now=NOW)
+        return {r["id"]: r["label"] for r in out["parts"]}, out
+
+    def test_each_part_says_why_it_hasnt_started(self):
+        labels, out = self.labels(family(p3={"depends_on": ["p2"]}))
+        self.assertEqual(labels, {"mp": "Complete", "p2": "Ready to plan", "p3": "Waiting for Part 2", "p4": "Planned for later"})
+        self.assertEqual([r["number"] for r in out["parts"]], [1, 2, 3, 4])
+        self.assertEqual(out["headline"], "In progress · 1 of 4 parts complete")
+        labels, _ = self.labels(family(mp={"status": "executing"}))
+        self.assertEqual(labels["p2"], "Waiting for Part 1")                     # the job's own first story isn't done
+
+    def test_planning_feedback_building_and_set_aside(self):
+        jobs = family(p2={"planning_since": NOW - 60}, p3={"status": "planned"}, p4={"status": "discarded"})
+        labels, out = self.labels(jobs)
+        self.assertEqual((labels["p2"], labels["p3"], labels["p4"]), ("Planning", "Waiting for your feedback", "Set aside"))
+        self.assertEqual((out["done"], out["required"]), (1, 3))                # a set-aside part is no longer required
+        stale = family(p2={"planning_since": NOW - 2 * job_parts.PLANNING_STALE})
+        self.assertEqual(self.labels(stale)[0]["p2"], "Ready to plan")         # a planning run that died
+        building = family(p2={"status": "executing"})
+        out = job_parts.outcome(building["mp"], building.get, own_label=lambda part: "Building", now=NOW)
+        self.assertEqual(out["parts"][1]["label"], "Building")
+
+    def test_the_outcome_is_complete_only_when_every_required_part_is(self):
+        jobs = family(p2={"status": "completed"}, p3={"status": "completed"}, p4={"status": "archived"})
+        out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
+        self.assertEqual((out["complete"], out["headline"]), (True, "All parts complete"))
+        self.assertIsNone(job_parts.outcome({"job_id": "solo"}, jobs.get))
+
+    def test_a_split_job_without_its_own_story_numbers_its_parts_from_one(self):
+        jobs = {"big": {"job_id": "big", "status": "decomposed", "subtask_job_ids": ["a", "b"]},
+                "a": {"job_id": "a", "title": "A", "status": "completed"}, "b": {"job_id": "b", "title": "B", "status": "executing"}}
+        out = job_parts.outcome(jobs["big"], jobs.get, now=NOW)
+        self.assertEqual([(r["number"], r["state"]) for r in out["parts"]], [(1, "complete"), (2, "building")])
+
+
+class WaveTests(unittest.TestCase):
+    def test_ready_parts_with_a_story_are_planned_up_to_the_cap(self):
+        jobs = family(p3={"depends_on": []})                    # Rejoin and Invite are both ready: one wave
+        self.assertEqual(job_parts.ready_wave(jobs["mp"], jobs.get, now=NOW), ["p2", "p3"])
+        self.assertEqual(job_parts.ready_wave(jobs["mp"], jobs.get, now=NOW, cap=1), ["p2"])
+        busy = family(p3={"depends_on": [], "status": "planned"})   # one already waits on the person
+        self.assertEqual(job_parts.ready_wave(busy["mp"], busy.get, now=NOW, cap=2), ["p2"])
+
+    def test_waiting_later_legacy_already_tried_and_set_aside_jobs_arent_planned(self):
+        self.assertEqual(job_parts.ready_wave(family(mp={"status": "executing"})["mp"], family(mp={"status": "executing"}).get, now=NOW), [])
+        legacy = family(p2={"story": None})                    # made before parts kept their story: by hand only
+        self.assertEqual(job_parts.ready_wave(legacy["mp"], legacy.get, now=NOW), [])
+        tried = family(p2={"auto_planned": True})
+        self.assertEqual(job_parts.ready_wave(tried["mp"], tried.get, now=NOW), [])
+        gone = family(mp={"status": "discarded"})
+        self.assertEqual(job_parts.ready_wave(gone["mp"], gone.get, now=NOW), [])
+
+
+class FinderTests(InheritedContextTests):
+    def test_a_planned_part_is_found_by_the_id_its_parent_still_names(self):
+        self.save({"job_id": "planned-rejoin", "replaces": "waiting-rejoin", "status": "planned"})
+        self.save({"job_id": "old", "status": "completed"}, archived=True)
+        find = job_lineage.finder(self.runtime)
+        self.assertEqual(find("waiting-rejoin")["job_id"], "planned-rejoin")
+        self.assertEqual(find("old")["status"], "completed")
+        self.assertIsNone(find("nowhere"))
+
+
+class ServerPartsTests(unittest.TestCase):
+    def setUp(self):
+        from orchestrator.web import server
+        self.server = server
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".orchestrator" / "jobs" / "archive").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def save(self, jobs, archived=("mp",)):
+        for job_id, job in jobs.items():
+            folder = self.root / ".orchestrator" / "jobs" / ("archive" if job_id in archived else "")
+            (folder / f"{job_id}.json").write_text(json.dumps(job))
+
+    def test_parts_show_their_place_and_a_finished_job_with_open_parts_stays_in_progress(self):
+        self.save(family())
+        listed = {j["id"]: j for j in self.server.list_jobs(self.root)}
+        self.assertEqual((listed["p2"]["state"]["label"], listed["p2"]["state"]["next"]["action"]), ("Ready to plan", "plan_epic"))
+        self.assertEqual(listed["p3"]["state"]["label"], "Waiting for Part 2")
+        self.assertEqual(listed["p2"]["part_of"], {"id": "mp", "title": "Multiplayer", "number": 2})
+        self.assertNotIn("mp", listed)                                        # archived when its own part finished...
+        [parent] = self.server.open_parent_jobs(self.root, list(listed.values()))
+        self.assertEqual((parent["id"], parent["state"]["group"], parent["state"]["label"]),
+                         ("mp", "working", "In progress · 1 of 4 parts complete"))   # ...but shown in progress
+        view = self.server.job_parts_view(self.root, family()["mp"])
+        self.assertEqual([(r["number"], r["label"]) for r in view["parts"]],
+                         [(1, "Complete"), (2, "Ready to plan"), (3, "Waiting for Part 2"), (4, "Planned for later")])
+
+    def test_once_every_part_is_complete_the_job_is_done_again(self):
+        jobs = family(p2={"status": "completed"}, p3={"status": "completed"}, p4={"status": "completed"})
+        self.save(jobs, archived=("mp", "p2", "p3", "p4"))
+        summary = self.server.job_summary(self.root / ".orchestrator/jobs/archive/mp.json", jobs["mp"])
+        self.assertEqual((summary["state"]["group"], summary["outcome"]["headline"]), ("done", "All parts complete"))
+
+    def test_a_split_job_is_in_progress_not_building(self):
+        state = self.server.job_state({"status": "decomposed"}, self.root)
+        self.assertEqual((state["group"], state["label"]), ("working", "In progress"))
+
+    def test_the_background_loop_plans_the_ready_wave_once(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        self.save(family(p3={"depends_on": []}))
+        fake = SimpleNamespace(root=self.root, sessions=MagicMock(), child_env=lambda: {})
+        with patch.object(self.server, "build_plan_epic", side_effect=lambda params, root: ["plan", params["job"]]):
+            started = self.server.UIServer.parts_tick(fake)
+            again = self.server.UIServer.parts_tick(fake)
+        self.assertEqual((started, again), (["p2", "p3"], []))
+        self.assertEqual([c.args[2] for c in fake.sessions.start.call_args_list], [["plan", "p2"], ["plan", "p3"]])
+        marked = json.loads((self.root / ".orchestrator/jobs/p2.json").read_text())
+        self.assertTrue(marked["auto_planned"] and marked["planning_since"])
+
+
+@unittest.skipUnless(__import__("shutil").which("node"), "Node.js required")
+class PartsPageTests(unittest.TestCase):
+    def render(self, expr, arg):
+        app = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
+        script = r"""
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const ctx = {esc: (s) => String(s)};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('function jobItem(')), ctx);
+console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {arg: JSON.parse(process.argv[3])}))));
+"""
+        out = subprocess.run(["node", "-e", script, str(app), expr, json.dumps(arg)], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_the_parts_section_and_the_part_label(self):
+        jobs = family()
+        outcome = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
+        for row in outcome["parts"]:
+            row["job_id"] = row["id"]
+        html = self.render("partsSectionHtml(arg)", outcome)
+        self.assertIn("<h2>Parts</h2><span class=\"muted\">In progress · 1 of 4 parts complete</span>", html)
+        self.assertIn('Part 3 · <a href="#/jobs/p3">Invite</a></span>\n      <span class="pill neutral">Waiting for Part 2</span>', html)
+        self.assertIn('Part 1 · Play a match</span>', html)                  # the job's own part isn't a link to itself
+        self.assertEqual(self.render("partOfText(arg)", {"part_of": {"number": 2, "title": "Multiplayer"}}), "Part 2 of Multiplayer")
+        self.assertEqual(self.render("partsSectionHtml(arg)", None), "")
+
+
 if __name__ == "__main__":
     unittest.main()

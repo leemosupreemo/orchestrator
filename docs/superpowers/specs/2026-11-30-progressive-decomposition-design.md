@@ -1,6 +1,6 @@
 # Progressive decomposition: jobs as outcomes, split as far as needed and no further
 
-Status: **reviewed, decisions recorded** (2026-11-30). **Slice 1 built** (ownership, parts and inheritance; `tests/test_job_parts.py`); slices 2 to 4 not yet.
+Status: **reviewed, decisions recorded** (2026-11-30). **Slices 1 and 2 built** (ownership, parts and inheritance; outcome status and waves; `tests/test_job_parts.py`); slices 3 and 4 not yet. Built differently from the text below: finishing a job still archives it as before, and Home adds an archived job with open parts back to the in-progress list, so archiving, recovery and sync are untouched; a planned part is found by the waiting id it replaced, so a parent's list of parts never needs rewriting.
 
 The governing rule is **minimum necessary decomposition**: a simple request stays a simple job; a broad one reveals as
 much structure as it needs to be done reliably, without the person managing that structure. On screen: **Jobs → Parts →

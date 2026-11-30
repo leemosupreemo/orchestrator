@@ -334,6 +334,6 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Worktrees, made in one place for the integration check, both previews and jobs at once | `tests/test_worktrees.py` |
 | Overlap guards: duplicates with typos, shared files, another job's uncommitted work | `tests/test_overlap_guards.py` |
 | A job building alongside another in its own worktree, end to end | `tests/e2e/test_pipeline_offline.py` (`ParallelJobTests`) |
-| Parts of a job: requirement owners, kept stories and order, inherited non-goals | `tests/test_job_parts.py` |
+| Parts of a job: requirement owners, kept stories and order, inherited non-goals, part states, the outcome headline, planning in waves | `tests/test_job_parts.py` |
 
 Git-touching tests run only in temporary repositories with a local bare remote, never in this checkout.

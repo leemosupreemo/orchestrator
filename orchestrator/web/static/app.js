@@ -3736,9 +3736,26 @@ function splitJobTitle(raw) {
   return { title: m[1].trim() || text, task: m[2].trim() };
 }
 
+// A part of a larger job: "Part 2 of Multiplayer" (progressive decomposition).
+const partOfText = (j) => (j.part_of ? `${j.part_of.number ? `Part ${j.part_of.number}` : "Part"} of ${j.part_of.title}` : "");
+
+// The Parts section: a job's parts, each with what it's waiting for, and the headline (job_parts.outcome).
+function partsSectionHtml(parts) {
+  if (!parts?.parts?.length) return "";
+  const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral" };
+  const rows = parts.parts.map((p) => `<li class="part-row">
+      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}</span>
+      <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span></li>`).join("");
+  return `<section class="card mb-16" id="job-parts">
+    <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
+    <ul class="part-list card-b">${rows}</ul>
+  </section>`;
+}
+
 function jobItem(j, { withAction = false } = {}) {
   const { title: cleanTitle, task: taskSub } = splitJobTitle(j.title);
-  const bits = [taskSub, jobKind(j), j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "", ago(j.updated)].filter(Boolean);
+  const bits = [taskSub, partOfText(j), jobKind(j), j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
+    j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "", ago(j.updated)].filter(Boolean);
   const meta = withAction && j.state.reason ? (taskSub ? `${taskSub} · ${j.state.reason}` : j.state.reason) : bits.join(" · ");
   const next = withAction && j.state.next && !j.active_run
     ? `<button class="btn small ${["failed", "attention"].includes(j.state.tone) ? "primary" : ""}" ${act(j.state.next.action, { job: j.id, ...(j.state.next.params || {}) })}>${esc(j.state.next.label)}</button>` : "";
@@ -3785,7 +3802,9 @@ function jobTableRow(j, { hidden = false, number = null } = {}) {
     taskSub ? esc(taskSub) : "",
     j.remote_machine ? `on ${esc(j.remote_machine.name)}${!j.remote_machine.online && j.synced_at ? ` (${j.remote_machine.known_presence === false ? "" : "offline, "}synced ${esc(ago(j.synced_at))})` : ""}` : "",
     j.continued_on ? `continued on ${esc(j.continued_on)}` : "", // another computer took this job over (Continue here)
+    partOfText(j) ? esc(partOfText(j)) : "",
     j.branch ? `<span class="mono">${esc(j.branch)}</span>` : "",
+    j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
     j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "",
   ].filter(Boolean);
 
@@ -5175,7 +5194,8 @@ pages.home = async (_, query) => {
       if (st === "designing") return { group: "needs_you", tone: "attention", label: "Design ready" };
       if (st === "debugging") return { group: "needs_you", tone: "attention", label: "Needs a fix" };
       if (st === "scheduled") return { group: "working", tone: "working", label: "Queued" };
-      if (["running", "executing", "in-progress", "decomposed"].includes(st)) return { group: "working", tone: "working", label: "Running" };
+      if (st === "decomposed") return { group: "working", tone: "working", label: "In progress" };  // split into parts; never builds itself
+      if (["running", "executing", "in-progress"].includes(st)) return { group: "working", tone: "working", label: "Running" };
       return { group: "backlog", tone: "neutral", label: st ? st.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : "Planned" };
     };
     const myRepo = normRepo(p.repo || p.github_repo || p.git_remote || "");
@@ -7731,7 +7751,8 @@ pages.job = async ([id]) => {
   const isAutoImprove = Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator" || job.is_orchestrator_improvement || job.tag === "improve_orchestrator");
 
   const subParts = [
-    data.parent ? `<span>Found by <a href="#/jobs/${encodeURIComponent(data.parent.id)}">${esc(data.parent.title)}</a></span>` : "",
+    s.part_of ? `<span>${esc(partOfText(s).replace(/ of .*$/, ""))} of <a href="#/jobs/${encodeURIComponent(s.part_of.id)}">${esc(s.part_of.title)}</a></span>`
+      : data.parent ? `<span>Found by <a href="#/jobs/${encodeURIComponent(data.parent.id)}">${esc(data.parent.title)}</a></span>` : "",
     featureChip(s, featureName),
     ...(data.context?.ticket || []).map((t) => t.url
       ? `<a class="ticket-chip" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(`${t.source}: ${t.title}`)}">${esc(t.ref || t.title)} ↗</a>`
@@ -7929,6 +7950,7 @@ pages.job = async ([id]) => {
       ${jobContextRail(s, data.context)}
 
       <div class="job-body">
+      ${partsSectionHtml(data.parts)}
       ${jobRunsCard(jobRuns, runRel, "")}
       ${!reviewingPlan ? tasksCardHtml : ""}
       ${!reviewingPlan ? `<section class="card mb-16" id="plan-section" tabindex="-1">
