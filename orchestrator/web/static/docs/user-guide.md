@@ -339,6 +339,8 @@ orchestrator check-config
 
 ## Configure AI Providers
 
+**Speed vs AI usage** (on the AI tools page, under the role models) decides which tasks of a plan may use a cheaper model: **Finish fastest** uses the Builder for every task, **Balanced** (the default) gives small tasks to a free or lower-cost coding model, and **Save AI usage** does the same for medium tasks. Risky work (sign-in, payments, privacy, data formats) and work that needs strong reasoning always uses the Builder, and only models whose tool can edit files are used to build.
+
 The orchestrator can use model provider CLIs or API keys. The setup check looks for common CLIs and environment keys:
 
 ```bash

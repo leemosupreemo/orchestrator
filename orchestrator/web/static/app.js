@@ -14027,7 +14027,7 @@ pages.config = async (args = []) => {
             builder: fd.get("builder"),
             reviewer: fd.get("reviewer"),
           };
-          await runConfigMutation(button, {part: "models", body: {models: modelsObj}}, "Model team saved");
+          await runConfigMutation(button, {part: "models", body: {models: modelsObj, strategy: fd.get("strategy") || "balanced"}}, "Model team saved");
         };
         form?.addEventListener("submit", onSubmit);
         cleanup.push(() => form?.removeEventListener("submit", onSubmit));

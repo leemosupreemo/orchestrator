@@ -1235,6 +1235,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             job["run_breakdown"] = job_runs.breakdown(job)
             from orchestrator import task_profile
             job["task_profiles"] = task_profile.profiles(job, ROOT)  # what each task asks for (compute placement)
+            job["compute_strategy"] = (read_json(CONFIG_DIR / "settings.json") or {}).get("compute_strategy") or "balanced"
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True

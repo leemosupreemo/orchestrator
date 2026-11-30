@@ -121,17 +121,33 @@ def resolve_builder_model(job: dict[str, Any]) -> str:
     raise RuntimeError("No builder model configured on job and no usable builder model is available.")
 
 
+STRATEGIES = ("fastest", "balanced", "conserve")
+
+
 def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
-    """Use a cheaper coding model for a planner-marked small task, within the job allowed-model set."""
+    """The builder for one plan task, within the job's allowed models. Follows the project's Speed vs AI usage setting
+    (`job["compute_strategy"]`) and the task's profile (task_profile), so AI usage is spent where it matters most:
+
+    - Finish fastest: always the job's builder.
+    - Balanced (default): a task the planner marked small goes to a free or local coding model, then the least-cost one.
+    - Save AI usage: medium tasks may go to them too.
+    - Either way, risky work (auth, billing, privacy, schemas, protocols) or work that needs strong reasoning stays on the
+      job's builder, and a model must be able to do what the task needs (edit files, run commands, long context)."""
+    from model_registry import abilities
+    from orchestrator import task_profile
     configured_builder = job.get("builder")
+    strategy = job.get("compute_strategy") if job.get("compute_strategy") in STRATEGIES else "balanced"
+    shape = task_profile.profile(task, 0)
     complexity = str(task.get("complexity") or "").strip().lower()
-    if complexity not in {"small", "simple"}:
+    cheap_enough = complexity in {"small", "simple"} or (strategy == "conserve" and shape["reasoning"] in {"low", "medium"})
+    if strategy == "fastest" or shape["risk"] == "high" or shape["reasoning"] == "high" or not cheap_enough:
         return configured_builder
 
     allowed = job.get("allowed_models")
+    needs = set(shape["capabilities"])
     candidates = [
         model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed)
-        if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities
+        if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and needs <= abilities(model)
     ]
     if not candidates:
         return configured_builder

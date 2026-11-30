@@ -299,6 +299,25 @@
     </details>`;
   }
 
+  // Speed vs AI usage: which models a plan's tasks may use (model_router.builder_for_task). Risky work and work that needs
+  // strong reasoning always keeps the Builder above.
+  const STRATEGIES = [
+    {id: "fastest", label: "Finish fastest", desc: "Every task uses the Builder above."},
+    {id: "balanced", label: "Balanced", desc: "Small tasks use a free or lower-cost coding model; the rest use the Builder."},
+    {id: "conserve", label: "Save AI usage", desc: "Small and medium tasks use a free or lower-cost coding model when one can do the work."},
+  ];
+  function strategyRow(current) {
+    const chosen = STRATEGIES.some((s) => s.id === current) ? current : "balanced";
+    return `<div class="configuration-setting-row role-row">
+        <div class="main-col">
+          <strong>Speed vs AI usage</strong>
+          <small>${escapeHtml(STRATEGIES.find((s) => s.id === chosen).desc)} Risky work (sign-in, payments, privacy, data formats) always uses the Builder.</small>
+        </div>
+        <select name="strategy" class="model-select" aria-label="Speed vs AI usage">${STRATEGIES.map((s) =>
+          `<option value="${s.id}"${s.id === chosen ? " selected" : ""}>${escapeHtml(s.label)}</option>`).join("")}</select>
+      </div>`;
+  }
+
   function roleAssignmentsCard(state = {}) {
     const modelsData = state.models || {};
     const assignments = modelsData.assignments || {};
@@ -337,7 +356,7 @@
       <div class="card-h"><h2>Team Role Assignments</h2></div>
       <form class="card-b stack" id="config-models-form">
         <p class="muted">Auto picks the best model you can use for each role, from the job's size and kind, and keeps to free models when a job asks for them. Choose a model to always use it instead.</p>
-        <div class="configuration-setting-list">${formRows}</div>
+        <div class="configuration-setting-list">${formRows}${strategyRow(modelsData.strategy)}</div>
         <div class="row end mt-16">
           <button class="btn primary" type="submit" disabled title="No changes were made">Save</button>
         </div>

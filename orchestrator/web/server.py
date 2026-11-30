@@ -4400,6 +4400,9 @@ def project_key(root: Path) -> str:
     return f"folder:{root.name}".lower()[:200]
 
 
+# Speed vs AI usage: which models a plan's tasks may use (model_router.builder_for_task).
+COMPUTE_STRATEGIES = ("fastest", "balanced", "conserve")
+
 PRIMARY_CACHE_SECONDS = 30
 _primary_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -6184,6 +6187,7 @@ def config_state(root: Path) -> dict[str, Any]:
         "models": {
             "assignments": model_assignments,
             "available": available_models(),
+            "strategy": settings.get("compute_strategy") if settings.get("compute_strategy") in COMPUTE_STRATEGIES else "balanced",
             **model_assignments,
         },
         "firebase": {
@@ -6349,6 +6353,10 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
         assignments = body.get("models")
         if isinstance(assignments, dict):
             settings["default_models"] = {k: str(v).strip() for k, v in assignments.items()}
+        if "strategy" in body:  # Speed vs AI usage (compute placement milestone 2)
+            if body["strategy"] not in COMPUTE_STRATEGIES:
+                raise UIError("Choose Finish fastest, Balanced or Save AI usage.")
+            settings["compute_strategy"] = body["strategy"]
     elif part == "firebase":
         for k in ("firebase_app_id", "firebase_tester_groups", "firebase_service_account_path", "firebase_invite_url"):
             val = _text(body, k, limit=500)
