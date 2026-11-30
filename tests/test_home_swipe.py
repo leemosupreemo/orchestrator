@@ -91,3 +91,52 @@ class SwipeWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteArchiveTests(unittest.TestCase):
+    """A job that lives on another computer, archived from here: the event goes out with this computer's archive events,
+    and the computer that has the job archives its copy (apply_job_archives); Undo restores it the same way."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.here = Path(self.tmp.name) / "pro"
+        self.there = Path(self.tmp.name) / "air"
+        for root in (self.here, self.there):
+            (root / ".orchestrator" / "jobs").mkdir(parents=True)
+        (self.there / ".orchestrator/jobs/probe.json").write_text(json.dumps({"job_id": "probe", "title": "Unity probes", "status": "backlog"}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_archiving_here_archives_it_where_it_lives_and_undo_brings_it_back(self):
+        from orchestrator import account
+        from orchestrator.web import server
+        account.record_remote_archives(self.here, ["probe"], archived=True, now=1_000.0)
+        events = account.job_archive_events([self.here], now=1_100.0)
+        self.assertEqual(events, {"probe": {"archived": True, "at": 1000.0}})
+        self.assertEqual(server.apply_job_archives(events, roots=[self.there]), ["probe"])
+        self.assertTrue((self.there / ".orchestrator/jobs/archive/probe.json").is_file())
+        account.record_remote_archives(self.here, ["probe"], archived=False, now=1_050.0)   # Undo
+        events = account.job_archive_events([self.here], now=1_100.0)
+        self.assertEqual(events["probe"]["archived"], False)
+        server.apply_job_archives(events, roots=[self.there])
+        self.assertTrue((self.there / ".orchestrator/jobs/probe.json").is_file())
+
+    def test_old_events_are_dropped(self):
+        from orchestrator import account
+        account.record_remote_archives(self.here, ["old"], archived=True, now=1_000.0)
+        account.record_remote_archives(self.here, ["new"], archived=True, now=1_000.0 + account.ARCHIVE_WINDOW + 10)
+        self.assertEqual(sorted(account.load_remote_archives(self.here)), ["new"])
+
+
+class RemoteArchiveWiringTests(unittest.TestCase):
+    def test_rows_from_another_computer_can_be_swiped_and_stay_hidden_until_it_syncs(self):
+        row = APP[APP.index("function jobSwipeRow("):APP.index("// Archive keeps the branch and files")]
+        self.assertIn("if (j.active_run) return jobTableRow(j, { hidden, number });", row)   # only a running job can't be swiped
+        self.assertIn("data-archive-remote=", row)
+        handler = APP[APP.index('const button = e.target.closest("[data-archive-jobs]");'):APP.index("const remoteArchivePending")]
+        self.assertIn('await api("jobs/archive-remote", { method: "POST", body: { ids } });', handler)
+        self.assertIn('await api("jobs/archive-remote", { method: "POST", body: { ids, archived: false } });', handler)
+        self.assertIn("else if (remoteArchivePending.has(jid)) continue;", APP)
+        self.assertIn("if (rArchived) remoteArchivePending.delete(jid);", APP)

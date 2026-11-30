@@ -324,8 +324,36 @@ def job_archive_events(roots: list[Path], now: float | None = None) -> dict[str,
                 continue
             if at > float((events.get(path.stem) or {}).get("at") or 0):
                 events[path.stem] = {"archived": archived, "at": round(at, 3)}
+        # Jobs that live on another computer, archived or restored from here: that computer applies them (apply_job_archives).
+        for job_id, event in load_remote_archives(root).items():
+            at = float(event.get("at") or 0)
+            if now - at <= ARCHIVE_WINDOW and at > float((events.get(job_id) or {}).get("at") or 0):
+                events[job_id] = {"archived": bool(event.get("archived")), "at": round(at, 3)}
     newest = sorted(events.items(), key=lambda kv: kv[1]["at"], reverse=True)[:MAX_ARCHIVE_EVENTS]
     return dict(newest)
+
+
+REMOTE_ARCHIVES = Path(".orchestrator") / "state" / "remote_archives.json"
+
+
+def load_remote_archives(root: Path) -> dict[str, dict[str, Any]]:
+    """{job id: {archived, at}}: jobs that live on another of the owner's computers, archived or restored from here."""
+    try:
+        data = json.loads((Path(root) / REMOTE_ARCHIVES).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def record_remote_archives(root: Path, job_ids: list[str], archived: bool, now: float | None = None) -> None:
+    """Archive (or restore) jobs that live on another computer: the event goes out with this computer's snapshot, and the
+    computer that has the job archives its copy when it next hears from the account. Old events are dropped."""
+    from orchestrator import private_files
+    now = time.time() if now is None else now
+    events = {k: v for k, v in load_remote_archives(root).items() if now - float(v.get("at") or 0) <= ARCHIVE_WINDOW}
+    for job_id in job_ids:
+        events[job_id] = {"archived": archived, "at": round(now, 3)}
+    private_files.write_json(Path(root) / REMOTE_ARCHIVES, events)
 
 
 def job_epoch(job: dict[str, Any]) -> int:

@@ -9891,6 +9891,19 @@ class UIHandler(BaseHTTPRequestHandler):
             _sync_snapshot_async(root)
             self.server.wake_state_sync()
             self._json({"archived": archived})
+        elif method == "POST" and parts == ["jobs", "archive-remote"]:
+            # Jobs that live on another of the owner's computers: archived (or restored) there when it next hears from the
+            # account (account.record_remote_archives, apply_job_archives). Without the account the event can't travel.
+            body = self._body()
+            ids = body.get("ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 100 or not all(
+                    isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,120}", i) for i in ids):
+                raise UIError("Choose the jobs to archive")
+            if account.load_machine() is None:
+                raise UIError("Sign this computer in to your account to archive a job that lives on another computer.")
+            account.record_remote_archives(root, ids, archived=body.get("archived") is not False)
+            _sync_snapshot_async(root)
+            self._json({"archived": ids})
         elif method == "POST" and parts == ["jobs", "import-remote"]:
             self._require_owner("continue a job from another computer")
             result = import_remote_job(root, self._body())

@@ -4986,12 +4986,16 @@ document.addEventListener("scroll", repositionOpenHomeHealthPopovers, true);
 if (typeof window !== "undefined") window.addEventListener("resize", repositionOpenHomeHealthPopovers);
 
 // Wrap idle job rows in a swipeable container so swiping left reveals the Archive confirmation button.
+// A job on another computer can be archived from here too: that computer archives its copy when it next hears from the
+// account (POST jobs/archive-remote), and Home stops showing it meanwhile (remoteArchivePending).
 function jobSwipeRow(j, { hidden = false, number = null } = {}) {
-  if (j.active_run || j.remote_machine) return jobTableRow(j, { hidden, number });
+  if (j.active_run) return jobTableRow(j, { hidden, number });
+  const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
+  const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
-    <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}' aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
+    <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
     ${jobTableRow(j, { number })}
-    <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}' aria-label="Archive ${esc(j.title)}" title="Archive (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
+    <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" title="Archive${esc(where)} (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
   </div>`;
 }
 
@@ -5001,6 +5005,20 @@ document.addEventListener("click", async (e) => {
   if (!button) return;
   const ids = JSON.parse(button.dataset.archiveJobs);
   button.disabled = true;
+  if ("archiveRemote" in button.dataset) {  // the job lives on another computer
+    try {
+      await api("jobs/archive-remote", { method: "POST", body: { ids } });
+      ids.forEach((id) => remoteArchivePending.add(id));
+      const removed = removeJobRows(ids);
+      if (!removed.length) route();
+      toast(`Archived. ${button.dataset.archiveRemote} puts it away too when it next syncs.`, false, { label: "Undo", run: async () => {
+        await api("jobs/archive-remote", { method: "POST", body: { ids, archived: false } });
+        ids.forEach((id) => remoteArchivePending.delete(id));
+        if (!restoreJobRows(removed)) route();
+      } });
+    } catch (err) { button.disabled = false; toast(err.message, true); }
+    return;
+  }
   try {
     const { archived } = await api("jobs/archive", { method: "POST", body: { ids } });
     // The server leaves a job with a run going (archive_jobs): say so, rather than "Archived 0 jobs" and a job that stays.
@@ -5019,6 +5037,19 @@ document.addEventListener("click", async (e) => {
     } });
   } catch (err) { button.disabled = false; toast(err.message, true); }
 });
+
+// Jobs on another computer archived from here, until that computer's snapshot says so (a day at most), so Home doesn't
+// show them again in the meantime. Kept in this browser.
+const remoteArchivePending = (() => {
+  const KEY = "orchestrator_remote_archived", DAY = 86400000;
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const write = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* unavailable */ } };
+  return {
+    has: (id) => Date.now() - (read()[id] || 0) < DAY,
+    add: (id) => write({ ...read(), [id]: Date.now() }),
+    delete: (id) => { const all = read(); delete all[id]; write(all); },
+  };
+})();
 
 // Archived rows leave Home in place, without reloading it: each collapses away and the next hidden row (past the first
 // ten) moves up. Returns what was removed, so Undo can put the rows back exactly; Home's own refresh catches up after.
@@ -5341,6 +5372,8 @@ pages.home = async (_, query) => {
         const same = (myRepo && rRepo) ? myRepo === rRepo : (myName && String(rj.project || "").toLowerCase() === myName);
         if (!same) continue;
         const rArchived = Boolean(rj.archived || rj.status === "archived");
+        if (rArchived) remoteArchivePending.delete(jid);  // its computer has put it away: nothing to wait for
+        else if (remoteArchivePending.has(jid)) continue;   // archived from here; its computer hasn't synced yet
         if (rArchived) {
           if (!seen.has(jid)) {
             seen.add(jid);
