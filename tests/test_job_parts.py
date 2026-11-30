@@ -656,5 +656,103 @@ class FinalCheckPageTests(PartsPageTests):
         self.assertIn('Next. <button type="button" class="btn small" data-action="final_check">Run now</button>', html)
 
 
+# ---- Slice 4: splitting by outcome, guards, early scope ----
+
+STORIES = [
+    {"id": "story-1", "title": "Play a complete match", "summary": "Two players finish a match", "slice": "MVP", "covers": ["R-1"],
+     "acceptance_criteria": ["A match ends with a winner"], "depends_on": []},
+    {"id": "story-2", "title": "Rejoin a dropped match", "summary": "Reconnect", "slice": "Next", "covers": ["R-2"],
+     "acceptance_criteria": ["Resumes within 60 s"], "depends_on": ["story-1"]},
+    {"id": "story-3", "title": "Show a lobby", "summary": "See who is online", "slice": "Next", "covers": ["R-3"],
+     "acceptance_criteria": [], "depends_on": []},
+    {"id": "story-4", "title": "Tournaments", "summary": "Brackets", "slice": "Later", "covers": [], "depends_on": []},
+]
+
+
+class SplitByOutcomeTests(unittest.TestCase):
+    def setUp(self):
+        from unittest import mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runtime = Path(self.tmp.name) / ".orchestrator"
+        (self.runtime / "jobs").mkdir(parents=True)
+        self.path = self.runtime / "jobs" / "mp.json"
+        import splinter_job
+        self.split = splinter_job
+        self.patch = mock.patch.object(splinter_job, "PROJECT_CONFIG", mock.Mock(runtime_dir=self.runtime))
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def job(self, stories, **extra):
+        job = {"job_id": "mp", "title": "Multiplayer", "status": "planned", "type": "feature-plan",
+               "spec": {"stories": stories, "ready_story": stories[0] if stories else None,
+                        "functional_requirements": [{"id": "R-1", "text": "Play"}, {"id": "R-2", "text": "Rejoin"}, {"id": "R-3", "text": "Lobby"}]},
+               "plan": {"tasks": [{"title": "Task A"}, {"title": "Task B"}]}, **extra}
+        self.path.write_text(json.dumps(job))
+        return job
+
+    def load(self, job_id):
+        return json.loads((self.runtime / "jobs" / f"{job_id}.json").read_text())
+
+    def test_each_story_becomes_a_part_and_the_job_only_coordinates(self):
+        self.job(STORIES)
+        parts = self.split.splinter_job(self.path)
+        job = json.loads(self.path.read_text())
+        self.assertEqual((job["status"], len(parts), "story" in job), ("decomposed", 4, False))   # the job builds no part itself
+        loaded = [self.load(p) for p in parts]
+        self.assertEqual([p["title"] for p in loaded], ["Play a complete match", "Rejoin a dropped match", "Show a lobby", "Tournaments"])
+        self.assertEqual(loaded[1]["depends_on"], [parts[0]])                  # waits for the part that plays a match, not the job
+        self.assertTrue(all(p["parent_job_id"] == "mp" and p["type"] == "epic" and p["status"] == "backlog" for p in loaded))
+        find = job_lineage.finder(self.runtime)
+        out = job_parts.outcome(job, find)
+        self.assertEqual([(r["number"], r["label"]) for r in out["parts"]],
+                         [(1, "Ready to plan"), (2, "Waiting for Part 1"), (3, "Ready to plan"), (4, "Planned for later")])
+        self.assertEqual(job_parts.ready_wave(job, find), [parts[0], parts[2]])   # Parts 1 and 3 are planned together
+
+    def test_a_one_outcome_plan_is_refused_with_the_reason_and_left_alone(self):
+        self.job(STORIES[:1])
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            self.assertEqual(self.split.splinter_job(self.path), [])
+            self.assertEqual(self.split.main([str(self.path)]), 1)
+        self.assertIn("one outcome, so it can't be split into parts. Use Revise", out.getvalue())
+        self.assertEqual(json.loads(self.path.read_text())["status"], "planned")
+        self.assertEqual([p.name for p in (self.runtime / "jobs").iterdir()], ["mp.json"])
+
+    def test_parts_never_go_more_than_three_levels_deep(self):
+        for job_id, above in (("product", None), ("feature", "product")):
+            (self.runtime / "jobs" / f"{job_id}.json").write_text(json.dumps({"job_id": job_id, "title": job_id, "parent_job_id": above}))
+        self.job(STORIES, parent_job_id="feature")                            # already a part of a part
+        self.assertEqual(self.split.splinter_job(self.path), [])
+        self.assertIn("already 3 levels down", json.loads(self.path.read_text())["parts_refused"])
+        two_down = {"job_id": "f2", "title": "F2", "parent_job_id": "product", "spec": {"stories": STORIES, "ready_story": STORIES[0]}}
+        self.assertEqual(len(living_spec.create_deferred_backlog_jobs(self.runtime, two_down)), 3)   # one level up: allowed
+
+    def test_a_part_that_repeats_a_job_above_or_a_waiting_sibling_isnt_made(self):
+        (self.runtime / "jobs" / "game.json").write_text(json.dumps({"job_id": "game", "title": "Tournaments"}))
+        (self.runtime / "jobs" / "older.json").write_text(json.dumps({"job_id": "older", "title": "Show a lobby!", "status": "backlog"}))
+        self.job(STORIES, parent_job_id="game")
+        parts = self.split.splinter_job(self.path)
+        self.assertEqual([self.load(p)["title"] for p in parts], ["Play a complete match", "Rejoin a dropped match"])
+
+    def test_a_part_that_owns_no_requirement_is_flagged(self):
+        self.job(STORIES)
+        self.split.splinter_job(self.path)
+        out = job_parts.outcome(json.loads(self.path.read_text()), job_lineage.finder(self.runtime))
+        self.assertEqual([r["serves"] for r in out["parts"]], [True, True, True, False])
+
+
+class ScopeMessageTests(unittest.TestCase):
+    def test_plan_review_says_how_many_parts_and_how_they_run(self):
+        spec = {"stories": STORIES, "ready_story": STORIES[0]}
+        self.assertEqual(living_spec.scope_message(spec), "This is 4 parts. Part 1 is planned now; Part 2 waits for Part 1; "
+                                                          "Part 3 can start alongside it; Part 4 is planned for later.")
+        self.assertEqual(living_spec.scope_message(spec, split=True), "This is 4 parts. Part 1 can start straight away; "
+                         "Part 2 waits for Part 1; Part 3 can start straight away; Part 4 is planned for later.")
+        self.assertEqual(living_spec.scope_message({"stories": STORIES[:1]}), "")      # a simple request makes no parts
+
+
 if __name__ == "__main__":
     unittest.main()

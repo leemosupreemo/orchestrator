@@ -255,58 +255,31 @@ class SiblingCoverageTests(unittest.TestCase):
         self.assertIn("2 requirements not covered", cov["summary"])
         self.assertIn("1 requirement claimed by multiple sibling jobs", cov["summary"])
 
-    def test_splinter_job_records_mece_coverage_on_parent(self):
+    def test_splitting_by_outcome_records_coverage_on_the_job(self):
         import splinter_job
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            jobs_dir = root / ".orchestrator" / "jobs"
-            out_dir = root / ".orchestrator" / "output"
-            jobs_dir.mkdir(parents=True)
-            out_dir.mkdir(parents=True)
-            parent_file = jobs_dir / "parent-1.json"
-            parent_job = {
-                "job_id": "parent-1",
-                "type": "feature-plan",
-                "title": "Auth Rollout",
-                "status": "approved",
-                "plan": {
-                    "acceptance_criteria": [
-                        "Support OAuth login redirect callback",
-                        "Document security rotation playbook",
-                    ],
-                    "tasks": [
-                        {
-                            "title": "OAuth login",
-                            "description": "Implement OAuth callback handler",
-                            "acceptance_criteria": ["Support OAuth login redirect callback"],
-                            "likely_files": ["src/auth/oauth.py"],
-                            "tests": ["tests/test_oauth.py"],
-                            "complexity": "small",
-                        }
-                    ],
-                },
-            }
-            parent_file.write_text(json.dumps(parent_job), encoding="utf-8")
+            runtime = Path(tmp) / ".orchestrator"
+            (runtime / "jobs").mkdir(parents=True)
+            parent_file = runtime / "jobs" / "parent-1.json"
+            stories = [{"id": "story-1", "title": "OAuth login", "summary": "Support OAuth login redirect callback",
+                        "acceptance_criteria": ["Support OAuth login redirect callback"]},
+                       {"id": "story-2", "title": "Session refresh", "summary": "Refresh tokens before they expire"}]
+            parent_file.write_text(json.dumps({
+                "job_id": "parent-1", "type": "feature-plan", "title": "Auth Rollout", "status": "planned",
+                "spec": {"stories": stories, "ready_story": stories[0]},
+                "plan": {"acceptance_criteria": ["Support OAuth login redirect callback", "Document security rotation playbook"],
+                         "tasks": [{"title": "OAuth login"}]}}), encoding="utf-8")
+            with mock.patch.object(splinter_job, "PROJECT_CONFIG", mock.Mock(runtime_dir=runtime)):
+                parts = splinter_job.splinter_job(parent_file)
 
-            def fake_make_paths(jid: str):
-                o = out_dir / jid
-                o.mkdir(parents=True, exist_ok=True)
-                return mock.Mock(job_file=jobs_dir / f"{jid}.json", brief_file=o / "brief.md")
-
-            fake_cfg = mock.Mock(uses_github=False)
-            with mock.patch.object(splinter_job, "PROJECT_CONFIG", fake_cfg), \
-                 mock.patch.object(splinter_job, "make_job_paths", side_effect=fake_make_paths), \
-                 mock.patch("model_router.resolve_builder_model", return_value="mock-model"):
-                sub_ids = splinter_job.splinter_job(parent_file)
-
-            self.assertEqual(len(sub_ids), 1)
+            self.assertEqual(len(parts), 2)
             saved_parent = json.loads(parent_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved_parent["status"], "decomposed")
             cov = saved_parent.get("mece_coverage")
             self.assertIsNotNone(cov)
             self.assertFalse(cov["mece_ok"])
             self.assertEqual(cov["gaps"], ["Document security rotation playbook"])
-
 
 class ServerAndUiIntegrationTests(unittest.TestCase):
     def test_server_job_scope_and_detail_expose_peer_drift_and_mece_coverage(self):

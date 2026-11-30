@@ -1279,7 +1279,7 @@ const dialogs = {
     }
   },
   async splinter_job(params) {
-    if (await formDialog("Split into separate jobs?", `<p>Each task becomes its own job that can run alongside the others, with a GitHub sub-issue for each.</p>`, "Split")) {
+    if (await formDialog("Split into parts?", `<p>Each outcome in the plan becomes a part with its own plan, review and pull request. This job then keeps track of them and doesn't build anything itself. Parts that can start are planned straight away; the rest wait for the parts they need.</p>`, "Split")) {
       await runAction("splinter", { job: params.job });
     }
   },
@@ -3745,7 +3745,7 @@ function partsSectionHtml(parts, jobId = "") {
   if (!parts?.parts?.length) return "";
   const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral" };
   const rows = parts.parts.map((p) => `<li class="part-row">
-      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}</span>
+      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}</span>
       <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span></li>`).join("");
   const check = parts.verification || { state: "none" };
   const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
@@ -7177,7 +7177,9 @@ pages.job = async ([id]) => {
   const [vcRes, docsRes] = await Promise.allSettled([api("visual-checks"), api("docs")]);
   const visualChecks = vcRes.status === "fulfilled" ? (vcRes.value?.checks || []).filter((c) => c.job === id) : [];
   const docsIndex = docsRes.status === "fulfilled" ? docsRes.value : null;
-  const canSplinter = (kindUpper === "FEATURE" || kindUpper === "PLAN" || s.type === "feature-plan" || job.type === "feature-plan") && tasksTotal > 0 && s.status !== "decomposed";
+  // Split by outcome: each story becomes a part. A plan with one story is one outcome and is re-planned with Revise instead.
+  const storyCount = (job.spec?.stories || []).length;
+  const canSplinter = (kindUpper === "FEATURE" || kindUpper === "PLAN" || s.type === "feature-plan" || job.type === "feature-plan") && storyCount >= 2 && s.status !== "decomposed";
 
   // Delta calculations
   const localCount = changes?.local_files?.length || 0;
@@ -7622,10 +7624,11 @@ pages.job = async ([id]) => {
   const planCardHtml = `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="plan-section">
       <div class="card-h"><h2>${size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : "The plan"}</h2>
         <div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
-          ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each task becomes its own job">Split into ${tasks.length} jobs</button>` : approveBtn(true)}</div></div>
+          ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div></div>
       ${planBriefHtml}
       <div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
-        ${size.too_large ? `<span>${esc(size.reasons.join(" "))}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
+        ${size.too_large ? `<span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
+        ${data.parts_scope ? `<span class="plan-scope">${esc(data.parts_scope)}</span>` : ""}
         ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}</div>
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}
@@ -18416,7 +18419,8 @@ function renderRunPlanReviewHtml(r, jobData) {
   const canAct = !hasActiveRun && role !== "member";
   const isWaitingQuestion = canAct && Boolean(s.question);
   const isWaitingApproval = canAct && !s.question && ["approve", "schedule"].includes(nextAction) && (tasks.length > 0 || s.status === "designing");
-  const canSplinter = tasks.length >= 2 && ["planned", "human-needed"].includes(s.status);
+  const storyCount = (job.spec?.stories || []).length;  // split by outcome: each story becomes a part
+  const canSplinter = storyCount >= 2 && ["planned", "human-needed"].includes(s.status);
   const splitInstead = Boolean(size.too_large && canSplinter);
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
   const briefHtml = `<div class="card-b plan-summary">
@@ -18473,7 +18477,7 @@ function renderRunPlanReviewHtml(r, jobData) {
       : nextAction === "approve" ? (s.status === "designing" ? "Approve this design" : "Approve this plan")
       : "Ready to start";
     const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
-      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each task becomes its own job">Split into ${tasks.length} jobs</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(next.label)} anyway</button>`
+      ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(next.label)} anyway</button>`
       : `<button type="button" class="btn small primary" ${act(next.action, { job: s.id })}>${esc(next.label)}</button>`}`;
     const tasksFold = tasks.length
       ? `<details class="fold plan-notes"><summary class="card-h"><h2>Tasks <span class="count">${tasks.length}</span></h2></summary>

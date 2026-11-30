@@ -280,8 +280,12 @@ def _extract_text_list(items: Any) -> list[str]:
 
 def _job_corpus_items(job: dict[str, Any]) -> list[str]:
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-    items = [t for raw in (job.get("title"), plan.get("title"), plan.get("summary"), job.get("raw_input")) if (t := _clean_text(raw))]
+    story = job.get("story") if isinstance(job.get("story"), dict) else {}
+    # A part waiting to be planned has no plan yet: its outcome is its summary and its story's "done when".
+    items = [t for raw in (job.get("title"), plan.get("title"), plan.get("summary"), job.get("raw_input"), job.get("summary"),
+                           story.get("title")) if (t := _clean_text(raw))]
     items.extend(_extract_text_list(plan.get("acceptance_criteria")))
+    items.extend(_extract_text_list(story.get("acceptance_criteria")))
     for task in plan.get("tasks") or []:
         if isinstance(task, dict):
             items.extend(t for field in ("title", "description") if (t := _clean_text(task.get(field))))

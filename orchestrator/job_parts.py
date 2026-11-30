@@ -170,15 +170,19 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     if not ids:
         return None
     numbered = numbers(job)
+    owned_ids = [r.get("id") for r in ((job.get("spec") or {}).get("functional_requirements") or []) if isinstance(r, dict) and r.get("id")]
     rows = []
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in ids]
     for pid, part in entries:
         if part is None:
             continue
         st = state(part, find, numbered, own_label(part), now)
-        rows.append({"id": pid, "number": numbered.get(pid), "title": (part.get("story") or {}).get("title") if part is job
+        story = part.get("story") if isinstance(part.get("story"), dict) else {}
+        rows.append({"id": pid, "number": numbered.get(pid), "title": story.get("title") if part is job
                      else part.get("title") or pid, "state": st["key"], "label": st["label"],
-                     "waits_for": [d for d in _waiting_on(part, find)], "own": part is job})
+                     "waits_for": [d for d in _waiting_on(part, find)], "own": part is job,
+                     # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
+                     "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-"))})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)

@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "orchestrator/scripts"))
 import common  # noqa: E402
 import new_job  # noqa: E402
-import splinter_job  # noqa: E402
 
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -144,13 +143,6 @@ class IssueCreationTests(unittest.TestCase):
             number = new_job.create_issue("t", "b", ["job:quick", "status:planned"])
             self.assertEqual(gh.state["issues"][str(number)], [])
 
-    def test_a_subtask_issue_gets_its_labels_or_is_created_without_them(self):
-        with FakeGitHub() as gh, quiet():
-            number = splinter_job.create_subtask_issue("t", "b", 9)
-            self.assertEqual(gh.state["issues"][str(number)], ["job:bug", "source:splinter", "status:planned"])
-        with FakeGitHub(deny_create=True) as gh, quiet():
-            number = splinter_job.create_subtask_issue("t", "b", 9)
-            self.assertEqual(gh.state["issues"][str(number)], [])
 
 
 if __name__ == "__main__":

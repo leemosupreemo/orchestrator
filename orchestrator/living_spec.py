@@ -1289,15 +1289,16 @@ def _story_ref(story: dict[str, Any]) -> dict[str, Any]:
     return {k: story.get(k) for k in ("id", "title", "slice", "covers", "acceptance_criteria") if story.get(k) not in (None, "")}
 
 
-def deferred_parts(parent_job: dict[str, Any]) -> list[dict[str, Any]]:
+def deferred_parts(parent_job: dict[str, Any], split: bool = False) -> list[dict[str, Any]]:
     """The parts a job leaves for later, in order: its spec's other stories, whole (criteria, owned requirements, slice,
     order), then any deferred line no story accounts for (a plan-size re-plan adds those). Each is {title, summary,
-    story (or None), after (the story ids or titles it depends on)}."""
+    story (or None), after (the story ids or titles it depends on)}. With `split`, every story is a part, the ready one
+    too: the job is split by outcome and builds none of them itself."""
     plan = parent_job.get("plan") if isinstance(parent_job.get("plan"), dict) else {}
     spec = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
     stories = [st for st in spec.get("stories") or [] if isinstance(st, dict) and st.get("title")]
     ready_id = (spec.get("ready_story") or {}).get("id")
-    later = [st for st in stories if st.get("id") != ready_id] if len(stories) > 1 else []
+    later = [st for st in stories if split or st.get("id") != ready_id] if len(stories) > 1 else []
     parts = [{"title": str(st["title"])[:80], "summary": str(st.get("summary") or st["title"]), "story": _story_ref(st),
               "after": list(st.get("depends_on") or [])} for st in later]
     story_titles = [str(st["title"]).strip().lower() for st in stories]
@@ -1309,7 +1310,14 @@ def deferred_parts(parent_job: dict[str, Any]) -> list[dict[str, Any]]:
     return parts
 
 
-def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> list[str]:
+MAX_LEVELS = 3  # a product or large feature -> a feature -> a part; a job two levels down can't have parts of its own
+
+
+def _title_key(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], split: bool = False) -> list[str]:
     """Turn the parts a job leaves for later (`deferred_parts`) into waiting backlog jobs (`status: "backlog"`), each
     linked to the job (`parent_job_id`, and `deferred_from` for computers that predate it), carrying its story and the
     sibling jobs it depends on (`depends_on`: the job itself when it waits for the job's own first story). The job
@@ -1319,12 +1327,23 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
     and sit ready in the Backlog filter until the person chooses to plan them.
     """
     runtime = Path(runtime)
-    parts = deferred_parts(parent_job)
+    parts = deferred_parts(parent_job, split)
     if not parts:
         return []
+    from orchestrator import job_lineage
+    above = job_lineage.ancestors(runtime, parent_job)
+    if len(above) >= MAX_LEVELS - 1:  # too deep: its follow-ups stay as lines in its plan
+        parent_job["parts_refused"] = (f"This job is already {len(above) + 1} levels down, so what it leaves for later "
+                                       "stays in its plan instead of becoming parts of their own.")
+        return list(parent_job.get("deferred_job_ids") or [])
+    # A part that repeats a job above it is the same work again: it isn't made.
+    taken = {_title_key(t) for a in [parent_job, *above] for t in (a.get("title"), (a.get("story") or {}).get("title")) if t}
+    if split:
+        taken.discard(_title_key(parent_job.get("title")))
+    parts = [p for p in parts if _title_key(p["title"]) not in taken]
     parent_id = parent_job.get("job_id")
     spec = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
-    if any(p["story"] for p in parts) and isinstance(spec.get("ready_story"), dict) and not parent_job.get("story"):
+    if not split and any(p["story"] for p in parts) and isinstance(spec.get("ready_story"), dict) and not parent_job.get("story"):
         parent_job["story"] = _story_ref(spec["ready_story"])
 
     folder = runtime / "jobs"
@@ -1335,7 +1354,7 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and data.get("status") == "backlog":
-                existing_titles.add(str(data.get("title") or "").strip().lower())
+                existing_titles.add(_title_key(data.get("title")))
                 if data.get("deferred_from") == parent_id and data.get("job_id") not in existing_ids:
                     existing_ids.append(data["job_id"])
         except (OSError, json.JSONDecodeError):
@@ -1345,7 +1364,7 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
     made: list[tuple[str, dict[str, Any], list[str]]] = []
     for part in parts[:10]:
         title = part["title"]
-        if title.lower() in existing_titles:
+        if _title_key(title) in existing_titles:  # a waiting sibling already has it
             continue
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:30] or "slice"
         job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}", 2
@@ -1372,10 +1391,10 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
         if part["story"]:
             record["story"] = part["story"]
         made.append((job_id, record, part["after"]))
-        existing_titles.add(title.lower())
+        existing_titles.add(_title_key(title))
 
     # A story's dependencies, by id or title, become jobs: the parent itself for its own first story.
-    ready = spec.get("ready_story") if isinstance(spec.get("ready_story"), dict) else {}
+    ready = spec.get("ready_story") if isinstance(spec.get("ready_story"), dict) and not split else {}
     by_story = {str(k).strip().lower(): parent_id for k in (ready.get("id"), ready.get("title")) if k}
     for job_id, record, _ in made:
         for key in ((record.get("story") or {}).get("id"), record["title"]):
@@ -1394,6 +1413,34 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
         if base:
             parent_job["outcome_base"] = base  # the code before any part: the final review diffs the whole job from here
     return created
+
+
+def scope_message(spec: dict[str, Any] | None, split: bool = False) -> str:
+    """At plan review, how many parts this is and how they'll run, before any is planned: "This is 3 parts. Part 1 is
+    planned now; Part 2 can start alongside it; Part 3 waits for Part 1." "" for a single outcome."""
+    spec = spec if isinstance(spec, dict) else {}
+    stories = [st for st in spec.get("stories") or [] if isinstance(st, dict) and st.get("title")]
+    if len(stories) < 2:
+        return ""
+    ready_id = (spec.get("ready_story") or {}).get("id") or stories[0].get("id")
+    ordered = sorted(stories, key=lambda st: st.get("id") != ready_id) if not split else stories
+    number = {}
+    for n, st in enumerate(ordered, start=1):
+        for key in (st.get("id"), st.get("title")):
+            if key:
+                number[str(key).strip().lower()] = n
+    phrases = []
+    for n, st in enumerate(ordered, start=1):
+        needs = sorted({number[d.strip().lower()] for d in st.get("depends_on") or [] if d.strip().lower() in number} - {n})
+        if st.get("slice") == "Later":
+            phrases.append(f"Part {n} is planned for later")
+        elif needs:
+            phrases.append(f"Part {n} waits for " + " and ".join(f"Part {d}" for d in needs))
+        elif n == 1 and not split:
+            phrases.append("Part 1 is planned now")
+        else:
+            phrases.append(f"Part {n} can start {'alongside it' if not split else 'straight away'}")
+    return f"This is {len(ordered)} parts. " + "; ".join(phrases) + "."
 
 
 def outcome_base(root: Path, job: dict[str, Any]) -> str:

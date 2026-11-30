@@ -76,7 +76,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - **Job**: one piece of work with a plan, a branch and a status. **Run**: one command that was
   executed. **Task**: one step inside a job's plan. A job has tasks and runs; a run is never "a job".
 - **Feature**: something a user would name. Jobs belong to features.
-- Plain words a casual user knows: "Needs you", "Planning", "Split into jobs", never "execution", "decomposed" or
+- Plain words a casual user knows: "Needs you", "Planning", "Split into parts", never "execution", "decomposed" or
   upper-case type ids. Sentence case for every label and title. Counts are words: `plural(n, "job")`, never "job(s)".
 - Ask before something can't be undone with `formDialog`, and name the action on its button ("Remove machine"), never
   `confirm()`. `test_copy_stays_plain_and_consistent` checks these.
