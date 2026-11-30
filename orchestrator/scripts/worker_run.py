@@ -1233,6 +1233,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             tasks = job.get("plan", {}).get("tasks", [])
             job_runs.ensure_task_ids([t for t in tasks if isinstance(t, dict)])
             job["run_breakdown"] = job_runs.breakdown(job)
+            from orchestrator import task_profile
+            job["task_profiles"] = task_profile.profiles(job, ROOT)  # what each task asks for (compute placement)
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True

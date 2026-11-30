@@ -28,6 +28,12 @@ class StepTimingTests(unittest.TestCase):
                          {"job": "20261129-feature", "task": 2, "step": "ai", "seconds": 42.12, "ok": True, "computer": "Pro",
                           "model": "claude-opus", "attempt": "first", "size": "small", "role": "builder"})
 
+    def test_a_tasks_profile_travels_with_its_timings(self):
+        job = {**JOB, "task_profiles": [{"task": 2, "reasoning": "high", "compute": "low", "risk": "high", "size": "large"}]}
+        step_timings.record(self.runtime, job, "build", 5.0, ok=True)
+        row = step_timings.load(self.runtime)[0]
+        self.assertEqual((row["reasoning"], row["compute"], row["risk"], row["size"]), ("high", "low", "high", "small"))
+
     def test_nothing_about_the_projects_content_is_kept(self):
         step_timings.record(self.runtime, JOB, "build", 3.0, ok=False, output=["lines"], files={"a": 1})
         text = step_timings.path(self.runtime).read_text()

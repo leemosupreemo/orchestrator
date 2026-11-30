@@ -8,6 +8,7 @@ One JSON line per step in `<runtime>/state/step_timings.jsonl`, on the computer 
 - `step`: "ai" (the agent's turn), "build", "test" (the main test command), later "setup" and "handoff".
 - `attempt`: "first" for a task's first AI turn, "repair" for a fix attempt, so repair cost is measured on its own.
 - `task`: the plan task number when the step belongs to one (a parallel task's job id ends in `_task_<n>`).
+- `reasoning`, `compute`, `risk`: the task's profile (task_profile), so like is compared with like.
 - Nothing about the project's content: no prompts, output, file names or commands.
 
 Recording never fails a job: any error is swallowed. The file keeps its newest MAX_LINES lines.
@@ -52,9 +53,13 @@ def entry(job: dict[str, Any], step: str, seconds: float, *, ok: bool | None = N
     size = None
     if number and 0 < number <= len(tasks) and isinstance(tasks[number - 1], dict):
         size = tasks[number - 1].get("complexity")
+    profiles = job.get("task_profiles") if isinstance(job.get("task_profiles"), list) else []
+    shape = next((p for p in profiles if isinstance(p, dict) and p.get("task") == number), {}) if number else {}
     row = {"at": round(now if now is not None else time.time(), 3), "job": job.get("task_of") or job.get("job_id"),
            "task": number, "step": step, "seconds": round(max(0.0, float(seconds)), 2), "ok": ok,
-           "computer": computer(), "model": model, "attempt": attempt, "size": size, "job_type": job.get("type")}
+           "computer": computer(), "model": model, "attempt": attempt, "size": size or shape.get("size"),
+           "reasoning": shape.get("reasoning"), "compute": shape.get("compute"), "risk": shape.get("risk"),
+           "job_type": job.get("type")}
     row.update({k: v for k, v in extra.items() if isinstance(v, (str, int, float, bool)) or v is None})
     return row
 
