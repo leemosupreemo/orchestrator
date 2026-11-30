@@ -412,7 +412,7 @@ Helpers are enabled per project; a discovered computer is never used silently.
 
 ## What people see
 
-**Built:** Settings → Machines has **Where work runs** (Tasks: Off/Explain/Act; Checks: Off/Measure/Use helpers) and each SSH worker's **Runs checks**, **Runs AI tasks** and **Can be given whole jobs**; the Tests page's check editor has **Can run on another computer**. The job page's **Why?** shows the choice, the reason and the exclusions, not the runner-up's estimate.
+**Built:** Settings → Machines has **Where work runs** (Tasks: Off/Explain/Act; Checks: Off/Measure/Use helpers) and each SSH worker's **Runs checks**, **Runs AI tasks** and **Can be given whole jobs**; the Tests page's check editor has **Can run on another computer**. The job page's **Why?** shows the choice, the reason, the runner-up's estimate and the exclusions.
 
 - **Computers page:** each computer in terms of what it's useful for: "MacBook Air · Personal computer · plugged in ·
   Claude (same subscription as this Mac), Ollama · DAoC-Mobile workspace warm · ready for builds and tests". Problems say
@@ -447,7 +447,7 @@ job file format changes incompatibly during implementation.
 
 ## Measuring success
 
-**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Not built: queue wait, remote overhead apart from the round trip, the guardrails, and the offline simulation and alternating validation.
+**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Also built: waiting for the project folder, the recorded decisions replayed as if Act had been on (`simulate`), and alternating validation as a Trial mode (`trial`). Not built: remote overhead apart from the round trip, and the guardrail measures.
 
 Placement effectiveness joins the existing intent-convergence metrics on the Analytics page rather than a separate system.
 

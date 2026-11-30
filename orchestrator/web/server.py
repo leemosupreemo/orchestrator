@@ -4441,7 +4441,7 @@ def project_key(root: Path) -> str:
 # Speed vs AI usage: which models a plan's tasks may use (model_router.builder_for_task).
 COMPUTE_STRATEGIES = ("fastest", "balanced", "conserve")
 # Where work runs: off, explain (say where it would run best) or act (send it there) — worker_run.PLACEMENT_MODES.
-PLACEMENT_MODES = ("off", "explain", "act")
+PLACEMENT_MODES = ("off", "explain", "act", "trial")
 # What an SSH worker may do for this project: run split checks, run AI tasks with its own sign-ins, take whole jobs.
 HELPER_SETTINGS = ("verification_helper", "task_helper", "takes_jobs")
 

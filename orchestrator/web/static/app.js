@@ -6758,6 +6758,9 @@ function placementMeasuresHtml(p) {
       <div class="stat"><div class="k">Saving needed to move work</div><div class="v">${pct(p.margin_share)}</div></div>
     </div>
     <div class="card-caption muted">Last ${p.window_days} days, ${p.jobs_with_result} job${p.jobs_with_result === 1 ? "" : "s"} with a passing result${computers ? `. Tasks by computer: ${computers}` : ""}. Estimates compared: ${p.estimates_compared}.</div>
+    ${p.jobs_waited ? `<div class="card-b muted">Waiting to start: ${p.jobs_waited} of ${p.jobs_started} jobs waited for the project folder, typically ${secs(p.median_wait)}.</div>` : ""}
+    ${p.if_act?.tasks ? `<div class="card-b muted">If Act had been on: ${p.if_act.would_move} of ${p.if_act.tasks} decided tasks would have moved, about ${secs(p.if_act.saving_seconds)}${p.if_act.share != null ? ` (${pct(p.if_act.share)})` : ""} sooner by the estimates.</div>` : ""}
+    ${p.trial?.act && p.trial?.explain ? `<div class="card-b muted">Trial: jobs that acted reached a passing result in ${secs(p.trial.act.median_to_result)} (${p.trial.act.jobs}), jobs that didn't in ${secs(p.trial.explain.median_to_result)} (${p.trial.explain.jobs}).</div>` : ""}
     ${models ? `<details class="fold card-b"><summary class="linklike muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
   </section>`;
 }
@@ -6770,8 +6773,11 @@ function placementLineHtml(decision) {
   const chosen = (decision.estimates || []).find((e) => e.name === decision.chosen);
   const lead = decision.ran_on ? `Ran on ${decision.ran_on}. ${decision.reason || ""}`
     : `Would run best on ${decision.chosen}${chosen ? ` (${minutes(chosen.seconds)})` : ""}. ${decision.reason || ""}`;
+  const runnerUp = (decision.estimates || []).filter((e) => e.name !== (decision.ran_on || decision.chosen))
+    .sort((a, b) => a.seconds - b.seconds)[0];
+  const second = runnerUp ? ` ${runnerUp.here ? "Here" : `On ${runnerUp.name}`}: ${minutes(runnerUp.seconds)}.` : "";
   const others = (decision.excluded || []).map((x) => x.why);
-  return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
+  return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${esc(second)}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
 }
 
 // A job that isn't a plan has no task rows: where it ran (or would run best) shows under its status instead.

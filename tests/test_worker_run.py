@@ -1344,3 +1344,35 @@ class WholeJobPlacementTests(unittest.TestCase):
             with self.subTest(kind):
                 self.assertIsNone(result)
                 run.assert_not_called()
+
+
+class TrialModeTests(unittest.TestCase):
+    def mode(self, setting, job_id):
+        job = {"job_id": job_id}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "settings.json").write_text(json.dumps({"placement_mode": setting}))
+            with patch.object(worker, "CONFIG_DIR", Path(tmp)):
+                return worker.placement_mode_for(job), job
+
+    def test_trial_splits_jobs_by_id_and_keeps_each_in_its_half(self):
+        arms = {job_id: self.mode("trial", job_id)[0] for job_id in (f"job-{n}" for n in range(40))}
+        self.assertEqual(set(arms.values()), {"act", "explain"})
+        self.assertTrue(10 < sum(a == "act" for a in arms.values()) < 30)
+        self.assertEqual(self.mode("trial", "job-7"), self.mode("trial", "job-7"))            # the same half every run
+        mode, job = self.mode("trial", "job-7")
+        self.assertEqual(job["placement_arm"], mode)
+
+    def test_other_modes_are_as_set(self):
+        for setting in ("off", "explain", "act"):
+            mode, job = self.mode(setting, "job-1")
+            self.assertEqual((mode, "placement_arm" in job), (setting, False))
+        self.assertEqual(self.mode("turbo", "job-1")[0], "explain")
+
+
+class WaitRecordTests(unittest.TestCase):
+    def test_a_wait_of_a_second_or_more_is_recorded(self):
+        with patch("orchestrator.step_timings.record") as record:
+            worker.record_wait({"job_id": "j"}, 0.4, "folder")
+            worker.record_wait({"job_id": "j"}, 42.0, "folder")
+        self.assertEqual(record.call_count, 1)
+        self.assertEqual((record.call_args.args[2], record.call_args.args[3], record.call_args.kwargs), ("wait", 42.0, {"reason": "folder"}))

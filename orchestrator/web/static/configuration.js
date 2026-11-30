@@ -668,6 +668,7 @@
     {id: "off", label: "Off", desc: "Every task runs here; nothing is worked out."},
     {id: "explain", label: "Explain", desc: "Each task says where it would run best; everything still runs here."},
     {id: "act", label: "Act", desc: "A task goes to a computer set to run AI tasks when it would clearly finish sooner there."},
+    {id: "trial", label: "Trial", desc: "Half the jobs act and half only explain, so Analytics can compare their times to a result."},
   ];
   const VERIFICATION_MODES = [
     {id: "off", label: "Off", desc: "Extra checks run here as usual."},

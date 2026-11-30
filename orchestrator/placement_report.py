@@ -3,11 +3,14 @@ success"), for the Analytics page. Computed from what this computer recorded (st
 decisions; nothing is estimated or sent anywhere.
 
 - Time to a result: per job, from its first recorded step to the end of its last passing test run (median and the
-  slowest tenth). The design's primary measure, approximated from step timings: queueing before the first step isn't seen.
+  slowest tenth), a wait for the project folder included. The design's primary measure, from step timings.
 - Work on other computers: tasks that ran on a helper (`remote` steps), and their typical round trip next to a typical
   task here.
+- Waiting: how long jobs waited before they could start (`wait` steps) and how many had to.
 - Estimates: placement's typical error (calibration.py) and the margin it sets.
 - Models: each model's first-time pass rate on this project (model_stats.py).
+- If Act had been on: the recorded decisions replayed (`simulate`), and in Trial mode the measured time to a result of
+  the jobs that acted next to those that didn't (`trial`).
 """
 from __future__ import annotations
 
@@ -31,17 +34,23 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
     for row in recent:
         job = str(row.get("job") or "")
         start, end = float(row.get("at") or 0), float(row.get("at") or 0) + float(row.get("seconds") or 0)
+        if row.get("step") == "wait":  # recorded when the wait ended
+            start, end = start - float(row.get("seconds") or 0), start
         span = spans.setdefault(job, [start, end])
         span[0], span[1] = min(span[0], start), max(span[1], end)
         if row.get("step") in ("test", "remote") and row.get("ok"):
             passed_at[job] = max(passed_at.get(job, 0.0), end)
-    to_result = [passed_at[job] - spans[job][0] for job in passed_at if passed_at[job] > spans[job][0]]
+    by_job = {job: passed_at[job] - spans[job][0] for job in passed_at if passed_at[job] > spans[job][0]}
+    to_result = list(by_job.values())
     remote = [float(r.get("seconds") or 0) for r in recent if r.get("step") == "remote"]
     here: dict[tuple, float] = {}
     for row in recent:
         if row.get("task") is not None and row.get("step") in ("ai", "build", "test") and row.get("attempt") != "repair":
             key = (row.get("job"), row.get("task"))
             here[key] = here.get(key, 0.0) + float(row.get("seconds") or 0)
+    waits = [float(r.get("seconds") or 0) for r in recent if r.get("step") == "wait"]
+    waited_jobs = {r.get("job") for r in recent if r.get("step") == "wait"}
+    started_jobs = {r.get("job") for r in recent if r.get("step") in ("ai", "remote", "wait")}
     compared = calibration.compared(jobs, history)
     record = model_stats.track_record(history)
     return {
@@ -54,9 +63,13 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
         "by_computer": _by_computer(recent),
         "median_task_here": round(median(here.values())) if here else None,
         "median_task_elsewhere": round(median(remote)) if remote else None,
+        "median_wait": round(median(waits)) if waits else None,
+        "jobs_waited": len(waited_jobs), "jobs_started": len(started_jobs),
         "estimates_compared": len(compared),
         "typical_error": round(median(r["error"] for r in compared), 3) if compared else None,
         "margin_share": calibration.margin_share(compared),
+        "if_act": simulate(jobs),
+        "trial": trial(jobs, by_job),
         "models": sorted(({"model": model, "level": level, **stats} for model, levels in record.items()
                           for level, stats in levels.items()), key=lambda m: (-m["tasks"], m["model"]))[:8],
     }
@@ -71,3 +84,36 @@ def _by_computer(rows: list[dict[str, Any]]) -> dict[str, int]:
         where = row.get("ran_on") if row.get("step") == "remote" else row.get("computer")
         tasks.setdefault(str(where or "this computer"), set()).add((row.get("job"), row.get("task")))
     return {name: len(found) for name, found in sorted(tasks.items(), key=lambda kv: -len(kv[1]))}
+
+
+
+def simulate(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """What Act would have changed, replayed from the recorded decisions: each decision's choice is what Act does, so the
+    estimated time saved is the estimate here minus the estimate where it would have gone. Estimates, not measurements."""
+    decided = moved = 0
+    here_total = saved = 0.0
+    for job in jobs:
+        for decision in (job.get("placement") or {}).get("decisions") or []:
+            estimates = decision.get("estimates") or []
+            here = next((e for e in estimates if e.get("here")), None)
+            chosen = next((e for e in estimates if e.get("name") == decision.get("chosen")), None)
+            if not here or not chosen:
+                continue
+            decided += 1
+            here_total += float(here.get("seconds") or 0)
+            if not chosen.get("here"):
+                moved += 1
+                saved += float(here.get("seconds") or 0) - float(chosen.get("seconds") or 0)
+    return {"tasks": decided, "would_move": moved, "saving_seconds": round(saved),
+            "share": round(saved / here_total, 3) if here_total else None}
+
+
+def trial(jobs: list[dict[str, Any]], to_result: dict[str, float]) -> dict[str, dict[str, Any]]:
+    """In Trial mode, time to a passing result for the jobs that acted next to the jobs that only explained."""
+    halves: dict[str, list[float]] = {}
+    for job in jobs:
+        arm = job.get("placement_arm")
+        seconds = to_result.get(str(job.get("job_id")))
+        if arm in ("act", "explain") and seconds:
+            halves.setdefault(arm, []).append(seconds)
+    return {arm: {"jobs": len(values), "median_to_result": round(median(values))} for arm, values in halves.items()}

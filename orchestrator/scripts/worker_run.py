@@ -2218,7 +2218,21 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
     }
 
 
-PLACEMENT_MODES = ("off", "explain", "act")  # act: tasks a decision sends to a helper run there (remote_tasks.py)
+PLACEMENT_MODES = ("off", "explain", "act", "trial")  # act: tasks a decision sends to a helper run there (remote_tasks.py)
+
+
+def placement_mode_for(job: dict) -> str:
+    """This job's placement mode. In `trial`, half the jobs act and half only explain, chosen from the job's id so a job
+    stays in its half across runs; the half is kept as `job["placement_arm"]`, so the Analytics page can compare their
+    times to a result (placement_report.py)."""
+    import hashlib
+    settings = project_settings()
+    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    if mode == "trial":
+        digest = hashlib.sha256(str(job.get("job_id") or "").encode()).digest()
+        mode = "act" if digest[0] % 2 == 0 else "explain"
+        job["placement_arm"] = mode
+    return mode
 
 
 def project_settings() -> dict:
@@ -2251,8 +2265,7 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
     `job["placement"]` (explain mode; in act mode remote_tasks acts on it). Never fails a job. `placement_mode` in
     config/settings.json turns it off. With `only` (task numbers), just those tasks' decisions are worked out again with
     the computers' state now (a stage about to start), keeping the rest and where tasks already ran."""
-    settings = project_settings()
-    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    mode = placement_mode_for(job)
     if mode == "off" or not job.get("task_profiles"):
         return
     try:
@@ -2442,8 +2455,7 @@ def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
     """Place a whole job that isn't a plan like a one-task plan: in explain mode record where it would run best; in `act`
     mode run it on the helper its decision sends it to and apply the result here. None to run it here: explain or off
     mode, a Design or Tests job (always here), no helper chosen or opted in, or anything short of a clean result."""
-    settings = project_settings()
-    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    mode = placement_mode_for(job)
     from orchestrator.job_scope import NONPRODUCTION_TYPES
     if mode == "off" or job.get("type") in NONPRODUCTION_TYPES:
         return None
@@ -2459,6 +2471,14 @@ def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
     return res
 
 
+def record_wait(job: dict, seconds: float, reason: str) -> None:
+    """Time a job spent waiting before it could start (for the project folder, or for this computer to take it), as a
+    `wait` step, for the Analytics page."""
+    if seconds >= 1:
+        from orchestrator import step_timings
+        step_timings.record(OUTPUT_DIR.parent, job, "wait", seconds, reason=reason)
+
+
 def record_remote_time(job: dict, task_number: int, res: dict) -> None:
     """The helper keeps its own step timings; this computer records the task's whole round trip there (a `remote` step,
     with which computer ran it), for the Analytics page."""
@@ -2472,7 +2492,7 @@ def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> 
     """In `act` mode, run one step-by-step task on the helper its decision (worked out again now) sends it to, and apply
     the result here. None to run it here: not act mode, no helper chosen or opted in, or anything short of a clean
     result (a question it asked is asked again here)."""
-    if project_settings().get("placement_mode") != "act" or not job.get("task_profiles"):
+    if placement_mode_for(job) != "act" or not job.get("task_profiles"):
         return None
     try:
         from orchestrator import account, remote_tasks, step_timings
@@ -2501,8 +2521,7 @@ def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> 
 def remote_task_targets(job: dict, wave_indices: list[int]) -> tuple[dict[int, dict], Optional[object]]:
     """In `act` mode, the tasks of this stage that go to a helper ({index: machine}) and the stage's starting code, captured
     once before any task starts (remote_tasks.py). ({}, None) otherwise, and whenever anything is missing."""
-    settings = project_settings()
-    if settings.get("placement_mode") != "act" or not job.get("placement"):
+    if placement_mode_for(job) != "act" or not job.get("placement"):
         return {}, None
     try:
         from orchestrator import remote_tasks, step_timings, verification_candidate
@@ -2997,10 +3016,12 @@ def hold_project_folder(job_path: Path):
     if os.environ.get(parallel_jobs.ENV_MAIN):  # in the job's own worktree: nobody else works here
         yield
         return
+    asked = time.time()
     try:
         with folder_lock.hold(ROOT, job=job.get("job_id") or job_path.stem, title=title, on_wait=waiting):
             if note(stop_waiting):
                 print("      - The project folder is free. Starting.")
+                record_wait(job or {"job_id": job_path.stem}, time.time() - asked, "folder")
             yield
     finally:
         note(stop_waiting)  # stopped while waiting: it isn't waiting any more

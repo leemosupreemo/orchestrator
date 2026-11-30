@@ -66,3 +66,35 @@ console.log(JSON.stringify(ctx.placementMeasuresHtml(JSON.parse(process.argv[2])
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaitSimulationTrialTests(unittest.TestCase):
+    def test_waits_count_towards_the_time_to_a_result_and_are_reported(self):
+        rows = [{"job": "j", "step": "wait", "reason": "folder", "at": NOW - 900, "seconds": 300}] + task("j", 1, NOW - 900, 100)
+        r = placement_report.report(rows, [], NOW)
+        self.assertEqual(r["median_to_result"], 400)          # 300 s waiting, then 100 s of work
+        self.assertEqual((r["jobs_waited"], r["jobs_started"], r["median_wait"]), (1, 1, 300))
+
+    def test_the_recorded_decisions_are_replayed_as_if_act_had_been_on(self):
+        def decision(chosen, here_s, other_s):
+            return {"task": 1, "chosen": chosen, "estimates": [{"name": "Pro", "here": True, "seconds": here_s},
+                                                               {"name": "Mac", "here": False, "seconds": other_s}]}
+        jobs = [{"job_id": "a", "placement": {"decisions": [decision("Mac", 600, 400)]}},
+                {"job_id": "b", "placement": {"decisions": [decision("Pro", 400, 390)]}}]
+        self.assertEqual(placement_report.simulate(jobs), {"tasks": 2, "would_move": 1, "saving_seconds": 200, "share": 0.2})
+        self.assertEqual(placement_report.simulate([]), {"tasks": 0, "would_move": 0, "saving_seconds": 0, "share": None})
+
+    def test_trial_compares_the_jobs_that_acted_with_those_that_didnt(self):
+        jobs = [{"job_id": "a", "placement_arm": "act"}, {"job_id": "b", "placement_arm": "explain"},
+                {"job_id": "c", "placement_arm": "act"}, {"job_id": "d"}]
+        halves = placement_report.trial(jobs, {"a": 300.0, "b": 500.0, "c": 400.0, "d": 100.0})
+        self.assertEqual(halves, {"act": {"jobs": 2, "median_to_result": 350}, "explain": {"jobs": 1, "median_to_result": 500}})
+
+    def test_the_card_says_all_three(self):
+        report = {**placement_report.report(ReportTests().history(), [], NOW), "jobs_waited": 2, "jobs_started": 5, "median_wait": 120,
+                  "if_act": {"tasks": 4, "would_move": 1, "saving_seconds": 200, "share": 0.2},
+                  "trial": {"act": {"jobs": 3, "median_to_result": 300}, "explain": {"jobs": 3, "median_to_result": 480}}}
+        html = CardTests().card(report)
+        self.assertIn("Waiting to start: 2 of 5 jobs waited for the project folder, typically 2.0m.", html)
+        self.assertIn("If Act had been on: 1 of 4 decided tasks would have moved, about 3.3m (20%) sooner by the estimates.", html)
+        self.assertIn("Trial: jobs that acted reached a passing result in 5.0m (3), jobs that didn't in 8.0m (3).", html)

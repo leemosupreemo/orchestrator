@@ -47,6 +47,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(server.config_state(self.root)["placement"]["mode"], "explain")
         server.config_update(self.root, "placement", {"mode": "act"})
         self.assertEqual(server.config_state(self.root)["placement"]["mode"], "act")
+        server.config_update(self.root, "placement", {"mode": "trial"})
+        self.assertEqual(server.config_state(self.root)["placement"]["mode"], "trial")
         with self.assertRaises(server.UIError):
             server.config_update(self.root, "placement", {"mode": "turbo"})
 
