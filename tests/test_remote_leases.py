@@ -38,13 +38,25 @@ class RemoteLeaseLedgerTests(unittest.TestCase):
             self.assertEqual(admission.active(base=base, now=1061.0), [])       # not renewed: gone
 
 
+def calm_state(folder: Path) -> str:
+    """A helper state folder with a fresh, calm inventory snapshot, so its lease decision doesn't depend on how busy the
+    computer running the tests is (a full test run makes it swap)."""
+    import time
+    from orchestrator import inventory
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "inventory.json").write_text(json.dumps({
+        "version": inventory.VERSION, "at": time.time(), "hardware": {"cores": 8, "memory_bytes": 16 * 1024 ** 3},
+        "memory": {"pressure": "normal", "swapouts_per_minute": 0}, "disk": [], "power": {"source": "ac"}}))
+    return str(folder)
+
+
 class HelperLeaseTests(unittest.TestCase):
     setUp = candidate_tests.CandidateTests.setUp
 
     def call(self, wire):
         out = subprocess.run([sys.executable, "-m", "orchestrator.scripts.verification_worker", str(self.helper)],
                              input=json.dumps(wire), text=True, capture_output=True, check=True, timeout=20,
-                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": str(self.root / "helper-state")})
+                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": calm_state(self.root / "helper-state")})
         return json.loads(out.stdout)
 
     def wire(self, operation, **fields):
@@ -161,7 +173,7 @@ class RenamedRepositoryTests(unittest.TestCase):
                 "roots": repository_roots(self.owner), "demand": {"cores": 1, "memory_gb": 1.0}}
         out = subprocess.run([sys.executable, "-m", "orchestrator.scripts.verification_worker", str(self.helper)],
                              input=json.dumps(wire), text=True, capture_output=True, check=True, timeout=20,
-                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": str(self.root / "state")})
+                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": calm_state(self.root / "state")})
         self.assertTrue(json.loads(out.stdout)["ok"])
 
     def test_an_unrelated_repository_is_still_refused(self):

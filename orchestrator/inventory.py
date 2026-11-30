@@ -43,7 +43,10 @@ ACTIVITY = {
 
 
 def path() -> Path:
-    return Path.home() / ".orchestrator" / "inventory.json"
+    """`inventory.json` in the per-user state folder (~/.orchestrator, or ORCHESTRATOR_USER_STATE_DIR), like the other
+    compute placement state, so a helper started with its own state folder reads its own snapshot."""
+    from orchestrator.project_config import user_state_dir
+    return user_state_dir() / "inventory.json"
 
 
 def _out(run: Runner, argv: list[str]) -> str | None:
