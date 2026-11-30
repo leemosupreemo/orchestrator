@@ -6746,7 +6746,8 @@ function placementLineHtml(decision) {
   if (!decision || ((decision.estimates || []).length < 2 && !(decision.excluded || []).length)) return "";
   const minutes = (seconds) => { const m = Math.max(1, Math.round(seconds / 60)); return `about ${m} min`; };
   const chosen = (decision.estimates || []).find((e) => e.name === decision.chosen);
-  const lead = `Would run best on ${decision.chosen}${chosen ? ` (${minutes(chosen.seconds)})` : ""}. ${decision.reason || ""}`;
+  const lead = decision.ran_on ? `Ran on ${decision.ran_on}. ${decision.reason || ""}`
+    : `Would run best on ${decision.chosen}${chosen ? ` (${minutes(chosen.seconds)})` : ""}. ${decision.reason || ""}`;
   const others = (decision.excluded || []).map((x) => x.why);
   return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
 }

@@ -2505,6 +2505,7 @@ def execute_parallel_task_wave(
     )
 
     remote_targets, stage_base = remote_task_targets(job, wave_indices)
+    ran_remotely: dict[int, str] = {}
 
     def _run_one(idx: int) -> tuple[int, bool, bool, dict, set[str], BaseException | None]:
         t_path = temp_paths[idx]
@@ -2517,6 +2518,7 @@ def execute_parallel_task_wave(
             if res is not None and res.get("clarification"):
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
             if res is not None and not res.get("disk_full"):
+                ran_remotely[idx] = res.get("machine")
                 return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
@@ -2585,6 +2587,9 @@ def execute_parallel_task_wave(
             for fut in concurrent.futures.as_completed(futures):
                 idx, b_ok, t_ok, t_out, wt_files, err = fut.result()
                 results_by_idx[idx] = (b_ok, t_ok, t_out, wt_files, err)
+    for decision in (job.get("placement") or {}).get("decisions") or []:  # where each task actually ran (act mode)
+        if isinstance(decision.get("task"), int) and decision["task"] - 1 in ran_remotely:
+            decision["ran_on"] = ran_remotely[decision["task"] - 1]
 
     post_state = get_repo_state()
     post_hashes = dirty_file_hashes(ROOT)

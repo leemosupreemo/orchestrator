@@ -266,6 +266,17 @@ Assisted verification is opt-in. The job runner uses an eligible helper for a co
 
 **Kept copies.** A helper runs each check in a copy of the project it keeps between checks (`orchestrator/workspaces.py`, `~/.orchestrator/workspaces/<project>/0`), so build caches (obj, node_modules, Unity's Library) stay warm: the copy is switched to exactly the candidate (`verification_candidate.checkout_into`, the same commit and tree checks as a fresh checkout), untracked files are removed and ignored ones kept. Submodules are checked out at exactly the commits the candidate records (and kept with the copy, so only the first check clones them); a submodule left at any other commit refuses the check. Projects that need Git LFS files can't be checked on a helper yet. One copy per project, leased by one check at a time; a second check at once uses a throwaway checkout as before. Copies unused for 14 days, or every idle one when the disk is below 15 GB, are removed on the helper's next check, never one in use. The helper's readiness (`workspace_readiness`) reports the kept copy's level, which explain mode uses.
 
+**Remote tasks** (`placement_mode: act`, `orchestrator/remote_tasks.py`, `scripts/task_worker.py`). A plan task of a
+parallel stage can run on a helper opted in with `"task_helper": true`. The stage's starting code is captured once
+before its tasks start and published like a check's; the helper is asked for a lease; its task worker runs the task in
+a kept copy of its own (separate from the one checks use) with its own AI sign-ins, commits the changed files on top of
+the starting code and pushes them to `refs/orchestrator/result/<created>-<attempt>`. The owner polls every 10 seconds,
+which also keeps the attempt alive there; a helper that stops being asked stops the task within a minute. A result is
+applied only if it's for this attempt, built directly on the stage's starting code, and the job's ownership epoch hasn't
+moved; the patch is checked before it's applied, and the result ref is deleted. Every failure runs the task here
+instead, before anything is applied, and final verification builds and tests the combined plan. Leftover result refs
+are swept like candidate refs. Planner questions a remote task asks come back and pause the job as usual.
+
 **Temporary refs.** To hand a helper the exact code, the owner pushes it to a temporary hidden ref
 (`refs/orchestrator/verification/<created-at>-<random id>`; no computer name, since anyone who can read the repository can
 see it) and deletes it when the checks end. A stop request (**Stop**, a service restart) is turned into a normal exit

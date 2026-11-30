@@ -126,6 +126,11 @@ console.log(JSON.stringify(ctx.placementLineHtml(JSON.parse(process.argv[2]))));
         self.assertIn("Would run best on Pro (about", html)
         self.assertIn("Air isn't set up to help with this project.", html)
 
+    def test_a_task_that_ran_on_a_helper_says_so(self):
+        decision = placement.decide(HEAVY, [computer("Pro", here=True), {**computer("Air"), "helper": False}], [], NOW)
+        self.assertIn("Ran on Mac.", self.line({**decision, "ran_on": "Mac"}))
+        self.assertNotIn("Would run best", self.line({**decision, "ran_on": "Mac"}))
+
     def test_nothing_is_said_when_there_was_nothing_to_weigh(self):
         self.assertEqual(self.line(placement.decide(HEAVY, [computer("Pro", here=True)], [], NOW)), "")
         self.assertEqual(self.line(None), "")
