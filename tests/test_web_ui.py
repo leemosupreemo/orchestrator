@@ -1150,7 +1150,7 @@ raise SystemExit(server.main(["--no-open", "--tunnel", "--port", "0"]))
             with self.subTest(signal=sig.name), tempfile.TemporaryDirectory() as folder:
                 proc, marker = self.run_until_ready(folder)
                 proc.send_signal(sig)
-                self.assertEqual(proc.wait(10), 0)
+                self.assertEqual(proc.wait(30), 0)  # a full test run loads the machine; 10 s wasn't always enough
                 proc.stdout.close()
                 self.assertEqual(marker.read_text(), "stopped")
 
