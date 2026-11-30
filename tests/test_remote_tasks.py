@@ -78,7 +78,10 @@ class HelperTaskWorkerTests(unittest.TestCase):
             self.start(forgotten, {"write": "x", "sleep": 30}, snapshot, ref)
             self.wait(forgotten, until=("running",))
             task_worker.update(forgotten, lease_until=time.time() - 1)   # the owner went quiet
-            time.sleep(4)
+            deadline = time.time() + 20
+            while (task_worker.read(forgotten) or {}).get("status") == "running" and time.time() < deadline:
+                time.sleep(0.2)
+            time.sleep(0.5)  # let the supervisor finish; it must not overwrite the reason
             record = task_worker.read(forgotten)
         self.assertEqual(record["status"], "unavailable")
         self.assertIn("stopped asking", record["reason"])

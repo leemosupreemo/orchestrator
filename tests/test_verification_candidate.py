@@ -231,9 +231,10 @@ class LeftoverRefTests(unittest.TestCase):
             "    signal.pause()\n"
         )
         snapshot = self.snapshot()
+        handler_before = signal.getsignal(signal.SIGTERM)
         done = subprocess.run([sys.executable, "-c", script, str(self.owner), snapshot.commit, snapshot.tree],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
         self.assertTrue(done.stdout.startswith(candidate.REF_PREFIX))
         self.assertEqual(self.remote_refs(), {})
-        self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)  # this process's own handler untouched
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler_before)  # this process's own handler untouched

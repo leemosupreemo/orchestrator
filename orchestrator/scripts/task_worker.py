@@ -160,13 +160,13 @@ def _watch(attempt: str, process: subprocess.Popen, deadline: float, stop: threa
                "lease" if float(record.get("lease_until") or 0) < time.time() else
                "timeout" if time.time() > deadline else "")
         if why:
+            if why != "cancelled":  # record why first: the task's own thread reads it as soon as the process ends
+                update(attempt, status="unavailable",
+                       reason="The computer that owns the job stopped asking for it." if why == "lease" else "The task ran out of time.")
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 pass
-            if why != "cancelled":
-                update(attempt, status="unavailable",
-                       reason="The computer that owns the job stopped asking for it." if why == "lease" else "The task ran out of time.")
             return
 
 
