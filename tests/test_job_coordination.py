@@ -149,7 +149,9 @@ class WorkerTests(unittest.TestCase):
         src = (PACKAGE_ROOT / "orchestrator" / "scripts" / "worker_run.py").read_text()
         main = src[src.index("def main() -> None:"):]
         self.assertIn("code = run_local(job_path, resume=args.resume)", main)
-        self.assertIn("    with hold_project_folder(job_path):\n        execute_job(job_path, resume=resume)", main)  # in run_local
+        run = main[main.index("def run_local("):main.index("def job_lease(")]
+        held = run[run.index("    with hold_project_folder(job_path):"):]
+        self.assertIn("            execute_job(job_path, resume=resume)", held)  # in run_local, inside the folder hold
         schedule = (PACKAGE_ROOT / "orchestrator" / "scripts" / "schedule_job.py").read_text()
         self.assertIn("from worker_run import run_local", schedule)  # approving a plan waits too (it used to skip the lock)
 

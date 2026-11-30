@@ -573,6 +573,7 @@ Some jobs still wait their turn:
 
 - **Jobs on the current branch** (or with branch switching off): git can't check out one branch in two places.
 - **Jobs that change the same files as a running job**: building them side by side would end in conflicting branches.
+- **When this computer is already busy**: a second job only builds alongside if the computer can take it now. It waits for the project folder instead, and its log says why, when memory is nearly full or the Mac is swapping, the disk is nearly full, the cores and memory already promised to running work are used up, or it needs the Unity editor another job is using. Heavy work, such as a Unity scene, also waits while memory is under pressure or the Mac is slowed down by heat. The same goes for the tasks of one job that could run at the same time: a busy Mac runs them one after another. A job on its own always runs.
 - **A job whose project folder holds another job's uncommitted work.** It pauses as **Blocked** ("“…” has uncommitted work here") rather than take that work as its own, then starts by itself once that work is committed.
 
 The job page also says when an open job **overlaps** another by files, with one plain next step for the closest one:

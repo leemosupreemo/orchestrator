@@ -15,6 +15,18 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'orchestrator/scripts'))
 import worker_run as worker
+
+_ADMISSION_HOME = tempfile.TemporaryDirectory()  # leases taken by the code under test stay out of the real ~/.orchestrator
+_ADMISSION_PATCH = patch("orchestrator.admission.home", return_value=Path(_ADMISSION_HOME.name))
+
+
+def setUpModule():
+    _ADMISSION_PATCH.start()
+
+
+def tearDownModule():
+    _ADMISSION_PATCH.stop()
+    _ADMISSION_HOME.cleanup()
 from run_builder import BuilderClarificationNeeded
 
 
@@ -1058,3 +1070,63 @@ class ResolveBuilderModelTests(unittest.TestCase):
             self.assertTrue(build_ok and test_ok)
             saved = json.loads(job_path.read_text())
             self.assertNotIn('human_clarification_question', saved)
+
+
+class AdmissionWiringTests(unittest.TestCase):
+    """Local work takes leases (orchestrator/admission.py) so jobs at once and parallel tasks don't overload one Mac."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.path = self.root / "jobs" / "job-1.json"
+        self.path.parent.mkdir()
+        worker.write_json(self.path, {"job_id": "job-1", "title": "Flora", "task_profiles": [
+            {"task": 1, "compute": "low", "resources": []},
+            {"task": 2, "compute": "high", "resources": ["unity_editor"]},
+            {"task": 3, "compute": "medium", "resources": []}]})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_jobs_lease_is_sized_from_its_heaviest_task(self):
+        with patch.object(worker, "ROOT", self.root), patch("orchestrator.admission.reserve", return_value=({"id": "x"}, "")) as reserve:
+            self.assertEqual(worker.job_lease(self.path, force=True), ({"id": "x"}, ""))
+        kind, request = reserve.call_args.args
+        self.assertEqual((kind, request["cores"], request["exclusive"]), ("job", 4, [f"unity_editor:{self.root}"]))
+        self.assertEqual(reserve.call_args.kwargs, {"label": "Flora", "force": True})
+
+    def test_a_stage_runs_as_many_tasks_at_once_as_the_computer_grants(self):
+        job = worker.read_json(self.path)
+        answers = iter([({"id": "a"}, ""), (None, "All 8 cores are taken by work already running.")])
+        out = io.StringIO()
+        with patch("orchestrator.admission.reserve", side_effect=lambda *a, **k: next(answers)), contextlib.redirect_stdout(out):
+            slots, leases = worker.wave_slots(job, [0, 1, 2])
+        self.assertEqual((slots, [l["id"] for l in leases]), (2, ["a"]))
+        self.assertIn("All 8 cores are taken", out.getvalue())
+        with patch("orchestrator.admission.reserve", return_value=({"id": "b"}, "")) as reserve:
+            self.assertEqual(worker.wave_slots(job, [0, 1, 2, 3, 4, 5])[0], 4)  # never more than four at once
+            self.assertEqual(reserve.call_count, 3)
+
+    def test_a_second_job_waits_for_the_folder_when_this_computer_cant_take_it(self):
+        out = io.StringIO()
+        settings = SimpleNamespace(runtime_dir=self.root)
+        with patch.multiple(worker, ROOT=self.root, PROJECT_CONFIG=settings), \
+             patch("orchestrator.parallel_jobs.decide", return_value=(True, "")), \
+             patch.object(worker, "job_lease", return_value=(None, "Memory is under pressure on this computer, so heavy work waits.")), \
+             patch("orchestrator.parallel_jobs.create") as create, contextlib.redirect_stdout(out):
+            self.assertEqual(worker.own_worktree(self.path), (None, None))
+        create.assert_not_called()
+        self.assertIn("waits for the project folder instead of building alongside", out.getvalue())
+
+    def test_a_job_already_in_its_worktree_always_carries_on_there(self):
+        checkout = self.root / "wt"
+        checkout.mkdir()
+        job = worker.read_json(self.path)
+        worker.write_json(self.path, {**job, "worktree": str(checkout)})
+        settings = SimpleNamespace(runtime_dir=self.root)
+        with patch.multiple(worker, ROOT=self.root, PROJECT_CONFIG=settings), \
+             patch("orchestrator.parallel_jobs.decide", return_value=(True, "")), \
+             patch.object(worker, "job_lease", return_value=({"id": "w"}, "")) as lease, \
+             patch("orchestrator.parallel_jobs.create", return_value=checkout), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(worker.own_worktree(self.path), (checkout, {"id": "w"}))
+        self.assertEqual(lease.call_args.kwargs, {"force": True})

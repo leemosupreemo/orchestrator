@@ -87,6 +87,8 @@ there with the worktree as its project folder and the project's `.orchestrator` 
 worktree until it's merged, completed, discarded or deleted. Merging and completing only remove a clean worktree; discarding
 removes it anyway.
 
+**Leases** (`orchestrator/admission.py`, compute placement milestone 2). Local work takes a lease from this computer before it starts, sized from the job's heaviest task profile (Unity scene work: 4 cores and 6 GB; medium: 2 and 3 GB; light: 1 and 1 GB), with the exclusive resources its tasks hold (one Unity editor per project). The computer refuses a lease when memory pressure is critical or it's swapping hard, disk is below the build floor, heavy work would meet memory pressure or heat, the cores or 70% of memory would be over-promised, or an exclusive resource is held. Leases are kept in `~/.orchestrator/admission.json` under a file lock, renewed every 10 seconds while the work runs, expire after 60, and are dropped when their process is gone.
+
 Guards, so jobs never step on each other's work:
 
 | Guard | Where | What happens |
@@ -98,6 +100,8 @@ Guards, so jobs never step on each other's work:
 | Mid-run drift into another active job's files | `scope_check.evaluate(..., peer_files=...)` via `server.job_scope` | Surfaces a soft `peer_overlap` scope finding advising which job to merge first rather than failing the build |
 | Sibling requirement gaps or duplicate claims (loose CE) | `parallel_mece.evaluate_sibling_coverage` in `splinter_job.py`, `server.job_detail`, `server.features_overview`, and `meceCoverageHtml` | For splintered parent jobs and Features with requirements, checks that sibling jobs (plus `deferred`) cover every parent requirement without silent gaps or duplicate ownership; surfaces a quiet notice only when a gap or overlap exists |
 | A job on the current branch, or with branch switching off | `parallel_jobs.decide` | Waits for the project folder (git can't check out one branch twice) |
+| This computer can't take more work now (memory pressure or swapping, heat for heavy work, low disk, cores or memory already leased, or the Unity editor in use) | `admission.reserve` via `worker_run.own_worktree` / `job_lease` | The job waits for the project folder instead of building alongside; its log says why. A job alone in the folder always runs (forced lease) |
+| Parallel tasks inside one job | `worker_run.wave_slots` | Each task after the first needs a lease; tasks without one run as slots free up, so a busy Mac takes them one after another |
 | Another open job's uncommitted work is in the folder | `blockers.other_jobs_work`, checked before the worker touches git | Pauses as blocked, "“…” has uncommitted work here"; starts by itself once that work is committed |
 
 ## Keeping the AI going

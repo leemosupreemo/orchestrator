@@ -2348,6 +2348,28 @@ def _record_parallel_subrun(
     job_runs.record(runtime, summary)
 
 
+def wave_slots(job: dict, wave_indices: list[int]) -> tuple[int, list[dict]]:
+    """How many tasks of a parallel stage run at once, and the leases that pay for them. The first task runs under the
+    job's own lease; each further one needs one this computer grants now (admission), up to four. Tasks without one wait
+    for a free slot in the stage, so a busy Mac runs them one after another instead of overloading."""
+    from orchestrator import admission
+    shapes = {s.get("task"): s for s in job.get("task_profiles") or [] if isinstance(s, dict)}
+    leases = []
+    for idx in wave_indices[1:4]:
+        shape = shapes.get(idx + 1) or {}
+        try:
+            lease, why = admission.reserve("task", admission.demand(shape.get("compute", "medium")),
+                                           label=f"{job.get('title') or job.get('job_id')} (Task {idx + 1})")
+        except Exception:
+            lease, why = None, ""
+        if lease is None:
+            if why:
+                print(f"      - {why} The rest of this stage's tasks run as slots free up.", flush=True)
+            break
+        leases.append(lease)
+    return 1 + len(leases), leases
+
+
 def execute_parallel_task_wave(
     job_path: Path,
     job: dict,
@@ -2482,12 +2504,16 @@ def execute_parallel_task_wave(
             return idx, False, False, {}, set(), exc
 
     results_by_idx: dict[int, tuple[bool, bool, dict, set[str], BaseException | None]] = {}
-    max_workers = max(1, min(len(wave_indices), 4))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {pool.submit(_run_one, idx): idx for idx in wave_indices}
-        for fut in concurrent.futures.as_completed(futures):
-            idx, b_ok, t_ok, t_out, wt_files, err = fut.result()
-            results_by_idx[idx] = (b_ok, t_ok, t_out, wt_files, err)
+    from orchestrator import admission
+    max_workers, extra_leases = wave_slots(job, wave_indices)
+    with contextlib.ExitStack() as held:
+        for lease in extra_leases:
+            held.enter_context(admission.holding(lease))  # renewed while the stage runs, released after
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(_run_one, idx): idx for idx in wave_indices}
+            for fut in concurrent.futures.as_completed(futures):
+                idx, b_ok, t_ok, t_out, wt_files, err = fut.result()
+                results_by_idx[idx] = (b_ok, t_ok, t_out, wt_files, err)
 
     post_state = get_repo_state()
     post_hashes = dirty_file_hashes(ROOT)
@@ -2654,44 +2680,75 @@ def run_local(job_path: Path, resume: bool = False) -> int:
     """Runs a job on this computer, the one way every local start goes (the worker itself, and schedule_job dispatching to
     this computer): in its own worktree when it builds alongside another job (parallel_jobs.py), otherwise in the project
     folder once no other job is using it (folder_lock)."""
-    if worktree := own_worktree(Path(job_path).resolve()):
+    from orchestrator import admission, parallel_jobs
+    worktree, lease = own_worktree(Path(job_path).resolve())
+    if worktree:
         # The worktree is the project folder for this run; the job's records stay in the project.
-        from orchestrator import parallel_jobs
         argv = [sys.executable, "-P", "-m", "orchestrator", "script", "worker_run.py", str(Path(job_path).resolve()), *(["--resume"] if resume else [])]
-        return subprocess.run(argv, cwd=str(worktree), env=parallel_jobs.worker_env(ROOT, worktree, PROJECT_CONFIG.runtime_dir)).returncode
+        with admission.holding(lease):
+            return subprocess.run(argv, cwd=str(worktree), env=parallel_jobs.worker_env(ROOT, worktree, PROJECT_CONFIG.runtime_dir)).returncode
     with hold_project_folder(job_path):
-        execute_job(job_path, resume=resume)
+        # The project folder's one job always runs; its lease tells later work what it's using. A run inside a worktree
+        # was already leased by the run that started it.
+        lease = None if os.environ.get(parallel_jobs.ENV_MAIN) else job_lease(job_path, force=True)[0]
+        with admission.holding(lease):
+            execute_job(job_path, resume=resume)
     return 0
 
 
-def own_worktree(job_path: Path) -> Optional[Path]:
-    """The worktree this run should build in instead of the project folder (parallel_jobs.decide), made if needed; None to
-    work in the project folder, waiting for it if another job has it."""
+def job_lease(job_path: Path, force: bool = False) -> tuple[Optional[dict], str]:
+    """This computer's lease for a job, sized from its heaviest task (task_profile), with the exclusive resources its
+    tasks hold. (lease, "") or (None, why not). Admission problems never stop a job: they count as granted-free."""
+    from orchestrator import admission, task_profile
+    try:
+        job = read_json(job_path)
+        shapes = job.get("task_profiles") or task_profile.profiles(job, ROOT)
+        order = {"low": 0, "medium": 1, "high": 2}
+        compute = max((s.get("compute", "medium") for s in shapes), key=lambda c: order.get(c, 1), default="medium")
+        resources = sorted({r for s in shapes for r in s.get("resources") or []})
+        return admission.reserve("job", admission.demand(compute, resources, str(ROOT)),
+                                 label=str(job.get("title") or job_path.stem), force=force)
+    except Exception:
+        return None, ""
+
+
+def own_worktree(job_path: Path) -> tuple[Optional[Path], Optional[dict]]:
+    """The worktree this run should build in instead of the project folder (parallel_jobs.decide), made if needed, and
+    this computer's lease for it; (None, None) to work in the project folder, waiting for it if another job has it. A job
+    builds alongside another only when this computer can take it now (admission); otherwise it waits its turn."""
     from orchestrator import folder_lock, parallel_jobs
     if os.environ.get(parallel_jobs.ENV_MAIN):
-        return None  # already running in one
+        return None, None  # already running in one
     try:
         job = read_json(job_path)
         jobs = [(p.stem, read_json(p)) for p in sorted(job_path.parent.glob("*.json")) if p != job_path]
         machines_file = PROJECT_CONFIG.runtime_dir / "config" / "machines.json"
         machines = json.loads(machines_file.read_text(encoding="utf-8")).get("machines", []) if machines_file.is_file() else []
     except (OSError, ValueError):
-        return None
+        return None, None
     use, why = parallel_jobs.decide(ROOT, job_path.stem, job, jobs, folder_lock.holder(ROOT), parallel_jobs.limit(machines))
     if not use:
         if why:
             print(f"\n⏳ {why}")
-        return None
+        return None, None
+    existing = job.get("worktree") and Path(job["worktree"]).is_dir()
+    lease, refused = job_lease(job_path, force=bool(existing))  # work already in its worktree carries on there
+    if lease is None and refused:
+        print(f"\n⏳ {refused} This job waits for the project folder instead of building alongside.")
+        return None, None
     try:
         worktree = parallel_jobs.create(ROOT, job_path.stem)
     except Exception as exc:  # no worktree: fall back to waiting for the project folder, as before
         print(f"\n⚠️ Couldn't make a separate checkout for this job ({exc}); it waits for the project folder instead.")
-        return None
+        if lease:
+            from orchestrator import admission
+            admission.release(lease["id"])
+        return None, None
     if job.get("worktree") != str(worktree):
         job["worktree"] = str(worktree)
         write_json(job_path, job)
     print(f"\n⚡ Another job is using the project folder: this one builds alongside it, in its own checkout ({worktree}).")
-    return worktree
+    return worktree, lease
 
 
 @contextlib.contextmanager
