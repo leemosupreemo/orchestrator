@@ -120,9 +120,16 @@ def run_attempt(
             # reconcile the existing reservation or wait for its lease to expire.
             return
         try:
-            with tempfile.TemporaryDirectory(prefix="orchestrator-verification-run-") as directory:
-                checkout = Path(directory) / "checkout"
-                with verification_candidate.checkout(root, "origin", ref, snapshot, checkout):
+            from orchestrator import workspaces
+            try:
+                workspaces.prune(root)  # copies unused for two weeks, or all idle ones when disk runs short
+            except OSError:
+                pass
+            with workspaces.lease(key.repository) as kept, tempfile.TemporaryDirectory(prefix="orchestrator-verification-run-") as directory:
+                # A kept copy of the project keeps its build caches warm between checks; a throwaway one when it's busy.
+                opened = (verification_candidate.checkout_into(root, "origin", ref, snapshot, kept) if kept is not None
+                          else verification_candidate.checkout(root, "origin", ref, snapshot, Path(directory) / "checkout"))
+                with opened as checkout:
                     cwd = (checkout / command.cwd).resolve()
                     if not cwd.is_dir() or not cwd.is_relative_to(checkout.resolve()):
                         journal.unavailable(key, "The check directory is unavailable in the candidate.")

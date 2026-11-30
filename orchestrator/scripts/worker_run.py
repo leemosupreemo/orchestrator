@@ -2232,7 +2232,7 @@ def record_placement(job: dict) -> None:
             machines = []  # no SSH helpers set up for this project
         helpers = {str(m.get("name") or "").lower(): m for m in machines
                    if isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("enabled") and m.get("name")}
-        readiness = {name: workspace_readiness.remote(m).get("level") for name, m in helpers.items()}
+        readiness = {name: workspace_readiness.best_level(workspace_readiness.remote(m)) for name, m in helpers.items()}
         found = placement.candidates(step_timings.computer(), inventory.summary(inventory.load()) or {},
                                      fleet.load()["computers"], readiness)
         history, now = step_timings.load(OUTPUT_DIR.parent), time.time()

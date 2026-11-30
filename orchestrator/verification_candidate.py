@@ -105,35 +105,69 @@ def publish(root: Path, remote: str, candidate: Candidate) -> Iterator[str]:
         _cleanup(root, "push", f"--force-with-lease={ref}:{candidate.commit}", "--", remote, f":{ref}")
 
 
+def _fetch_verified(root: Path, remote: str, ref: str, candidate: Candidate, fetch_ref: str) -> str:
+    """Fetch `ref` into `fetch_ref` and check it is exactly the advertised candidate. Returns the commit."""
+    if not re.fullmatch(re.escape(REF_PREFIX) + r"[0-9a-f]{32}", ref):
+        raise CandidateError("Invalid verification candidate ref.")
+    _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--", remote, f"{ref}:{fetch_ref}")
+    commit = _git(root, "rev-parse", f"{fetch_ref}^{{commit}}").strip()
+    tree = _git(root, "rev-parse", f"{commit}^{{tree}}").strip()
+    if Candidate(commit, tree) != candidate:
+        raise CandidateError("Fetched verification revision does not match the candidate.")
+    if any(row.startswith("160000 ") for row in _git(root, "ls-tree", "-r", tree).splitlines()):
+        raise CandidateError("Verification checkout requires submodule materialization.")
+    return commit
+
+
+def _refuse_lfs(destination: Path) -> None:
+    paths = _git(destination, "ls-files", "-z")
+    attributes = _git(destination, "check-attr", "-z", "--stdin", "filter", input_text=paths).split("\0")
+    for path, _, value in zip(attributes[::3], attributes[1::3], attributes[2::3]):
+        entry = destination / path
+        if value == "lfs" and entry.is_file() and not entry.is_symlink():
+            with entry.open("rb") as source:
+                if source.readline(128).rstrip() == b"version https://git-lfs.github.com/spec/v1":
+                    raise CandidateError("Verification checkout requires Git LFS materialization.")
+
+
 @contextmanager
 def checkout(root: Path, remote: str, ref: str, candidate: Candidate, destination: Path) -> Iterator[Path]:
     """Verify the advertised commit and tree before exposing a detached checkout."""
-    if not re.fullmatch(re.escape(REF_PREFIX) + r"[0-9a-f]{32}", ref):
-        raise CandidateError("Invalid verification candidate ref.")
     if destination.exists() or destination.is_symlink():
         raise CandidateError("Verification checkout destination already exists.")
     fetch_ref = REF_PREFIX + uuid4().hex
     try:
-        _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--", remote, f"{ref}:{fetch_ref}")
-        commit = _git(root, "rev-parse", f"{fetch_ref}^{{commit}}").strip()
-        tree = _git(root, "rev-parse", f"{commit}^{{tree}}").strip()
-        if Candidate(commit, tree) != candidate:
-            raise CandidateError("Fetched verification revision does not match the candidate.")
-        if any(row.startswith("160000 ") for row in _git(root, "ls-tree", "-r", tree).splitlines()):
-            raise CandidateError("Verification checkout requires submodule materialization.")
+        commit = _fetch_verified(root, remote, ref, candidate, fetch_ref)
         _git(root, "worktree", "add", "--detach", "--", str(destination), commit,
              overrides={"GIT_LFS_SKIP_SMUDGE": "1"})
         try:
-            paths = _git(destination, "ls-files", "-z")
-            attributes = _git(destination, "check-attr", "-z", "--stdin", "filter", input_text=paths).split("\0")
-            for path, _, value in zip(attributes[::3], attributes[1::3], attributes[2::3]):
-                entry = destination / path
-                if value == "lfs" and entry.is_file() and not entry.is_symlink():
-                    with entry.open("rb") as source:
-                        if source.readline(128).rstrip() == b"version https://git-lfs.github.com/spec/v1":
-                            raise CandidateError("Verification checkout requires Git LFS materialization.")
+            _refuse_lfs(destination)
             yield destination
         finally:
             _cleanup(root, "worktree", "remove", "--force", "--", str(destination))
+    finally:
+        _cleanup(root, "update-ref", "-d", fetch_ref)
+
+
+@contextmanager
+def checkout_into(root: Path, remote: str, ref: str, candidate: Candidate, workspace: Path) -> Iterator[Path]:
+    """Like `checkout`, but in a copy kept between checks (workspaces.py): the copy is switched to exactly the candidate,
+    files the candidate doesn't have are removed, and ignored build caches (obj, node_modules, Unity's Library) stay, so
+    the next check builds incrementally. The copy is left in place afterwards."""
+    fetch_ref = REF_PREFIX + uuid4().hex
+    try:
+        commit = _fetch_verified(root, remote, ref, candidate, fetch_ref)
+        if not (workspace / ".git").exists():
+            workspace.parent.mkdir(parents=True, exist_ok=True)
+            _git(root, "worktree", "add", "--detach", "--force", "--", str(workspace), commit,
+                 overrides={"GIT_LFS_SKIP_SMUDGE": "1"})
+        else:
+            _git(workspace, "checkout", "--force", "--detach", commit, overrides={"GIT_LFS_SKIP_SMUDGE": "1"})
+            _git(workspace, "reset", "--hard", commit, overrides={"GIT_LFS_SKIP_SMUDGE": "1"})
+        _git(workspace, "clean", "-fd")  # untracked files go; ignored caches stay
+        if _git(workspace, "rev-parse", "HEAD^{tree}").strip() != candidate.tree:
+            raise CandidateError("The kept copy doesn't match the candidate after switching.")
+        _refuse_lfs(workspace)
+        yield workspace
     finally:
         _cleanup(root, "update-ref", "-d", fetch_ref)

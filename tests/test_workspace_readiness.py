@@ -147,3 +147,10 @@ class RemoteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeptCopyReadinessTests(unittest.TestCase):
+    def test_a_kept_copys_level_is_what_counts_when_there_is_one(self):
+        self.assertEqual(wr.best_level({"level": "prepared", "kept": {"level": "warm"}}), "warm")
+        self.assertEqual(wr.best_level({"level": "prepared"}), "prepared")
+        self.assertEqual(wr.best_level({}), "cold")

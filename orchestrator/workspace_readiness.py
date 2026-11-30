@@ -167,7 +167,7 @@ def used(row: dict[str, Any], commands: str) -> bool:
 
 
 def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None,
-              commands: str | None = None) -> dict[str, Any]:
+              commands: str | None = None, kept: bool = True) -> dict[str, Any]:
     root = root.expanduser()
     top = _git(run, root, "rev-parse", "--show-toplevel") if root.is_dir() else None
     if not top:
@@ -202,9 +202,23 @@ def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None
         level, reason = "warm", ""
     fingerprint = hashlib.sha256((_lock_digest(locks) + json.dumps(
         sorted((r["name"], r["dir"], r["tool"] or "") for r in rows))).encode()).hexdigest()[:16]
-    return {"version": VERSION, "path": str(root), "level": level, "reason": reason,
-            "head": _git(run, root, "rev-parse", "HEAD"), "dirty": bool(_git(run, root, "status", "--porcelain")),
-            "repository": repository_identity(root), "ecosystems": rows, "fingerprint": fingerprint}
+    repository = repository_identity(root)
+    state = {"version": VERSION, "path": str(root), "level": level, "reason": reason,
+             "head": _git(run, root, "rev-parse", "HEAD"), "dirty": bool(_git(run, root, "status", "--porcelain")),
+             "repository": repository, "ecosystems": rows, "fingerprint": fingerprint}
+    if kept and repository:
+        # A check on this computer runs in a kept copy (workspaces.py) when one is free: how warm that copy is matters most.
+        from orchestrator import workspaces
+        copies = [Path(c["path"]) for c in workspaces.state(repository) if Path(c["path"], ".git").exists()]
+        if copies:
+            inner = readiness(copies[0], run, home, commands=commands, kept=False)
+            state["kept"] = {"level": inner["level"], "reason": inner["reason"], "in_use": workspaces.state(repository)[0]["in_use"]}
+    return state
+
+
+def best_level(state: dict[str, Any]) -> str:
+    """How ready this computer is to take a check: its kept copy's level when it has one, else its own checkout's."""
+    return str((state.get("kept") or {}).get("level") or state.get("level") or "cold")
 
 
 def level_for(state: dict[str, Any], commit: str | None) -> str:
