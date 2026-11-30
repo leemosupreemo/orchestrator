@@ -11,7 +11,8 @@ Estimated time on a candidate = queue (builds already running there) + setup (by
 task's compute level scaled by the computer's cores) + handoff (sending work to another computer and back).
 
 A task stays where it is unless another computer is predicted to finish it sooner by more than max(30 s, 15%), and by
-twice that when the estimate rests on fewer than MIN_SAMPLES measurements.
+twice that when an estimate isn't confident: fewer than MIN_SAMPLES measurements, or measurements that disagree
+(their average distance from the median over MAX_SPREAD of it).
 """
 from __future__ import annotations
 
@@ -66,6 +67,7 @@ def _samples(history: list[dict[str, Any]], computer: str, profile: dict[str, An
     return list(per_task.values())
 
 
+MAX_SPREAD = 0.5  # average deviation from the median, as a share of it, above which an estimate isn't trusted
 AFFINITY_SECONDS = 6 * 3600  # a computer that worked on this job this recently still has its caches warm
 
 
@@ -75,15 +77,40 @@ def affinity(history: list[dict[str, Any]], computer: str, job_id: str | None, n
                                 and now - float(row.get("at") or 0) < AFFINITY_SECONDS for row in history)
 
 
+def repair_seconds(history: list[dict[str, Any]], computer: str) -> float | None:
+    """How long a repair (a fix attempt's AI turn and its builds and tests) usually takes on `computer`, or None."""
+    per_attempt: dict[tuple, float] = {}
+    repairing: set[tuple] = set()
+    for row in sorted(history, key=lambda r: float(r.get("at") or 0)):
+        if row.get("computer") != computer:
+            continue
+        key = (row.get("job"), row.get("task"))
+        if row.get("step") == "ai":
+            if row.get("attempt") == "repair":
+                repairing.add(key)
+                per_attempt[key] = per_attempt.get(key, 0.0) + float(row.get("seconds") or 0)
+            else:
+                repairing.discard(key)
+        elif key in repairing and row.get("step") in ("build", "test"):
+            per_attempt[key] = per_attempt.get(key, 0.0) + float(row.get("seconds") or 0)
+    return median(per_attempt.values()) if len(per_attempt) >= MIN_SAMPLES else None
+
+
 def estimate(candidate: dict[str, Any], profile: dict[str, Any], history: list[dict[str, Any]],
-             job_id: str | None = None, now: float | None = None) -> dict[str, Any]:
+             job_id: str | None = None, now: float | None = None, first_time: float | None = None) -> dict[str, Any]:
     import time
     now = time.time() if now is None else now
     inv = candidate.get("inventory") or {}
     level = profile.get("compute", "medium")
     samples = _samples(history, candidate.get("name") or "", profile)
+    confident = False
     if len(samples) >= MIN_SAMPLES:
-        execution, measured = median(samples[-20:]), True
+        recent = samples[-20:]
+        execution, measured = median(recent), True
+        # Confident only when past runs roughly agree: their average distance from the median is under half of it
+        # (an average, not a median, so a few wild runs do count).
+        spread = sum(abs(x - execution) for x in recent) / len(recent)
+        confident = execution > 0 and spread <= MAX_SPREAD * execution
     else:  # about half a task is the AI's turn (not this computer's speed), half the build and tests (scales with cores)
         cores = max(int(inv.get("cores") or REFERENCE_CORES), 1)
         execution, measured = PRIOR_EXEC.get(level, PRIOR_EXEC["medium"]) * (0.5 + 0.5 * REFERENCE_CORES / cores), False
@@ -94,13 +121,19 @@ def estimate(candidate: dict[str, Any], profile: dict[str, Any], history: list[d
     setup = SETUP.get(readiness, PREPARED_SETUP.get(level, PREPARED_SETUP["medium"]))
     queue = BUSY_BUILD_SECONDS * int((inv.get("busy") or {}).get("builds") or 0)
     handoff = 0 if candidate.get("here") else HANDOFF_SECONDS
-    return {"name": candidate.get("name"), "here": bool(candidate.get("here")), "seconds": round(queue + setup + execution + handoff),
-            "parts": {"queue": queue, "setup": setup, "execution": round(execution), "handoff": handoff}, "measured": measured,
-            "affinity": warm_from_this_job}
+    # Expected repair: the chance the builder fails this kind of task first time (its record here) times how long a
+    # repair usually takes on this computer. Nothing is added until both are measured.
+    repair = repair_seconds(history, candidate.get("name") or "")
+    rework = round((1 - first_time) * repair) if first_time is not None and repair is not None else 0
+    return {"name": candidate.get("name"), "here": bool(candidate.get("here")),
+            "seconds": round(queue + setup + execution + handoff + rework),
+            "parts": {"queue": queue, "setup": setup, "execution": round(execution), "handoff": handoff, "rework": rework},
+            "measured": measured,
+            "confident": confident, "affinity": warm_from_this_job}
 
 
 def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: list[dict[str, Any]], now: float,
-           job_id: str | None = None) -> dict[str, Any]:
+           job_id: str | None = None, margin_share: float = MARGIN_SHARE, first_time: float | None = None) -> dict[str, Any]:
     """The decision for one task: where it would run, the estimates, and why the others were left out."""
     excluded, options = [], []
     for candidate in candidates:
@@ -108,13 +141,13 @@ def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: l
         if why and not candidate.get("here"):
             excluded.append({"name": candidate.get("name"), "why": why})
         else:
-            options.append(estimate(candidate, profile, history, job_id, now))
+            options.append(estimate(candidate, profile, history, job_id, now, first_time))
     home = next((o for o in options if o["here"]), None)
     others = sorted((o for o in options if not o["here"]), key=lambda o: o["seconds"])
     chosen, reason = home, "Here: no other computer can take it."
     if home and others:
         best = others[0]
-        margin = max(MARGIN_SECONDS, MARGIN_SHARE * home["seconds"]) * (1 if home["measured"] and best["measured"] else 2)
+        margin = max(MARGIN_SECONDS, margin_share * home["seconds"]) * (1 if home["confident"] and best["confident"] else 2)
         if home["seconds"] - best["seconds"] > margin:
             chosen, reason = best, f"{best['name']} would finish about {_minutes(home['seconds'] - best['seconds'])} sooner."
         else:

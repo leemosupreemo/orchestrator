@@ -132,7 +132,9 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
     - Balanced (default): a task the planner marked small goes to a free or local coding model, then the least-cost one.
     - Save AI usage: medium tasks may go to them too.
     - Either way, risky work (auth, billing, privacy, schemas, protocols) or work that needs strong reasoning stays on the
-      job's builder, and a model must be able to do what the task needs (edit files, run commands, long context)."""
+      job's builder, and a model must be able to do what the task needs (edit files, run commands, long context).
+    - A cheaper model whose record on this project (`job["model_track_record"]`, model_stats) shows it failing tasks like
+      this one more often than not first time is passed over."""
     from model_registry import abilities
     from orchestrator import task_profile
     configured_builder = job.get("builder")
@@ -143,11 +145,14 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
     if strategy == "fastest" or shape["risk"] == "high" or shape["reasoning"] == "high" or not cheap_enough:
         return configured_builder
 
+    from orchestrator import model_stats
     allowed = job.get("allowed_models")
     needs = set(shape["capabilities"])
+    record = job.get("model_track_record") or {}
     candidates = [
         model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed)
         if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and needs <= abilities(model)
+        and not model_stats.unproven_for(record, model.id, shape["reasoning"])  # it keeps failing this kind of task here
     ]
     if not candidates:
         return configured_builder

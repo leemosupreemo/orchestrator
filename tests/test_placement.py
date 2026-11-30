@@ -197,3 +197,47 @@ console.log(JSON.stringify(ctx.wholeJobPlacementHtml(JSON.parse(process.argv[2])
 
     def test_a_plan_shows_it_per_task_instead(self):
         self.assertEqual(self.line({"plan": {"tasks": [{"title": "a"}]}, "placement": {"decisions": [{"task": 1, "ran_on": "Mac"}]}}), "")
+
+
+class ConfidenceTests(unittest.TestCase):
+    def runs(self, name, seconds):
+        rows = []
+        for i, total in enumerate(seconds):
+            rows.append({"computer": name, "compute": "high", "task": 1, "job": f"j{i}", "step": "build", "seconds": total})
+        return rows
+
+    def test_agreeing_measurements_are_confident_and_scattered_ones_are_not(self):
+        pro = computer("Pro", here=True)
+        steady = placement.estimate(pro, HEAVY, self.runs("Pro", [100, 110, 95, 105]))
+        scattered = placement.estimate(pro, HEAVY, self.runs("Pro", [30, 600, 40, 900, 35]))
+        self.assertEqual((steady["measured"], steady["confident"]), (True, True))
+        self.assertEqual((scattered["measured"], scattered["confident"]), (True, False))
+        self.assertFalse(placement.estimate(pro, HEAVY, [])["confident"])
+
+    def test_scattered_history_needs_twice_the_saving_before_work_moves(self):
+        pro = computer("Pro", here=True)
+        air = {**computer("Air"), "readiness": "ready"}
+        # Here about 205 s; the Air about 165 s with setup and handoff: a 40 s saving clears the normal 31 s margin but
+        # not the doubled 62 s one an unconfident estimate needs.
+        steady = self.runs("Pro", [200, 205, 195, 200]) + self.runs("Air", [130, 135, 125, 130])
+        scattered = self.runs("Pro", [200, 205, 195, 200]) + self.runs("Air", [10, 400, 130, 20, 350])
+        self.assertEqual(placement.decide(HEAVY, [pro, air], steady, NOW)["chosen"], "Air")
+        self.assertEqual(placement.decide(HEAVY, [pro, air], scattered, NOW)["chosen"], "Pro")
+
+
+class ReworkTests(unittest.TestCase):
+    def history(self, name, repairs):
+        rows = []
+        for i, seconds in enumerate(repairs):
+            rows += [{"computer": name, "job": f"j{i}", "task": 1, "step": "ai", "attempt": "first", "seconds": 10, "at": i * 10},
+                     {"computer": name, "job": f"j{i}", "task": 1, "step": "ai", "attempt": "repair", "seconds": seconds / 2, "at": i * 10 + 1},
+                     {"computer": name, "job": f"j{i}", "task": 1, "step": "test", "seconds": seconds / 2, "at": i * 10 + 2}]
+        return rows
+
+    def test_expected_repairs_are_added_once_both_the_rate_and_the_repair_time_are_known(self):
+        pro = computer("Pro", here=True)
+        history = self.history("Pro", [200, 200, 200])
+        self.assertEqual(placement.repair_seconds(history, "Pro"), 200)
+        self.assertEqual(placement.estimate(pro, HEAVY, history, first_time=0.75)["parts"]["rework"], 50)   # a quarter of 200
+        self.assertEqual(placement.estimate(pro, HEAVY, history)["parts"]["rework"], 0)                     # no rate yet
+        self.assertEqual(placement.estimate(pro, HEAVY, self.history("Pro", [200, 200]), first_time=0.5)["parts"]["rework"], 0)

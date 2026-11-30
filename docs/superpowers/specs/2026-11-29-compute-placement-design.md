@@ -559,6 +559,8 @@ Optimise several jobs together.
 
 Better decisions from history; still deterministic, no learning agents.
 
+**Built:** model performance per task profile from the step timings (`model_stats`), used to pass over cheaper models that keep failing here; project-specific computer speeds (placement uses measured medians); repair cost in estimates; confidence from how much measurements agree; the moving margin calibrated from placement's own error (`calibration`). **Not built:** predictive workspace preparation (the costly part, a Unity import, needs a Unity licence on the helper, and preparation needs a per-computer opt-in first); shared local inference (local models here answer in text only and can't build, so there's little to gain yet). **Blocked:** scarcity from usage windows (no provider reports them).
+
 | Slice |
 |---|
 | Model performance per task profile, from classified outcomes |

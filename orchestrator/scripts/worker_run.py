@@ -1236,6 +1236,11 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             from orchestrator import task_profile
             job["task_profiles"] = task_profile.profiles(job, ROOT)  # what each task asks for (compute placement)
             job["compute_strategy"] = project_settings().get("compute_strategy") or "balanced"
+            try:  # each model's first-time record on this project, per reasoning level (model_stats)
+                from orchestrator import model_stats, step_timings
+                job["model_track_record"] = model_stats.track_record(step_timings.load(OUTPUT_DIR.parent))
+            except Exception:
+                job["model_track_record"] = {}
             record_placement(job)
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
@@ -2225,6 +2230,22 @@ def project_settings() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def placement_margin(history: list[dict]) -> float:
+    """How much faster a helper must be, as a share of the time: placement's typical error on this project's recent
+    jobs (calibration.py), never under 15%."""
+    from orchestrator import calibration
+    try:
+        jobs = []
+        for path in sorted((OUTPUT_DIR.parent / "jobs").glob("*/*.json"), key=lambda p: p.stat().st_mtime)[-200:]:
+            try:
+                jobs.append(read_json(path))
+            except (OSError, ValueError):
+                continue
+        return calibration.margin_share(calibration.compared(jobs, history))
+    except Exception:
+        return calibration.BASE_SHARE
+
+
 def record_placement(job: dict, only: set[int] | None = None) -> None:
     """For each task, where it would finish soonest and why the other computers were left out, saved as
     `job["placement"]` (explain mode; in act mode remote_tasks acts on it). Never fails a job. `placement_mode` in
@@ -2246,7 +2267,14 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
         found = placement.candidates(step_timings.computer(), inventory.summary(inventory.load()) or {},
                                      fleet.load()["computers"], readiness)
         history, now = step_timings.load(OUTPUT_DIR.parent), time.time()
-        fresh = {p.get("task"): placement.decide(p, found, history, now, job.get("job_id"))
+        share = placement_margin(history)
+        record = job.get("model_track_record") or {}
+
+        def first_time(shape: dict) -> float | None:
+            """The job's builder's first-time rate here at this task's level, once it has a record (model_stats)."""
+            stats = (record.get(str(job.get("builder") or "")) or {}).get(shape.get("reasoning") or "") or {}
+            return stats.get("first_time") if stats.get("tasks", 0) >= 3 else None
+        fresh = {p.get("task"): placement.decide(p, found, history, now, job.get("job_id"), share, first_time(p))
                  for p in job["task_profiles"] if only is None or p.get("task") in only}
         kept = [d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") not in fresh]
         job["placement"] = {"mode": mode, "at": now,
