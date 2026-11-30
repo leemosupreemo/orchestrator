@@ -96,21 +96,24 @@ def _cleanup(root: Path, *args: str) -> None:
         LOG.warning("Could not clean up verification candidate state: %s", exc)
 
 
-def sweep(root: Path, remote: str, now: float | None = None) -> list[str]:
+RESULT_PREFIX = "refs/orchestrator/result/"  # a helper's finished task (scripts/task_worker.py): <created>-<attempt>
+
+
+def sweep(root: Path, remote: str, now: float | None = None, prefix: str = REF_PREFIX) -> list[str]:
     """Delete candidate refs left on the remote by a run that never got to delete its own: a computer stopped, killed,
     asleep or gone mid-check. Only dated refs older than STALE_AFTER go, each deleted only if it still points where it
     did when listed. Refs in the old undated format are left alone. Returns the refs deleted; never raises."""
     import time
     now = time.time() if now is None else now
     try:
-        listing = _git(root, "ls-remote", "--refs", "--", remote, REF_PREFIX + "*", timeout=60)
+        listing = _git(root, "ls-remote", "--refs", "--", remote, prefix + "*", timeout=60)
     except CandidateError as exc:
         LOG.warning("Could not list verification candidate refs: %s", exc)
         return []
     gone = []
     for line in listing.splitlines():
         sha, _, ref = line.partition("\t")
-        found = REF_NAME.fullmatch(ref[len(REF_PREFIX):]) if ref.startswith(REF_PREFIX) else None
+        found = REF_NAME.fullmatch(ref[len(prefix):]) if ref.startswith(prefix) else None
         if not found or not found.group("created") or not _object_id(sha) or now - int(found.group("created")) < STALE_AFTER:
             continue
         try:
@@ -148,6 +151,7 @@ def publish(root: Path, remote: str, candidate: Candidate) -> Iterator[str]:
     if not _object_id(candidate.commit) or not _object_id(candidate.tree):
         raise CandidateError("Invalid verification candidate object ID.")
     sweep(root, remote)
+    sweep(root, remote, prefix=RESULT_PREFIX)
     ref = REF_PREFIX + f"{int(time.time())}-{uuid4().hex}"
     with _deleted_on_stop():
         try:

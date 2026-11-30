@@ -2204,7 +2204,7 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
     }
 
 
-PLACEMENT_MODES = ("off", "explain")
+PLACEMENT_MODES = ("off", "explain", "act")  # act: tasks a decision sends to a helper run there (remote_tasks.py)
 
 
 def project_settings() -> dict:
@@ -2387,6 +2387,26 @@ def _record_parallel_subrun(
     job_runs.record(runtime, summary)
 
 
+def remote_task_targets(job: dict, wave_indices: list[int]) -> tuple[dict[int, dict], Optional[object]]:
+    """In `act` mode, the tasks of this stage that go to a helper ({index: machine}) and the stage's starting code, captured
+    once before any task starts (remote_tasks.py). ({}, None) otherwise, and whenever anything is missing."""
+    settings = project_settings()
+    if settings.get("placement_mode") != "act" or not job.get("placement"):
+        return {}, None
+    try:
+        from orchestrator import remote_tasks, step_timings, verification_candidate
+        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
+        here = step_timings.computer()
+        targets = {idx: m for idx in wave_indices
+                   if (m := remote_tasks.helper_for(job, idx + 1, machines, here, "act")) is not None}
+        if not targets:
+            return {}, None
+        return targets, verification_candidate.worktree_candidate(ROOT, job_owned=True)
+    except Exception as exc:
+        print(f"      - Couldn't prepare tasks for other computers ({exc}). Running them all here.", flush=True)
+        return {}, None
+
+
 def wave_slots(job: dict, wave_indices: list[int]) -> tuple[int, list[dict]]:
     """How many tasks of a parallel stage run at once, and the leases that pay for them. The first task runs under the
     job's own lease; each further one needs one this computer grants now (admission), up to four. Tasks without one wait
@@ -2484,8 +2504,20 @@ def execute_parallel_task_wave(
         and normalize_branch_mode(job.get("branch_mode")) == "new"
     )
 
+    remote_targets, stage_base = remote_task_targets(job, wave_indices)
+
     def _run_one(idx: int) -> tuple[int, bool, bool, dict, set[str], BaseException | None]:
         t_path = temp_paths[idx]
+        if idx in remote_targets:  # act mode: this task goes to a helper; anything short of an applied result runs it here
+            from orchestrator import account, remote_tasks, step_timings
+            shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == idx + 1), {})
+            res = remote_tasks.run(ROOT, remote_targets[idx], read_json(t_path), job_id=job["job_id"], task_number=idx + 1,
+                                   compute=shape.get("compute", "medium"), snapshot=stage_base,
+                                   epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer())
+            if res is not None and res.get("clarification"):
+                return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
+            if res is not None and not res.get("disk_full"):
+                return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
             wt_path = parallel_jobs.worktree_for(ROOT, f"{job_path.stem}_task_{idx + 1}")

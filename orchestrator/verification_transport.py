@@ -87,6 +87,7 @@ def ssh_attempt(
 
 def _responses(
     machine: Mapping[str, object], allowed_machines: Collection[str] | None, wire: dict, *, timeout: int,
+    module: str = "orchestrator.scripts.verification_worker", max_bytes: int = MAX_MESSAGE_BYTES,
 ) -> Iterator[dict]:
     if helper_policy_blocker(machine, allowed_machines):
         return
@@ -97,7 +98,7 @@ def _responses(
     if not isinstance(targets, list) or not isinstance(root, str) or not Path(root).is_absolute():
         return
     from orchestrator.remote_command import python_module
-    remote_command = python_module(machine, "orchestrator.scripts.verification_worker", root)
+    remote_command = python_module(machine, module, root)
     for target in targets:
         if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9_.@:\[\]-]+", target) or target.startswith("-"):
             continue
@@ -106,7 +107,7 @@ def _responses(
                 ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", target, remote_command],
                 input=json.dumps(wire), capture_output=True, text=True, timeout=timeout, check=True,
             )
-            if len(process.stdout) > MAX_MESSAGE_BYTES:
+            if len(process.stdout) > max_bytes:
                 continue
             payload = json.loads(process.stdout)
             if isinstance(payload, dict):

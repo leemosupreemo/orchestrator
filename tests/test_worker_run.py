@@ -1177,3 +1177,32 @@ class ExplainPlacementTests(unittest.TestCase):
         with patch("orchestrator.placement.decide", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(out):
             self.assertIsNone(self.record())
         self.assertIn("Carrying on here", out.getvalue())
+
+
+class RemoteTaskWiringTests(unittest.TestCase):
+    """In act mode, a stage's tasks that a decision sends to an opted-in helper are run there (remote_tasks.py)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "config").mkdir()
+        (self.root / "config" / "machines.json").write_text(json.dumps({"machines": [
+            {"name": "local", "execution_mode": "local", "enabled": True},
+            {"name": "Mac", "execution_mode": "ssh", "enabled": True, "task_helper": True}]}))
+        self.job = {"job_id": "j", "placement": {"decisions": [{"task": 1, "chosen": "Mac"}, {"task": 2, "chosen": "Pro"}]}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def targets(self, mode):
+        (self.root / "config" / "settings.json").write_text(json.dumps({"placement_mode": mode}))
+        with patch.multiple(worker, CONFIG_DIR=self.root / "config", ROOT=self.root), \
+             patch("orchestrator.step_timings.computer", return_value="Pro"), \
+             patch("orchestrator.verification_candidate.worktree_candidate", return_value="base"):
+            return worker.remote_task_targets(self.job, [0, 1])
+
+    def test_only_act_mode_sends_the_chosen_task_to_the_helper_with_one_shared_starting_point(self):
+        targets, base = self.targets("act")
+        self.assertEqual((list(targets), targets[0]["name"], base), ([0], "Mac", "base"))
+        self.assertEqual(self.targets("explain"), ({}, None))
+        self.assertEqual(self.targets("off"), ({}, None))

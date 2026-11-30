@@ -31,16 +31,19 @@ def home(base: Path | None = None) -> Path:
     return user_state_dir() / "workspaces"
 
 
-def project_dir(repository: str, base: Path | None = None) -> Path:
-    if not repository or not repository.isalnum():
+KINDS = {"check": "", "task": "-tasks"}  # tasks get their own copies, so a running task and a check never share one
+
+
+def project_dir(repository: str, base: Path | None = None, kind: str = "check") -> Path:
+    if not repository or not repository.isalnum() or kind not in KINDS:
         raise ValueError("A project's repository identity is needed for its copies.")
-    return home(base) / repository[:16]
+    return home(base) / (repository[:16] + KINDS[kind])
 
 
 @contextlib.contextmanager
-def lease(repository: str, base: Path | None = None, slots: int = MAX_SLOTS) -> Iterator[Path | None]:
-    """A copy of the project for this check alone, or None when every copy is busy (use a throwaway checkout)."""
-    folder = project_dir(repository, base)
+def lease(repository: str, base: Path | None = None, slots: int = MAX_SLOTS, kind: str = "check") -> Iterator[Path | None]:
+    """A copy of the project for this check (or task) alone, or None when every copy is busy (use a throwaway checkout)."""
+    folder = project_dir(repository, base, kind)
     folder.mkdir(parents=True, exist_ok=True)
     for slot in range(slots):
         handle = open(folder / f"{slot}.lock", "a+")

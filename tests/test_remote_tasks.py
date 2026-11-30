@@ -1,0 +1,223 @@
+"""Plan tasks run on a helper and come back as checked, applied changes (compute placement milestone 4)."""
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from orchestrator import remote_tasks, verification_candidate as candidate
+from orchestrator.scripts import task_worker
+from orchestrator.verification_placement import PROTOCOL_VERSION
+from orchestrator.verification_transport import repository_identity
+
+from tests import test_verification_candidate as candidate_tests
+from tests.test_verification_candidate import git
+
+FAKE_AI = [sys.executable, "-c",
+           "import json, sys, time, pathlib\n"
+           "view = pathlib.Path(sys.argv[1]); spec = json.loads(view.read_text())\n"
+           "time.sleep(float(spec.get('sleep', 0)))\n"
+           "pathlib.Path('feature.txt').write_text(spec['write'])\n"
+           "view.with_suffix('.result.json').write_text(json.dumps({'build_ok': True, 'test_ok': True,\n"
+           "    'files_touched': ['feature.txt'], 'task_output': {'summary': 'Added the feature', 'secret': 'x' * 5000}}))\n",
+           "{view}"]
+
+
+class HelperTaskWorkerTests(unittest.TestCase):
+    setUp = candidate_tests.CandidateTests.setUp
+
+    def call(self, wire):
+        out = subprocess.run([sys.executable, "-m", "orchestrator.scripts.task_worker", str(self.helper)],
+                             input=json.dumps(wire), text=True, capture_output=True, check=True, timeout=60,
+                             env={**os.environ, "ORCHESTRATOR_REMOTE_TASK_COMMAND": json.dumps(FAKE_AI)})
+        return json.loads(out.stdout)
+
+    def wire(self, operation, attempt, **fields):
+        return {"protocol": PROTOCOL_VERSION, "repository": repository_identity(self.owner), "operation": operation,
+                "attempt": attempt, **fields}
+
+    def wait(self, attempt, until=("finished", "unavailable", "cancelled"), seconds=40):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            reply = self.call(self.wire("task-status", attempt))
+            if reply["status"] in until:
+                return reply
+            time.sleep(0.3)
+        self.fail(f"attempt {attempt} still {reply}")
+
+    def start(self, attempt, view, snapshot, ref):
+        return self.call(self.wire("task-start", attempt, ref=ref, owner_epoch=3, task_view=view,
+                                   candidate={"commit": snapshot.commit, "tree": snapshot.tree}))
+
+    def test_a_task_runs_there_and_its_changes_come_back_as_a_commit_on_the_starting_code(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        attempt = "a" * 32
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            first = self.start(attempt, {"write": "built remotely"}, snapshot, ref)
+            self.assertIn(first["status"], ("reserved", "running"))
+            self.assertEqual(self.start(attempt, {"write": "ignored"}, snapshot, ref)["attempt"], attempt)  # same attempt: no second run
+            done = self.wait(attempt)
+        self.assertEqual((done["status"], done["build_ok"], done["files_touched"], done["base"]), ("finished", True, ["feature.txt"], self.base))
+        self.assertEqual(done["task_output"], {"summary": "Added the feature"})        # trimmed: only the summary travels
+        self.assertNotIn("task_view", done)
+        git(self.owner, "fetch", "-q", "origin", done["result_ref"])
+        self.assertEqual(git(self.owner, "rev-parse", f"{done['result_commit']}^"), self.base)
+        self.assertEqual(git(self.owner, "show", f"{done['result_commit']}:feature.txt"), "built remotely")
+
+    def test_a_task_the_owner_stops_asking_about_or_cancels_is_stopped(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            cancelled = "b" * 32
+            self.start(cancelled, {"write": "x", "sleep": 30}, snapshot, ref)
+            self.wait(cancelled, until=("running",))
+            self.assertEqual(self.call(self.wire("task-cancel", cancelled))["status"], "cancelled")
+            forgotten = "c" * 32
+            self.start(forgotten, {"write": "x", "sleep": 30}, snapshot, ref)
+            self.wait(forgotten, until=("running",))
+            task_worker.update(forgotten, lease_until=time.time() - 1)   # the owner went quiet
+            time.sleep(4)
+            record = task_worker.read(forgotten)
+        self.assertEqual(record["status"], "unavailable")
+        self.assertIn("stopped asking", record["reason"])
+
+    def test_another_project_or_version_is_refused(self):
+        wrong = {**self.wire("task-start", "d" * 32), "repository": "0" * 64}
+        self.assertEqual(self.call(wrong)["reason"], "Not the same project here.")
+        old = {**self.wire("task-status", "d" * 32), "protocol": 0}
+        self.assertIn("version", self.call(old)["reason"])
+        self.assertEqual(self.call({**self.wire("task-status", "../x")})["reason"], "Malformed task attempt.")
+
+
+class AcceptanceTests(unittest.TestCase):
+    OK = {"status": "finished", "attempt": "a" * 32, "base": "b" * 40, "files_touched": ["f"], "result_commit": "c" * 40}
+
+    def test_only_this_attempt_on_this_code_for_a_job_still_here_is_accepted(self):
+        self.assertEqual(remote_tasks.accepted(self.OK, "a" * 32, "b" * 40, 3, 3), "")
+        self.assertIn("another attempt", remote_tasks.accepted(self.OK, "z" * 32, "b" * 40, 3, 3))
+        self.assertIn("different code", remote_tasks.accepted(self.OK, "a" * 32, "e" * 40, 3, 3))
+        self.assertIn("moved to another computer", remote_tasks.accepted(self.OK, "a" * 32, "b" * 40, 3, 4))
+        self.assertIn("no commit", remote_tasks.accepted({**self.OK, "result_commit": None}, "a" * 32, "b" * 40, 3, 3))
+        self.assertIn("unavailable", remote_tasks.accepted({**self.OK, "status": "unavailable"}, "a" * 32, "b" * 40, 3, 3))
+
+
+class HelperChoiceTests(unittest.TestCase):
+    AIR = {"name": "Mac", "execution_mode": "ssh", "enabled": True, "task_helper": True}
+    JOB = {"placement": {"decisions": [{"task": 1, "chosen": "Mac"}, {"task": 2, "chosen": "Pro"}]}}
+
+    def test_a_task_goes_to_a_helper_only_in_act_mode_when_chosen_and_opted_in(self):
+        self.assertEqual(remote_tasks.helper_for(self.JOB, 1, [self.AIR], "Pro", "act"), self.AIR)
+        self.assertIsNone(remote_tasks.helper_for(self.JOB, 1, [self.AIR], "Pro", "explain"))
+        self.assertIsNone(remote_tasks.helper_for(self.JOB, 2, [self.AIR], "Pro", "act"))              # chosen here
+        self.assertIsNone(remote_tasks.helper_for(self.JOB, 1, [{**self.AIR, "task_helper": False}], "Pro", "act"))
+        self.assertIsNone(remote_tasks.helper_for({**self.JOB, "allowed_machines": ["local"]}, 1, [self.AIR], "Pro", "act"))
+
+
+class ApplyTests(unittest.TestCase):
+    setUp = candidate_tests.CandidateTests.setUp
+
+    def helper_commit(self, text, parent=None):
+        """What a helper's task worker leaves: a commit on the starting code, pushed to a result ref."""
+        git(self.helper, "fetch", "-q", "origin")
+        git(self.helper, "checkout", "-q", "--detach", parent or self.base)
+        (self.helper / "feature.txt").write_text(text)
+        git(self.helper, "add", "feature.txt")
+        git(self.helper, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "remote")
+        commit = git(self.helper, "rev-parse", "HEAD")
+        ref = f"{candidate.RESULT_PREFIX}{int(time.time())}-{'a' * 32}"
+        git(self.helper, "push", "-q", "origin", f"{commit}:{ref}")
+        return ref, commit
+
+    def test_the_helpers_changes_are_applied_here_as_a_patch(self):
+        ref, commit = self.helper_commit("from the helper")
+        self.assertEqual(remote_tasks.apply_result(self.owner, self.base, ref, commit), ["feature.txt"])
+        self.assertEqual((self.owner / "feature.txt").read_text(), "from the helper")
+        self.assertEqual(git(self.owner, "rev-parse", "HEAD"), self.base)        # applied, not committed: the job commits it
+
+    def test_a_result_not_built_on_the_starting_code_or_that_clashes_is_refused_untouched(self):
+        ref, commit = self.helper_commit("x")
+        with self.assertRaises(RuntimeError):
+            remote_tasks.apply_result(self.owner, "1" * 40, ref, commit)
+        (self.owner / "feature.txt").write_text("this computer's own change")    # the patch can't apply on top of this
+        with self.assertRaises(subprocess.CalledProcessError):
+            remote_tasks.apply_result(self.owner, self.base, ref, commit)
+        self.assertEqual((self.owner / "feature.txt").read_text(), "this computer's own change")
+
+
+class RunTests(unittest.TestCase):
+    setUp = candidate_tests.CandidateTests.setUp
+    MACHINE = {"name": "Mac", "execution_mode": "ssh", "enabled": True, "task_helper": True}
+
+    class Lease:
+        granted, reason = True, ""
+
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            return False
+
+    def run_task(self, replies, epoch=lambda: 3, lease=None):
+        calls, said = [], []
+
+        def call(machine, wire, timeout=60):
+            calls.append(wire["operation"])
+            reply = replies(wire)
+            return reply
+        with patch.object(remote_tasks, "_call", side_effect=call), \
+             patch.object(remote_tasks, "RemoteLease", lease or self.Lease):
+            result = remote_tasks.run(self.owner, self.MACHINE, {"write": "x"}, job_id="j", task_number=1, compute="medium",
+                                      epoch=epoch, asker="Pro", sleep=lambda s: None, say=said.append)
+        return result, calls, said
+
+    def test_a_finished_task_is_applied_and_its_result_ref_deleted(self):
+        apply = ApplyTests.helper_commit
+
+        def replies(wire):
+            if wire["operation"] == "task-start":
+                self.attempt, self.started = wire["attempt"], wire
+                return {"status": "reserved"}
+            ref, commit = apply(self, "built on the helper", parent=self.started["candidate"]["commit"])
+            return {"status": "finished", "attempt": self.attempt, "base": self.started["candidate"]["commit"],
+                    "build_ok": True, "test_ok": True, "files_touched": ["feature.txt"], "result_ref": ref, "result_commit": commit,
+                    "task_output": {"summary": "done"}}
+        result, calls, said = self.run_task(replies)
+        self.assertEqual((result["files"], result["machine"], result["build_ok"]), (["feature.txt"], "Mac", True))
+        self.assertEqual((self.owner / "feature.txt").read_text(), "built on the helper")
+        self.assertEqual(calls, ["task-start", "task-status"])
+        self.assertEqual(git(self.owner, "ls-remote", "origin", candidate.RESULT_PREFIX + "*"), "")
+        self.assertEqual(git(self.owner, "ls-remote", "origin", candidate.REF_PREFIX + "*"), "")
+
+    def test_a_refused_lease_or_a_job_that_moved_runs_the_task_here(self):
+        class Refused(self.Lease):
+            granted, reason = False, "Memory is nearly full on this computer."
+        result, calls, said = self.run_task(lambda wire: {"status": "reserved"}, lease=Refused)
+        self.assertIsNone(result)
+        self.assertEqual(calls, [])
+        self.assertIn("can't take it now (Memory is nearly full", said[-1])
+
+        def finished(wire):
+            if wire["operation"] == "task-start":
+                self.attempt, self.base_sent = wire["attempt"], wire["candidate"]["commit"]
+                return {"status": "reserved"}
+            return {"status": "finished", "attempt": self.attempt, "base": self.base_sent, "files_touched": []}
+        epochs = iter([3, 4])
+        result, _, said = self.run_task(finished, epoch=lambda: next(epochs))
+        self.assertIsNone(result)
+        self.assertIn("moved to another computer", said[-1])
+
+    def test_a_task_that_never_finishes_is_cancelled_and_runs_here(self):
+        with patch.object(remote_tasks, "DEFAULT_TIMEOUT", 0), patch("time.monotonic", side_effect=[0, 10_000, 10_000, 10_000]):
+            result, calls, said = self.run_task(lambda wire: {"status": "running"})
+        self.assertIsNone(result)
+        self.assertEqual(calls[-1], "task-cancel")
+        self.assertIn("didn't finish in time", said[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

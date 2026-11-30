@@ -1,0 +1,156 @@
+"""Run a plan task on a helper and bring its changes back (compute placement milestone 4: remote builder tasks).
+
+Only in `act` mode, only for a task the placement decision sends to a helper, and only to a helper the project opted in
+for tasks (`"task_helper": true` in machines.json: it runs AI with its own sign-ins). Every step that can go wrong falls
+back to running the task here, before anything is applied:
+
+1. The stage's starting code (job branch plus finished tasks and this job's own uncommitted work) is published to a
+   temporary hidden ref (verification_candidate.publish), as checks do.
+2. The helper is asked for a lease on its capacity (RemoteLease); a refusal means here.
+3. The helper's task worker starts the task (scripts/task_worker.py); this computer polls every 10 seconds, which also
+   keeps the attempt alive there, and cancels it on timeout.
+4. A result is accepted only if it's for this attempt, was built on exactly this starting code, and the job still
+   belongs to this computer (its ownership epoch hasn't moved). Anything else is set aside, never applied.
+5. The helper's commit is fetched and its changes applied to this computer's checkout as a patch. A patch that doesn't
+   apply cleanly means the task runs here instead. The result ref is deleted.
+
+The job's final verification (worker_run.final_verification) then builds and tests the combined code, so a helper's
+work is never trusted just because it passed there.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from orchestrator import admission, verification_candidate
+from orchestrator.verification_placement import PROTOCOL_VERSION
+from orchestrator.verification_transport import RemoteLease, _responses, repository_identity
+
+MODULE = "orchestrator.scripts.task_worker"
+POLL_SECONDS = 10
+DEFAULT_TIMEOUT = 3600
+
+
+def helper_for(job: dict[str, Any], task_number: int, machines: list[dict[str, Any]], here: str, mode: str) -> dict | None:
+    """The helper machine this task should run on, or None to run it here."""
+    if mode != "act":
+        return None
+    decision = next((d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") == task_number), None)
+    chosen = str((decision or {}).get("chosen") or "")
+    if not chosen or chosen.lower() == here.lower():
+        return None
+    allowed = job.get("allowed_machines")
+    for machine in machines:
+        if (isinstance(machine, dict) and str(machine.get("name") or "").lower() == chosen.lower()
+                and machine.get("execution_mode") == "ssh" and machine.get("enabled") and machine.get("task_helper") is True
+                and (not allowed or machine["name"] in allowed)):
+            return machine
+    return None
+
+
+def _call(machine: dict, wire: dict, timeout: int = 60) -> dict:
+    for reply in _responses(machine, None, wire, timeout=timeout, module=MODULE):
+        if isinstance(reply, dict):
+            return reply
+    return {"status": "unreachable"}
+
+
+def accepted(reply: dict, attempt: str, base: str, epoch_at_start: int, epoch_now: int) -> str:
+    """Why a finished result must be set aside, or "" when it may be applied. Pure."""
+    if reply.get("status") != "finished":
+        return f"the helper reported {reply.get('status') or 'nothing'}"
+    if reply.get("attempt") != attempt:
+        return "the result is for another attempt"
+    if reply.get("base") != base:
+        return "the result was built on different code"
+    if epoch_now != epoch_at_start:
+        return "the job moved to another computer meanwhile"
+    if reply.get("files_touched") and not reply.get("result_commit"):
+        return "the helper changed files but sent no commit"
+    return ""
+
+
+def _git(root: Path, *args: str, input_text: str | None = None) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True, timeout=600,
+                          input=input_text).stdout
+
+
+def apply_result(root: Path, base: str, ref: str, commit: str) -> list[str]:
+    """Fetch the helper's commit and apply its changes here as a patch. Returns the files changed; raises on failure,
+    leaving this checkout untouched (`git apply --check` first)."""
+    local = f"refs/orchestrator/fetched/{uuid.uuid4().hex}"
+    try:
+        _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", f"{ref}:{local}")
+        if _git(root, "rev-parse", f"{local}^{{commit}}").strip() != commit:
+            raise RuntimeError("The fetched result isn't the commit the helper reported.")
+        if _git(root, "rev-parse", f"{commit}^").strip() != base:
+            raise RuntimeError("The result doesn't sit directly on the starting code.")
+        patch = _git(root, "diff", "--binary", base, commit)
+        files = [f for f in _git(root, "diff", "--name-only", base, commit).splitlines() if f]
+        if patch:
+            _git(root, "apply", "--check", "--whitespace=nowarn", input_text=patch)
+            _git(root, "apply", "--whitespace=nowarn", input_text=patch)
+        return files
+    finally:
+        subprocess.run(["git", "-C", str(root), "update-ref", "-d", local], capture_output=True, check=False)
+
+
+def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number: int, compute: str,
+        epoch: Callable[[], int], asker: str, timeout: int = DEFAULT_TIMEOUT,
+        snapshot: verification_candidate.Candidate | None = None,
+        sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print) -> dict | None:
+    """Run one task on `machine`. A result like a local task's ({build_ok, test_ok, task_output, files, clarification,
+    disk_full}) once its changes are applied here, or None to run the task here instead."""
+    name = machine.get("name") or "the helper"
+    try:  # the stage's starting code: captured once before the stage's tasks start, when the caller has it
+        snapshot = snapshot or verification_candidate.worktree_candidate(root, job_owned=True)
+        repository = repository_identity(root)
+    except (OSError, verification_candidate.CandidateError) as exc:
+        say(f"      - Task {task_number} stays here: its starting code couldn't be prepared ({exc}).")
+        return None
+    if not repository:
+        return None
+    attempt, epoch_at_start = uuid.uuid4().hex, epoch()
+    try:
+        with verification_candidate.publish(root, "origin", snapshot) as ref, \
+                RemoteLease(machine, None, repository, admission.demand(compute), kind="task",
+                            label=f"{job_id} task {task_number}", asker=asker) as lease:
+            if not lease.granted:
+                say(f"      - Task {task_number} stays here: {name} can't take it now ({lease.reason or 'no reason given'}).")
+                return None
+            wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "attempt": attempt}
+            reply = _call(machine, {**wire, "operation": "task-start", "ref": ref, "owner_epoch": epoch_at_start,
+                                    "candidate": {"commit": snapshot.commit, "tree": snapshot.tree},
+                                    "task_view": task_view, "timeout": timeout})
+            say(f"      - Task {task_number} is running on {name}.")
+            deadline = time.monotonic() + timeout + 120
+            while reply.get("status") in ("reserved", "running", "unreachable") and time.monotonic() < deadline:
+                sleep(POLL_SECONDS)
+                reply = _call(machine, {**wire, "operation": "task-status"})
+            if reply.get("status") not in ("finished", "unavailable", "cancelled"):
+                _call(machine, {**wire, "operation": "task-cancel"})
+                say(f"      - Task {task_number} on {name} didn't finish in time; running it here instead.")
+                return None
+            why = accepted(reply, attempt, snapshot.commit, epoch_at_start, epoch())
+            if why:
+                say(f"      - Task {task_number}'s result from {name} was set aside ({why}"
+                    f"{': ' + reply['reason'] if reply.get('reason') else ''}); running it here instead.")
+                return None
+            files: list[str] = []
+            if reply.get("result_ref"):
+                try:
+                    files = apply_result(root, snapshot.commit, reply["result_ref"], reply["result_commit"])
+                finally:
+                    subprocess.run(["git", "-C", str(root), "push", "-q", f"--force-with-lease={reply['result_ref']}:{reply['result_commit']}",
+                                    "origin", f":{reply['result_ref']}"], capture_output=True, check=False)
+            say(f"      - Task {task_number} came back from {name}: {len(files)} file(s) changed.")
+            return {"build_ok": bool(reply.get("build_ok")), "test_ok": bool(reply.get("test_ok")),
+                    "task_output": reply.get("task_output") or {}, "files": files,
+                    "clarification": reply.get("clarification"), "disk_full": reply.get("disk_full"), "machine": name}
+    except (OSError, subprocess.SubprocessError, RuntimeError, verification_candidate.CandidateError, json.JSONDecodeError) as exc:
+        say(f"      - Task {task_number} stays here: working with {name} failed ({exc}).")
+        return None
