@@ -447,7 +447,7 @@ job file format changes incompatibly during implementation.
 
 ## Measuring success
 
-**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Also built: waiting for the project folder, the recorded decisions replayed as if Act had been on (`simulate`), and alternating validation as a Trial mode (`trial`). Not built: remote overhead apart from the round trip, and the guardrail measures.
+**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Also built: waiting for the project folder, the recorded decisions replayed as if Act had been on (`simulate`), and alternating validation as a Trial mode (`trial`). Also built: remote overhead (the round trip beyond the helper's own run, which the helper times) and the guardrails Orchestrator can see (`guardrails`: integration failures as results that wouldn't apply, duplicate attempts and the helper time lost, fix-up attempts, disk full). Not measured: regressions, unresolved review findings and computers their people found slow, which need a person's judgement.
 
 Placement effectiveness joins the existing intent-convergence metrics on the Analytics page rather than a separate system.
 

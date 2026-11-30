@@ -6,9 +6,13 @@ decisions; nothing is estimated or sent anywhere.
   slowest tenth), a wait for the project folder included. The design's primary measure, from step timings.
 - Work on other computers: tasks that ran on a helper (`remote` steps), and their typical round trip next to a typical
   task here.
+- Remote overhead: of a remote task's round trip, the part that wasn't the task running on the helper (its setup,
+  hand-back, and the owner's publishing, lease, polling and applying), from the helper's own timing.
 - Waiting: how long jobs waited before they could start (`wait` steps) and how many had to.
 - Estimates: placement's typical error (calibration.py) and the margin it sets.
 - Models: each model's first-time pass rate on this project (model_stats.py).
+- Guardrails: work on other computers thrown away (results that wouldn't apply here, timeouts, set-aside results,
+  full disks) and the helper time lost; tasks needing a fix-up attempt here; remote tasks that came back failing.
 - If Act had been on: the recorded decisions replayed (`simulate`), and in Trial mode the measured time to a result of
   the jobs that acted next to those that didn't (`trial`).
 """
@@ -43,6 +47,10 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
     by_job = {job: passed_at[job] - spans[job][0] for job in passed_at if passed_at[job] > spans[job][0]}
     to_result = list(by_job.values())
     remote = [float(r.get("seconds") or 0) for r in recent if r.get("step") == "remote"]
+    # Where a remote task's time went: the helper's own setup, run and hand-back, and the rest of the round trip
+    # (publishing the starting code, asking for a lease, polling, fetching and applying) as overhead.
+    parts = [r for r in recent if r.get("step") == "remote" and isinstance(r.get("remote_run"), (int, float))]
+    overhead = [max(0.0, float(r.get("seconds") or 0) - float(r["remote_run"])) for r in parts]
     here: dict[tuple, float] = {}
     for row in recent:
         if row.get("task") is not None and row.get("step") in ("ai", "build", "test") and row.get("attempt") != "repair":
@@ -63,11 +71,16 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
         "by_computer": _by_computer(recent),
         "median_task_here": round(median(here.values())) if here else None,
         "median_task_elsewhere": round(median(remote)) if remote else None,
+        "remote_overhead": {"median": round(median(overhead)) if overhead else None,
+                            "median_setup": round(median(float(r.get("remote_setup") or 0) for r in parts)) if parts else None,
+                            "share": round(sum(overhead) / sum(float(r.get("seconds") or 0) for r in parts), 3)
+                                     if parts and sum(float(r.get("seconds") or 0) for r in parts) else None},
         "median_wait": round(median(waits)) if waits else None,
         "jobs_waited": len(waited_jobs), "jobs_started": len(started_jobs),
         "estimates_compared": len(compared),
         "typical_error": round(median(r["error"] for r in compared), 3) if compared else None,
         "margin_share": calibration.margin_share(compared),
+        "guardrails": guardrails(recent),
         "if_act": simulate(jobs),
         "trial": trial(jobs, by_job),
         "models": sorted(({"model": model, "level": level, **stats} for model, levels in record.items()
@@ -117,3 +130,27 @@ def trial(jobs: list[dict[str, Any]], to_result: dict[str, float]) -> dict[str, 
         if arm in ("act", "explain") and seconds:
             halves.setdefault(arm, []).append(seconds)
     return {arm: {"jobs": len(values), "median_to_result": round(median(values))} for arm, values in halves.items()}
+
+
+def guardrails(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Signs that moving work costs more than it saves. Not measured here: regressions, unresolved review findings and
+    computers their people found slow, which need a person's judgement."""
+    lost = [r for r in rows if r.get("step") == "remote_fallback"]
+    reasons: dict[str, int] = {}
+    for r in lost:
+        reasons[str(r.get("reason") or "failed")] = reasons.get(str(r.get("reason") or "failed"), 0) + 1
+    remote = [r for r in rows if r.get("step") == "remote"]
+    here_tasks = {(r.get("job"), r.get("task")) for r in rows
+                  if r.get("task") is not None and r.get("step") in ("ai", "build", "test")}
+    repaired = {(r.get("job"), r.get("task")) for r in rows
+                if r.get("task") is not None and r.get("attempt") == "repair"}
+    return {
+        "remote_attempts": len(remote) + len(lost),
+        "thrown_away": len(lost),
+        "not_applied": reasons.get("not_applied", 0),   # integration failures
+        "disk_full": reasons.get("disk_full", 0),
+        "reasons": reasons,
+        "lost_seconds": round(sum(float(r.get("seconds") or 0) for r in lost)),
+        "repaired_here": len(repaired & here_tasks), "tasks_here": len(here_tasks),
+        "remote_failing": sum(1 for r in remote if not r.get("ok")),
+    }

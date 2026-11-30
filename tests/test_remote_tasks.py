@@ -63,6 +63,8 @@ class HelperTaskWorkerTests(unittest.TestCase):
         self.assertEqual((done["status"], done["build_ok"], done["files_touched"], done["base"]), ("finished", True, ["feature.txt"], self.base))
         self.assertEqual(done["task_output"], {"summary": "Added the feature"})        # trimmed: only the summary travels
         self.assertNotIn("task_view", done)
+        self.assertEqual(set(done["timing"]), {"setup", "run", "hand_back"})          # where the helper's time went
+        self.assertTrue(all(v >= 0 for v in done["timing"].values()))
         git(self.owner, "fetch", "-q", "origin", done["result_ref"])
         self.assertEqual(git(self.owner, "rev-parse", f"{done['result_commit']}^"), self.base)
         self.assertEqual(git(self.owner, "show", f"{done['result_commit']}:feature.txt"), "built remotely")
@@ -167,6 +169,7 @@ class RunTests(unittest.TestCase):
 
     def run_task(self, replies, epoch=lambda: 3, lease=None):
         calls, said = [], []
+        self.lost = []
 
         def call(machine, wire, timeout=60):
             calls.append(wire["operation"])
@@ -175,7 +178,8 @@ class RunTests(unittest.TestCase):
         with patch.object(remote_tasks, "_call", side_effect=call), \
              patch.object(remote_tasks, "RemoteLease", lease or self.Lease):
             result = remote_tasks.run(self.owner, self.MACHINE, {"write": "x"}, job_id="j", task_number=1, compute="medium",
-                                      epoch=epoch, asker="Pro", sleep=lambda s: None, say=said.append)
+                                      epoch=epoch, asker="Pro", sleep=lambda s: None, say=said.append,
+                                      lost=lambda reason, seconds: self.lost.append((reason, seconds)))
         return result, calls, said
 
     def test_a_finished_task_is_applied_and_its_result_ref_deleted(self):
@@ -193,6 +197,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual((result["files"], result["machine"], result["build_ok"]), (["feature.txt"], "Mac", True))
         self.assertEqual((self.owner / "feature.txt").read_text(), "built on the helper")
         self.assertEqual(calls, ["task-start", "task-status"])
+        self.assertEqual(self.lost, [])
+        self.assertGreaterEqual(result["seconds"], 0)
         self.assertEqual(git(self.owner, "ls-remote", "origin", candidate.RESULT_PREFIX + "*"), "")
         self.assertEqual(git(self.owner, "ls-remote", "origin", candidate.REF_PREFIX + "*"), "")
 
@@ -203,6 +209,7 @@ class RunTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(calls, [])
         self.assertIn("can't take it now (Memory is nearly full", said[-1])
+        self.assertEqual(self.lost, [])                                  # nothing started, nothing lost
 
         def finished(wire):
             if wire["operation"] == "task-start":
@@ -213,6 +220,7 @@ class RunTests(unittest.TestCase):
         result, _, said = self.run_task(finished, epoch=lambda: next(epochs))
         self.assertIsNone(result)
         self.assertIn("moved to another computer", said[-1])
+        self.assertEqual([reason for reason, _ in self.lost], ["set_aside"])
 
     def test_a_task_that_never_finishes_is_cancelled_and_runs_here(self):
         with patch.object(remote_tasks, "DEFAULT_TIMEOUT", 0), patch("time.monotonic", side_effect=[0, 0] + [10_000] * 8):
@@ -220,6 +228,34 @@ class RunTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(calls[-1], "task-cancel")
         self.assertIn("didn't finish in time", said[-1])
+        self.assertEqual(self.lost, [("timed_out", 10_000)])
+
+    def test_a_result_that_wont_apply_is_an_integration_failure_and_runs_here(self):
+        def replies(wire):
+            if wire["operation"] == "task-start":
+                self.attempt, self.base_sent = wire["attempt"], wire["candidate"]["commit"]
+                return {"status": "reserved"}
+            return {"status": "finished", "attempt": self.attempt, "base": self.base_sent, "build_ok": True, "test_ok": True,
+                    "files_touched": ["x"], "result_ref": "refs/orchestrator/results/missing", "result_commit": "0" * 40,
+                    "timing": {"setup": 1, "run": 2, "hand_back": 3}}
+        result, _, said = self.run_task(replies)
+        self.assertIsNone(result)
+        self.assertIn("couldn't be applied here", said[-1])
+        self.assertEqual([reason for reason, _ in self.lost], ["not_applied"])
+
+    def test_the_helpers_timing_comes_back_with_the_result(self):
+        apply = ApplyTests.helper_commit
+
+        def replies(wire):
+            if wire["operation"] == "task-start":
+                self.attempt, self.started = wire["attempt"], wire
+                return {"status": "reserved"}
+            ref, commit = apply(self, "built", parent=self.started["candidate"]["commit"])
+            return {"status": "finished", "attempt": self.attempt, "base": self.started["candidate"]["commit"],
+                    "build_ok": True, "test_ok": True, "result_ref": ref, "result_commit": commit,
+                    "timing": {"setup": 4, "run": 50.5, "hand_back": 2, "secret": "x", "bad": "y"}}
+        result, _, _ = self.run_task(replies)
+        self.assertEqual(result["timing"], {"setup": 4.0, "run": 50.5, "hand_back": 2.0})   # only known, numeric parts
 
 
 if __name__ == "__main__":

@@ -7,7 +7,8 @@ One JSON line per step in `<runtime>/state/step_timings.jsonl`, on the computer 
 
 - `step`: "ai" (the agent's turn), "build", "test" (the main test command), or "remote": a task that ran on another
   computer, its whole round trip, with `ran_on` (that computer keeps the detailed steps); or "wait": time a job
-  waited before it could start, with `reason` ("folder": another job had the project folder).
+  waited before it could start, with `reason` ("folder": another job had the project folder); or "remote_fallback": a
+  task a helper started whose work was thrown away (`reason`: timed_out, set_aside, not_applied, failed, disk_full).
 - `attempt`: "first" for a task's first AI turn, "repair" for a fix attempt, so repair cost is measured on its own.
 - `task`: the plan task number when the step belongs to one (a parallel task's job id ends in `_task_<n>`).
 - `reasoning`, `compute`, `risk`: the task's profile (task_profile), so like is compared with like.
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_LINES = 5000
-STEPS = ("ai", "build", "test", "setup", "handoff", "remote", "wait")
+STEPS = ("ai", "build", "test", "setup", "handoff", "remote", "wait", "remote_fallback")
 _LOCK = threading.Lock()
 
 

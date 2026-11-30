@@ -6758,11 +6758,27 @@ function placementMeasuresHtml(p) {
       <div class="stat"><div class="k">Saving needed to move work</div><div class="v">${pct(p.margin_share)}</div></div>
     </div>
     <div class="card-caption muted">Last ${p.window_days} days, ${p.jobs_with_result} job${p.jobs_with_result === 1 ? "" : "s"} with a passing result${computers ? `. Tasks by computer: ${computers}` : ""}. Estimates compared: ${p.estimates_compared}.</div>
+    ${p.remote_overhead?.median != null ? `<div class="card-b muted">Moving a task costs about ${secs(p.remote_overhead.median)} beyond the task itself (${pct(p.remote_overhead.share)} of its round trip; the helper's own setup typically ${secs(p.remote_overhead.median_setup)}).</div>` : ""}
+    ${guardrailsHtml(p.guardrails, secs)}
     ${p.jobs_waited ? `<div class="card-b muted">Waiting to start: ${p.jobs_waited} of ${p.jobs_started} jobs waited for the project folder, typically ${secs(p.median_wait)}.</div>` : ""}
     ${p.if_act?.tasks ? `<div class="card-b muted">If Act had been on: ${p.if_act.would_move} of ${p.if_act.tasks} decided tasks would have moved, about ${secs(p.if_act.saving_seconds)}${p.if_act.share != null ? ` (${pct(p.if_act.share)})` : ""} sooner by the estimates.</div>` : ""}
     ${p.trial?.act && p.trial?.explain ? `<div class="card-b muted">Trial: jobs that acted reached a passing result in ${secs(p.trial.act.median_to_result)} (${p.trial.act.jobs}), jobs that didn't in ${secs(p.trial.explain.median_to_result)} (${p.trial.explain.jobs}).</div>` : ""}
     ${models ? `<details class="fold card-b"><summary class="linklike muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
   </section>`;
+}
+
+// Signs that moving work costs more than it saves (placement_report.guardrails); flagged when any work was thrown away.
+function guardrailsHtml(g, secs) {
+  if (!g || (!g.remote_attempts && !g.repaired_here)) return "";
+  const parts = [];
+  if (g.remote_attempts) {
+    parts.push(`${g.thrown_away} of ${g.remote_attempts} tasks sent to other computers were run again here${g.thrown_away ? `, losing ${secs(g.lost_seconds)} of helper time` : ""}`);
+    if (g.not_applied) parts.push(`${g.not_applied} result${g.not_applied === 1 ? "" : "s"} wouldn't apply here`);
+    if (g.disk_full) parts.push(`${g.disk_full} helper${g.disk_full === 1 ? "" : "s"} ran out of disk`);
+    if (g.remote_failing) parts.push(`${g.remote_failing} came back failing`);
+  }
+  if (g.tasks_here) parts.push(`${g.repaired_here} of ${g.tasks_here} tasks here needed a fix-up attempt`);
+  return `<div class="card-b ${g.thrown_away ? "warn-text" : "muted"}">Guardrails: ${esc(parts.join("; "))}.</div>`;
 }
 
 // Explain mode (compute placement): where a task would run best and why the other computers were left out. Shown only

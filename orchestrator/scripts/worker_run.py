@@ -2471,6 +2471,14 @@ def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
     return res
 
 
+def record_remote_loss(job: dict, task_number: int, machine: dict, reason: str, seconds: float) -> None:
+    """A task a helper started whose work was thrown away and that runs here instead (a `remote_fallback` step): why,
+    and the helper time lost. The Analytics page's guardrails."""
+    from orchestrator import step_timings
+    step_timings.record(OUTPUT_DIR.parent, {**job, "job_id": f"{job['job_id']}_task_{task_number}", "task_of": job["job_id"]},
+                        "remote_fallback", float(seconds), ok=False, reason=reason, ran_on=str(machine.get("name") or ""))
+
+
 def record_wait(job: dict, seconds: float, reason: str) -> None:
     """Time a job spent waiting before it could start (for the project folder, or for this computer to take it), as a
     `wait` step, for the Analytics page."""
@@ -2483,9 +2491,11 @@ def record_remote_time(job: dict, task_number: int, res: dict) -> None:
     """The helper keeps its own step timings; this computer records the task's whole round trip there (a `remote` step,
     with which computer ran it), for the Analytics page."""
     from orchestrator import step_timings
+    timing = res.get("timing") or {}
     step_timings.record(OUTPUT_DIR.parent, {**job, "job_id": f"{job['job_id']}_task_{task_number}", "task_of": job["job_id"]},
                         "remote", float(res.get("seconds") or 0), ok=bool(res.get("build_ok") and res.get("test_ok")),
-                        ran_on=str(res.get("machine") or ""))
+                        ran_on=str(res.get("machine") or ""), remote_setup=timing.get("setup"),
+                        remote_run=timing.get("run"), remote_hand_back=timing.get("hand_back"))
 
 
 def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> Optional[dict]:
@@ -2647,7 +2657,10 @@ def execute_parallel_task_wave(
             shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == idx + 1), {})
             res = remote_tasks.run(ROOT, remote_targets[idx], read_json(t_path), job_id=job["job_id"], task_number=idx + 1,
                                    compute=shape.get("compute", "medium"), snapshot=stage_base,
-                                   epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer())
+                                   epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer(),
+                                   lost=lambda reason, seconds: record_remote_loss(job, idx + 1, remote_targets[idx], reason, seconds))
+            if res is not None and res.get("disk_full"):
+                record_remote_loss(job, idx + 1, remote_targets[idx], "disk_full", float(res.get("seconds") or 0))
             if res is not None and res.get("clarification"):
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
             if res is not None and not res.get("disk_full"):

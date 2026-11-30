@@ -98,3 +98,38 @@ class WaitSimulationTrialTests(unittest.TestCase):
         self.assertIn("Waiting to start: 2 of 5 jobs waited for the project folder, typically 2.0m.", html)
         self.assertIn("If Act had been on: 1 of 4 decided tasks would have moved, about 3.3m (20%) sooner by the estimates.", html)
         self.assertIn("Trial: jobs that acted reached a passing result in 5.0m (3), jobs that didn't in 8.0m (3).", html)
+
+
+class OverheadGuardrailTests(unittest.TestCase):
+    def rows(self):
+        return [
+            {"job": "a", "task": 1, "step": "remote", "ok": True, "ran_on": "Mac", "at": NOW - 900, "seconds": 120,
+             "remote_setup": 20, "remote_run": 80, "remote_hand_back": 5},
+            {"job": "b", "task": 1, "step": "remote", "ok": False, "ran_on": "Mac", "at": NOW - 800, "seconds": 100,
+             "remote_setup": 10, "remote_run": 70, "remote_hand_back": 5},
+            {"job": "c", "task": 1, "step": "remote", "ok": True, "ran_on": "Mac", "at": NOW - 700, "seconds": 60},  # no timing
+            {"job": "d", "task": 1, "step": "remote_fallback", "ok": False, "reason": "not_applied", "ran_on": "Mac", "at": NOW - 600, "seconds": 200},
+            {"job": "e", "task": 2, "step": "remote_fallback", "ok": False, "reason": "disk_full", "ran_on": "Mac", "at": NOW - 500, "seconds": 30},
+        ] + task("f", 1, NOW - 400, 100) + [
+            {"job": "f", "task": 1, "step": "ai", "attempt": "repair", "computer": "Pro", "at": NOW - 300, "seconds": 20}] + task("g", 1, NOW - 200, 50)
+
+    def test_remote_overhead_is_the_round_trip_beyond_the_helpers_run(self):
+        o = placement_report.report(self.rows(), [], NOW)["remote_overhead"]
+        self.assertEqual(o["median"], 35)                      # 40 and 30: only tasks whose helper sent its timing
+        self.assertEqual(o["median_setup"], 15)
+        self.assertEqual(o["share"], round(70 / 220, 3))
+
+    def test_the_guardrails_count_lost_work_integration_failures_and_fix_ups(self):
+        g = placement_report.report(self.rows(), [], NOW)["guardrails"]
+        self.assertEqual((g["remote_attempts"], g["thrown_away"], g["not_applied"], g["disk_full"]), (5, 2, 1, 1))
+        self.assertEqual((g["lost_seconds"], g["remote_failing"]), (230, 1))
+        self.assertEqual((g["repaired_here"], g["tasks_here"]), (1, 2))
+
+    def test_the_card_shows_overhead_and_flags_lost_work(self):
+        html = CardTests().card(placement_report.report(self.rows(), [], NOW))
+        self.assertIn("Moving a task costs about 35s beyond the task itself (32% of its round trip; the helper's own setup typically 15s).", html)
+        self.assertIn('class="card-b warn-text">Guardrails: 2 of 5 tasks sent to other computers were run again here, losing 3.8m of helper time; '
+                      "1 result wouldn't apply here; 1 helper ran out of disk; 1 came back failing; 1 of 2 tasks here needed a fix-up attempt.", html)
+
+    def test_no_guardrail_line_before_anything_has_run(self):
+        self.assertNotIn("Guardrails", CardTests().card(placement_report.report(task("f", 1, NOW - 400, 100), [], NOW)))

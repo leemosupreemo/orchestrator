@@ -1376,3 +1376,19 @@ class WaitRecordTests(unittest.TestCase):
             worker.record_wait({"job_id": "j"}, 42.0, "folder")
         self.assertEqual(record.call_count, 1)
         self.assertEqual((record.call_args.args[2], record.call_args.args[3], record.call_args.kwargs), ("wait", 42.0, {"reason": "folder"}))
+
+
+
+class RemoteLossRecordTests(unittest.TestCase):
+    def test_lost_helper_work_is_recorded_against_the_task_with_its_reason(self):
+        with patch("orchestrator.step_timings.record") as record:
+            worker.record_remote_loss({"job_id": "j"}, 2, {"name": "Mac"}, "not_applied", 42.0)
+        job, step, seconds = record.call_args.args[1:4]
+        self.assertEqual((job["job_id"], job["task_of"], step, seconds), ("j_task_2", "j", "remote_fallback", 42.0))
+        self.assertEqual(record.call_args.kwargs, {"ok": False, "reason": "not_applied", "ran_on": "Mac"})
+
+    def test_a_remote_round_trip_keeps_the_helpers_timing(self):
+        with patch("orchestrator.step_timings.record") as record:
+            worker.record_remote_time({"job_id": "j"}, 1, {"machine": "Mac", "seconds": 90, "build_ok": True, "test_ok": True,
+                                                         "timing": {"setup": 10, "run": 70, "hand_back": 4}})
+        self.assertEqual(record.call_args.kwargs, {"ok": True, "ran_on": "Mac", "remote_setup": 10, "remote_run": 70, "remote_hand_back": 4})

@@ -102,9 +102,12 @@ def apply_result(root: Path, base: str, ref: str, commit: str) -> list[str]:
 def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number: int, compute: str,
         epoch: Callable[[], int], asker: str, timeout: int = DEFAULT_TIMEOUT,
         snapshot: verification_candidate.Candidate | None = None,
-        sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print) -> dict | None:
+        sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print,
+        lost: Callable[[str, float], None] = lambda reason, seconds: None) -> dict | None:
     """Run one task on `machine`. A result like a local task's ({build_ok, test_ok, task_output, files, clarification,
-    disk_full}) once its changes are applied here, or None to run the task here instead."""
+    disk_full}) once its changes are applied here, or None to run the task here instead. When the helper had started and
+    its work is thrown away, `lost(reason, seconds)` says why ("timed_out", "set_aside", "not_applied": the result
+    wouldn't apply here, "failed") and how long it had taken, for the Analytics page's guardrails."""
     name = machine.get("name") or "the helper"
     try:  # the stage's starting code: captured once before the stage's tasks start, when the caller has it
         snapshot = snapshot or verification_candidate.worktree_candidate(root, job_owned=True)
@@ -134,16 +137,22 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
             if reply.get("status") not in ("finished", "unavailable", "cancelled"):
                 _call(machine, {**wire, "operation": "task-cancel"})
                 say(f"      - Task {task_number} on {name} didn't finish in time; running it here instead.")
+                lost("timed_out", time.monotonic() - started)
                 return None
             why = accepted(reply, attempt, snapshot.commit, epoch_at_start, epoch())
             if why:
                 say(f"      - Task {task_number}'s result from {name} was set aside ({why}"
                     f"{': ' + reply['reason'] if reply.get('reason') else ''}); running it here instead.")
+                lost("set_aside", time.monotonic() - started)
                 return None
             files: list[str] = []
             if reply.get("result_ref"):
                 try:
                     files = apply_result(root, snapshot.commit, reply["result_ref"], reply["result_commit"])
+                except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                    say(f"      - Task {task_number}'s result from {name} couldn't be applied here ({exc}); running it here instead.")
+                    lost("not_applied", time.monotonic() - started)
+                    return None
                 finally:
                     subprocess.run(["git", "-C", str(root), "push", "-q", f"--force-with-lease={reply['result_ref']}:{reply['result_commit']}",
                                     "origin", f":{reply['result_ref']}"], capture_output=True, check=False)
@@ -151,7 +160,10 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
             return {"build_ok": bool(reply.get("build_ok")), "test_ok": bool(reply.get("test_ok")),
                     "task_output": reply.get("task_output") or {}, "files": files,
                     "clarification": reply.get("clarification"), "disk_full": reply.get("disk_full"), "machine": name,
-                    "seconds": round(time.monotonic() - started, 1)}
+                    "seconds": round(time.monotonic() - started, 1),
+                    "timing": {k: float(v) for k, v in (reply.get("timing") or {}).items()
+                               if k in ("setup", "run", "hand_back") and isinstance(v, (int, float))}}
     except (OSError, subprocess.SubprocessError, RuntimeError, verification_candidate.CandidateError, json.JSONDecodeError) as exc:
         say(f"      - Task {task_number} stays here: working with {name} failed ({exc}).")
+        lost("failed", time.monotonic() - started)
         return None

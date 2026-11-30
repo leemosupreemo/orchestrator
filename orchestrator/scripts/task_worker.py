@@ -15,7 +15,8 @@ owner published (verification_candidate.checkout_into), writes the task view int
 `worker_run.py --run-task-view` there with this computer's own AI sign-ins, and, when the task changed files, commits them
 on top of the starting code and pushes that commit to a dated hidden ref (`refs/orchestrator/result/<created>-<attempt>`).
 The owner fetches it, checks it, applies it and deletes the ref. If the owner stops renewing (gone, asleep, moved the job)
-the task is stopped within a minute. Every reply stays small: only a trimmed task summary travels back.
+the task is stopped within a minute. Every reply stays small: only a trimmed task summary travels back, and how long
+the task's setup, run and hand-back took (`timing`).
 """
 from __future__ import annotations
 
@@ -114,7 +115,7 @@ def _trim(output: Any) -> dict[str, Any]:
 def public(record: dict[str, Any]) -> dict[str, Any]:
     """What a reply carries: never the task view itself."""
     keys = ("attempt", "status", "reason", "owner_epoch", "base", "result_ref", "result_commit", "build_ok", "test_ok",
-            "files_touched", "task_output", "clarification", "disk_full")
+            "files_touched", "task_output", "clarification", "disk_full", "timing")
     return {k: record[k] for k in keys if k in record}
 
 
@@ -206,6 +207,7 @@ def supervise(root: Path, request: dict) -> None:
     candidate = verification_candidate.Candidate(**request["candidate"])
     timeout = min(int(request.get("timeout") or 3600), MAX_TIMEOUT)
     runtime = root / ".orchestrator"
+    began = time.monotonic()
     try:
         with workspaces.lease(request["repository"], kind="task") as kept, \
                 tempfile.TemporaryDirectory(prefix="orchestrator-remote-task-") as directory:
@@ -221,6 +223,8 @@ def supervise(root: Path, request: dict) -> None:
                 if (read(attempt) or {}).get("status") == "cancelled":
                     return
                 update(attempt, status="running")
+                ran_from = time.monotonic()
+                setup_seconds = ran_from - began  # waiting for a copy, switching it to the code, submodules
                 process = subprocess.Popen(task_command(view), cwd=copy, start_new_session=True,
                                            env=parallel_jobs.worker_env(root, copy, runtime),
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -229,6 +233,8 @@ def supervise(root: Path, request: dict) -> None:
                 watcher.start()
                 process.wait()
                 stop.set()
+                run_seconds = time.monotonic() - ran_from  # the AI turn, builds and tests
+                handed_from = time.monotonic()
                 if (read(attempt) or {}).get("status") in ("cancelled", "unavailable"):
                     return
                 try:
@@ -250,6 +256,8 @@ def supervise(root: Path, request: dict) -> None:
                     ref = f"{RESULT_PREFIX}{int(time.time())}-{attempt}"
                     _git(copy, "push", "-q", "origin", f"{commit}:{ref}")
                     fields.update(result_ref=ref, result_commit=commit)
+                fields["timing"] = {"setup": round(setup_seconds, 1), "run": round(run_seconds, 1),
+                                    "hand_back": round(time.monotonic() - handed_from, 1)}
                 update(attempt, status="finished", **fields)
     except (OSError, subprocess.SubprocessError, verification_candidate.CandidateError) as exc:
         print(f"remote task {attempt}: {exc}", file=sys.stderr)
