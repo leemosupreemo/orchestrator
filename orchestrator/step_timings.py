@@ -5,7 +5,8 @@ One JSON line per step in `<runtime>/state/step_timings.jsonl`, on the computer 
 
     {"at", "job", "task", "step", "seconds", "ok", "computer", "model", "attempt", "size", ...}
 
-- `step`: "ai" (the agent's turn), "build", "test" (the main test command), later "setup" and "handoff".
+- `step`: "ai" (the agent's turn), "build", "test" (the main test command), or "remote": a task that ran on another
+  computer, its whole round trip, with `ran_on` (that computer keeps the detailed steps).
 - `attempt`: "first" for a task's first AI turn, "repair" for a fix attempt, so repair cost is measured on its own.
 - `task`: the plan task number when the step belongs to one (a parallel task's job id ends in `_task_<n>`).
 - `reasoning`, `compute`, `risk`: the task's profile (task_profile), so like is compared with like.
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_LINES = 5000
-STEPS = ("ai", "build", "test", "setup", "handoff")
+STEPS = ("ai", "build", "test", "setup", "handoff", "remote")
 _LOCK = threading.Lock()
 
 

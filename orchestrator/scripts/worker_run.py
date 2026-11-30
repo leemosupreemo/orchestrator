@@ -2459,6 +2459,15 @@ def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
     return res
 
 
+def record_remote_time(job: dict, task_number: int, res: dict) -> None:
+    """The helper keeps its own step timings; this computer records the task's whole round trip there (a `remote` step,
+    with which computer ran it), for the Analytics page."""
+    from orchestrator import step_timings
+    step_timings.record(OUTPUT_DIR.parent, {**job, "job_id": f"{job['job_id']}_task_{task_number}", "task_of": job["job_id"]},
+                        "remote", float(res.get("seconds") or 0), ok=bool(res.get("build_ok") and res.get("test_ok")),
+                        ran_on=str(res.get("machine") or ""))
+
+
 def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> Optional[dict]:
     """In `act` mode, run one step-by-step task on the helper its decision (worked out again now) sends it to, and apply
     the result here. None to run it here: not act mode, no helper chosen or opted in, or anything short of a clean
@@ -2485,6 +2494,7 @@ def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> 
     for decision in (job.get("placement") or {}).get("decisions") or []:
         if decision.get("task") == index + 1:
             decision["ran_on"] = res.get("machine")
+    record_remote_time(job, index + 1, res)
     return res
 
 
@@ -2623,6 +2633,7 @@ def execute_parallel_task_wave(
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
             if res is not None and not res.get("disk_full"):
                 ran_remotely[idx] = res.get("machine")
+                record_remote_time(job, idx + 1, res)
                 return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees

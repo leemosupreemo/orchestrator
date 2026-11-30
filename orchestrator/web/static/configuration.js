@@ -654,6 +654,40 @@
     };
   }
 
+  // What an SSH worker may do for this project (compute placement). Each change saves at once.
+  const HELPER_SETTINGS = [
+    {id: "verification_helper", label: "Runs checks", desc: "Split checks can run here."},
+    {id: "task_helper", label: "Runs AI tasks", desc: "In Act mode, plan tasks and whole jobs can run here, with this computer's own AI sign-ins."},
+    {id: "takes_jobs", label: "Can be given whole jobs", desc: "The scheduler may hand it a whole job. Off for a helper that should only help."},
+  ];
+  function helperControls(m) {
+    return `<div class="helper-settings">${HELPER_SETTINGS.map((h) => `<label class="check" title="${escapeHtml(h.desc)}"><input type="checkbox" data-helper-setting="${h.id}" data-name="${escapeHtml(m.name)}"${m[h.id] ? " checked" : ""}><span>${escapeHtml(h.label)}</span></label>`).join("")}</div>`;
+  }
+
+  const PLACEMENT_MODES = [
+    {id: "off", label: "Off", desc: "Every task runs here; nothing is worked out."},
+    {id: "explain", label: "Explain", desc: "Each task says where it would run best; everything still runs here."},
+    {id: "act", label: "Act", desc: "A task goes to a computer set to run AI tasks when it would clearly finish sooner there."},
+  ];
+  const VERIFICATION_MODES = [
+    {id: "off", label: "Off", desc: "Extra checks run here as usual."},
+    {id: "observe", label: "Measure", desc: "Checks that can run elsewhere are timed here, to see whether splitting them would help."},
+    {id: "assist", label: "Use helpers", desc: "Those checks are split between this computer and computers set to run checks."},
+  ];
+  function placementCard(placement = {}) {
+    const select = (name, modes, current) => `<select data-${name}-mode aria-label="${name === "placement" ? "Where tasks run" : "Splitting checks"}">${modes.map((m) =>
+      `<option value="${m.id}"${m.id === current ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>`;
+    const mode = PLACEMENT_MODES.some((m) => m.id === placement.mode) ? placement.mode : "explain";
+    const verify = VERIFICATION_MODES.some((m) => m.id === placement.verification_mode) ? placement.verification_mode : "off";
+    return `<section class="card configuration-card" id="placement-settings">
+      <div class="card-h"><h2>Where work runs</h2></div>
+      <div class="configuration-setting-list">
+        <div class="configuration-setting-row"><div class="main-col"><strong>Tasks</strong><small>${escapeHtml(PLACEMENT_MODES.find((m) => m.id === mode).desc)}</small></div>${select("placement", PLACEMENT_MODES, mode)}</div>
+        <div class="configuration-setting-row"><div class="main-col"><strong>Checks</strong><small>${escapeHtml(VERIFICATION_MODES.find((m) => m.id === verify).desc)}</small></div>${select("verification", VERIFICATION_MODES, verify)}</div>
+      </div>
+    </section>`;
+  }
+
   function renderFleet(state) {
     const machines = Array.isArray(state.machines) ? state.machines : [];
     const rows = machines.map((m) => `
@@ -663,6 +697,7 @@
           <span class="configuration-status">${escapeHtml(m.mode === "local" ? "Local machine" : (m.ssh_target || "Remote SSH"))} · Priority ${escapeHtml(m.priority)}</span>
           <small>Roles: ${(m.roles || []).join(", ") || "General"} ${m.xcode ? "· Xcode ready" : ""} ${m.simulator ? "· Simulator ready" : ""}</small>
         </div>
+        ${m.mode !== "local" ? helperControls(m) : ""}
         <div class="row">
           ${m.mode !== "local" ? `<button type="button" class="btn small go" data-config-action="machine-install" data-name="${escapeHtml(m.name)}">Install</button>` : ""}
           <button type="button" class="btn small" data-config-action="machine-toggle" data-name="${escapeHtml(m.name)}">${m.enabled ? "Disable" : "Enable"}</button>
@@ -674,6 +709,7 @@
       title: "Machines",
       sub: "Manage local and remote SSH machines for distributed builds, tests, and code generation.",
       html: `<div class="configuration-page">
+        ${placementCard(state.placement)}
         <section class="card configuration-card">
           <div class="card-h">
             <h2>Build & Test Machines</h2>

@@ -308,6 +308,7 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Overlaps with jobs on other computers | `tests/test_job_overlap.py` |
 | AI calls at once per subscription, shared across computers | `tests/test_ai_slots.py`, `tests/test_placement_heartbeat.py` |
 | Learning from history: model track records, confidence, calibrated margin, expected repairs | `tests/test_model_stats.py`, `tests/test_calibration.py`, `tests/test_placement.py` |
+| Placement settings from the app, the check editor's flag, and the Analytics measures | `tests/test_placement_settings.py`, `tests/test_placement_report.py` |
 | Blockers: detection, clearing, grouping, auto-resume, job page | `tests/test_blockers.py` |
 | Question blockers and their fixes | `tests/test_question_blockers.py` |
 | Tests passed, not committed; no fix offered for an old error | `tests/test_passed_uncommitted.py` |

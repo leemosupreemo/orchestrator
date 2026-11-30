@@ -396,7 +396,7 @@ def view(config: Any, results: dict[str, dict[str, Any]] | None = None, *,
     rows = []
     for c in commands:
         rows.append({"name": c.name, "command": c.command, "cwd": c.cwd, "timeout": c.timeout, "retries": c.retries,
-                     "tier": c.tier, "requires": list(c.requires), "results": c.results,
+                     "tier": c.tier, "requires": list(c.requires), "results": c.results, "parallel_verify": c.parallel_verify,
                      "unmet": check(c.requires, root) if c.requires else [],
                      "editable": not (backend and c.name == "backend" and c.command == backend),
                      "last": (results or {}).get(c.name)})
@@ -428,6 +428,8 @@ def entry_from_form(body: dict[str, Any]) -> dict[str, Any]:
         entry["requires"] = requires
     if text("results"):
         entry["results"] = text("results")
+    if body.get("parallel_verify") in (True, "on", "true", "1"):  # may run on another computer (split checks)
+        entry["parallel_verify"] = True
     return entry
 
 

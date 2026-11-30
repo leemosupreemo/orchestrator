@@ -114,7 +114,7 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
         return None
     if not repository:
         return None
-    attempt, epoch_at_start = uuid.uuid4().hex, epoch()
+    attempt, epoch_at_start, started = uuid.uuid4().hex, epoch(), time.monotonic()
     try:
         with verification_candidate.publish(root, "origin", snapshot) as ref, \
                 RemoteLease(machine, None, repository, admission.demand(compute), kind="task",
@@ -150,7 +150,8 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
             say(f"      - Task {task_number} came back from {name}: {len(files)} file(s) changed.")
             return {"build_ok": bool(reply.get("build_ok")), "test_ok": bool(reply.get("test_ok")),
                     "task_output": reply.get("task_output") or {}, "files": files,
-                    "clarification": reply.get("clarification"), "disk_full": reply.get("disk_full"), "machine": name}
+                    "clarification": reply.get("clarification"), "disk_full": reply.get("disk_full"), "machine": name,
+                    "seconds": round(time.monotonic() - started, 1)}
     except (OSError, subprocess.SubprocessError, RuntimeError, verification_candidate.CandidateError, json.JSONDecodeError) as exc:
         say(f"      - Task {task_number} stays here: working with {name} failed ({exc}).")
         return None

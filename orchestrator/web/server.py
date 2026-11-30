@@ -1771,6 +1771,24 @@ def delivery_overview(root: Path, branch: str | None = None) -> dict[str, Any]:
     return data
 
 
+def placement_summary(root: Path) -> dict[str, Any] | None:
+    """Whether working across computers pays off (placement_report.py), from this computer's step timings and its
+    jobs' placement decisions. None when nothing has been recorded yet; never a reason the page fails."""
+    try:
+        from orchestrator import placement_report, step_timings
+        history = step_timings.load(runtime_dir(root))
+        if not history:
+            return None
+        jobs = []
+        for path in sorted(jobs_dir(root).glob("*/*.json"), key=lambda p: p.stat().st_mtime)[-300:]:
+            job = read_json_file(path)
+            if job.get("placement"):
+                jobs.append(job)
+        return placement_report.report(history, jobs, time.time())
+    except Exception:
+        return None
+
+
 def performance_metrics(root: Path) -> dict[str, Any]:
     """Summarize job completion rates and recent UI API latency from local project and request logs."""
     jobs = list_jobs(root) + archived_feature_jobs(root)
@@ -1843,6 +1861,7 @@ def analytics_overview(root: Path) -> dict[str, Any]:
             "dashboard_url": dashboard_url,
             "success_measures": success_measures,
             "performance": performance_metrics(root),
+            "placement": placement_summary(root),
             "monitoring": monitoring,
             "features": feature_store.rollup(feature_store.load(runtime_dir(root)), []),
             "mixpanel_mcp": analytics.probe_mixpanel_mcp(),
@@ -4421,6 +4440,10 @@ def project_key(root: Path) -> str:
 
 # Speed vs AI usage: which models a plan's tasks may use (model_router.builder_for_task).
 COMPUTE_STRATEGIES = ("fastest", "balanced", "conserve")
+# Where work runs: off, explain (say where it would run best) or act (send it there) — worker_run.PLACEMENT_MODES.
+PLACEMENT_MODES = ("off", "explain", "act")
+# What an SSH worker may do for this project: run split checks, run AI tasks with its own sign-ins, take whole jobs.
+HELPER_SETTINGS = ("verification_helper", "task_helper", "takes_jobs")
 
 PRIMARY_CACHE_SECONDS = 30
 _primary_cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -6201,13 +6224,20 @@ def config_state(root: Path) -> dict[str, Any]:
                       "ssh_target": m.get("ssh_target", ""), "repo_path": m.get("repo_path", ""),
                       "enabled": m.get("enabled", True), "models": len(m.get("models", [])),
                       "priority": m.get("priority", 1),
-                      "xcode": bool(m.get("supports_xcode")), "simulator": bool(m.get("supports_simulator"))}
+                      "xcode": bool(m.get("supports_xcode")), "simulator": bool(m.get("supports_simulator")),
+                      # compute placement: what this helper may do for the project
+                      "verification_helper": m.get("verification_helper") is True, "task_helper": m.get("task_helper") is True,
+                      "takes_jobs": m.get("takes_jobs") is not False}
                      for m in machines_raw if isinstance(m, dict)],
         "models": {
             "assignments": model_assignments,
             "available": available_models(),
             "strategy": settings.get("compute_strategy") if settings.get("compute_strategy") in COMPUTE_STRATEGIES else "balanced",
             **model_assignments,
+        },
+        "placement": {
+            "mode": settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain",
+            "verification_mode": str(read_json_file(runtime_dir(root) / "project.json").get("verification_mode") or "off"),
         },
         "firebase": {
             "app_id": settings.get("firebase_app_id", ""),
@@ -6407,7 +6437,7 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             target_file.write_text(content + "\n", encoding="utf-8")
         return {"ok": True}
     elif part == "fleet":
-        op = _choice(body, "op", ["add", "remove", "toggle"])
+        op = _choice(body, "op", ["add", "remove", "toggle", "helper"])
         machines_file = runtime_dir(root) / "config" / "machines.json"
         machines_data = read_json_file(machines_file) or {}
         machines_list = list(machines_data.get("machines", []))
@@ -6444,6 +6474,34 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
             return {"ok": True}
+        elif op == "helper":  # what an SSH worker may do for this project (compute placement)
+            name = _text(body, "name", required=True)
+            setting = _choice(body, "setting", list(HELPER_SETTINGS))
+            value = body.get("value")
+            if not isinstance(value, bool):
+                raise UIError("Say on or off.")
+            target = next((m for m in machines_list if m.get("name") == name), None)
+            if target is None or target.get("execution_mode") == "local":
+                raise UIError("Only an SSH worker can help this computer.")
+            target[setting] = value
+            machines_data["machines"] = machines_list
+            write_json_file(machines_file, machines_data)
+            return {"ok": True}
+    elif part == "placement":  # explain or act on placement decisions (compute placement)
+        mode = _choice(body, "mode", list(PLACEMENT_MODES))
+        settings["placement_mode"] = mode
+    elif part == "verification":  # split checks: off, observe (measure) or assist (use helpers); lives in project.json
+        mode = _choice(body, "mode", ["off", "observe", "assist"])
+        from orchestrator import test_commands
+        from orchestrator.project_config import load_project_config
+        path = runtime_dir(root) / "project.json"
+        before = read_json_file(path).get("verification_mode")
+        update_project_json(root, {"verification_mode": None if mode == "off" else mode})
+        errors = test_commands.from_config(load_project_config(root))[1] if mode != "off" else []
+        if errors:
+            update_project_json(root, {"verification_mode": before})
+            raise UIError(" ".join(errors) + " Mark two to eight adjacent per-job checks as parallel_verify on the Tests page first.")
+        return {"ok": True}
     else:
         raise UIError("Unknown configuration section", HTTPStatus.NOT_FOUND)
     write_settings(root, settings)

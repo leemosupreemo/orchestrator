@@ -167,6 +167,7 @@ This document catalogs the complete test matrix for Swift Orchestrator and its W
 | **TC-PLACE-09** | AI calls at once | BFT / EC | Several calls on one subscription across computers | Hold slots; report calls through the heartbeat | At most the limit run at once; other computers' calls count; never fewer than one slot | `test_ai_slots`, `test_placement_heartbeat` |
 | **TC-PLACE-10** | Overlaps across computers | BFT / POV | Open job on another computer touching the same files | Open the job page; start the job | The page names the other computer; the log warns when that job is building | `test_job_overlap`, `test_worker_run` |
 | **TC-PLACE-11** | Learning from history | BFT / EC | Step timings for several models, computers and decisions | Compute track records, confidence, calibrated margin and expected repairs; choose builders and placements | A cheap model failing most tasks of a kind is passed over; scattered or noisy estimates need a larger saving before work moves | `test_model_stats`, `test_calibration`, `test_placement` |
+| **TC-PLACE-12** | Settings and success measures | BFT / POV | A project with an SSH worker | Change Where work runs, each helper box, and a check's Can run on another computer; open Analytics | Saved without file edits; split checks refused with the reason until checks are marked; editing a check keeps its flag; the Work across computers card shows time to a result, tasks elsewhere and estimate error | `test_placement_settings`, `test_placement_report` |
 
 ---
 

@@ -6740,6 +6740,28 @@ const RUN_STATUS = { running: ["Running", "working"], waiting: ["Waiting for you
   failed: ["Failed", "failed"], stopped: ["Stopped", "neutral"], unknown: ["Ended unseen", "neutral"] };
 const runSeconds = (sec) => sec == null ? "" : sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
 
+// Whether working across computers pays off (placement_report.py): the design's success measures, on Analytics.
+function placementMeasuresHtml(p) {
+  if (!p) return "";
+  const secs = (v) => (v == null ? "—" : v < 60 ? `${Math.round(v)}s` : v < 3600 ? `${(v / 60).toFixed(1)}m` : `${(v / 3600).toFixed(1)}h`);
+  const pct = (v) => (v == null ? "—" : `${Math.round(v * 100)}%`);
+  const computers = Object.entries(p.by_computer || {}).map(([name, n]) => `${esc(name)}: ${n}`).join(" · ");
+  const models = (p.models || []).map((m) => `<li>${esc(m.model)} · ${esc(m.level)} tasks: ${pct(m.first_time)} passed first time (${m.tasks})</li>`).join("");
+  return `<section class="card mb-16" id="analytics-placement">
+    <div class="card-h"><h2>Work across computers</h2></div>
+    <div class="stats">
+      <div class="stat stat-hero"><div class="k">Time to a passing result (median)</div><div class="v">${secs(p.median_to_result)}</div></div>
+      <div class="stat"><div class="k">Slowest tenth</div><div class="v">${secs(p.p90_to_result)}</div></div>
+      <div class="stat"><div class="k">Tasks on other computers</div><div class="v">${p.tasks_elsewhere} of ${p.tasks_here + p.tasks_elsewhere}</div></div>
+      <div class="stat"><div class="k">Typical task here / elsewhere</div><div class="v">${secs(p.median_task_here)} / ${secs(p.median_task_elsewhere)}</div></div>
+      <div class="stat"><div class="k">Estimates off by</div><div class="v">${pct(p.typical_error)}</div></div>
+      <div class="stat"><div class="k">Saving needed to move work</div><div class="v">${pct(p.margin_share)}</div></div>
+    </div>
+    <div class="card-caption muted">Last ${p.window_days} days, ${p.jobs_with_result} job${p.jobs_with_result === 1 ? "" : "s"} with a passing result${computers ? `. Tasks by computer: ${computers}` : ""}. Estimates compared: ${p.estimates_compared}.</div>
+    ${models ? `<details class="fold card-b"><summary class="linklike muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
+  </section>`;
+}
+
 // Explain mode (compute placement): where a task would run best and why the other computers were left out. Shown only
 // when another computer was weighed; nothing moves yet, so it says "would".
 function placementLineHtml(decision) {
@@ -10136,6 +10158,7 @@ pages.measure = async (_, query) => {
           ${monitoring.map((m) => `<a class="pill ${m.connected ? "done" : ""}" href="#/connections#connections-plugins-diagnostics">${esc(m.name)} · ${m.connected ? "Connected" : "Connect"}</a>`).join("")}
         </div>
       </section>
+      ${placementMeasuresHtml(data.placement)}
       ${features.map(card).join("")}
       <section class="card mb-16">
         <div class="card-h"><h2>Analytics Connections</h2></div>
@@ -12837,6 +12860,7 @@ async function editTestCommand(existing) {
       <small class="muted">If something is missing the command shows as blocked and the job carries on.</small></label>
     <label class="field"><span>Folder <span class="muted">(inside the project)</span></span><input type="text" name="cwd" value="${esc(c.cwd || ".")}"></label>
     <label class="field"><span>Results file <span class="muted">(optional, TRX or JUnit XML, or a pattern like TestResults/*.trx)</span></span><input type="text" name="results" value="${esc(c.results || "")}"></label>
+    <label class="check"><input type="checkbox" name="parallel_verify"${c.parallel_verify ? " checked" : ""}><span><strong>Can run on another computer</strong><br><span class="muted">It runs from a clean copy of the code and needs nothing but its own requirements, so a helper can run it alongside the others (every job, two to eight of these next to each other).</span></span></label>
     ${existing ? `<div><button type="button" class="btn small danger" id="command-remove">Remove this command</button></div>` : ""}
   `, existing ? "Save" : "Add");
   return values;
@@ -14343,6 +14367,22 @@ pages.config = async (args = []) => {
           }
         };
         const onChange = (event) => {
+          const helperBox = event.target.closest("[data-helper-setting]");
+          if (helperBox) {  // what an SSH worker may do for this project
+            runConfigMutation(helperBox, {part: "fleet", body: {op: "helper", name: helperBox.dataset.name,
+              setting: helperBox.dataset.helperSetting, value: helperBox.checked}}, "Saved").then((ok) => { if (!ok) route(); });
+            return;
+          }
+          const placementSelect = event.target.closest("[data-placement-mode]");
+          if (placementSelect) {
+            runConfigMutation(placementSelect, {part: "placement", body: {mode: placementSelect.value}}, "Saved").then((ok) => { if (!ok) route(); });
+            return;
+          }
+          const verifySelect = event.target.closest("[data-verification-mode]");
+          if (verifySelect) {
+            runConfigMutation(verifySelect, {part: "verification", body: {mode: verifySelect.value}}, "Saved").then((ok) => { if (!ok) route(); });  // refused: show what's saved
+            return;
+          }
           const failoverBox = event.target.closest("[data-failover-setting]");
           if (!failoverBox) return;
           try { localStorage.setItem(AUTO_FAILOVER_KEY, failoverBox.checked ? "true" : "false"); } catch {}

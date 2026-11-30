@@ -215,7 +215,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("moved to another computer", said[-1])
 
     def test_a_task_that_never_finishes_is_cancelled_and_runs_here(self):
-        with patch.object(remote_tasks, "DEFAULT_TIMEOUT", 0), patch("time.monotonic", side_effect=[0, 10_000, 10_000, 10_000]):
+        with patch.object(remote_tasks, "DEFAULT_TIMEOUT", 0), patch("time.monotonic", side_effect=[0, 0] + [10_000] * 8):
             result, calls, said = self.run_task(lambda wire: {"status": "running"})
         self.assertIsNone(result)
         self.assertEqual(calls[-1], "task-cancel")
