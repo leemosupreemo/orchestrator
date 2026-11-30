@@ -1,7 +1,7 @@
 """Where a task would finish soonest, and why: the placement decision (compute placement design, "3. Placement").
 
-Pure functions over plain data, so they are easy to read and test. In explain mode (milestone 2) the decision is only
-recorded on the job and shown; nothing moves. A candidate computer is:
+Pure functions over plain data, so they are easy to read and test. In explain mode the decision is only recorded on the
+job and shown; in act mode a task it sends to a helper runs there (worker_run.run_on_helper). A candidate computer is:
 
     {"name", "here": bool, "online": bool, "inventory": summary (inventory.summary), "helper": bool (enabled to help
      with this project), "readiness": "cold" | "prepared" | "warm" | "ready" | None (unknown)}
@@ -56,15 +56,10 @@ def exclusion(candidate: dict[str, Any], profile: dict[str, Any], now: float) ->
 
 
 def _samples(history: list[dict[str, Any]], computer: str, profile: dict[str, Any]) -> list[float]:
-    """Total seconds per past task on `computer` with the same compute level: its AI turn, builds and tests summed."""
-    per_task: dict[tuple, float] = {}
-    for row in history:
-        if row.get("computer") != computer or row.get("compute") != profile.get("compute") or row.get("task") is None:
-            continue
-        if row.get("step") in ("ai", "build", "test") and row.get("attempt") != "repair":
-            key = (row.get("job"), row.get("task"))
-            per_task[key] = per_task.get(key, 0.0) + float(row.get("seconds") or 0)
-    return list(per_task.values())
+    """Each past task's own time on `computer` at the same compute level (step_timings.task_seconds), oldest first."""
+    from orchestrator.step_timings import task_seconds
+    return [v["seconds"] for (_, _, where), v in task_seconds(history).items()
+            if where == computer and v["compute"] == profile.get("compute")]
 
 
 MAX_SPREAD = 0.5  # average deviation from the median, as a share of it, above which an estimate isn't trusted

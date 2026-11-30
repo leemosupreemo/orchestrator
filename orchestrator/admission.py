@@ -22,11 +22,12 @@ import fcntl
 import json
 import os
 import secrets
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Iterator
+
+from orchestrator import private_files
 
 LIFETIME = 60          # seconds a lease lasts without renewal
 RENEW_EVERY = 10
@@ -104,10 +105,7 @@ def _ledger(base: Path) -> Iterator[dict[str, Any]]:
         data = data if isinstance(data, dict) else {}
         data["leases"] = data.get("leases") if isinstance(data.get("leases"), dict) else {}
         yield data
-        fd, temporary = tempfile.mkstemp(prefix="admission-", dir=base)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, indent=1)
-        os.replace(temporary, base / "admission.json")
+        private_files.write_json(base / "admission.json", data, indent=1)
 
 
 def _prune(leases: dict[str, Any], now: float) -> None:

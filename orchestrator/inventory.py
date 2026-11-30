@@ -265,16 +265,8 @@ def refresh(file: Path | None = None, run: Runner = subprocess.run,
     """Take a snapshot now, keep it in `inventory.json` (readable by this user only), and return it."""
     file = file or path()
     current = {**snapshot(run, previous=load(file)), "ai": (ai or gather_ai)()}
-    file.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix="inventory-", dir=file.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(current, stream, indent=2)
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, file)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    from orchestrator import private_files
+    private_files.write_json(file, current, indent=2)
     return current
 
 

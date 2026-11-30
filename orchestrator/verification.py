@@ -63,8 +63,7 @@ def calibrate(runtime: Path, machine: str, commands: list[test_commands.ExtraTes
     numbers entered by hand: each check's seconds under `machine` and its definition's digest, and, for a helper, how
     long preparing its copy and the round trip took (`setup`). Blocked or skipped checks teach nothing. Never raises."""
     import fcntl
-    import os
-    import tempfile
+    from orchestrator import private_files
     try:
         by_name = {c.name: command_digest(c) for c in commands if c.parallel_verify}
         samples = [(by_name[r["name"]], float(r["seconds"])) for r in results
@@ -84,9 +83,6 @@ def calibrate(runtime: Path, machine: str, commands: list[test_commands.ExtraTes
             for key, value in samples + [("setup", s) for s in setup_seconds or [] if s >= 0]:
                 row[key] = ([v for v in row.get(key) or [] if isinstance(v, (int, float))] + [round(value, 3)])[-MAX_TIMINGS:]
             data[machine] = row
-            fd, temporary = tempfile.mkstemp(prefix="timings-", dir=path.parent)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(data, stream, indent=2)
-            os.replace(temporary, path)
+            private_files.write_json(path, data, indent=2)
     except Exception:
         pass

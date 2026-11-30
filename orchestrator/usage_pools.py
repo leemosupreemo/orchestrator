@@ -27,8 +27,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import os
-import secrets
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -50,15 +48,11 @@ def load_secret(home: Path | None = None) -> bytes | None:
 
 
 def store_secret(value: bytes, home: Path | None = None) -> None:
-    """Keep the account's pool secret (from the control plane, or made here for an account's first computer)."""
+    """Keep the account's pool secret, which the control plane makes once per account (`want_secret`)."""
     if len(value) != 32:
         raise ValueError("A pool secret is 32 bytes.")
-    path = secret_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write(value.hex())
-    os.replace(path.with_suffix(".tmp"), path)
+    from orchestrator import private_files
+    private_files.write_text(secret_path(home), value.hex())
 
 
 def manual_path(home: Path | None = None) -> Path:
@@ -89,17 +83,9 @@ def save_manual(reply: Any, home: Path | None = None) -> bool:
     groups = _valid_manual(reply.get("manual"))
     if groups == load_manual(home):
         return False
-    path = manual_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(groups), encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
+    from orchestrator import private_files
+    private_files.write_json(manual_path(home), groups)
     return True
-
-
-def new_secret() -> bytes:
-    return secrets.token_bytes(32)
 
 
 def _json_file(path: Path) -> dict[str, Any]:

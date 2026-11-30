@@ -63,12 +63,8 @@ def read(attempt: str) -> dict[str, Any] | None:
 
 
 def write(attempt: str, record: dict[str, Any]) -> None:
-    folder = journal_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix="task-", dir=folder)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        json.dump(record, stream)
-    os.replace(temporary, _path(attempt))
+    from orchestrator import private_files
+    private_files.write_json(_path(attempt), record)
 
 
 def update(attempt: str, **fields: Any) -> dict[str, Any]:

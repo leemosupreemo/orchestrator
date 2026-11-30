@@ -82,16 +82,15 @@ Derived from what already exists, without an extra AI call:
 ```json
 {
   "task": 3,
-  "depends_on": [1],
   "reasoning": "medium",
   "compute": "high",
   "risk": "low",
   "capabilities": ["file_edit", "shell"],
-  "resources": ["unity_editor"],
-  "estimated_files": 3,
-  "size": "small"
+  "resources": ["unity_editor"]
 }
 ```
+
+Dependencies come from the plan itself (each task's `depends_on`), so the profile doesn't repeat them.
 
 - `reasoning` from the plan's task size, acceptance criteria and the risk engine's impact and confidence; anything touching
   auth, payments, privacy or destructive migrations is `high` (the risk engine already gates these).

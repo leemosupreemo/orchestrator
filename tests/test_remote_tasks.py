@@ -113,11 +113,10 @@ class HelperChoiceTests(unittest.TestCase):
     JOB = {"placement": {"decisions": [{"task": 1, "chosen": "Mac"}, {"task": 2, "chosen": "Pro"}]}}
 
     def test_a_task_goes_to_a_helper_only_in_act_mode_when_chosen_and_opted_in(self):
-        self.assertEqual(remote_tasks.helper_for(self.JOB, 1, [self.AIR], "Pro", "act"), self.AIR)
-        self.assertIsNone(remote_tasks.helper_for(self.JOB, 1, [self.AIR], "Pro", "explain"))
-        self.assertIsNone(remote_tasks.helper_for(self.JOB, 2, [self.AIR], "Pro", "act"))              # chosen here
-        self.assertIsNone(remote_tasks.helper_for(self.JOB, 1, [{**self.AIR, "task_helper": False}], "Pro", "act"))
-        self.assertIsNone(remote_tasks.helper_for({**self.JOB, "allowed_machines": ["local"]}, 1, [self.AIR], "Pro", "act"))
+        self.assertEqual(remote_tasks.helper_for(self.JOB, 1, [self.AIR], "Pro"), self.AIR)
+        self.assertIsNone(remote_tasks.helper_for(self.JOB, 2, [self.AIR], "Pro"))              # chosen here
+        self.assertIsNone(remote_tasks.helper_for(self.JOB, 1, [{**self.AIR, "task_helper": False}], "Pro"))
+        self.assertIsNone(remote_tasks.helper_for({**self.JOB, "allowed_machines": ["local"]}, 1, [self.AIR], "Pro"))
 
 
 class ApplyTests(unittest.TestCase):

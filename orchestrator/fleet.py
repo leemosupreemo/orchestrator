@@ -5,7 +5,6 @@ weigh them without a network call. Only the owner's own computers, from the owne
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -38,9 +37,5 @@ def save(computers: Any, now: float | None = None, file: Path | None = None) -> 
     clean = [{"id": str(c.get("id") or ""), "name": str(c.get("name") or ""), "online": c.get("online") is True,
               "inventory": c.get("inventory") if isinstance(c.get("inventory"), dict) else {}}
              for c in computers if isinstance(c, dict)]
-    file = file or path()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"at": time.time() if now is None else now, "computers": clean}), encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, file)
+    from orchestrator import private_files
+    private_files.write_json(file or path(), {"at": time.time() if now is None else now, "computers": clean})

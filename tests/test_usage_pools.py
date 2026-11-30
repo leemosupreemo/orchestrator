@@ -93,7 +93,6 @@ class PoolIdentityTests(unittest.TestCase):
             usage_pools.store_secret(b"short", self.home)
         path.write_text("abcd")
         self.assertIsNone(usage_pools.load_secret(self.home))
-        self.assertEqual(len(usage_pools.new_secret()), 32)
 
     def test_the_inventory_carries_pools_but_never_the_account_ids_behind_them(self):
         self.write(".gemini/settings.json", {})

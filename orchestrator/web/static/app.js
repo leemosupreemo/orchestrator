@@ -6794,8 +6794,8 @@ function guardrailsHtml(g, secs) {
   return `<div class="card-b ${warn ? "warn-text" : "muted"}">Guardrails: ${esc(parts.join("; "))}.</div>`;
 }
 
-// Explain mode (compute placement): where a task would run best and why the other computers were left out. Shown only
-// when another computer was weighed; nothing moves yet, so it says "would".
+// Compute placement: where a task would run best (explain mode) or ran (act mode), the runner-up, and why the other
+// computers were left out. Shown only when another computer was weighed.
 function placementLineHtml(decision) {
   if (!decision || ((decision.estimates || []).length < 2 && !(decision.excluded || []).length)) return "";
   const minutes = (seconds) => { const m = Math.max(1, Math.round(seconds / 60)); return `about ${m} min`; };
@@ -14404,20 +14404,15 @@ pages.config = async (args = []) => {
           }
         };
         const onChange = (event) => {
-          const helperBox = event.target.closest("[data-helper-setting]");
-          if (helperBox) {  // what an SSH worker may do for this project
-            runConfigMutation(helperBox, {part: "fleet", body: {op: "helper", name: helperBox.dataset.name,
-              setting: helperBox.dataset.helperSetting, value: helperBox.checked}}, "Saved").then((ok) => { if (!ok) route(); });
-            return;
-          }
-          const placementSelect = event.target.closest("[data-placement-mode]");
-          if (placementSelect) {
-            runConfigMutation(placementSelect, {part: "placement", body: {mode: placementSelect.value}}, "Saved").then((ok) => { if (!ok) route(); });
-            return;
-          }
-          const verifySelect = event.target.closest("[data-verification-mode]");
-          if (verifySelect) {
-            runConfigMutation(verifySelect, {part: "verification", body: {mode: verifySelect.value}}, "Saved").then((ok) => { if (!ok) route(); });  // refused: show what's saved
+          // Compute placement settings save at once; a refusal redraws the page to show what's saved.
+          const placementSetting = [
+            ["[data-helper-setting]", (el) => ({part: "fleet", body: {op: "helper", name: el.dataset.name, setting: el.dataset.helperSetting, value: el.checked}})],
+            ["[data-placement-mode]", (el) => ({part: "placement", body: {mode: el.value}})],
+            ["[data-verification-mode]", (el) => ({part: "verification", body: {mode: el.value}})],
+          ].map(([selector, request]) => [event.target.closest(selector), request]).find(([el]) => el);
+          if (placementSetting) {
+            const [el, request] = placementSetting;
+            runConfigMutation(el, request(el), "Saved").then((ok) => { if (!ok) route(); });
             return;
           }
           const failoverBox = event.target.closest("[data-failover-setting]");

@@ -118,13 +118,12 @@ def _greedy(checks: tuple[str, ...], choices: list[list[str]], machines: Mapping
 
 
 def choose_placement(
-    checks: tuple[str, ...], owner: MachineOffer, helper: MachineOffer | None = None,
-    helpers: tuple[MachineOffer, ...] = (),
+    checks: tuple[str, ...], owner: MachineOffer, helpers: tuple[MachineOffer, ...] = (),
 ) -> Placement:
     """Place each check on the owner or a helper, against the owner-only baseline. A helper is used for speed only
     when it saves more than 10 seconds and 10%, or when only a helper can run a check."""
     machines = {owner.name: owner}
-    for offer in ((helper,) if helper is not None else ()) + tuple(helpers):
+    for offer in helpers:
         if offer.name in machines:
             raise ValueError("Each verification machine needs its own name.")
         machines[offer.name] = offer

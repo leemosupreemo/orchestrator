@@ -122,7 +122,7 @@ def ssh_attempt(
 
 def _responses(
     machine: Mapping[str, object], allowed_machines: Collection[str] | None, wire: dict, *, timeout: int,
-    module: str = "orchestrator.scripts.verification_worker", max_bytes: int = MAX_MESSAGE_BYTES, role: str = "check",
+    module: str = "orchestrator.scripts.verification_worker", role: str = "check",
 ) -> Iterator[dict]:
     if task_policy_blocker(machine, allowed_machines) if role == "task" else helper_policy_blocker(machine, allowed_machines):
         return
@@ -142,7 +142,7 @@ def _responses(
                 ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", target, remote_command],
                 input=json.dumps(wire), capture_output=True, text=True, timeout=timeout, check=True,
             )
-            if len(process.stdout) > max_bytes:
+            if len(process.stdout) > MAX_MESSAGE_BYTES:
                 continue
             payload = json.loads(process.stdout)
             if isinstance(payload, dict):

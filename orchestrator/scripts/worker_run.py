@@ -2235,6 +2235,15 @@ def placement_mode_for(job: dict) -> str:
     return mode
 
 
+def ssh_machines() -> list[dict]:
+    """The project's machines.json entries ([] when there is none or it can't be read)."""
+    try:
+        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines")
+    except (OSError, ValueError):
+        return []
+    return [m for m in machines if isinstance(m, dict)] if isinstance(machines, list) else []
+
+
 def project_settings() -> dict:
     """The project's config/settings.json, or {} when there is none or it can't be read (a new project has none)."""
     try:
@@ -2270,12 +2279,8 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
         return
     try:
         from orchestrator import fleet, inventory, placement, step_timings, workspace_readiness
-        try:
-            machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
-        except (OSError, ValueError):
-            machines = []  # no SSH helpers set up for this project
-        helpers = {str(m.get("name") or "").lower(): m for m in machines
-                   if isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("enabled") and m.get("name")}
+        helpers = {str(m.get("name") or "").lower(): m for m in ssh_machines()
+                   if m.get("execution_mode") == "ssh" and m.get("enabled") and m.get("name")}
         readiness = {name: workspace_readiness.best_level(workspace_readiness.remote(m)) for name, m in helpers.items()}
         found = placement.candidates(step_timings.computer(), inventory.summary(inventory.load()) or {},
                                      fleet.load()["computers"], readiness)
@@ -2448,7 +2453,7 @@ def whole_job_profile(job: dict) -> dict:
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     pseudo = {"title": job.get("title") or "", "description": plan.get("summary") or "",
               "acceptance_criteria": plan.get("acceptance_criteria") or [], "likely_files": plan.get("likely_files") or []}
-    return task_profile.profile(pseudo, 1, task_profile._unity_dir(ROOT))
+    return task_profile.profile(pseudo, 1, task_profile.unity_dir(ROOT))
 
 
 def run_job_remotely(job_path: Path, job: dict) -> Optional[dict]:
@@ -2505,26 +2510,38 @@ def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> 
     if placement_mode_for(job) != "act" or not job.get("task_profiles"):
         return None
     try:
-        from orchestrator import account, remote_tasks, step_timings
+        from orchestrator import remote_tasks, step_timings
         record_placement(job, only={index + 1})
         write_json(job_path, job)
-        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
-        machine = remote_tasks.helper_for(job, index + 1, machines, step_timings.computer(), "act")
-        if machine is None:
-            return None
-        shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == index + 1), {})
-        res = remote_tasks.run(ROOT, machine, task_job, job_id=job["job_id"], task_number=index + 1,
-                               compute=shape.get("compute", "medium"),
-                               epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer())
+        machine = remote_tasks.helper_for(job, index + 1, ssh_machines(), step_timings.computer())
+        res = run_on_helper(job_path, job, task_job, index, machine) if machine is not None else None
     except Exception as exc:
         print(f"      - Task {index + 1} stays here ({exc}).", flush=True)
         return None
-    if res is None or res.get("clarification") or res.get("disk_full"):
+    return None if res is None or res.get("clarification") else res  # a question it asked is asked again here
+
+
+def run_on_helper(job_path: Path, job: dict, task_view: dict, index: int, machine: dict,
+                  snapshot: Optional[object] = None) -> Optional[dict]:
+    """Run task `index` on `machine` and apply its result here (remote_tasks.run), for a parallel stage and a step-by-step
+    task alike. Records the round trip, or the helper work thrown away and why, and where the task ran. The result
+    (which may carry a question the task asked), or None to run it here."""
+    from orchestrator import account, remote_tasks, step_timings
+    number = index + 1
+    shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == number), {})
+    res = remote_tasks.run(ROOT, machine, task_view, job_id=job["job_id"], task_number=number,
+                           compute=shape.get("compute", "medium"), snapshot=snapshot,
+                           epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer(),
+                           lost=lambda reason, seconds: record_remote_loss(job, number, machine, reason, seconds))
+    if res is None or res.get("clarification"):
+        return res
+    if res.get("disk_full"):
+        record_remote_loss(job, number, machine, "disk_full", float(res.get("seconds") or 0))
         return None
     for decision in (job.get("placement") or {}).get("decisions") or []:
-        if decision.get("task") == index + 1:
+        if decision.get("task") == number:
             decision["ran_on"] = res.get("machine")
-    record_remote_time(job, index + 1, res)
+    record_remote_time(job, number, res)
     return res
 
 
@@ -2535,10 +2552,8 @@ def remote_task_targets(job: dict, wave_indices: list[int]) -> tuple[dict[int, d
         return {}, None
     try:
         from orchestrator import remote_tasks, step_timings, verification_candidate
-        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
-        here = step_timings.computer()
-        targets = {idx: m for idx in wave_indices
-                   if (m := remote_tasks.helper_for(job, idx + 1, machines, here, "act")) is not None}
+        machines, here = ssh_machines(), step_timings.computer()
+        targets = {idx: m for idx in wave_indices if (m := remote_tasks.helper_for(job, idx + 1, machines, here)) is not None}
         if not targets:
             return {}, None
         return targets, verification_candidate.worktree_candidate(ROOT, job_owned=True)
@@ -2648,24 +2663,14 @@ def execute_parallel_task_wave(
         record_placement(job, only={idx + 1 for idx in wave_indices})  # the computers' state now, not when the plan started
         write_json(job_path, job)
     remote_targets, stage_base = remote_task_targets(job, wave_indices)
-    ran_remotely: dict[int, str] = {}
 
     def _run_one(idx: int) -> tuple[int, bool, bool, dict, set[str], BaseException | None]:
         t_path = temp_paths[idx]
         if idx in remote_targets:  # act mode: this task goes to a helper; anything short of an applied result runs it here
-            from orchestrator import account, remote_tasks, step_timings
-            shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == idx + 1), {})
-            res = remote_tasks.run(ROOT, remote_targets[idx], read_json(t_path), job_id=job["job_id"], task_number=idx + 1,
-                                   compute=shape.get("compute", "medium"), snapshot=stage_base,
-                                   epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer(),
-                                   lost=lambda reason, seconds: record_remote_loss(job, idx + 1, remote_targets[idx], reason, seconds))
-            if res is not None and res.get("disk_full"):
-                record_remote_loss(job, idx + 1, remote_targets[idx], "disk_full", float(res.get("seconds") or 0))
+            res = run_on_helper(job_path, job, read_json(t_path), idx, remote_targets[idx], stage_base)
             if res is not None and res.get("clarification"):
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
-            if res is not None and not res.get("disk_full"):
-                ran_remotely[idx] = res.get("machine")
-                record_remote_time(job, idx + 1, res)
+            if res is not None:
                 return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
@@ -2736,9 +2741,6 @@ def execute_parallel_task_wave(
             for fut in concurrent.futures.as_completed(futures):
                 idx, b_ok, t_ok, t_out, wt_files, err = fut.result()
                 results_by_idx[idx] = (b_ok, t_ok, t_out, wt_files, err)
-    for decision in (job.get("placement") or {}).get("decisions") or []:  # where each task actually ran (act mode)
-        if isinstance(decision.get("task"), int) and decision["task"] - 1 in ran_remotely:
-            decision["ran_on"] = ran_remotely[decision["task"] - 1]
 
     post_state = get_repo_state()
     post_hashes = dirty_file_hashes(ROOT)
@@ -2947,8 +2949,8 @@ def job_lease(job_path: Path, force: bool = False) -> tuple[Optional[dict], str]
     try:
         job = read_json(job_path)
         shapes = job.get("task_profiles") or task_profile.profiles(job, ROOT)
-        order = {"low": 0, "medium": 1, "high": 2}
-        compute = max((s.get("compute", "medium") for s in shapes), key=lambda c: order.get(c, 1), default="medium")
+        rank = lambda c: task_profile.LEVELS.index(c) if c in task_profile.LEVELS else 1
+        compute = max((s.get("compute", "medium") for s in shapes), key=rank, default="medium")
         resources = sorted({r for s in shapes for r in s.get("resources") or []})
         return admission.reserve("job", admission.demand(compute, resources, str(ROOT)),
                                  label=str(job.get("title") or job_path.stem), force=force)

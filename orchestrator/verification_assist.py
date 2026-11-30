@@ -164,7 +164,8 @@ def run(
     commands: list[test_commands.ExtraTestCommand], root: Path, out_dir: Path, runtime: Path, job: dict,
     *, job_owned: bool = False, is_current: Callable[[], bool] = lambda: True,
 ) -> list[dict]:
-    """Run the pair at its original position and require evidence for both checks."""
+    """Run the extra checks in order; the marked ones (two to eight, `_pair`) may be split with helpers, and each needs
+    evidence wherever it ran."""
     pair = [command for command in commands if command.parallel_verify]
     results: dict[str, dict] | None = None
     candidate_tree: str | None = None

@@ -35,10 +35,8 @@ POLL_SECONDS = 10
 DEFAULT_TIMEOUT = 3600
 
 
-def helper_for(job: dict[str, Any], task_number: int, machines: list[dict[str, Any]], here: str, mode: str) -> dict | None:
-    """The helper machine this task should run on, or None to run it here."""
-    if mode != "act":
-        return None
+def helper_for(job: dict[str, Any], task_number: int, machines: list[dict[str, Any]], here: str) -> dict | None:
+    """The helper machine this task's decision sends it to (in act mode), or None to run it here."""
     decision = next((d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") == task_number), None)
     chosen = str((decision or {}).get("chosen") or "")
     if not chosen or chosen.lower() == here.lower():

@@ -14,7 +14,7 @@ class TaskProfileTests(unittest.TestCase):
         for size, level in (("small", "low"), ("medium", "medium"), ("large", "high")):
             with self.subTest(size=size):
                 p = task_profile.profile(task(complexity=size), 1)
-                self.assertEqual((p["reasoning"], p["size"]), (level, {"low": "small", "medium": "medium", "high": "large"}[level]))
+                self.assertEqual(p["reasoning"], level)
 
     def test_without_a_size_files_and_criteria_decide(self):
         self.assertEqual(task_profile.profile(task(), 1)["reasoning"], "low")
@@ -60,7 +60,7 @@ class TaskProfileTests(unittest.TestCase):
             job = {"plan": {"tasks": [task(likely_files=["Game/Assets/a.prefab"], depends_on=[]),
                                       task(likely_files=["docs/a.md"], depends_on=[1]), "not a task"]}}
             found = task_profile.profiles(job, root)
-        self.assertEqual([(p["task"], p["compute"], p["depends_on"]) for p in found], [(1, "high", []), (2, "low", [1])])
+        self.assertEqual([(p["task"], p["compute"]) for p in found], [(1, "high"), (2, "low")])
         self.assertEqual(task_profile.profiles({}), [])
 
 

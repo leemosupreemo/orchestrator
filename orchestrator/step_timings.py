@@ -3,7 +3,7 @@
 
 One JSON line per step in `<runtime>/state/step_timings.jsonl`, on the computer that ran it:
 
-    {"at", "job", "task", "step", "seconds", "ok", "computer", "model", "attempt", "size", ...}
+    {"at", "job", "task", "step", "seconds", "ok", "computer", "model", "attempt", ...}
 
 - `step`: "ai" (the agent's turn), "build", "test" (the main test command), or "remote": a task that ran on another
   computer, its whole round trip, with `ran_on` (that computer keeps the detailed steps); or "wait": time a job
@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 MAX_LINES = 5000
-STEPS = ("ai", "build", "test", "setup", "handoff", "remote", "wait", "remote_fallback")
 _LOCK = threading.Lock()
 
 
@@ -50,17 +49,12 @@ def _task(job: dict[str, Any]) -> int | None:
 
 def entry(job: dict[str, Any], step: str, seconds: float, *, ok: bool | None = None, model: str | None = None,
           attempt: str | None = None, now: float | None = None, **extra: Any) -> dict[str, Any]:
-    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-    tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
     number = _task(job)
-    size = None
-    if number and 0 < number <= len(tasks) and isinstance(tasks[number - 1], dict):
-        size = tasks[number - 1].get("complexity")
     profiles = job.get("task_profiles") if isinstance(job.get("task_profiles"), list) else []
     shape = next((p for p in profiles if isinstance(p, dict) and p.get("task") == number), {}) if number else {}
     row = {"at": round(now if now is not None else time.time(), 3), "job": job.get("task_of") or job.get("job_id"),
            "task": number, "step": step, "seconds": round(max(0.0, float(seconds)), 2), "ok": ok,
-           "computer": computer(), "model": model, "attempt": attempt, "size": size or shape.get("size"),
+           "computer": computer(), "model": model, "attempt": attempt,
            "reasoning": shape.get("reasoning"), "compute": shape.get("compute"), "risk": shape.get("risk"),
            "job_type": job.get("type")}
     row.update({k: v for k, v in extra.items() if isinstance(v, (str, int, float, bool)) or v is None})
@@ -82,6 +76,20 @@ def record(runtime: Path, job: dict[str, Any], step: str, seconds: float, **fiel
                 os.replace(temporary, file)
     except Exception:
         pass
+
+
+def task_seconds(history: list[dict[str, Any]]) -> dict[tuple[str, int, str], dict[str, Any]]:
+    """Each task's own time where it ran, in the order first seen: {(job, task, computer): {"seconds", "compute"}}, the
+    first attempt's AI turn plus its builds and tests (fix attempts left out). What placement estimates from, what its
+    estimates are checked against (calibration), and the Analytics page's typical task time."""
+    totals: dict[tuple[str, int, str], dict[str, Any]] = {}
+    for row in history:
+        if row.get("task") is None or row.get("attempt") == "repair" or row.get("step") not in ("ai", "build", "test"):
+            continue
+        entry = totals.setdefault((str(row.get("job")), int(row["task"]), str(row.get("computer") or "")),
+                                  {"seconds": 0.0, "compute": row.get("compute")})
+        entry["seconds"] += float(row.get("seconds") or 0)
+    return totals
 
 
 def load(runtime: Path) -> list[dict[str, Any]]:

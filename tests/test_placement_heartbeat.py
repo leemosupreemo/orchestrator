@@ -88,3 +88,49 @@ class PlacementHeartbeatTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComputeHeartbeatTests(unittest.TestCase):
+    """compute_heartbeat: the heartbeat's placement fields out, and what a reply changes here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = patch.dict("os.environ", {"ORCHESTRATOR_USER_STATE_DIR": self.tmp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_outgoing_reports_pools_the_offer_and_whether_the_fleet_is_due(self):
+        import time
+        from orchestrator import compute_heartbeat, inventory
+        fresh = {"at": time.time(), "hardware": {"cores": 10},
+                 "ai": {**AI, "tools": [{**t, "id": "claude-code"} for t in AI["tools"]]}}  # as inventory.gather_ai writes it
+        with patch.object(inventory, "load", return_value=fresh), patch.object(usage_pools, "load_secret", return_value=b"x" * 32), \
+             patch.object(usage_pools, "families_of", side_effect=families), patch.object(inventory, "refresh") as refresh:
+            out = compute_heartbeat.outgoing()
+        self.assertEqual(out["pools"]["ids"], [POOL])
+        self.assertEqual(out["inventory"]["cores"], 10)
+        self.assertTrue(out["fleet"])                       # nothing saved yet
+        refresh.assert_not_called()                          # the inventory is fresh
+
+    def test_outgoing_never_fails_a_heartbeat(self):
+        from orchestrator import compute_heartbeat, inventory
+        with patch.object(inventory, "load", side_effect=OSError("gone")):
+            self.assertEqual(compute_heartbeat.outgoing(), {"pools": None, "inventory": None, "fleet": False})
+
+    def test_incoming_keeps_the_fleet_the_role_and_shared_holds(self):
+        from orchestrator import admission, compute_heartbeat, inventory
+        reply = {"fleet": [{"id": "m2", "name": "Air", "online": True, "inventory": {"cores": 8}}], "role": "dedicated",
+                 "pools": {"holds": {POOL: {"until": 9e9, "name": "Air"}}, "busy": {POOL: 2}}}
+        with patch.object(inventory, "load", return_value={"ai": AI}), patch.object(usage_pools, "families_of", side_effect=families), \
+             patch.object(usage_pools, "save_manual", return_value=False), \
+             patch("orchestrator.project_chat.record_shared_hold") as hold:
+            held = compute_heartbeat.incoming(reply)
+        self.assertEqual(held, ["claude"])
+        hold.assert_called_once()
+        self.assertEqual(fleet.load()["computers"][0]["name"], "Air")
+        self.assertEqual(admission.role(), "dedicated")
+        self.assertEqual(ai_slots.busy_elsewhere("claude"), 2)
+        self.assertEqual(compute_heartbeat.incoming("not a reply"), [])

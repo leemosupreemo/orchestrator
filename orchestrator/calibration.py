@@ -16,20 +16,10 @@ BASE_SHARE = 0.15
 MAX_SHARE = 0.5        # never ask for more than half the time saved, however noisy the estimates
 
 
-def actual_seconds(history: list[dict[str, Any]]) -> dict[tuple[str, int, str], float]:
-    """{(job, task, computer): seconds} for first attempts: the AI turn plus its builds and tests."""
-    totals: dict[tuple[str, int, str], float] = {}
-    for row in history:
-        if row.get("task") is None or row.get("attempt") == "repair" or row.get("step") not in ("ai", "build", "test"):
-            continue
-        key = (str(row.get("job")), int(row["task"]), str(row.get("computer") or ""))
-        totals[key] = totals.get(key, 0.0) + float(row.get("seconds") or 0)
-    return totals
-
-
 def compared(jobs: list[dict[str, Any]], history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """[{computer, predicted, actual, error}] for each decided task that has run, `error` as a share of the actual."""
-    actual = actual_seconds(history)
+    from orchestrator.step_timings import task_seconds
+    actual = {key: v["seconds"] for key, v in task_seconds(history).items()}
     found = []
     for job in jobs:
         for decision in (job.get("placement") or {}).get("decisions") or []:

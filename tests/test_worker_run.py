@@ -1019,6 +1019,11 @@ class WorkerRunTests(unittest.TestCase):
 
 
 class ResolveBuilderModelTests(unittest.TestCase):
+    def setUp(self):  # the builder records each AI turn (step_timings): never into the real project's records
+        recording = patch("orchestrator.step_timings.record")
+        recording.start()
+        self.addCleanup(recording.stop)
+
     def test_falls_back_when_builder_missing(self):
         import model_router
         self.assertEqual(model_router.resolve_builder_model({'builder': 'codex'}), 'codex')
@@ -1278,17 +1283,33 @@ class SequentialRemoteTaskTests(unittest.TestCase):
 
     def run_it(self, mode, result):
         (self.root / "config" / "settings.json").write_text(json.dumps({"placement_mode": mode}))
-        with patch.multiple(worker, CONFIG_DIR=self.root / "config", ROOT=self.root), \
+        with patch.multiple(worker, CONFIG_DIR=self.root / "config", ROOT=self.root, OUTPUT_DIR=self.root / "output"), \
              patch.object(worker, "record_placement"), \
              patch("orchestrator.step_timings.computer", return_value="Pro"), \
-             patch("orchestrator.remote_tasks.run", return_value=result) as run:
+             patch("orchestrator.remote_tasks.run", side_effect=result if callable(result) else None,
+                   return_value=None if callable(result) else result) as run:
             return worker.run_task_remotely(self.job_path, self.job, {"job_id": "j_task_1"}, 0), run
+
+    def timings(self):
+        from orchestrator import step_timings
+        return step_timings.load(self.root)          # OUTPUT_DIR.parent: kept in the test's folder, never the project's
 
     def test_act_mode_runs_it_on_the_chosen_helper_and_records_where(self):
         res, run = self.run_it("act", {"build_ok": True, "test_ok": True, "task_output": {}, "files": ["a"], "machine": "Mac"})
         self.assertEqual(res["machine"], "Mac")
         self.assertEqual(run.call_args.kwargs["task_number"], 1)
         self.assertEqual(self.job["placement"]["decisions"][0]["ran_on"], "Mac")
+        self.assertEqual([(r["step"], r["ran_on"]) for r in self.timings()], [("remote", "Mac")])
+
+    def test_helper_work_thrown_away_is_recorded_as_in_a_parallel_stage(self):
+        def timed_out(*args, **kwargs):
+            kwargs["lost"]("timed_out", 12.0)
+            return None
+        self.assertIsNone(self.run_it("act", timed_out)[0])
+        self.assertIsNone(self.run_it("act", {"disk_full": True, "seconds": 3, "machine": "Mac"})[0])
+        self.assertEqual([(r["step"], r["reason"], r["seconds"]) for r in self.timings()],
+                         [("remote_fallback", "timed_out", 12.0), ("remote_fallback", "disk_full", 3.0)])
+        self.assertNotIn("ran_on", self.job["placement"]["decisions"][0])
 
     def test_otherwise_it_runs_here(self):
         self.assertEqual(self.run_it("explain", {"build_ok": True})[0], None)
@@ -1322,7 +1343,7 @@ class WholeJobPlacementTests(unittest.TestCase):
     def test_its_profile_comes_from_its_description(self):
         with patch.object(worker, "ROOT", self.root):
             shape = worker.whole_job_profile(self.job)
-        self.assertEqual((shape["task"], shape["risk"], shape["reasoning"], shape["estimated_files"]), (1, "high", "high", 1))
+        self.assertEqual((shape["task"], shape["risk"], shape["reasoning"]), (1, "high", "high"))
 
     def test_explain_mode_records_where_it_would_run_and_runs_it_here(self):
         result, job, record, run = self.run_it(None)

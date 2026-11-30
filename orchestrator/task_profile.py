@@ -1,7 +1,7 @@
 """What a plan task asks for, in the terms placement decides with (compute placement design, "1. Work profile").
 
-    {"task": 3, "depends_on": [1], "reasoning": "low|medium|high", "compute": "low|medium|high",
-     "risk": "low|medium|high", "capabilities": [...], "resources": [...], "estimated_files": 3, "size": "small|medium|large"}
+    {"task": 3, "reasoning": "low|medium|high", "compute": "low|medium|high", "risk": "low|medium|high",
+     "capabilities": [...], "resources": [...]}
 
 Derived from what already exists, with no AI call:
 - reasoning: the planner's size label (`complexity`), else the number of files and acceptance criteria; raised to high
@@ -71,7 +71,7 @@ def compute(files: list[str], unity_dir: str | None) -> str:
     return "medium" if any(NATIVE.search(f) for f in files) else "low"
 
 
-def _unity_dir(root: Path | None) -> str | None:
+def unity_dir(root: Path | None) -> str | None:
     """The Unity project's folder relative to the repository ("" for the root itself), or None without one."""
     if root is None:
         return None
@@ -89,15 +89,10 @@ def profile(task: dict[str, Any], number: int, unity_dir: str | None = None) -> 
     heavy = compute(files, unity_dir)
     unity = unity_dir is not None and any(UNITY_HEAVY.search(f) or f.endswith(".cs") for f in files
                                           if not unity_dir or f.startswith(unity_dir + "/"))
-    depends = task.get("depends_on") if isinstance(task.get("depends_on"), list) else []
     return {
-        "task": number,
-        "depends_on": [d for d in depends if isinstance(d, (int, str))],
-        "reasoning": level, "compute": heavy, "risk": task_risk,
+        "task": number, "reasoning": level, "compute": heavy, "risk": task_risk,
         "capabilities": BUILDER_CAPABILITIES + (["long_context"] if len(files) >= LONG_CONTEXT_FILES else []),
         "resources": ["unity_editor"] if unity else [],
-        "estimated_files": len(files),
-        "size": {"low": "small", "medium": "medium", "high": "large"}[level],
     }
 
 
@@ -105,5 +100,5 @@ def profiles(job: dict[str, Any], root: Path | None = None) -> list[dict[str, An
     """A profile for each task in the job's plan, in order."""
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     tasks = [t for t in plan.get("tasks") or [] if isinstance(t, dict)]
-    unity_dir = _unity_dir(root)
-    return [profile(task, i + 1, unity_dir) for i, task in enumerate(tasks)]
+    found = unity_dir(root)
+    return [profile(task, i + 1, found) for i, task in enumerate(tasks)]

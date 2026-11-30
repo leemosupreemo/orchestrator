@@ -27,6 +27,7 @@ from statistics import median
 from typing import Any
 
 from orchestrator import calibration, model_stats
+from orchestrator.step_timings import task_seconds
 
 WINDOW_DAYS = 30
 
@@ -57,11 +58,7 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
     # (publishing the starting code, asking for a lease, polling, fetching and applying) as overhead.
     parts = [r for r in recent if r.get("step") == "remote" and isinstance(r.get("remote_run"), (int, float))]
     overhead = [max(0.0, float(r.get("seconds") or 0) - float(r["remote_run"])) for r in parts]
-    here: dict[tuple, float] = {}
-    for row in recent:
-        if row.get("task") is not None and row.get("step") in ("ai", "build", "test") and row.get("attempt") != "repair":
-            key = (row.get("job"), row.get("task"))
-            here[key] = here.get(key, 0.0) + float(row.get("seconds") or 0)
+    here = [v["seconds"] for v in task_seconds(recent).values()]
     waits = [float(r.get("seconds") or 0) for r in recent if r.get("step") == "wait"]
     waited_jobs = {r.get("job") for r in recent if r.get("step") == "wait"}
     started_jobs = {r.get("job") for r in recent if r.get("step") in ("ai", "remote", "wait")}
@@ -75,7 +72,7 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
         "tasks_here": len(here),
         "tasks_elsewhere": len(remote),
         "by_computer": _by_computer(recent),
-        "median_task_here": round(median(here.values())) if here else None,
+        "median_task_here": round(median(here)) if here else None,
         "median_task_elsewhere": round(median(remote)) if remote else None,
         "remote_overhead": {"median": round(median(overhead)) if overhead else None,
                             "median_setup": round(median(float(r.get("remote_setup") or 0) for r in parts)) if parts else None,
@@ -146,9 +143,8 @@ def guardrails(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for r in lost:
         reasons[str(r.get("reason") or "failed")] = reasons.get(str(r.get("reason") or "failed"), 0) + 1
     remote = [r for r in rows if r.get("step") == "remote"]
-    here_tasks = {(r.get("job"), r.get("task")) for r in rows
-                  if r.get("task") is not None and r.get("step") in ("ai", "build", "test")}
-    repaired = {(r.get("job"), r.get("task")) for r in rows
+    here_tasks = {(job, task) for job, task, _ in task_seconds(rows)}
+    repaired = {(str(r.get("job")), int(r["task"])) for r in rows
                 if r.get("task") is not None and r.get("attempt") == "repair"}
     return {
         "remote_attempts": len(remote) + len(lost),

@@ -7655,28 +7655,6 @@ class UIServer(ThreadingHTTPServer):
             return None
 
         last_sync = [0.0]
-        inventory_refreshing = threading.Event()
-
-        def pool_report() -> dict[str, Any] | None:
-            """This computer's AI usage pools for the heartbeat, from the inventory, which is refreshed in the background
-            when it is more than 5 minutes old (compute placement milestone 1)."""
-            from orchestrator import inventory, usage_pools
-            current = inventory.load()
-            if time.time() - float(current.get("at") or 0) > 300 and not inventory_refreshing.is_set():
-                inventory_refreshing.set()
-
-                def refresh() -> None:
-                    try:
-                        inventory.refresh()
-                    except Exception:
-                        pass
-                    finally:
-                        inventory_refreshing.clear()
-                threading.Thread(target=refresh, name="inventory", daemon=True).start()
-            ai = current.get("ai") or {}
-            need_secret = usage_pools.load_secret() is None
-            from orchestrator import ai_slots
-            return usage_pools.report(ai, need_secret, active=ai_slots.active()) if ai or need_secret else None
 
         def beat() -> bool:
             machine = account.load_machine()
@@ -7686,43 +7664,12 @@ class UIServer(ThreadingHTTPServer):
                 manager = self.connection_manager
                 connection = {"connection": manager.status(), "connection_ack": manager.ack_id} if manager else {}
                 roots = product_sync.project_roots(self.root)
-                try:
-                    pools = pool_report()
-                    from orchestrator import fleet, inventory
-                    offer = inventory.summary(inventory.load())
-                    want_fleet = fleet.due()
-                except Exception:
-                    pools = offer = None
-                    want_fleet = False
+                from orchestrator import compute_heartbeat  # usage pools, what this computer offers, the owner's others
                 reply = account.heartbeat(machine, endpoint(), running=sum(1 for run in self.sessions.list() if run.get("running")),
-                                          state_heads=state_ref.local_heads(roots), pools=pools, inventory=offer,
-                                          fleet=want_fleet, **connection)
+                                          state_heads=state_ref.local_heads(roots), **compute_heartbeat.outgoing(), **connection)
                 sync_health.record("account", True)
-                if isinstance(reply, dict) and "fleet" in reply:
-                    try:  # what the owner's other computers offer, for placement
-                        from orchestrator import fleet
-                        fleet.save(reply["fleet"])
-                    except Exception:
-                        pass
-                if isinstance(reply, dict) and "role" in reply:
-                    try:  # how much this computer helps the owner's others (Computers page)
-                        from orchestrator import admission
-                        admission.save_role(reply["role"])
-                    except Exception:
-                        pass
-                if isinstance(reply, dict) and reply.get("pools"):
-                    try:  # the account's pool secret, and usage another computer on the same subscription used up
-                        from orchestrator import inventory, usage_pools
-                        had_secret = usage_pools.load_secret() is not None
-                        regrouped = usage_pools.save_manual(reply["pools"])  # tools the owner grouped by hand
-                        from orchestrator import ai_slots  # calls other computers run on the same subscriptions
-                        ai_slots.save_busy(usage_pools.busy_by_family(reply["pools"], inventory.load().get("ai") or {}))
-                        if held := usage_pools.apply_reply(reply["pools"], inventory.load().get("ai") or {}):
-                            print(f"  Out of usage on another computer (same subscription): {', '.join(sorted(set(held)))}", flush=True)
-                        if regrouped or (not had_secret and usage_pools.load_secret() is not None):
-                            inventory.path().unlink(missing_ok=True)  # recompute pool ids on the next beat
-                    except Exception:
-                        pass
+                if held := compute_heartbeat.incoming(reply):
+                    print(f"  Out of usage on another computer (same subscription): {', '.join(sorted(set(held)))}", flush=True)
                 if isinstance(reply, dict) and state_ref.behind(roots, reply.get("state_heads")) and getattr(self, "wake_state_sync", None):
                     self.wake_state_sync()  # another computer pushed shared state: fetch it now, not on the next minute
                 command = reply.get("connection_command") if isinstance(reply, dict) else None
