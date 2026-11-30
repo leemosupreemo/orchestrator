@@ -1017,7 +1017,11 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
     if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
-        if not out["complete"] and summary["state"].get("group") == "done":
+        if out["blocked"]:  # final verification failed: the person decides how to fix it
+            summary["state"] = {"group": "needs_you", "tone": "failed", "label": "Final verification failed",
+                                "reason": "Every part passed on its own, but not together. Make a part to fix it.",
+                                "next": {"action": "fix_part", "label": "Make a part to fix it"}}
+        elif not out["complete"] and summary["state"].get("group") == "done":
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Its own part is finished; its other parts are still to come.", "next": None}
     return summary
@@ -5197,6 +5201,11 @@ def _job_path(params: dict[str, Any], root: Path) -> str:
     return str(resolve_job_path(root, _text(params, "job", required=True)))
 
 
+def _any_job_path(params: dict[str, Any], root: Path) -> str:
+    """A job's file, archived or not: a finished job whose parts are still open lives in the archive."""
+    return str(resolve_job_path(root, _text(params, "job", required=True), include_archived=True))
+
+
 def _session_id(params: dict[str, Any]) -> str | None:
     session = _text(params, "session")
     if session and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session):
@@ -7292,6 +7301,10 @@ ACTIONS: dict[str, Action] = {
     "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "urls", "tag", "is_orchestrator_improvement"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
+    "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
+                          fields=["job"]),
+    "fix_part": Action("Make a part to fix it", lambda p, r: orchestrator_argv("script", "job_actions.py", "fix-part", _any_job_path(p, r)),
+                       fields=["job"]),
     "schedule": Action("Start", lambda p, r: orchestrator_argv("script", "schedule_job.py", _job_path(p, r)), fields=["job"]),
     "execute": Action("Run now", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r)), fields=["job"]),
     "resume": Action("Retry job", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume"),
@@ -8037,6 +8050,16 @@ class UIServer(ThreadingHTTPServer):
                 self.sessions.start("new_job", f"Plan · {part.get('title') or part_id}", argv, root, self.child_env(),
                                     runtime / "logs" / "ui")
                 started.append(part_id)
+            if parent and job_parts.needs_final_check(parent, find):  # every part done and evidenced: check them together
+                try:
+                    path = resolve_job_path(root, parent_id, include_archived=True)
+                except UIError:
+                    continue
+                write_json_file(path, {**read_json_file(path), "outcome_verification": {"result": "running", "at": time.time()}})
+                self.sessions.start("final_check", f"Final verification · {parent.get('title') or parent_id}",
+                                    orchestrator_argv("script", "final_check.py", str(path)), root, self.child_env(),
+                                    runtime / "logs" / "ui")
+                started.append(f"{parent_id}:final")
         return started
 
     def plan_tick(self, jobs: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Final verification of a job with parts (progressive decomposition design, "Two statuses, and completion on evidence").
+
+    final_check.py <job file>                 find the integrated code, reuse or run the checks, review, record
+    final_check.py <job id> --in-worktree     internal: in a checkout of the integrated code, build and run the tests
+
+1. Only when every required part is complete and every requirement fulfilled (job_parts.outcome).
+2. The integrated code: when the job's branch still holds every part's commits, that branch's head (parts built on one
+   branch); otherwise the base branch, which completed parts were merged into. A part whose branch still exists and
+   isn't in it is waited for ("Waiting for Part 3 to be merged"). A part whose branch is gone counts as merged (a
+   squash merge leaves no commit in common).
+3. Build and full tests: reused when a job's recorded evidence (verified.json) is for exactly that commit with nothing
+   uncommitted; otherwise run once in a throwaway checkout of it (worktrees.scratch), as any job runs them. Its own
+   evidence is kept (`<job>_final`), so checking the same code again reuses it.
+4. One review of the job's own acceptance criteria and requirements against the whole change (`outcome_base`..commit),
+   by the job's reviewer: parts that pass alone can still fail together. Skipped, and said so, for a job made before
+   `outcome_base` was recorded.
+5. Recorded as `outcome_verification`: commit, results, reused evidence, the review's verdict and findings, `result`.
+   A failure is blocking: the job page offers a part to fix it (job_actions.py fix-part). It changes no code.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from common import OUTPUT_DIR, ROOT, read_json, write_json
+from orchestrator import job_lineage, job_parts
+from orchestrator.project_config import PROJECT_CONFIG
+
+CLEAN = hashlib.sha1().hexdigest()  # builder_check.tree_fingerprint of a checkout with nothing uncommitted
+CHECK_TIMEOUT = 4 * 3600
+SCRIPTS_DIR = Path(__file__).resolve().parent
+
+
+def _git(*args: str) -> str | None:
+    try:
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _contains(commit: str, ancestor: str) -> bool:
+    try:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, commit], cwd=ROOT, capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _commits(part: dict[str, Any]) -> list[str]:
+    return [str(c) for c in (part.get("task_commits") or {}).values() if c] if isinstance(part.get("task_commits"), dict) else []
+
+
+def integrated_commit(job: dict[str, Any], parts: list[dict[str, Any]], numbered: dict[str, int]) -> tuple[str | None, str]:
+    """(the commit holding every part's work, "") or (None, what it waits for)."""
+    branch = str(job.get("branch") or "")
+    head = _git("rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}") if branch else None
+    if head and all(all(_contains(head, c) for c in _commits(p)) for p in parts):
+        return head, ""
+    base = str(job.get("base_branch") or PROJECT_CONFIG.base_branch or "main")
+    _git("fetch", "--quiet", "origin", base)
+    commit = _git("rev-parse", "--verify", "--quiet", f"origin/{base}^{{commit}}") or _git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    if not commit:
+        return None, f"The base branch {base} wasn't found."
+    for part in parts:
+        if part is job:
+            continue
+        mine = _commits(part)
+        part_branch = str(part.get("branch") or "")
+        branch_head = _git("rev-parse", "--verify", "--quiet", f"{part_branch}^{{commit}}") if part_branch else None
+        if mine and not any(_contains(commit, c) for c in mine) and branch_head and not _contains(commit, branch_head):
+            number = numbered.get(str(part.get("replaces") or part.get("job_id")))
+            return None, f"Waiting for {f'Part {number}' if number else part.get('title') or 'a part'} to be merged into {base}."
+    return commit, ""
+
+
+def reusable_evidence(job_ids: list[str], commit: str) -> str | None:
+    """The job whose recorded build-and-test evidence is for exactly `commit` with nothing uncommitted, if any."""
+    for job_id in job_ids:
+        try:
+            evidence = json.loads((OUTPUT_DIR / job_id / "verified.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(evidence, dict) and evidence.get("head") == commit and evidence.get("changes") == CLEAN:
+            return job_id
+    return None
+
+
+def run_checks(job_id: str, commit: str) -> dict[str, Any]:
+    """Build and the full tests in a throwaway checkout of `commit`, by this script's --in-worktree mode."""
+    from orchestrator import parallel_jobs, worktrees
+    with worktrees.scratch(ROOT, commit, prefix="orchestrator-final-") as checkout:
+        done = subprocess.run([sys.executable, "-P", "-m", "orchestrator", "script", "final_check.py", job_id, "--in-worktree"],
+                              cwd=checkout, env=parallel_jobs.worker_env(ROOT, checkout, PROJECT_CONFIG.runtime_dir),
+                              capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+    print(done.stdout[-4000:], flush=True)
+    for line in reversed(done.stdout.splitlines()):
+        try:
+            result = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(result, dict) and "build_ok" in result:
+            return result
+    return {"build_ok": False, "test_ok": False, "error": (done.stderr or "The check stopped without a result.")[-600:]}
+
+
+def in_worktree(job_id: str) -> int:
+    from run_build_and_tests import run_build_and_tests
+    job = job_lineage.find(PROJECT_CONFIG.runtime_dir, job_id) or {}
+    check = {**job, "job_id": f"{job_id}_final", "test_command_override": None, "task_profiles": None}
+    summary = OUTPUT_DIR / f"{job_id}_final" / "final_verification.md"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    build_ok, test_ok = run_build_and_tests(check, summary)
+    print(json.dumps({"build_ok": bool(build_ok), "test_ok": bool(test_ok)}), flush=True)
+    return 0
+
+
+def criteria(job: dict[str, Any]) -> list[str]:
+    """What the whole job must do: its acceptance criteria and its requirements."""
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    found = [str(a.get("text") if isinstance(a, dict) else a) for a in spec.get("acceptance_criteria") or []]
+    found += [f"{r['id']}: {r.get('text')}" for r in spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")]
+    if not found:
+        plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+        found = [str(a.get("text") if isinstance(a, dict) else a) for a in plan.get("acceptance_criteria") or []]
+    return [c for c in dict.fromkeys(c.strip() for c in found) if c]
+
+
+def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    """One review of the job's criteria against everything its parts changed, kept apart from the job's own review."""
+    base = str(job.get("outcome_base") or "")
+    if not base:
+        return {"skipped": "This job was split before the code its parts started from was recorded, so the whole change "
+                           "can't be reviewed in one diff."}
+    folder = OUTPUT_DIR / str(job["job_id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    wanted = criteria(job)
+    brief = folder / "final_review_brief.md"
+    brief.write_text(f"# Final review: {job.get('title')}\n\nEvery part of this job is complete. Review the whole change together: "
+                     "parts that each passed can still fail together (stale data between them, a broken contract, a lost "
+                     "behaviour).\n\n## Acceptance criteria\n" + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
+    review_job = folder / "final_review_job.json"
+    write_json(review_job, {"job_id": f"{job['job_id']}_final", "title": f"Final review: {job.get('title')}",
+                            "plan": {"acceptance_criteria": wanted}})
+    reviewer = str(job.get("reviewer") or job.get("planner") or "")
+    argv = [sys.executable, str(SCRIPTS_DIR / "review_ready.py"), "--branch", commit, "--base", base, "--brief-file", str(brief),
+            "--job-file", str(review_job)] + (["--reviewer", reviewer] if reviewer else [])
+    done = run(argv, cwd=ROOT, capture_output=True, text=True, timeout=3600)
+    outcome = read_json(review_job).get("review_outcome") if review_job.is_file() else None
+    if not isinstance(outcome, dict):
+        return {"error": ((getattr(done, "stderr", "") or "The review didn't finish.")[-600:])}
+    return {k: outcome.get(k) for k in ("verdict", "needs_changes", "has_blockers", "unmet_criteria", "met_criteria", "feedback", "review_file")}
+
+
+def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable[[str, str], dict] = run_checks,
+          review: Callable[[dict, str], dict] = review) -> dict[str, Any]:
+    """Final verification of the job at `path`; records `outcome_verification` on it and returns that record."""
+    job = read_json(path)
+    find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
+    out = job_parts.outcome(job, find)
+    if not out or not out["parts_complete"] or out["gaps"]:
+        return {"result": "not_ready", "reason": (out or {}).get("headline") or "This job has no parts."}
+    started = now()
+    write_json(path, {**read_json(path), "outcome_verification": {"result": "running", "at": started}})
+    parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and p.get("status") == job_parts.COMPLETE]
+    numbered = job_parts.numbers(job)
+    commit, waiting = integrated_commit(job, parts, numbered)
+    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit}
+    if not commit:
+        record.update(result="waiting", reason=waiting)
+    else:
+        ids = [f"{job['job_id']}_final"] + [str(p.get("job_id")) for p in parts]
+        reused = reusable_evidence(ids, commit)
+        results = {"build_ok": True, "test_ok": True} if reused else run_checks(str(job["job_id"]), commit)
+        verdict = review(job, commit) if results.get("build_ok") and results.get("test_ok") else {"skipped": "The build or tests failed first."}
+        failed_review = bool(verdict.get("needs_changes") or verdict.get("error"))
+        record.update(reused=reused, build_ok=bool(results.get("build_ok")), test_ok=bool(results.get("test_ok")),
+                      error=results.get("error"), review=verdict,
+                      result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review else "failed")
+    record["finished_at"] = now()
+    latest = read_json(path)  # the job may have changed while this ran: change only the record
+    latest["outcome_verification"] = record
+    write_json(path, latest)
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("job")
+    parser.add_argument("--in-worktree", action="store_true")
+    args = parser.parse_args(argv)
+    if args.in_worktree:
+        return in_worktree(args.job)
+    path = Path(args.job).resolve()
+    if not path.is_file():
+        print(f"Job not found: {path}")
+        return 1
+    record = check(path)
+    print({"passed": "Final verification passed.", "failed": "Final verification FAILED.", "waiting": record.get("reason"),
+           "not_ready": record.get("reason")}.get(record["result"], record["result"]), flush=True)
+    return 0 if record["result"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

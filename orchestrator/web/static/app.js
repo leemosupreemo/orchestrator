@@ -3739,16 +3739,40 @@ function splitJobTitle(raw) {
 // A part of a larger job: "Part 2 of Multiplayer" (progressive decomposition).
 const partOfText = (j) => (j.part_of ? `${j.part_of.number ? `Part ${j.part_of.number}` : "Part"} of ${j.part_of.title}` : "");
 
-// The Parts section: a job's parts, each with what it's waiting for, and the headline (job_parts.outcome).
-function partsSectionHtml(parts) {
+// The Parts section: a job's parts, each with what it's waiting for, the requirements and their evidence, the final
+// verification, and the headline (job_parts.outcome).
+function partsSectionHtml(parts, jobId = "") {
   if (!parts?.parts?.length) return "";
   const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral" };
   const rows = parts.parts.map((p) => `<li class="part-row">
       <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}</span>
       <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span></li>`).join("");
+  const check = parts.verification || { state: "none" };
+  const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
+  const failedWhat = check.state === "failed" ? [
+    check.build_ok === false ? "the combined code doesn't build" : check.test_ok === false ? "the tests fail on the combined code" : "",
+    check.review?.needs_changes ? "the review found criteria not met" : "", check.review?.error ? "the review didn't finish" : "",
+  ].filter(Boolean).join("; ") : "";
+  const checkText = {
+    none: !parts.parts_complete ? "Runs when all required parts are complete."
+      : parts.gaps ? "Runs once every requirement is evidenced." : "Next.",
+    running: "Running: building and testing the combined code, then reviewing it as a whole.",
+    waiting: check.reason || "Waiting.",
+    passed: `Passed${check.reused ? " (the build and tests already passed on exactly this code)" : ""}.${check.review?.skipped ? ` ${check.review.skipped}` : ""}`,
+    failed: `Failed: ${failedWhat || "see the run log"}.`,
+  }[check.state] || "";
+  const checkButton = parts.blocked ? button("fix_part", "Make a part to fix it")
+    : check.state === "none" && parts.parts_complete && !parts.gaps ? button("final_check", "Run now") : "";
+  const reqs = parts.requirements || [];
+  const reqLabel = { fulfilled: "Fulfilled", pending: "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it" };
+  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">Requirements: ${reqs.length - parts.gaps} of ${reqs.length} fulfilled</summary>
+      <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
+        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
-    <ul class="part-list card-b">${rows}</ul>
+    <ul class="part-list card-b">${rows}
+      <li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li></ul>
+    ${reqHtml}
   </section>`;
 }
 
@@ -7950,7 +7974,7 @@ pages.job = async ([id]) => {
       ${jobContextRail(s, data.context)}
 
       <div class="job-body">
-      ${partsSectionHtml(data.parts)}
+      ${partsSectionHtml(data.parts, id)}
       ${jobRunsCard(jobRuns, runRel, "")}
       ${!reviewingPlan ? tasksCardHtml : ""}
       ${!reviewingPlan ? `<section class="card mb-16" id="plan-section" tabindex="-1">

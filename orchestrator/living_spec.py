@@ -1389,7 +1389,58 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
 
     created = existing_ids + [job_id for job_id, _, _ in made]
     parent_job["deferred_job_ids"] = created
+    if made and not parent_job.get("outcome_base"):
+        base = outcome_base(runtime.parent, parent_job)
+        if base:
+            parent_job["outcome_base"] = base  # the code before any part: the final review diffs the whole job from here
     return created
+
+
+def outcome_base(root: Path, job: dict[str, Any]) -> str:
+    """The commit a job's parts start from: its base branch now (before any part is merged), "" when git can't say."""
+    import subprocess
+    base = str(job.get("base_branch") or "")
+    if not base:
+        try:
+            base = str(json.loads((root / ".orchestrator" / "project.json").read_text(encoding="utf-8")).get("base_branch") or "")
+        except (OSError, ValueError):
+            base = ""
+    for ref in [r for r in (base, "HEAD") if r]:
+        try:
+            done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=root,
+                                  capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.strip()
+    return ""
+
+
+def add_fix_part(runtime: Path, parent_job: dict[str, Any], title: str, problem: str, criteria: list[str]) -> str:
+    """A new part of `parent_job` that fixes what final verification found (decision: a failure is fixed by a part,
+    never by a builder run on the job itself). It waits for nothing and is planned like any ready part. Returns its id;
+    the caller saves `parent_job`."""
+    runtime = Path(runtime)
+    folder = runtime / "jobs"
+    folder.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:30] or "fix"
+    job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}", 2
+    while (folder / f"{job_id}.json").exists():
+        job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}-{n}", n + 1
+    criteria = [c for c in criteria if c][:8] or ["The job's final verification passes."]
+    record = {
+        "job_id": job_id, "type": "epic", "title": title[:80], "summary": problem[:400], "status": "backlog",
+        "parent_job_id": parent_job.get("job_id"), "deferred_from": parent_job.get("job_id"),
+        "feature": parent_job.get("feature") or None,
+        "story": {"id": f"fix-{job_id[-6:]}", "title": title[:80], "slice": "Next", "covers": [], "acceptance_criteria": criteria},
+        "description": (f"# Fix: {title}\n\nFinal verification of `{parent_job.get('job_id')}` ({parent_job.get('title')}) found:\n\n"
+                        f"{problem}\n\nDone when:\n" + "".join(f"- {c}\n" for c in criteria)),
+        "created_at": now.isoformat(timespec="seconds"), "updated_at": now.isoformat(timespec="seconds"),
+    }
+    private_files.write_json(folder / f"{job_id}.json", record, indent=2)
+    parent_job["deferred_job_ids"] = list(parent_job.get("deferred_job_ids") or []) + [job_id]
+    return job_id
 
 
 def _criterion_tokens(text: str) -> set[str]:

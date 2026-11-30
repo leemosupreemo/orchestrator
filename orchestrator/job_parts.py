@@ -13,6 +13,10 @@ parts: the job's own first story (Part 1, when it records `story`) and the jobs 
     complete  "Complete"
     set_aside "Set aside"                 discarded or archived without completing: no longer required
 
+The outcome is complete when every required part is complete, every requirement the job owns is fulfilled (its part is
+complete and its review judged its criteria Met), final verification passed on the integrated code
+(`outcome_verification`, scripts/final_check.py), and nothing is blocking. `needs_final_check` says when to run it.
+
 `ready_wave` is which waiting parts to plan now: ready, not Later, made with a story (parts from before parts kept their
 story are only planned by hand), within the cap. Pure over job dicts.
 """
@@ -72,11 +76,96 @@ def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], nu
     return {"key": "building", "label": own_label or status.replace("-", " ").capitalize() or "Building"}
 
 
+def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
+    """Whether a complete part's review says its criteria were met: reviewed, nothing unmet, no blocker."""
+    review = part.get("review_outcome") if isinstance(part.get("review_outcome"), dict) else None
+    if review is None:
+        return False, "finished without a review"
+    if review.get("needs_changes") or review.get("unmet_criteria") or review.get("has_blockers"):
+        return False, "its review found criteria not met or a blocker"
+    criteria = (part.get("story") or {}).get("acceptance_criteria") or []
+    if criteria and not review.get("met_criteria"):
+        return False, "its review didn't mark its criteria Met"
+    return True, ""
+
+
+def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
+    """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
+    fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
+    pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    requirements = [r for r in spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")]
+    if not requirements:
+        return []
+    numbered = numbers(job)
+    owners: dict[str, tuple[str, dict[str, Any]]] = {}
+    for pid, part in ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(i, find(i)) for i in part_ids(job)]:
+        for rid in ((part or {}).get("story") or {}).get("covers") or []:
+            owners.setdefault(str(rid), (pid, part))
+    rows = []
+    for req in requirements:
+        rid = str(req["id"])
+        row = {"id": rid, "text": str(req.get("text") or ""), "owner": None, "state": "unowned", "why": "No part owns it."}
+        if rid in owners:
+            pid, part = owners[rid]
+            row["owner"] = numbered.get(pid)
+            if str(part.get("status") or "") != COMPLETE:
+                row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.")
+            else:
+                ok, why = _review_evidence(part)
+                row.update(state="fulfilled" if ok else "unevidenced", why="" if ok else f"Part {numbered.get(pid)} {why}.")
+        rows.append(row)
+    return rows
+
+
+VERIFY_STALE = 3 * 3600   # a final verification "running" longer than this died with its process
+WAIT_RETRY = 10 * 60      # a check waiting for a part to be merged looks again this often
+
+
+def verification(job: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    """The job's final verification as recorded (`outcome_verification`), with `state`: none, running, waiting (for a
+    part to be merged), passed or failed."""
+    now = time.time() if now is None else now
+    record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
+    result = record.get("result")
+    if result == "running" and now - float(record.get("at") or 0) > VERIFY_STALE:
+        result = None
+    return {**record, "state": result if result in ("running", "waiting", "passed", "failed") else "none"}
+
+
+def last_completed_at(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> float:
+    """When the most recent of the job's parts (or its own part) completed, as a timestamp (0 when unknown)."""
+    from datetime import datetime
+    stamps = []
+    for part in [job] + [find(i) for i in part_ids(job)]:
+        value = (part or {}).get("completed_at")
+        try:
+            stamps.append(float(value) if isinstance(value, (int, float)) else datetime.fromisoformat(str(value)).timestamp())
+        except (TypeError, ValueError):
+            continue
+    return max(stamps or [0.0])
+
+
+def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], now: float | None = None) -> bool:
+    """Every required part complete and every requirement fulfilled, and no final verification yet for the latest of
+    them (none, or one from before a part completed since, such as a part that fixed a failure)."""
+    out = outcome(job, find, now=now)
+    if not out or not out["parts_complete"] or out["gaps"]:
+        return False
+    check = out["verification"]
+    if check["state"] == "running":
+        return False
+    if check["state"] == "waiting":
+        return (time.time() if now is None else now) - float(check.get("at") or 0) >= WAIT_RETRY
+    return check["state"] == "none" or float(check.get("at") or 0) < last_completed_at(job, find)
+
+
 def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
             own_label: Callable[[dict[str, Any]], str] = lambda part: "", now: float | None = None) -> dict[str, Any] | None:
     """The job's outcome status, or None for a job without parts: each part (number, title, state, what it waits for),
-    how many are complete of those still required, and the headline. `complete` here means every required part is
-    complete; whether the outcome is evidenced (fulfilment, final verification) comes later."""
+    each requirement and its evidence (`fulfilment`), the final verification, and the headline. `complete` only when
+    all four hold: every required part complete, every requirement fulfilled, final verification passed on the
+    integrated code, and nothing blocking (a failed check or review is blocking)."""
     ids = part_ids(job)
     if not ids:
         return None
@@ -92,9 +181,29 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                      "waits_for": [d for d in _waiting_on(part, find)], "own": part is job})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
-    complete = bool(required) and done == len(required)
-    return {"parts": rows, "done": done, "required": len(required), "complete": complete,
-            "headline": "All parts complete" if complete else f"In progress · {done} of {len(required)} parts complete"}
+    parts_complete = bool(required) and done == len(required)
+    reqs = fulfilment(job, find)
+    gaps = [r for r in reqs if r["state"] != "fulfilled"]
+    check = verification(job, now)
+    complete = parts_complete and not gaps and check["state"] == "passed"
+    if not parts_complete:
+        headline = f"In progress · {done} of {len(required)} parts complete"
+    elif gaps:
+        headline = f"All parts complete · {len(gaps)} requirement{'s' if len(gaps) != 1 else ''} not yet evidenced"
+    elif check["state"] == "failed":
+        headline = "Final verification failed"
+    elif check["state"] == "passed":
+        headline = "Complete"
+    elif check["state"] == "running":
+        headline = "All parts complete · final verification running"
+    elif check["state"] == "waiting":
+        headline = f"All parts complete · {check.get('reason') or 'final verification waiting'}"
+    else:
+        headline = "All parts complete · final verification next"
+    return {"parts": rows, "done": done, "required": len(required), "parts_complete": parts_complete,
+            "requirements": reqs, "gaps": len(gaps), "verification": check, "complete": complete,
+            "blocked": parts_complete and check["state"] == "failed",  # a fix part being built isn't blocked any more
+            "headline": headline}
 
 
 def ready_wave(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], now: float | None = None,

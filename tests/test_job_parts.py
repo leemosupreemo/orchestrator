@@ -302,10 +302,13 @@ class PartStateTests(unittest.TestCase):
         out = job_parts.outcome(building["mp"], building.get, own_label=lambda part: "Building", now=NOW)
         self.assertEqual(out["parts"][1]["label"], "Building")
 
-    def test_the_outcome_is_complete_only_when_every_required_part_is(self):
+    def test_all_parts_complete_is_not_yet_complete_without_final_verification(self):
         jobs = family(p2={"status": "completed"}, p3={"status": "completed"}, p4={"status": "archived"})
         out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
-        self.assertEqual((out["complete"], out["headline"]), (True, "All parts complete"))
+        self.assertEqual((out["parts_complete"], out["complete"], out["headline"]),
+                         (True, False, "All parts complete · final verification next"))
+        passed = {**jobs["mp"], "outcome_verification": {"result": "passed", "at": NOW}}
+        self.assertEqual(job_parts.outcome(passed, jobs.get, now=NOW)["headline"], "Complete")
         self.assertIsNone(job_parts.outcome({"job_id": "solo"}, jobs.get))
 
     def test_a_split_job_without_its_own_story_numbers_its_parts_from_one(self):
@@ -373,11 +376,16 @@ class ServerPartsTests(unittest.TestCase):
         self.assertEqual([(r["number"], r["label"]) for r in view["parts"]],
                          [(1, "Complete"), (2, "Ready to plan"), (3, "Waiting for Part 2"), (4, "Planned for later")])
 
-    def test_once_every_part_is_complete_the_job_is_done_again(self):
-        jobs = family(p2={"status": "completed"}, p3={"status": "completed"}, p4={"status": "completed"})
+    def test_once_every_part_is_complete_and_verified_the_job_is_done_again(self):
+        jobs = family(p2={"status": "completed"}, p3={"status": "completed"}, p4={"status": "completed"},
+                      mp={"outcome_verification": {"result": "passed", "at": NOW}})
         self.save(jobs, archived=("mp", "p2", "p3", "p4"))
         summary = self.server.job_summary(self.root / ".orchestrator/jobs/archive/mp.json", jobs["mp"])
-        self.assertEqual((summary["state"]["group"], summary["outcome"]["headline"]), ("done", "All parts complete"))
+        self.assertEqual((summary["state"]["group"], summary["outcome"]["headline"]), ("done", "Complete"))
+        failed = {**jobs["mp"], "outcome_verification": {"result": "failed", "at": NOW, "test_ok": False}}
+        summary = self.server.job_summary(self.root / ".orchestrator/jobs/archive/mp.json", failed)
+        self.assertEqual((summary["state"]["group"], summary["state"]["label"], summary["state"]["next"]["action"]),
+                         ("needs_you", "Final verification failed", "fix_part"))
 
     def test_a_split_job_is_in_progress_not_building(self):
         state = self.server.job_state({"status": "decomposed"}, self.root)
@@ -423,6 +431,229 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         self.assertIn('Part 1 · Play a match</span>', html)                  # the job's own part isn't a link to itself
         self.assertEqual(self.render("partOfText(arg)", {"part_of": {"number": 2, "title": "Multiplayer"}}), "Part 2 of Multiplayer")
         self.assertEqual(self.render("partsSectionHtml(arg)", None), "")
+
+
+# ---- Slice 3: fulfilment and final verification ----
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def verified_family(**over):
+    """Parts that each own a requirement, all complete and reviewed."""
+    approve = {"verdict": "approve", "needs_changes": False, "met_criteria": ["- Works: **Met**"], "unmet_criteria": []}
+    jobs = family(mp={"spec": {"functional_requirements": [{"id": "R-1", "text": "Play"}, {"id": "R-2", "text": "Rejoin"}],
+                               "acceptance_criteria": [{"text": "A full match can be played and rejoined"}]},
+                      "story": {"id": "story-1", "title": "Play a match", "covers": ["R-1"], "acceptance_criteria": ["Plays"]},
+                      "review_outcome": approve, "completed_at": NOW - 300},
+                  p2={"status": "completed", "story": {"covers": ["R-2"], "acceptance_criteria": ["Rejoins"]}, "review_outcome": approve,
+                      "completed_at": NOW - 200},
+                  p3={"status": "completed", "story": {"covers": []}, "review_outcome": approve},
+                  p4={"status": "discarded"})
+    for key, value in over.items():
+        jobs[key] = {**jobs[key], **value}
+    return jobs
+
+
+class FulfilmentTests(unittest.TestCase):
+    def test_a_requirement_is_fulfilled_by_its_parts_completed_and_approving_review(self):
+        jobs = verified_family()
+        self.assertEqual([(r["id"], r["owner"], r["state"]) for r in job_parts.fulfilment(jobs["mp"], jobs.get)],
+                         [("R-1", 1, "fulfilled"), ("R-2", 2, "fulfilled")])
+
+    def test_pending_unevidenced_and_unowned_requirements_hold_the_job(self):
+        cases = {
+            "pending": verified_family(p2={"status": "executing"}),
+            "no review": verified_family(p2={"review_outcome": None}),
+            "unmet": verified_family(p2={"review_outcome": {"needs_changes": True, "unmet_criteria": ["- Rejoins: **Not met**"]}}),
+            "not marked met": verified_family(p2={"review_outcome": {"needs_changes": False, "met_criteria": []}}),
+            "unowned": verified_family(p2={"story": {"covers": []}}),
+        }
+        states = {name: job_parts.fulfilment(jobs["mp"], jobs.get)[1] for name, jobs in cases.items()}
+        self.assertEqual({k: v["state"] for k, v in states.items()},
+                         {"pending": "pending", "no review": "unevidenced", "unmet": "unevidenced", "not marked met": "unevidenced",
+                          "unowned": "unowned"})
+        self.assertEqual(states["no review"]["why"], "Part 2 finished without a review.")
+        out = job_parts.outcome(cases["no review"]["mp"], cases["no review"].get, now=NOW)
+        self.assertEqual((out["gaps"], out["headline"]), (1, "All parts complete · 1 requirement not yet evidenced"))
+        self.assertFalse(job_parts.needs_final_check(cases["no review"]["mp"], cases["no review"].get, now=NOW))
+
+    def test_final_verification_runs_once_reruns_after_a_fix_and_waits_politely(self):
+        jobs = verified_family()
+        mp = jobs["mp"]
+        self.assertTrue(job_parts.needs_final_check(mp, jobs.get, now=NOW))
+        running = {**mp, "outcome_verification": {"result": "running", "at": NOW}}
+        self.assertFalse(job_parts.needs_final_check(running, jobs.get, now=NOW))
+        failed = {**mp, "outcome_verification": {"result": "failed", "at": NOW}}
+        self.assertTrue(job_parts.outcome(failed, jobs.get, now=NOW)["blocked"])
+        self.assertFalse(job_parts.needs_final_check(failed, jobs.get, now=NOW))
+        # A fix part: in progress, not blocked; once it completes, the check runs again.
+        fix = {"job_id": "fix", "parent_job_id": "mp", "status": "executing", "story": {"covers": []}}
+        jobs2 = {**jobs, "fix": fix, "mp": {**failed, "deferred_job_ids": failed["deferred_job_ids"] + ["fix"]}}
+        out = job_parts.outcome(jobs2["mp"], jobs2.get, now=NOW)
+        self.assertEqual((out["blocked"], out["headline"]), (False, "In progress · 3 of 4 parts complete"))
+        jobs2["fix"] = {**fix, "status": "completed", "review_outcome": {"needs_changes": False}, "completed_at": NOW + 60}
+        self.assertTrue(job_parts.needs_final_check(jobs2["mp"], jobs2.get, now=NOW + 120))
+        waiting = {**mp, "outcome_verification": {"result": "waiting", "at": NOW, "reason": "Waiting for Part 2 to be merged into main."}}
+        self.assertEqual(job_parts.outcome(waiting, jobs.get, now=NOW)["headline"], "All parts complete · Waiting for Part 2 to be merged into main.")
+        self.assertFalse(job_parts.needs_final_check(waiting, jobs.get, now=NOW + 60))
+        self.assertTrue(job_parts.needs_final_check(waiting, jobs.get, now=NOW + job_parts.WAIT_RETRY))
+
+
+class FinalCheckTests(unittest.TestCase):
+    """scripts/final_check.py over a real repository, with the checks and the reviewer stood in."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.email", "t@example.com")
+        git(self.root, "config", "user.name", "T")
+        (self.root / ".git" / "info" / "exclude").write_text(".orchestrator/\n")   # the job records aren't project code
+        (self.root / "a.txt").write_text("a")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "start")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-qb", "mp-branch")
+        commits = {}
+        for name in ("play", "rejoin"):
+            (self.root / f"{name}.txt").write_text(name)
+            git(self.root, "add", "-A")
+            git(self.root, "commit", "-qm", name)
+            commits[name] = git(self.root, "rev-parse", "HEAD")
+        self.head = commits["rejoin"]
+        self.runtime = self.root / ".orchestrator"
+        (self.runtime / "jobs").mkdir(parents=True)
+        jobs = verified_family(mp={"branch": "mp-branch", "base_branch": "main", "outcome_base": self.base,
+                                   "task_commits": {"0": commits["play"]}},
+                               p2={"task_commits": {"0": commits["rejoin"]}})
+        for job_id, job in jobs.items():
+            (self.runtime / "jobs" / f"{job_id}.json").write_text(json.dumps(job))
+        self.path = self.runtime / "jobs" / "mp.json"
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
+        import final_check
+        self.fc = final_check
+        self.patches = [patch.object(final_check, "ROOT", self.root), patch.object(final_check, "OUTPUT_DIR", self.runtime / "output"),
+                        patch.object(final_check, "PROJECT_CONFIG", SimpleNamespace(runtime_dir=self.runtime, base_branch="main"))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def run_check(self, checks=None, verdict=None):
+        calls = []
+        record = self.fc.check(self.path, now=lambda: NOW,
+                               run_checks=lambda job_id, commit: calls.append(commit) or (checks or {"build_ok": True, "test_ok": True}),
+                               review=lambda job, commit: verdict or {"verdict": "approve", "needs_changes": False})
+        return record, calls, json.loads(self.path.read_text())["outcome_verification"]
+
+    def test_parts_on_one_branch_are_checked_together_at_its_head_and_recorded(self):
+        record, calls, saved = self.run_check()
+        self.assertEqual((record["result"], record["commit"], calls, saved["result"]), ("passed", self.head, [self.head], "passed"))
+
+    def test_evidence_for_exactly_that_code_is_reused_not_run_again(self):
+        evidence = self.runtime / "output" / "p2" / "verified.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(json.dumps({"head": self.head, "changes": self.fc.CLEAN}))
+        record, calls, _ = self.run_check()
+        self.assertEqual((record["result"], record["reused"], calls), ("passed", "p2", []))
+
+    def test_failing_tests_or_a_review_that_wants_changes_fail_it(self):
+        record, _, _ = self.run_check(checks={"build_ok": True, "test_ok": False})
+        self.assertEqual((record["result"], record["review"]), ("failed", {"skipped": "The build or tests failed first."}))
+        record, _, _ = self.run_check(verdict={"verdict": "request_changes", "needs_changes": True, "feedback": "Rankings are stale."})
+        self.assertEqual(record["result"], "failed")
+
+    def test_an_unmerged_part_on_its_own_branch_is_waited_for(self):
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "checkout", "-qb", "p2-branch")
+        (self.root / "p2.txt").write_text("p2")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "p2 alone")
+        p2_commit = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "main")
+        p2 = json.loads((self.runtime / "jobs" / "p2.json").read_text())
+        (self.runtime / "jobs" / "p2.json").write_text(json.dumps({**p2, "branch": "p2-branch", "task_commits": {"0": p2_commit}}))
+        mp = json.loads(self.path.read_text())
+        self.path.write_text(json.dumps({**mp, "branch": "gone"}))     # not one branch: the base branch is where parts meet
+        record, calls, _ = self.run_check()
+        self.assertEqual((record["result"], record["reason"], calls), ("waiting", "Waiting for Part 2 to be merged into main.", []))
+
+    def test_nothing_runs_before_every_part_is_complete_and_evidenced(self):
+        p2 = json.loads((self.runtime / "jobs" / "p2.json").read_text())
+        (self.runtime / "jobs" / "p2.json").write_text(json.dumps({**p2, "review_outcome": None}))
+        record = self.fc.check(self.path)
+        self.assertEqual(record["result"], "not_ready")
+        self.assertNotIn("outcome_verification", json.loads(self.path.read_text()))
+
+    def test_the_review_sees_the_whole_change_and_the_jobs_own_criteria(self):
+        seen = {}
+
+        def reviewer(argv, **kw):
+            seen["argv"] = argv
+            job_file = Path(argv[argv.index("--job-file") + 1])
+            job_file.write_text(json.dumps({**json.loads(job_file.read_text()), "review_outcome": {"verdict": "approve", "needs_changes": False}}))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        verdict = self.fc.review(json.loads(self.path.read_text()), self.head, run=reviewer)
+        argv = seen["argv"]
+        self.assertEqual((argv[argv.index("--branch") + 1], argv[argv.index("--base") + 1]), (self.head, self.base))
+        brief = Path(argv[argv.index("--brief-file") + 1]).read_text()
+        self.assertIn("- A full match can be played and rejoined\n- R-1: Play\n- R-2: Rejoin", brief)
+        self.assertEqual(verdict["verdict"], "approve")
+        self.assertIn("skipped", self.fc.review({"job_id": "old"}, self.head, run=reviewer))   # no outcome_base: said so
+
+    def test_a_failure_becomes_a_fix_part_with_what_failed_as_done_when(self):
+        import job_actions
+        mp = json.loads(self.path.read_text())
+        self.path.write_text(json.dumps({**mp, "outcome_verification": {"result": "failed", "build_ok": True, "test_ok": True,
+                             "review": {"needs_changes": True, "feedback": "Rankings are stale after a rejoin.",
+                                        "unmet_criteria": ["- A full match can be played and rejoined: **Not met**"]}}}))
+        self.assertEqual(job_actions.fix_part(self.path), 0)
+        parent = json.loads(self.path.read_text())
+        fix = json.loads((self.runtime / "jobs" / f"{parent['deferred_job_ids'][-1]}.json").read_text())
+        self.assertEqual((fix["parent_job_id"], fix["status"], fix["story"]["acceptance_criteria"]),
+                         ("mp", "backlog", ["A full match can be played and rejoined"]))
+        self.assertIn("Rankings are stale after a rejoin.", fix["description"])
+        self.path.write_text(json.dumps({**parent, "outcome_verification": {"result": "passed"}}))
+        self.assertEqual(job_actions.fix_part(self.path), 1)                  # nothing failed: nothing to fix
+
+    def test_where_parts_start_is_recorded_when_they_are_made(self):
+        parent = {"job_id": "new", "title": "New", "base_branch": "main", "plan": {"deferred": ["Something later to do"]}}
+        living_spec.create_deferred_backlog_jobs(self.runtime, parent)
+        self.assertEqual(parent["outcome_base"], self.base)
+
+
+class FinalCheckServerTests(ServerPartsTests):
+    def test_the_background_loop_starts_final_verification_once(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        self.save(verified_family())
+        fake = SimpleNamespace(root=self.root, sessions=MagicMock(), child_env=lambda: {})
+        started = self.server.UIServer.parts_tick(fake)
+        again = self.server.UIServer.parts_tick(fake)
+        self.assertEqual((started, again), (["mp:final"], []))
+        self.assertEqual(fake.sessions.start.call_args.args[0], "final_check")
+        self.assertEqual(json.loads((self.root / ".orchestrator/jobs/archive/mp.json").read_text())["outcome_verification"]["result"], "running")
+
+
+class FinalCheckPageTests(PartsPageTests):
+    def test_the_parts_section_shows_requirements_and_final_verification(self):
+        jobs = verified_family(mp={"outcome_verification": {"result": "failed", "at": NOW, "build_ok": True, "test_ok": False}})
+        outcome = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
+        for row in outcome["parts"]:
+            row["job_id"] = row["id"]
+        html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", outcome)
+        self.assertIn("Final verification</span><span class=\"muted\">Failed: the tests fail on the combined code.", html)
+        self.assertIn('<button type="button" class="btn small" data-action="fix_part">Make a part to fix it</button>', html)
+        self.assertIn("Requirements: 2 of 2 fulfilled", html)
+        self.assertIn("R-2 · Rejoin <span class=\"muted\">(Part 2)</span>", html)
+        ready = verified_family()
+        html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", job_parts.outcome(ready["mp"], ready.get, now=NOW))
+        self.assertIn('Next. <button type="button" class="btn small" data-action="final_check">Run now</button>', html)
 
 
 if __name__ == "__main__":

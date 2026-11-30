@@ -642,12 +642,43 @@ def coverage() -> int:
 # --------------------------------------------------------------------------- CLI
 
 
+def fix_part(path: Path) -> int:
+    """A failed final verification is fixed by a new part (never a builder run on the job itself): what failed becomes
+    the part's problem and its "done when", and it is planned like any ready part."""
+    from orchestrator import living_spec
+    job = read_json(path)
+    record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
+    if record.get("result") != "failed":
+        print("Final verification hasn't failed: there's nothing to fix.")
+        return 1
+    review = record.get("review") if isinstance(record.get("review"), dict) else {}
+    problems, criteria = [], []
+    if not record.get("build_ok"):
+        problems.append("The combined code doesn't build.")
+        criteria.append("The combined code builds.")
+    elif not record.get("test_ok"):
+        problems.append("The project's tests fail on the combined code.")
+        criteria.append("The project's full test suite passes on the combined code.")
+    if record.get("error"):
+        problems.append(str(record["error"])[:600])
+    if review.get("feedback"):
+        problems.append(str(review["feedback"])[:1500])
+    criteria += [str(c).lstrip("-* ").split(":", 1)[0].strip() or str(c) for c in review.get("unmet_criteria") or []]
+    runtime = path.parent.parent if path.parent.name == "jobs" else path.parent.parent.parent
+    part_id = living_spec.add_fix_part(runtime, job, "Make the combined result pass final verification",
+                                       "\n\n".join(problems) or "Final verification failed.", criteria)
+    write_json(path, job)
+    print(f"Made part {part_id} to fix it; its plan is made automatically.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="action", required=True)
     for name, help_text in [("merge", "Merge the job's PR, clean up its branch and archive it"),
                             ("approve", "Accept architect suggestions, approve a design, or approve a plan"),
-                            ("complete", "Archive a reviewed job that has no PR to merge")]:
+                            ("complete", "Archive a reviewed job that has no PR to merge"),
+                            ("fix-part", "Make a part that fixes what the job's final verification found")]:
         sub.add_parser(name, help=help_text).add_argument("job_file")
     for name, help_text in [("discard", "Revert the job's AI changes, delete its AI branch and archive it"),
                             ("delete", "Delete a job, optionally keeping code changes and branch")]:
@@ -715,6 +746,8 @@ def main(argv: list[str] | None = None) -> int:
         return approve(path)
     if args.action == "complete":
         return complete(path)
+    if args.action == "fix-part":
+        return fix_part(path)
     if args.action in ("discard", "delete"):
         return discard(path, keep_changes=bool(getattr(args, "keep_changes", False)))
     if args.action == "revise":
