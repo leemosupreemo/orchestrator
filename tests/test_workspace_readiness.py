@@ -105,6 +105,32 @@ class ReadinessTests(unittest.TestCase):
         (self.root / "node_modules").mkdir()
         self.assertEqual(self.state(commands="npm test")["level"], "warm")
 
+    @patch.dict("os.environ", {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""})  # the SDK is looked for in this test's home
+    def test_an_android_app_needs_a_jdk_and_the_android_sdk(self):
+        self.make("settings.gradle.kts")
+        self.make("app/build.gradle.kts", 'plugins { id("com.android.application") }')
+        with_java = runner(versions={"java": 'openjdk version "21.0.2"'})
+        s = self.state(with_java, commands="./gradlew test")
+        self.assertEqual((s["level"], s["reason"]), ("cold", "Missing: android Android SDK"))
+        (self.root / "Library/Android/sdk/platforms").mkdir(parents=True)
+        self.assertEqual(self.state(with_java, commands="./gradlew test")["level"], "prepared")   # no .gradle cache yet
+        (self.root / ".gradle").mkdir()
+        self.assertEqual(self.state(with_java, commands="./gradlew test")["level"], "warm")
+        s = self.state(runner(versions={}), commands="./gradlew test")
+        self.assertEqual((s["level"], s["reason"]), ("cold", "Missing: gradle"))
+
+    def test_a_plain_jvm_project_needs_only_a_jdk(self):
+        self.make("build.gradle", "apply plugin: 'java'")
+        (self.root / ".gradle").mkdir()
+        s = self.state(runner(versions={"java": "openjdk 21"}), commands="./gradlew test")
+        self.assertEqual(([e["name"] for e in s["ecosystems"]], s["level"]), (["gradle"], "warm"))
+
+    def test_a_project_with_no_recognised_toolchain_is_never_warm(self):
+        self.make("Makefile", "test:\n\t./run-tests.sh\n")
+        s = self.state(commands="make test")
+        self.assertEqual(s["level"], "prepared")
+        self.assertIn("No toolchain Orchestrator recognises", s["reason"])
+
     def test_lockfile_changes_change_the_fingerprint(self):
         self.make("package.json", "{}")
         lock = self.make("package-lock.json", '{"v": 1}')

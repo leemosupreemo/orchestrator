@@ -1779,12 +1779,14 @@ def placement_summary(root: Path) -> dict[str, Any] | None:
         history = step_timings.load(runtime_dir(root))
         if not history:
             return None
-        jobs = []
+        now = time.time()
+        jobs = []  # recent jobs: their placement decisions, final checks and reviews
         for path in sorted(jobs_dir(root).glob("*/*.json"), key=lambda p: p.stat().st_mtime)[-300:]:
-            job = read_json_file(path)
-            if job.get("placement"):
-                jobs.append(job)
-        return placement_report.report(history, jobs, time.time())
+            if now - path.stat().st_mtime < placement_report.WINDOW_DAYS * 86400:
+                job = read_json_file(path)
+                if isinstance(job, dict) and job.get("job_id"):
+                    jobs.append(job)
+        return placement_report.report(history, jobs, now, slow=placement_report.slow_reports(runtime_dir(root)))
     except Exception:
         return None
 
@@ -6437,7 +6439,7 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             target_file.write_text(content + "\n", encoding="utf-8")
         return {"ok": True}
     elif part == "fleet":
-        op = _choice(body, "op", ["add", "remove", "toggle", "helper"])
+        op = _choice(body, "op", ["add", "remove", "toggle", "helper", "slow"])
         machines_file = runtime_dir(root) / "config" / "machines.json"
         machines_data = read_json_file(machines_file) or {}
         machines_list = list(machines_data.get("machines", []))
@@ -6486,6 +6488,15 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             target[setting] = value
             machines_data["machines"] = machines_list
             write_json_file(machines_file, machines_data)
+            return {"ok": True}
+        elif op == "slow":  # a person found this computer slow just now: a placement guardrail (placement_report.py)
+            name = _text(body, "name", required=True)
+            target = next((m for m in machines_list if m.get("name") == name), None)
+            if target is None:
+                raise UIError("No such computer.")
+            from orchestrator import placement_report, step_timings
+            computer = step_timings.computer() if target.get("execution_mode") == "local" else name
+            placement_report.report_slow(runtime_dir(root), computer, time.time())
             return {"ok": True}
     elif part == "placement":  # explain or act on placement decisions (compute placement)
         mode = _choice(body, "mode", list(PLACEMENT_MODES))

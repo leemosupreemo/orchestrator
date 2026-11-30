@@ -702,6 +702,7 @@
         <div class="row">
           ${m.mode !== "local" ? `<button type="button" class="btn small go" data-config-action="machine-install" data-name="${escapeHtml(m.name)}">Install</button>` : ""}
           <button type="button" class="btn small" data-config-action="machine-toggle" data-name="${escapeHtml(m.name)}">${m.enabled ? "Disable" : "Enable"}</button>
+          <button type="button" class="btn small" data-config-action="machine-slow" data-name="${escapeHtml(m.name)}" title="Say so when this computer is sluggish for you; Analytics shows whether it happens while it works on jobs.">Felt slow just now</button>
           ${m.mode !== "local" ? `<button type="button" class="btn small danger" data-config-action="machine-remove" data-name="${escapeHtml(m.name)}">Remove</button>` : ""}
         </div>
       </div>

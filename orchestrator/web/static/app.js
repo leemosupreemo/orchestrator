@@ -6769,7 +6769,7 @@ function placementMeasuresHtml(p) {
 
 // Signs that moving work costs more than it saves (placement_report.guardrails); flagged when any work was thrown away.
 function guardrailsHtml(g, secs) {
-  if (!g || (!g.remote_attempts && !g.repaired_here)) return "";
+  if (!g) return "";
   const parts = [];
   if (g.remote_attempts) {
     parts.push(`${g.thrown_away} of ${g.remote_attempts} tasks sent to other computers were run again here${g.thrown_away ? `, losing ${secs(g.lost_seconds)} of helper time` : ""}`);
@@ -6777,8 +6777,21 @@ function guardrailsHtml(g, secs) {
     if (g.disk_full) parts.push(`${g.disk_full} helper${g.disk_full === 1 ? "" : "s"} ran out of disk`);
     if (g.remote_failing) parts.push(`${g.remote_failing} came back failing`);
   }
-  if (g.tasks_here) parts.push(`${g.repaired_here} of ${g.tasks_here} tasks here needed a fix-up attempt`);
-  return `<div class="card-b ${g.thrown_away ? "warn-text" : "muted"}">Guardrails: ${esc(parts.join("; "))}.</div>`;
+  if (g.tasks_here && g.repaired_here) parts.push(`${g.repaired_here} of ${g.tasks_here} tasks here needed a fix-up attempt`);
+  // Regressions and unresolved reviews, for jobs that moved work next to jobs that didn't
+  const split = (o, what) => {
+    if (!o || !(o.moved?.checked || o.stayed?.checked)) return;
+    const side = (h, label) => (o[h]?.checked ? `${o[h].failed} of ${o[h].checked} ${label}` : "");
+    parts.push(`${what}: ${[side("moved", "jobs that moved work"), side("stayed", "that didn't")].filter(Boolean).join(", ")}`);
+  };
+  split(g.regressions, "tasks passed alone but not together");
+  split(g.review_unresolved, "review findings left for you");
+  const slow = Object.entries(g.slow || {}).map(([name, s]) => `${name} felt slow ${s.reports} time${s.reports === 1 ? "" : "s"} (${s.while_working} while working on a job)`);
+  if (slow.length) parts.push(slow.join(", "));
+  if (!parts.length) return "";
+  const warn = g.thrown_away || g.regressions?.moved?.failed || g.review_unresolved?.moved?.failed
+    || Object.values(g.slow || {}).some((s) => s.while_working);
+  return `<div class="card-b ${warn ? "warn-text" : "muted"}">Guardrails: ${esc(parts.join("; "))}.</div>`;
 }
 
 // Explain mode (compute placement): where a task would run best and why the other computers were left out. Shown only
@@ -14380,6 +14393,8 @@ pages.config = async (args = []) => {
             await runAction("fleet_llm_check");
           } else if (configAction === "machine-install") {
             await runAction("worker_install", {machine: name});
+          } else if (configAction === "machine-slow") {  // a placement guardrail: Analytics counts these
+            await runConfigMutation(button, {part: "fleet", body: {op: "slow", name}}, "Noted: Analytics counts it against work running there");
           } else if (configAction === "machine-toggle") {
             await runConfigMutation(button, {part: "fleet", body: {op: "toggle", name}}, "Status updated");
           } else if (configAction === "machine-remove") {

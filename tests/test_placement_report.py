@@ -1,6 +1,7 @@
 """Whether working across computers pays off: the success measures on the Analytics page."""
 import json
 import shutil
+import tempfile
 import subprocess
 import unittest
 from pathlib import Path
@@ -133,3 +134,41 @@ class OverheadGuardrailTests(unittest.TestCase):
 
     def test_no_guardrail_line_before_anything_has_run(self):
         self.assertNotIn("Guardrails", CardTests().card(placement_report.report(task("f", 1, NOW - 400, 100), [], NOW)))
+
+
+class PersonJudgedGuardrailTests(unittest.TestCase):
+    def jobs(self):
+        moved = {"placement": {"decisions": [{"task": 1, "chosen": "Mac", "ran_on": "Mac"}]}}
+        return [
+            {"job_id": "a", **moved, "final_verification": {"result": "failed"}, "review_outcome": {"needs_changes": True}, "review_fix_attempts": 1},
+            {"job_id": "b", **moved, "final_verification": {"result": "passed"}, "review_outcome": {"needs_changes": False}},
+            {"job_id": "c", "final_verification": {"result": "reused"},
+             "review_outcome": {"needs_changes": True}, "review_fix_attempts": 0},   # still being fixed automatically
+            {"job_id": "d", "placement": {"decisions": [{"task": 1, "chosen": "Pro"}]}},  # decided, stayed, never checked
+        ]
+
+    def test_regressions_and_unresolved_reviews_are_split_by_whether_work_moved(self):
+        g = placement_report.outcome_guardrails(self.jobs())
+        self.assertEqual(g["regressions"], {"moved": {"checked": 2, "failed": 1}, "stayed": {"checked": 1, "failed": 0}})
+        self.assertEqual(g["review_unresolved"], {"moved": {"checked": 2, "failed": 1}, "stayed": {"checked": 1, "failed": 0}})
+
+    def test_slow_reports_are_kept_and_matched_to_work_running_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            placement_report.report_slow(runtime, "Mac", NOW - 100)         # while Mac ran a remote task
+            placement_report.report_slow(runtime, "Mac", NOW - 50_000)      # nothing running then
+            placement_report.report_slow(runtime, "Pro", NOW - 40 * 86400)  # outside the window
+            (runtime / placement_report.SLOW_FILE).open("a").write("not json\n")
+            reports = placement_report.slow_reports(runtime)
+        self.assertEqual(len(reports), 3)
+        rows = [{"job": "j", "task": 1, "step": "remote", "ran_on": "Mac", "computer": "Pro", "at": NOW - 300, "seconds": 120}]
+        self.assertEqual(placement_report.slow_guardrail(reports, rows, NOW), {"Mac": {"reports": 2, "while_working": 1}})
+        self.assertEqual(placement_report.slow_reports(Path("/nonexistent")), [])
+
+    def test_the_card_names_them_and_flags_trouble_where_work_moved(self):
+        r = placement_report.report([], self.jobs(), NOW, slow=[{"computer": "Mac", "at": NOW - 10}])
+        html = CardTests().card({**placement_report.report(ReportTests().history(), [], NOW), "guardrails": r["guardrails"]})
+        self.assertIn("tasks passed alone but not together: 1 of 2 jobs that moved work, 0 of 1 that didn't", html)
+        self.assertIn("review findings left for you: 1 of 2 jobs that moved work", html)
+        self.assertIn("Mac felt slow 1 time (0 while working on a job)", html)
+        self.assertIn('class="card-b warn-text">Guardrails:', html)

@@ -185,6 +185,8 @@ A **workspace** is a checkout of a project on a computer that work can be leased
 | Warm | Build caches present (Unity `Library`, DerivedData, `node_modules`, Cargo, virtualenv), possibly behind the current code |
 | Ready | Warm, at or one fetch from the candidate commit, prerequisites satisfied |
 
+Toolchains recognised (`workspace_readiness.ecosystems`): Unity, .NET, Node, Python, SwiftPM, Xcode, Cargo, Go, Gradle (a JDK) and the Android SDK for an Android app. A project with none of them is Prepared at best, never Warm, since a computer's ability to build it can't be judged.
+
 Each workspace records a fingerprint of toolchain versions, dependency lockfiles and project settings; a mismatch drops it to
 Prepared. Workspaces are **leased exclusively** to one attempt at a time and keep their caches afterwards. Cleanup never
 touches a leased workspace. Start with one workspace per project per helper; add a second only when measurements show
@@ -447,7 +449,7 @@ job file format changes incompatibly during implementation.
 
 ## Measuring success
 
-**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Also built: waiting for the project folder, the recorded decisions replayed as if Act had been on (`simulate`), and alternating validation as a Trial mode (`trial`). Also built: remote overhead (the round trip beyond the helper's own run, which the helper times) and the guardrails Orchestrator can see (`guardrails`: integration failures as results that wouldn't apply, duplicate attempts and the helper time lost, fix-up attempts, disk full). Not measured: regressions, unresolved review findings and computers their people found slow, which need a person's judgement.
+**Built (in part):** the Analytics page's **Work across computers** card (`placement_report.py`): time from a job's first step to a passing result (median, slowest tenth), tasks on other computers, typical task time here and elsewhere, estimate error and the resulting margin, model first-time rates. Also built: waiting for the project folder, the recorded decisions replayed as if Act had been on (`simulate`), and alternating validation as a Trial mode (`trial`). Also built: remote overhead (the round trip beyond the helper's own run, which the helper times) and the guardrails Orchestrator can see (`guardrails`: integration failures as results that wouldn't apply, duplicate attempts and the helper time lost, fix-up attempts, disk full). And the guardrails a person or a later step judges (`outcome_guardrails`, `slow_guardrail`): regressions as a plan's final check failing after every task passed alone, review findings still standing after the automatic fix, each split between jobs that moved work and jobs that didn't; and **Felt slow just now** reports from Settings → Machines, matched to work running on that computer. Not measured: disk use beyond running out.
 
 Placement effectiveness joins the existing intent-convergence metrics on the Analytics page rather than a separate system.
 

@@ -2,11 +2,13 @@
 
 A repository often holds several toolchains (DAoC-Mobile: a Unity client, a .NET server, Python tools), so each one found
 is checked on its own: is its tool installed at the version the project needs, and are its build caches present?
+Recognised: Unity, .NET, Node, Python, Swift packages, Xcode, Cargo, Go, Gradle (a JDK) and, for an Android app, the
+Android SDK. A project with none of these is never called warm: there is no telling whether a computer can build it.
 
 | Level    | Means                                                                          |
 |----------|--------------------------------------------------------------------------------|
 | cold     | No usable git checkout of the project, or a tool it needs is missing            |
-| prepared | Checkout and tools present, but a build cache is missing (a first build is slow)|
+| prepared | Checkout and tools present, but a build cache is missing (a first build is slow), or no toolchain recognised |
 | warm     | Every build cache present (Unity Library, obj, node_modules, .venv, .build ...) |
 | ready    | Warm, clean, and at the commit the work starts from (`level_for`)              |
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -42,7 +45,9 @@ TOOL_VERSIONS = {
     "xcode": ["xcodebuild", "-version"],
     "cargo": ["cargo", "--version"],
     "go": ["go", "version"],
+    "gradle": ["java", "-version"],   # the Gradle wrapper brings Gradle itself; it needs a JDK
 }
+ANDROID_SDK_PLACES = ("ANDROID_HOME", "ANDROID_SDK_ROOT")
 
 
 def _tool_env() -> dict[str, str]:
@@ -50,6 +55,13 @@ def _tool_env() -> dict[str, str]:
     import os
     from orchestrator.ai_providers import tool_path
     return {**os.environ, "PATH": tool_path()}
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:200_000]
+    except OSError:
+        return ""
 
 
 def _first_line(run: Runner, argv: list[str], cwd: Path) -> str | None:
@@ -133,6 +145,16 @@ def ecosystems(root: Path, home: Path | None = None) -> list[dict[str, Any]]:
             found.append({"name": name, "dir": root, "needs": None,
                           "cache": None if not caches else any((root / c).is_dir() for c in caches),
                           "locks": [root / lock for lock in locks]})
+    gradle = [root / f for f in ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts") if (root / f).is_file()]
+    if gradle:  # Android and other JVM projects
+        found.append({"name": "gradle", "dir": root, "needs": None, "cache": (root / ".gradle").is_dir(),
+                      "locks": [root / "gradle" / "wrapper" / "gradle-wrapper.properties", root / "gradle" / "libs.versions.toml",
+                                *gradle]})
+        scripts = list(root.glob("*.gradle*")) + list(root.glob("*/build.gradle*"))
+        if any("com.android" in _read(f) for f in scripts):
+            sdk = next((Path(os.environ[v]) for v in ANDROID_SDK_PLACES if os.environ.get(v)), home / "Library" / "Android" / "sdk")
+            found.append({"name": "android", "dir": root, "needs": "Android SDK", "cache": None, "locks": [],
+                          "tool": str(sdk) if (sdk / "platforms").is_dir() else None})
     xcode = sorted(root.glob("*.xcworkspace")) + sorted(root.glob("*.xcodeproj"))
     if xcode:
         derived = home / "Library" / "Developer" / "Xcode" / "DerivedData"
@@ -144,7 +166,7 @@ def ecosystems(root: Path, home: Path | None = None) -> list[dict[str, Any]]:
 
 ROOT_TOOL_WORDS = {"node": ("npm", "yarn", "pnpm", "bun", "node"), "python": ("python", "pytest"), "swiftpm": ("swift",),
                    "cargo": ("cargo",), "go": ("go ",), "xcode": ("xcodebuild", "xcrun"), "dotnet": ("dotnet",),
-                   "unity": ("unity",)}
+                   "unity": ("unity",), "gradle": ("gradle",), "android": ("gradle",)}
 
 
 def configured_commands(root: Path) -> str:
@@ -179,9 +201,9 @@ def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None
     rows, locks = [], []
     for eco in found:
         name = eco["name"]
-        if name != "unity" and name not in versions:
+        if "tool" not in eco and name not in versions:
             versions[name] = _first_line(run, TOOL_VERSIONS[name], root) if name in TOOL_VERSIONS else None
-        tool = eco.get("tool") if name == "unity" else versions.get(name)
+        tool = eco.get("tool") if "tool" in eco else versions.get(name)  # Unity and the Android SDK: found on disk
         rows.append({"name": name, "dir": str(eco["dir"].relative_to(root)) or ".", "tool": tool,
                      "needs": eco.get("needs"), "cache": None if eco["cache"] is None else bool(eco["cache"])})
         locks += eco["locks"]
@@ -196,6 +218,8 @@ def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None
     cold_caches = [r for r in counted if r["cache"] is False]
     if missing:
         level, reason = "cold", "Missing: " + ", ".join(r["name"] + (f" {r['needs']}" if r["needs"] else "") for r in missing)
+    elif not counted:  # nothing recognised: can't tell whether this computer can build it, so not "warm"
+        level, reason = "prepared", "No toolchain Orchestrator recognises here, so it can't tell whether this computer has what the build needs."
     elif cold_caches:
         level, reason = "prepared", "No build cache yet: " + ", ".join(f"{r['name']} ({r['dir']})" for r in cold_caches)
     else:

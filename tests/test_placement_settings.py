@@ -64,6 +64,17 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("verification_mode", json.loads((self.root / ".orchestrator/project.json").read_text()))
 
 
+class SlowReportTests(SettingsTests):
+    def test_saying_a_computer_felt_slow_is_kept_for_analytics(self):
+        from orchestrator import placement_report, step_timings
+        server.config_update(self.root, "fleet", {"op": "slow", "name": "Mac"})
+        server.config_update(self.root, "fleet", {"op": "slow", "name": "local"})       # this computer: by its own name
+        reports = placement_report.slow_reports(self.root / ".orchestrator")
+        self.assertEqual([r["computer"] for r in reports], ["Mac", step_timings.computer()])
+        with self.assertRaises(server.UIError):
+            server.config_update(self.root, "fleet", {"op": "slow", "name": "Nowhere"})
+
+
 class CheckEditorTests(unittest.TestCase):
     def test_editing_a_check_keeps_its_can_run_elsewhere_flag(self):
         self.assertTrue(test_commands.entry_from_form({"name": "a", "command": "x", "parallel_verify": "on"})["parallel_verify"])
@@ -91,6 +102,7 @@ console.log(JSON.stringify(ConfigurationPages.render('fleet', JSON.parse(process
         self.assertIn('data-helper-setting="takes_jobs" data-name="Mac">', html)        # unticked
         self.assertNotIn('data-name="local" ', html.split("data-helper-setting")[0][-40:])
         self.assertEqual(html.count("data-helper-setting="), 3)                         # only the SSH worker has them
+        self.assertEqual(html.count('data-config-action="machine-slow"'), 2)             # every computer, this one too
 
     def test_the_check_editor_has_the_can_run_elsewhere_box(self):
         app = (STATIC / "app.js").read_text()

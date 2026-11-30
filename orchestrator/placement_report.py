@@ -12,12 +12,17 @@ decisions; nothing is estimated or sent anywhere.
 - Estimates: placement's typical error (calibration.py) and the margin it sets.
 - Models: each model's first-time pass rate on this project (model_stats.py).
 - Guardrails: work on other computers thrown away (results that wouldn't apply here, timeouts, set-aside results,
-  full disks) and the helper time lost; tasks needing a fix-up attempt here; remote tasks that came back failing.
+  full disks) and the helper time lost; tasks needing a fix-up attempt here; remote tasks that came back failing;
+  regressions (a plan's tasks passed one by one but not together: its final check failed) and review findings left
+  unresolved after the automatic fix, each for jobs that moved work and jobs that didn't; and the times a person said a
+  computer felt slow (Settings -> Machines), with how many came while it was working on a job.
 - If Act had been on: the recorded decisions replayed (`simulate`), and in Trial mode the measured time to a result of
   the jobs that acted next to those that didn't (`trial`).
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -31,7 +36,8 @@ def _percentile(values: list[float], share: float) -> float:
     return ordered[min(len(ordered) - 1, int(round(share * (len(ordered) - 1))))]
 
 
-def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float) -> dict[str, Any]:
+def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float,
+           slow: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     recent = [r for r in history if now - float(r.get("at") or 0) < WINDOW_DAYS * 86400]
     spans: dict[str, list[float]] = {}
     passed_at: dict[str, float] = {}
@@ -80,7 +86,8 @@ def report(history: list[dict[str, Any]], jobs: list[dict[str, Any]], now: float
         "estimates_compared": len(compared),
         "typical_error": round(median(r["error"] for r in compared), 3) if compared else None,
         "margin_share": calibration.margin_share(compared),
-        "guardrails": guardrails(recent),
+        "guardrails": {**guardrails(recent), **outcome_guardrails(jobs),
+                       "slow": slow_guardrail(slow or [], recent, now)},
         "if_act": simulate(jobs),
         "trial": trial(jobs, by_job),
         "models": sorted(({"model": model, "level": level, **stats} for model, levels in record.items()
@@ -133,8 +140,7 @@ def trial(jobs: list[dict[str, Any]], to_result: dict[str, float]) -> dict[str, 
 
 
 def guardrails(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Signs that moving work costs more than it saves. Not measured here: regressions, unresolved review findings and
-    computers their people found slow, which need a person's judgement."""
+    """Signs, from step timings, that moving work costs more than it saves."""
     lost = [r for r in rows if r.get("step") == "remote_fallback"]
     reasons: dict[str, int] = {}
     for r in lost:
@@ -154,3 +160,76 @@ def guardrails(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "repaired_here": len(repaired & here_tasks), "tasks_here": len(here_tasks),
         "remote_failing": sum(1 for r in remote if not r.get("ok")),
     }
+
+
+SLOW_FILE = "slow_reports.jsonl"
+SLOW_NEAR = 600   # a report counts against work that ran within ten minutes of it
+
+
+def moved_work(job: dict[str, Any]) -> bool:
+    """Whether any of the job's tasks ran on another computer (`ran_on` is set only then)."""
+    return any(d.get("ran_on") for d in (job.get("placement") or {}).get("decisions") or [])
+
+
+def outcome_guardrails(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Regressions and unresolved review findings, for jobs that moved work and jobs that didn't, so a rise that comes
+    with moving work shows. `{moved|stayed: {"checked": n, "failed": n}}`."""
+    regressions = {"moved": {"checked": 0, "failed": 0}, "stayed": {"checked": 0, "failed": 0}}
+    reviews = {"moved": {"checked": 0, "failed": 0}, "stayed": {"checked": 0, "failed": 0}}
+    for job in jobs:
+        half = "moved" if moved_work(job) else "stayed"
+        final = (job.get("final_verification") or {}).get("result")
+        if final in ("passed", "failed", "reused"):
+            regressions[half]["checked"] += 1
+            regressions[half]["failed"] += final == "failed"
+        outcome = job.get("review_outcome")
+        if isinstance(outcome, dict):
+            reviews[half]["checked"] += 1
+            # still needing changes after the one automatic fix: left for a person
+            reviews[half]["failed"] += bool(outcome.get("needs_changes")) and int(job.get("review_fix_attempts") or 0) >= 1
+    return {"regressions": regressions, "review_unresolved": reviews}
+
+
+def report_slow(runtime: Path, computer: str, now: float) -> None:
+    """Note that a person found `computer` slow just now (kept on this computer only)."""
+    file = runtime / SLOW_FILE
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(file, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"at": round(now, 1), "computer": computer}) + "\n")
+
+
+def slow_reports(runtime: Path) -> list[dict[str, Any]]:
+    try:
+        lines = (runtime / SLOW_FILE).read_text(encoding="utf-8").splitlines()[-500:]
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("computer"):
+            found.append(row)
+    return found
+
+
+def slow_guardrail(reports: list[dict[str, Any]], rows: list[dict[str, Any]], now: float) -> dict[str, dict[str, int]]:
+    """{computer: {"reports": n, "while_working": n}}: how often a person found it slow, and how many of those came
+    while it was working on a job (a step ran there within SLOW_NEAR seconds)."""
+    busy: dict[str, list[tuple[float, float]]] = {}
+    for row in rows:
+        where = row.get("ran_on") if row.get("step") in ("remote", "remote_fallback") else row.get("computer")
+        if where and row.get("step") != "wait":
+            at, seconds = float(row.get("at") or 0), float(row.get("seconds") or 0)
+            busy.setdefault(str(where), []).append((at - seconds, at + seconds))  # `at` may be a step's start or end
+    found: dict[str, dict[str, int]] = {}
+    for report in reports:
+        at = float(report.get("at") or 0)
+        if now - at >= WINDOW_DAYS * 86400:
+            continue
+        entry = found.setdefault(str(report["computer"]), {"reports": 0, "while_working": 0})
+        entry["reports"] += 1
+        entry["while_working"] += any(start - SLOW_NEAR <= at <= end + SLOW_NEAR
+                                      for start, end in busy.get(str(report["computer"]), []))
+    return found
