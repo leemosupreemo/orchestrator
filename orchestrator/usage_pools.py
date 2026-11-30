@@ -15,7 +15,9 @@ Identity sources, preferring each tool's own commands:
 - Claude Code: `claude auth status --json` (sign-in method, API provider, organisation).
 - Codex: `~/.codex/auth.json` (`auth_mode`, and the ChatGPT account id when signed in with ChatGPT).
 - Gemini CLI: the Google sign-in in `~/.gemini` (auth type from `settings.json`, account from `google_accounts.json`).
-- Everything else: unknown, for the person to group by hand. That includes API keys, OpenCode, Poolside, Copilot, and
+- Everything else: unknown, until the person groups it by hand on the Computers page ("same subscription"). The control
+  plane then hands each grouped computer an opaque pool id for that tool (`manual_path`), used while the tool is signed in;
+  a detected identity always wins over a hand-made group. That includes API keys, OpenCode, Poolside, Copilot, and
   Antigravity, which keeps its sign-in in its own store: the Gemini CLI's account file may be a different Google account,
   and a wrong match would hold a subscription that still has usage.
 Ollama runs on this computer and has no pool.
@@ -57,6 +59,43 @@ def store_secret(value: bytes, home: Path | None = None) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(value.hex())
     os.replace(path.with_suffix(".tmp"), path)
+
+
+def manual_path(home: Path | None = None) -> Path:
+    return (home or Path.home()) / ".orchestrator" / "pool_manual.json"
+
+
+def load_manual(home: Path | None = None) -> dict[str, str]:
+    """{tool: pool id} for the tools the person grouped by hand."""
+    try:
+        data = json.loads(manual_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return _valid_manual(data)
+
+
+def _valid_manual(data: Any) -> dict[str, str]:
+    import re
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and re.fullmatch(r"[a-z0-9_-]{1,20}", k)
+            and isinstance(v, str) and re.fullmatch(r"pool_[0-9a-f]{32}", v)}
+
+
+def save_manual(reply: Any, home: Path | None = None) -> bool:
+    """Keep the hand-made groups the heartbeat reply carries (an empty one clears them). True when they changed."""
+    if not isinstance(reply, dict) or "manual" not in reply:
+        return False
+    groups = _valid_manual(reply.get("manual"))
+    if groups == load_manual(home):
+        return False
+    path = manual_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(groups), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+    return True
 
 
 def new_secret() -> bytes:
@@ -118,17 +157,23 @@ def pool_id(secret: bytes, provider: str, auth_type: str, scope: str, account: s
 
 
 def pools(clis: list[str], run: Runner = subprocess.run, home: Path | None = None,
-          secret: bytes | None = None) -> dict[str, dict[str, Any]]:
-    """For each signed-in CLI: {"id": pool id or None, "how": "local" | "auto" | "unknown"}.
+          secret: bytes | None = None, manual: dict[str, str] | None = None) -> dict[str, dict[str, Any]]:
+    """For each signed-in CLI: {"id": pool id or None, "how": "local" | "auto" | "manual" | "unknown"}.
     "unknown" covers both an identity the tool doesn't expose and a computer that has no pool secret yet."""
     secret = load_secret(home) if secret is None else secret
+    manual = load_manual(home) if manual is None else manual
     found: dict[str, dict[str, Any]] = {}
     for cli in clis:
         if cli in LOCAL_CLIS:
             found[cli] = {"id": None, "how": "local"}
             continue
         ident = identity(cli, run, home) if secret else None
-        found[cli] = {"id": pool_id(secret, cli, *ident), "how": "auto"} if ident else {"id": None, "how": "unknown"}
+        if ident:
+            found[cli] = {"id": pool_id(secret, cli, *ident), "how": "auto"}
+        elif manual.get(cli):
+            found[cli] = {"id": manual[cli], "how": "manual"}
+        else:
+            found[cli] = {"id": None, "how": "unknown"}
     return found
 
 

@@ -165,3 +165,43 @@ class SharedHoldTests(unittest.TestCase):
             self.assertEqual(project_chat.usage_holds(now=1000.0)[0]["until"], 5000.0)
             self.assertEqual(project_chat.record_shared_hold("claude", 3000.0, "Air", now=1000.0)["until"], 5000.0)
             self.assertIsNone(project_chat.record_shared_hold("claude", 500.0, "Air", now=1000.0))
+
+
+class ManualGroupTests(unittest.TestCase):
+    GROUP = "pool_" + "e" * 32
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_tool_grouped_by_hand_uses_the_groups_pool(self):
+        self.assertTrue(usage_pools.save_manual({"manual": {"agy": self.GROUP}}, self.home))
+        found = usage_pools.pools(["agy", "opencode"], claude(SIGNED_IN), self.home, SECRET)
+        self.assertEqual(found["agy"], {"id": self.GROUP, "how": "manual"})
+        self.assertEqual(found["opencode"], {"id": None, "how": "unknown"})
+        self.assertEqual(usage_pools.manual_path(self.home).stat().st_mode & 0o777, 0o600)
+
+    def test_a_detected_subscription_wins_over_a_hand_made_group(self):
+        usage_pools.save_manual({"manual": {"claude": self.GROUP}}, self.home)
+        self.assertEqual(usage_pools.pools(["claude"], claude(SIGNED_IN), self.home, SECRET)["claude"]["how"], "auto")
+
+    def test_an_empty_reply_clears_the_groups_and_only_changes_count(self):
+        usage_pools.save_manual({"manual": {"agy": self.GROUP}}, self.home)
+        self.assertFalse(usage_pools.save_manual({"manual": {"agy": self.GROUP}}, self.home))  # unchanged
+        self.assertFalse(usage_pools.save_manual({"holds": {}}, self.home))                    # no word on groups
+        self.assertEqual(usage_pools.load_manual(self.home), {"agy": self.GROUP})
+        self.assertTrue(usage_pools.save_manual({"manual": {}}, self.home))
+        self.assertEqual(usage_pools.load_manual(self.home), {})
+
+    def test_malformed_groups_are_ignored(self):
+        usage_pools.save_manual({"manual": {"agy": "not-a-pool", "../x": self.GROUP, "pool": self.GROUP}}, self.home)
+        self.assertEqual(usage_pools.load_manual(self.home), {"pool": self.GROUP})
+
+    def test_a_hand_made_group_is_reported_so_holds_are_shared(self):
+        ai = {"tools": [{"cli": "agy", "pool": {"id": self.GROUP, "how": "manual"}}],
+              "holds": [{"family": "gemini", "kind": "usage", "until": 700.0}]}
+        report = usage_pools.report(ai, False, lambda cli: {"gemini"} if cli == "agy" else set())
+        self.assertEqual(report, {"ids": [self.GROUP], "holds": {self.GROUP: 700.0}, "want_secret": False})

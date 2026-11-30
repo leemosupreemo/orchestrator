@@ -1164,24 +1164,24 @@ class UsagePoolTests(PlaneCase):
     def test_a_hold_on_one_computer_reaches_the_others_in_the_same_pool(self):
         pro, air, mini = self.pair(name="Pro"), self.pair(name="Air"), self.pair(name="Mini")
         until = self.clock.t + 3600
-        self.assertNotIn("pools", self.beat_pools(*pro, {"ids": [self.POOL], "holds": {self.POOL: until}}))
+        self.assertEqual(set(self.beat_pools(*pro, {"ids": [self.POOL], "holds": {self.POOL: until}}).get("pools", {})) - {"manual"}, set())
         self.assertEqual(self.beat_pools(*air, {"ids": [self.POOL]})["pools"]["holds"],
                          {self.POOL: {"until": until, "name": "Pro"}})
-        self.assertNotIn("pools", self.beat_pools(*mini, {"ids": [self.OTHER]}))  # a different subscription
+        self.assertNotIn("holds", self.beat_pools(*mini, {"ids": [self.OTHER]})["pools"])  # a different subscription
         self.clock.t = until + 1
-        self.assertNotIn("pools", self.beat_pools(*air, {"ids": [self.POOL]}))  # expired
+        self.assertNotIn("holds", self.beat_pools(*air, {"ids": [self.POOL]})["pools"])  # expired
 
     def test_another_account_never_sees_the_hold(self):
         pro = self.pair(name="Pro")
         bob = self.pair(user="bob-token", name="Bob's Mac")
         self.beat_pools(*pro, {"ids": [self.POOL], "holds": {self.POOL: self.clock.t + 600}})
-        self.assertNotIn("pools", self.beat_pools(*bob, {"ids": [self.POOL]}))
+        self.assertEqual(set(self.beat_pools(*bob, {"ids": [self.POOL]}).get("pools", {})) - {"manual"}, set())
 
     def test_bad_ids_far_holds_and_unreported_pools_are_ignored(self):
         pro, air = self.pair(name="Pro"), self.pair(name="Air")
         self.beat_pools(*pro, {"ids": ["pool_XYZ", self.POOL], "holds": {
             "pool_XYZ": self.clock.t + 60, self.OTHER: self.clock.t + 60, self.POOL: self.clock.t + 30 * 86400}})
-        self.assertNotIn("pools", self.beat_pools(*air, {"ids": [self.POOL, self.OTHER]}))
+        self.assertEqual(set(self.beat_pools(*air, {"ids": [self.POOL, self.OTHER]}).get("pools", {})) - {"manual"}, set())
         self.assertIsNone(self.store.get("usage_pools", "u-alice"))
 
     def test_every_computer_on_the_account_gets_the_same_secret_and_only_when_asking(self):
@@ -1189,7 +1189,7 @@ class UsagePoolTests(PlaneCase):
         first = self.beat_pools(*pro, {"ids": [], "want_secret": True})["pools"]["secret"]
         self.assertRegex(first, r"^[0-9a-f]{64}$")
         self.assertEqual(self.beat_pools(*air, {"ids": [], "want_secret": True})["pools"]["secret"], first)
-        self.assertNotIn("pools", self.beat_pools(*air, {"ids": []}))
+        self.assertEqual(set(self.beat_pools(*air, {"ids": []}).get("pools", {})) - {"manual"}, set())
         bob = self.pair(user="bob-token", name="Bob's Mac")
         self.assertNotEqual(self.beat_pools(*bob, {"want_secret": True})["pools"]["secret"], first)
 
@@ -1240,3 +1240,63 @@ class InventoryTests(PlaneCase):
     def test_a_computer_that_sends_no_inventory_keeps_an_empty_one(self):
         self.beat(*self.pair())
         self.assertEqual(self.listed(), {})
+
+
+class PoolGroupTests(PlaneCase):
+    """For a tool whose subscription can't be detected, the owner groups the computers that share one."""
+
+    def link(self, path, tool, ids, user="alice-token"):
+        return self.call("POST", f"/cp/pools/{path}", {"tool": tool, "machine_ids": ids}, user=user)
+
+    def manual(self, machine, secret):
+        return self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "pools": {"ids": []}},
+                         machine_auth=f"Machine {machine}:{secret}")[1]["pools"]["manual"]
+
+    def groups(self, machine_id):
+        machines = self.call("GET", "/cp/machines", user="alice-token")[1]["machines"]
+        return next(m["pool_groups"] for m in machines if m["id"] == machine_id)
+
+    def test_grouped_computers_get_the_same_opaque_pool_for_that_tool_only(self):
+        pro, air, mini = self.pair(name="Pro"), self.pair(name="Air"), self.pair(name="Mini")
+        self.assertEqual(self.link("link", "agy", [pro[0], air[0]])[0], 200)
+        on_pro, on_air, on_mini = self.manual(*pro), self.manual(*air), self.manual(*mini)
+        self.assertEqual(on_pro, on_air)
+        self.assertRegex(on_pro["agy"], r"^pool_[0-9a-f]{32}$")
+        self.assertEqual(on_mini, {})
+        self.assertEqual(set(self.groups(pro[0])), {"agy"})
+
+    def test_relinking_moves_a_computer_and_unlinking_leaves_no_group_of_one(self):
+        pro, air, mini = self.pair(name="Pro"), self.pair(name="Air"), self.pair(name="Mini")
+        self.link("link", "agy", [pro[0], air[0]])
+        first = self.manual(*pro)["agy"]
+        self.link("link", "agy", [air[0], mini[0]])
+        self.assertEqual(self.manual(*pro), {})            # Pro was left alone in the old group, which is dropped
+        self.assertEqual(self.manual(*air), self.manual(*mini))
+        self.assertNotEqual(self.manual(*air)["agy"], first)
+        self.link("unlink", "agy", [air[0]])
+        self.assertEqual((self.manual(*air), self.manual(*mini)), ({}, {}))
+
+    def test_removing_a_computer_takes_it_out_of_its_groups(self):
+        pro, air, mini = self.pair(name="Pro"), self.pair(name="Air"), self.pair(name="Mini")
+        self.link("link", "opencode", [pro[0], air[0], mini[0]])
+        self.call("POST", "/cp/machines/remove", {"machine_id": mini[0]}, user="alice-token")
+        self.assertEqual(self.manual(*pro), self.manual(*air))
+        self.assertIn("opencode", self.manual(*pro))
+        stored = self.store.get("pool_groups", "u-alice")["groups"]
+        self.assertTrue(all(mini[0] not in g["machines"] for g in stored.values()))
+
+    def test_only_the_owners_computers_and_real_requests_are_accepted(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        bob = self.pair(user="bob-token", name="Bob's Mac")
+        self.assertEqual(self.link("link", "agy", [pro[0], bob[0]])[0], 404)
+        self.assertEqual(self.link("link", "agy", [pro[0]])[0], 400)
+        self.assertEqual(self.link("link", "../x", [pro[0], air[0]])[0], 400)
+        self.assertEqual(self.link("link", "agy", [pro[0], air[0]], user="bob-token")[0], 404)
+        self.assertIsNone(self.store.get("pool_groups", "u-alice"))
+
+    def test_another_account_with_the_same_group_shape_gets_different_pools(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        b1, b2 = self.pair(user="bob-token", name="B1"), self.pair(user="bob-token", name="B2")
+        self.link("link", "agy", [pro[0], air[0]])
+        self.link("link", "agy", [b1[0], b2[0]], user="bob-token")
+        self.assertNotEqual(self.manual(*pro)["agy"], self.manual(*b1)["agy"])

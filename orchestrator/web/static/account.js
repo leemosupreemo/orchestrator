@@ -81,6 +81,39 @@
     return {offer, problems};
   }
 
+  // Tools whose subscription the computers couldn't recognise (Antigravity, OpenCode, Poolside, an API key), signed in on two
+  // or more computers: the person says whether they share one, so usage limits are shared like detected ones.
+  function subscriptionRows(machines, now = Date.now() / 1000) {
+    const byTool = {};
+    for (const m of machines || []) {
+      const inv = m.inventory;
+      if (!m.online || !inv?.at || now - inv.at > STALE_OFFER) continue;
+      for (const t of inv.tools || []) {
+        if (t.signed_in && t.kind !== "local" && (t.pool === "unknown" || t.pool === "manual")) (byTool[t.id] ||= []).push(m);
+      }
+    }
+    return Object.entries(byTool).filter(([, list]) => list.length >= 2).map(([tool, list]) => {
+      const groups = list.map((m) => m.pool_groups?.[tool] || "");
+      return {tool, label: TOOL_LABELS[tool] || tool, machines: list.map((m) => ({id: m.id, name: m.name})),
+              shared: !!groups[0] && groups.every((g) => g === groups[0])};
+    });
+  }
+
+  function renderSubscriptions(machines, now) {
+    const rows = subscriptionRows(machines, now);
+    if (!rows.length) return "";
+    const names = (list) => list.length === 2 ? `${list[0].name} and ${list[1].name}` : `${list.slice(0, -1).map((m) => m.name).join(", ")} and ${list.at(-1).name}`;
+    return `<details class="fold account-subscriptions" data-account-expansion="subscriptions"${rows.some((r) => !r.shared) ? " open" : ""}>
+      <summary>AI subscriptions</summary>
+      <p class="muted">Orchestrator can't tell whether these computers use the same subscription. If they do, say so: when one runs out of usage, the others wait for the reset too.</p>
+      <ul class="account-subscription-list">${rows.map((r) => {
+        const ids = escapeHtml(r.machines.map((m) => m.id).join(","));
+        return `<li><span>${escapeHtml(r.label)} on ${escapeHtml(names(r.machines))}: <strong>${r.shared ? "same subscription" : "not shared"}</strong></span>
+          <button type="button" class="btn small ghost" data-account-action="${r.shared ? "pool-unlink" : "pool-link"}" data-tool="${escapeHtml(r.tool)}" data-ids="${ids}">${r.shared ? "Separate subscriptions" : "Same subscription"}</button></li>`;
+      }).join("")}</ul>
+    </details>`;
+  }
+
   function isHosted(origin = root.location?.origin) {
     if (HOSTED_ORIGINS.includes(origin)) return true;
     try {
@@ -443,7 +476,7 @@
           : "Private and secure by design. Orchestrator runs on your own computer: your code, model subscriptions and connected apps stay there. Add it once and use it from anywhere."}</p>
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
-      ${list.length ? `<div class="account-machines">${rows}</div>
+      ${list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
         <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : askIdea ? ideaStep() : ideaRecap + renderMacSetup(release)}
       ${macAppReleased ? `<details class="fold account-add"><summary>Add a Mac nobody sits at</summary>${addMacSteps()}</details>` : ""}
       <p class="muted account-foot">Signed in as ${escapeHtml(email)} · <button type="button" class="linklike" data-account-action="sign-out">Sign out</button></p>
@@ -543,6 +576,6 @@
     enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineStatus,
     safeFunnelSetupURL, connectionStatus, renderConnectionProgress,
-    renderMachines, offerLines, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
+    renderMachines, offerLines, subscriptionRows, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

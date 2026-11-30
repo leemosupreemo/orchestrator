@@ -7602,10 +7602,11 @@ class UIServer(ThreadingHTTPServer):
                     try:  # the account's pool secret, and usage another computer on the same subscription used up
                         from orchestrator import inventory, usage_pools
                         had_secret = usage_pools.load_secret() is not None
+                        regrouped = usage_pools.save_manual(reply["pools"])  # tools the owner grouped by hand
                         if held := usage_pools.apply_reply(reply["pools"], inventory.load().get("ai") or {}):
                             print(f"  Out of usage on another computer (same subscription): {', '.join(sorted(set(held)))}", flush=True)
-                        if not had_secret and usage_pools.load_secret() is not None:
-                            inventory.path().unlink(missing_ok=True)  # recompute pool ids with the secret on the next beat
+                        if regrouped or (not had_secret and usage_pools.load_secret() is not None):
+                            inventory.path().unlink(missing_ok=True)  # recompute pool ids on the next beat
                     except Exception:
                         pass
                 if isinstance(reply, dict) and state_ref.behind(roots, reply.get("state_heads")) and getattr(self, "wake_state_sync", None):

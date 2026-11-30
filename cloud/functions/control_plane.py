@@ -533,7 +533,7 @@ class ControlPlane:
         else:  # the usual heartbeat: only read, no transaction every ten seconds
             holds = {k: v for k, v in (((self.store.get("usage_pools", machine["owner_uid"]) or {}).get("holds") or {}) if ids else {}).items()
                      if isinstance(v, dict) and float(v.get("until") or 0) > now}
-        reply: dict[str, Any] = {}
+        reply: dict[str, Any] = {"manual": self._manual_pools(machine_id, machine["owner_uid"])}
         theirs = {k: {"until": v["until"], "name": v.get("name", "")} for k, v in holds.items()
                   if k in ids and v.get("machine_id") != machine_id}
         if theirs:
@@ -546,6 +546,77 @@ class ControlPlane:
                 return {"owner_uid": machine["owner_uid"], "secret": value, "created": now}, value
             reply["secret"] = self.store.mutate("pool_secrets", machine["owner_uid"], make)
         return reply
+
+    # -- usage pools grouped by hand: for an AI tool whose subscription a computer can't read (Antigravity, OpenCode, Poolside,
+    # an API key), the owner says which computers share one. Each group gets an opaque pool id the computers use like a
+    # detected one. Kept per owner in `pool_groups`: {"groups": {group id: {"tool", "machines": [ids], "at"}}}.
+
+    def _groups(self, owner_uid: str) -> dict[str, dict[str, Any]]:
+        groups = (self.store.get("pool_groups", owner_uid) or {}).get("groups") or {}
+        return {k: v for k, v in groups.items() if isinstance(v, dict) and isinstance(v.get("machines"), list)}
+
+    def _machine_groups(self, machine_id: str, owner_uid: str) -> dict[str, str]:
+        """{tool: group id} for the groups this computer is in."""
+        return {g["tool"]: gid for gid, g in self._groups(owner_uid).items() if machine_id in g["machines"]}
+
+    def _manual_pools(self, machine_id: str, owner_uid: str) -> dict[str, str]:
+        """{tool: pool id} for this computer's groups. The id is derived from the owner and group, never from an account."""
+        return {tool: "pool_" + hashlib.sha256(f"{owner_uid}:{gid}".encode()).hexdigest()[:32]
+                for tool, gid in self._machine_groups(machine_id, owner_uid).items()}
+
+    def _pool_request(self, user: dict[str, Any], body: dict[str, Any]) -> tuple[str, list[str]]:
+        tool = str(body.get("tool") or "")
+        if not re.fullmatch(r"[a-z0-9_-]{1,20}", tool):
+            raise ControlError("Say which AI tool.")
+        ids = body.get("machine_ids")
+        if not isinstance(ids, list) or not ids or len(ids) > 32:
+            raise ControlError("Say which computers.")
+        for machine_id in ids:
+            self._owned(user, machine_id)
+        return tool, sorted({str(i) for i in ids})
+
+    def _set_groups(self, owner_uid: str, change: Callable[[dict[str, dict[str, Any]]], None]) -> None:
+        def transform(doc):
+            groups = {k: v for k, v in ((doc or {}).get("groups") or {}).items() if isinstance(v, dict)}
+            change(groups)
+            groups = {k: v for k, v in groups.items() if len(v.get("machines") or []) >= 2}  # one computer shares nothing
+            return {"owner_uid": owner_uid, "groups": groups}, None
+        self.store.mutate("pool_groups", owner_uid, transform)
+
+    def link_pool(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        """These computers use the same subscription for `tool`: one group, taking them out of any other for that tool."""
+        tool, ids = self._pool_request(user, body)
+        if len(ids) < 2:
+            raise ControlError("Choose at least two computers that share the subscription.")
+
+        def change(groups):
+            for group in groups.values():
+                if group.get("tool") == tool:
+                    group["machines"] = [m for m in group["machines"] if m not in ids]
+            groups[secrets.token_hex(8)] = {"tool": tool, "machines": ids, "at": self.now()}
+        self._set_groups(user["uid"], change)
+        return {"ok": True}
+
+    def unlink_pool(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        """These computers don't share `tool`'s subscription (with each other or anyone): out of their groups."""
+        tool, ids = self._pool_request(user, body)
+
+        def change(groups):
+            for group in groups.values():
+                if group.get("tool") == tool:
+                    group["machines"] = [m for m in group["machines"] if m not in ids]
+        self._set_groups(user["uid"], change)
+        return {"ok": True}
+
+    def _drop_from_groups(self, machine_id: str) -> None:
+        machine = self.store.get("machines", machine_id)
+        if not machine:
+            return
+
+        def change(groups):
+            for group in groups.values():
+                group["machines"] = [m for m in group["machines"] if m != machine_id]
+        self._set_groups(machine["owner_uid"], change)
 
     def _new_connection_command(self, action: str) -> dict[str, Any]:
         now = self.now()
@@ -971,7 +1042,8 @@ class ControlPlane:
                 "capabilities": self._capabilities(machine.get("capabilities")),
                 "update_operation": self._update_operation(machine_id),
                 "readiness": machine.get("readiness") or {},
-                "inventory": machine.get("inventory") or {}}
+                "inventory": machine.get("inventory") or {},
+                "pool_groups": self._machine_groups(machine_id, machine["owner_uid"])}
 
     def _owned(self, user: dict[str, Any], machine_id: Any) -> tuple[str, dict[str, Any]]:
         machine_id = str(machine_id or "")
@@ -991,6 +1063,7 @@ class ControlPlane:
         return {"ok": True}
 
     def _remove(self, machine_id: str) -> None:
+        self._drop_from_groups(machine_id)  # first: it reads the machine's owner
         self.store.delete("machine_secrets", machine_id)
         self.store.delete("machines", machine_id)
         self.store.delete("machine_snapshots", machine_id)
@@ -1173,6 +1246,8 @@ class ControlPlane:
                 ("POST", "/pair/claim"): self.claim_pairing,
                 ("GET", "/machines"): lambda user, _body: self.list_machines(user),
                 ("POST", "/machines/remove"): self.remove_machine,
+                ("POST", "/pools/link"): self.link_pool,
+                ("POST", "/pools/unlink"): self.unlink_pool,
                 ("POST", "/machine/ticket"): self.issue_ticket,
                 ("POST", "/machine/snapshot"): self.get_snapshot,
                 ("POST", "/push/register"): self.register_device,

@@ -2554,6 +2554,15 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
         toast(`Removed ${button.dataset.name}`);
         openAccount({ list: true });
       } catch (err) { toast(err.message, true); button.disabled = false; }
+    } else if (action === "pool-link" || action === "pool-unlink") {
+      button.disabled = true;
+      try {
+        await cpApi(action === "pool-link" ? "pools/link" : "pools/unlink", { method: "POST", body: {
+          tool: button.dataset.tool, machine_ids: button.dataset.ids.split(","),
+        } });
+        toast(action === "pool-link" ? "Usage limits are shared between these computers now" : "These computers keep their own usage limits now");
+        openAccount({ list: true });
+      } catch (err) { toast(err.message, true); button.disabled = false; }
     } else if (action === "repair-connection" || action === "setup-funnel") {
       button.disabled = true;
       try {

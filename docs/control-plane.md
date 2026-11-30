@@ -58,6 +58,14 @@ same AI subscription share usage holds (`orchestrator/usage_pools.py`, compute p
   when it ends and which computer set it, and are dropped once they end.
 - So the control plane can tell that two computers share a subscription (pseudonymous), not whose subscription it is.
   Computers on different Orchestrator accounts never match, even on the same subscription.
+- **Grouped by hand.** For a tool none of the computers can identify, the owner says on the Computers page (**AI
+  subscriptions**) whether the computers signed in to it share one: `pools/link` or `pools/unlink` with the tool and the
+  computers' ids (the owner's own computers only). Groups are kept per owner in `pool_groups` ({tool, machine ids}); a
+  group left with one computer is dropped, and a removed computer leaves its groups. Every heartbeat reply that answers a
+  `pools` report carries `manual`: {tool: `pool_<sha256(owner, group)>`} for that computer's groups (empty when none), which
+  the computer keeps in `~/.orchestrator/pool_manual.json` and uses while that tool is signed in. A detected identity
+  always wins over a group. A group can't notice the tool being signed in to another account; the user guide asks the
+  person to separate that computer then.
 
 ## What each computer can offer
 

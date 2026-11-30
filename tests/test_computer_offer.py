@@ -66,3 +66,85 @@ class ComputerOfferTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+GROUP_SCRIPT = r"""
+const fs = require('fs'), vm = require('vm');
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/account.js');
+const A = globalThis.Account;
+const tools = (pool) => [{id: 'agy', kind: 'free_capped', signed_in: true, pool},
+                         {id: 'claude', kind: 'paid', signed_in: true, pool: 'auto'},
+                         {id: 'ollama', kind: 'local', signed_in: true, pool: 'local'}];
+const inv = (pool) => ({at: 990, tools: tools(pool)});
+const pro = {id: 'p', name: 'Pro', online: true, reachable: true, api_version: 4, connection: {state: 'connected'}, inventory: inv('unknown')};
+const air = {...pro, id: 'a', name: 'Air', inventory: inv('unknown')};
+const mini = {...pro, id: 'm', name: 'Mini', online: false};
+const grouped = [{...pro, inventory: inv('manual'), pool_groups: {agy: 'g1'}}, {...air, inventory: inv('manual'), pool_groups: {agy: 'g1'}}];
+if (process.argv[2] === 'render') {
+  console.log(JSON.stringify({
+    rows: A.subscriptionRows([pro, air, mini], 1000),
+    grouped: A.subscriptionRows(grouped, 1000),
+    single: A.subscriptionRows([pro], 1000),
+    stale: A.subscriptionRows([pro, air], 1000 + 16 * 60),
+    html: A.renderMachines([pro, air], {now: 1000}),
+    groupedHtml: A.renderMachines(grouped, {now: 1000}),
+  }));
+} else {
+  const calls = [], opened = [], toasts = [], renders = [];
+  const view = {contains: () => false, querySelectorAll: () => [],
+    set innerHTML(value) {renders.push(value);}, get innerHTML() {return renders.at(-1);}};
+  const context = {Account: A, view, accountScreenGeneration: 0, state: {project: {name: 'x'}, inbox_count: 0},
+    stopAccountPoll() {}, signingIn: false, setHeader() {}, Notifications: {tabTitle: x => x},
+    document: {title: '', activeElement: null, body: {classList: {add() {}}, removeAttribute() {}},
+      querySelector: q => q === '.account-card' ? {} : {classList: {add() {}}}},
+    $: () => null, window: {}, getToken: () => 't', getBackendUrl: () => 'b', fetch: async () => ({ok: false}),
+    setInterval: () => 1, location: {hash: '#/computers'}, localStorage: {getItem: () => 'p'},
+    cpApi: async (path, options) => { calls.push({path, body: options.body}); return {ok: true}; },
+    toast: (text) => toasts.push(text), openAccount: async (o) => { opened.push(o); }, enterMachine: async () => {},
+  };
+  vm.createContext(context);
+  const source = fs.readFileSync(process.argv[1] + '/app.js', 'utf8');
+  vm.runInContext(source.slice(source.indexOf('function showAccountScreen('), source.indexOf('// The token is shown once')), context);
+  (async () => {
+    context.showAccountScreen([pro, air], '', null, {chosen: true});
+    const button = {disabled: false, dataset: {accountAction: process.argv[2], tool: 'agy', ids: 'p,a'}};
+    await view.onclick({target: {closest: () => button}});
+    console.log(JSON.stringify({calls, opened, toasts}));
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+}
+"""
+
+
+def group_ui(scenario):
+    out = subprocess.run(["node", "-e", GROUP_SCRIPT, str(STATIC), scenario], capture_output=True, text=True, check=True, timeout=10)
+    return json.loads(out.stdout)
+
+
+class SubscriptionGroupTests(unittest.TestCase):
+    def test_an_unrecognised_tool_on_two_online_computers_asks_whether_they_share_it(self):
+        r = group_ui("render")
+        self.assertEqual(r["rows"], [{"tool": "agy", "label": "Antigravity", "shared": False,
+                                      "machines": [{"id": "p", "name": "Pro"}, {"id": "a", "name": "Air"}]}])
+        self.assertIn("Antigravity on Pro and Air: <strong>not shared</strong>", r["html"])
+        self.assertIn('data-account-action="pool-link" data-tool="agy" data-ids="p,a">Same subscription', r["html"])
+        self.assertIn('data-account-expansion="subscriptions" open', r["html"])  # open while something isn't shared
+
+    def test_grouped_computers_say_so_and_offer_to_separate(self):
+        r = group_ui("render")
+        self.assertTrue(r["grouped"][0]["shared"])
+        self.assertIn("<strong>same subscription</strong>", r["groupedHtml"])
+        self.assertIn('data-account-action="pool-unlink"', r["groupedHtml"])
+        self.assertNotIn('data-account-expansion="subscriptions" open', r["groupedHtml"])
+
+    def test_detected_and_local_tools_one_computer_or_old_reports_ask_nothing(self):
+        r = group_ui("render")
+        self.assertEqual([row["tool"] for row in r["rows"]], ["agy"])  # not Claude (detected) or Ollama (local)
+        self.assertEqual((r["single"], r["stale"]), ([], []))
+
+    def test_the_buttons_link_and_unlink_through_the_account(self):
+        for action, path in (("pool-link", "pools/link"), ("pool-unlink", "pools/unlink")):
+            with self.subTest(action=action):
+                r = group_ui(action)
+                self.assertEqual(r["calls"], [{"path": path, "body": {"tool": "agy", "machine_ids": ["p", "a"]}}])
+                self.assertEqual(r["opened"], [{"list": True}])
+                self.assertEqual(len(r["toasts"]), 1)
