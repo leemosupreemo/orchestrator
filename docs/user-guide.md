@@ -863,6 +863,49 @@ The **Packages** page (under *Build & ship*) lists the libraries and plugins thi
 - Direct updates support npm, pnpm, Bun, standalone Yarn, SwiftPM, Cargo, Go, uv, Poetry, simple pip requirements, CocoaPods, Bundler, Dart and Flutter. Poetry and pip require an existing isolated project-local `.venv`; pip requirements with includes, options, extras, markers or URLs need a planned update. Updates respect declared constraints and may adjust necessary transitive lock entries. Modern Yarn workspaces, Gradle and Unity offer **Update with AI** in the menu before any change. A missing test command prevents native updates until it is configured.
 - **Add to project** and **Remove** open a prefilled New job because they can require code changes. Once a job installs a package, it appears under **In this project**.
 
+## Servers
+
+If your project runs a server in Docker (a compose file such as `docker-compose.yml`, or one like `compose.profile.yml`,
+including a server repository cloned inside your project), a **Server** card shows it on **Home** and at the top of
+**App delivery**.
+
+**Reading the card.** The top line says whether the server is **Online**, **Offline**, starting or unhealthy, and for how
+long it has been up. Under it, each fact has a plain label (hover a label for what it means):
+
+- **Server**: which one the card shows. A project with more than one compose file has more than one server, and the
+  menu picks the one this card shows and controls. Picking one changes nothing about the others: they keep running or
+  stay stopped as they are. Each choice in the menu says whether it is online and whether it **starts with builds**.
+- **Ports**: where your app or game connects to the server on its computer (`localhost:11300`).
+- **Code**: the version of the server's code that is running: its latest tag, how many commits since, the commit, and
+  the branch (for example `v0.1.3-131-g661a3e4f2 on codex/two-faction-foundation`).
+- **Computer**: which computer the server runs on, when you have more than one (change it under **Details**).
+- **Starts with builds**: this server is started before a build is sent (see below).
+
+**Buttons.** **Launch server** starts it (`docker compose up -d`); **Restart** restarts it; the square **Stop** button
+stops it. Each asks first, naming the exact command, folder and computer, and runs as a normal run with its output.
+Launching starts Docker on this Mac if it isn't running, waits until every service is up and healthy, and tells you if one
+isn't, or which program already holds a port it needs. If Docker isn't installed, the button is **Install Docker**
+(Colima, the Docker command line and Compose, through Homebrew; no Docker Desktop or password needed).
+
+**Details** (it stays open once you open it) has the services, the Docker images they run from, the compose file it is set
+up in, any rule your `AGENTS.md` or `CLAUDE.md` has about a live, baseline or production server (quoted), the
+**Computer** menu, the **Also start it when I send a build** tick-box (once sending a build is set up), **View logs** (the
+end of the server's output) and, on Home, a link to **App delivery**.
+
+**Nothing is deleted.** It only starts, restarts and stops containers: never `down`, `-v` or `prune`, so data stays.
+Environment values in compose files, such as passwords, are never read or shown.
+
+**Starting it for a build.** Tick **Also start it when I send a build** and **Send build** makes sure the server is running
+first: it starts it if needed, waits until it is healthy, and only then builds and sends. If the server won't come up,
+nothing is sent. Nothing is started for a build unless you ticked it (you may not want a live server touched); the Send
+form says which servers it will start, and the confirmation names both steps. From a terminal: `orchestrator distribute
+--with-servers`. The choice is saved as `servers_for_app` in `.orchestrator/project.json`.
+
+**Another computer.** Pick a computer in the **Computer** menu under Details to manage its copy of the project over SSH.
+It lists the machines in `machines.json` that have an SSH address and a project folder; the SSH login must work without
+a password prompt. From a terminal: `orchestrator server status`, `orchestrator server start <id> --machine <name>`,
+`stop`, `restart`, `logs`. With more than one server in the project, `start` asks you to name it instead of guessing.
+
 ## Firebase Delivery
 
 Firebase delivery is opt-in:

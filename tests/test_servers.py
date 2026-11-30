@@ -138,6 +138,44 @@ class StatusTests(unittest.TestCase):
         ):
             self.assertIn(token, card)
 
+    def test_the_card_says_plainly_what_the_server_menu_changes_and_labels_each_fact(self):
+        app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        html_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "html.js").read_text(encoding="utf-8")
+        card_src = app[app.index("const SERVER_STATE ="):app.index("// ---------------------------------------------------------------- signing keys")]
+        script = f"""
+{html_js}
+const esc = globalThis.Html.escape;
+const state = {{ you: {{ role: "owner" }} }};
+{card_src}
+const running = {{ state: "running", containers: [{{ service: "db", state: "running", status: "Up 3 hours", image: "mariadb:10.6", ports: [] }},
+  {{ service: "server", state: "running", status: "Up 3 hours", image: "daoc-profile:1", ports: [11300, 11400] }}] }};
+const one = {{ id: "srv", dir: "server", file: "compose.profile.yml", services: ["db", "server"], ports: [11300, 11400],
+  version: {{ ref: "v0.1.3-131-g661a3e4", branch: "codex/two-faction" }}, status: running }};
+const base = {{ docker: true, docker_installed: true, machine: "local", app: [{{ id: "srv", machine: "local" }}],
+  machines: [{{ name: "local", label: "This computer" }}, {{ name: "Mac", label: "Mac" }}] }};
+const single = serverCardHtml({{ ...base, servers: [one] }}, true);
+const several = serverCardHtml({{ ...base, servers: [{{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["db"], ports: [10300],
+  status: {{ state: "stopped", containers: [] }} }}, one] }}, true);
+console.log(JSON.stringify({{ single, several }}));
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        several = out["several"]
+        self.assertIn('<span class="muted t-secondary">Server</span><select id="server-pick"', several)       # a visible label
+        self.assertIn("This project has 2 servers (one per Docker setup). Pick one to see and control it here", several)
+        self.assertIn("server (compose.profile) · Online · Starts with builds</option>", several)
+        self.assertNotIn(">Starts with builds</span>", several)                       # said once, in the menu
+        self.assertIn('<dt title="Where your app or game connects to this server on its computer.">Ports</dt>', several)
+        self.assertIn('<dd><code class="mono">v0.1.3-131-g661a3e4</code> on <span class="mono">codex/two-faction</span></dd>', several)
+        self.assertIn("<dt", several)
+        self.assertIn(">Computer</dt><dd>This computer</dd>", several)
+        self.assertIn("Running from <code class=\"mono\">mariadb:10.6</code>, <code class=\"mono\">daoc-profile:1</code> (Docker images).", several)
+        self.assertNotIn("App server", several)                                       # jargon gone
+        self.assertNotIn("Image ", several.split("<details")[0])                       # images only under Details
+        single = out["single"]
+        self.assertIn("<strong>server (compose.profile)</strong>", single)
+        self.assertIn(">Starts with builds</span>", single)                           # one server: the pill says it
+        self.assertNotIn("server-pick", single)
+
     def test_the_overall_state(self):
         def state(*rows):
             return servers.summarize(["db", "gameserver"], servers.parse_ps(json.dumps(list(rows))))

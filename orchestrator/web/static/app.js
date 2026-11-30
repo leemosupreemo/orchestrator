@@ -9141,7 +9141,7 @@ function serverOptionLabel(x, view) {
   const base = serverLabel(x);
   const isApp = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
   const stateTag = view.docker === false ? "" : (x.status?.state === "running" ? " · Online" : x.status?.state === "partial" ? " · Partly online" : "");
-  return `${base}${isApp ? " · App server" : ""}${stateTag}`;
+  return `${base}${stateTag}${isApp ? " · Starts with builds" : ""}`;
 }
 
 function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) {
@@ -9169,13 +9169,18 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     : "";
   const livePorts = [...new Set(runningContainers.flatMap((c) => c.ports || []))];
   const portsToShow = livePorts.length ? livePorts : (sv.ports || []);
-  const metaParts = [
-    onSend ? "App server" : "",
-    ver.ref ? `Version <code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` (${esc(ver.branch)})` : ""}` : "",
-    up && images.length ? `Image <code class="mono">${esc(images[0])}${images.length > 1 ? ` +${images.length - 1}` : ""}</code>` : "",
-    portsToShow.length ? portsToShow.map((p) => `<code class="mono">localhost:${p}</code>`).join(" ") : "",
-    machines.length > 1 ? esc(whereLabel) : "",
+  // The few things worth seeing at a glance, each with a plain label; the technical rest is under Details.
+  const facts = [
+    portsToShow.length ? ["Ports", portsToShow.map((p) => `<code class="mono">localhost:${p}</code>`).join(" "),
+      "Where your app or game connects to this server on its computer."] : null,
+    ver.ref ? ["Code", `<code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` on <span class="mono">${esc(ver.branch)}</span>` : ""}`,
+      "The version of the server's code that is running (its latest tag, commits since, and branch)."] : null,
+    machines.length > 1 ? ["Computer", esc(whereLabel), "The computer this server runs on. Change it under Details."] : null,
   ].filter(Boolean);
+  const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
+    `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+  const buildsPill = onSend && view.servers.length < 2 ? `<span class="pill" title="Sending a build starts this server first (Details › Also start it when I send a build)">Starts with builds</span>` : "";
+  const several = view.servers.length > 1;
   const otherOnline = !dockerOff ? view.servers.filter((x) => x.id !== sv.id && x.status?.state === "running") : [];
   const hint = dockerMissing
     ? (view.machine === "local" ? "Docker isn't installed on this computer." : "Docker isn't installed on that computer.")
@@ -9199,15 +9204,18 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     <div class="card-b stack gap-12">
       <div class="stack gap-4 server-summary">
         <div class="row gap-8 align-center flex-wrap">
-          ${view.servers.length > 1 ? `<select id="server-pick" class="inline-select" aria-label="Server">${view.servers.map((x) => `<option value="${esc(x.id)}"${x.id === sv.id ? " selected" : ""}>${esc(serverOptionLabel(x, view))}</option>`).join("")}</select>` : `<strong>${esc(serverLabel(sv))}</strong>`}
-          ${metaParts.length ? `<span class="muted t-secondary server-meta-inline">${metaParts.join(' <span class="sep">·</span> ')}</span>` : ""}
+          ${several ? `<label class="row gap-8 align-center"><span class="muted t-secondary">Server</span><select id="server-pick" class="inline-select" aria-describedby="server-pick-help">${view.servers.map((x) => `<option value="${esc(x.id)}"${x.id === sv.id ? " selected" : ""}>${esc(serverOptionLabel(x, view))}</option>`).join("")}</select></label>` : `<strong>${esc(serverLabel(sv))}</strong>`}
+          ${buildsPill}
         </div>
+        ${several ? `<p class="muted t-secondary m-0" id="server-pick-help">This project has ${view.servers.length} servers (one per Docker setup). Pick one to see and control it here; the others keep running or stay stopped as they are.</p>` : ""}
+        ${factsHtml}
         ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
       </div>
       <details class="server-details"${open ? " open" : ""}><summary class="muted t-secondary">Details</summary>
         <div class="stack gap-8 server-more">
           <div>${services || `<span class="muted">No services listed.</span>`}</div>
-          <div class="muted t-secondary">${sv.file ? `Set up in ${esc(sv.dir === "." ? "" : sv.dir + "/")}${esc(sv.file)}. ` : `Set up in ${esc(sv.dir)}. `}Start and Stop only start and stop the containers; nothing is deleted.</div>
+          ${images.length ? `<div class="muted t-secondary">Running from ${images.map((i) => `<code class="mono">${esc(i)}</code>`).join(", ")} (Docker images).</div>` : ""}
+          <div class="muted t-secondary">${sv.file ? `Set up in ${esc(sv.dir === "." ? "" : sv.dir + "/")}${esc(sv.file)}. ` : `Set up in ${esc(sv.dir)}. `}Starting, restarting or stopping it only starts or stops its containers; nothing is deleted.</div>
           ${view.rule ? `<div class="muted t-secondary">Project rule (${esc(view.rule.file)}): “${esc(view.rule.sentence)}”</div>` : ""}
           ${machines.length > 1 ? `<label class="row gap-8 align-center muted t-secondary">Computer <select id="server-machine" class="inline-select" aria-label="Computer">${machines.map((m) => `<option value="${esc(m.name)}"${m.name === view.machine ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select></label>` : ""}
           ${owner && canSend ? `<label class="server-app"><input type="checkbox" data-server-app${onSend ? " checked" : ""}> <span class="muted t-secondary">Also start it when I send a build</span></label>` : ""}
