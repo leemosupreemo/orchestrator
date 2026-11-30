@@ -4991,6 +4991,7 @@ function jobSwipeRow(j, { hidden = false, number = null } = {}) {
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}' aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
     ${jobTableRow(j, { number })}
+    <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}' aria-label="Archive ${esc(j.title)}" title="Archive (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
   </div>`;
 }
 
@@ -5009,17 +5010,62 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (archived.length < ids.length) toast(`${plural(ids.length - archived.length, "job")} with a run going stayed.`, true);
-    if (current.page === "job" && !("archiveStay" in button.dataset)) location.hash = "#/"; else route();
+    const removed = current.page === "job" ? [] : removeJobRows(archived);  // Home: no reload, the rows just go
+    if (current.page === "job" && !("archiveStay" in button.dataset)) location.hash = "#/";
+    else if (!removed.length) route();
     toast(`Archived ${archived.length === 1 ? "1 job" : `${archived.length} jobs`}`, false, { label: "Undo", run: async () => {
       for (const id of archived) await api("config/archived-restore", { method: "POST", body: { id } });
-      route();
+      if (!restoreJobRows(removed)) route();
     } });
   } catch (err) { button.disabled = false; toast(err.message, true); }
 });
 
-// Gmail-style swipe-left on a job row to reveal the Archive confirmation button.
+// Archived rows leave Home in place, without reloading it: each collapses away and the next hidden row (past the first
+// ten) moves up. Returns what was removed, so Undo can put the rows back exactly; Home's own refresh catches up after.
+function removeJobRows(ids) {
+  const removed = [];
+  for (const id of ids) {
+    for (const wrap of document.querySelectorAll(`.job-swipe-wrap[data-swipe-job="${CSS.escape(id)}"]`)) {
+      const parent = wrap.parentNode;
+      const entry = { wrap, parent, next: wrap.nextSibling, wasHidden: wrap.hidden, revealed: null };
+      removed.push(entry);
+      wrap.classList.remove("is-open");
+      wrap.style.height = `${wrap.offsetHeight}px`;
+      void wrap.offsetHeight;  // the current height is laid out, so the change to 0 below animates (no frame needed)
+      wrap.classList.add("is-leaving");
+      wrap.style.height = "0px";
+      setTimeout(() => {
+        if (!wrap.classList.contains("is-leaving")) return;  // undone meanwhile
+        wrap.remove();
+        const nextHidden = parent?.querySelector?.(":scope > .job-swipe-wrap[hidden], :scope > .job-table-row[hidden]");
+        if (nextHidden && !wrap.hidden) {
+          nextHidden.hidden = false;
+          entry.revealed = nextHidden;  // Undo hides it again
+        }
+      }, 220);
+    }
+  }
+  return removed;
+}
+
+function restoreJobRows(removed) {
+  if (!removed.length || removed.some((r) => !r.parent?.isConnected)) return false;
+  for (const { wrap, parent, next, wasHidden, revealed } of removed) {
+    if (revealed) revealed.hidden = true;
+    wrap.classList.remove("is-leaving");
+    wrap.style.height = "";
+    wrap.hidden = wasHidden;
+    if (!wrap.isConnected) parent.insertBefore(wrap, next?.parentNode === parent ? next : null);
+  }
+  return true;
+}
+
+// Gmail-style swipe-left on a job row to reveal the Archive confirmation button: a drag (finger or mouse), a flick, or a
+// two-finger trackpad swipe. Home doesn't redraw while a row is open or being swiped (tick's userBusyReading).
 {
   const SWIPE_WIDTH = 96;
+  const OPEN_AT = 0.4 * SWIPE_WIDTH;  // past this, a slow drag opens it
+  const FLICK = 0.35;                  // px per ms: a flick this fast opens (left) or closes (right), however short
   let drag = null;
   let suppressClickUntil = 0;
 
@@ -5028,25 +5074,24 @@ document.addEventListener("click", async (e) => {
       if (el !== except) el.classList.remove("is-open");
     });
   };
+  const settle = (wrap, row, offset, velocity) => {
+    wrap.classList.remove("is-swiping");
+    row.style.transform = "";
+    const open = velocity < -FLICK ? true : velocity > FLICK ? false : offset <= -OPEN_AT;
+    wrap.classList.toggle("is-open", open);
+  };
 
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".job-swipe-archive")) return;
+    if (e.target.closest(".job-swipe-archive, .job-hover-archive")) return;
     const wrap = e.target.closest(".job-swipe-wrap");
     if (!wrap) { closeOpenSwipes(); return; }
     const row = wrap.querySelector(".job-table-row");
     if (!row) return;
     closeOpenSwipes(wrap);
-    drag = {
-      wrap,
-      row,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      baseOffset: wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0,
-      offset: wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0,
-      swiping: false,
-    };
+    const base = wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0;
+    drag = { wrap, row, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseOffset: base, offset: base,
+             swiping: false, lastX: e.clientX, lastT: e.timeStamp, velocity: 0 };
   });
 
   document.addEventListener("pointermove", (e) => {
@@ -5054,27 +5099,55 @@ document.addEventListener("click", async (e) => {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     if (!drag.swiping) {
-      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+      // Commit early and forgive a diagonal: sideways by 6 px, and more sideways than up or down.
+      if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy) * 0.75) return;
       drag.swiping = true;
       drag.wrap.classList.add("is-swiping");
+      try { drag.row.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     }
-    drag.offset = Math.max(-(SWIPE_WIDTH + 16), Math.min(0, drag.baseOffset + dx));
+    const dt = Math.max(1, e.timeStamp - drag.lastT);
+    drag.velocity = 0.7 * ((e.clientX - drag.lastX) / dt) + 0.3 * drag.velocity;
+    drag.lastX = e.clientX;
+    drag.lastT = e.timeStamp;
+    drag.offset = Math.max(-(SWIPE_WIDTH + 24), Math.min(0, drag.baseOffset + dx));
     drag.row.style.transform = `translateX(${drag.offset}px)`;
   });
 
   const endDrag = (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const { wrap, row, swiping, offset } = drag;
+    const { wrap, row, swiping, offset, velocity } = drag;
     drag = null;
-    wrap.classList.remove("is-swiping");
-    row.style.transform = "";
-    if (swiping) {
-      suppressClickUntil = Date.now() + 250;
-      wrap.classList.toggle("is-open", offset <= -(SWIPE_WIDTH / 2));
-    }
+    if (!swiping) return;
+    suppressClickUntil = Date.now() + 250;
+    settle(wrap, row, offset, velocity);  // a cancelled gesture (the browser took over) still lands where it was going
   };
   document.addEventListener("pointerup", endDrag);
   document.addEventListener("pointercancel", endDrag);
+  // A mouse drag on a row would start dragging the link instead of the row.
+  document.addEventListener("dragstart", (e) => { if (e.target.closest?.(".job-swipe-wrap")) e.preventDefault(); });
+
+  // A two-finger trackpad swipe sends wheel events, not pointer events: sideways ones slide the row.
+  let wheel = null;
+  document.addEventListener("wheel", (e) => {
+    const wrap = e.target.closest?.(".job-swipe-wrap");
+    if (!wrap || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const row = wrap.querySelector(".job-table-row");
+    if (!row) return;
+    if (!wheel || wheel.wrap !== wrap) {
+      closeOpenSwipes(wrap);
+      wheel = { wrap, row, offset: wrap.classList.contains("is-open") ? -SWIPE_WIDTH : 0, timer: null };
+      wrap.classList.add("is-swiping");
+    }
+    wheel.offset = Math.max(-(SWIPE_WIDTH + 24), Math.min(0, wheel.offset - e.deltaX));
+    row.style.transform = `translateX(${wheel.offset}px)`;
+    clearTimeout(wheel.timer);
+    wheel.timer = setTimeout(() => {
+      const { wrap: w, row: r, offset } = wheel;
+      wheel = null;
+      settle(w, r, offset, 0);  // trackpads keep sending momentum events, so where it came to rest decides
+    }, 140);
+  }, { passive: false });
 
   document.addEventListener("click", (e) => {
     const row = e.target.closest(".job-swipe-wrap .job-table-row");
@@ -19153,6 +19226,7 @@ async function tick() {
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], details.raw[open]")
+    || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))
   );
   if (!LIVE.has(current.page) || userBusyReading()) return;

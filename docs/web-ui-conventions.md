@@ -53,6 +53,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   description in the tooltip (`moreMenu(items, { compact: true })`), only what fits the current stage, and ending
   actions (close, archive, delete) last below a divider. It fits without scrolling; on phones it opens as a sheet over
   a dimmed page.
+- **Home job rows:** archiving is reachable four ways: a left swipe (a flick opens it, a slow drag past 40% of the button opens it, a gesture the browser cancels still lands where it was going), a two-finger trackpad swipe (sideways wheel events), the hover archive icon (`.btn.small.ghost.icon-only.job-hover-archive`, devices with hover only) and the job's menu. Archiving removes the row in place (`removeJobRows`, which also reveals the next hidden row) instead of re-rendering Home, and Undo puts it back (`restoreJobRows`); Home's 5-second refresh skips while a row is open, being swiped or leaving.
 - **Icon-only & dismissal controls:** Compact add controls use the `+` SVG (`#i-plus`) and overflow menus use the `⋯` SVG (`#i-more`) inside `.btn.icon-only` / `.btn.icon-only.small` (uniform `--control-md` `40px` square hit target on desktop, `--control-lg` `44px` on mobile, `padding: 0`, `.icon` `20px` / `.small .icon` `18px`, with `aria-label` and `title`). Dismissing a modal, dialog, or cancellable loading card uses a top-right `✕` (`.dialog-close-btn`) rather than an extra bottom `Cancel` text button.
 
 - Nothing the app starts waits at a terminal. Runs from the app carry `ORCHESTRATOR_NONINTERACTIVE=1`

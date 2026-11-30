@@ -20,6 +20,12 @@ For model outcome recording, fallback and shadow comparisons, Git sync, and the 
 python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.e2e.test_pipeline_offline
 ```
 
+For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
+
+```bash
+python3 -m unittest tests.test_home_swipe
+```
+
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash

@@ -2095,6 +2095,34 @@ dialog h2 {
 .job-swipe-wrap.is-swiping .job-table-row {
   transition: none;
 }
+.job-swipe-wrap .job-table-row {
+  -webkit-user-drag: none;   /* a mouse drag slides the row, not the link */
+}
+.job-swipe-wrap.is-swiping {
+  user-select: none;
+}
+.job-swipe-wrap.is-leaving {   /* archived: collapses away in place (removeJobRows) */
+  transition: height 0.2s ease, opacity 0.2s ease;
+  opacity: 0;
+}
+.job-swipe-wrap .job-hover-archive {   /* mouse and trackpad: archive in one click, no swipe needed (a .btn.icon-only.small) */
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  transform: translateY(-50%);
+  display: none;
+  background: var(--panel);
+}
+.job-swipe-wrap .job-hover-archive:hover {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+@media (hover: hover) and (pointer: fine) {
+  .job-swipe-wrap:hover:not(.is-open):not(.is-swiping) .job-hover-archive,
+  .job-hover-archive:focus-visible {
+    display: inline-flex;
+  }
+}
 .job-swipe-wrap.is-open .job-table-row {
   transform: translateX(-96px);
 }
