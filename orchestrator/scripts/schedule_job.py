@@ -299,6 +299,9 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
         if allowed_names and machine["name"] not in allowed_names:
             ineligible.append((machine, "Not in allowed set for this job"))
             continue
+        if machine.get("takes_jobs") is False:  # a helper only: checks and explain mode, never a whole job
+            ineligible.append((machine, "Helps with checks only (takes_jobs is false)"))
+            continue
         if machine["name"] in out_of_space:
             ineligible.append((machine, "Ran out of disk space earlier on this job"))
             continue

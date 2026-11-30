@@ -405,6 +405,8 @@ Example SSH worker:
 }
 ```
 
+A computer that should only help with checks, and never be handed a whole job, gets `"takes_jobs": false`: the scheduler passes over it and **Build the plan** doesn't count it. With `"verification_helper": true` it can run opted-in checks (see [Try assisted verification](#try-assisted-verification)), and explain mode weighs it for each task when its name matches the computer's name on your account. If its SSH shell's `python3` is an old system one, set `"python"` to the Python Orchestrator runs on there (for example `/Library/Frameworks/Python.framework/Versions/3.13/bin/python3`).
+
 Check worker readiness:
 
 ```bash

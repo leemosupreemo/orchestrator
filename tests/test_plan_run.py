@@ -131,6 +131,9 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(plan_run.capacity([]), 1)
         self.assertEqual(plan_run.capacity([{"max_concurrent_jobs": 2}, {"max_concurrent_jobs": 3, "enabled": False}, {}]), 3)
 
+    def test_a_helper_that_takes_no_jobs_adds_no_capacity(self):
+        self.assertEqual(plan_run.capacity([{"max_concurrent_jobs": 1}, {"max_concurrent_jobs": 2, "takes_jobs": False}]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

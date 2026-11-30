@@ -70,10 +70,11 @@ def start(runtime: Path, feature_ids: list[str], features: list[dict[str, Any]],
 
 
 def capacity(machines: list[dict[str, Any]]) -> int:
-    """How many jobs can build at once: the enabled machines' concurrent-job allowances (at least one)."""
+    """How many jobs can build at once: the enabled machines' concurrent-job allowances (at least one). A helper that
+    takes no whole jobs (`takes_jobs: false`) adds none."""
     total = 0
     for machine in machines:
-        if machine.get("enabled", True):
+        if machine.get("enabled", True) and machine.get("takes_jobs") is not False:
             try:
                 total += max(1, int(machine.get("max_concurrent_jobs") or 1))
             except (TypeError, ValueError):

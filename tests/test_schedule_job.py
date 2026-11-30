@@ -129,6 +129,17 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(scheduler.format_ineligible_machines([]), '')
         self.assertIn('bad', scheduler.format_ineligible_machines([({'name': 'bad'}, 'offline')]))
 
+    def test_a_helper_that_takes_no_jobs_is_never_given_a_whole_job(self):
+        group = {'resource_profile': 'implementation'}
+        helper = {**self.machine, 'name': 'air', 'execution_mode': 'ssh', 'takes_jobs': False}
+        with patch.object(scheduler, 'probe_machine', return_value=self.probe) as probe, \
+             patch('model_registry.get_model', return_value=None):
+            machine, _, _ = scheduler.choose_machine_and_model({}, group, [helper, self.machine])
+            self.assertEqual(machine['name'], self.machine['name'])
+            self.assertEqual([c.args[0]['name'] for c in probe.call_args_list], [self.machine['name']])  # not even probed
+            with self.assertRaisesRegex(RuntimeError, 'Helps with checks only'):
+                scheduler.choose_machine_and_model({}, group, [helper])
+
     def test_scheduling_filters_scoped_jobs_and_rejects_invalid_groups(self):
         job = scheduler.normalize_job({'type': 'test-audit'})
         remote = {**self.machine, 'execution_mode': 'ssh'}
