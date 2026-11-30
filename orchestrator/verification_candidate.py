@@ -14,6 +14,10 @@ from uuid import uuid4
 
 LOG = logging.getLogger(__name__)
 REF_PREFIX = "refs/orchestrator/verification/"
+# A published candidate ref: <created-at unix seconds>-<random id>. Older ones are just the random id. No computer name:
+# anyone who can read the repository can see these refs.
+REF_NAME = re.compile(r"(?:(?P<created>\d{10})-)?(?P<id>[0-9a-f]{32})")
+STALE_AFTER = 24 * 3600  # longer than any check can run (its timeout and retries), so only leftovers are swept
 
 
 class CandidateError(RuntimeError):
@@ -92,22 +96,70 @@ def _cleanup(root: Path, *args: str) -> None:
         LOG.warning("Could not clean up verification candidate state: %s", exc)
 
 
+def sweep(root: Path, remote: str, now: float | None = None) -> list[str]:
+    """Delete candidate refs left on the remote by a run that never got to delete its own: a computer stopped, killed,
+    asleep or gone mid-check. Only dated refs older than STALE_AFTER go, each deleted only if it still points where it
+    did when listed. Refs in the old undated format are left alone. Returns the refs deleted; never raises."""
+    import time
+    now = time.time() if now is None else now
+    try:
+        listing = _git(root, "ls-remote", "--refs", "--", remote, REF_PREFIX + "*", timeout=60)
+    except CandidateError as exc:
+        LOG.warning("Could not list verification candidate refs: %s", exc)
+        return []
+    gone = []
+    for line in listing.splitlines():
+        sha, _, ref = line.partition("\t")
+        found = REF_NAME.fullmatch(ref[len(REF_PREFIX):]) if ref.startswith(REF_PREFIX) else None
+        if not found or not found.group("created") or not _object_id(sha) or now - int(found.group("created")) < STALE_AFTER:
+            continue
+        try:
+            _git(root, "push", f"--force-with-lease={ref}:{sha}", "--", remote, f":{ref}", timeout=60)
+            gone.append(ref)
+        except CandidateError as exc:
+            LOG.warning("Could not delete stale verification candidate ref %s: %s", ref, exc)
+    return gone
+
+
+@contextmanager
+def _deleted_on_stop() -> Iterator[None]:
+    """Turn a stop request (SIGTERM: Stop on a job, a service restart) into a normal exit while a ref is published, so
+    the `finally` below deletes it. Ctrl-C already does. A hard kill or power loss can't be caught: `sweep` covers it."""
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 @contextmanager
 def publish(root: Path, remote: str, candidate: Candidate) -> Iterator[str]:
-    """Publish a unique, temporary project Git ref and delete only our value."""
+    """Publish a unique, temporary project Git ref and delete only our value. Leftovers from earlier runs that couldn't
+    delete theirs are swept first."""
+    import time
     if not _object_id(candidate.commit) or not _object_id(candidate.tree):
         raise CandidateError("Invalid verification candidate object ID.")
-    ref = REF_PREFIX + uuid4().hex
-    try:
-        _git(root, "push", f"--force-with-lease={ref}:", "--", remote, f"{candidate.commit}:{ref}")
-        yield ref
-    finally:
-        _cleanup(root, "push", f"--force-with-lease={ref}:{candidate.commit}", "--", remote, f":{ref}")
+    sweep(root, remote)
+    ref = REF_PREFIX + f"{int(time.time())}-{uuid4().hex}"
+    with _deleted_on_stop():
+        try:
+            _git(root, "push", f"--force-with-lease={ref}:", "--", remote, f"{candidate.commit}:{ref}")
+            yield ref
+        finally:
+            _cleanup(root, "push", f"--force-with-lease={ref}:{candidate.commit}", "--", remote, f":{ref}")
 
 
 def _fetch_verified(root: Path, remote: str, ref: str, candidate: Candidate, fetch_ref: str) -> str:
     """Fetch `ref` into `fetch_ref` and check it is exactly the advertised candidate. Returns the commit."""
-    if not re.fullmatch(re.escape(REF_PREFIX) + r"[0-9a-f]{32}", ref):
+    if not ref.startswith(REF_PREFIX) or not REF_NAME.fullmatch(ref[len(REF_PREFIX):]):
         raise CandidateError("Invalid verification candidate ref.")
     _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--", remote, f"{ref}:{fetch_ref}")
     commit = _git(root, "rev-parse", f"{fetch_ref}^{{commit}}").strip()

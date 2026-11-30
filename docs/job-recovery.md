@@ -266,6 +266,15 @@ Assisted verification is opt-in. The job runner uses an eligible helper for a co
 
 **Kept copies.** A helper runs each check in a copy of the project it keeps between checks (`orchestrator/workspaces.py`, `~/.orchestrator/workspaces/<project>/0`), so build caches (obj, node_modules, Unity's Library) stay warm: the copy is switched to exactly the candidate (`verification_candidate.checkout_into`, the same commit and tree checks as a fresh checkout), untracked files are removed and ignored ones kept. Submodules are checked out at exactly the commits the candidate records (and kept with the copy, so only the first check clones them); a submodule left at any other commit refuses the check. Projects that need Git LFS files can't be checked on a helper yet. One copy per project, leased by one check at a time; a second check at once uses a throwaway checkout as before. Copies unused for 14 days, or every idle one when the disk is below 15 GB, are removed on the helper's next check, never one in use. The helper's readiness (`workspace_readiness`) reports the kept copy's level, which explain mode uses.
 
+**Temporary refs.** To hand a helper the exact code, the owner pushes it to a temporary hidden ref
+(`refs/orchestrator/verification/<created-at>-<random id>`; no computer name, since anyone who can read the repository can
+see it) and deletes it when the checks end. A stop request (**Stop**, a service restart) is turned into a normal exit
+while the ref exists, so it's still deleted. A hard kill, a crash, sleep or power loss can't be caught, so every publish
+first sweeps the remote: dated refs older than a day (longer than any check can run) are deleted, each only if it still
+points where it did when listed (`verification_candidate.sweep`). Any of the owner's computers sweeps, so leftovers go
+even when the computer that made them never comes back. Refs in the older undated format are left alone. A helper
+fetches the code when a check starts, so deleting the ref afterwards never affects a running check.
+
 **Capacity and roles.** Before work is sent, the owner can ask the helper for a lease (`verification_transport.RemoteLease`: reserve, renew every 10 seconds, release); the helper decides from its own memory, disk, cores and role (`orchestrator/admission.py`) and drops the lease within a minute if the owner disappears. Remote commands run the helper's own Python with Orchestrator's code on its path (`orchestrator/remote_command.py`, the machine's `python` and `orchestrator_package_path`).
 
 The helper keeps its reservation journal under `~/.orchestrator/verification-worker` by default. The owner keeps per-check attempt records under the job's `verification/<invocation-id>/` output directory and accepted check results in the job's `test_commands.json`. Candidate commits travel through temporary refs in the project's Git repository.

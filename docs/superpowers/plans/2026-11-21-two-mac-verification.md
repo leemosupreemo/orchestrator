@@ -31,8 +31,9 @@ took 4 s. The trial found and fixed five problems, each now covered by a test:
 - A supervisor that failed silently left its check marked active while the owner renewed it. Errors now go to
   `supervisor.log` and end the check as unavailable.
 
-Still open: stopping the owner mid-check can leave its temporary candidate ref on the remote (deleted by hand after
-the trial); a job run in assist mode end to end; DAoC-Mobile's split checks take about 11 s together, too short for a
+Fixed after the trial: stopping the owner mid-check could leave its temporary candidate ref on the remote. Refs are
+now dated and swept (see [helper recovery](../../job-recovery.md#verification-helper-recovery)). Still open: a job run
+in assist mode end to end; DAoC-Mobile's split checks take about 11 s together, too short for a
 helper to save time, so the project stays in observe mode until Unity work can go to the Air.
 
 ## Existing entry points and constraints

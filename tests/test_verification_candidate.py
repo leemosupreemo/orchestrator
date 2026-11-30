@@ -1,8 +1,11 @@
-import subprocess
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator import verification_candidate as candidate
 
@@ -152,3 +155,85 @@ class SubmoduleTests(unittest.TestCase):
         with candidate.publish(self.owner, "origin", newer) as ref:
             with candidate.checkout_into(self.helper, "origin", ref, newer, kept) as tree:
                 self.assertEqual((tree / "Core" / "core.txt").read_text(), "core v2")
+
+
+class LeftoverRefTests(unittest.TestCase):
+    """Temporary candidate refs never pile up on the remote, even when a run is stopped mid-check."""
+    setUp = CandidateTests.setUp
+
+    def remote_refs(self):
+        listing = git(self.owner, "ls-remote", "--refs", "origin", candidate.REF_PREFIX + "*")
+        return {line.split("\t")[1]: line.split("\t")[0] for line in listing.splitlines() if line}
+
+    def put(self, name):
+        ref = candidate.REF_PREFIX + name
+        git(self.owner, "push", "-q", "origin", f"{self.base}:{ref}")
+        return ref
+
+    def snapshot(self):
+        return candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+
+    def test_a_published_ref_is_dated_and_gone_afterwards(self):
+        with candidate.publish(self.owner, "origin", self.snapshot()) as ref:
+            created, _, ident = ref[len(candidate.REF_PREFIX):].partition("-")
+            self.assertTrue(created.isdigit() and len(created) == 10 and len(ident) == 32)
+            self.assertIn(ref, self.remote_refs())
+        self.assertEqual(self.remote_refs(), {})
+
+    def test_only_dated_refs_older_than_a_day_are_swept(self):
+        now = 2_000_000_000
+        old = self.put(f"{now - candidate.STALE_AFTER - 60}-{'a' * 32}")
+        fresh = self.put(f"{now - 600}-{'b' * 32}")
+        undated = self.put("c" * 32)
+        self.assertEqual(candidate.sweep(self.owner, "origin", now=now), [old])
+        self.assertEqual(set(self.remote_refs()), {fresh, undated})
+
+    def test_publishing_sweeps_leftovers_first(self):
+        old = self.put(f"{1_000_000_000}-{'d' * 32}")
+        with candidate.publish(self.owner, "origin", self.snapshot()):
+            self.assertNotIn(old, self.remote_refs())
+
+    def test_a_ref_that_moved_after_it_was_listed_is_not_deleted(self):
+        ref = self.put(f"{1_000_000_000}-{'e' * 32}")
+        real_git = candidate._git
+
+        def listing_says_another_commit(root, *args, **kwargs):
+            out = real_git(root, *args, **kwargs)
+            return out.replace(self.base, "1" * 40) if args[0] == "ls-remote" else out
+        with patch.object(candidate, "_git", side_effect=listing_says_another_commit):
+            self.assertEqual(candidate.sweep(self.owner, "origin"), [])
+        self.assertIn(ref, self.remote_refs())
+
+    def test_an_unreachable_remote_sweeps_nothing_and_never_raises(self):
+        self.assertEqual(candidate.sweep(self.owner, str(self.root / "missing.git")), [])
+
+    def test_checkouts_accept_both_ref_formats_and_nothing_else(self):
+        snapshot = self.snapshot()
+        for name in (f"{1_900_000_000}-{'f' * 32}", "f" * 32):
+            ref = self.put(name)
+            destination = self.root / name
+            with candidate.checkout(self.helper, "origin", ref, snapshot, destination) as tree:
+                self.assertTrue((tree / "changed").exists())
+        for bad in ("../../heads/main", "123-" + "f" * 32, "x" * 32):
+            with self.assertRaises(candidate.CandidateError):
+                with candidate.checkout(self.helper, "origin", candidate.REF_PREFIX + bad, snapshot, self.root / "bad"):
+                    pass
+
+    def test_a_stop_signal_mid_check_still_deletes_the_ref(self):
+        script = (
+            "import os, signal, sys\n"
+            "from pathlib import Path\n"
+            "from orchestrator import verification_candidate as c\n"
+            "snap = c.Candidate(sys.argv[2], sys.argv[3])\n"
+            "with c.publish(Path(sys.argv[1]), 'origin', snap) as ref:\n"
+            "    print(ref, flush=True)\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    signal.pause()\n"
+        )
+        snapshot = self.snapshot()
+        done = subprocess.run([sys.executable, "-c", script, str(self.owner), snapshot.commit, snapshot.tree],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+        self.assertTrue(done.stdout.startswith(candidate.REF_PREFIX))
+        self.assertEqual(self.remote_refs(), {})
+        self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)  # this process's own handler untouched
