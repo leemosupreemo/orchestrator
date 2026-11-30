@@ -1322,8 +1322,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     report_task_attempt(job, tasks[idx], "running", "")
                 task_pre_hashes = dirty_file_hashes(ROOT)
 
-                
-                while True:
+                # act mode: a task the decision sends to a helper runs there; anything short of an applied result runs it here
+                remote_result = None if is_batched else run_task_remotely(job_path, job, task_job, i)
+                if remote_result is not None:
+                    build_ok, test_ok, task_output = remote_result["build_ok"], remote_result["test_ok"], remote_result["task_output"]
+                    _summary_path = OUTPUT_DIR / task_job["job_id"] / "builder_summary.md"
+                while remote_result is None:
                     try:
                         # In YOLO mode sub-tasks, we disable the 'resume' forensics because it often 
                         # hits false positives from previous tasks.
@@ -2216,10 +2220,11 @@ def project_settings() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def record_placement(job: dict) -> None:
-    """Explain mode (compute placement milestone 2): for each task, where it would finish soonest and why the other
-    computers were left out, saved as `job["placement"]`. Nothing moves; the job runs here as before. Never fails a job.
-    `placement_mode` in config/settings.json turns it off."""
+def record_placement(job: dict, only: set[int] | None = None) -> None:
+    """For each task, where it would finish soonest and why the other computers were left out, saved as
+    `job["placement"]` (explain mode; in act mode remote_tasks acts on it). Never fails a job. `placement_mode` in
+    config/settings.json turns it off. With `only` (task numbers), just those tasks' decisions are worked out again with
+    the computers' state now (a stage about to start), keeping the rest and where tasks already ran."""
     settings = project_settings()
     mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
     if mode == "off" or not job.get("task_profiles"):
@@ -2236,8 +2241,11 @@ def record_placement(job: dict) -> None:
         found = placement.candidates(step_timings.computer(), inventory.summary(inventory.load()) or {},
                                      fleet.load()["computers"], readiness)
         history, now = step_timings.load(OUTPUT_DIR.parent), time.time()
+        fresh = {p.get("task"): placement.decide(p, found, history, now, job.get("job_id"))
+                 for p in job["task_profiles"] if only is None or p.get("task") in only}
+        kept = [d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") not in fresh]
         job["placement"] = {"mode": mode, "at": now,
-                            "decisions": [placement.decide(p, found, history, now) for p in job["task_profiles"]]}
+                            "decisions": sorted(kept + list(fresh.values()), key=lambda d: d.get("task") or 0)}
     except Exception as exc:
         print(f"      - Couldn't work out where tasks would run best ({exc}). Carrying on here.", flush=True)
 
@@ -2387,6 +2395,35 @@ def _record_parallel_subrun(
     job_runs.record(runtime, summary)
 
 
+def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> Optional[dict]:
+    """In `act` mode, run one step-by-step task on the helper its decision (worked out again now) sends it to, and apply
+    the result here. None to run it here: not act mode, no helper chosen or opted in, or anything short of a clean
+    result (a question it asked is asked again here)."""
+    if project_settings().get("placement_mode") != "act" or not job.get("task_profiles"):
+        return None
+    try:
+        from orchestrator import account, remote_tasks, step_timings
+        record_placement(job, only={index + 1})
+        write_json(job_path, job)
+        machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
+        machine = remote_tasks.helper_for(job, index + 1, machines, step_timings.computer(), "act")
+        if machine is None:
+            return None
+        shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == index + 1), {})
+        res = remote_tasks.run(ROOT, machine, task_job, job_id=job["job_id"], task_number=index + 1,
+                               compute=shape.get("compute", "medium"),
+                               epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer())
+    except Exception as exc:
+        print(f"      - Task {index + 1} stays here ({exc}).", flush=True)
+        return None
+    if res is None or res.get("clarification") or res.get("disk_full"):
+        return None
+    for decision in (job.get("placement") or {}).get("decisions") or []:
+        if decision.get("task") == index + 1:
+            decision["ran_on"] = res.get("machine")
+    return res
+
+
 def remote_task_targets(job: dict, wave_indices: list[int]) -> tuple[dict[int, dict], Optional[object]]:
     """In `act` mode, the tasks of this stage that go to a helper ({index: machine}) and the stage's starting code, captured
     once before any task starts (remote_tasks.py). ({}, None) otherwise, and whenever anything is missing."""
@@ -2504,6 +2541,9 @@ def execute_parallel_task_wave(
         and normalize_branch_mode(job.get("branch_mode")) == "new"
     )
 
+    if wave_indices and job.get("placement"):
+        record_placement(job, only={idx + 1 for idx in wave_indices})  # the computers' state now, not when the plan started
+        write_json(job_path, job)
     remote_targets, stage_base = remote_task_targets(job, wave_indices)
     ran_remotely: dict[int, str] = {}
 

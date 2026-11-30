@@ -66,7 +66,19 @@ def _samples(history: list[dict[str, Any]], computer: str, profile: dict[str, An
     return list(per_task.values())
 
 
-def estimate(candidate: dict[str, Any], profile: dict[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
+AFFINITY_SECONDS = 6 * 3600  # a computer that worked on this job this recently still has its caches warm
+
+
+def affinity(history: list[dict[str, Any]], computer: str, job_id: str | None, now: float) -> bool:
+    """Whether `computer` worked on this job recently: its copy has the job's build products and caches."""
+    return bool(job_id) and any(row.get("job") == job_id and row.get("computer") == computer
+                                and now - float(row.get("at") or 0) < AFFINITY_SECONDS for row in history)
+
+
+def estimate(candidate: dict[str, Any], profile: dict[str, Any], history: list[dict[str, Any]],
+             job_id: str | None = None, now: float | None = None) -> dict[str, Any]:
+    import time
+    now = time.time() if now is None else now
     inv = candidate.get("inventory") or {}
     level = profile.get("compute", "medium")
     samples = _samples(history, candidate.get("name") or "", profile)
@@ -76,14 +88,19 @@ def estimate(candidate: dict[str, Any], profile: dict[str, Any], history: list[d
         cores = max(int(inv.get("cores") or REFERENCE_CORES), 1)
         execution, measured = PRIOR_EXEC.get(level, PRIOR_EXEC["medium"]) * (0.5 + 0.5 * REFERENCE_CORES / cores), False
     readiness = candidate.get("readiness") or ("ready" if candidate.get("here") else "prepared")
+    warm_from_this_job = affinity(history, candidate.get("name") or "", job_id, now)
+    if warm_from_this_job and readiness not in ("ready", "warm"):
+        readiness = "warm"  # it built this job's earlier tasks: an incremental build, not a first one
     setup = SETUP.get(readiness, PREPARED_SETUP.get(level, PREPARED_SETUP["medium"]))
     queue = BUSY_BUILD_SECONDS * int((inv.get("busy") or {}).get("builds") or 0)
     handoff = 0 if candidate.get("here") else HANDOFF_SECONDS
     return {"name": candidate.get("name"), "here": bool(candidate.get("here")), "seconds": round(queue + setup + execution + handoff),
-            "parts": {"queue": queue, "setup": setup, "execution": round(execution), "handoff": handoff}, "measured": measured}
+            "parts": {"queue": queue, "setup": setup, "execution": round(execution), "handoff": handoff}, "measured": measured,
+            "affinity": warm_from_this_job}
 
 
-def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: list[dict[str, Any]], now: float) -> dict[str, Any]:
+def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: list[dict[str, Any]], now: float,
+           job_id: str | None = None) -> dict[str, Any]:
     """The decision for one task: where it would run, the estimates, and why the others were left out."""
     excluded, options = [], []
     for candidate in candidates:
@@ -91,7 +108,7 @@ def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: l
         if why and not candidate.get("here"):
             excluded.append({"name": candidate.get("name"), "why": why})
         else:
-            options.append(estimate(candidate, profile, history))
+            options.append(estimate(candidate, profile, history, job_id, now))
     home = next((o for o in options if o["here"]), None)
     others = sorted((o for o in options if not o["here"]), key=lambda o: o["seconds"])
     chosen, reason = home, "Here: no other computer can take it."

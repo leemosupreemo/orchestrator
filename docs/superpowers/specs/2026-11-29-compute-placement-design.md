@@ -541,7 +541,7 @@ unauthorised result applied, and no conflicting changes.
 
 Optimise several jobs together.
 
-**Started.** Overlap checks across computers (job page and job log, from the shared jobs); critical-path start order within a parallel stage (`placement.critical_order`). Open: queued jobs placed across computers, critical-path ranking across jobs, shared consumption, reserve sizing, affinity, re-placement.
+**Built:** overlap checks across computers (job page and job log); critical-path start order within a stage (`placement.critical_order`) and across features in Build the plan (`plan_run.unblocks`); AI calls at once per subscription, shared across computers (`ai_slots`, heartbeat `active`/`busy`); affinity for the computer that worked on the job recently; re-placement of a stage's tasks just before it starts; step-by-step tasks run on helpers in act mode too. **Blocked:** sizing the premium reserve from remaining work, since no provider reports how much of its window is used. **Open:** whole non-plan jobs (bug fixes, quick fixes) on helpers.
 
 | Slice |
 |---|

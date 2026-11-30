@@ -761,7 +761,15 @@ def _claude_plugin_warnings(model: str, cwd: Path) -> list[str]:
         return []
 
 
-def _run_llm_single(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, role: str | None = None, session_id: str | None = None, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str], None] | None = None) -> str:
+def _run_llm_single(model: str, prompt: str, *args, **kwargs) -> str:
+    """One AI call, holding one of its subscription's slots while it runs (ai_slots), so parallel tasks don't trip the
+    provider's rate limit."""
+    from orchestrator import ai_slots
+    with ai_slots.slot(model):
+        return _run_llm_single_unlimited(model, prompt, *args, **kwargs)
+
+
+def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, role: str | None = None, session_id: str | None = None, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str], None] | None = None) -> str:
     source = os.environ.get("AI_REQUEST_SOURCE")
     if source:
         prompt = f"[SOURCE: {source}]\n\n{prompt}"

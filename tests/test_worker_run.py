@@ -1238,3 +1238,59 @@ class ElsewhereJobs:
     def running():
         return {"job_id": "j-air", "machine": "Mac", "title": "Rework grass density", "status": "executing",
                 "tasks": [{"likely_files": ["Flora.cs"]}], "record": {}, "active_run": {"step": "build"}}
+
+
+class ReplacementTests(unittest.TestCase):
+    """A stage's decisions are worked out again just before it starts, keeping the others and where tasks ran."""
+
+    def test_only_the_stages_tasks_are_decided_again(self):
+        job = {"job_id": "j", "task_profiles": [{"task": 1, "compute": "low"}, {"task": 2, "compute": "high"}],
+               "placement": {"mode": "explain", "decisions": [{"task": 1, "chosen": "Mac", "ran_on": "Mac"},
+                                                              {"task": 2, "chosen": "Old"}]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.multiple(worker, CONFIG_DIR=Path(tmp), OUTPUT_DIR=Path(tmp) / "output"), \
+             patch("orchestrator.step_timings.computer", return_value="Pro"), \
+             patch("orchestrator.inventory.load", return_value={}), \
+             patch("orchestrator.fleet.load", return_value={"at": 1, "computers": []}):
+            worker.record_placement(job, only={2})
+        decisions = {d["task"]: d for d in job["placement"]["decisions"]}
+        self.assertEqual(decisions[1], {"task": 1, "chosen": "Mac", "ran_on": "Mac"})   # untouched
+        self.assertEqual(decisions[2]["chosen"], "Pro")                                # decided again, now
+        self.assertEqual([d["task"] for d in job["placement"]["decisions"]], [1, 2])
+
+
+class SequentialRemoteTaskTests(unittest.TestCase):
+    """In act mode a step-by-step task can run on a helper too; anything short of a clean result runs it here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "config").mkdir()
+        (self.root / "config" / "machines.json").write_text(json.dumps({"machines": [
+            {"name": "Mac", "execution_mode": "ssh", "enabled": True, "task_helper": True}]}))
+        self.job_path = self.root / "j.json"
+        self.job = {"job_id": "j", "task_profiles": [{"task": 1, "compute": "medium"}],
+                    "placement": {"decisions": [{"task": 1, "chosen": "Mac"}]}}
+        worker.write_json(self.job_path, self.job)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_it(self, mode, result):
+        (self.root / "config" / "settings.json").write_text(json.dumps({"placement_mode": mode}))
+        with patch.multiple(worker, CONFIG_DIR=self.root / "config", ROOT=self.root), \
+             patch.object(worker, "record_placement"), \
+             patch("orchestrator.step_timings.computer", return_value="Pro"), \
+             patch("orchestrator.remote_tasks.run", return_value=result) as run:
+            return worker.run_task_remotely(self.job_path, self.job, {"job_id": "j_task_1"}, 0), run
+
+    def test_act_mode_runs_it_on_the_chosen_helper_and_records_where(self):
+        res, run = self.run_it("act", {"build_ok": True, "test_ok": True, "task_output": {}, "files": ["a"], "machine": "Mac"})
+        self.assertEqual(res["machine"], "Mac")
+        self.assertEqual(run.call_args.kwargs["task_number"], 1)
+        self.assertEqual(self.job["placement"]["decisions"][0]["ran_on"], "Mac")
+
+    def test_otherwise_it_runs_here(self):
+        self.assertEqual(self.run_it("explain", {"build_ok": True})[0], None)
+        self.assertIsNone(self.run_it("act", None)[0])                                   # the helper fell through
+        self.assertIsNone(self.run_it("act", {"clarification": "Which colour?"})[0])     # asked again here

@@ -152,3 +152,23 @@ class CriticalOrderTests(unittest.TestCase):
     def test_a_dependency_cycle_doesnt_loop_forever(self):
         tasks = [{"title": "a", "depends_on": [2]}, {"title": "b", "depends_on": [1]}]
         self.assertEqual(sorted(placement.critical_order(tasks, [0, 1])), [0, 1])
+
+
+class AffinityTests(unittest.TestCase):
+    def test_a_helper_that_just_built_this_job_is_counted_warm(self):
+        air = {**computer("Air"), "readiness": "prepared"}
+        recent = [{"job": "j1", "computer": "Air", "at": NOW - 600, "step": "build", "task": 1, "seconds": 30}]
+        cold = placement.estimate(air, HEAVY, [], "j1", NOW)
+        warm = placement.estimate(air, HEAVY, recent, "j1", NOW)
+        self.assertEqual((cold["parts"]["setup"], cold["affinity"]), (1800, False))
+        self.assertEqual((warm["parts"]["setup"], warm["affinity"]), (60, True))
+        self.assertFalse(placement.estimate(air, HEAVY, recent, "another job", NOW)["affinity"])
+        stale = [{**recent[0], "at": NOW - 7 * 3600}]
+        self.assertFalse(placement.estimate(air, HEAVY, stale, "j1", NOW)["affinity"])
+
+    def test_affinity_can_tip_the_decision(self):
+        pro = computer("Pro", here=True, busy={"builds": 3})
+        air = {**computer("Air"), "readiness": "prepared"}
+        recent = [{"job": "j1", "computer": "Air", "at": NOW - 600, "step": "build", "task": 1, "seconds": 30}]
+        self.assertEqual(placement.decide(HEAVY, [pro, air], [], NOW, "j1")["chosen"], "Pro")
+        self.assertEqual(placement.decide(HEAVY, [pro, air], recent, NOW, "j1")["chosen"], "Air")

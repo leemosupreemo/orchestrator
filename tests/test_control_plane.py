@@ -1335,3 +1335,29 @@ class RoleTests(PlaneCase):
         self.assertEqual(self.call("POST", "/cp/machines/role", {"machine_id": air[0], "role": "turbo"}, user="alice-token")[0], 400)
         self.assertEqual(self.call("POST", "/cp/machines/role", {"machine_id": air[0], "role": "disabled"}, user="bob-token")[0], 404)
         self.assertEqual(self.beat(*air)[1]["role"], "personal")
+
+
+class PoolActivityTests(PlaneCase):
+    """Computers on one subscription see how many AI calls the others are running, to share its rate limit."""
+    POOL = "pool_" + "a" * 32
+
+    def beat_active(self, machine, secret, active):
+        return self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com",
+                                                           "pools": {"ids": [self.POOL], "active": active}},
+                         machine_auth=f"Machine {machine}:{secret}")[1]["pools"]
+
+    def test_other_computers_calls_in_the_same_pool_are_reported_while_fresh(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        self.assertNotIn("busy", self.beat_active(*pro, {self.POOL: 2}))
+        self.assertEqual(self.beat_active(*air, {})["busy"], {self.POOL: 2})
+        self.assertNotIn("busy", self.beat_active(*pro, {self.POOL: 2}))    # its own calls don't count against it
+        self.clock.t += 61
+        self.assertNotIn("busy", self.beat_active(*air, {}))                # a stale report doesn't count
+        self.beat_active(*pro, {self.POOL: 1})
+        self.beat_active(*pro, {})                                           # finished: cleared
+        self.assertNotIn("busy", self.beat_active(*air, {}))
+
+    def test_bad_counts_and_unreported_pools_are_ignored(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        self.beat_active(*pro, {self.POOL: 999, "pool_" + "b" * 32: 3})
+        self.assertNotIn("busy", self.beat_active(*air, {}))

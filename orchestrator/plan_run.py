@@ -3,7 +3,7 @@
 A *plan run* lists features. Each tick of the server's background loop asks `decide` what to do next:
 
 - a feature is **ready** when everything it depends on is done; ready features get a feature job (planned, verified
-  and built like any other), as many at once as the machines can take;
+  and built like any other), as many at once as the machines can take, the ones the most other features wait on first;
 - with `auto_approve`, a plan that is ready for approval (no open question, no architect concerns) is approved,
   exactly as the Approve button would; otherwise the person approves it;
 - a feature whose job needs attention holds back only the features that depend on it;
@@ -101,6 +101,19 @@ def _status(feature: dict[str, Any], job: dict[str, Any] | None, planning: dict[
 DETAIL = {"failed_start": "Planning didn't finish. Open its run, then resume to try again.", "planning": "Planning"}
 
 
+def unblocks(fid: str, members: list[str], by_id: dict[str, dict[str, Any]]) -> int:
+    """How many features in the run wait on this one, directly or through others (cycles ignored)."""
+    seen: set[str] = set()
+    frontier = [fid]
+    while frontier:
+        current = frontier.pop()
+        for other in members:
+            if other not in seen and other != fid and current in (by_id[other].get("depends_on") or []):
+                seen.add(other)
+                frontier.append(other)
+    return len(seen)
+
+
 def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[str, Any]], slots: int,
            starting_alive: dict[str, bool] | None = None, now: float | None = None, can_start: bool = True) -> dict[str, Any]:
     """What to do now: {"start": [feature ids], "approve": [job ids], "rows": [...], "finished": bool}.
@@ -124,8 +137,10 @@ def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[
         return [d for d in by_id[fid].get("depends_on") or []
                 if (status[d] != "done" if d in status else d in by_id and by_id[d].get("status") != "complete")]
 
-    start: list[str] = []
     free = max(0, slots - busy) if can_start and not run.get("paused") else 0
+    # With fewer free machines than ready features, start first the ones the most others in the run wait on.
+    ready_now = [fid for fid in members if status[fid] == "pending" and not waits_on(fid)]
+    start: list[str] = sorted(ready_now, key=lambda fid: (-unblocks(fid, members, by_id), members.index(fid)))[:free]
     rows: list[dict[str, Any]] = []
     for fid in members:
         job, state = job_of[fid], status[fid]
@@ -135,9 +150,7 @@ def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[
             stuck = any(status.get(d) in ("attention", "failed_start") for d in waits)
             state = "waiting"
             detail = "Waiting on " + ", ".join(by_id[d]["name"] for d in waits) + (" (it needs attention)" if stuck else "")
-        elif state == "pending" and free > 0:
-            start.append(fid)
-            free -= 1
+        elif state == "pending" and fid in start:
             state, detail = "planning", "Starting"
         elif state == "pending":
             state = "ready"

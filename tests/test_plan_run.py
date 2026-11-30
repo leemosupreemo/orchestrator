@@ -29,6 +29,19 @@ class DecideTests(unittest.TestCase):
     def rows(self, result):
         return {r["feature"]: r for r in result["rows"]}
 
+    def test_with_one_free_machine_the_feature_others_wait_on_starts_first(self):
+        run = run_with(features=["lobby", "play", "chat", "stats"])  # Lobby listed first, but Chat and Stats wait on Play
+        result = self.decide(run=run, slots=1)
+        self.assertEqual(result["start"], ["play"])
+        self.assertEqual([r["feature"] for r in result["rows"]], ["lobby", "play", "chat", "stats"])  # rows keep list order
+        self.assertEqual(self.rows(result)["lobby"]["state"], "ready")
+        self.assertEqual(plan_run.unblocks("play", run["features"], {f["id"]: f for f in FEATURES}), 2)
+
+    def test_ties_keep_the_runs_order(self):
+        run = run_with(features=["lobby", "play"])
+        features_no_deps = [{**f, "depends_on": []} for f in FEATURES]
+        self.assertEqual(plan_run.decide(run, features_no_deps, [], 1)["start"], ["lobby"])
+
     def test_independent_features_start_together_and_dependents_wait(self):
         result = self.decide()
         self.assertEqual(result["start"], ["play", "lobby"])

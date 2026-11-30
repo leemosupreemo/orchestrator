@@ -7606,7 +7606,8 @@ class UIServer(ThreadingHTTPServer):
                 threading.Thread(target=refresh, name="inventory", daemon=True).start()
             ai = current.get("ai") or {}
             need_secret = usage_pools.load_secret() is None
-            return usage_pools.report(ai, need_secret) if ai or need_secret else None
+            from orchestrator import ai_slots
+            return usage_pools.report(ai, need_secret, active=ai_slots.active()) if ai or need_secret else None
 
         def beat() -> bool:
             machine = account.load_machine()
@@ -7645,6 +7646,8 @@ class UIServer(ThreadingHTTPServer):
                         from orchestrator import inventory, usage_pools
                         had_secret = usage_pools.load_secret() is not None
                         regrouped = usage_pools.save_manual(reply["pools"])  # tools the owner grouped by hand
+                        from orchestrator import ai_slots  # calls other computers run on the same subscriptions
+                        ai_slots.save_busy(usage_pools.busy_by_family(reply["pools"], inventory.load().get("ai") or {}))
                         if held := usage_pools.apply_reply(reply["pools"], inventory.load().get("ai") or {}):
                             print(f"  Out of usage on another computer (same subscription): {', '.join(sorted(set(held)))}", flush=True)
                         if regrouped or (not had_secret and usage_pools.load_secret() is not None):

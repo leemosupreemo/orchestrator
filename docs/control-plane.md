@@ -56,6 +56,10 @@ same AI subscription share usage holds (`orchestrator/usage_pools.py`, compute p
 - The secret is 256 random bits made once per account (`pool_secrets`), kept on each computer in
   `~/.orchestrator/pool_secret` (owner-only), separate from machine secrets. Holds (`usage_pools`) keep only the pool id,
   when it ends and which computer set it, and are dropped once they end.
+- The report also says how many AI calls the computer is running per pool (`active`); the control plane keeps the
+  latest count per computer (`pool_activity`, written only when it changes or every 30 seconds) and replies with how many
+  the owner's other computers run in the same pools now (`busy`, reports older than a minute ignored), so each computer
+  takes that many fewer of its own call slots (`orchestrator/ai_slots.py`).
 - So the control plane can tell that two computers share a subscription (pseudonymous), not whose subscription it is.
   Computers on different Orchestrator accounts never match, even on the same subscription.
 - **Grouped by hand.** For a tool none of the computers can identify, the owner says on the Computers page (**AI

@@ -511,6 +511,36 @@ class ControlPlane:
             ((self.store.get("state_heads", machine["owner_uid"]) or {}).get("heads") or {})
         return {key: value["sha"] for key, value in heads.items() if isinstance(value, dict) and value.get("sha")}
 
+    def _share_pool_activity(self, machine_id: str, owner_uid: str, ids: list[str], running: dict[str, int]) -> dict[str, int]:
+        """AI calls running per pool: this computer's count is kept (written only when it changes, or every 30 s to stay
+        fresh), and the reply says how many the owner's other computers are running in the same pools now (reports
+        older than a minute don't count), so each computer takes that many fewer of its own slots."""
+        now = self.now()
+        doc = self.store.get("pool_activity", owner_uid) or {}
+        pools = doc.get("pools") if isinstance(doc.get("pools"), dict) else {}
+        mine = {pool: (pools.get(pool) or {}).get(machine_id) or {} for pool in ids}
+        stale = any(int(mine[p].get("n") or 0) != running.get(p, 0) or (running.get(p, 0) and now - float(mine[p].get("at") or 0) > 30)
+                    for p in ids)
+        if stale:
+            def transform(current):
+                table = dict(((current or {}).get("pools") or {}))
+                for pool in ids:
+                    row = {m: v for m, v in (table.get(pool) or {}).items() if isinstance(v, dict) and now - float(v.get("at") or 0) < 60}
+                    if running.get(pool):
+                        row[machine_id] = {"n": running[pool], "at": now}
+                    else:
+                        row.pop(machine_id, None)
+                    table[pool] = row
+                return {"owner_uid": owner_uid, "pools": {k: v for k, v in table.items() if v}}, None
+            self.store.mutate("pool_activity", owner_uid, transform)
+        busy = {}
+        for pool in ids:
+            total = sum(int(v.get("n") or 0) for m, v in (pools.get(pool) or {}).items()
+                        if m != machine_id and isinstance(v, dict) and now - float(v.get("at") or 0) < 60)
+            if total:
+                busy[pool] = total
+        return busy
+
     def _share_pool_holds(self, machine_id: str, machine: dict[str, Any], reported: Any) -> dict[str, Any]:
         """Usage holds shared between the owner's computers by pool. `reported` is {"ids": [pool ids this computer draws
         from], "holds": {pool id: until}, "want_secret": bool}. The reply carries the holds other computers set on those
@@ -536,6 +566,11 @@ class ControlPlane:
                     changed = True
             return ({"owner_uid": machine["owner_uid"], "holds": holds} if changed else None), holds
 
+        running = {}
+        if isinstance(reported.get("active"), dict):
+            running = {k: int(v) for k, v in list(reported["active"].items())[:MAX_POOLS]
+                       if k in ids and isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 64}
+        busy = self._share_pool_activity(machine_id, machine["owner_uid"], ids, running)
         if incoming:
             holds = self.store.mutate("usage_pools", machine["owner_uid"], transform)
         else:  # the usual heartbeat: only read, no transaction every ten seconds
@@ -546,6 +581,8 @@ class ControlPlane:
                   if k in ids and v.get("machine_id") != machine_id}
         if theirs:
             reply["holds"] = theirs
+        if busy:
+            reply["busy"] = busy
         if reported.get("want_secret") is True:
             def make(doc):
                 if doc and isinstance(doc.get("secret"), str):

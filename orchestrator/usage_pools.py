@@ -184,7 +184,8 @@ def families_of(cli: str) -> set[str]:
     return {m.family for m in get_all_models() if names & set(m.required_clis) and m.family}
 
 
-def report(ai: dict[str, Any], need_secret: bool, families: Callable[[str], set[str]] = families_of) -> dict[str, Any]:
+def report(ai: dict[str, Any], need_secret: bool, families: Callable[[str], set[str]] = families_of,
+           active: dict[str, int] | None = None) -> dict[str, Any]:
     """What the heartbeat says about pools: the ids this computer draws from, the usage holds it has on them (an allowance
     used up, not a passing rate limit, and not a hold that came from another computer), and whether it needs the
     account's secret."""
@@ -196,7 +197,24 @@ def report(ai: dict[str, Any], need_secret: bool, families: Callable[[str], set[
         for tool in tools:
             if hold.get("family") in families(tool["cli"]):
                 holds[tool["pool"]["id"]] = max(float(hold["until"]), holds.get(tool["pool"]["id"], 0.0))
-    return {"ids": sorted({t["pool"]["id"] for t in tools}), "holds": holds, "want_secret": need_secret}
+    running: dict[str, int] = {}  # AI calls running here per pool (ai_slots), so others on the subscription hold back
+    for tool in tools:
+        count = sum((active or {}).get(f, 0) for f in families(tool["cli"]))
+        if count:
+            running[tool["pool"]["id"]] = max(count, running.get(tool["pool"]["id"], 0))
+    return {"ids": sorted({t["pool"]["id"] for t in tools}), "holds": holds, "want_secret": need_secret, "active": running}
+
+
+def busy_by_family(reply: Any, ai: dict[str, Any], families: Callable[[str], set[str]] = families_of) -> dict[str, int]:
+    """The heartbeat reply's calls running on other computers per pool, as counts per model family (for ai_slots)."""
+    busy = reply.get("busy") if isinstance(reply, dict) and isinstance(reply.get("busy"), dict) else {}
+    found: dict[str, int] = {}
+    for tool in ai.get("tools") or []:
+        count = busy.get((tool.get("pool") or {}).get("id"))
+        if isinstance(count, int) and count > 0:
+            for family in families(tool["cli"]):
+                found[family] = max(found.get(family, 0), count)
+    return found
 
 
 def apply_reply(reply: Any, ai: dict[str, Any], home: Path | None = None, families: Callable[[str], set[str]] = families_of,

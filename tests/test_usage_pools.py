@@ -133,7 +133,7 @@ class SharingTests(unittest.TestCase):
             {"family": "openai", "kind": "usage", "until": 800.0},          # no pool for it here
         ]}
         self.assertEqual(usage_pools.report(ai, True, self.families),
-                         {"ids": [self.POOL], "holds": {self.POOL: 900.0}, "want_secret": True})
+                         {"ids": [self.POOL], "holds": {self.POOL: 900.0}, "want_secret": True, "active": {}})
 
     def test_a_shared_hold_holds_every_family_of_the_matching_tool(self):
         recorded = []
@@ -204,4 +204,23 @@ class ManualGroupTests(unittest.TestCase):
         ai = {"tools": [{"cli": "agy", "pool": {"id": self.GROUP, "how": "manual"}}],
               "holds": [{"family": "gemini", "kind": "usage", "until": 700.0}]}
         report = usage_pools.report(ai, False, lambda cli: {"gemini"} if cli == "agy" else set())
-        self.assertEqual(report, {"ids": [self.GROUP], "holds": {self.GROUP: 700.0}, "want_secret": False})
+        self.assertEqual(report, {"ids": [self.GROUP], "holds": {self.GROUP: 700.0}, "want_secret": False, "active": {}})
+
+
+
+class SharedActivityTests(unittest.TestCase):
+    POOL = "pool_" + "f" * 32
+    AI = {"tools": [{"cli": "claude", "pool": {"id": POOL, "how": "auto"}}], "holds": []}
+
+    @staticmethod
+    def families(cli):
+        return {"claude": {"claude"}}.get(cli, set())
+
+    def test_calls_running_here_are_reported_per_pool(self):
+        report = usage_pools.report(self.AI, False, self.families, active={"claude": 2, "openai": 1})
+        self.assertEqual(report["active"], {self.POOL: 2})
+
+    def test_calls_running_elsewhere_become_counts_per_family(self):
+        self.assertEqual(usage_pools.busy_by_family({"busy": {self.POOL: 1, "pool_" + "0" * 32: 5}}, self.AI, self.families),
+                         {"claude": 1})
+        self.assertEqual(usage_pools.busy_by_family({}, self.AI, self.families), {})
