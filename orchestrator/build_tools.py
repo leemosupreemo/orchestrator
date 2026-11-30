@@ -717,7 +717,7 @@ def check_platform_sdks(
                         "title": f"{mod_info['name']} isn't installed",
                         "detail": (f"Building this Unity project for {mod.upper()} requires `{_UNITY_MODULE_DIRS[mod]}` under Unity {version}."
                                    if needed_by == "build" else
-                                   f"Only needed to make a {mod.upper() if mod == 'ios' else 'Android'} build to send to a phone "
+                                   f"Only needed to make {'an iOS' if mod == 'ios' else 'an Android'} build to send to a phone "
                                    f"(the delivery command); builds and tests here don't need it."),
                         "fix": mod_info["manual_hint"],
                         "route": "",
