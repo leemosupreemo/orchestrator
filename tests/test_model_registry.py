@@ -356,7 +356,10 @@ opencode/north-mini-code-free
         # Test routing when preferred_cli is "agy"
         mock_preferred_cli.return_value = "agy"
         cmd_gemini_agy = get_llm_command("gemini-3.1-pro-preview", "prompt.txt", session_id="abc-123")
-        self.assertIn("agy --model 'Gemini 3.1 Pro (High)' --dangerously-skip-permissions --conversation abc-123", cmd_gemini_agy)
+        self.assertIn("agy --model 'Gemini 3.1 Pro (High)' --dangerously-skip-permissions", cmd_gemini_agy)
+        # agy's --conversation resumes an existing conversation: a new id made every call fail with "not found"
+        self.assertNotIn("--conversation", cmd_gemini_agy)
+        self.assertNotIn("--conversation", get_llm_command("gemini", "prompt.txt", session_id="abc-123"))
         self.assertNotIn("--prompt -", cmd_gemini_agy)
         
         # Test routing when preferred_cli is "gemini"

@@ -615,9 +615,10 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
         if web:
             safe_tools += ",google_web_search,web_fetch"
         if provider_cli == "agy":
+            # No --conversation: agy reads it as "resume an existing conversation by ID", so the fresh id every call gets
+            # made it fail at once ("conversation ... not found"). agy can't start one under an id we choose; each call
+            # carries its whole prompt anyway.
             cmd_base = f"agy --model {shlex.quote(cli_model_id)} --dangerously-skip-permissions"
-            if session_id:
-                cmd_base += f" --conversation {session_id}"
         else:
             cmd_base = f"{provider_cli} --model {shlex.quote(cli_model_id)} --skip-trust --prompt - --yolo --allowed-mcp-server-names {safe_servers} --allowed-tools {safe_tools} --raw-output --accept-raw-output-risk"
             if session_id:
@@ -625,9 +626,7 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     elif model_id == "gemini":
         provider_cli = preferred_cli("gemini")
         if provider_cli == "agy":
-            cmd_base = "agy --dangerously-skip-permissions"
-            if session_id:
-                cmd_base += f" --conversation {session_id}"
+            cmd_base = "agy --dangerously-skip-permissions"  # no --conversation: see above
         else:
             safe_servers = "context7,exa,swiftlens"
             safe_tools = "read_file,grep_search,glob"
