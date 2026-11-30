@@ -578,7 +578,7 @@ Some jobs still wait their turn:
 - **When this computer is already busy**: a second job only builds alongside if the computer can take it now. It waits for the project folder instead, and its log says why, when memory is nearly full or the Mac is swapping, the disk is nearly full, the cores and memory already promised to running work are used up, or it needs the Unity editor another job is using. Heavy work, such as a Unity scene, also waits while memory is under pressure or the Mac is slowed down by heat. The same goes for the tasks of one job that could run at the same time: a busy Mac runs them one after another. A job on its own always runs.
 - **A job whose project folder holds another job's uncommitted work.** It pauses as **Blocked** ("“…” has uncommitted work here") rather than take that work as its own, then starts by itself once that work is committed.
 
-The job page also says when an open job **overlaps** another by files, with one plain next step for the closest one:
+The job page also says when an open job **overlaps** another by files, including jobs on your other computers (named, for example "Rework grass on Mac"), with one plain next step for the closest one. When a job starts while one building on another computer changes the same files, its log says so too; it still carries on, since the other computer may be busy for hours:
 
 - **The same request twice** (the titles match, typos and all): "This looks like the same request as …". **Keep this one**
   archives the other (its branch and files stay; restore it from Home), and **Open the other** compares them first.

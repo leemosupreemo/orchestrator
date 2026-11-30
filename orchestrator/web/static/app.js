@@ -6837,7 +6837,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "") {
 function overlapAdviceHtml(overlaps, { readyHere = false, idle = true } = {}) {
   if (!overlaps?.length) return "";
   const o = overlaps[0];
-  const link = (x) => `<a href="#/jobs/${encodeURIComponent(x.id)}">${esc(x.title)}</a>`;
+  const link = (x) => `<a href="#/jobs/${encodeURIComponent(x.id)}">${esc(x.title)}</a>${x.computer ? ` on ${esc(x.computer)}` : ""}`;
   const others = overlaps.slice(1);
   let advice, actions = "";
   if (o.duplicate) {

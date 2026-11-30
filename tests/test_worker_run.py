@@ -1206,3 +1206,35 @@ class RemoteTaskWiringTests(unittest.TestCase):
         self.assertEqual((list(targets), targets[0]["name"], base), ([0], "Mac", "base"))
         self.assertEqual(self.targets("explain"), ({}, None))
         self.assertEqual(self.targets("off"), ({}, None))
+
+
+class ElsewhereWarningTests(unittest.TestCase):
+    def test_the_log_warns_about_a_job_building_on_another_computer_with_the_same_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j-pro.json"
+            worker.write_json(path, ElsewhereJobs.JOB)
+            out = io.StringIO()
+            with patch("orchestrator.job_sync.shared_jobs", return_value={"jobs": [ElsewhereJobs.running()]}), \
+                 patch("orchestrator.product_sync.computer_name", return_value="Pro"), contextlib.redirect_stdout(out):
+                found = worker.warn_overlaps_elsewhere(path)
+        self.assertEqual(len(found), 1)
+        self.assertIn("“Rework grass density” is building on Mac and changes the same files (Flora.cs)", out.getvalue())
+
+    def test_an_idle_one_or_no_shared_state_says_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j-pro.json"
+            worker.write_json(path, ElsewhereJobs.JOB)
+            with patch("orchestrator.job_sync.shared_jobs", return_value={"jobs": [{**ElsewhereJobs.running(), "active_run": None}]}), \
+                 patch("orchestrator.product_sync.computer_name", return_value="Pro"):
+                self.assertEqual(worker.warn_overlaps_elsewhere(path), [])
+            with patch("orchestrator.job_sync.shared_jobs", side_effect=OSError("no state")):
+                self.assertEqual(worker.warn_overlaps_elsewhere(path), [])
+
+
+class ElsewhereJobs:
+    JOB = {"job_id": "j-pro", "title": "Tune the flora", "status": "planned", "plan": {"tasks": [{"likely_files": ["Flora.cs"]}]}}
+
+    @staticmethod
+    def running():
+        return {"job_id": "j-air", "machine": "Mac", "title": "Rework grass density", "status": "executing",
+                "tasks": [{"likely_files": ["Flora.cs"]}], "record": {}, "active_run": {"step": "build"}}

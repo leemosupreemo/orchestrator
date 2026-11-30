@@ -143,3 +143,26 @@ def file_overlaps(job_id: str, job: dict[str, Any], others: list[tuple[str, dict
                           "pr": bool(other.get("pr_number"))})
     return sorted(found, key=lambda o: -o["count"])[:MAX_MATCHES]
 
+
+
+def shared_as_job(entry: dict[str, Any]) -> dict[str, Any]:
+    """Another computer's job, as shared through the project's state ref (job_sync.shared_jobs), in the shape
+    `planned_files` reads: its tasks' and plan's likely files and the files its builder changed."""
+    record = entry.get("record") if isinstance(entry.get("record"), dict) else {}
+    extra = record.get("plan_extra") if isinstance(record.get("plan_extra"), dict) else {}
+    return {"title": entry.get("title"), "status": entry.get("status"), "moved_to": entry.get("moved_to"),
+            "pr_number": entry.get("pr_number"),
+            "plan": {"likely_files": extra.get("likely_files") or [],
+                     "tasks": [t for t in entry.get("tasks") or [] if isinstance(t, dict)]},
+            "ai_modified_files": record.get("ai_modified_files") or [], "ai_untracked_files": record.get("ai_untracked_files") or []}
+
+
+def elsewhere_overlaps(job_id: str, job: dict[str, Any], shared: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Open jobs on the owner's other computers that plan to change, or changed, the same files as this one. The same
+    items as `file_overlaps`, plus `computer`; `running` comes from the run the other computer reports."""
+    entries = {str(e.get("job_id")): e for e in shared if isinstance(e, dict) and e.get("job_id") and not e.get("archived")}
+    found = file_overlaps(job_id, job, [(jid, shared_as_job(e)) for jid, e in entries.items()])
+    for item in found:
+        entry = entries[item["id"]]
+        item.update(computer=str(entry.get("machine") or "another computer"), running=bool(entry.get("active_run")))
+    return found

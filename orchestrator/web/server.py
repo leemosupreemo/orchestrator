@@ -3125,6 +3125,25 @@ def _load_job_for_read(root: Path, job_id: str) -> tuple[Path, dict[str, Any]]:
     return jobs_dir(root) / "archive" / f"{job_id}.json", shared
 
 
+def elsewhere_overlaps(root: Path, job_id: str, job: dict[str, Any]) -> list[dict[str, Any]]:
+    """Open jobs on the owner's other computers that change the same files (from the project's shared state). Nothing
+    when jobs aren't shared or the shared state can't be read: it's advice, never a reason the page fails."""
+    try:
+        from orchestrator import job_sync, product_sync, state_ref
+        key = (str(root), state_ref.fetched(root))  # the shared jobs only change when new shared state is fetched
+        shared = _shared_jobs_cache.get(key)
+        if shared is None:
+            shared = job_sync.shared_jobs(root, product_sync.computer_name()).get("jobs") or []
+            _shared_jobs_cache.clear()
+            _shared_jobs_cache[key] = shared
+        return job_overlap.elsewhere_overlaps(job_id, job, shared)
+    except Exception:
+        return []
+
+
+_shared_jobs_cache: dict[tuple[str, Any], list[dict[str, Any]]] = {}
+
+
 def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     path, job = _load_job_for_read(root, job_id)
     job = dict(job)
@@ -3232,7 +3251,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         ),
         "remote_machine": assigned_ssh_machine(root, job) or "",
         "startup_recheck": True,
-        "overlaps": job_overlap.file_overlaps(path.stem, job, all_jobs),
+        "overlaps": job_overlap.file_overlaps(path.stem, job, all_jobs) + elsewhere_overlaps(root, path.stem, job),
         "mece": parallel_mece.job_mece_summary(path.stem, job, all_jobs, feature_store.load(runtime_dir(root))),
         "tasks": tasks,
         "undoable_task": task_revert.latest_revertable(job),

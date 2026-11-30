@@ -2757,6 +2757,7 @@ def run_local(job_path: Path, resume: bool = False) -> int:
     this computer): in its own worktree when it builds alongside another job (parallel_jobs.py), otherwise in the project
     folder once no other job is using it (folder_lock)."""
     from orchestrator import admission, parallel_jobs
+    warn_overlaps_elsewhere(Path(job_path))
     worktree, lease = own_worktree(Path(job_path).resolve())
     if worktree:
         # The worktree is the project folder for this run; the job's records stay in the project.
@@ -2770,6 +2771,24 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         with admission.holding(lease):
             execute_job(job_path, resume=resume)
     return 0
+
+
+def warn_overlaps_elsewhere(job_path: Path) -> list[dict]:
+    """Say in the log when a job building on another of the owner's computers changes the same files, so the merge
+    conflict is no surprise. Advice only: the job carries on (the other computer may be busy for hours). Returns them."""
+    from orchestrator import parallel_jobs
+    if os.environ.get(parallel_jobs.ENV_MAIN):
+        return []  # the run in the job's own worktree: its starter already said so
+    try:
+        from orchestrator import job_overlap, job_sync, product_sync
+        shared = job_sync.shared_jobs(ROOT, product_sync.computer_name()).get("jobs") or []
+        found = [o for o in job_overlap.elsewhere_overlaps(job_path.stem, read_json(job_path), shared) if o.get("running")]
+    except Exception:
+        return []
+    for o in found:
+        print(f"\n⚠️ “{o['title']}” is building on {o['computer']} and changes the same files "
+              f"({', '.join(o['files'][:3])}{'…' if o['count'] > 3 else ''}). Merge one before the other.", flush=True)
+    return found
 
 
 def job_lease(job_path: Path, force: bool = False) -> tuple[Optional[dict], str]:

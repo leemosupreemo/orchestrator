@@ -541,6 +541,8 @@ unauthorised result applied, and no conflicting changes.
 
 Optimise several jobs together.
 
+**Started.** Overlap checks across computers (job page and job log, from the shared jobs). Open: queued jobs placed across computers, critical-path ranking, shared consumption, reserve sizing, affinity, re-placement.
+
 | Slice |
 |---|
 | Queued jobs and tasks placed across computers; idle helpers take queued jobs |
