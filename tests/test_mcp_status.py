@@ -680,6 +680,7 @@ const start = code.indexOf('// The computer that has the latest copy of a job');
 const end = code.indexOf('pages.job = async');
 const pages = {};
 const remoteFreshnessHtml = () => '';
+const recentHandoffs = { has: () => false, add: () => {} };  // nothing was just handed off here
 const listeners = {};
 const buttons = {};
 const makeBtn = (id) => ({
