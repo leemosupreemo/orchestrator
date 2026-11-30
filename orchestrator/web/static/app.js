@@ -5011,7 +5011,7 @@ document.addEventListener("click", async (e) => {
       ids.forEach((id) => remoteArchivePending.add(id));
       const removed = removeJobRows(ids);
       if (!removed.length) route();
-      toast(`Archived. ${button.dataset.archiveRemote} puts it away too when it next syncs.`, false, { label: "Undo", run: async () => {
+      toast(`Archived ${ids.length === 1 ? "1 job" : `${ids.length} jobs`}`, false, { label: "Undo", run: async () => {
         await api("jobs/archive-remote", { method: "POST", body: { ids, archived: false } });
         ids.forEach((id) => remoteArchivePending.delete(id));
         if (!restoreJobRows(removed)) route();
