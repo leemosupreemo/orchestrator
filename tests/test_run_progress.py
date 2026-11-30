@@ -378,6 +378,7 @@ for (const name of ['testsClass', 'splitJobTitle', 'jobTableRow', 'liveRunCard',
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
 globalThis.esc = Html.escape;
+{ const at = source.indexOf('const partOfText ='); eval(source.slice(at, source.indexOf('\n', at)).replace('const partOfText', 'globalThis.partOfText')); }
 globalThis.pill = (tone, label) => `<span class="pill ${tone}">${label}</span>`;
 globalThis.stoppingRuns = new Set();
 globalThis.runningMark = '<span class="run-spin" aria-hidden="true"></span>';
