@@ -180,6 +180,33 @@ def handle_attempt(root: Path, request: dict, raw: bytes, *, supervise: bool = F
     return journal.status(key)
 
 
+LEASE_OPERATIONS = ("lease-reserve", "lease-renew", "lease-release")
+
+
+def handle_lease(root: Path, request: dict) -> dict:
+    """Another computer asks this one for capacity (compute placement, "4. Admission"): this computer decides from its
+    own state and leases, and the lease lasts only while the asker renews it."""
+    from orchestrator import admission
+    if not matches_project(request, repository_identity(root)):
+        return {"ok": False, "reason": "Not the same project here."}
+    operation = request["operation"]
+    lease_id = request.get("lease_id")
+    if operation == "lease-reserve":
+        demand = request.get("demand") if isinstance(request.get("demand"), dict) else {}
+        clean = {"cores": int(demand.get("cores") or 0), "memory_gb": float(demand.get("memory_gb") or 0),
+                 "exclusive": [str(x) for x in demand.get("exclusive") or []][:8]}
+        lease, reason = admission.reserve(str(request.get("kind") or "check")[:20], clean,
+                                          label=str(request.get("label") or "")[:120],
+                                          remote=str(request.get("asker") or "another computer")[:80])
+        return {"ok": lease is not None, "lease_id": lease["id"] if lease else None, "reason": reason}
+    if not isinstance(lease_id, str) or not lease_id.isalnum() or len(lease_id) > 32:
+        return {"ok": False, "reason": "No such lease."}
+    if operation == "lease-renew":
+        return {"ok": admission.renew(lease_id), "lease_id": lease_id, "reason": ""}
+    admission.release(lease_id)
+    return {"ok": True, "lease_id": lease_id, "reason": ""}
+
+
 def main() -> int:
     supervise = len(sys.argv) == 3 and sys.argv[2] == "--supervise"
     if len(sys.argv) != 2 and not supervise:
@@ -193,6 +220,9 @@ def main() -> int:
             return 2
         root = Path(sys.argv[1]).resolve(strict=True)
         operation = request.get("operation")
+        if operation in LEASE_OPERATIONS and not supervise:
+            print(json.dumps(handle_lease(root, request)))
+            return 0
         if operation == "probe" and not supervise:
             response = probe(root, request)
         elif operation in ("start", "status", "result", "renew", "cancel") and (not supervise or operation == "start"):

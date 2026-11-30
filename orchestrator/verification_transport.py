@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shlex
 import subprocess
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import asdict, dataclass
@@ -97,7 +96,8 @@ def _responses(
     root = machine.get("repo_path")
     if not isinstance(targets, list) or not isinstance(root, str) or not Path(root).is_absolute():
         return
-    remote_command = shlex.join(["python3", "-m", "orchestrator.scripts.verification_worker", root])
+    from orchestrator.remote_command import python_module
+    remote_command = python_module(machine, "orchestrator.scripts.verification_worker", root)
     for target in targets:
         if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9_.@:\[\]-]+", target) or target.startswith("-"):
             continue
@@ -113,3 +113,46 @@ def _responses(
                 yield payload
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
             continue
+
+
+def ssh_lease(
+    machine: Mapping[str, object], allowed_machines: Collection[str] | None, operation: str, repository: str, **fields: object,
+) -> dict:
+    """Ask a helper for, renew or release a lease on its capacity (orchestrator/admission.py, decided by the helper).
+    {"ok": bool, "lease_id", "reason"}; an unreachable helper counts as a refusal."""
+    wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "operation": operation, **fields}
+    for payload in _responses(machine, allowed_machines, wire, timeout=30):
+        if isinstance(payload.get("ok"), bool):
+            return payload
+    return {"ok": False, "lease_id": None, "reason": f"{machine.get('name') or 'The helper'} couldn't be reached."}
+
+
+class RemoteLease:
+    """`with RemoteLease(...) as lease:` asks the helper for capacity; `lease.granted` and `lease.reason` say how that
+    went. While the block runs the lease is renewed every 10 seconds, and it is released after, however it ends. If
+    this computer disappears the helper drops the lease within a minute by itself."""
+
+    def __init__(self, machine: Mapping[str, object], allowed_machines: Collection[str] | None, repository: str,
+                 demand: dict, *, kind: str = "check", label: str = "", asker: str = "") -> None:
+        self.machine, self.allowed, self.repository = machine, allowed_machines, repository
+        self.request = {"kind": kind, "label": label, "asker": asker, "demand": demand}
+        self.granted, self.reason, self.lease_id = False, "", None
+        self._stop = None
+
+    def __enter__(self) -> "RemoteLease":
+        import threading
+        reply = ssh_lease(self.machine, self.allowed, "lease-reserve", self.repository, **self.request)
+        self.granted, self.reason, self.lease_id = bool(reply.get("ok")), str(reply.get("reason") or ""), reply.get("lease_id")
+        if self.granted:
+            self._stop = threading.Event()
+
+            def keep() -> None:
+                while not self._stop.wait(10):
+                    ssh_lease(self.machine, self.allowed, "lease-renew", self.repository, lease_id=self.lease_id)
+            threading.Thread(target=keep, name="remote-lease", daemon=True).start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._stop is not None:
+            self._stop.set()
+            ssh_lease(self.machine, self.allowed, "lease-release", self.repository, lease_id=self.lease_id)

@@ -1,0 +1,98 @@
+"""Helpers decide on their own capacity: another computer asks over SSH for a lease (orchestrator/admission.py)."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from orchestrator import admission, remote_command, verification_transport
+from orchestrator.verification_placement import PROTOCOL_VERSION
+from orchestrator.verification_transport import repository_identity
+
+from tests import test_verification_candidate as candidate_tests
+
+
+class RemoteCommandTests(unittest.TestCase):
+    def test_the_machines_own_python_and_orchestrators_code_are_used(self):
+        command = remote_command.python_module(
+            {"python": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+             "orchestrator_package_path": "~/Projects/swift orchestrator"}, "orchestrator.workspace_readiness", "/Users/me/My Game")
+        self.assertEqual(command, "PYTHONPATH=$HOME/'Projects/swift orchestrator':$PYTHONPATH "
+                                  "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m orchestrator.workspace_readiness '/Users/me/My Game'")
+
+    def test_without_settings_the_installed_package_and_python3(self):
+        self.assertEqual(remote_command.python_module({}, "m"), "PYTHONPATH=$HOME/.orchestrator/package:$PYTHONPATH python3 -m m")
+
+
+class RemoteLeaseLedgerTests(unittest.TestCase):
+    def test_a_lease_held_for_another_computer_lives_only_while_it_is_renewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            calm = {"hardware": {"cores": 8, "memory_bytes": 16 * 1024 ** 3}, "memory": {"pressure": "normal"}, "disk": []}
+            lease, _ = admission.reserve("check", admission.demand("low"), remote="Pro", snapshot=calm, base=base, now=1000.0)
+            self.assertEqual((lease["pid"], lease["remote"]), (None, "Pro"))
+            self.assertEqual(len(admission.active(base=base, now=1030.0)), 1)   # no process here to watch: still held
+            self.assertEqual(admission.active(base=base, now=1061.0), [])       # not renewed: gone
+
+
+class HelperLeaseTests(unittest.TestCase):
+    setUp = candidate_tests.CandidateTests.setUp
+
+    def call(self, wire):
+        out = subprocess.run([sys.executable, "-m", "orchestrator.scripts.verification_worker", str(self.helper)],
+                             input=json.dumps(wire), text=True, capture_output=True, check=True, timeout=20,
+                             env={**os.environ, "ORCHESTRATOR_USER_STATE_DIR": str(self.root / "helper-state")})
+        return json.loads(out.stdout)
+
+    def wire(self, operation, **fields):
+        return {"protocol": PROTOCOL_VERSION, "repository": repository_identity(self.owner), "operation": operation, **fields}
+
+    def test_the_helper_grants_renews_and_releases_from_its_own_ledger(self):
+        granted = self.call(self.wire("lease-reserve", kind="check", label="Protocol tests", asker="Pro",
+                                      demand={"cores": 1, "memory_gb": 1.0}))
+        self.assertTrue(granted["ok"], granted)
+        ledger = json.loads((self.root / "helper-state" / "admission.json").read_text())["leases"]
+        self.assertEqual([(l["remote"], l["label"], l["pid"]) for l in ledger.values()], [("Pro", "Protocol tests", None)])
+        self.assertTrue(self.call(self.wire("lease-renew", lease_id=granted["lease_id"]))["ok"])
+        self.assertTrue(self.call(self.wire("lease-release", lease_id=granted["lease_id"]))["ok"])
+        self.assertEqual(json.loads((self.root / "helper-state" / "admission.json").read_text())["leases"], {})
+        self.assertFalse(self.call(self.wire("lease-renew", lease_id=granted["lease_id"]))["ok"])
+
+    def test_another_project_or_a_bad_lease_id_is_refused(self):
+        wrong = {**self.wire("lease-reserve", demand={"cores": 1}), "repository": "0" * 64}
+        self.assertEqual(self.call(wrong), {"ok": False, "reason": "Not the same project here."})
+        self.assertFalse(self.call(self.wire("lease-renew", lease_id="../../x"))["ok"])
+
+
+class RemoteLeaseClientTests(unittest.TestCase):
+    MACHINE = {"name": "Air", "execution_mode": "ssh", "enabled": True, "verification_helper": True,
+               "ssh_target": "air.local", "repo_path": "/Users/me/game"}
+
+    def test_a_granted_lease_is_released_after_the_work_and_a_refusal_says_why(self):
+        calls = []
+
+        def responses(machine, allowed, wire, timeout):
+            calls.append(wire["operation"])
+            yield {"ok": True, "lease_id": "abc"} if wire["operation"] == "lease-reserve" else {"ok": True}
+        with patch.object(verification_transport, "_responses", side_effect=responses):
+            with verification_transport.RemoteLease(self.MACHINE, None, "repo", {"cores": 1}, label="Tests") as lease:
+                self.assertTrue(lease.granted)
+        self.assertEqual(calls, ["lease-reserve", "lease-release"])
+
+        def refuse(machine, allowed, wire, timeout):
+            yield {"ok": False, "reason": "Memory is nearly full on this computer."}
+        with patch.object(verification_transport, "_responses", side_effect=refuse):
+            with verification_transport.RemoteLease(self.MACHINE, None, "repo", {"cores": 1}) as lease:
+                self.assertEqual((lease.granted, lease.reason), (False, "Memory is nearly full on this computer."))
+
+    def test_an_unreachable_helper_is_a_refusal(self):
+        with patch.object(verification_transport, "_responses", return_value=iter([])):
+            reply = verification_transport.ssh_lease(self.MACHINE, None, "lease-reserve", "repo")
+        self.assertEqual((reply["ok"], reply["reason"]), (False, "Air couldn't be reached."))
+
+
+if __name__ == "__main__":
+    unittest.main()

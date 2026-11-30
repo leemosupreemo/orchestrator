@@ -75,8 +75,11 @@ def _ledger(base: Path) -> Iterator[dict[str, Any]]:
 
 
 def _prune(leases: dict[str, Any], now: float) -> None:
+    """Drop expired leases, and local ones whose process is gone. A lease held for another computer has no process
+    here (pid None): it lives only as long as that computer keeps renewing it."""
     for lease_id in [k for k, v in leases.items()
-                     if not isinstance(v, dict) or float(v.get("expires_at") or 0) <= now or not _alive(v.get("pid"))]:
+                     if not isinstance(v, dict) or float(v.get("expires_at") or 0) <= now
+                     or (v.get("pid") is not None and not _alive(v.get("pid")))]:
         del leases[lease_id]
 
 
@@ -119,8 +122,10 @@ def refusal(request: dict[str, Any], held: list[dict[str, Any]], snapshot: dict[
 
 
 def reserve(kind: str, request: dict[str, Any], *, label: str = "", force: bool = False, pid: int | None = None,
-            snapshot: dict[str, Any] | None = None, base: Path | None = None, now: float | None = None) -> tuple[dict[str, Any] | None, str]:
-    """(lease, "") when granted, (None, reason) when refused."""
+            snapshot: dict[str, Any] | None = None, base: Path | None = None, now: float | None = None,
+            remote: str = "") -> tuple[dict[str, Any] | None, str]:
+    """(lease, "") when granted, (None, reason) when refused. `remote` names the computer asking over SSH: its lease
+    has no local process and lasts only while that computer renews it."""
     now = time.time() if now is None else now
     state = None if force else _state(snapshot)
     with _ledger(base or home()) as data:
@@ -128,7 +133,8 @@ def reserve(kind: str, request: dict[str, Any], *, label: str = "", force: bool 
         reason = "" if force else refusal(request, list(data["leases"].values()), state)
         if reason:
             return None, reason
-        lease = {"id": secrets.token_hex(8), "kind": kind, "label": label, "pid": pid or os.getpid(),
+        lease = {"id": secrets.token_hex(8), "kind": kind, "label": label, "pid": None if remote else (pid or os.getpid()),
+                 "remote": remote,
                  "cores": request.get("cores", 0), "memory_gb": request.get("memory_gb", 0.0),
                  "exclusive": list(request.get("exclusive") or []), "created": now, "expires_at": now + LIFETIME}
         data["leases"][lease["id"]] = lease

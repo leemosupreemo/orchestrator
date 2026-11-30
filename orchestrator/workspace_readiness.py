@@ -222,11 +222,9 @@ def remote(machine: dict[str, Any], timeout: int = 60, run: Runner = subprocess.
             "repository": "", "ecosystems": [], "fingerprint": None}
     if not target or not machine.get("repo_path"):
         return {**cold, "reason": "No SSH address or project folder set for this computer."}
-    package = str(machine.get("orchestrator_package_path") or "~/.orchestrator/package")  # as worker_tools.remote_env_prefix
-    package = "$HOME/" + shlex.quote(package[2:]) if package.startswith("~/") else shlex.quote(package)
-    repo = shlex.quote(machine["repo_path"])
-    python = shlex.quote(str(machine.get("python") or "python3"))  # an SSH shell's python3 may be an older system one
-    command = f"cd {repo} && PYTHONPATH={package}:$PYTHONPATH {python} -m orchestrator.workspace_readiness {repo}"
+    from orchestrator.remote_command import python_module
+    repo = str(machine["repo_path"])
+    command = f"cd {shlex.quote(repo)} && " + python_module(machine, "orchestrator.workspace_readiness", repo)
     try:
         done = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", str(target), command],
                    capture_output=True, text=True, timeout=timeout)
