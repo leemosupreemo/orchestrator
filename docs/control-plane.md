@@ -81,6 +81,12 @@ A computer can also ask for the others' summaries: a heartbeat with `"fleet": tr
 `~/.orchestrator/fleet.json` so it can weigh them when working out where a task would run best (explain mode,
 `orchestrator/placement.py`). Only the owner's own computers are ever returned.
 
+**Roles.** The owner sets how much each computer helps the others (`machines/role`: `dedicated`, `personal`, the
+default, `background` or `disabled`); it's kept on the machine record, shown on the Computers page, and every heartbeat
+reply carries it (`role`). The computer keeps it in `~/.orchestrator/role.json` and applies it only to leases another
+computer asks it for over SSH (`orchestrator/admission.py`): Disabled refuses them, a Personal computer refuses them on
+battery, a Background-only one refuses them unless it has been idle for 10 minutes. Its own jobs are never limited.
+
 ## Jobs across computers
 
 With the heartbeat, each computer sends a snapshot of its recent jobs (`machine/sync`), carrying each job's state as its own job page shows it and the run working on it now. It is rebuilt every 10 seconds and sent when it changes, so other computers see a job pause, finish or move on within seconds. The snapshot is a read-only copy: the computer running a job is its only source of truth, and **Continue here** moves a job rather than copying it. See [Job recovery and ownership](job-recovery.md). When a snapshot shows a job imported from another of the owner's computers, the control plane records the move on that computer (`moved_jobs`) and returns it in its heartbeat reply, so it stops working on its copy.

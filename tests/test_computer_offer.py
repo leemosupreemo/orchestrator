@@ -148,3 +148,61 @@ class SubscriptionGroupTests(unittest.TestCase):
                 self.assertEqual(r["calls"], [{"path": path, "body": {"tool": "agy", "machine_ids": ["p", "a"]}}])
                 self.assertEqual(r["opened"], [{"list": True}])
                 self.assertEqual(len(r["toasts"]), 1)
+
+
+ROLE_SCRIPT = r"""
+const fs = require('fs'), vm = require('vm');
+require(process.argv[1] + '/html.js'); require(process.argv[1] + '/account.js');
+const A = globalThis.Account;
+const air = {id: 'a', name: 'Air', online: true, reachable: true, api_version: 4, connection: {state: 'connected'}};
+if (process.argv[2] === 'render') {
+  console.log(JSON.stringify({unset: A.roleControl(air), background: A.roleControl({...air, role: 'background'}),
+    card: A.renderMachines([air], {now: 1})}));
+} else {
+  const calls = [], toasts = [], renders = [];
+  const view = {contains: () => false, querySelectorAll: () => [], set innerHTML(v) { renders.push(v); }, get innerHTML() { return renders.at(-1); }};
+  const context = {Account: A, view, accountScreenGeneration: 0, state: {project: {name: 'x'}, inbox_count: 0},
+    stopAccountPoll() {}, signingIn: false, setHeader() {}, Notifications: {tabTitle: x => x},
+    document: {title: '', activeElement: null, body: {classList: {add() {}}, removeAttribute() {}}, querySelector: q => q === '.account-card' ? {} : {classList: {add() {}}}},
+    $: () => null, window: {}, getToken: () => 't', getBackendUrl: () => 'b', fetch: async () => ({ok: false}),
+    setInterval: () => 1, location: {hash: '#/computers'}, localStorage: {getItem: () => 'a'},
+    cpApi: async (path, options) => { calls.push({path, body: options.body}); if (process.argv[2] === 'fail') throw new Error('No'); return {ok: true}; },
+    toast: (text) => toasts.push(text), openAccount: async () => {}, enterMachine: async () => {},
+  };
+  vm.createContext(context);
+  const source = fs.readFileSync(process.argv[1] + '/app.js', 'utf8');
+  vm.runInContext(source.slice(source.indexOf('function showAccountScreen('), source.indexOf('// The token is shown once')), context);
+  (async () => {
+    context.showAccountScreen([air], '', null, {chosen: true});
+    const select = {value: 'dedicated', disabled: false, dataset: {id: 'a', name: 'Air', current: 'personal'},
+      selectedIndex: 0, options: [{text: 'Dedicated helper'}], closest: () => select};
+    await view.onchange({target: select});
+    console.log(JSON.stringify({calls, toasts, value: select.value, current: select.dataset.current, disabled: select.disabled}));
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+}
+"""
+
+
+def role_ui(scenario):
+    out = subprocess.run(["node", "-e", ROLE_SCRIPT, str(STATIC), scenario], capture_output=True, text=True, check=True, timeout=10)
+    return json.loads(out.stdout)
+
+
+class RoleControlTests(unittest.TestCase):
+    def test_each_computer_shows_how_it_helps_with_personal_as_the_default(self):
+        r = role_ui("render")
+        self.assertIn('<option value="personal" selected', r["unset"])
+        self.assertIn("Helps only when plugged in.", r["unset"])
+        self.assertIn('<option value="background" selected', r["background"])
+        self.assertIn("Helps only after 10 minutes without use.", r["background"])
+        for label in ("Dedicated helper", "Personal computer", "Background only", "Disabled"):
+            self.assertIn(label, r["unset"])
+        self.assertIn("data-account-role", r["card"])
+
+    def test_choosing_a_role_saves_it_and_a_failure_puts_the_old_one_back(self):
+        saved = role_ui("save")
+        self.assertEqual(saved["calls"], [{"path": "machines/role", "body": {"machine_id": "a", "role": "dedicated"}}])
+        self.assertEqual((saved["current"], saved["disabled"]), ("dedicated", False))
+        self.assertEqual(saved["toasts"], ["Air: Dedicated helper"])
+        failed = role_ui("fail")
+        self.assertEqual((failed["value"], failed["current"]), ("personal", "personal"))

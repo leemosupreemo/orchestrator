@@ -96,3 +96,39 @@ class RemoteLeaseClientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoleTests(unittest.TestCase):
+    CALM = {"hardware": {"cores": 8, "memory_bytes": 16 * 1024 ** 3}, "memory": {"pressure": "normal"}, "disk": [],
+            "power": {"source": "ac"}, "idle_seconds": 5}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ask(self, role, remote="Pro", **state):
+        admission.save_role(role, self.base)
+        snapshot = {**self.CALM, **state}
+        return admission.reserve("check", admission.demand("low"), remote=remote, snapshot=snapshot, base=self.base)
+
+    def test_each_role_decides_when_this_computer_helps_others(self):
+        self.assertTrue(self.ask("dedicated", power={"source": "battery"}, idle_seconds=0)[0])
+        self.assertTrue(self.ask("personal")[0])
+        self.assertIn("on battery", self.ask("personal", power={"source": "battery"})[1])
+        self.assertIn("10 minutes", self.ask("background", idle_seconds=60)[1])
+        self.assertTrue(self.ask("background", idle_seconds=900)[0])
+        self.assertIn("Disabled", self.ask("disabled")[1])
+
+    def test_a_computers_own_work_is_never_limited_by_its_role(self):
+        lease, why = self.ask("disabled", remote="", power={"source": "battery"})
+        self.assertTrue(lease, why)
+
+    def test_the_role_defaults_to_personal_and_only_known_roles_are_kept(self):
+        self.assertEqual(admission.role(self.base), "personal")
+        admission.save_role("turbo", self.base)
+        self.assertEqual(admission.role(self.base), "personal")
+        admission.save_role("background", self.base)
+        self.assertEqual(admission.role(self.base), "background")

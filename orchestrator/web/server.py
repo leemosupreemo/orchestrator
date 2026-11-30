@@ -7615,6 +7615,12 @@ class UIServer(ThreadingHTTPServer):
                         fleet.save(reply["fleet"])
                     except Exception:
                         pass
+                if isinstance(reply, dict) and "role" in reply:
+                    try:  # how much this computer helps the owner's others (Computers page)
+                        from orchestrator import admission
+                        admission.save_role(reply["role"])
+                    except Exception:
+                        pass
                 if isinstance(reply, dict) and reply.get("pools"):
                     try:  # the account's pool secret, and usage another computer on the same subscription used up
                         from orchestrator import inventory, usage_pools

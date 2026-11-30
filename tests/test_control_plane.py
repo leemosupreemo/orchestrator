@@ -1317,3 +1317,21 @@ class FleetTests(PlaneCase):
         bobs = self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "fleet": True},
                          machine_auth=f"Machine {bob[0]}:{bob[1]}")[1]
         self.assertEqual(bobs["fleet"], [])
+
+
+class RoleTests(PlaneCase):
+    """The owner says how much each computer helps the others; the computer hears it in its heartbeat."""
+
+    def test_the_role_is_set_by_the_owner_shown_and_sent_to_the_computer(self):
+        air = self.pair(name="Air")
+        self.assertEqual(self.beat(*air)[1]["role"], "personal")  # the default
+        status, _ = self.call("POST", "/cp/machines/role", {"machine_id": air[0], "role": "dedicated"}, user="alice-token")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.beat(*air)[1]["role"], "dedicated")
+        self.assertEqual(self.call("GET", "/cp/machines", user="alice-token")[1]["machines"][0]["role"], "dedicated")
+
+    def test_only_known_roles_and_only_the_owners_computers(self):
+        air = self.pair(name="Air")
+        self.assertEqual(self.call("POST", "/cp/machines/role", {"machine_id": air[0], "role": "turbo"}, user="alice-token")[0], 400)
+        self.assertEqual(self.call("POST", "/cp/machines/role", {"machine_id": air[0], "role": "disabled"}, user="bob-token")[0], 404)
+        self.assertEqual(self.beat(*air)[1]["role"], "personal")

@@ -81,6 +81,22 @@
     return {offer, problems};
   }
 
+  // How much each computer helps your other computers. Its own jobs are never limited.
+  const ROLES = [
+    {id: "dedicated", label: "Dedicated helper", desc: "Helps whenever it has room."},
+    {id: "personal", label: "Personal computer", desc: "Helps only when plugged in."},
+    {id: "background", label: "Background only", desc: "Helps only after 10 minutes without use."},
+    {id: "disabled", label: "Disabled", desc: "Never takes work from your other computers."},
+  ];
+  function roleControl(m) {
+    const current = ROLES.some((r) => r.id === m.role) ? m.role : "personal";
+    return `<label class="account-role muted"><span>Helps your other computers:</span>
+      <select data-account-role data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" data-current="${current}" aria-label="How ${escapeHtml(m.name)} helps your other computers">
+        ${ROLES.map((r) => `<option value="${r.id}"${r.id === current ? " selected" : ""} title="${escapeHtml(r.desc)}">${escapeHtml(r.label)}</option>`).join("")}
+      </select>
+      <small>${escapeHtml(ROLES.find((r) => r.id === current).desc)}</small></label>`;
+  }
+
   // Tools whose subscription the computers couldn't recognise (Antigravity, OpenCode, Poolside, an API key), signed in on two
   // or more computers: the person says whether they share one, so usage limits are shared like detected ones.
   function subscriptionRows(machines, now = Date.now() / 1000) {
@@ -438,6 +454,7 @@
         ${(() => { const {offer, problems} = m.online ? offerLines(m.inventory, now) : {offer: "", problems: []};
           return (offer ? `<p class="muted account-machine-offer">${escapeHtml(offer)}</p>` : "")
             + (problems.length ? `<p class="account-machine-problems">${escapeHtml(problems.join(" · "))}</p>` : ""); })()}
+        ${roleControl(m)}
         ${renderConnectionProgress(m, now)}
         ${failed ? `<p class="account-connection-error" role="alert">${m.online ? "Orchestrator is running, but this browser couldn’t reach its web connection." : "This browser couldn’t reach Orchestrator’s web connection."}</p>` : ""}
         ${progress && m.update_state !== "current" ? `<p class="muted account-update">${escapeHtml(progress)}</p>` : ""}
@@ -576,6 +593,6 @@
     enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineStatus,
     safeFunnelSetupURL, connectionStatus, renderConnectionProgress,
-    renderMachines, offerLines, subscriptionRows, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
+    renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

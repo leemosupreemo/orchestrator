@@ -84,6 +84,8 @@ MAX_POOL_HOLD = 7 * 86400  # a hold further away than this is ignored
 INVENTORY_LEVELS = {"memory_pressure": {"normal", "warning", "critical", "unknown"}, "thermal": {"nominal", "throttled", "unknown"},
                     "power": {"ac", "battery", "unknown"}}
 TOOL_KINDS = {"paid", "free_capped", "local"}
+# How much a computer helps the owner's others (compute placement design, "Computer roles"). Its own jobs are never limited.
+ROLES = ("dedicated", "personal", "background", "disabled")
 TOOL_POOLS = {"auto", "unknown", "local", "manual"}
 STATE_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_JOB_ARCHIVES = 300  # the newest archive or restore of each job, per account, for every computer's heartbeat reply
@@ -455,7 +457,7 @@ class ControlPlane:
             fields["reset_tunnel_requested"] = False
         self.store.update("machines", machine_id, fields)
         reply = {"ok": True, "owner_email": machine["owner_email"], "update_requested": update_requested,
-                 "reset_tunnel": reset_tunnel_requested}
+                 "reset_tunnel": reset_tunnel_requested, "role": machine.get("role") if machine.get("role") in ROLES else "personal"}
         if isinstance(machine.get("moved_jobs"), dict) and machine["moved_jobs"]:
             reply["moved_jobs"] = machine["moved_jobs"]  # jobs another computer took over: this one stops working on them
         heads = self._record_state_heads(machine_id, machine, body.get("state_heads"))
@@ -1049,6 +1051,7 @@ class ControlPlane:
                 "update_operation": self._update_operation(machine_id),
                 "readiness": machine.get("readiness") or {},
                 "inventory": machine.get("inventory") or {},
+                "role": machine.get("role") if machine.get("role") in ROLES else "personal",
                 "pool_groups": self._machine_groups(machine_id, machine["owner_uid"])}
 
     def _owned(self, user: dict[str, Any], machine_id: Any) -> tuple[str, dict[str, Any]]:
@@ -1062,6 +1065,15 @@ class ControlPlane:
         machines = [self._view(mid, m) for mid, m in self.store.where("machines", "owner_uid", user["uid"])]
         machines.sort(key=lambda m: (not m["reachable"], -m["last_seen"], m["name"]))
         return {"machines": machines}
+
+    def set_role(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        """How much this computer helps the owner's other computers: dedicated, personal (default), background, disabled."""
+        machine_id, _ = self._owned(user, body.get("machine_id"))
+        role = body.get("role")
+        if role not in ROLES:
+            raise ControlError("Choose Dedicated helper, Personal computer, Background only or Disabled.")
+        self.store.update("machines", machine_id, {"role": role})
+        return {"ok": True, "role": role}
 
     def remove_machine(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         machine_id, _ = self._owned(user, body.get("machine_id"))
@@ -1253,6 +1265,7 @@ class ControlPlane:
                 ("GET", "/machines"): lambda user, _body: self.list_machines(user),
                 ("POST", "/machines/remove"): self.remove_machine,
                 ("POST", "/pools/link"): self.link_pool,
+                ("POST", "/machines/role"): self.set_role,
                 ("POST", "/pools/unlink"): self.unlink_pool,
                 ("POST", "/machine/ticket"): self.issue_ticket,
                 ("POST", "/machine/snapshot"): self.get_snapshot,

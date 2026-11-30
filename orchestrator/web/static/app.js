@@ -2537,6 +2537,20 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     if (code.length !== Account.CODE_LENGTH) return toast(`The code has ${Account.CODE_LENGTH} letters and numbers, like ABCD-2345.`, "warning");
     showPairScreen(code);
   };
+  // How much a computer helps your other computers (compute placement roles).
+  view.onchange = async (event) => {
+    const select = event.target.closest("[data-account-role]");
+    if (!select) return;
+    const previous = select.dataset.current;
+    select.disabled = true;
+    try {
+      await cpApi("machines/role", { method: "POST", body: { machine_id: select.dataset.id, role: select.value } });
+      machines = machines.map((machine) => machine.id === select.dataset.id ? {...machine, role: select.value} : machine);
+      select.dataset.current = select.value;
+      toast(`${select.dataset.name}: ${select.options[select.selectedIndex].text}`);
+    } catch (err) { select.value = previous; toast(err.message, true); }
+    select.disabled = false;
+  };
   view.onclick = async (event) => {
     const button = event.target.closest("[data-account-action]");
     if (!button || button.disabled) return;

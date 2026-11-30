@@ -8,6 +8,8 @@ refuses with a reason, judged on its state now (inventory) and the leases alread
   work, when memory is under pressure or the Mac is slowed down by heat;
 - refused when the cores or memory already leased plus this request would overload it;
 - refused when the task needs an exclusive resource another lease holds (one Unity editor per project);
+- for another computer, also refused by this computer's role (Disabled; a Personal computer on battery; a
+  Background-only one that's been used in the last 10 minutes);
 - always granted with `force` (a job with nothing else running here is never blocked by its own computer).
 
 Leases live in `~/.orchestrator/admission.json` (the per-user state folder) under a file lock. They expire unless renewed (`holding` renews them
@@ -38,6 +40,40 @@ DEMAND = {"high": {"cores": 4, "memory_gb": 6.0}, "medium": {"cores": 2, "memory
 def home() -> Path:
     from orchestrator.project_config import user_state_dir
     return user_state_dir()  # ~/.orchestrator, or ORCHESTRATOR_USER_STATE_DIR
+
+
+ROLES = ("dedicated", "personal", "background", "disabled")
+IDLE_FOR_BACKGROUND = 600  # seconds without keyboard or mouse before a Background-only computer helps
+
+
+def role(base: Path | None = None) -> str:
+    """How much this computer helps the owner's others, as its owner set it on the Computers page (from the heartbeat)."""
+    try:
+        value = json.loads(((base or home()) / "role.json").read_text(encoding="utf-8")).get("role")
+    except (OSError, ValueError, AttributeError):
+        return "personal"
+    return value if value in ROLES else "personal"
+
+
+def save_role(value: object, base: Path | None = None) -> None:
+    if value not in ROLES or value == role(base):
+        return
+    folder = base or home()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "role.json").write_text(json.dumps({"role": value}), encoding="utf-8")
+
+
+def role_refusal(current: str, snapshot: dict[str, Any]) -> str:
+    """Why this computer's role keeps it from helping another computer now, or "". Its own work is never limited."""
+    if current == "disabled":
+        return "This computer isn't taking work from other computers (its role is Disabled)."
+    if current == "personal" and (snapshot.get("power") or {}).get("source") == "battery":
+        return "This computer is on battery; as a personal computer it only helps others when plugged in."
+    if current == "background":
+        idle = snapshot.get("idle_seconds")
+        if idle is None or idle < IDLE_FOR_BACKGROUND:
+            return "Someone is using this computer; it only helps others after 10 minutes without use."
+    return ""
 
 
 def demand(compute: str, resources: list[str] | None = None, project: str = "") -> dict[str, Any]:
@@ -130,7 +166,8 @@ def reserve(kind: str, request: dict[str, Any], *, label: str = "", force: bool 
     state = None if force else _state(snapshot)
     with _ledger(base or home()) as data:
         _prune(data["leases"], now)
-        reason = "" if force else refusal(request, list(data["leases"].values()), state)
+        reason = "" if force else (role_refusal(role(base), state) if remote else "") \
+            or refusal(request, list(data["leases"].values()), state)
         if reason:
             return None, reason
         lease = {"id": secrets.token_hex(8), "kind": kind, "label": label, "pid": None if remote else (pid or os.getpid()),
