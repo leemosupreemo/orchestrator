@@ -8393,6 +8393,7 @@ const wireImagePreviews = () => {};
 const view = { querySelector: () => null, querySelectorAll: () => [] };
 const $ = () => null;
 const diskBlocked = false, s = { state: {} }, next = null, activeRun = null, job = {}, state = {};
+const HANDOFF_RUNS = new Set(["resume", "execute", "schedule", "debug"]);
 const after = () => {
 """ + match.group(1) + """
 };

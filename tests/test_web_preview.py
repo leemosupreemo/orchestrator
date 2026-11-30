@@ -370,7 +370,7 @@ console.log(JSON.stringify([
         source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn("const localDiskBlocked = !activeRun && !job.moved_to && !data.remote_machine", source)
         self.assertIn("|| localDiskBlocked", source)
-        self.assertIn('const failoverAction = next?.action === "debug" ? "debug" : "resume";', source)
+        self.assertIn("const failoverAction = HANDOFF_RUNS.has(next?.action) ? next.action", source)
         # Verify the exact priority logic in Node for Needs a fix vs cleared/review-needed/remote states.
         start = source.index("const diskErrorText = ")
         end = source.index("const heroAction =", start)

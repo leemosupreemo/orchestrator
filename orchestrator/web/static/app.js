@@ -608,6 +608,20 @@ async function findReadyFailoverMachine(project) {
   ready.sort((a, b) => Number(a.busy) - Number(b.busy));
   return ready[0] || null;
 }
+// Jobs this computer just handed to another: the remote job page must not take them straight back while that computer's
+// snapshot hasn't caught up with the run it started (which is what happened: the job bounced back 3 s later).
+const recentHandoffs = (() => {
+  const KEY = "orchestrator_handed_off", WINDOW = 15 * 60 * 1000;
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  return {
+    add: (id) => { try { localStorage.setItem(KEY, JSON.stringify({ ...read(), [id]: Date.now() })); } catch { /* unavailable */ } },
+    has: (id) => Date.now() - (read()[id] || 0) < WINDOW,
+  };
+})();
+// What a hand-off may start there: only a next step that is itself a run. A job waiting on the person (a question, an
+// approval) is moved and opened there, never started past that decision.
+const HANDOFF_RUNS = new Set(["resume", "execute", "schedule", "debug"]);
+
 async function handoffJobToMachine(peer, { jobId, job, summary, action = "resume" }) {
   const sourceName = state.project?.computer?.name || "this computer";
   if (peer.activeRoot !== peer.projectRoot) {
@@ -626,10 +640,16 @@ async function handoffJobToMachine(peer, { jobId, job, summary, action = "resume
   const imported = await peerApi(peer, "jobs/import-remote", { job: jobEntry, source_machine_name: sourceName }, "POST");
   const targetId = imported?.id || jobId;
   await api(`jobs/${encodeURIComponent(jobId)}/moved`, { method: "POST", body: { machine: peer.machine.name } }).catch(() => {});
-  await peerApi(peer, "runs", { action: action === "debug" ? "debug" : "resume", params: { job: targetId } }, "POST");
-  toast(`Handed off to ${peer.machine.name} — running there now`);
+  recentHandoffs.add(jobId);
+  recentHandoffs.add(targetId);
+  if (HANDOFF_RUNS.has(action)) {
+    await peerApi(peer, "runs", { action, params: { job: targetId } }, "POST");
+    toast(`Handed off to ${peer.machine.name} — running there now`);
+  } else {
+    toast(`Moved to ${peer.machine.name}. It's waiting for you there: open it on ${peer.machine.name} to continue.`);
+  }
   await refreshState().catch(() => {});
-  route();
+  location.hash = "#/";  // not this job's page: from here it lives on the other computer
 }
 
 async function tryAutoFailoverAction(action, params) {
@@ -6804,7 +6824,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
   // One job, whichever computer it's on: when the other computer is online and not actively running it, bring it here
   // straight away and open it on this machine (latest record, branch and unfinished work; ownership goes up so there's
   // never a second copy). Offline copies pause to warn about unsynced work; active runs offer switching there or stopping & taking over.
-  if ((machine?.online || machine?.reachable) && !rj.active_run) {
+  if ((machine?.online || machine?.reachable) && !rj.active_run && !recentHandoffs.has(jobId)) {  // not one just handed there
     const id = await takeOverJob(rj, machineLabel);
     if (id) {
       const target = `#/jobs/${encodeURIComponent(id)}`;
@@ -8150,7 +8170,9 @@ pages.job = async ([id]) => {
       wireImagePreviews(view);
       // 1-click failover (and opt-in automatic handoff) when this computer hits a machine-local blocker.
       const machineBlocker = diskBlocked || (typeof toolBlocked !== "undefined" && toolBlocked) || ["disk_full", "sign_in", "tool", "simulator"].includes(s.state.blocker_kind);
-      const failoverAction = next?.action === "debug" ? "debug" : "resume";
+      // The job's own next step when it's a run; otherwise (waiting on a question or an approval) it's only moved.
+      const failoverAction = HANDOFF_RUNS.has(next?.action) ? next.action : ["debugging", "failed"].includes(s.status) ? "debug"
+        : ["human-needed", "planned", "designing", "review-needed"].includes(s.status) ? "" : "resume";
       if (machineBlocker && !activeRun && !job.moved_to && state.you?.role !== "member" && typeof Account !== "undefined" && Account.active?.()) {
         const heroActionBox = view.querySelector("#job-hero .job-hero-action");
         findReadyFailoverMachine(state.project).then(async (peer) => {
@@ -8170,7 +8192,8 @@ pages.job = async ([id]) => {
           btn.type = "button";
           btn.className = "btn";
           btn.dataset.failoverRun = peer.machine.id;
-          btn.textContent = `Run on ${peer.machine.name}`;
+          btn.textContent = failoverAction ? `Run on ${peer.machine.name}` : `Move to ${peer.machine.name}`;
+          if (!failoverAction) btn.title = "It's waiting for you (a question or an approval): it moves there, and you carry on there.";
           btn.addEventListener("click", async () => {
             const orig = btn.innerHTML;
             btn.disabled = true;
