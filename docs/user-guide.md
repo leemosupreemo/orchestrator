@@ -291,7 +291,7 @@ orchestrator check-config
 
 ### Measure verification time on one computer
 
-Set `verification_mode` to `observe` in `.orchestrator/project.json` and add `"parallel_verify": true` to exactly two adjacent per-job entries in `test_commands`. Choose checks that can each run from a clean checkout and depend only on the candidate source and their declared prerequisites. Keep coverage in one place if a check is already part of the main test command.
+Set `verification_mode` to `observe` in `.orchestrator/project.json` and add `"parallel_verify": true` to two to eight adjacent per-job entries in `test_commands`. Choose checks that can each run from a clean checkout and depend only on the candidate source and their declared prerequisites. Keep coverage in one place if a check is already part of the main test command.
 
 Run `orchestrator check-config` and then run a job. After the main build and tests pass, the extra checks run in their configured order on the job's computer. Each invocation writes a local JSON record at `.orchestrator/output/<job-id>/verification/<invocation-id>.json` under the default runtime directory. The record gives the pair's elapsed time and each check's duration, status, retry information, and any missing prerequisite. A job that skips testing produces no record.
 
@@ -299,9 +299,9 @@ The default mode is `off`. Observation keeps the existing test verdict rules, in
 
 ### Try assisted verification
 
-Set `verification_mode` to `assist` to make both opted-in checks required. They run even if the builder skips its main test command. If a required check cannot run on either computer, the job reports it in the test log and remains unverified.
+Set `verification_mode` to `assist` to make the opted-in checks required. They run even if the builder skips its main test command. If a required check cannot run on either computer, the job reports it in the test log and remains unverified.
 
-In the owner's `.orchestrator/config/machines.json`, opt an enabled SSH worker in with `"verification_helper": true`. The runner considers the first opted-in helper allowed by the job. The helper needs Orchestrator on its SSH shell's Python path, access to the same Git origin, at least 1 GiB free on the repository and temporary checkout volumes, and matching opted-in command definitions in its local project configuration. A helper can run checks without any enabled AI models. Run `orchestrator check-config` after changing project settings.
+In the owner's `.orchestrator/config/machines.json`, opt an enabled SSH worker in with `"verification_helper": true` (add `"takes_jobs": false` if it should never be handed a whole job). The runner considers every opted-in helper the job allows, places each check on this computer or a helper to finish soonest, and asks each helper it chose for a lease first: a helper that refuses (short of memory, disk or cores, or its role on the Computers page says no) keeps none of the checks, which run here instead. Helpers work through their checks at the same time as this computer, each in a copy of the project it keeps between checks so builds stay incremental. The helper needs Orchestrator on its SSH shell's Python path, access to the same Git origin, at least 1 GiB free on the repository and temporary checkout volumes, and matching opted-in command definitions in its local project configuration. A helper can run checks without any enabled AI models. Run `orchestrator check-config` after changing project settings.
 
 For speed-based placement, put measured samples in the owner's `.orchestrator/config/verification-timings.json`. Use each machine's configured name and replace the example digest keys below with the two digests from the observation records. Values are lists of elapsed seconds. Include a helper `setup` list for the cost of preparing one candidate on that machine.
 

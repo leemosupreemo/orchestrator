@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -18,6 +20,24 @@ from orchestrator.verification_placement import WorkerProbe
 from orchestrator.verification_transport import ProbeRequest, repository_identity, ssh_probe
 
 from tests import test_verification_candidate as candidate_tests
+
+
+class GrantedLease:
+    """Stands in for verification_transport.RemoteLease: the helper says yes."""
+    granted, reason = True, ""
+
+    def __init__(self, machine, *args, **kwargs):
+        self.machine = machine
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class RefusedLease(GrantedLease):
+    granted, reason = False, "Memory is nearly full on this computer."
 
 
 class WorkerProbeTests(unittest.TestCase):
@@ -110,6 +130,7 @@ class WorkerProbeTests(unittest.TestCase):
                 local_runner = test_commands.run_one
                 with patch.object(verification_assist, "toolchain", return_value="matching"), \
                      patch.object(verification_assist, "ssh_probe", return_value=report), \
+                     patch.object(verification_assist, "RemoteLease", GrantedLease), \
                      patch.object(verification_assist, "run_remote_check", side_effect=remote), \
                      patch.object(test_commands, "run_one", side_effect=local):
                     results = verification_assist.run(
@@ -119,6 +140,51 @@ class WorkerProbeTests(unittest.TestCase):
                 self.assertTrue(test_commands.passed(results))
                 self.assertEqual(local_checks, ["first", "second"] if disconnected else ["first"])
                 self.assertEqual(results[1].get("machine"), None if disconnected else "air")
+
+    def assist_setup(self, names, helpers):
+        commands = [ExtraTestCommand(name, "true", parallel_verify=True) for name in names]
+        digests = [command_digest(command) for command in commands]
+        settings = self.root / "config"
+        settings.mkdir(exist_ok=True)
+        (settings / "machines.json").write_text(json.dumps({"machines": [
+            {"name": h, "enabled": True, "execution_mode": "ssh", "verification_helper": True} for h in helpers]}))
+        (settings / "verification-timings.json").write_text(json.dumps({
+            "local": {digest: [60, 60, 60] for digest in digests},
+            **{h: {**{digest: [60, 60, 60] for digest in digests}, "setup": [5, 5, 5]} for h in helpers}}))
+        (self.owner / "changed").write_text("uncommitted job change")
+        report = WorkerProbe(1, repository_identity(self.owner), 10 ** 10, {c.name: "matching" for c in commands}, True)
+        return commands, report
+
+    def test_three_checks_spread_across_this_computer_and_two_helpers(self):
+        commands, report = self.assist_setup(("a", "b", "c"), ["air", "mini"])
+        where = {}
+
+        def remote(path, machine, allowed, *, key, request, **kwargs):
+            where[key.check] = machine["name"]
+            return AttemptStatus("finished", result=test_commands.run_one(next(c for c in commands if c.name == key.check), self.owner))
+        with patch.object(verification_assist, "toolchain", return_value="matching"), \
+             patch.object(verification_assist, "ssh_probe", return_value=report), \
+             patch.object(verification_assist, "RemoteLease", GrantedLease), \
+             patch.object(verification_assist, "run_remote_check", side_effect=remote):
+            results = verification_assist.run(commands, self.owner, self.root / "out", self.root,
+                                              {"job_id": "job", "allowed_machines": ["local", "air", "mini"]}, job_owned=True)
+        self.assertTrue(test_commands.passed(results))
+        self.assertEqual(sorted(where.values()), ["air", "mini"])                 # one check each on the helpers
+        self.assertEqual(sum(1 for r in results if not r.get("machine")), 1)     # and one here, all at once
+
+    def test_a_helper_that_refuses_the_lease_keeps_no_checks(self):
+        commands, report = self.assist_setup(("a", "b"), ["air"])
+        out = io.StringIO()
+        with patch.object(verification_assist, "toolchain", return_value="matching"), \
+             patch.object(verification_assist, "ssh_probe", return_value=report), \
+             patch.object(verification_assist, "RemoteLease", RefusedLease), \
+             patch.object(verification_assist, "run_remote_check") as remote, contextlib.redirect_stdout(out):
+            results = verification_assist.run(commands, self.owner, self.root / "out", self.root,
+                                              {"job_id": "job", "allowed_machines": ["local", "air"]}, job_owned=True)
+        remote.assert_not_called()
+        self.assertTrue(test_commands.passed(results))
+        self.assertTrue(all(not r.get("machine") for r in results))
+        self.assertIn("air can't take checks now: Memory is nearly full", out.getvalue())
 
     def test_source_change_after_pair_invalidates_remote_evidence(self):
         commands = [ExtraTestCommand(name, "true", parallel_verify=True) for name in ("first", "second")]

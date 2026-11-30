@@ -63,3 +63,56 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(set(helper_blockers(machine, None, stale, **request)),
                          {"protocol", "repository", "disk", "candidate", "toolchain:b"})
         self.assertEqual(helper_blockers(machine, None, None, **request), ("unreachable",))
+
+
+class ManyChecksTests(unittest.TestCase):
+    """More than two checks, more than one helper."""
+
+    def offer(self, name, seconds, setup=5, checks=("a", "b", "c")):
+        from orchestrator.verification_placement import CheckTiming, MachineOffer
+        return MachineOffer(name, {c: CheckTiming((seconds,) * 3) for c in checks}, CheckTiming((setup,) * 3))
+
+    def test_three_checks_spread_over_three_computers(self):
+        from orchestrator.verification_placement import choose_placement
+        placement = choose_placement(("a", "b", "c"), self.offer("local", 60, setup=0), helpers=(self.offer("air", 60), self.offer("mini", 60)))
+        self.assertEqual(sorted(placement.assignments), ["air", "local", "mini"])
+        self.assertEqual((placement.seconds, placement.local_seconds, placement.reason), (65, 180, "faster_finish"))
+
+    def test_a_check_only_a_helper_can_run_goes_there(self):
+        from orchestrator.verification_placement import choose_placement
+        placement = choose_placement(("a", "b", "c"), self.offer("local", 60, setup=0, checks=("a", "b")),
+                                     helpers=(self.offer("air", 60),))
+        self.assertEqual(placement.reason, "helper_required")
+        self.assertEqual(placement.assignments[2], "air")
+
+    def test_many_checks_are_assigned_greedily_and_still_beat_the_baseline(self):
+        from orchestrator import verification_placement as vp
+        checks = tuple(f"c{i}" for i in range(8))
+        helpers = tuple(self.offer(n, 60, checks=checks) for n in ("h1", "h2", "h3"))
+        placement = vp.choose_placement(checks, self.offer("local", 60, setup=0, checks=checks), helpers=helpers)
+        self.assertGreater(4 ** 8, vp.MAX_ARRANGEMENTS)             # too many to compare one by one
+        self.assertEqual(placement.reason, "faster_finish")
+        self.assertLessEqual(placement.seconds, 2 * 60 + 5)          # eight checks over four computers: two rounds
+        self.assertEqual(len(set(placement.assignments)), 4)
+
+    def test_two_helpers_with_one_name_are_refused(self):
+        from orchestrator.verification_placement import choose_placement
+        with self.assertRaises(ValueError):
+            choose_placement(("a",), self.offer("local", 1), helpers=(self.offer("air", 1), self.offer("air", 1)))
+
+
+class ParallelCheckConfigTests(unittest.TestCase):
+    def errors(self, flags):
+        from types import SimpleNamespace
+        from orchestrator import test_commands
+        config = SimpleNamespace(test_commands=[{"name": f"c{i}", "command": f"run {i}", "parallel_verify": flag}
+                                                for i, flag in enumerate(flags)],
+                                 backend_test_command=None, verification_mode="observe", test_command="main")
+        return test_commands.from_config(config)[1]
+
+    def test_two_to_eight_adjacent_checks_may_be_split(self):
+        self.assertEqual(self.errors([True, True]), [])
+        self.assertEqual(self.errors([False, True, True, True, False]), [])
+        self.assertTrue(self.errors([True, False, True]))   # not adjacent
+        self.assertTrue(self.errors([True]))                # only one
+        self.assertTrue(self.errors([True] * 9))            # more than eight

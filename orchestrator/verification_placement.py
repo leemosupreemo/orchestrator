@@ -1,4 +1,4 @@
-"""Capability checks and finish-time estimates for a two-check verification pair."""
+"""Capability checks and finish-time estimates for checks split between the owner and its helpers."""
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
@@ -70,15 +70,19 @@ class MachineOffer:
 
 @dataclass(frozen=True)
 class Placement:
-    assignments: tuple[str, str] | None
+    assignments: tuple[str, ...] | None
     seconds: float | None
     local_seconds: float | None
     reason: str
 
 
+MAX_ARRANGEMENTS = 5000  # beyond this many machine-per-check arrangements, assign greedily instead of comparing all
+
+
 def _finish_time(
-    checks: tuple[str, str], assignment: tuple[str, str], machines: Mapping[str, MachineOffer],
+    checks: tuple[str, ...], assignment: tuple[str, ...], machines: Mapping[str, MachineOffer],
 ) -> float | None:
+    """When the last machine finishes: each machine's queue and setup once, then its checks one after another."""
     finish: dict[str, float] = {}
     for check, name in zip(checks, assignment, strict=True):
         machine = machines[name]
@@ -94,22 +98,52 @@ def _finish_time(
     return max(finish.values())
 
 
-def choose_placement(
-    checks: tuple[str, str], owner: MachineOffer, helper: MachineOffer | None,
-) -> Placement:
-    """Compare every eligible assignment with the owner-only baseline."""
-    machines = {owner.name: owner}
-    if helper is not None:
-        if helper.name == owner.name:
-            raise ValueError("The verification helper must have its own machine name.")
-        machines[helper.name] = helper
-    choices = [[name for name, machine in machines.items() if check in machine.checks] for check in checks]
-    predictions = {(first, second): _finish_time(checks, (first, second), machines)
-                   for first, second in product(*choices)}
-    if not predictions:
-        return Placement(None, None, None, "no_eligible_placement")
+def _greedy(checks: tuple[str, ...], choices: list[list[str]], machines: Mapping[str, MachineOffer]) -> tuple[str, ...] | None:
+    """Longest check first, each to the machine that would finish it soonest. None when an estimate is missing."""
+    order = sorted(range(len(checks)), key=lambda i: -max((machines[n].checks[checks[i]].estimate() or 0) for n in choices[i]))
+    finish: dict[str, float] = {}
+    assignment: list[str | None] = [None] * len(checks)
+    for i in order:
+        best = None
+        for name in choices[i]:
+            estimate, setup = machines[name].checks[checks[i]].estimate(), machines[name].setup.estimate()
+            if estimate is None or setup is None:
+                return None
+            done = finish.get(name, machines[name].queue_seconds + setup) + estimate
+            if best is None or done < best[0]:
+                best = (done, name)
+        finish[best[1]] = best[0]
+        assignment[i] = best[1]
+    return tuple(assignment)  # type: ignore[arg-type]
 
-    local = (owner.name, owner.name)
+
+def choose_placement(
+    checks: tuple[str, ...], owner: MachineOffer, helper: MachineOffer | None = None,
+    helpers: tuple[MachineOffer, ...] = (),
+) -> Placement:
+    """Place each check on the owner or a helper, against the owner-only baseline. A helper is used for speed only
+    when it saves more than 10 seconds and 10%, or when only a helper can run a check."""
+    machines = {owner.name: owner}
+    for offer in ((helper,) if helper is not None else ()) + tuple(helpers):
+        if offer.name in machines:
+            raise ValueError("Each verification machine needs its own name.")
+        machines[offer.name] = offer
+    choices = [[name for name, machine in machines.items() if check in machine.checks] for check in checks]
+    if any(not options for options in choices):
+        return Placement(None, None, None, "no_eligible_placement")
+    local = tuple(owner.name for _ in checks)
+    arrangements = 1
+    for options in choices:
+        arrangements *= len(options)
+    if arrangements <= MAX_ARRANGEMENTS:
+        predictions = {assignment: _finish_time(checks, assignment, machines) for assignment in product(*choices)}
+    else:
+        greedy = _greedy(checks, choices, machines)
+        predictions = {assignment: _finish_time(checks, assignment, machines) for assignment in {local, greedy} - {None}
+                       if all(n in choices[i] for i, n in enumerate(assignment))}
+        if not predictions:
+            return Placement(None, None, None, "no_eligible_placement")
+
     local_seconds = predictions.get(local)
     measured = [(seconds, assignment) for assignment, seconds in predictions.items() if seconds is not None]
     if local not in predictions:

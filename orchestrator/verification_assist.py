@@ -1,6 +1,7 @@
-"""Coordinate a configured verification pair through the job's extra-test stage."""
+"""Split the configured verification checks between this computer and its helpers at the job's extra-test stage."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
@@ -8,13 +9,13 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
-from orchestrator import test_commands, verification_candidate
+from orchestrator import admission, test_commands, verification_candidate
 from orchestrator.scripts.verification_worker import toolchain
 from orchestrator.verification import command_digest
 from orchestrator.verification_attempts import AttemptKey, LEASE_SECONDS
 from orchestrator.verification_coordinator import run_remote_check
 from orchestrator.verification_placement import CheckTiming, MachineOffer, choose_placement, helper_blockers, helper_policy_blocker
-from orchestrator.verification_transport import ProbeRequest, repository_identity, ssh_probe
+from orchestrator.verification_transport import ProbeRequest, RemoteLease, repository_identity, ssh_probe
 
 MINIMUM_DISK_BYTES = 1024 ** 3
 
@@ -40,53 +41,83 @@ def _checks_timing(data: dict, name: str, checks: dict[str, str]) -> dict[str, C
     return {check: _timing(row.get(digest)) for check, digest in checks.items()}
 
 
+def _helpers(runtime: Path, owner_name: str, allowed) -> list[dict]:
+    """Every SSH helper this project opted in and this job allows, in machines.json order."""
+    machines = _read_json(runtime / "config" / "machines.json").get("machines")
+    return [entry for entry in machines if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            and entry["name"] != owner_name and not helper_policy_blocker(entry, allowed)] if isinstance(machines, list) else []
+
+
 def _pair(
     pair: list[test_commands.ExtraTestCommand], root: Path, out_dir: Path, runtime: Path, job: dict,
     *, job_owned: bool, is_current: Callable[[], bool],
 ) -> tuple[dict[str, dict], str] | None:
+    """Split the marked checks between this computer and its helpers when that finishes sooner (or only a helper can
+    run one). Each helper is asked for a lease first (it decides from its own capacity and role); a helper that refuses,
+    can't be reached or fails keeps none of the checks, which then run here. Returns results by check name and the
+    candidate tree, or None to run every check here."""
     allowed = job.get("allowed_machines")
     owner_name = job.get("assigned_machine") or "local"
-    machines = _read_json(runtime / "config" / "machines.json").get("machines")
-    helper = next((entry for entry in machines if isinstance(entry, dict) and isinstance(entry.get("name"), str)
-                   and entry["name"] != owner_name
-                   and not helper_policy_blocker(entry, allowed)), None) if isinstance(machines, list) else None
-    if helper is None:
+    helpers = _helpers(runtime, owner_name, allowed)
+    if not helpers:
         return None
-    helper_name = helper["name"]
     timings = _read_json(runtime / "config" / "verification-timings.json")
     digests = {command.name: command_digest(command) for command in pair}
     local_checks = {command.name: toolchain(command, root / command.cwd) for command in pair
                     if not test_commands.unmet_requirements(command.requires, root)}
     local_checks = {name: version for name, version in local_checks.items() if version is not None}
-    remote_times = _checks_timing(timings, helper_name, digests)
-    if len(local_checks) == len(pair) and not any(timing.estimate() is not None for timing in remote_times.values()):
-        return None
+    calibrated = any(timing.estimate() is not None for helper in helpers
+                     for timing in _checks_timing(timings, helper["name"], digests).values())
+    if len(local_checks) == len(pair) and not calibrated:
+        return None  # nothing to gain without measurements, and nothing only a helper can do
     try:
         snapshot = verification_candidate.worktree_candidate(root, job_owned=job_owned)
         repository = repository_identity(root)
         if not repository or not is_current():
             return None
-        with verification_candidate.publish(root, "origin", snapshot) as ref:
+        with verification_candidate.publish(root, "origin", snapshot) as ref, contextlib.ExitStack() as held:
             request = ProbeRequest(repository, ref, snapshot, digests)
-            probe = ssh_probe(helper, allowed, request)
-            if helper_blockers(helper, allowed, probe, repository=repository,
-                               minimum_disk_bytes=MINIMUM_DISK_BYTES, expected_toolchains={}):
+            probes, offers = {}, []
+            for helper in helpers:
+                probe = ssh_probe(helper, allowed, request)
+                if helper_blockers(helper, allowed, probe, repository=repository,
+                                   minimum_disk_bytes=MINIMUM_DISK_BYTES, expected_toolchains={}):
+                    continue
+                remote_row = timings.get(helper["name"])
+                remote_times = _checks_timing(timings, helper["name"], digests)
+                offers.append(MachineOffer(helper["name"], {name: remote_times[name] for name, version in probe.toolchains.items()
+                                                            if name in digests and local_checks.get(name, version) == version},
+                                           _timing(remote_row.get("setup") if isinstance(remote_row, dict) else None)))
+                probes[helper["name"]] = (helper, probe)
+            if not offers:
                 return None
             local_times = _checks_timing(timings, owner_name, digests)
-            remote_row = timings.get(helper_name)
-            remote_setup = _timing(remote_row.get("setup") if isinstance(remote_row, dict) else None)
             owner = MachineOffer(owner_name, {name: local_times[name] for name in local_checks}, CheckTiming((0, 0, 0)))
-            offer = MachineOffer(helper_name, {name: remote_times[name] for name, version in probe.toolchains.items()
-                                               if name in digests and local_checks.get(name, version) == version}, remote_setup)
-            placement = choose_placement(tuple(digests), owner, offer)
-            if not placement.assignments or helper_name not in placement.assignments:
+            placement = choose_placement(tuple(digests), owner, helpers=tuple(offers))
+            if not placement.assignments or set(placement.assignments) == {owner_name}:
                 return None
-            print(f"      - Verification placement: {', '.join(placement.assignments)} ({placement.reason})")
+            # Only helpers that grant a lease keep their checks; the rest come back here.
+            granted = set()
+            for name in sorted(set(placement.assignments) - {owner_name}):
+                helper = probes[name][0]
+                lease = held.enter_context(RemoteLease(helper, allowed, repository, admission.demand("medium"),
+                                                       label=str(job.get("title") or job.get("job_id") or "checks"),
+                                                       asker=owner_name))
+                if lease.granted:
+                    granted.add(name)
+                else:
+                    print(f"      - {name} can't take checks now: {lease.reason or 'no reason given'}. Running them here.")
+            assignments = [(command, machine if machine in granted or machine == owner_name else owner_name)
+                           for command, machine in zip(pair, placement.assignments, strict=True)]
+            if all(machine == owner_name for _, machine in assignments):
+                return None
+            print(f"      - Verification placement: {', '.join(m for _, m in assignments)} ({placement.reason})")
             invocation, generation = uuid4().hex, uuid4().hex
 
-            def remote(command: test_commands.ExtraTestCommand) -> dict | None:
+            def remote(name: str, command: test_commands.ExtraTestCommand) -> dict | None:
                 if not is_current():
                     return None
+                helper, probe = probes[name]
                 digest = digests[command.name]
                 key = AttemptKey(invocation, command.name, snapshot.commit, generation, uuid4().hex, repository, digest)
                 one = ProbeRequest(repository, ref, snapshot, {command.name: digest})
@@ -96,21 +127,20 @@ def _pair(
                     timeout=command.timeout * (command.retries + 1) + 2 * LEASE_SECONDS, is_current=is_current,
                 )
                 if reply.status == "finished" and reply.result and reply.result.get("status") != "blocked":
-                    return {**reply.result, "command": command.command, "machine": helper_name}
+                    return {**reply.result, "command": command.command, "machine": name}
                 print(f"      - Verification fallback for {command.name}: {reply.status}")
                 return None
 
-            assignments = list(zip(pair, placement.assignments, strict=True))
-
             def run_on(name: str) -> dict:
-                return {command.name: (remote(command) if name == helper_name else test_commands.run_one(command, root))
+                return {command.name: (test_commands.run_one(command, root) if name == owner_name else remote(name, command))
                         for command, machine in assignments if machine == name}
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                remote_work = pool.submit(run_on, helper_name)
-                results = {**run_on(owner_name), **remote_work.result()}
+            machines = sorted({machine for _, machine in assignments})
+            with ThreadPoolExecutor(max_workers=len(machines)) as pool:
+                work = {name: pool.submit(run_on, name) for name in machines}
+                results = {k: v for future in work.values() for k, v in future.result().items()}
             if verification_candidate.worktree_candidate(root, job_owned=job_owned).tree != snapshot.tree:
-                print("      - Verification candidate changed during checks. Running the pair locally.")
+                print("      - Verification candidate changed during checks. Running them here.")
                 return None
             return {name: result for name, result in results.items() if result is not None}, snapshot.tree
     except (OSError, verification_candidate.CandidateError) as exc:

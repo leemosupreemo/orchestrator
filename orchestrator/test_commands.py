@@ -39,6 +39,7 @@ from orchestrator import test_results
 
 TIERS = ("per-job", "nightly", "manual")
 DEFAULT_TIMEOUT = 30 * 60
+MAX_PARALLEL_CHECKS = 8  # checks that may be split between this computer and its helpers
 TIMEOUT_EXIT_CODE = 124  # what `timeout(1)` uses
 KILL_GRACE_SECONDS = 10
 REQUIREMENT_KINDS = ("docker", "container", "command", "path", "env", "device")
@@ -157,8 +158,8 @@ def from_config(config: Any) -> tuple[list[ExtraTestCommand], list[str]]:
     elif mode != "off":
         per_job = [c for c in commands if c.tier == "per-job"]
         indices = [i for i, c in enumerate(per_job) if c.parallel_verify]
-        if len(indices) != 2 or indices[1] != indices[0] + 1:
-            errors.append(f"verification_mode {mode} requires two adjacent per-job commands with parallel_verify enabled.")
+        if len(indices) < 2 or len(indices) > MAX_PARALLEL_CHECKS or indices != list(range(indices[0], indices[0] + len(indices))):
+            errors.append(f"verification_mode {mode} requires two to {MAX_PARALLEL_CHECKS} adjacent per-job commands with parallel_verify enabled.")
         elif any(per_job[i].command == (getattr(config, "test_command", None) or "").strip() for i in indices):
             errors.append("A parallel_verify command duplicates the main test_command.")
     return commands, errors

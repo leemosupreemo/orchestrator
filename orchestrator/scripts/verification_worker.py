@@ -52,7 +52,7 @@ def approved_checks(root: Path, request: dict) -> tuple[str, verification_candid
     checks = request.get("checks")
     ref = request.get("ref")
     candidate = request.get("candidate")
-    if (not isinstance(checks, dict) or not 1 <= len(checks) <= 2
+    if (not isinstance(checks, dict) or not 1 <= len(checks) <= test_commands.MAX_PARALLEL_CHECKS
             or not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in checks.values())
             or not isinstance(ref, str) or not isinstance(candidate, dict)
             or set(candidate) != {"commit", "tree"}
