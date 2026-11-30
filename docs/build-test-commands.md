@@ -26,6 +26,12 @@ For Home's job rows (swipe, trackpad and hover archive, archiving in place and U
 python3 -m unittest tests.test_home_swipe
 ```
 
+For files attached to a new job (uploads and the project's own documents), run:
+
+```bash
+python3 -m unittest tests.test_job_context_files tests.test_new_job_form
+```
+
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash

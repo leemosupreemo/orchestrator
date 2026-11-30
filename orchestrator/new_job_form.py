@@ -59,7 +59,14 @@ UPLOAD_LIMIT = 25 * 1024 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 LOG_EXTS = {".log", ".txt", ".json", ".md", ".crash", ".ips"}
 DESIGN_EXTS = {".pdf", ".fig", ".html", ".htm"}
-UPLOAD_EXTS = IMAGE_EXTS | LOG_EXTS | DESIGN_EXTS
+# Files attached for context: documents, data and code the planner opens for the real picture.
+# (Not .svg, which can carry script when shown back, nor shell scripts, which are run rather than read.)
+TEXT_DOC_EXTS = {".csv", ".tsv", ".yaml", ".yml", ".xml", ".toml", ".ini", ".sql", ".diff", ".patch", ".rtf",
+                 ".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".kt", ".java", ".cs", ".go", ".rs", ".c", ".cpp", ".h", ".rb",
+                 ".php", ".css", ".scss"}
+OFFICE_EXTS = {".docx", ".xlsx", ".pptx", ".pages", ".numbers", ".key"}
+DOCUMENT_EXTS = TEXT_DOC_EXTS | OFFICE_EXTS
+UPLOAD_EXTS = IMAGE_EXTS | LOG_EXTS | DESIGN_EXTS | DOCUMENT_EXTS
 LOG_EXCERPT_CHARS = 8000
 MAX_LOG_BLOCKS = 3
 
@@ -69,7 +76,7 @@ class FormError(ValueError):
 
 
 def upload_kind(name: str) -> str:
-    """image | log | design, or raises FormError for a file type we don't take."""
+    """image | log | design | document, or raises FormError for a file type we don't take."""
     ext = PurePosixPath(name.lower()).suffix
     if ext in IMAGE_EXTS:
         return "image"
@@ -77,7 +84,10 @@ def upload_kind(name: str) -> str:
         return "log"
     if ext in DESIGN_EXTS:
         return "design"
-    raise FormError("That file type isn't supported. Use an image, PDF, Figma (.fig) or HTML file, or a text log.")
+    if ext in DOCUMENT_EXTS:
+        return "document"
+    raise FormError("That file type isn't supported. Use an image, a PDF, a document or spreadsheet, a text, data or code "
+                    "file, a Figma (.fig) or HTML file, or a log.")
 
 
 def reference_type(path: str) -> str:
@@ -88,7 +98,7 @@ def reference_type(path: str) -> str:
         return "html_mockup"
     if ext == ".pdf":
         return "pdf_reference"
-    if ext in (".md", ".txt"):
+    if ext in (".md", ".txt") or ext in TEXT_DOC_EXTS or ext == ".json":
         return "text_reference"
     return "file_reference"
 

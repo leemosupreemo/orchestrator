@@ -5255,6 +5255,46 @@ def upload_display_name(path: Path) -> str:
     return re.sub(r"^\d{8}-\d{6}-[0-9a-f]{6}-", "", path.name)
 
 
+CONTEXT_UPLOADS_SHOWN = 30
+
+
+def context_files(root: Path) -> dict[str, Any]:
+    """What the New job form offers to attach from the project itself: its documents (README, AI notes, the markdown
+    under docs/, the product requirements; project_docs.project_files) and files attached to earlier jobs (the uploads
+    folder, newest first). Paths are relative to the project; nothing is read here."""
+    docs = [{"path": f["path"], "name": f["title"], "detail": f["path"], "source": "project"} for f in project_docs.project_files(root)]
+    uploads = []
+    folder = runtime_dir(root) / "ui" / "uploads"
+    for path in sorted(folder.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)[:CONTEXT_UPLOADS_SHOWN] if folder.is_dir() else []:
+        if not path.is_file():
+            continue
+        try:
+            new_job_form.upload_kind(path.name)
+        except new_job_form.FormError:
+            continue
+        uploads.append({"path": str(path.relative_to(root)), "name": upload_display_name(path), "detail": f"{path.stat().st_size} bytes",
+                        "size": path.stat().st_size, "source": "upload"})
+    groups = [{"label": "This project's documents", "files": docs}, {"label": "Attached to earlier jobs", "files": uploads}]
+    return {"groups": [g for g in groups if g["files"]]}
+
+
+def project_context_files(root: Path, chosen: Any) -> list[tuple[str, str]]:
+    """(name, path) for the project's own files chosen on the New job form. Only files the form offers (context_files)
+    are accepted, so a request can't point the planner at anything else in the project."""
+    paths = [str(p) for p in chosen or [] if isinstance(p, str)][:10] if isinstance(chosen, list) else []
+    if not paths:
+        return []
+    offered = {f["path"]: f for f in project_docs.project_files(root)}
+    found = []
+    for rel in paths:
+        doc = offered.get(rel)
+        if doc is None:
+            raise UIError(f"{rel} isn't one of this project's documents.")
+        actual = prd_doc.document_path(root) if rel == prd_doc.PATH and not (root / rel).is_file() else root / rel
+        found.append((doc["title"], rel if (root / rel).is_file() else str(actual)))
+    return found
+
+
 def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     job_type = _choice(params, "type", JOB_TYPES, "freestyle")
     summary_in = _text(params, "summary", required=True, limit=20_000 if job_type in ("quick", "bug", "freestyle") else 500)
@@ -5269,27 +5309,34 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     params["_linked"] = linked  # picked up by _start_run to record the links on the created job
     spec += block
 
-    # Attachments: logs chosen from the recent list, and files uploaded just now. Both live in the runtime folder.
+    # Attachments: logs chosen from the recent list, and files uploaded just now (or for an earlier job). Both live in the
+    # runtime folder. A bug report or tests job pastes the end of a log in; anything else attached is a file to open,
+    # however it ends (a .md spec isn't a log). Files of the project itself come as `project_files`, from the list the
+    # form offered (context_files), and are referred to where they are.
     log_rels = [str(p) for p in (params.get("logs") or []) if isinstance(p, str)][:10]
     file_rels = [str(p) for p in (params.get("files") or []) if isinstance(p, str)][:10]
+    as_log = lambda rel: job_type in ("bug", "coverage") and new_job_form.upload_kind(rel) == "log"
     logs, files = [], []
-    for rel in log_rels + [r for r in file_rels if new_job_form.upload_kind(r) == "log"]:
+    for rel in log_rels + [r for r in file_rels if as_log(r)]:
         path = runtime_file(root, rel)
         logs.append((upload_display_name(path), path.read_text(encoding="utf-8", errors="replace")))
     refs = []
     for rel in file_rels:
-        if new_job_form.upload_kind(rel) == "log":
+        if as_log(rel):
             continue
         path = runtime_file(root, rel)
         rel_to_root = str(path.relative_to(safe_resolve(root)))
         refs.append({"path": rel_to_root, "name": upload_display_name(path), "type": new_job_form.reference_type(rel)})
         files.append((upload_display_name(path), new_job_form.reference_type(rel), rel_to_root))
+    for name, rel_path in project_context_files(root, params.get("project_files")):
+        refs.append({"path": rel_path, "name": name, "type": new_job_form.reference_type(rel_path)})
+        files.append((name, new_job_form.reference_type(rel_path), rel_path))
     for url in [u.strip() for u in (params.get("urls") or []) if isinstance(u, str) and re.fullmatch(r"https?://\S{1,2000}", u.strip())][:5]:
         kind = "figma_url" if "figma.com" in urlparse(url).netloc else "url_reference"
         refs.append({"url": url, "name": url, "type": kind})
         files.append((url, kind, url))
     spec += new_job_form.attachments_block(logs, files)
-    all_logs = [str(runtime_file(root, r).relative_to(safe_resolve(root))) for r in log_rels + [r for r in file_rels if new_job_form.upload_kind(r) == "log"]]
+    all_logs = [str(runtime_file(root, r).relative_to(safe_resolve(root))) for r in log_rels + [r for r in file_rels if as_log(r)]]
     params["_attachments"] = {"logs": all_logs, "refs": refs}
 
     epic_id = str(params.get("epic") or "").strip()
@@ -7299,7 +7346,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "urls", "tag", "is_orchestrator_improvement"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
@@ -9048,6 +9095,8 @@ class UIHandler(BaseHTTPRequestHandler):
             for job in jobs:
                 job["active_run"] = job["id"] in running
             self._json({"jobs": jobs})
+        elif method == "GET" and parts == ["new-job", "context-files"]:
+            self._json(context_files(root))  # what the New job form offers to attach from the project
         elif method == "GET" and parts == ["analytics"]:
             self._json(analytics_overview(root))
         elif method == "POST" and parts == ["analytics", "plan"]:

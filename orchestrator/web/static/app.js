@@ -8680,9 +8680,25 @@ async function splitBugsAndCreate(params, button) {
   return "created";
 }
 
+// Files a job can be given for context: documents, images, data and code (new_job_form.UPLOAD_EXTS).
+const NJ_CONTEXT_ACCEPT = "image/*,.pdf,.fig,.html,.htm,.log,.txt,.json,.md,.crash,.ips,.csv,.tsv,.yaml,.yml,.xml,.toml,.ini,.sql,.diff,.patch,"
+  + ".rtf,.docx,.xlsx,.pptx,.pages,.numbers,.key,.py,.js,.ts,.tsx,.jsx,.swift,.kt,.java,.cs,.go,.rs,.c,.cpp,.h,.rb,.php,.css,.scss";
+
+// The "Add a file from this project" menu: the project's documents and files attached to earlier jobs (context_files).
+function projectFilePickerHtml(groups) {
+  if (!groups?.length) return "";
+  return `<select id="nj-project-file" class="inline-select" aria-label="Add a file from this project">
+    <option value="">Add a file from this project…</option>
+    ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.files.map((f) =>
+      `<option value="${esc(f.path)}" data-source="${esc(f.source)}" data-name="${esc(f.name)}"${f.size ? ` data-size="${f.size}"` : ""}>${esc(f.name)}${f.source === "project" && f.name !== f.detail ? ` · ${esc(f.detail)}` : ""}</option>`).join("")}</optgroup>`).join("")}
+  </select>`;
+}
+
 pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
+  let contextGroups = [];
+  try { contextGroups = (await api("new-job/context-files")).groups || []; } catch { /* older server: uploads only */ }
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
   const skipKey = `orchestrator_skip_discovery:${state.project?.root || ""}`;
@@ -8717,7 +8733,9 @@ pages.new = async (_, query) => {
   const uploadBox = (label, hint, accept, optional = true) => `<div class="field"><span>${label}${optional ? opt("optional") : ""}</span>
       <input type="file" id="nj-files" class="sr-only" multiple accept="${accept}" aria-label="${esc(label)}">
       <label class="prd-drop upload-drop file-picker" for="nj-files" id="nj-drop">${filePickerContent("Add files to your job", hint)}</label>
+      ${projectFilePickerHtml(contextGroups)}
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div></div>`;
+  const contextBox = () => uploadBox("Files for context", "Specs, screenshots, designs, data or code the AI should look at.", NJ_CONTEXT_ACCEPT);
   const logPicker = () => {
     const rows = (st.recent || []).map((l, i) => `<label class="check"><input type="checkbox" data-nj-log="${esc(l.path)}" ${st.logs.has(l.path) ? "checked" : ""}>
       <span>${esc(l.label)}<small>${esc(ago(l.mtime))} · ${esc(formatBytes(l.size))}${l.kind === "device" ? " · from a phone" : ""}${i === 0 ? " · newest" : ""}</small></span></label>`).join("");
@@ -8751,7 +8769,8 @@ pages.new = async (_, query) => {
             ${field(`Who is it for?${opt("optional")}`, `<input type="text" name="audience" maxlength="500" value="${esc(v.audience)}" placeholder="e.g. Players finishing a match">`)}
             ${field(`What will they achieve?${opt("optional")}`, `<input type="text" name="outcome" maxlength="1000" value="${esc(v.outcome)}" placeholder="e.g. Play again without making a new lobby">`)}
           </div>
-          ${field(`What counts as done?${opt("optional")}`, `<textarea name="acceptance" rows="3" maxlength="5000" placeholder="Both players accept → a new match starts&#10;Either declines → return to the lobby">${esc(v.acceptance)}</textarea>`, "A few testable outcomes, including any important edge case.")}
+          ${field(`What counts as done?${opt("optional")}`, `<textarea name="acceptance" rows="3" maxlength="5000" placeholder="Both players accept → a new match starts&#10;Either declines → return to the lobby">${esc(v.acceptance)}</textarea>`)}
+          ${contextBox()}
           <details class="advanced"><summary>Constraints and context</summary><div class="stack">
             ${field("Constraints or things to leave out", `<input type="text" name="constraints" maxlength="2000" value="${esc(v.constraints)}" placeholder="e.g. Keep the existing lobby; no ranked rematches">`)}
             ${field("Additional context", `<textarea name="spec" rows="3" placeholder="Rules, references, or an existing brief">${esc(v.details)}</textarea>`)}
@@ -8791,9 +8810,9 @@ pages.new = async (_, query) => {
           ${logPicker()}` };
       }
       case "freestyle":
-        return { picker: null, html: `${field("What do you want?", `<textarea name="summary" required rows="6" maxlength="20000" placeholder="Anything: an idea, a problem, a change. Say it however you like.">${esc(v.summary)}</textarea>`)}` };
+        return { picker: null, html: `${field("What do you want?", `<textarea name="summary" required rows="6" maxlength="20000" placeholder="Anything: an idea, a problem, a change. Say it however you like.">${esc(v.summary)}</textarea>`)}${contextBox()}` };
       default:
-        return { picker: null, html: `${field("What should change?", `<textarea name="summary" required rows="4" maxlength="20000" placeholder="e.g. Rename Foo to Bar everywhere and update the docs">${esc(v.summary)}</textarea>`)}` };
+        return { picker: null, html: `${field("What should change?", `<textarea name="summary" required rows="4" maxlength="20000" placeholder="e.g. Rename Foo to Bar everywhere and update the docs">${esc(v.summary)}</textarea>`)}${contextBox()}` };
     }
   };
 
@@ -8808,7 +8827,7 @@ pages.new = async (_, query) => {
   };
   const chips = () => {
     const box = $("#nj-chips"); if (!box) return;
-    box.innerHTML = mine().map((u, i) => `<span class="chip">${esc(u.name)} · ${esc(formatBytes(u.size))}<button type="button" data-nj-remove="${i}" aria-label="Remove ${esc(u.name)}">✕</button></span>`).join("")
+    box.innerHTML = mine().map((u, i) => `<span class="chip"${u.source === "project" ? ` title="${esc(u.path)}"` : ""}>${esc(u.name)}${u.size ? ` · ${esc(formatBytes(u.size))}` : ""}<button type="button" data-nj-remove="${i}" aria-label="Remove ${esc(u.name)}">✕</button></span>`).join("")
       + (st.uploading ? `<span class="muted">Uploading…</span>` : "");
   };
 
@@ -8863,6 +8882,14 @@ pages.new = async (_, query) => {
       });
     }
     $("#nj-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
+    $("#nj-project-file")?.addEventListener("change", (e) => {  // a file already in the project, or attached to an earlier job
+      const o = e.target.selectedOptions[0];
+      if (o?.value && !mine().some((u) => u.path === o.value)) {
+        mine().push({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
+        chips();
+      }
+      e.target.value = "";
+    });
     $("select[name=vibe]")?.addEventListener("change", (e) => { $("#nj-custom-vibe").hidden = e.target.value !== "other"; });
     $("#nj-import-tc-btn")?.addEventListener("click", async () => {
       const cases = await loadTestCases();
@@ -8992,7 +9019,8 @@ pages.new = async (_, query) => {
         const f = new FormData(form());
         const v = st.v;
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free"),
-          feature: f.get("feature") || "", links, files: mine().map((u) => u.path) };
+          feature: f.get("feature") || "", links, files: mine().filter((u) => u.source !== "project").map((u) => u.path),
+          project_files: mine().filter((u) => u.source === "project").map((u) => u.path) };
         if (st.type === "bug") Object.assign(params, { repro: v.repro, expected: v.expected, logs: [...st.logs] });
         if (st.type === "feature") params.spec = featureSpec(v);
         if (st.type === "design") Object.assign(params, { spec: v.details, vibe: v.vibe === "other" ? (v.customVibe.trim() || "minimalist") : v.vibe, urls: v.url.trim() ? [v.url.trim()] : [] });
