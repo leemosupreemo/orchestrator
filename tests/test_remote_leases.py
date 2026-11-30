@@ -74,7 +74,7 @@ class RemoteLeaseClientTests(unittest.TestCase):
     def test_a_granted_lease_is_released_after_the_work_and_a_refusal_says_why(self):
         calls = []
 
-        def responses(machine, allowed, wire, timeout):
+        def responses(machine, allowed, wire, timeout, **kwargs):
             calls.append(wire["operation"])
             yield {"ok": True, "lease_id": "abc"} if wire["operation"] == "lease-reserve" else {"ok": True}
         with patch.object(verification_transport, "_responses", side_effect=responses):
@@ -82,7 +82,7 @@ class RemoteLeaseClientTests(unittest.TestCase):
                 self.assertTrue(lease.granted)
         self.assertEqual(calls, ["lease-reserve", "lease-release"])
 
-        def refuse(machine, allowed, wire, timeout):
+        def refuse(machine, allowed, wire, timeout, **kwargs):
             yield {"ok": False, "reason": "Memory is nearly full on this computer."}
         with patch.object(verification_transport, "_responses", side_effect=refuse):
             with verification_transport.RemoteLease(self.MACHINE, None, "repo", {"cores": 1}) as lease:

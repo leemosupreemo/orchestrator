@@ -53,7 +53,7 @@ def helper_for(job: dict[str, Any], task_number: int, machines: list[dict[str, A
 
 
 def _call(machine: dict, wire: dict, timeout: int = 60) -> dict:
-    for reply in _responses(machine, None, wire, timeout=timeout, module=MODULE):
+    for reply in _responses(machine, None, wire, timeout=timeout, module=MODULE, role="task"):
         if isinstance(reply, dict):
             return reply
     return {"status": "unreachable"}

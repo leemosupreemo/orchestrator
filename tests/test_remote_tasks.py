@@ -221,3 +221,14 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskPolicyTests(unittest.TestCase):
+    def test_tasks_need_task_helpers_and_checks_need_verification_helpers(self):
+        from orchestrator.verification_transport import helper_policy_blocker, task_policy_blocker
+        task_only = {"name": "Mac", "execution_mode": "ssh", "enabled": True, "task_helper": True}
+        check_only = {"name": "Mac", "execution_mode": "ssh", "enabled": True, "verification_helper": True}
+        self.assertIsNone(task_policy_blocker(task_only, None))
+        self.assertEqual(task_policy_blocker(check_only, None), "project_policy")
+        self.assertEqual(helper_policy_blocker(task_only, None), "project_policy")
+        self.assertEqual(task_policy_blocker(task_only, ["local"]), "job_policy")

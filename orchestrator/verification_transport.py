@@ -87,9 +87,9 @@ def ssh_attempt(
 
 def _responses(
     machine: Mapping[str, object], allowed_machines: Collection[str] | None, wire: dict, *, timeout: int,
-    module: str = "orchestrator.scripts.verification_worker", max_bytes: int = MAX_MESSAGE_BYTES,
+    module: str = "orchestrator.scripts.verification_worker", max_bytes: int = MAX_MESSAGE_BYTES, role: str = "check",
 ) -> Iterator[dict]:
-    if helper_policy_blocker(machine, allowed_machines):
+    if task_policy_blocker(machine, allowed_machines) if role == "task" else helper_policy_blocker(machine, allowed_machines):
         return
     targets = machine.get("ssh_target")
     if isinstance(targets, str):
@@ -116,13 +116,24 @@ def _responses(
             continue
 
 
+def task_policy_blocker(machine: Mapping[str, object], allowed_machines: Collection[str] | None) -> str | None:
+    """Why `machine` may not run plan tasks for this project: it must be an enabled SSH helper opted in with
+    `"task_helper": true` (it runs AI with its own sign-ins) and allowed by the job."""
+    if machine.get("execution_mode") != "ssh" or machine.get("enabled") is not True or machine.get("task_helper") is not True:
+        return "project_policy"
+    if allowed_machines and machine.get("name") not in allowed_machines:
+        return "job_policy"
+    return None
+
+
 def ssh_lease(
-    machine: Mapping[str, object], allowed_machines: Collection[str] | None, operation: str, repository: str, **fields: object,
+    machine: Mapping[str, object], allowed_machines: Collection[str] | None, operation: str, repository: str,
+    role: str = "check", **fields: object,
 ) -> dict:
     """Ask a helper for, renew or release a lease on its capacity (orchestrator/admission.py, decided by the helper).
     {"ok": bool, "lease_id", "reason"}; an unreachable helper counts as a refusal."""
     wire = {"protocol": PROTOCOL_VERSION, "repository": repository, "operation": operation, **fields}
-    for payload in _responses(machine, allowed_machines, wire, timeout=30):
+    for payload in _responses(machine, allowed_machines, wire, timeout=30, role=role):
         if isinstance(payload.get("ok"), bool):
             return payload
     return {"ok": False, "lease_id": None, "reason": f"{machine.get('name') or 'The helper'} couldn't be reached."}
@@ -142,18 +153,19 @@ class RemoteLease:
 
     def __enter__(self) -> "RemoteLease":
         import threading
-        reply = ssh_lease(self.machine, self.allowed, "lease-reserve", self.repository, **self.request)
+        self.role = "task" if self.request["kind"] == "task" else "check"
+        reply = ssh_lease(self.machine, self.allowed, "lease-reserve", self.repository, role=self.role, **self.request)
         self.granted, self.reason, self.lease_id = bool(reply.get("ok")), str(reply.get("reason") or ""), reply.get("lease_id")
         if self.granted:
             self._stop = threading.Event()
 
             def keep() -> None:
                 while not self._stop.wait(10):
-                    ssh_lease(self.machine, self.allowed, "lease-renew", self.repository, lease_id=self.lease_id)
+                    ssh_lease(self.machine, self.allowed, "lease-renew", self.repository, role=self.role, lease_id=self.lease_id)
             threading.Thread(target=keep, name="remote-lease", daemon=True).start()
         return self
 
     def __exit__(self, *_: object) -> None:
         if self._stop is not None:
             self._stop.set()
-            ssh_lease(self.machine, self.allowed, "lease-release", self.repository, lease_id=self.lease_id)
+            ssh_lease(self.machine, self.allowed, "lease-release", self.repository, role=self.role, lease_id=self.lease_id)
