@@ -464,6 +464,12 @@ class ControlPlane:
         pools = self._share_pool_holds(machine_id, machine, body.get("pools"))
         if pools:
             reply["pools"] = pools
+        if body.get("fleet") is True:  # what the owner's other computers offer, for placing work (asked about once a minute)
+            reply["fleet"] = [{"id": other_id, "name": other.get("name", ""),
+                               "online": self.now() - (other.get("last_seen") or 0) < ONLINE_WINDOW,
+                               "inventory": other.get("inventory") or {}}
+                              for other_id, other in self.store.where("machines", "owner_uid", machine["owner_uid"])
+                              if other_id != machine_id]
         archives = (self.store.get("job_archives", machine["owner_uid"]) or {}).get("jobs")
         if isinstance(archives, dict) and archives:
             reply["job_archives"] = {k: {"archived": v.get("archived"), "at": v.get("at")} for k, v in archives.items()}

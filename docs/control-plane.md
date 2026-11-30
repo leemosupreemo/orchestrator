@@ -76,6 +76,11 @@ and Unity editors are running, each AI tool's kind (paid, free with a cap, local
 usage pool is known, and how many local models are installed and how much memory they hold. No paths, model names,
 account ids or project names. Every field is whitelisted and bounded on arrival (`_inventory`).
 
+A computer can also ask for the others' summaries: a heartbeat with `"fleet": true` (sent about once a minute) gets
+`fleet` back, the owner's other computers with their name, whether they're online and their summary. It keeps them in
+`~/.orchestrator/fleet.json` so it can weigh them when working out where a task would run best (explain mode,
+`orchestrator/placement.py`). Only the owner's own computers are ever returned.
+
 ## Jobs across computers
 
 With the heartbeat, each computer sends a snapshot of its recent jobs (`machine/sync`), carrying each job's state as its own job page shows it and the run working on it now. It is rebuilt every 10 seconds and sent when it changes, so other computers see a job pause, finish or move on within seconds. The snapshot is a read-only copy: the computer running a job is its only source of truth, and **Continue here** moves a job rather than copying it. See [Job recovery and ownership](job-recovery.md). When a snapshot shows a job imported from another of the owner's computers, the control plane records the move on that computer (`moved_jobs`) and returns it in its heartbeat reply, so it stops working on its copy.

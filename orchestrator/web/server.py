@@ -7599,13 +7599,22 @@ class UIServer(ThreadingHTTPServer):
                 roots = product_sync.project_roots(self.root)
                 try:
                     pools = pool_report()
-                    from orchestrator import inventory
+                    from orchestrator import fleet, inventory
                     offer = inventory.summary(inventory.load())
+                    want_fleet = fleet.due()
                 except Exception:
                     pools = offer = None
+                    want_fleet = False
                 reply = account.heartbeat(machine, endpoint(), running=sum(1 for run in self.sessions.list() if run.get("running")),
-                                          state_heads=state_ref.local_heads(roots), pools=pools, inventory=offer, **connection)
+                                          state_heads=state_ref.local_heads(roots), pools=pools, inventory=offer,
+                                          fleet=want_fleet, **connection)
                 sync_health.record("account", True)
+                if isinstance(reply, dict) and "fleet" in reply:
+                    try:  # what the owner's other computers offer, for placement
+                        from orchestrator import fleet
+                        fleet.save(reply["fleet"])
+                    except Exception:
+                        pass
                 if isinstance(reply, dict) and reply.get("pools"):
                     try:  # the account's pool secret, and usage another computer on the same subscription used up
                         from orchestrator import inventory, usage_pools

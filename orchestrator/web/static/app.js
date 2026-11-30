@@ -6726,6 +6726,17 @@ const RUN_STATUS = { running: ["Running", "working"], waiting: ["Waiting for you
   failed: ["Failed", "failed"], stopped: ["Stopped", "neutral"], unknown: ["Ended unseen", "neutral"] };
 const runSeconds = (sec) => sec == null ? "" : sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
 
+// Explain mode (compute placement): where a task would run best and why the other computers were left out. Shown only
+// when another computer was weighed; nothing moves yet, so it says "would".
+function placementLineHtml(decision) {
+  if (!decision || ((decision.estimates || []).length < 2 && !(decision.excluded || []).length)) return "";
+  const minutes = (seconds) => { const m = Math.max(1, Math.round(seconds / 60)); return `about ${m} min`; };
+  const chosen = (decision.estimates || []).find((e) => e.name === decision.chosen);
+  const lead = `Would run best on ${decision.chosen}${chosen ? ` (${minutes(chosen.seconds)})` : ""}. ${decision.reason || ""}`;
+  const others = (decision.excluded || []).map((x) => x.why);
+  return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
+}
+
 function jobRunRow(r, hidden = false, attempt = null) {
   const taskStatus = {
     running: r.running ? ["Working", "working"] : ["Interrupted", "attention"],
@@ -7411,6 +7422,7 @@ pages.job = async ([id]) => {
   const currentTasksCard = typeof view !== "undefined" ? view.querySelector("#tasks-section") : null;
   const expandedTaskRuns = new Set(currentTasksCard?.dataset.jobId === id
     ? [...currentTasksCard.querySelectorAll("[data-task-runs][open]")].map((fold) => fold.dataset.taskRuns) : []);
+  const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const taskRowsHtml = tasks.map((t, i) => {
     const title = typeof t === "string" ? t : (t.title || t.name || t.description || `Task ${i + 1}`);
     const detail = typeof t === "object" && t && t.title && t.description ? t.description : "";
@@ -7440,7 +7452,8 @@ pages.job = async ([id]) => {
     const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" role="img" aria-label="${isDone ? "Done" : isCurrent ? "Current step" : "To do"}">${isDone ? "✓" : i + 1}</span>`;
     const currentBadge = isCurrent ? `<span class="pill working task-current-badge">${esc(hasLiveRunningAttempt ? "In progress" : currentTaskBadgeText)}</span>` : "";
-    const more = detail || doneWhen.length || files.length;
+    const whereHtml = placementLineHtml(placementByTask.get(i + 1));
+    const more = detail || doneWhen.length || files.length || whereHtml;
     const taskRuns = (data.task_run_ids?.[i] || []).map((runId) => runsById.get(runId)).filter(Boolean);
     const runLabel = plural(taskRuns.length, "run");
     const historyKey = t?.run_history_id || key;
@@ -7466,7 +7479,7 @@ pages.job = async ([id]) => {
     return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col"><div class="title">${esc(title)}${currentBadge}${waveBadge}</div>
       ${more ? `<details class="task-detail"><summary class="linklike muted">Details</summary>${formatTaskDetail(detail)}
       ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.slice(0, 4).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-      ${files.length ? `<div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div>` : ""}</details>` : ""}
+      ${files.length ? `<div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div>` : ""}${whereHtml}</details>` : ""}
       ${runList}</div>${controls}${undo}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
   const addTaskHtml = canEditPlan ? `<div class="card-b card-b-split"><button type="button" class="btn small ghost icon-only" data-task-op="add" aria-label="Add a task" title="Add a task"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : "";

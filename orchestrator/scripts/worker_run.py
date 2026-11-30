@@ -1235,7 +1235,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             job["run_breakdown"] = job_runs.breakdown(job)
             from orchestrator import task_profile
             job["task_profiles"] = task_profile.profiles(job, ROOT)  # what each task asks for (compute placement)
-            job["compute_strategy"] = (read_json(CONFIG_DIR / "settings.json") or {}).get("compute_strategy") or "balanced"
+            job["compute_strategy"] = project_settings().get("compute_strategy") or "balanced"
+            record_placement(job)
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
@@ -2201,6 +2202,44 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
         "tests": tests,
         "complexity": "small",
     }
+
+
+PLACEMENT_MODES = ("off", "explain")
+
+
+def project_settings() -> dict:
+    """The project's config/settings.json, or {} when there is none or it can't be read (a new project has none)."""
+    try:
+        data = read_json(CONFIG_DIR / "settings.json")
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def record_placement(job: dict) -> None:
+    """Explain mode (compute placement milestone 2): for each task, where it would finish soonest and why the other
+    computers were left out, saved as `job["placement"]`. Nothing moves; the job runs here as before. Never fails a job.
+    `placement_mode` in config/settings.json turns it off."""
+    settings = project_settings()
+    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    if mode == "off" or not job.get("task_profiles"):
+        return
+    try:
+        from orchestrator import fleet, inventory, placement, step_timings, workspace_readiness
+        try:
+            machines = (read_json(CONFIG_DIR / "machines.json") or {}).get("machines") or []
+        except (OSError, ValueError):
+            machines = []  # no SSH helpers set up for this project
+        helpers = {str(m.get("name") or "").lower(): m for m in machines
+                   if isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("enabled") and m.get("name")}
+        readiness = {name: workspace_readiness.remote(m).get("level") for name, m in helpers.items()}
+        found = placement.candidates(step_timings.computer(), inventory.summary(inventory.load()) or {},
+                                     fleet.load()["computers"], readiness)
+        history, now = step_timings.load(OUTPUT_DIR.parent), time.time()
+        job["placement"] = {"mode": mode, "at": now,
+                            "decisions": [placement.decide(p, found, history, now) for p in job["task_profiles"]]}
+    except Exception as exc:
+        print(f"      - Couldn't work out where tasks would run best ({exc}). Carrying on here.", flush=True)
 
 
 def final_verification(job_path: Path, job: dict) -> tuple[bool, bool]:

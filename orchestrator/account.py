@@ -189,7 +189,7 @@ def heartbeat(machine: dict[str, Any], endpoint: str, running: int = 0, update_s
               readiness: dict[str, str] | None = None, connection: dict[str, Any] | None = None,
               connection_ack: str | None = None, update_control: int = 0, update_ack: str | None = None,
               state_heads: dict[str, dict[str, Any]] | None = None, pools: dict[str, Any] | None = None,
-              inventory: dict[str, Any] | None = None) -> dict[str, Any]:
+              inventory: dict[str, Any] | None = None, fleet: bool = False) -> dict[str, Any]:
     """Tell the control plane this computer is up, where browsers reach it, and how many runs are going (so it can say
     so if the computer disappears mid-run). The app also reports its update progress, and the reply may ask it to update.
     Forgets the pairing if the account removed it."""
@@ -212,6 +212,8 @@ def heartbeat(machine: dict[str, Any], endpoint: str, running: int = 0, update_s
         body["pools"] = pools  # opaque AI usage pool ids and holds on them (usage_pools), never provider account ids
     if inventory:
         body["inventory"] = inventory  # what this computer can offer now (inventory.summary), for the Computers page
+    if fleet:
+        body["fleet"] = True  # ask what the owner's other computers offer (placement)
     try:
         return call("machine/heartbeat", body, machine=machine)
     except AccountError as exc:

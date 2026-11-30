@@ -1130,3 +1130,50 @@ class AdmissionWiringTests(unittest.TestCase):
              patch("orchestrator.parallel_jobs.create", return_value=checkout), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(worker.own_worktree(self.path), (checkout, {"id": "w"}))
         self.assertEqual(lease.call_args.kwargs, {"force": True})
+
+
+class ExplainPlacementTests(unittest.TestCase):
+    """Explain mode records where each task would run best, without moving anything."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "config").mkdir()
+        self.job = {"job_id": "j", "task_profiles": [{"task": 1, "compute": "high"}, {"task": 2, "compute": "low"}]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def record(self, settings=None, fleet=None):
+        (self.root / "config" / "settings.json").write_text(json.dumps(settings or {}))
+        with patch.multiple(worker, CONFIG_DIR=self.root / "config", OUTPUT_DIR=self.root / "output"), \
+             patch("orchestrator.step_timings.computer", return_value="Pro"), \
+             patch("orchestrator.inventory.load", return_value={}), \
+             patch("orchestrator.fleet.load", return_value={"at": 1, "computers": fleet or []}):
+            worker.record_placement(self.job)
+        return self.job.get("placement")
+
+    def test_each_task_gets_a_decision_and_a_reason(self):
+        found = self.record(fleet=[{"name": "Air", "online": True, "inventory": {}}])
+        self.assertEqual(found["mode"], "explain")
+        self.assertEqual([d["task"] for d in found["decisions"]], [1, 2])
+        self.assertEqual(found["decisions"][0]["chosen"], "Pro")
+        self.assertIn("Air", found["decisions"][0]["excluded"][0]["why"])
+
+    def test_a_project_without_settings_still_explains(self):
+        with patch.multiple(worker, CONFIG_DIR=self.root / "nothing-here", OUTPUT_DIR=self.root / "output"), \
+             patch("orchestrator.step_timings.computer", return_value="Pro"), \
+             patch("orchestrator.inventory.load", return_value={}), \
+             patch("orchestrator.fleet.load", return_value={"at": 1, "computers": []}):
+            self.assertEqual(worker.project_settings(), {})
+            worker.record_placement(self.job)
+        self.assertEqual(self.job["placement"]["decisions"][0]["chosen"], "Pro")
+
+    def test_it_can_be_turned_off(self):
+        self.assertIsNone(self.record({"placement_mode": "off"}))
+
+    def test_a_problem_working_it_out_never_stops_the_job(self):
+        out = io.StringIO()
+        with patch("orchestrator.placement.decide", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(out):
+            self.assertIsNone(self.record())
+        self.assertIn("Carrying on here", out.getvalue())

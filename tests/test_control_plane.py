@@ -1300,3 +1300,20 @@ class PoolGroupTests(PlaneCase):
         self.link("link", "agy", [pro[0], air[0]])
         self.link("link", "agy", [b1[0], b2[0]], user="bob-token")
         self.assertNotEqual(self.manual(*pro)["agy"], self.manual(*b1)["agy"])
+
+
+class FleetTests(PlaneCase):
+    """A computer can ask what the owner's other computers offer, to decide where work would run."""
+
+    def test_the_owners_other_computers_and_only_when_asked(self):
+        pro, air = self.pair(name="Pro"), self.pair(name="Air")
+        bob = self.pair(user="bob-token", name="Bob's Mac")
+        self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "inventory": {"at": self.clock.t, "cores": 8}},
+                  machine_auth=f"Machine {air[0]}:{air[1]}")
+        reply = self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "fleet": True},
+                          machine_auth=f"Machine {pro[0]}:{pro[1]}")[1]
+        self.assertEqual([(f["name"], f["online"], f["inventory"]["cores"]) for f in reply["fleet"]], [("Air", True, 8)])
+        self.assertNotIn("fleet", self.beat(*pro)[1])
+        bobs = self.call("POST", "/cp/machine/heartbeat", {"endpoint": "https://x.example.com", "fleet": True},
+                         machine_auth=f"Machine {bob[0]}:{bob[1]}")[1]
+        self.assertEqual(bobs["fleet"], [])

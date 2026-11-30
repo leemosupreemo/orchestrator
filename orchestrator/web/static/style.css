@@ -4018,6 +4018,7 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-machine-meta, .account-connection-error, .account-machine .account-update { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .account-machine-offer, .account-machine-problems { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .account-machine-problems { color: var(--warn); }
+.task-placement { margin-top: var(--space-2); line-height: 1.5; }
 .account-subscription-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); }
 .account-subscription-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--type-secondary); }
 .account-connection-error { color: var(--warn); }
