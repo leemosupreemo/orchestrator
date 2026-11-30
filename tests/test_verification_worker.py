@@ -240,3 +240,13 @@ class WorkerProbeTests(unittest.TestCase):
             self.assertNotIn("-bad", run.call_args.args[0])
             run.return_value.stdout = json.dumps({**payload, "candidate_available": "yes"})
             self.assertIsNone(ssh_probe(machine, ["air"], request))
+
+
+class HelperPathTests(unittest.TestCase):
+    def test_the_helper_finds_tools_where_installers_put_them_even_over_a_bare_ssh_path(self):
+        out = subprocess.run([sys.executable, "-c",
+                              "import os, sys; sys.argv = ['w', '/nonexistent']\n"
+                              "from orchestrator.scripts import verification_worker as w\n"
+                              "w.main(); print(os.environ['PATH'])"],
+                             env={**os.environ, "PATH": "/usr/bin:/bin"}, input="{}", capture_output=True, text=True, timeout=30)
+        self.assertIn("/opt/homebrew/bin", out.stdout)

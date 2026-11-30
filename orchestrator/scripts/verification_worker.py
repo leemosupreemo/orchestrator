@@ -215,6 +215,10 @@ def handle_lease(root: Path, request: dict) -> dict:
 
 
 def main() -> int:
+    # Started over SSH, whose PATH is usually only the system's: add the folders installers use (Homebrew, .NET...), so
+    # the checks' tools are found here as they are in Orchestrator itself.
+    from orchestrator.ai_providers import tool_path
+    os.environ["PATH"] = tool_path()
     supervise = len(sys.argv) == 3 and sys.argv[2] == "--supervise"
     if len(sys.argv) != 2 and not supervise:
         return 2
