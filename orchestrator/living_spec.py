@@ -12,12 +12,11 @@ from __future__ import annotations
 from ast import literal_eval
 from datetime import datetime
 import json
-import os
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics, prd, reuse_brief
+from orchestrator import analytics, prd, private_files, reuse_brief
 
 PROVENANCE_VALUES = ("explicit", "code_derived", "inferred")
 DEPTH_LEVELS = ("sparse", "partial", "detailed")
@@ -59,6 +58,8 @@ def normalize_item(
         reason = _clean_text(raw.get("reason") or raw.get("rationale"), 300)
         if reason:
             out["reason"] = reason
+        if REQUIREMENT_ID.match(str(raw.get("id") or "")):
+            out["id"] = str(raw["id"])
         return out
 
     text = _clean_text(raw)
@@ -449,6 +450,8 @@ def _normalize_stories(raw_stories: Any, default_title: str, default_summary: st
         slice_val = next((s for s in SLICES if str(entry.get("slice") or "").strip().lower() == s.lower()), "MVP" if idx == 1 else "Next")
         ac = [_clean_text(a, 300) for a in (entry.get("acceptance_criteria") or []) if _clean_text(a, 300)]
         deps = [_clean_text(d, 80) for d in (entry.get("depends_on") or []) if _clean_text(d, 80)]
+        covers = [str(c) for c in (entry.get("covers") or []) if REQUIREMENT_ID.match(str(c))] \
+            if isinstance(entry.get("covers"), list) else []
         out.append({
             "id": _clean_text(entry.get("id") or f"story-{idx}", 40),
             "title": title,
@@ -456,6 +459,7 @@ def _normalize_stories(raw_stories: Any, default_title: str, default_summary: st
             "slice": slice_val,
             "acceptance_criteria": ac or (default_ac if idx == 1 else []),
             "depends_on": deps,
+            "covers": covers,
         })
     if not out and (default_title or default_summary):
         out.append({
@@ -465,8 +469,61 @@ def _normalize_stories(raw_stories: Any, default_title: str, default_summary: st
             "slice": "MVP",
             "acceptance_criteria": list(default_ac),
             "depends_on": [],
+            "covers": [],
         })
     return out[:15]
+
+
+REQUIREMENT_ID = re.compile(r"^R-(\d{1,3})$")
+
+
+def assign_requirement_ids(items: list[dict[str, Any]], previous: dict[str, Any] | None = None) -> dict[str, str]:
+    """Give every functional requirement a stable id (R-1, R-2...), in place, in three passes: a requirement already in
+    the previous spec (same text) keeps its id across a replan; then one the planner numbered keeps that number when no
+    other requirement has it; the rest get the next free numbers. Returns {the planner's id: the final id} for ids that
+    changed, so the stories that named them can be remapped."""
+    prior = {str(r.get("text") or "").strip().lower(): str(r["id"])
+             for r in (previous or {}).get("functional_requirements") or []
+             if isinstance(r, dict) and REQUIREMENT_ID.match(str(r.get("id") or ""))}
+    own = [item.get("id") if REQUIREMENT_ID.match(str(item.get("id") or "")) else None for item in items]
+    final: list[str | None] = [None] * len(items)
+    taken: set[str] = set()
+    for i, item in enumerate(items):
+        keep = prior.get(str(item.get("text") or "").strip().lower())
+        if keep and keep not in taken:
+            final[i] = keep
+            taken.add(keep)
+    reserved = taken | set(prior.values())  # a dropped requirement's id isn't reused for something else
+    for i in range(len(items)):
+        if final[i] is None and own[i] and own[i] not in reserved:
+            final[i] = own[i]
+            reserved.add(own[i])
+    for i in range(len(items)):
+        if final[i] is None:
+            final[i] = f"R-{1 + max([int(REQUIREMENT_ID.match(x).group(1)) for x in reserved] or [0])}"
+            reserved.add(final[i])
+    renamed = {own[i]: final[i] for i in range(len(items)) if own[i] and own[i] != final[i]}
+    for item, rid in zip(items, final):
+        item["id"] = rid
+    return renamed
+
+
+def assign_story_owners(stories: list[dict[str, Any]], requirements: list[dict[str, Any]], renamed: dict[str, str]) -> None:
+    """Which requirements each story owns (`covers`), in place: the planner's ids, remapped and checked; with one story,
+    all of them; otherwise, for a story the planner gave none, the requirements its text matches (as parallel_mece
+    matches sibling jobs)."""
+    known = [str(r["id"]) for r in requirements if r.get("id")]
+    for story in stories:
+        story["covers"] = [c for c in dict.fromkeys(renamed.get(c, c) for c in story.get("covers") or []) if c in known]
+    if len(stories) == 1:
+        stories[0]["covers"] = list(known)
+        return
+    from orchestrator.parallel_mece import _requirement_matches_items
+    for story in stories:
+        if story["covers"]:
+            continue
+        text = [story.get("title") or "", story.get("summary") or "", *(story.get("acceptance_criteria") or [])]
+        story["covers"] = [str(r["id"]) for r in requirements if r.get("id") and _requirement_matches_items(str(r.get("text") or ""), text)]
 
 
 def _derive_event_slug(text: str, suffix: str = "completed") -> str:
@@ -718,8 +775,10 @@ def normalize(
     kpi_policy: dict[str, Any] | None = None,
     consume_kpi_recommendation: bool = True,
     attachments: list[Any] | None = None,
+    previous_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Produce a canonical LivingFeatureSpec from Pass A output, a plan dict, or raw input."""
+    """Produce a canonical LivingFeatureSpec from Pass A output, a plan dict, or raw input. `previous_spec` (a replan's)
+    keeps each requirement's id."""
     data = raw if isinstance(raw, dict) else {}
     user_text = _strip_injected_context(raw_input)
     first_line = next((l.strip() for l in user_text.splitlines() if l.strip()), "")
@@ -741,6 +800,7 @@ def normalize(
     )
     if not func_reqs and first_line:
         func_reqs = [{"text": first_line, "provenance": "explicit", "source": "user_prompt"}]
+    renamed_requirements = assign_requirement_ids(func_reqs, previous_spec)
 
     nonfunc_reqs = _normalize_items(
         data.get("nonfunctional_requirements"),
@@ -854,6 +914,7 @@ def normalize(
         default_summary=intent,
         default_ac=[a["text"] for a in ac_items],
     )
+    assign_story_owners(stories, func_reqs, renamed_requirements)
     ready_id = _clean_text(data.get("ready_story_id"), 40)
     ready_story = next((s for s in stories if s["id"] == ready_id), stories[0] if stories else None)
 
@@ -945,10 +1006,12 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any]) -> str:
         f"- **Planning Depth**: {spec.get('planning_depth', 'partial')}",
         f"- **Ready Story to Plan Now**: {ready.get('title')} — {ready.get('summary')}",
     ]
+    if ready.get("covers"):
+        lines.append(f"- **The Ready Story Owns**: {', '.join(ready['covers'])} (plan it so each of these is met)")
     if spec.get("functional_requirements"):
         lines.append("\n**Functional Requirements (with provenance):**")
         for r in spec["functional_requirements"]:
-            lines.append(f"- [{r['provenance']}] {r['text']} (source: {r['source']})")
+            lines.append(f"- {r['id'] + ' ' if r.get('id') else ''}[{r['provenance']}] {r['text']} (source: {r['source']})")
     if spec.get("success_criteria"):
         lines.append("\n**Feature Success Criteria (Explicit or Implied):**")
         for sc in spec["success_criteria"]:
@@ -1212,26 +1275,57 @@ def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any])
     if not isinstance(waiting, dict) or waiting.get("status") != "backlog":
         return False
     planned["replaces"] = waiting_id
-    if waiting.get("deferred_from"):
-        planned["deferred_from"] = waiting["deferred_from"]
+    for key in ("deferred_from", "parent_job_id", "story", "depends_on"):  # it is still that part of the same job
+        if waiting.get(key):
+            planned[key] = waiting[key]
     if waiting.get("external_links"):
         planned["external_links"] = waiting["external_links"]
     path.unlink(missing_ok=True)
     return True
 
 
+def _story_ref(story: dict[str, Any]) -> dict[str, Any]:
+    """What a part keeps of the spec story it delivers."""
+    return {k: story.get(k) for k in ("id", "title", "slice", "covers", "acceptance_criteria") if story.get(k) not in (None, "")}
+
+
+def deferred_parts(parent_job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The parts a job leaves for later, in order: its spec's other stories, whole (criteria, owned requirements, slice,
+    order), then any deferred line no story accounts for (a plan-size re-plan adds those). Each is {title, summary,
+    story (or None), after (the story ids or titles it depends on)}."""
+    plan = parent_job.get("plan") if isinstance(parent_job.get("plan"), dict) else {}
+    spec = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
+    stories = [st for st in spec.get("stories") or [] if isinstance(st, dict) and st.get("title")]
+    ready_id = (spec.get("ready_story") or {}).get("id")
+    later = [st for st in stories if st.get("id") != ready_id] if len(stories) > 1 else []
+    parts = [{"title": str(st["title"])[:80], "summary": str(st.get("summary") or st["title"]), "story": _story_ref(st),
+              "after": list(st.get("depends_on") or [])} for st in later]
+    story_titles = [str(st["title"]).strip().lower() for st in stories]
+    for item in [str(d).strip() for d in (plan.get("deferred") or spec.get("deferred") or []) if str(d).strip()]:
+        if any(item.lower().startswith(t) for t in story_titles):
+            continue  # the line spec.deferred made from a story already turned into a part
+        head = item.split(":", 1)[0].strip()
+        parts.append({"title": head[:80] if ":" in item and len(head) >= 6 else item[:80], "summary": item, "story": None, "after": []})
+    return parts
+
+
 def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> list[str]:
-    """Turn a job's `plan["deferred"]` slices into waiting backlog jobs (`status: "backlog"`).
+    """Turn the parts a job leaves for later (`deferred_parts`) into waiting backlog jobs (`status: "backlog"`), each
+    linked to the job (`parent_job_id`, and `deferred_from` for computers that predate it), carrying its story and the
+    sibling jobs it depends on (`depends_on`: the job itself when it waits for the job's own first story). The job
+    records the story it builds itself (`story`). Running it again makes nothing new.
 
     Like approved Epics, waiting backlog jobs never count as 'needs you' or send notifications,
     and sit ready in the Backlog filter until the person chooses to plan them.
     """
     runtime = Path(runtime)
-    plan = parent_job.get("plan") if isinstance(parent_job.get("plan"), dict) else {}
-    spec = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
-    deferred = [str(d).strip() for d in (plan.get("deferred") or spec.get("deferred") or []) if str(d).strip()]
-    if not deferred:
+    parts = deferred_parts(parent_job)
+    if not parts:
         return []
+    parent_id = parent_job.get("job_id")
+    spec = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
+    if any(p["story"] for p in parts) and isinstance(spec.get("ready_story"), dict) and not parent_job.get("story"):
+        parent_job["story"] = _story_ref(spec["ready_story"])
 
     folder = runtime / "jobs"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1242,41 +1336,58 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any]) -> l
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and data.get("status") == "backlog":
                 existing_titles.add(str(data.get("title") or "").strip().lower())
-                if data.get("deferred_from") == parent_job.get("job_id") and data.get("job_id") not in existing_ids:
+                if data.get("deferred_from") == parent_id and data.get("job_id") not in existing_ids:
                     existing_ids.append(data["job_id"])
         except (OSError, json.JSONDecodeError):
             continue
 
     now = datetime.now()
-    created: list[str] = list(existing_ids)
-    for item in deferred[:10]:
-        title = item.split(":", 1)[0].strip()[:80] if ":" in item and len(item.split(":", 1)[0].strip()) >= 6 else item[:80]
+    made: list[tuple[str, dict[str, Any], list[str]]] = []
+    for part in parts[:10]:
+        title = part["title"]
         if title.lower() in existing_titles:
             continue
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:30] or "slice"
         job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}", 2
-        while (folder / f"{job_id}.json").exists():
+        while (folder / f"{job_id}.json").exists() or any(job_id == m[0] for m in made):
             job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}-{n}", n + 1
-        backlog_job = {
+        criteria = (part["story"] or {}).get("acceptance_criteria") or []
+        description = (f"# Deferred Slice: {title}\n\n{part['summary']}\n\n"
+                       + ("Done when:\n" + "".join(f"- {c}\n" for c in criteria) + "\n" if criteria else "")
+                       + f"Deferred from job `{parent_id}` ({parent_job.get('title')}).\n")
+        record = {
             "job_id": job_id,
             "type": "epic",
             "title": title,
-            "summary": item,
+            "summary": part["summary"],
             "status": "backlog",
-            "deferred_from": parent_job.get("job_id"),
+            "parent_job_id": parent_id,
+            "deferred_from": parent_id,
             "feature": parent_job.get("feature") or None,
-            "description": f"# Deferred Slice: {title}\n\n{item}\n\nDeferred from job `{parent_job.get('job_id')}` ({parent_job.get('title')}).\n",
+            "description": description,
             "external_links": list(parent_job.get("external_links") or []),
             "created_at": now.isoformat(timespec="seconds"),
             "updated_at": now.isoformat(timespec="seconds"),
         }
-        target = folder / f"{job_id}.json"
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(backlog_job, indent=2), encoding="utf-8")
-        os.replace(tmp, target)
+        if part["story"]:
+            record["story"] = part["story"]
+        made.append((job_id, record, part["after"]))
         existing_titles.add(title.lower())
-        created.append(job_id)
 
+    # A story's dependencies, by id or title, become jobs: the parent itself for its own first story.
+    ready = spec.get("ready_story") if isinstance(spec.get("ready_story"), dict) else {}
+    by_story = {str(k).strip().lower(): parent_id for k in (ready.get("id"), ready.get("title")) if k}
+    for job_id, record, _ in made:
+        for key in ((record.get("story") or {}).get("id"), record["title"]):
+            if key:
+                by_story[str(key).strip().lower()] = job_id
+    for job_id, record, after in made:
+        needs = [by_story[a.strip().lower()] for a in after if a.strip().lower() in by_story]
+        if needs:
+            record["depends_on"] = [d for d in dict.fromkeys(needs) if d != job_id]
+        private_files.write_json(folder / f"{job_id}.json", record, indent=2)
+
+    created = existing_ids + [job_id for job_id, _, _ in made]
     parent_job["deferred_job_ids"] = created
     return created
 
@@ -1295,17 +1406,7 @@ def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_pla
         return []
 
     violations: list[str] = []
-    # Collect all text in the revised plan (summary, acceptance criteria, tasks)
-    plan_parts: list[str] = [str(revised_plan.get("summary") or "")]
-    for ac in revised_plan.get("acceptance_criteria") or []:
-        plan_parts.append(ac.get("text", "") if isinstance(ac, dict) else str(ac))
-    for task in revised_plan.get("tasks") or []:
-        if isinstance(task, dict):
-            plan_parts.append(str(task.get("title") or ""))
-            plan_parts.append(str(task.get("description") or ""))
-            for ac in task.get("acceptance_criteria") or []:
-                plan_parts.append(str(ac))
-    combined_plan = "\n".join(plan_parts)
+    combined_plan = _plan_text(revised_plan)
     covered_tokens = _criterion_tokens(combined_plan) | _criterion_tokens(" ".join(str(d) for d in (revised_plan.get("deferred") or [])))
 
     # 1. Explicit acceptance criteria must still be represented (at least half of their meaningful tokens covered)
@@ -1319,11 +1420,30 @@ def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_pla
             violations.append(f"Explicit acceptance criterion was dropped during replanning: '{req_text}'")
 
     # 2. Explicit non-goals must not be introduced by the revised plan
-    for ng in original_spec.get("non_goals") or []:
+    violations += [f"Revised plan introduces excluded non-goal '{text}' (matched '{phrase}')."
+                   for text, phrase in non_goal_violations(original_spec.get("non_goals") or [], revised_plan)]
+    return violations
+
+
+def _plan_text(plan: dict[str, Any]) -> str:
+    """A plan's summary, criteria and tasks as one text, for checking what it sets out to build."""
+    parts = [str(plan.get("summary") or "")]
+    for ac in plan.get("acceptance_criteria") or []:
+        parts.append(ac.get("text", "") if isinstance(ac, dict) else str(ac))
+    for task in plan.get("tasks") or []:
+        if isinstance(task, dict):
+            parts += [str(task.get("title") or ""), str(task.get("description") or "")]
+            parts += [str(ac) for ac in task.get("acceptance_criteria") or []]
+    return "\n".join(parts)
+
+
+def non_goal_violations(non_goals: list[Any], plan: dict[str, Any]) -> list[tuple[str, str]]:
+    """[(non-goal, matched phrase)] for each non-goal the plan sets out to build."""
+    text, found = _plan_text(plan), []
+    for ng in non_goals:
         ng_text = ng.get("text", "") if isinstance(ng, dict) else str(ng)
         for phrase in _meaningful_phrases(ng_text):
-            if _request_affirmatively_asks_for(combined_plan, phrase):
-                violations.append(f"Revised plan introduces excluded non-goal '{ng_text}' (matched '{phrase}').")
+            if _request_affirmatively_asks_for(text, phrase):
+                found.append((ng_text, phrase))
                 break
-
-    return violations
+    return found

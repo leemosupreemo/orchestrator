@@ -937,6 +937,17 @@ def main(args_override: list[str] | None = None) -> None:
     except Exception:
         kpi_policy = None
 
+    # A part of a larger job (a deferred story, or a replan of one) inherits that job's intent and non-goals.
+    lineage_block, lineage_inherited = "", None
+    try:
+        from orchestrator import job_lineage
+        lineage_source = existing_job if existing_job and job_lineage.parent_id(existing_job) else (
+            job_lineage.find(PROJECT_CONFIG.runtime_dir, args.replaces) if args.replaces else None)
+        if lineage_source:
+            lineage_block, lineage_inherited = job_lineage.context(PROJECT_CONFIG.runtime_dir, lineage_source)
+    except Exception as exc:
+        print(f"      - Couldn't read the job this is part of ({exc}); planning it on its own.", flush=True)
+
     spec: dict = {}
     risk_result: dict = {}
     with StatusBar(planning_context, is_processing=True):
@@ -949,6 +960,7 @@ def main(args_override: list[str] | None = None) -> None:
                 root=ROOT,
                 feature_record=linked_feature_record,
                 kpi_policy=kpi_policy,
+                previous_spec=(existing_job or {}).get("spec"),
             )
             risk_result = risk_engine.evaluate(spec, root=ROOT)
         else:  # a quick job is its own plan (see above)
@@ -1003,6 +1015,8 @@ def main(args_override: list[str] | None = None) -> None:
                 peer_lanes = ""
             if peer_lanes:
                 prompt_template = f"{prompt_template}\n{peer_lanes}"
+            if lineage_block:  # a part: what the job it belongs to asks for and rules out
+                prompt_template = f"{prompt_template}\n{lineage_block}"
             # Every question asked and answered so far, so a re-plan (and a follow-up question) builds on all of them.
             asked_so_far = (existing_job or {}).get("clarification_history") or []
             if asked_so_far:
@@ -1015,12 +1029,12 @@ def main(args_override: list[str] | None = None) -> None:
             pass_b_prompt_template = prompt_template
             if use_two_pass:
                 spec_prompt_template = (PROMPTS_DIR / "planner_spec.md").read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, docs_context, peer_lanes):
+                for ctx_block in (test_case_context, product_context, arch_context, docs_context, peer_lanes, lineage_block):
                     if ctx_block:
                         spec_prompt_template = f"{spec_prompt_template}\n{ctx_block}"
                 # Pass B already receives the distilled LivingFeatureSpec in pass_b_block; avoid re-sending full project_docs.
                 pass_b_base = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, peer_lanes):
+                for ctx_block in (test_case_context, product_context, arch_context, peer_lanes, lineage_block):
                     if ctx_block:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base
@@ -1091,6 +1105,7 @@ def main(args_override: list[str] | None = None) -> None:
                     root=ROOT,
                     feature_record=linked_feature_record,
                     kpi_policy=kpi_policy,
+                    previous_spec=(existing_job or {}).get("spec"),
                 )
                 km = spec.get("kpi_metrics") if isinstance(spec.get("kpi_metrics"), dict) else {}
                 if km.get("status") == "recommend_setup_once" and km.get("recommendation"):
@@ -1178,6 +1193,7 @@ def main(args_override: list[str] | None = None) -> None:
                                 root=ROOT,
                                 feature_record=linked_feature_record,
                                 kpi_policy=kpi_policy,
+                                previous_spec=(existing_job or {}).get("spec"),
                             )
                             risk_result = risk_engine.evaluate(spec, root=ROOT)
                             clar_kind, clarification = classify_clarification(plan.get("clarification_needed"))
@@ -1418,6 +1434,13 @@ def main(args_override: list[str] | None = None) -> None:
                             + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
                         )
 
+            # A part's plan must not build what the job it belongs to rules out.
+            lineage_conflicts = job_lineage.conflicts(lineage_inherited, plan) if lineage_inherited else []
+            if lineage_conflicts and not clarification:
+                plan["lineage_violations"] = lineage_conflicts
+                clarification = ("This plan includes something the job it is part of rules out:\n- " + "\n- ".join(lineage_conflicts)
+                                 + "\nConfirm whether this part should do it anyway, or re-plan it without.")
+
             title, body, labels, job_id_kind, job_type = issue_payload_for_job(
                 args.job_type,
                 plan,
@@ -1567,6 +1590,8 @@ def main(args_override: list[str] | None = None) -> None:
 
         if not clarification and gate_result.get("plan_gate_passed") and llm_sessions:
             model_outcomes.record(job, "planner", planner, actual_planner, "plan_gate_passed")
+        if lineage_inherited:
+            job["inherited"] = lineage_inherited
         write_json(paths.job_file, job)
         write_text(paths.brief_file, body)
         # Only once the planned job is safely on disk does the waiting one go.

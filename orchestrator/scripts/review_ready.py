@@ -123,6 +123,12 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         for l in sections.get("acceptance criteria", [])
         if re.search(r"\bnot\s+met\b", l, re.I)
     ]
+    # The reviewer's evidence for each criterion it judged Met: what fulfils a part's requirements
+    met_criteria = [
+        l.strip()
+        for l in sections.get("acceptance criteria", [])
+        if re.search(r"\bmet\b", l, re.I) and not re.search(r"\bnot\s+met\b|can'?t\s+tell", l, re.I)
+    ]
 
     verdict_text = "\n".join(sections.get("verdict", [])) or text
     verdict = ""
@@ -145,6 +151,7 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         "verdict": verdict or "unknown",
         "has_blockers": has_blockers,
         "unmet_criteria": unmet_criteria,
+        "met_criteria": met_criteria,
         "needs_changes": needs_changes,
         "feedback": "\n\n".join(parts).strip(),
     }

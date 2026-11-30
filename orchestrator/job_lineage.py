@@ -1,0 +1,134 @@
+"""What a part inherits from the job it is part of (progressive decomposition design, "Inherited context").
+
+A part is a job with `parent_job_id` (or `deferred_from`, from before that link). When it is planned, its planner is
+told, from the jobs above it, nearest first:
+
+- the intent and expected outcome of the job it belongs to;
+- every constraint and non-goal, from every job above it (never cut);
+- the requirements this part owns (`story.covers`, by id, in the parent's spec);
+- the whole job's success criteria, and what its other parts already delivered.
+
+The block is bounded (BUDGET characters): constraints, non-goals and owned requirements always fit; the rest is cut
+first. The part records what it inherited by reference (`inherited`: the jobs, the requirement ids and the non-goals),
+so its page can show it and its plan is checked against those non-goals. Read-only over the jobs folder.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+MAX_DEPTH = 3
+BUDGET = 2000
+SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,160}")
+
+
+def parent_id(job: dict[str, Any]) -> str:
+    return str(job.get("parent_job_id") or job.get("deferred_from") or "")
+
+
+def find(runtime: Path, job_id: str) -> dict[str, Any] | None:
+    """A job by id, in the jobs folder or its archive (a finished part may have been archived)."""
+    if not SAFE_ID.fullmatch(job_id or ""):
+        return None
+    for folder in (runtime / "jobs", runtime / "jobs" / "archive"):
+        try:
+            data = json.loads((folder / f"{job_id}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def ancestors(runtime: Path, job: dict[str, Any], max_depth: int = MAX_DEPTH) -> list[dict[str, Any]]:
+    """The jobs above `job`, nearest first, at most `max_depth`; a loop or a missing job ends the walk."""
+    found: list[dict[str, Any]] = []
+    seen = {str(job.get("job_id") or "")}
+    current = job
+    while len(found) < max_depth and (above := parent_id(current)) and above not in seen:
+        record = find(runtime, above)
+        if record is None:
+            break
+        found.append(record)
+        seen.add(above)
+        current = record
+    return found
+
+
+def _texts(items: Any) -> list[str]:
+    out = []
+    for item in items if isinstance(items, list) else []:
+        text = (item.get("text") if isinstance(item, dict) else str(item) if item else "") or ""
+        if text.strip():
+            out.append(text.strip())
+    return out
+
+
+def _spec(job: dict[str, Any]) -> dict[str, Any]:
+    return job.get("spec") if isinstance(job.get("spec"), dict) else {}
+
+
+def delivered_siblings(runtime: Path, parent: dict[str, Any], job_id: str) -> list[str]:
+    """"title: outcome" for each completed part of `parent` other than `job_id`, and the parent's own first part when
+    it's done."""
+    done = []
+    if parent.get("story") and str(parent.get("status") or "") == "completed":
+        done.append(f"{parent['story'].get('title') or parent.get('title')} (built by the job itself)")
+    for sibling_id in dict.fromkeys(list(parent.get("deferred_job_ids") or []) + list(parent.get("subtask_job_ids") or [])):
+        if sibling_id == job_id:
+            continue
+        sibling = find(runtime, str(sibling_id))
+        if sibling and str(sibling.get("status") or "") == "completed":
+            outcome = (sibling.get("plan") or {}).get("summary") or sibling.get("summary") or ""
+            done.append(f"{sibling.get('title')}: {str(outcome)[:160]}" if outcome else str(sibling.get("title")))
+    return done
+
+
+def context(runtime: Path, job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """(the planner's block, what was inherited) for a part; ("", None) for a job that isn't part of another."""
+    above = ancestors(runtime, job)
+    if not above:
+        return "", None
+    parent = above[0]
+    non_goals = list(dict.fromkeys(t for a in above for t in _texts(_spec(a).get("non_goals"))))
+    constraints = list(dict.fromkeys(t for a in above for t in _texts(_spec(a).get("constraints"))
+                                     + _texts((a.get("plan") or {}).get("constraints"))))
+    owned_ids = [str(c) for c in ((job.get("story") or {}).get("covers") or [])]
+    requirements = {str(r.get("id")): str(r.get("text") or "") for r in _spec(parent).get("functional_requirements") or []
+                    if isinstance(r, dict) and r.get("id")}
+    owned = [f"{rid}: {requirements[rid]}" for rid in owned_ids if rid in requirements]
+
+    def section(title: str, lines: list[str]) -> str:
+        return f"{title}\n" + "".join(f"- {line}\n" for line in lines) if lines else ""
+
+    spec = _spec(parent)
+    head = (f"### FROM THE JOB THIS IS PART OF ###\n"
+            f"This job is one part of \"{parent.get('title') or parent_id(job)}\". Plan and build only this part; the "
+            f"job's other parts are planned separately.\n")
+    required = (section("Must not be built (non-goals, from every job above this one):", non_goals)
+                + section("Constraints:", constraints)
+                + section("This part owns these requirements (plan it so each is met):", owned))
+    optional = [
+        "".join(f"{label}: {value}\n" for label, value in (("Intent", spec.get("intent")), ("Expected outcome", spec.get("expected_outcome"))) if value),
+        section("Success criteria of the whole job:", _texts(spec.get("success_criteria"))),
+        section("Already delivered by other parts (build on these, don't redo them):",
+                delivered_siblings(runtime, parent, str(job.get("job_id") or ""))),
+    ]
+    block = head + required
+    for extra in optional:  # cut first: whatever no longer fits
+        if extra and len(block) + len(extra) <= BUDGET:
+            block += extra
+    inherited = {"from": [str(a.get("job_id") or "") for a in above], "requirements": [r.split(":", 1)[0] for r in owned],
+                 "non_goals": non_goals}
+    return block, inherited
+
+
+def conflicts(inherited: dict[str, Any] | None, plan: dict[str, Any]) -> list[str]:
+    """The inherited non-goals this part's plan sets out to build, as questions for the person."""
+    from orchestrator import living_spec
+    if not inherited or not inherited.get("non_goals") or not isinstance(plan, dict):
+        return []
+    return [f"The job this is part of rules out '{text}', but this plan includes it (matched '{phrase}')."
+            for text, phrase in living_spec.non_goal_violations(inherited["non_goals"], plan)]

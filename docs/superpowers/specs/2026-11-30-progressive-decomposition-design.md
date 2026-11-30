@@ -1,6 +1,6 @@
 # Progressive decomposition: jobs as outcomes, split as far as needed and no further
 
-Status: **reviewed, decisions recorded** (2026-11-30). Nothing here is built yet.
+Status: **reviewed, decisions recorded** (2026-11-30). **Slice 1 built** (ownership, parts and inheritance; `tests/test_job_parts.py`); slices 2 to 4 not yet.
 
 The governing rule is **minimum necessary decomposition**: a simple request stays a simple job; a broad one reveals as
 much structure as it needs to be done reliably, without the person managing that structure. On screen: **Jobs → Parts →
@@ -128,7 +128,7 @@ limit):
 - what sibling parts already delivered (title and one-line outcome of each completed one), so it builds on them.
 
 It goes to the planner as a bounded block (about 2,000 characters; constraints and non-goals are never what gets cut).
-The part records what it inherited by reference (`inherited`: the parent id, the spec version, the requirement ids), so
+The part records what it inherited by reference (`inherited`: the jobs above it, the requirement ids, the non-goals), so
 its page can show it and a replan uses the same. After planning, the part's plan is checked against the inherited
 non-goals with the existing "Not this" matching (`living_spec._meaningful_phrases`); a conflict becomes a question for the
 person, as a replan that changes approved requirements does today.

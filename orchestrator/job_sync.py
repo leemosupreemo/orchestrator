@@ -40,7 +40,7 @@ EXTRA_JOB_FIELDS = (
     "raw_input", "description", "prompt",
     "clarification_asker", "clarification_asked_at", "clarification_run_id",
     "spec", "risk_assessment", "design_spec",
-    "deferred_job_ids", "parent_job_id", "output_scope", "approach", "execution_strategy",
+    "deferred_job_ids", "parent_job_id", "story", "depends_on", "inherited", "output_scope", "approach", "execution_strategy",
     "experience_versions", "experience_iteration", "product_hypotheses",
     "build_no_changes", "test_validation", "production_defects", "task_growth", "output_digests",
     "is_orchestrator_improvement", "tag", "scope_accepted", "cruft_accepted",

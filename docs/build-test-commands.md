@@ -23,7 +23,7 @@ python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.te
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash
-python3 -m unittest tests.test_adaptive_planning
+python3 -m unittest tests.test_adaptive_planning tests.test_job_parts
 ```
 
 For local observation, assisted verification, Git candidate handoff, placement, and helper recovery, run:

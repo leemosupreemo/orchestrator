@@ -24,7 +24,7 @@ For every uncertain decision not explicitly answered by the input or codebase, r
 - `resolvable_by`: `"default_assumption"` | `"repo_inspection"` | `"human_decision"` | `"conflict_resolution"`
 
 ### ROLLING-WAVE STORY SLICING & ADAPTIVE SINGLE-PASS COLLAPSE
-- **Vertical slices, not layers**: Break the product outcome into vertical user/product stories (`stories`), ordered so the first story (`ready_story_id`) is the **smallest releasable vertical slice** that runs end to end and fits within a single job (at most 5 implementation tasks and ~12 files). Put any remaining stories into `deferred` (one concise line each) so they wait in the backlog until the first slice ships.
+- **Vertical slices, not layers**: Break the product outcome into vertical user/product stories (`stories`), ordered so the first story (`ready_story_id`) is the **smallest releasable vertical slice** that runs end to end and fits within a single job (at most 5 implementation tasks and ~12 files). Put any remaining stories into `deferred` (one concise line each) so they wait in the backlog until the first slice ships. Number the functional requirements (`"id": "R-1"`, `"R-2"`...) and give each story the ids of the requirements it delivers (`covers`); together the stories should cover every requirement, each by one story. A story's `depends_on` names the stories (by id) it needs built first; leave it empty when it can be built alongside them.
 - **Adaptive Single-Pass Collapse (`"pass": "combined"`)**: When the request fits in **one single vertical slice** (`stories` has 1 story, `deferred` is empty, at most 3 tasks) and has **no blocking ambiguity** (`clarification_needed` is empty), set `"pass": "combined"` and include `"summary"`, `"tasks"`, and `"test_cases"` directly in this response so the orchestrator can skip the separate Pass B LLM call.
 - **Two-Pass Epic / Gate Mode (`"pass": "spec"`)**: When the request spans multiple stories (`deferred` is non-empty) or requires human clarification (`clarification_needed` is non-empty), set `"pass": "spec"` and omit `"tasks"` so Pass B only plans the ready slice after the Intent Gate passes.
 - **Success Criteria & KPI / Guardrail Metrics**: Every feature MUST include `success_criteria` (either `"explicit"` from the request/PRD or `"inferred"` from the feature's context and expected outcome). When an analytics app is connected, tie `success_criteria` to a primary KPI and at least one guardrail / counter-KPI metric in `kpi_metrics` (e.g., error rate, latency, or abandonment counter-metric).
@@ -63,7 +63,7 @@ Return a single JSON object matching this schema:
     ]
   },
   "functional_requirements": [
-    {"text": "Requirement statement", "provenance": "explicit|code_derived|inferred", "source": "user_prompt|prd|repo_path"}
+    {"id": "R-1", "text": "Requirement statement", "provenance": "explicit|code_derived|inferred", "source": "user_prompt|prd|repo_path"}
   ],
   "nonfunctional_requirements": [
     {"text": "Performance, reliability, or security requirement", "provenance": "explicit|code_derived|inferred", "source": "..."}
@@ -104,7 +104,8 @@ Return a single JSON object matching this schema:
       "summary": "Smallest end-to-end releasable outcome",
       "slice": "MVP|Next|Later",
       "acceptance_criteria": ["Observable criterion 1"],
-      "depends_on": []
+      "depends_on": [],
+      "covers": ["R-1"]
     }
   ],
   "ready_story_id": "story-1",
