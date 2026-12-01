@@ -10295,7 +10295,7 @@ async function confirmServerAction(action, server, whereLabel) {
       <p class="muted">Installs <strong>Colima</strong>, <strong>Docker CLI</strong>, and <strong>Docker Compose</strong> via Homebrew (~700 MB download, including the lightweight Linux VM) and starts Docker automatically — no Docker Desktop or password needed.</p>`, "Install Docker", { compact: true });
   }
   if (action === "setup_profile") {
-    return formDialog("Set up profile server?", `<p>Orchestrator will prepare the server on <strong>${esc(where)}</strong>. If it needs files, it will copy them from another computer connected to this project. Then it will check the files, set up the game data, and start the server.</p>`, "Launch", { compact: true });
+    return formDialog("Set up profile server?", `<p>Orchestrator will prepare the server on <strong>${esc(where)}</strong>. If it needs files, it will copy them from another computer connected to this project. If the server files are unavailable, it will build them from the project and download the parts it needs. Then it will check the files, set up the game data, and start the server.</p>`, "Launch", { compact: true });
   }
   const verb = { start: "Start", stop: "Stop", restart: "Restart" }[action];
   const command = { start: "docker compose up -d", stop: "docker compose stop", restart: "docker compose restart" }[action];
@@ -10335,8 +10335,8 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
           await formDialog("Couldn't check setup", `<p>${esc(error.message)}</p>`, "OK", { compact: true });
           return;
         } finally { btn.disabled = false; }
-        if (!ready.snapshot || !ready.image) {
-          const missing = [!ready.snapshot && "the game data backup", !ready.image && "the server files"].filter(Boolean).join(" and ");
+        if (!ready.snapshot || (!ready.image && !ready.buildable)) {
+          const missing = [!ready.snapshot && "the game data backup", !ready.image && !ready.buildable && "the server files or the source needed to build them"].filter(Boolean).join(" and ");
           const more = ready.unreachable ? "Some connected computers couldn't be checked. Make sure they are online and connected, then try again." : "Connect a project computer that has them, then try again.";
           await formDialog("Setup needs files", `<p>Orchestrator couldn't find ${esc(missing)} on ${esc(where)} or its connected project computers.</p><p>${esc(more)}</p>`, "OK", { compact: true });
           return;

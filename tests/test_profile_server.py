@@ -30,12 +30,26 @@ class ProfileSetupTests(unittest.TestCase):
     def test_readiness_finds_snapshot_and_image_on_peer(self):
         self.target.run.return_value = (0, "", False)
         self.source.run.side_effect = lambda cmd, cwd, timeout: (0, "backup" if cmd == profile.SNAPSHOT_SEARCH else "", False)
-        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": True, "image": True, "unreachable": False})
+        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": True, "image": True, "buildable": False, "unreachable": False})
 
     def test_readiness_reports_missing_inputs_and_unreachable_peer(self):
         self.target.run.side_effect = lambda cmd, cwd, timeout: (0, "", False) if cmd == profile.SNAPSHOT_SEARCH else (1, "", False)
         self.source.run.return_value = (255, "unreachable", False)
-        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": False, "image": False, "unreachable": True})
+        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": False, "image": False, "buildable": False, "unreachable": True})
+
+    def test_builds_missing_image_from_locked_source(self):
+        def run(command, cwd, timeout):
+            if command == profile.SNAPSHOT_SEARCH:
+                return 0, ".local/baseline/first", False
+            if command.startswith("docker image inspect"):
+                return 1, "", False
+            return 0, "", False
+        self.target.run.side_effect = run
+        self.source.run.return_value = (1, "", False)
+        profile.provision(self.server, self.target, [self.source], Mock())
+        commands = [call.args[0] for call in self.target.run.call_args_list]
+        self.assertTrue(any("build-profile-server.py prepare" in command for command in commands))
+        self.assertTrue(any("build-profile-server.py build" in command for command in commands))
 
     def test_existing_volume_blocks_restore(self):
         self.target.run.side_effect = lambda cmd, cwd, timeout: (0, "daoc-two-faction_db-data" if "volume ls" in cmd else "", False)

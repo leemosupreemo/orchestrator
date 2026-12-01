@@ -734,7 +734,7 @@ end of the server's output) and, on Home, a link to **App delivery**.
 **Nothing is deleted.** It only starts, restarts and stops containers: never `down`, `-v` or `prune`, so data stays.
 Environment values in compose files, such as passwords, are never read or shown.
 
-**First-time DAoC profile setup.** On the Servers card, select the computer and choose **Setup**. Before asking you to launch, Orchestrator checks that computer and its configured peers for the baseline snapshot and profile image and tells you if either is missing. Confirm **Launch** to create its development database. Orchestrator then copies missing inputs over SSH, validates the snapshot, and runs the project's setup script. Existing profile data blocks a fresh restore. Once provisioned, use the usual launch, stop and restart controls.
+**First-time DAoC profile setup.** On the Servers card, select the computer and choose **Setup**. Before asking you to launch, Orchestrator checks that computer and its configured peers for the baseline snapshot and profile image and tells you if either is missing. Confirm **Launch** to create its development database. Orchestrator then copies missing inputs over SSH, builds the server from the project's locked source and downloads its base images if no copy is available, validates the snapshot, and runs the project's setup script. Existing profile data blocks a fresh restore. Once provisioned, use the usual launch, stop and restart controls.
 
 **Starting it for a build.** Tick **Also start it when I send a build** and **Send build** makes sure the server is running
 first: it starts it if needed, waits until it is healthy, and only then builds and sends. If the server won't come up,

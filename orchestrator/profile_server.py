@@ -6,6 +6,7 @@ from orchestrator import servers
 
 SCRIPT = "tools/setup-profile-server.py"
 IMAGE = "daoc-profile:task5"
+BUILD_SCRIPT = "tools/build-profile-server.py"
 SNAPSHOT_SEARCH = 'for f in .local/baseline/*/snapshot.json; do test -f "$f" && dirname "$f"; done; true'
 
 
@@ -35,7 +36,11 @@ def readiness(target, sources):
             unreachable = True
         elif code == 0:
             image = True
-    return {"snapshot": snapshot, "image": image, "unreachable": unreachable}
+    buildable = False
+    if not image:
+        code, _, timed_out = target.run(f"python3 {BUILD_SCRIPT} --check", ".", 120)
+        buildable = not timed_out and code == 0
+    return {"snapshot": snapshot, "image": image, "buildable": buildable, "unreachable": unreachable}
 
 
 def supported(server):
@@ -107,7 +112,10 @@ def provision(server, target, sources, say=print):
                     transfer(source, f"docker image save {IMAGE}", target, "docker image load")
                     break
             else:
-                raise RuntimeError(f"No configured computer has the server image {IMAGE}.")
+                say("Building the server from the project's locked source. Docker will download the required base images.", flush=True)
+                build_source = ".local/profile-setup.lock/source"
+                checked(target, f"python3 {BUILD_SCRIPT} prepare {build_source}", 300)
+                checked(target, f"python3 {BUILD_SCRIPT} build {build_source} --tag {IMAGE}", 3600)
         say("Restoring the validated baseline and starting the profile server.", flush=True)
         checked(target, args, 1800)
         if servers.status(server, target)["state"] != "running":
