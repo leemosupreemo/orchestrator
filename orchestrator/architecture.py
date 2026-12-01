@@ -894,6 +894,8 @@ RULES = {
                  "ignores the agreed structure, unless the plan says why the decision must change."),
     "builder": ("Build with this language, framework and structure. Don't add a framework or a package that duplicates one listed here; "
                 "if a decision is in your way, stop and say so instead of working around it."),
+    "reviewer": ("Judge the change against these decisions too: a Blocker when it adds a framework or package that duplicates one listed "
+                 "here, swaps a decision, or ignores the agreed structure without saying why the decision must change."),
 }
 
 PROVISIONAL_RULES = {
@@ -901,6 +903,7 @@ PROVISIONAL_RULES = {
                 "fits clearly better with a different choice, plan the better choice and say so in `assumptions` and `risks`."),
     "verifier": ("This is a working assumption, not an approved decision. Raise a concern only when the plan departs from it without saying why."),
     "builder": ("This is a working assumption. Follow it unless the approved plan says otherwise; don't add a second framework for the same job."),
+    "reviewer": ("This is a working assumption, not an approved decision. Raise a concern only when the change departs from it without saying why."),
 }
 
 UNDECIDED = ("\n\n## Architecture (not decided yet)\nThis is a new project with no code and no approved architecture. "

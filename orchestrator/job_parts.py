@@ -322,6 +322,8 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
         return None
     numbered = numbers(job)
     owned_ids = [r.get("id") for r in ((job.get("spec") or {}).get("functional_requirements") or []) if isinstance(r, dict) and r.get("id")]
+    from orchestrator import oversight
+    held = oversight.held_parts(job)
     rows = []
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in ids]
     for pid, part in entries:
@@ -337,6 +339,8 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                          "waits_for": [], "own": False, "serves": True})
             continue
         st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job)
+        if pid in held and st["key"] in ("ready", "waiting", "later"):  # not started, and a checkpoint blocker names it
+            st = {"key": "held", "label": "Held: the architect's checkpoint found a blocker. Decide on the job's page."}
         story = part.get("story") if isinstance(part.get("story"), dict) else {}
         rows.append({"id": pid, "number": numbered.get(pid), "title": story.get("title") if part is job
                      else part.get("title") or pid, "state": st["key"], "label": st["label"],
@@ -385,7 +389,9 @@ def ready_wave(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     parts = [(pid, find(pid)) for pid in part_ids(job)]
     states = {pid: state(p, find, numbered, now=now)["key"] for pid, p in parts if p}
     busy = sum(1 for key in states.values() if key in ("planning", "feedback"))
-    ready = [pid for pid, p in parts if p and states.get(pid) == "ready" and p.get("story") and not p.get("auto_planned")]
+    from orchestrator import oversight
+    held = oversight.held_parts(job)   # a checkpoint blocker holds these until the person decides (oversight slice 3)
+    ready = [pid for pid, p in parts if p and states.get(pid) == "ready" and p.get("story") and not p.get("auto_planned") and pid not in held]
     return ready[:max(0, cap - busy)]
 
 

@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""A parent-level checkpoint (architectural oversight slice 3: docs/superpowers/specs/2026-12-01-architectural-oversight-
+design.md). Between waves of a consequential job's parts, the Senior Architect (a verifier model from another family than
+the planner, where one is allowed) looks at what the finished parts built against the job's requirements, its non-goals and
+the approved architecture, and answers with a structured decision (oversight.parse_checkpoint). The answer is recorded on
+the job (`checkpoints`); a blocker holds the parts it names (oversight.held_parts) until the person decides.
+
+Started by the parts loop (UIServer.parts_tick) when oversight.checkpoint_due; it never plans or builds anything itself.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+from common import PROMPTS_DIR, ROOT, now_iso, read_json, write_json
+from orchestrator import architecture, job_lineage, job_parts, oversight
+from orchestrator.project_config import PROJECT_CONFIG
+
+
+def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> str:
+    """What the architect is shown: the job's requirements, non-goals and constraints; each finished part (what it owns, its
+    summary, the files it changed, its review); each remaining part (its done-when and what it waits for)."""
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    lines = [f"# Job: {job.get('title')} ({job.get('job_id')})", "", "## Requirements"]
+    lines += [f"- {r.get('id')}: {r.get('text')}" for r in spec.get("functional_requirements") or [] if isinstance(r, dict)]
+    for title, key in (("Non-goals (must not be built)", "non_goals"), ("Constraints", "constraints")):
+        items = [str(x.get("text") if isinstance(x, dict) else x) for x in spec.get(key) or []]
+        if items:
+            lines += ["", f"## {title}", *[f"- {x}" for x in items]]
+    numbered = job_parts.numbers(job)
+    done, left = [], []
+    for pid in job_parts.part_ids(job):
+        part = find(pid)
+        if not part:
+            continue
+        story = part.get("story") if isinstance(part.get("story"), dict) else {}
+        head = f"### Part {numbered.get(pid, '?')}: {part.get('title')} (id {pid}; owns {', '.join(story.get('covers') or []) or 'no requirement'})"
+        if job_parts.outcome_done(part, find):
+            review = part.get("review_outcome") if isinstance(part.get("review_outcome"), dict) else {}
+            files = sorted(set(part.get("ai_modified_files") or []) | set(part.get("ai_untracked_files") or []))
+            done += [head, f"Summary: {' '.join(str(part.get('builder_summary') or part.get('summary') or '').split())[:600]}",
+                     f"Files changed: {', '.join(files[:30]) or 'not recorded'}",
+                     f"Review: {review.get('verdict') or 'none'}" + (f"; {str(review.get('feedback'))[:400]}" if review.get("feedback") else ""), ""]
+        else:
+            criteria = [str(c) for c in story.get("acceptance_criteria") or []]
+            left += [head, f"Done when: {'; '.join(criteria) or 'not stated'}",
+                     f"Waits for: {', '.join(str(d) for d in part.get('depends_on') or []) or 'nothing'}", ""]
+    return "\n".join(lines + ["", "## Finished parts", *done, "## Remaining parts", *left])
+
+
+def record(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
+    latest = read_json(path)  # the job may have changed while the architect worked: add only the checkpoint
+    latest["checkpoints"] = (list(latest.get("checkpoints") or []) + [entry])[-10:]
+    latest.pop("checkpoint_running", None)
+    write_json(path, latest)
+    return entry
+
+
+def run(path: Path, llm: Callable[..., Any] | None = None) -> dict[str, Any] | None:
+    job = read_json(path)
+    find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
+    completed = oversight._done_parts(job, find)
+    base = {"at": now_iso(), "completed": completed}
+    from model_registry import get_model
+    from model_router import ModelRole, get_prioritized_models
+    planner_family = getattr(get_model(str(job.get("actual_planner_used") or job.get("planner") or "")), "family", None)
+    options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=job.get("allowed_models"), avoid_family=planner_family)
+    if not options:  # nothing can check it: say so, never hold the job for it
+        return record(path, {**base, "decision": "proceed", "unavailable": True, "findings": [],
+                             "summary": "No architect model is available here, so this checkpoint wasn't run."})
+    if llm is None:
+        from llm import extract_json_block, run_llm
+        llm = lambda prompt: (lambda out: (extract_json_block(out[0]), out[1]))(  # noqa: E731
+            run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"), role=ModelRole.VERIFIER, job_type="feature-plan"))
+    prompt = ((PROMPTS_DIR / "checkpoint.md").read_text(encoding="utf-8") + "\n" + architecture.context_block(ROOT, "verifier")
+              + "\n" + evidence(job, find))
+    reply = None
+    for attempt in (1, 2):
+        try:
+            text, model = llm(prompt if attempt == 1 else prompt + "\n\nReply with the JSON object only.")
+            reply = {**oversight.parse_checkpoint(json.loads(text, strict=False), job_parts.part_ids(job)), "model": model}
+            break
+        except (ValueError, oversight.CheckpointError) as exc:
+            print(f"  Checkpoint answer unreadable ({exc}).", flush=True)
+    if reply is None:
+        return record(path, {**base, "decision": "proceed", "unavailable": True, "findings": [],
+                             "summary": "The architect's checkpoint answer couldn't be read, so this checkpoint wasn't applied."})
+    entry = record(path, {**base, **reply})
+    print(f"Checkpoint: {entry['decision']}. {entry['summary']}", flush=True)
+    return entry
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("job")
+    args = parser.parse_args(argv)
+    path = Path(args.job).resolve()
+    if not path.is_file():
+        print(f"Job not found: {path}")
+        return 1
+    entry = run(path)
+    job = read_json(path)
+    if entry and oversight.needs_person(job):
+        try:
+            import subprocess
+            subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "notify.py"), "Architect checkpoint: needs you",
+                            f"{job.get('title')}: {entry.get('summary')}", str(job.get("job_id") or "")], cwd=str(ROOT), check=False)
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

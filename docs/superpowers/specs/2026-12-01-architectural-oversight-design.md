@@ -1,6 +1,6 @@
 # Architectural oversight: closing the Senior Architect loop
 
-Status: **Slices 1 and 2 built** (2026-12-01); slices 3–5 planned.
+Status: **Slices 1–3 built** (2026-12-01); slices 4–5 planned.
 
 Source: a review proposal (*Architectural Oversight — Implementation Requirements*, baseline `4c1d86e`) to extend the
 existing Senior Architect verification into a supervisory feedback loop, without a new agent framework, scheduler or
@@ -80,3 +80,20 @@ under way); `plan_edit` itself writes nothing (staleness is computed).
 
 Already there and not rebuilt: requirement ownership (`story.covers`), dependencies (`depends_on`), the output scope a part may
 have (oversight review fixes: none under a mockup or tests job). Tests: `tests/test_delegation_contracts.py`.
+
+## Slice 3 as built
+
+- **When** (`oversight.checkpoint_due`): a job with 3 or more parts, whose finished parts changed since its last checkpoint,
+  with a part ready to plan. Smaller jobs: no checkpoint, no model call.
+- **How** (`scripts/checkpoint.py`, `prompts/checkpoint.md`): started by `parts_tick` instead of that job's wave, like final
+  verification. A verifier model from another family than the planner reads the code the finished parts changed, with the
+  requirements, non-goals, constraints, approved architecture and the remaining parts' plans, and answers with a decision and
+  findings (`parse_checkpoint`: known decision, severity, affected parts of this job only).
+- **Routing**: proceed → nothing changes. A blocker holds the parts it names (`held_parts`; `ready_wave` skips them; Parts
+  shows *Held*), and the job asks the person (`needs_person`): **Go ahead anyway…** with a reason (`resolve_checkpoint`) or
+  **Revise remaining parts…** (the job's Revise). No architect, or an unreadable answer: recorded, nothing held.
+- **Reviews**: `review_ready` gets the approved architecture (reviewer rules); the final check's brief asks for coherence
+  between parts (duplication, broken contracts, architecture drift); a replan can't drop an approved requirement id.
+
+Not in this slice: "correct_implementation" doesn't make a fix part by itself (the person decides; a fix part from a checkpoint
+is slice 4's routing); YOLO doesn't resolve a blocker (never overridden automatically). Tests: `tests/test_checkpoints.py`.

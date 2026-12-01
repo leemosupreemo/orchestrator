@@ -1017,7 +1017,13 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
     if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
-        if out["blocked"]:  # final verification failed: the person decides how to fix it
+        from orchestrator import oversight
+        last_check = oversight.last_checkpoint(job)
+        if oversight.needs_person(job):  # the architect's checkpoint between waves wants the person (slice 3)
+            summary["state"] = {"group": "needs_you", "tone": "attention", "label": "Architect checkpoint",
+                                "reason": (last_check or {}).get("summary") or "The architect looked at the finished parts and wants you to decide.",
+                                "next": None}
+        elif out["blocked"]:  # final verification failed: the person decides how to fix it
             summary["state"] = {"group": "needs_you", "tone": "failed", "label": "Final verification failed",
                                 "reason": "Every part passed on its own, but not together. Make a part to fix it.",
                                 "next": {"action": "fix_part", "label": "Make a part to fix it"}}
@@ -3292,6 +3298,12 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
         for row in out["parts"]:  # a planned part has its own id now; link to that
             part = job if row["own"] else find(row["id"])
             row["job_id"] = str((part or {}).get("job_id") or row["id"])
+        from orchestrator import oversight
+        if last := oversight.last_checkpoint(job):  # the architect's latest look between waves (slice 3)
+            out["checkpoint"] = {**last, "needs_person": oversight.needs_person(job),
+                                 "running": bool(job.get("checkpoint_running"))}
+        elif job.get("checkpoint_running"):
+            out["checkpoint"] = {"running": True}
     return out
 
 
@@ -7587,6 +7599,8 @@ ACTIONS: dict[str, Action] = {
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
                           fields=["job"]),
+    "checkpoint": Action("Architect checkpoint", lambda p, r: orchestrator_argv("script", "checkpoint.py", _any_job_path(p, r)),
+                         fields=["job"]),
     "fix_part": Action("Make a part to fix it", lambda p, r: orchestrator_argv("script", "job_actions.py", "fix-part", _any_job_path(p, r)),
                        fields=["job"]),
     "schedule": Action("Start", lambda p, r: orchestrator_argv("script", "schedule_job.py", _job_path(p, r)), fields=["job"]),
@@ -8318,8 +8332,21 @@ class UIServer(ThreadingHTTPServer):
             return []
         find = job_lineage.finder(runtime)
         started: list[str] = []
+        from orchestrator import oversight
         for parent_id in sorted(parents):
             parent = find(parent_id)
+            if parent and oversight.checkpoint_due(parent, find):
+                # parts finished since the last look: the architect checks them before more are planned on top (slice 3)
+                try:
+                    path = resolve_job_path(root, parent_id, include_archived=True)
+                except UIError:
+                    continue
+                write_json_file(path, {**read_json_file(path), "checkpoint_running": time.time()})
+                self.sessions.start("checkpoint", f"Architect checkpoint · {parent.get('title') or parent_id}",
+                                    orchestrator_argv("script", "checkpoint.py", str(path)), root, self.child_env(),
+                                    runtime / "logs" / "ui")
+                started.append(f"{parent_id}:checkpoint")
+                continue
             for part_id in job_parts.ready_wave(parent or {}, find) if parent else []:
                 if len(started) >= job_parts.WAVE_CAP:
                     return started
@@ -9355,6 +9382,9 @@ class UIHandler(BaseHTTPRequestHandler):
                     job_parts.set_aside(job, target, reason, undo=bool(body.get("undo")))
                 elif op == "unplaced":
                     job_parts.decide_unplaced(job, int(target or -1), str(body.get("decision") or ""), reason)
+                elif op == "checkpoint":  # go ahead over the architect's checkpoint, with why (oversight slice 3)
+                    from orchestrator import oversight
+                    oversight.resolve_checkpoint(job, reason, datetime.now().isoformat(timespec="seconds"))
                 elif op == "confirm_merged":
                     part = job_lineage.finder(runtime_dir(root))(target)
                     if not part or target not in job_parts.part_ids(job):

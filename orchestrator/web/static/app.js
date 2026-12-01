@@ -3765,7 +3765,21 @@ const OUTCOME_REASONS = {
   waive: ["Waive this requirement", "Why doesn't this job need it any more? (It stays on record.)"],
   set_aside: ["Set this part aside", "Why is this part no longer needed? Its requirements will still need a waiver or another part."],
   drop: ["Drop this work", "Why isn't it needed?"],
+  checkpoint: ["Go ahead anyway", "Why go ahead despite the architect's checkpoint? Its blockers stop holding parts; this stays on record."],
 };
+// The architect's checkpoint between waves of parts (oversight slice 3): its decision, findings, and what the person can do.
+const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a finished part first", revise_remaining_plan: "Revise the remaining parts",
+  request_evidence: "Needs evidence", escalate: "Your decision" };
+function checkpointRowHtml(c, jobId) {
+  if (!c) return "";
+  if (!c.decision) return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="muted">Looking at the finished parts…</span></li>`;
+  const findings = (c.findings || []).map((f) => `<li><span class="pill ${f.severity === "blocker" ? "attention" : "neutral"}">${esc(f.severity)}</span> ${esc(f.recommendation)}${
+    (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
+  const actions = c.needs_person && jobId ? `${outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")} <button type="button" class="btn small" ${typeof act === "function" ? act("revise", { job: jobId }) : ""}>Revise remaining parts…</button>` : "";
+  const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
+  return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
+    findings ? `<li class="part-row"><details class="fold"><summary class="linklike muted">Findings (${(c.findings || []).length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
+}
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
 }
@@ -3806,7 +3820,7 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
 function partsSectionHtml(parts, jobId = "") {
   if (!parts?.parts?.length) return "";
   // blocked: it can never start as things are (a loop, or waiting on a job that can't be found); missing: named but not here
-  const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention" };
+  const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
   const rows = parts.parts.map((p) => `<li class="part-row">
       <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || parts.preview || p.state === "missing" ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}${(p.contract || []).length ? ` <span class="muted" title="What this part's contract is missing: its planner fills it in, or revise the plan">· ${esc(p.contract.join(", "))}</span>` : ""}</span>
       <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span>${jobId && p.state === "missing" ? outcomeButton(jobId, "set_aside", p.id, "Set aside on purpose…")
@@ -3844,6 +3858,7 @@ function partsSectionHtml(parts, jobId = "") {
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
     <ul class="part-list card-b">${rows}
+      ${parts.preview ? "" : checkpointRowHtml(parts.checkpoint, jobId)}
       ${parts.preview ? "" : `<li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li>`}</ul>
     ${reqHtml}
   </section>`;

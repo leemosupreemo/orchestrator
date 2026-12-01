@@ -95,3 +95,107 @@ def dispatch_block(job: dict[str, Any], root: Path | None = None) -> str:
     if approval.get("fingerprint") != job_fingerprint(job, root):
         return "Its plan, requirements or the approved architecture changed after it was approved. Approve it again to start it."
     return ""
+
+
+# ---- Parent-level checkpoints (slice 3) ---------------------------------------------------------------------------------
+# Between waves of a consequential job's parts, the Senior Architect looks at what the finished parts actually built against
+# the plan and the approved architecture before more parts are planned on top. Its answer is structured (CHECKPOINT_DECISIONS,
+# findings with severity and the parts they affect). A blocker holds only the parts it names; the person decides what
+# happens (proceed anyway, or revise the remaining plan); a clean "proceed" changes nothing. No new scheduler: the parts
+# loop starts it (scripts/checkpoint.py) as it starts final verification.
+CHECKPOINT_DECISIONS = ("proceed", "correct_implementation", "revise_remaining_plan", "request_evidence", "escalate")
+SEVERITIES = ("blocker", "major", "minor")
+CHECKPOINT_MIN_PARTS = 3      # fewer parts: no checkpoint (no extra model call for small jobs)
+CHECKPOINT_STALE = 30 * 60    # a checkpoint that started this long ago and never finished may start again
+
+
+class CheckpointError(ValueError):
+    pass
+
+
+def _done_parts(parent: dict[str, Any], find: Any) -> list[str]:
+    from orchestrator import job_parts
+    return sorted(pid for pid in job_parts.part_ids(parent) if (part := find(pid)) and job_parts.outcome_done(part, find))
+
+
+def last_checkpoint(parent: dict[str, Any]) -> dict[str, Any] | None:
+    found = [c for c in parent.get("checkpoints") or [] if isinstance(c, dict)]
+    return found[-1] if found else None
+
+
+def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None) -> bool:
+    """Whether to look at a consequential job's finished parts before planning more: it has CHECKPOINT_MIN_PARTS parts or
+    more, a part was completed since the last checkpoint, and some part is ready to be planned now."""
+    import time
+    from orchestrator import job_parts
+    if len(job_parts.part_ids(parent)) < CHECKPOINT_MIN_PARTS or not job_parts.ready_wave(parent, find):
+        return False
+    running = parent.get("checkpoint_running")
+    if running and (time.time() if now is None else now) - float(running) < CHECKPOINT_STALE:
+        return False
+    done = _done_parts(parent, find)
+    last = last_checkpoint(parent)
+    return bool(done) and done != (last or {}).get("completed")
+
+
+def parse_checkpoint(raw: Any, part_ids: list[str]) -> dict[str, Any]:
+    """The architect's structured answer, checked: a known decision, a summary, and findings with a known severity, the
+    parts they affect (of this job only), evidence, a recommendation and requirement ids. Raises CheckpointError."""
+    if not isinstance(raw, dict):
+        raise CheckpointError("The checkpoint answer isn't a JSON object.")
+    decision = str(raw.get("decision") or "").strip().lower()
+    if decision not in CHECKPOINT_DECISIONS:
+        raise CheckpointError(f"Unknown checkpoint decision: {decision or 'none'}.")
+    known = set(part_ids)
+    findings = []
+    for n, f in enumerate(raw.get("findings") or []):
+        if not isinstance(f, dict) or not str(f.get("recommendation") or f.get("summary") or "").strip():
+            continue
+        severity = str(f.get("severity") or "minor").lower()
+        findings.append({
+            "id": str(f.get("id") or f"ARCH-{n + 1:03d}")[:20],
+            "severity": severity if severity in SEVERITIES else "minor",
+            "affected_parts": [str(p) for p in f.get("affected_parts") or [] if str(p) in known][:10],
+            "evidence": [str(e)[:200] for e in f.get("evidence") or []][:5],
+            "recommendation": str(f.get("recommendation") or f.get("summary") or "")[:500],
+            "requirement_ids": [str(r)[:20] for r in f.get("requirement_ids") or []][:10],
+        })
+    if decision == "proceed":
+        findings = [f for f in findings if f["severity"] != "blocker"] + [
+            {**f, "severity": "major"} for f in findings if f["severity"] == "blocker"]   # "proceed" can't also block
+    return {"decision": decision, "summary": " ".join(str(raw.get("summary") or "").split())[:400], "findings": findings}
+
+
+def open_blockers(parent: dict[str, Any]) -> list[dict[str, Any]]:
+    """The latest checkpoint's blocker findings, unless the person resolved that checkpoint."""
+    last = last_checkpoint(parent)
+    if not last or last.get("resolved"):
+        return []
+    return [f for f in last.get("findings") or [] if isinstance(f, dict) and f.get("severity") == "blocker"]
+
+
+def held_parts(parent: dict[str, Any]) -> set[str]:
+    """Parts a checkpoint blocker holds from being planned. A blocker that names no part holds every part not yet planned."""
+    from orchestrator import job_parts
+    held: set[str] = set()
+    for f in open_blockers(parent):
+        held |= set(f.get("affected_parts") or []) or set(job_parts.part_ids(parent))
+    return held
+
+
+def needs_person(parent: dict[str, Any]) -> bool:
+    """The latest checkpoint wants the person: a blocker, or a decision other than proceed, not yet resolved."""
+    last = last_checkpoint(parent)
+    return bool(last and not last.get("resolved") and (last.get("decision") != "proceed" or open_blockers(parent)))
+
+
+def resolve_checkpoint(parent: dict[str, Any], reason: str, now: str = "") -> dict[str, Any]:
+    """The person read the latest checkpoint and decided to go on anyway (their reason kept): its blockers no longer hold
+    parts. Revising the remaining plan instead is the job's own Revise. Raises ValueError when there's nothing to resolve."""
+    last = last_checkpoint(parent)
+    if not last or last.get("resolved") or not needs_person(parent):
+        raise ValueError("The architect's checkpoint isn't waiting for you.")
+    if not str(reason or "").strip():
+        raise ValueError("Say why you're going ahead.")
+    last["resolved"] = {"by": "person", "reason": str(reason).strip()[:500], **({"at": now} if now else {})}
+    return last

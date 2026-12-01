@@ -1599,8 +1599,10 @@ def _criterion_tokens(text: str) -> set[str]:
     return {reuse_brief._stem(w) for w in words if len(w) >= 3 and w not in _STOP_WORDS and w not in reuse_brief.STOP}
 
 
-def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_plan: dict[str, Any]) -> list[str]:
-    """Verify that a mid-execution replan does not drop explicitly approved requirements or violate non-goals.
+def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_plan: dict[str, Any],
+                               revised_spec: dict[str, Any] | None = None) -> list[str]:
+    """Verify that a mid-execution replan does not drop explicitly approved requirements or violate non-goals, and (given the
+    revised spec) doesn't drop an approved requirement id (oversight slice 3: parts and their evidence are tied to them).
 
     Returns a list of violation messages (empty when safe).
     """
@@ -1608,6 +1610,11 @@ def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_pla
         return []
 
     violations: list[str] = []
+    if isinstance(revised_spec, dict):
+        kept = {str(r.get("id")) for r in revised_spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")}
+        for r in original_spec.get("functional_requirements") or []:
+            if isinstance(r, dict) and r.get("id") and str(r["id"]) not in kept:
+                violations.append(f"Approved requirement {r['id']} was dropped during replanning: '{r.get('text') or ''}'")
     combined_plan = _plan_text(revised_plan)
     covered_tokens = _criterion_tokens(combined_plan) | _criterion_tokens(" ".join(str(d) for d in (revised_plan.get("deferred") or [])))
 

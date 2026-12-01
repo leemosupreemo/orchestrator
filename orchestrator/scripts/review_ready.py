@@ -198,8 +198,9 @@ def main() -> None:
         delegation = job_lineage.delegation_block(PROJECT_CONFIG.runtime_dir, job, "reviewer") if job else ""
     except Exception:
         delegation = ""
+    from orchestrator import architecture
     prompt = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}{delegation}
+{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{delegation}
 Brief:
 {brief}
 {acceptance.block(job)}{warnings_block}

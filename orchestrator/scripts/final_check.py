@@ -185,7 +185,8 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     brief = folder / "final_review_brief.md"
     brief.write_text(f"# Final review: {job.get('title')}\n\nEvery part of this job is complete. Review the whole change together: "
                      "parts that each passed can still fail together (stale data between them, a broken contract, a lost "
-                     "behaviour).\n\n## Acceptance criteria\n" + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
+                     "behaviour). Judge architectural coherence too: logic duplicated between parts, a contract between parts that "
+                     "doesn't hold, and departures from the approved architecture are Blockers.\n\n## Acceptance criteria\n" + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
     review_job = folder / "final_review_job.json"
     write_json(review_job, {"job_id": f"{job['job_id']}_final", "title": f"Final review: {job.get('title')}",
                             "plan": {"acceptance_criteria": wanted}})

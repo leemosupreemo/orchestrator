@@ -1443,7 +1443,7 @@ def main(args_override: list[str] | None = None) -> None:
                     ]
                     plan["tasks"] = kept_done + remaining_new
                 if existing_job.get("spec") and (done_indices or existing_job.get("approved")):
-                    violations = living_spec.validate_replan_invariants(existing_job.get("spec"), plan)
+                    violations = living_spec.validate_replan_invariants(existing_job.get("spec"), plan, spec)
                     if violations and not clarification:
                         plan["replan_violations"] = violations
                         clarification = (
