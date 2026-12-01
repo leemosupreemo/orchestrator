@@ -74,7 +74,14 @@ class ServerTestCase(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.env.stop()
-        self.tmp.cleanup()
+        # A thread the server started can still be writing into the project as it closes (seen: "Directory not empty"
+        # under .orchestrator): try again briefly, then leave the temporary folder rather than fail a test that passed.
+        for attempt in range(5):
+            try:
+                self.tmp.cleanup()
+                break
+            except OSError:
+                time.sleep(0.2 * (attempt + 1))
 
     def request(self, method, path, body=None, headers=None, auth=True, host=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
