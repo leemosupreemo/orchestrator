@@ -16,6 +16,7 @@ Check:
 - architecture drift: it follows existing patterns and reuses existing helpers instead of duplicating them
 - unneeded code: search the repository for each new helper, class or dependency before accepting it. Flag as a Blocker any new helper/method with zero live callers, shared state overwritten per loop iteration, token stubs on broad/qualitative prompts, duplicate helpers (name the existing one), abstractions with a single user, options nobody asked for, and debug or commented-out code. Say what to delete, wire up, or reuse instead
 - scope: nothing unrelated slipped into the diff
+- delegation: when a "FROM THE JOB THIS IS PART OF" section is given, the change stays within this part (nothing it rules out is built) and meets the requirements this part owns; when "THE SENIOR ARCHITECT'S OPEN CONCERNS" are given, say whether the change makes any of them worse
 
 How to report:
 - Point to the file and line for each finding, and say what goes wrong and when. Leave out anything you cannot support from the diff.

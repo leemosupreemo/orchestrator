@@ -239,6 +239,12 @@ def run_builder(job_path: Path, resume: bool = False) -> tuple[bool, bool, Path]
 - Test Command: {PROJECT_CONFIG.test_command or stack.test_command or 'None'}
 """
 
+        # What it must keep to as a delegated piece of work (architectural oversight slice 2): the job above, open architect concerns
+        try:
+            from orchestrator import job_lineage
+            delegation_context = job_lineage.delegation_block(PROJECT_CONFIG.runtime_dir, job, "builder")
+        except Exception:  # context, never a reason the build can't start
+            delegation_context = ""
         # The worker asked it to carry on after it ended a task without writing it (worker_run.MAX_CONTINUATIONS)
         cont = job.get("continuation") if isinstance(job.get("continuation"), dict) else {}
         continuation_context = f"""
@@ -334,7 +340,7 @@ Available Tests (use for selecting test_command):
 {test_case_block}{debug_context}{continuation_context}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
-{product_context}
+{product_context}{delegation_context}
 {peer_lanes}{reuse_context}{ui_screenshot_block}Brief:
 {brief}
 """

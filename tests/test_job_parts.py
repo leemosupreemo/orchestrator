@@ -440,7 +440,7 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         return json.loads(out.stdout)
 
     def test_the_parts_section_and_the_part_label(self):
-        jobs = family()
+        jobs = family(p3={"story": {"slice": "Next", "acceptance_criteria": ["An invite reaches the friend"]}})   # its contract is whole
         outcome = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
         for row in outcome["parts"]:
             row["job_id"] = row["id"]
@@ -448,6 +448,8 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         self.assertIn("<h2>Parts</h2><span class=\"muted\">In progress · 1 of 4 parts complete</span>", html)
         self.assertIn('Part 3 · <a href="#/jobs/p3">Invite</a></span>\n      <span class="pill neutral">Waiting for Part 2</span>', html)
         self.assertIn('Part 1 · Play a match</span>', html)                  # the job's own part isn't a link to itself
+        self.assertIn('Part 2 · <a href="#/jobs/p2">Rejoin</a> <span class="muted" title="What this part\'s contract is missing: '
+                      'its planner fills it in, or revise the plan">· no done-when yet</span>', html)   # oversight slice 2
         self.assertEqual(self.render("partOfText(arg)", {"part_of": {"number": 2, "title": "Multiplayer"}}), "Part 2 of Multiplayer")
         self.assertEqual(self.render("partsSectionHtml(arg)", None), "")
         preview = job_parts.preview({"job_id": "j21", "status": "planned", "spec": ALBION})

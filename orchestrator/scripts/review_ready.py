@@ -193,8 +193,13 @@ def main() -> None:
     )
     from orchestrator import prd
     from orchestrator import acceptance
+    try:  # a part: what the job above owns and rules out; any job: architect concerns approved over (oversight slice 2)
+        from orchestrator import job_lineage
+        delegation = job_lineage.delegation_block(PROJECT_CONFIG.runtime_dir, job, "reviewer") if job else ""
+    except Exception:
+        delegation = ""
     prompt = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}
+{prd.context_block(ROOT, "reviewer")}{delegation}
 Brief:
 {brief}
 {acceptance.block(job)}{warnings_block}

@@ -342,7 +342,8 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                      else part.get("title") or pid, "state": st["key"], "label": st["label"],
                      "waits_for": [d for d in _waiting_on(part, find, _seen)], "own": part is job,
                      # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
-                     "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-"))})
+                     "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-")),
+                     "contract": [] if part is job else contract_gaps(part, find)})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)
@@ -446,3 +447,17 @@ def verified_notice(job: dict[str, Any], record: dict[str, Any]) -> dict[str, st
         why = "; ".join((record.get("review") or {}).get("failures") or []) or ("the build or tests failed" if not (record.get("build_ok") and record.get("test_ok")) else "see the job")
         return {"kind": "outcome_failed", "title": "Final check failed", "body": f"{title}: {why}. Needs you: make a part to fix it."}
     return None
+
+
+def contract_gaps(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[str]:
+    """What a delegated part's contract is missing (architectural oversight slice 2): how it will be judged done (its story's
+    "done when"), and the jobs it waits for (each must exist). Ownership is marked apart (`serves`). Plain words, for the
+    Parts section."""
+    gaps = []
+    story = part.get("story") if isinstance(part.get("story"), dict) else {}
+    if not [c for c in story.get("acceptance_criteria") or [] if str(c).strip()] and str(part.get("status") or "") in ("backlog", "planning", ""):
+        gaps.append("no done-when yet")
+    missing = [str(d) for d in part.get("depends_on") or [] if not find(str(d))]
+    if missing:
+        gaps.append(f"waits for a job that can't be found ({missing[0]})")
+    return gaps

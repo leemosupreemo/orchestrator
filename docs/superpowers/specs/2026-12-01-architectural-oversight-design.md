@@ -1,6 +1,6 @@
 # Architectural oversight: closing the Senior Architect loop
 
-Status: **Slice 1 built** (2026-12-01); slices 2–5 planned.
+Status: **Slices 1 and 2 built** (2026-12-01); slices 3–5 planned.
 
 Source: a review proposal (*Architectural Oversight — Implementation Requirements*, baseline `4c1d86e`) to extend the
 existing Senior Architect verification into a supervisory feedback loop, without a new agent framework, scheduler or
@@ -66,3 +66,17 @@ Tests first (`tests/test_architect_loop.py`, 7 of them failing on the old code),
 
 Not in this slice: re-verifying a plan edited after it started (a resume isn't blocked; slice 3's checkpoints cover work
 under way); `plan_edit` itself writes nothing (staleness is computed).
+
+## Slice 2 as built
+
+- **What a part keeps to** (`job_lineage.delegation_block`, `architect_notes`): the builder and reviewer of a part get the job
+  above's owned requirements, non-goals and constraints (the planner already did, `context`); any job's builder and reviewer get
+  the architect's findings the person approved the plan over. The architect verifying a part's plan gets the same lineage.
+- **What the architect checks** (`verifier.md`): decomposition (each requirement owned by exactly one part, each part's done-when,
+  order, the interfaces between parts, fit with the parent outcome) and needless complexity. The reviewer (`reviewer.md`) checks
+  the change stays within its part and whether it worsens open architect concerns.
+- **A part's contract** (`job_parts.contract_gaps`): a part not yet planned without a done-when, or waiting on a missing job, is
+  marked in the Parts section beside "owns no requirement".
+
+Already there and not rebuilt: requirement ownership (`story.covers`), dependencies (`depends_on`), the output scope a part may
+have (oversight review fixes: none under a mockup or tests job). Tests: `tests/test_delegation_contracts.py`.

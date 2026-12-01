@@ -219,3 +219,31 @@ def conflicts(inherited: dict[str, Any] | None, plan: dict[str, Any]) -> list[st
         return []
     return [f"The job this is part of rules out '{text}', but this plan includes it (matched '{phrase}')."
             for text, phrase in living_spec.non_goal_violations(inherited["non_goals"], plan)]
+
+
+def architect_notes(job: dict[str, Any]) -> list[str]:
+    """The Senior Architect's findings the person went ahead over (its review still objected when they approved the plan:
+    oversight.MAX_ROUNDS), so the builder and reviewer keep them in view. [] when the architect approved, or wasn't asked."""
+    v = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    if v.get("status") not in ("concerns", "rejected") or (job.get("plan_approval") or {}).get("by") != "person":
+        return []
+    notes = [str(v.get("comments") or "").strip()] + [str(x).strip() for x in v.get("suggested_additions") or []]
+    return [n for n in dict.fromkeys(notes) if n][:5]
+
+
+def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") -> str:
+    """What the builder or reviewer of a delegated piece of work must keep to (architectural oversight slice 2): for a part,
+    what the job above owns, rules out and constrains (`context`); for any job, the architect's findings the person approved
+    the plan over. "" when there's nothing to say."""
+    out = ""
+    block, _ = context(Path(runtime), job) if parent_id(job) else ("", None)
+    if block:
+        out += block + ("Check the change keeps to this: nothing ruled out above is built, and the requirements this part owns are met.\n"
+                        if role == "reviewer" else "")
+    notes = architect_notes(job)
+    if notes:
+        out += ("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###\nThe person approved this plan over these. "
+                + ("Say whether the change makes any of them worse.\n" if role == "reviewer"
+                   else "Don't make them worse, and address them where this task allows.\n")
+                + "".join(f"- {n}\n" for n in notes))
+    return out

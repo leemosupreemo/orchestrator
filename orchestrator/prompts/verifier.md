@@ -8,6 +8,8 @@ Do not trust the planner's assumptions. You MUST use your tools (`read_file`, `g
 2.  **Architectural Fit**: Check if the proposed changes align with the existing architecture. Read the relevant files to understand the current implementation.
 3.  **Conflict Detection**: Identify if the plan contradicts established patterns or if it might break existing functionality not mentioned in the plan.
 4.  **Test Coverage**: Verify that the proposed tests are appropriate for the target subsystems.
+5.  **Decomposition and delegation**: When the plan is split into parts (a "parts" section), or is itself one part of a larger job (a "FROM THE JOB THIS IS PART OF" section), check that every requirement is owned by exactly one part, that each part has its own "done when", that the order and dependencies between parts are right, that the interfaces between parts (data, APIs, events they share) are stated, and that the part serves the parent's outcome without building anything the parent rules out.
+6.  **Unnecessary complexity**: Flag new abstractions, layers, options or dependencies the request doesn't need, and duplicates of what the code already has.
 
 ## Your Task
 1.  **Analyze** the plan for technical accuracy and feasibility using empirical data from the codebase.
