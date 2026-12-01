@@ -572,7 +572,7 @@ class FinalCheckTests(unittest.TestCase):
         calls = []
         record = self.fc.check(self.path, now=lambda: NOW,
                                run_checks=lambda job_id, commit: calls.append(commit) or (checks or {"build_ok": True, "test_ok": True}),
-                               review=lambda job, commit: verdict or {"verdict": "approve", "needs_changes": False})
+                               review=lambda job, commit: verdict or {"verdict": "approve", "needs_changes": False, "met_criteria": [f"{c}: Met" for c in self.fc.criteria(job)]})
         return record, calls, json.loads(self.path.read_text())["outcome_verification"]
 
     def test_parts_on_one_branch_are_checked_together_at_its_head_and_recorded(self):

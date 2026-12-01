@@ -665,6 +665,10 @@ def fix_part(path: Path) -> int:
         problems.append(str(review["feedback"])[:1500])
     criteria += [str(c).lstrip("-* ").split(":", 1)[0].strip() or str(c) for c in review.get("unmet_criteria") or []]
     runtime = path.parent.parent if path.parent.name == "jobs" else path.parent.parent.parent
+    if kind := living_spec.nonproduction_kind(runtime, job):  # a fix part is production work: never under a mockup or tests job
+        print(f"Can't make a part to fix it: this is a {kind} job, or part of one, so a fix may not change the product. "
+              "Make a separate job for it.")
+        return 1
     part_id = living_spec.add_fix_part(runtime, job, "Make the combined result pass final verification",
                                        "\n\n".join(problems) or "Final verification failed.", criteria)
     write_json(path, job)

@@ -199,6 +199,28 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     return {k: outcome.get(k) for k in ("verdict", "needs_changes", "has_blockers", "unmet_criteria", "met_criteria", "feedback", "review_file")}
 
 
+def review_failures(verdict: dict[str, Any], wanted: list[str]) -> list[str]:
+    """Why the whole-change review doesn't pass, or [] when it does. It passes only on an approving verdict with no blockers,
+    no criterion Not Met, and as many criteria Met as the job has (counted, as for a part's evidence: reviewers word them
+    their own way), so an unreadable verdict, a "can't tell" or a criterion left out fails closed. A review skipped
+    because the job predates `outcome_base` isn't a verdict: it says so on the page."""
+    if verdict.get("skipped"):
+        return []
+    if verdict.get("error"):
+        return ["the review didn't finish"]
+    why = []
+    if verdict.get("verdict") not in ("approve", "approve_with_changes"):
+        why.append("the review didn't approve" if verdict.get("verdict") == "request_changes" else "the review's verdict couldn't be read")
+    if verdict.get("has_blockers"):
+        why.append("the review found blockers")
+    if verdict.get("unmet_criteria"):
+        why.append(f"{len(verdict['unmet_criteria'])} criteria not met")
+    met = len(verdict.get("met_criteria") or [])
+    if wanted and met < len(wanted):
+        why.append(f"the review marked {met} of {len(wanted)} criteria Met")
+    return why
+
+
 def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable[[str, str], dict] = run_checks,
           review: Callable[[dict, str], dict] = review) -> dict[str, Any]:
     """Final verification of the job at `path`; records `outcome_verification` on it and returns that record."""
@@ -219,8 +241,11 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         ids = [f"{job['job_id']}_final"] + [str(p.get("job_id")) for p in parts]
         reused = reusable_evidence(ids, commit)
         results = {"build_ok": True, "test_ok": True} if reused else run_checks(str(job["job_id"]), commit)
-        verdict = review(job, commit) if results.get("build_ok") and results.get("test_ok") else {"skipped": "The build or tests failed first."}
-        failed_review = bool(verdict.get("needs_changes") or verdict.get("error"))
+        built = results.get("build_ok") and results.get("test_ok")
+        verdict = review(job, commit) if built else {"skipped": "The build or tests failed first."}
+        if built:
+            verdict["failures"] = review_failures(verdict, criteria(job))
+        failed_review = bool(verdict.get("needs_changes") or verdict.get("failures"))
         record.update(reused=reused, build_ok=bool(results.get("build_ok")), test_ok=bool(results.get("test_ok")),
                       error=results.get("error"), review=verdict,
                       result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review else "failed")

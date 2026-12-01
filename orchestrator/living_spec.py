@@ -1331,9 +1331,13 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], spli
         return []
     from orchestrator import job_lineage
     above = job_lineage.ancestors(runtime, parent_job)
-    if len(above) >= MAX_LEVELS - 1:  # too deep for parts of its own: kept on the job until the person decides each one
-        parent_job["parts_refused"] = (f"This job is already {len(above) + 1} levels down, so what it leaves for later "
-                                       "can't become parts of their own. Decide each: a separate job, or drop it.")
+    scoped = nonproduction_kind(runtime, parent_job)   # a part is planned as production work: never under a mockup or tests job
+    if len(above) >= MAX_LEVELS - 1 or scoped:  # kept on the job until the person decides each one
+        parent_job["parts_refused"] = (
+            f"This is a {scoped} job, or part of one, so what it leaves for later can't become parts of it: they would change "
+            "the product. Decide each: a separate job, or drop it."
+            if scoped else f"This job is already {len(above) + 1} levels down, so what it leaves for later "
+                           "can't become parts of their own. Decide each: a separate job, or drop it.")
         known = {_title_key(u.get("title")): u for u in parent_job.get("unplaced_parts") or [] if isinstance(u, dict)}
         parent_job["unplaced_parts"] = [known.get(_title_key(p["title"])) or {"title": p["title"], "story": p.get("story") or {}, "state": "open"}
                                         for p in parts]   # a re-plan keeps decisions already made
@@ -1511,13 +1515,32 @@ def outcome_base(root: Path, job: dict[str, Any]) -> str:
 
 def part_refusal(runtime: Path, job: dict[str, Any]) -> str:
     """Why `job` can't take a new required part, or "" when it can (outcome-first A.4: newly found work)."""
-    from orchestrator import job_lineage
-    if str(job.get("status") or "") in ("completed", "archived", "discarded") or job.get("archived"):
+    from orchestrator import job_lineage, job_parts
+    if str(job.get("status") or "") == "discarded":
+        return "It was discarded: new work is a separate job."
+    # Finished means the whole outcome, not its own build: a job whose Part 1 is built (and archived) while other parts
+    # are open is still in progress and can take a required part.
+    if job_parts.outcome_done(job, job_lineage.finder(Path(runtime))) or (
+            not job_parts.has_parts(job) and (job.get("archived") or str(job.get("status") or "") == "archived")):
         return "It's finished, and stays finished: new work is a follow-up."
-    if job.get("type") == "coverage":
-        return "It's a tests-only job, so it can't own changes to the product: new work is a separate job."
+    if kind := nonproduction_kind(runtime, job):
+        return f"It's a {kind} job, or part of one, so nothing under it may change the product: new work is a separate job."
     if len(job_lineage.ancestors(Path(runtime), job)) >= MAX_LEVELS - 1:
         return f"It's already {MAX_LEVELS} levels down, so it can't have parts of its own."
+    return ""
+
+
+def nonproduction_kind(runtime: Path, job: dict[str, Any]) -> str:
+    """"tests-only" or "mockup-only" when `job`, or a job it is part of, is a non-production job (every spelling
+    job_scope enforces: coverage, test-audit, design, feature-design), so nothing under it may change the product; ""
+    otherwise."""
+    from orchestrator import job_lineage, job_scope
+    for record in [job, *job_lineage.ancestors(Path(runtime), job, max_depth=8)]:
+        kind = str(record.get("type") or "")
+        if kind in job_scope.TEST_TYPES:
+            return "tests-only"
+        if kind in job_scope.DESIGN_TYPES:
+            return "mockup-only"
     return ""
 
 

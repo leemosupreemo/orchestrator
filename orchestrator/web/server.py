@@ -2067,12 +2067,39 @@ def list_jobs(root: Path) -> list[dict[str, Any]]:
     return sorted(jobs, key=lambda j: j["updated"], reverse=True)
 
 
+def archived_parent_ids(root: Path) -> list[str]:
+    """Archived jobs that have parts and whose outcome isn't complete (job_parts.outcome): still in progress, so Home lists
+    them and the parts loop keeps planning their parts and runs their final verification, even once every part is archived
+    too. A job that only skimmed as having parts is read in full."""
+    from orchestrator import job_lineage, job_parts
+    folder = jobs_dir(root) / "archive"
+    candidates = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if '"deferred_job_ids"' in text or '"subtask_job_ids"' in text:
+            try:
+                job = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(job, dict) and job_parts.has_parts(job):
+                candidates.append((path.stem, job))
+    if not candidates:
+        return []
+    find = job_lineage.finder(runtime_dir(root))
+    return [jid for jid, job in candidates
+            if str(job.get("status") or "") not in ("discarded",) and not ((out := job_parts.outcome(job, find)) or {}).get("complete", True)]
+
+
 def open_parent_jobs(root: Path, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Archived jobs whose own part is finished but whose other parts aren't, for Home's list: finishing a job archives
     it, and it should stay in progress until all its parts are done. Read from the parts listed in `jobs`."""
     from orchestrator import job_lineage
     listed = {j["id"] for j in jobs}
-    wanted = {j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} - listed
+    # Through its active parts, and also from the archive itself: when every part is archived too, nothing active names it
+    wanted = ({j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} | set(archived_parent_ids(root))) - listed
     found = []
     for parent_id in sorted(wanted):
         path = jobs_dir(root) / "archive" / f"{parent_id}.json"
@@ -5374,6 +5401,13 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
             raise UIError("An answer or report only isn't a job: ask it in Ask AI, which reads the project and changes nothing.")
     # The whole request, whatever the shortcut: the title is its first line (new_job_form.compose)
     summary_in = _text(params, "summary", required=True, limit=20_000)
+    # Skipping Continue never sends a request that says the code mustn't change to a production planner: until the person
+    # answers What should this job make? (or picks the Design or Tests shortcut), it isn't made (intake.scope_hint).
+    if job_type == "freestyle" and not intake_mod.scope_answered(intake_seen) and (
+            hint := intake_mod.scope_hint(f"{summary_in}\n{params.get('spec') or ''}")):
+        raise UIError({"mockup": "This asks for a mockup only.", "tests": "This asks for tests only.",
+                       "report": "This asks for an answer or report only."}.get(hint, "This says the app's code mustn't change.")
+                      + " Say what this job should make first (Continue, or the Design or Tests shortcut), so it can't change the app by mistake.")
     fields = {"summary": summary_in, "details": _text(params, "spec", limit=200_000), "repro": _text(params, "repro", limit=20_000),
               "expected": _text(params, "expected", limit=20_000), "vibe": _text(params, "vibe", limit=200),
               "subsystems": _text(params, "subsystems", limit=5_000), "test_cases": _text(params, "test_cases", limit=20_000)}
@@ -5526,6 +5560,9 @@ def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> li
     current branch can't start from the base branch."""
     if waiting.get("status") != "backlog":
         raise UIError("This job is already planned. Open it to review the plan.", HTTPStatus.CONFLICT)
+    if kind := living_spec.nonproduction_kind(runtime_dir(root), waiting):  # made before parts were refused under such jobs
+        raise UIError(f"This part can't be planned: it's under a {kind} job, so it may not change the product. Make it a "
+                      "separate job instead.", HTTPStatus.CONFLICT)
     parent_name = f"{waiting.get('deferred_from')}.json"
     parent: dict[str, Any] = {}
     for folder in (jobs_dir(root), jobs_dir(root) / "archive"):
@@ -8197,7 +8234,8 @@ class UIServer(ThreadingHTTPServer):
         from orchestrator import job_lineage, job_parts
         runtime = runtime_dir(root)
         jobs = list_jobs(root) if jobs is None else jobs
-        parents = {j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} | {j["id"] for j in jobs if j.get("outcome")}
+        parents = ({j["part_of"]["id"] for j in jobs if isinstance(j.get("part_of"), dict)} | {j["id"] for j in jobs if j.get("outcome")}
+                   | set(archived_parent_ids(root)))  # one whose parts are all archived too isn't named by any active job
         if not parents:
             return []
         find = job_lineage.finder(runtime)

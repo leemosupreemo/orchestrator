@@ -287,6 +287,29 @@ def clean_intake(raw: Any) -> dict[str, Any]:
 SHORTCUT_LABELS = {"feature": "Feature", "bug": "Bug fix", "design": "Design", "coverage": "Tests", "quick": "Quick change"}
 
 
+# A request typed without a shortcut that says, in so many words, that the app's code must not change (a mockup only, tests
+# only, an answer or report only). Skipping Continue never sends such a request to a production planner: the page asks
+# What should this job make? first (njScopeHint, the same patterns) and the server refuses it until that's answered.
+NO_CHANGE_HINTS = (
+    ("mockup", r"\b(?:mock-?ups?|wireframes?|designs?|prototypes?|concepts?)\s+only\b|\bonly\s+(?:an?\s+|the\s+)?(?:mock-?ups?|wireframes?|designs?|prototypes?)\b"),
+    ("tests", r"\btests?\s+only\b|\bonly\s+(?:add|write)\s+(?:unit\s+|ui\s+)?tests\b|\bjust\s+(?:add|write)\s+tests\b"),
+    ("report", r"\b(?:an?\s+)?(?:answer|report|explanation|analysis|summary)\s+only\b|\bjust\s+(?:investigate|explain|tell\s+me|report|analy[sz]e)\b"),
+    ("unclear", r"\b(?:no|without|don'?t|do\s+not)\s+(?:any\s+)?(?:changes?\s+to\s+|changing\s+|touching\s+|modifying\s+|change\s+|touch\s+|modify\s+)?(?:the\s+)?(?:app'?s?\s+|production\s+|source\s+)?code\b"),
+)
+
+
+def scope_hint(text: str) -> str:
+    """mockup, tests, report or unclear when the request says the app's code mustn't change; "" otherwise."""
+    for kind, pattern in NO_CHANGE_HINTS:
+        if re.search(pattern, str(text or ""), re.I):
+            return kind
+    return ""
+
+
+def scope_answered(seen: dict[str, Any] | None) -> bool:
+    return any(a.get("id") == "execution_scope" for a in (seen or {}).get("answers") or [] if isinstance(a, dict))
+
+
 def route(shortcut: str, seen: dict[str, Any] | None) -> dict[str, str]:
     """{"type", "chosen_by": person|reading|default, "reason"} for a New job request."""
     seen = seen or {}

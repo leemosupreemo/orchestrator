@@ -172,7 +172,7 @@ class MergeProofTests(unittest.TestCase):
 
     def run_check(self):
         return self.fc.check(self.path, now=lambda: NOW, run_checks=lambda job_id, commit: {"build_ok": True, "test_ok": True},
-                             review=lambda job, commit: {"verdict": "approve", "needs_changes": False})
+                             review=lambda job, commit: {"verdict": "approve", "needs_changes": False, "met_criteria": [f"{c}: Met" for c in self.fc.criteria(job)]})
 
     def delete_branch(self):
         git(self.root, "branch", "-qD", "p2-branch")

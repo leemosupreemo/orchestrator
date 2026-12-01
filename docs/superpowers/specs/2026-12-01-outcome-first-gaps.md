@@ -161,3 +161,20 @@ cases of the requirements' table (fixed inside a part's own iterations, as today
   doing**. Which model read it, and its money cost, aren't recorded: the reading's child process doesn't report the model.
 
 All four tested in `tests/test_intake_extras.py`. Not checked in a real browser.
+
+## Review fixes (2026-12-01)
+
+A static review after "all built" found six real gaps; each is now covered by `tests/test_outcome_review_fixes.py`:
+
+| Finding | Was | Now |
+|---|---|---|
+| Split parent | `outcome_done` and `state` required status `completed`, so a `decomposed` job (builds nothing itself) never counted as done and work waiting on it waited forever | Done when its outcome is (parts, requirements, final verification) |
+| Archived parent | Found only through active parts: once every part was archived too, an unfinished job left Home and automatic final verification | `archived_parent_ids` reads the archive itself |
+| Adding required work | `part_refusal` read the status: a job whose Part 1 was built refused a part though its outcome was open | Judged by the outcome |
+| Scoped execution | Only `coverage` was guarded | Every non-production type (`coverage`, `test-audit`, `design`, `feature-design`), on the job or above it: no required part, no deferred parts (Left for later instead), no planning of an existing part, no fix part |
+| Skipping refinement | A freestyle "mockup only" / "tests only" / "report only" request skipped Continue straight into production planning | Rule-matched on page and server: the scope question must be answered first |
+| Final verification | Passed an unreadable verdict, a "can't tell" and left-out criteria (it read `needs_changes` and errors) | Approving verdict, no blockers, nothing unmet, every criterion Met (`review_failures`) |
+
+Still open: a whole-change review *skipped* because the job predates `outcome_base` doesn't fail the check (it isn't a verdict;
+the page says it was skipped). The no-change rules are phrase patterns: a request that implies no change in other words is
+still caught only by Continue's reading.

@@ -60,11 +60,17 @@ def _ids(job: dict[str, Any]) -> set[str]:
 
 def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> bool:
     """Whether the job's outcome is done: built, and when it has parts, its whole outcome complete (every part, its
-    requirements and its final verification). A loop of parents, or nesting past DEPTH_LIMIT, is not done (fails closed)."""
-    if not job or str(job.get("status") or "") != COMPLETE:
+    requirements and its final verification). A loop of parents, or nesting past DEPTH_LIMIT, is not done (fails closed).
+    A job split into parts that builds nothing itself (no own story: `decomposed` by Split into parts) has no build of its
+    own to wait for: its outcome is its parts'."""
+    if not job:
         return False
     if not has_parts(job):
-        return True
+        return str(job.get("status") or "") == COMPLETE
+    if job.get("story") and str(job.get("status") or "") != COMPLETE:
+        return False
+    if str(job.get("status") or "") in SET_ASIDE:
+        return False
     key = str(job.get("job_id") or "")
     if key in _seen or len(_seen) >= DEPTH_LIMIT:
         return False
@@ -111,7 +117,8 @@ def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], nu
     the job's own first story (Part 1), complete once built (its parts are the rest of the job, not part of Part 1)."""
     now = time.time() if now is None else now
     status = str(part.get("status") or "")
-    if status == COMPLETE:
+    split = status == "decomposed" and has_parts(part) and not part.get("story")  # builds nothing itself: its parts are it
+    if status == COMPLETE or split:
         if own or outcome_done(part, find, _seen):
             return {"key": "complete", "label": "Complete"}
         key = str(part.get("job_id") or "")

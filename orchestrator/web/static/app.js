@@ -3815,7 +3815,8 @@ function partsSectionHtml(parts, jobId = "") {
   const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
   const failedWhat = check.state === "failed" ? [
     check.build_ok === false ? "the combined code doesn't build" : check.test_ok === false ? "the tests fail on the combined code" : "",
-    check.review?.needs_changes ? "the review found criteria not met" : "", check.review?.error ? "the review didn't finish" : "",
+    ...(check.review?.failures?.length ? check.review.failures  // final_check.review_failures: every reason it didn't pass
+      : [check.review?.needs_changes ? "the review found criteria not met" : "", check.review?.error ? "the review didn't finish" : ""]),
   ].filter(Boolean).join("; ") : "";
   const checkText = {
     stale: "The requirements changed since it last ran, so it runs again.",
@@ -9143,6 +9144,26 @@ function njMeasuresHtml(m) {
   ];
   return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>`;
 }
+// A request that says the app's code mustn't change (intake.NO_CHANGE_HINTS, the same patterns): the scope question is
+// asked before it's created, even when Continue was skipped or read it as a change, and the server refuses it until then.
+const NJ_SCOPE_QUESTION = { id: "execution_scope", question: "What should this job make?", options: [
+  { value: "production", label: "Change the app" }, { value: "mockup", label: "A mockup only: no app code changed" },
+  { value: "tests", label: "Tests only: no app code changed" }, { value: "report", label: "An answer or report only: nothing changed" }] };
+const NJ_NO_CHANGE_HINTS = [
+  ["mockup", /\b(?:mock-?ups?|wireframes?|designs?|prototypes?|concepts?)\s+only\b|\bonly\s+(?:an?\s+|the\s+)?(?:mock-?ups?|wireframes?|designs?|prototypes?)\b/i],
+  ["tests", /\btests?\s+only\b|\bonly\s+(?:add|write)\s+(?:unit\s+|ui\s+)?tests\b|\bjust\s+(?:add|write)\s+tests\b/i],
+  ["report", /\b(?:an?\s+)?(?:answer|report|explanation|analysis|summary)\s+only\b|\bjust\s+(?:investigate|explain|tell\s+me|report|analy[sz]e)\b/i],
+  ["unclear", /\b(?:no|without|don'?t|do\s+not)\s+(?:any\s+)?(?:changes?\s+to\s+|changing\s+|touching\s+|modifying\s+|change\s+|touch\s+|modify\s+)?(?:the\s+)?(?:app'?s?\s+|production\s+|source\s+)?code\b/i],
+];
+function njScopeHint(text) {
+  return (NJ_NO_CHANGE_HINTS.find(([, re]) => re.test(String(text || ""))) || [""])[0];
+}
+// The refine panel to show instead of creating, or null to go on: freestyle, the text hints at no change, and the
+// person hasn't answered the scope question yet.
+function njNeedsScope(type, text, refine, picked) {
+  if (type !== "freestyle" || picked?.execution_scope || !njScopeHint(text)) return null;
+  return { classification: {}, questions: [], ...(refine && !refine.loading && !refine.note ? refine : {}), scope_question: NJ_SCOPE_QUESTION };
+}
 // ---- end New job intake logic --------------------------------------------------------------------------------------
 
 pages.new = async (_, query) => {
@@ -9624,6 +9645,13 @@ pages.new = async (_, query) => {
         Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen
         if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
         const { picked, own } = refineChoices();
+        const ask = njNeedsScope(st.type, `${v.summary}\n${v.details || ""}`, st.refine, picked);
+        if (ask) {  // it says the code mustn't change: the person says what it makes before anything is created
+          st.refine = ask; showRefine();
+          toast("This sounds like it shouldn't change the app. Say what this job should make first.", "warning");
+          form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" });
+          return;
+        }
         const read = njIntake(st.refine, st.type, picked, own);
         if (read?.error === "scope") {
           toast("Say what this job should make first: change the app, a mockup, or tests.", "warning");
