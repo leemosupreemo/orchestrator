@@ -171,6 +171,9 @@ context.projectDownloads=picker;
 context.projectDownloadPage=op=>({title:op.name,html:ProjectPicker.downloadMarkup(op)});
 context.finishProjectDownload=op=>picker.complete(op);
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 vm.runInContext(source.slice(source.indexOf('pages.home = async'),source.indexOf('function jobHeaderActions(')),context);
 (async()=>{
  const old=context.pages.home([],new URLSearchParams());await settle();
