@@ -27,7 +27,7 @@ def _folder(runtime: Path) -> Path:
 def save(runtime: Path, run_id: str, params: dict[str, Any], title: str = "", now: float | None = None) -> None:
     """Keep the request a New job run was started with (the person's own fields; the server's `_` working keys left out)."""
     from orchestrator import private_files
-    if not SAFE_ID.fullmatch(run_id or ""):
+    if not isinstance(run_id, str) or not SAFE_ID.fullmatch(run_id):
         return
     kept = {k: v for k, v in params.items() if not str(k).startswith("_") and k != "allow_duplicate"}
     private_files.write_json(_folder(runtime) / f"{run_id}.json",
@@ -37,12 +37,12 @@ def save(runtime: Path, run_id: str, params: dict[str, Any], title: str = "", no
 
 def done(runtime: Path, run_id: str) -> None:
     """The run made its job: nothing to keep."""
-    if SAFE_ID.fullmatch(run_id or ""):
+    if isinstance(run_id, str) and SAFE_ID.fullmatch(run_id):
         (_folder(runtime) / f"{run_id}.json").unlink(missing_ok=True)
 
 
 def get(runtime: Path, run_id: str) -> dict[str, Any] | None:
-    if not SAFE_ID.fullmatch(run_id or ""):
+    if not isinstance(run_id, str) or not SAFE_ID.fullmatch(run_id):
         return None
     try:
         data = json.loads((_folder(runtime) / f"{run_id}.json").read_text(encoding="utf-8"))

@@ -413,6 +413,16 @@ class ServerPartsTests(unittest.TestCase):
         marked = json.loads((self.root / ".orchestrator/jobs/p2.json").read_text())
         self.assertTrue(marked["auto_planned"] and marked["planning_since"])
 
+    def test_a_part_of_a_yolo_job_is_planned_and_built_without_stopping(self):
+        (self.root / ".orchestrator/jobs").mkdir(parents=True, exist_ok=True)
+        part = {"id": "slice", "status": "backlog", "title": "Explore Camelot Hills", "deferred_from": "parent"}
+        for parent_yolo, expect in ((True, True), (False, False)):
+            self.save({"parent": {"status": "executing", "title": "Albion", "yolo": parent_yolo}}, archived=())
+            with patch.object(self.server, "build_new_job", side_effect=lambda params, root: [params]) as built:
+                self.server._plan_deferred_slice("slice", part, self.root)
+            params = built.call_args.args[0]
+            self.assertEqual((params["yolo"], params["no_dispatch"]), (expect, not expect))
+
 
 @unittest.skipUnless(__import__("shutil").which("node"), "Node.js required")
 class PartsPageTests(unittest.TestCase):

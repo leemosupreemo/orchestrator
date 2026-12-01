@@ -5431,9 +5431,11 @@ def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> li
         if re.fullmatch(r"[A-Za-z0-9._-]+", parent_name) and (folder / parent_name).is_file():
             parent = read_json_file(folder / parent_name)
             break
+    # A part of a YOLO job is YOLO too: planned, taken in and built without stopping, as its job was
+    yolo = bool(waiting.get("yolo") or waiting.get("is_yolo") or parent.get("yolo") or parent.get("is_yolo"))
     argv = build_new_job({"type": "feature", "summary": str(waiting.get("title") or waiting.get("summary") or "")[:500],
                           "spec": str(waiting.get("description") or waiting.get("summary") or ""),
-                          "feature": waiting.get("feature") or "", "no_dispatch": True,
+                          "feature": waiting.get("feature") or "", "no_dispatch": not yolo, "yolo": yolo,
                           "branch_mode": "current" if parent.get("branch_mode") == "current" else "new"}, root)
     return argv + ["--replaces", job_id]
 
