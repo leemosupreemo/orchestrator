@@ -1,6 +1,6 @@
 # Persistent goal execution and intelligent escalation
 
-Status: **slice 1 built** (2026-12-01); slices 2–4 planned. Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
+Status: **slices 1 and 2 built** (2026-12-01); slices 3–4 planned. Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
 agents shouldn't stop early, ask needless permission or treat intermediate progress as completion; Orchestrator keeps going
 toward the approved outcome until it is verified or a legitimate stop occurs. Reuse the existing loops; no new engine.
 
@@ -44,3 +44,14 @@ before. Bounded (5 routed answers a job, never the same question twice), separat
 Not yet: architecture questions aren't sent to the Senior Architect (they go to the person when material, otherwise the
 agent decides); the planner's and debugger's questions still use the old path; the risk engine's patterns decide what is
 material, so a sensitive topic they don't name (for example showing players' email addresses) isn't caught by them.
+
+## Slice 2 as built
+
+Builders state `stopped_because` when they end without finishing. A task (in a plan) or a job without tasks that ended with
+nothing written is re-run with a *CONTINUE THIS TASK* block naming its reason, at most `MAX_CONTINUATIONS` = 2 times, then
+the person is asked with the count and reason (`worker_run.continuation_reason`, `no_change_stop`; `tests/test_continuation.py`).
+Not retried: blocked edits, fix attempts, work a helper machine ran, overlap with a completed job (asked first). The retry
+sits where the worker already computes what changed, so it reuses that and adds no extra repository scan.
+
+Not yet: a task that *fails* its build or tests goes to the existing fix loop as before (that is recovery already); a builder
+that writes part of a task and stops isn't detected beyond what the build, tests and later review catch.

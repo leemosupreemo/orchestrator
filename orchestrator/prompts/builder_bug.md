@@ -14,7 +14,8 @@ Once you have successfully implemented and verified the fix, your final response
   "files_changed": ["list of files to change"],
   "test_command": "complete repository test command, or Xcode test selection flags for an Xcode project",
   "risks": "short list of risks",
-  "summary": "2-4 succinct bullet points ('- ...', max ~12 words each) stating only what changed and where — no prose paragraphs"
+  "summary": "2-4 succinct bullet points ('- ...', max ~12 words each) stating only what changed and where — no prose paragraphs",
+  "stopped_because": "string (ONLY if you are ending without having fixed the bug: exactly what is left and what stops you. Never end early to ask permission or report progress. Orchestrator checks the build, the tests and the acceptance criteria itself.)"
 }
 
 Be careful with:

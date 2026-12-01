@@ -22,6 +22,7 @@ Once you have successfully implemented and verified the changes, your final resp
   "test_command": "complete repository test command, or Xcode test selection flags for an Xcode project",
   "risks": "short list of risks",
   "summary": "2-4 succinct bullet points ('- ...', max ~12 words each) stating only what changed and where — no prose paragraphs",
+  "stopped_because": "string (ONLY if you are ending without having implemented the whole task: exactly what is left and what stops you. Never end early to ask permission or report progress: finish the task. Orchestrator checks the build, the tests and the acceptance criteria itself.)",
   "clarification_needed": "string (OPTIONAL: if you encounter uncertainty that requires human guidance. Under 80 words: your recommendation, why you are blocked, and what each answer changes.)"
 }
 

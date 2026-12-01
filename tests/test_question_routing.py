@@ -67,9 +67,9 @@ class AnswerWithoutPersonTests(unittest.TestCase):
 
     def test_the_worker_uses_it_wherever_a_builder_asks(self):
         src = (ROOT / "orchestrator" / "scripts" / "worker_run.py").read_text()
-        self.assertEqual(src.count("answer_without_person(job, clarification.question, \"builder\")")
-                         + src.count("answer_without_person(fresh, clarification.question, \"builder\")")
-                         + src.count("answer_without_person(job, err.question, \"builder\")"), 3)
+        self.assertGreaterEqual(src.count("answer_without_person(job, clarification.question, \"builder\")")
+                                + src.count("answer_without_person(fresh, clarification.question, \"builder\")")
+                                + src.count("answer_without_person(job, err.question, \"builder\")"), 3)  # and in each continuation
         self.assertNotIn("can_autorespond(job)", src)
 
 

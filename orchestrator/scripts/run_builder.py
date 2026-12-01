@@ -239,6 +239,15 @@ def run_builder(job_path: Path, resume: bool = False) -> tuple[bool, bool, Path]
 - Test Command: {PROJECT_CONFIG.test_command or stack.test_command or 'None'}
 """
 
+        # The worker asked it to carry on after it ended a task without writing it (worker_run.MAX_CONTINUATIONS)
+        cont = job.get("continuation") if isinstance(job.get("continuation"), dict) else {}
+        continuation_context = f"""
+### CONTINUE THIS TASK (attempt {cont.get('attempt')}) ###
+Your previous attempt ended without writing this task. Your reason: {cont.get('reason')}.
+Orchestrator decides when work is complete, from the build, the project's own tests and this task's acceptance criteria, not
+from a summary. Finish the task now: write the code and its tests. Don't stop to ask permission or to report progress. Stop
+only for something outside this task or a decision only a person can make, and then say exactly what in `stopped_because`.
+""" if cont.get("reason") else ""
         debug_context = ""
         if job.get("status") == "debugging" and "debug_proposal" in job:
             prop = job["debug_proposal"]
@@ -322,7 +331,7 @@ Grounding docs to inspect first:
 {stack_context}
 Available Tests (use for selecting test_command):
 {test_index}
-{test_case_block}{debug_context}
+{test_case_block}{debug_context}{continuation_context}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
 {product_context}
@@ -396,6 +405,8 @@ Available Tests (use for selecting test_command):
 
         if "summary" in parsed_output and parsed_output["summary"]:
             job["builder_summary"] = parsed_output["summary"]
+        if str(parsed_output.get("stopped_because") or "").strip():  # it ended without finishing, and said why
+            job["builder_stopped_because"] = " ".join(str(parsed_output["stopped_because"]).split())[:400]
         if "hypothesis" in parsed_output and parsed_output["hypothesis"]:
             job["builder_hypothesis"] = parsed_output["hypothesis"]
     except json.JSONDecodeError:

@@ -951,7 +951,10 @@ def no_change_stop(job: dict, changed_now: list[str], *, debug_attempt: bool = F
     summary_note = f' Builder reported: "{summary[:180]}".' if summary and not blocked and summary != "Implemented it." else ""
     reason = (" The AI said its file edits were blocked, so check that its tool may edit files, then run the job again."
               if blocked else f"{summary_note} If the change was already in place, close the job; otherwise run it again, or describe the change more specifically.")
-    return f"{what}{model_note} finished without changing any files, so nothing was built.{reason}"
+    asked = int(job.get("continuations") or 0)
+    carried = (f" It was asked to carry on {asked} time{'s' if asked != 1 else ''}"
+               + (f"; its reason for stopping: {job['builder_stopped_because']}." if job.get("builder_stopped_because") else ".")) if asked else ""
+    return f"{what}{model_note} finished without changing any files, so nothing was built.{carried}{reason}"
 
 
 def blocker_in_logs(job: dict) -> Optional[dict]:
@@ -1032,6 +1035,22 @@ def link_run_to_tasks(job_path: Path, job: dict, tasks: list, indices: list[int]
     if job_runs.ensure_task_ids([task for task in tasks if isinstance(task, dict)]):
         write_json(job_path, job)
     print(job_runs.task_marker(job["job_id"], members), flush=True)
+
+
+# A builder that ends a task without writing it is told why it isn't done and carries on, this many times, before the person
+# is asked (persistent execution slice 2: docs/superpowers/specs/2026-12-01-persistent-execution-design.md).
+MAX_CONTINUATIONS = 2
+
+
+def continuation_reason(output: dict | None) -> str:
+    """Why the builder says it stopped (`stopped_because`, which its prompt asks for when it ends without finishing), else
+    what it said it did, else that it gave no reason."""
+    output = output if isinstance(output, dict) else {}
+    for key in ("stopped_because", "summary", "risks"):
+        text = " ".join(str(output.get(key) or "").split())
+        if text:
+            return text[:400] if key == "stopped_because" else f"it gave no reason; it said: {text[:300]}"
+    return "it gave no reason"
 
 
 def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: bool) -> tuple[str, str]:
@@ -1427,6 +1446,45 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 if build_ok and test_ok and needs_project_tests(task_output):
                     build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
                 outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
+                # Persistent execution slice 2: a builder that ended without writing the task is told why it isn't done and
+                # carries on, at most MAX_CONTINUATIONS times, before the person is asked (with its stated reason).
+                while (outcome[0] == "incomplete" and remote_result is None
+                       and int(task_job.get("continuations") or 0) < MAX_CONTINUATIONS):
+                    reason = continuation_reason(task_output)
+                    task_job["continuations"] = int(task_job.get("continuations") or 0) + 1
+                    task_job["continuation"] = {"reason": reason, "attempt": task_job["continuations"]}
+                    job["continuations"] = int(job.get("continuations") or 0) + 1   # counted on the job (persistent execution measures)
+                    write_json(temp_job_path, task_job)
+                    write_json(job_path, job)
+                    print(f"      - Task {i+1} ended without being written ({reason[:160]}). Carrying on "
+                          f"({task_job['continuations']} of {MAX_CONTINUATIONS})...", flush=True)
+                    try:
+                        build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(temp_job_path, resume=False))
+                    except BuilderClarificationNeeded as clarification:
+                        if (answer := answer_without_person(job, clarification.question, "builder")) is not None:
+                            record_clarification(task_job, clarification.question, answer)
+                            task_job["clarification_history"][-1].update(auto=True, asker="builder")
+                            task_job["status"] = "executing"
+                            write_json(temp_job_path, task_job)
+                            continue
+                        mark_human_needed(job_path, job, clarification.question, task_index=i)
+                        update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                        remove_task_views(job_path)
+                        return
+                    task_post_state = get_repo_state()   # what changed, decided as for the first attempt (above)
+                    task_modified = [f for f in task_post_state["modified"] if f not in pre_state["modified"] and not builder_check.is_ignored_tool_path(f)]
+                    task_untracked = [f for f in task_post_state["untracked"] if f not in pre_state["untracked"] and not builder_check.is_ignored_tool_path(f)]
+                    task_post_hashes = dirty_file_hashes(ROOT)
+                    files_touched = sorted(
+                        {f for f in files_changed_between(task_pre_hashes, task_post_hashes) if f not in pre_hashes and not builder_check.is_ignored_tool_path(f)}
+                        if task_pre_hashes or task_post_hashes else set(task_modified + task_untracked))
+                    touched_this_run.update(files_touched)
+                    if build_ok and test_ok and needs_project_tests(task_output):
+                        build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
+                    outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
+                if outcome[0] == "incomplete" and task_job.get("continuations"):
+                    outcome = ("incomplete", f"{outcome[1]} It was asked to carry on {task_job['continuations']} times. "
+                                             f"Its reason: {continuation_reason(task_output)}")
                 outcomes = {idx: outcome for idx in active_indices}
                 passed = [idx for idx, (status, _) in outcomes.items() if status == "passed"]
 
@@ -1602,6 +1660,50 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                 send_notifications(job, "Job Paused: Clarification Needed", f"{overlap_q}\nTitle: {job['title']}")
                 return
+        # Persistent execution slice 2, for a job without a task list: a builder that ended without changing anything (and isn't
+        # repeating work another job did, asked above) is told why it isn't done and carries on, at most MAX_CONTINUATIONS times,
+        # before no_change_stop asks the person. Not when it said its edits were blocked (a retry can't help), in a fix attempt,
+        # or when a helper machine ran it.
+        single_run = not committing_only and not (job.get("type") == "feature-plan" and job.get("approved"))
+        if (not already_stopped and not changed_now and single_run and remote_result is None and not is_debug
+                and os.environ.get("AI_DEBUG_CHILD") != "1" and job.get("type") not in NO_CHANGE_EXEMPT_TYPES):
+            while (not changed_now and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
+                   and not any(w in str((task_output or {}).get("summary") or "").lower() for w in BLOCKED_EDIT_WORDS)):
+                reason = job.get("builder_stopped_because") or continuation_reason(task_output)
+                job["continuations"] = int(job.get("continuations") or 0) + 1
+                job["continuation"] = {"reason": reason, "attempt": job["continuations"]}
+                write_json(job_path, job)
+                print(f"      - The build ended without changing anything ({reason[:160]}). Carrying on "
+                      f"({job['continuations']} of {MAX_CONTINUATIONS})...", flush=True)
+                try:
+                    build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(job_path, resume=False))
+                except BuilderClarificationNeeded as clarification:
+                    job = read_json(job_path)
+                    if answer_without_person(job, clarification.question, "builder") is not None:
+                        job["status"] = "executing"
+                        write_json(job_path, job)
+                        continue
+                    job.pop("continuation", None)
+                    mark_human_needed(job_path, job, clarification.question)
+                    update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                    return
+                job = read_json(job_path)
+                if isinstance(task_output, dict) and task_output.get("summary"):
+                    job["builder_summary"] = task_output["summary"]
+                post_state = get_repo_state()
+                ai_modified = [f for f in post_state["modified"]
+                               if (f not in pre_state["modified"] or f in carried) and not builder_check.is_ignored_tool_path(f)]
+                ai_untracked = [f for f in post_state["untracked"]
+                                if (f not in pre_state["untracked"] or f in prior_job_untracked) and not builder_check.is_ignored_tool_path(f)]
+                job["ai_modified_files"] = sorted(set(job.get("ai_modified_files") or []) | set(ai_modified))
+                job["ai_untracked_files"] = sorted(set(job.get("ai_untracked_files") or []) | set(ai_untracked))
+                changed_now = sorted(f for f in ((set(ai_modified) - carried) | set(ai_untracked) | touched_this_run
+                                                 | set(files_changed_between(pre_hashes, dirty_file_hashes(ROOT))))
+                                     if not builder_check.is_ignored_tool_path(f))
+                if project_config_hash(ROOT) != pre_config:
+                    changed_now = sorted({*changed_now, PROJECT_CONFIG_FILE})
+            if job.pop("continuation", None) is not None:  # only for the run that asked it to carry on
+                write_json(job_path, job)
         stop = "" if already_stopped else no_change_stop(job, changed_now, debug_attempt=os.environ.get("AI_DEBUG_CHILD") == "1")
         if stop:
             print(f"\n⚠️ {stop}")

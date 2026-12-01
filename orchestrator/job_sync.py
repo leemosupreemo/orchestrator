@@ -52,6 +52,7 @@ EXTRA_JOB_FIELDS = (
     "discovered_in", "follow_up_to", "supersedes",
     "intake_measures",  # how making it went (intake.measures)
     "scope_check",  # the planner's "no app change" check and the person's answer (intake.planner_scope_gate)
+    "continuations", "builder_stopped_because",  # carrying on after a builder ended early (worker_run.MAX_CONTINUATIONS)
     "verification_required", "plan_approval",  # what the architect had to approve, and the approval of the plan as it is (oversight)
 )
 

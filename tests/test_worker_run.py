@@ -426,9 +426,9 @@ class WorkerRunTests(unittest.TestCase):
         ]
         for output, files, success, outcome in cases:
             with self.subTest(output=output, success=success), \
-                 self.pipeline(self.feature_job(), results=[(success, success, Path('summary'), output)],
+                 self.pipeline(self.feature_job(), results=[(success, success, Path('summary'), output)] * 3,  # it carries on twice first
                                states=[{'modified': [], 'untracked': []}, {'modified': files, 'untracked': []},
-                                       {'modified': [], 'untracked': []}]) as (path, calls), \
+                                       {'modified': [], 'untracked': []}] + [{'modified': [], 'untracked': []}] * 6) as (path, calls), \
                  patch.object(worker, 'checkpoint_task'):
                 worker.execute_job(path)
                 job = worker.read_json(path)
@@ -438,6 +438,7 @@ class WorkerRunTests(unittest.TestCase):
                 elif outcome == 'not implemented':  # nothing failed: say so and wait, rather than "fixing" passing code
                     self.assertEqual((job['completed_task_indices'], job['status']), ([], 'human-needed'))
                     self.assertIn(outcome, job['last_error'])
+                    self.assertIn('asked to carry on 2 times', job['last_error'])  # persistent execution slice 2
                     self.assertEqual(job['unverified_task']['label'], 'Task 1')
                     calls['debug'].assert_not_called()
                     self.assertIn('Nothing failed, so no fix attempt is started', self.output.getvalue())
