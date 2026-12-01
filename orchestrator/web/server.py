@@ -5311,12 +5311,13 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     spec += block
 
     # Attachments: logs chosen from the recent list, and files uploaded just now (or for an earlier job). Both live in the
-    # runtime folder. Any job pastes the end of a log in (logs can be added to any job); anything else attached is a file
-    # to open, however it ends (a .md spec isn't a log). Files of the project itself come as `project_files`, from the
-    # list the form offered (context_files), and are referred to where they are.
+    # runtime folder. A log chosen from the recent list is pasted in for any job (logs can be added to any job); an uploaded
+    # file is pasted as a log only in a bug report or tests job, and is otherwise a file to open, however it ends (a .md
+    # spec isn't a log). Files of the project itself come as `project_files`, from the list the form offered
+    # (context_files), and are referred to where they are.
     log_rels = [str(p) for p in (params.get("logs") or []) if isinstance(p, str)][:10]
     file_rels = [str(p) for p in (params.get("files") or []) if isinstance(p, str)][:10]
-    as_log = lambda rel: job_type != "quick" and new_job_form.upload_kind(rel) == "log"
+    as_log = lambda rel: job_type in ("bug", "coverage") and new_job_form.upload_kind(rel) == "log"
     logs, files = [], []
     for rel in log_rels + [r for r in file_rels if as_log(r)]:
         path = runtime_file(root, rel)
@@ -9098,6 +9099,13 @@ class UIHandler(BaseHTTPRequestHandler):
             for job in jobs:
                 job["active_run"] = job["id"] in running
             self._json({"jobs": jobs})
+        elif method == "POST" and parts == ["new-job", "suggest"]:
+            # Instant context suggestions for the request being typed (intake.py): rules only, no AI, nothing attached
+            from orchestrator import intake
+            body = self._body()
+            shown = [str(c) for c in (body.get("shown") or []) if isinstance(c, str)][:20]
+            self._json(intake.suggest(str(body.get("text") or "")[:20_000], shortcut=str(body.get("shortcut") or "freestyle"),
+                                      shown=shown, product_defined=body.get("product_defined") is not False))
         elif method == "GET" and parts == ["new-job", "unfinished"]:
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests

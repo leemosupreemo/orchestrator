@@ -101,7 +101,7 @@ class PageTests(unittest.TestCase):
         app = (ROOT / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
         self.assertIn("#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}", app)
         self.assertIn("api(`tests/gap-brief?path=", app)
-        self.assertIn("Object.assign(st.v, { summary: st.gap.area, details: st.gap.spec, test_cases: st.gap.test_cases })", app)
+        self.assertIn("Object.assign(st.v, { summary: st.gap.summary || `Add tests for ${st.gap.area}`, subsystems: st.gap.area, details: st.gap.spec, test_cases: st.gap.test_cases })", app)
         self.assertIn('query.set("feature", st.gap.feature)', app)
         self.assertIn("Prefilled for <span class=\"mono\">", app)
         server = (ROOT / "orchestrator/web/server.py").read_text(encoding="utf-8")

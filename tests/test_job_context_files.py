@@ -75,10 +75,9 @@ class FormTests(unittest.TestCase):
     APP = (STATIC / "app.js").read_text()
 
     def test_every_kind_of_job_offers_files_and_the_project_menu(self):
-        form = self.APP[self.APP.index("pages.new = async"):self.APP.index("const mine = () =>")]
-        self.assertIn("${projectFilePickerHtml(contextGroups)}", form)           # in every upload box
-        self.assertIn('${contextBox()}', form.split('case "feature"')[1].split('case "design"')[0])
-        self.assertEqual(form.split('case "freestyle"')[1].count("${contextBox()}"), 2)  # freestyle and quick change
+        form = self.APP[self.APP.index("pages.new = async"):self.APP.index("const FEATURE_STATUS")]
+        self.assertIn("${projectFilePickerHtml(contextGroups)}", form)           # in the upload box
+        self.assertEqual(form.count("${contextBox()}"), 1)                       # one box for every kind of job, drawn once
         submit = self.APP[self.APP.index("const params = { type: st.type"):]
         self.assertIn('files: mine().filter((u) => u.source !== "project").map((u) => u.path)', submit)
         self.assertIn('project_files: mine().filter((u) => u.source === "project").map((u) => u.path)', submit)

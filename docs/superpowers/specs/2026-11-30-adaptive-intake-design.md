@@ -1,6 +1,6 @@
 # Adaptive intake: one request, context when it helps, an explicit output scope
 
-Status: **reviewed, decisions recorded** (2026-11-30). **Slice 1 built** (`pages.new` in `app.js`: `CAPS`, `SHORTCUT_CAPS`; `new_job_form._other_context`; `tests/test_new_job_form.py`). Built differently from the text below: the bug-list button is part of the Bug shortcut only (it isn't in Add context), and "More detail" is a context of its own, shown when a brief is prefilled. See **Decisions** at the end.
+Status: **reviewed, decisions recorded** (2026-11-30). **Slice 2 built** (`orchestrator/intake.py`, `POST new-job/suggest`, `tests/test_intake.py`; several bugs are offered as **Use Bug fix**, which switches the shortcut so the existing split runs). **Slice 1 built** (`pages.new` in `app.js`: `CAPS`, `SHORTCUT_CAPS`; `new_job_form._other_context`; `tests/test_new_job_form.py`). Built differently from the text below: the bug-list button is part of the Bug shortcut only (it isn't in Add context), and "More detail" is a context of its own, shown when a brief is prefilled. See **Decisions** at the end.
 
 The governing rule is the one progressive decomposition uses, applied at the front door: **minimum necessary structure at
 intake**. The person says what they want in their own words. Orchestrator adds the context controls that would help, asks

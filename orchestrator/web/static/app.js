@@ -8759,7 +8759,7 @@ pages.new = async (_, query) => {
   // it picks how the job is planned and shows the context that kind of work usually needs; "Add context" adds any other
   // context to any job. The request, attachments and links are drawn once, so changing the shortcut never loses them.
   const st = { type: JOB_TYPE_INFO.some(([v]) => v === wanted) ? wanted : "freestyle", attachments: [], uploading: 0, logs: new Set(), recent: null, testCases: null,
-    added: new Set(),
+    added: new Set(), suggest: null, dismissed: new Set(),
     v: { summary: query.get("summary") || query.get("area") || "", details: query.get("spec") || "", audience: "", outcome: "", acceptance: "", constraints: "", repro: "", expected: "", vibe: "existing", customVibe: "", subsystems: "", test_cases: query.get("test_cases") || "", url: "" } };
 
   // "Add tests" on an untested file (Tests page): prefill the job from the file itself (orchestrator/gap_brief.py).
@@ -8862,6 +8862,45 @@ pages.new = async (_, query) => {
       + (st.uploading ? `<span class="muted">Uploading…</span>` : "");
   };
 
+  // A new feature or design is planned against who it's for and what version 1 won't do; offer to write that down first.
+  // Shown for Feature and Design, and for any request the suggestions read as something new (intake.py).
+  const renderNudge = () => {
+    const nudge = undefinedProduct && !skipped() && (st.type === "feature" || st.type === "design" || st.suggest?.product_nudge);
+    $("#nj-discovery").innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
+      <div class="muted">Plans are much better when the AI knows. Say it in a few sentences, let it draft one from this project, or import a PRD you already have.</div>
+      <div class="row"><a class="btn small primary" href="#/product">Define the product first</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
+    $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; $("#nj-discovery").innerHTML = ""; });
+  };
+  // Suggested context (adaptive intake slice 2, orchestrator/intake.py): rules, no AI, as the request is typed. Each is a
+  // chip to tap or dismiss; nothing is added or attached by itself.
+  const suggestHtml = () => {
+    const s = st.suggest;
+    if (!s) return "";
+    const on = new Set(shown());
+    const offered = (s.suggestions || []).filter((x) => !on.has(x.cap) && !st.dismissed.has(x.cap)).map((x) => {
+      const name = CAPS.find(([id]) => id === x.cap)?.[1];
+      return name ? `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(name)}</button><button type="button" data-nj-dismiss="${esc(x.cap)}" aria-label="Not needed: ${esc(name)}">✕</button></span>` : "";
+    }).join("");
+    const bugs = s.several_bugs && st.type !== "bug" ? `<div class="notice" role="note">This looks like several problems. With <strong>Bug fix</strong>, each becomes its own job. <button type="button" class="btn small" data-nj-use-bug>Use Bug fix</button></div>` : "";
+    return (offered ? `<div class="row gap-8 wrap align-center"><span class="muted">Suggested</span>${offered}</div>` : "") + bugs;
+  };
+  const showSuggestions = () => { const box = $("#nj-suggest"); if (box) box.innerHTML = suggestHtml(); };
+  let suggestTimer = 0, suggestSeq = 0;
+  const askSuggestions = () => {
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(async () => {
+      const seq = ++suggestSeq;
+      const text = $("#nj-request-box")?.value || "";
+      let out = null;
+      if (text.trim().length >= 8) {
+        try { out = await api("new-job/suggest", { method: "POST", body: { text, shortcut: st.type, shown: shown(), product_defined: !undefinedProduct } }); }
+        catch { return; }  // an older server: no suggestions
+      }
+      if (seq !== suggestSeq) return;
+      st.suggest = out; showSuggestions(); renderNudge();
+    }, 400);
+  };
+
   let renderSeq = 0;
   const render = async () => {
     const seq = ++renderSeq;
@@ -8871,12 +8910,7 @@ pages.new = async (_, query) => {
       st.areas = [...new Set(cases.map((c) => c.area).filter(Boolean))];
     }
     if (seq !== renderSeq || !$("#nj-fields")) return;
-    // A feature or design is planned against who it's for and what version 1 won't do; offer to write that down first.
-    const nudge = undefinedProduct && !skipped() && (st.type === "feature" || st.type === "design");
-    $("#nj-discovery").innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
-      <div class="muted">Plans are much better when the AI knows. Say it in a few sentences, let it draft one from this project, or import a PRD you already have.</div>
-      <div class="row"><a class="btn small primary" href="#/product">Define the product first</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
-    $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; $("#nj-discovery").innerHTML = ""; });
+    renderNudge();
     const gapNote = st.gap && st.type === "coverage" ? `<div class="notice">Prefilled for <span class="mono">${esc(st.gap.path)}</span>: what it is, how to test it, the tests to follow, where new ones go and when it's done${st.gap.test_cases ? ", plus matching test cases" : ""}${st.gap.feature ? " and its feature" : ""}. Change anything you like.</div>` : "";
     const fromShortcut = new Set(SHORTCUT_CAPS[st.type] || []);
     $("#nj-fields").innerHTML = gapNote + ids.map((id) => {
@@ -8888,6 +8922,7 @@ pages.new = async (_, query) => {
     $("#nj-add-context").innerHTML = more.length ? `<select class="inline-select" id="nj-add-context-select" aria-label="Add context">
       <option value="">Add context…</option>${more.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select>` : "";
     $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
+    showSuggestions();
     $("select[name=vibe]")?.addEventListener("change", (e) => { $("#nj-custom-vibe").hidden = e.target.value !== "other"; });
     $("#nj-import-tc-btn")?.addEventListener("click", async () => {
       const cases = await loadTestCases();
@@ -8956,6 +8991,7 @@ pages.new = async (_, query) => {
           `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}
         </div>
         <small class="hint-text">For more specific work: each shows the details that kind of job usually needs. Tap again to clear it.</small></div>
+      <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
       <div id="nj-add-context"></div>
@@ -8985,16 +9021,25 @@ pages.new = async (_, query) => {
         const heading = $("#page-title");
         if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
         await render();
+        askSuggestions();
       }));
+      $("#nj-request-box")?.addEventListener("input", askSuggestions);
       form().addEventListener("change", async (e) => {
         if (e.target.id !== "nj-add-context-select" || !e.target.value) return;
         capture(); st.added.add(e.target.value); await render();
         form().querySelector(`[data-cap="${e.target.value}"] input, [data-cap="${e.target.value}"] textarea, [data-cap="${e.target.value}"] select`)?.focus();
       });
       form().addEventListener("click", async (e) => {
-        const drop = e.target.closest("[data-nj-drop-cap]");
-        if (!drop) return;
-        capture(); st.added.delete(drop.dataset.njDropCap); await render();
+        const drop = e.target.closest("[data-nj-drop-cap]"), take = e.target.closest("[data-nj-suggest]");
+        const dismiss = e.target.closest("[data-nj-dismiss]"), useBug = e.target.closest("[data-nj-use-bug]");
+        if (drop) { capture(); st.added.delete(drop.dataset.njDropCap); await render(); }
+        if (take) { capture(); st.added.add(take.dataset.njSuggest); await render(); }
+        if (dismiss) { st.dismissed.add(dismiss.dataset.njDismiss); showSuggestions(); }
+        if (useBug) {
+          capture(); st.type = "bug";
+          form().querySelectorAll("input[name=type]").forEach((r) => { r.checked = r.value === "bug"; });
+          await render();
+        }
       });
       links.wire(form().querySelector("#nj-links"));
       // Files, project files and earlier jobs' files: one list for the request, wired once.
@@ -9041,6 +9086,7 @@ pages.new = async (_, query) => {
       updateFeatureMeasurement();
       chips();
       await render();
+      askSuggestions();  // a prefilled request gets its suggestions too
       $("#nj-request-box")?.focus({ preventScroll: true });
       // Several bugs from a file (a list, notes, an exported email or CSV): its text goes in the box and, when it holds more
       // than one bug, straight on to separating them, so the next thing you see is the list to check. A file dropped on the
