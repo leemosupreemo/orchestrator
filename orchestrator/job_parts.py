@@ -9,9 +9,14 @@ parts: the job's own first story (Part 1, when it records `story`) and the jobs 
     planning  "Planning"                  a plan is being made for it (`planning_since`, recent)
     later     "Planned for later"         its story's slice is Later
     feedback  "Waiting for your feedback" planned, or asking a question, and waiting on the person
-    building  the job's own label         being built or reviewed
-    complete  "Complete"
+    building  the job's own label         being built or reviewed (or built, with parts of its own still open)
+    complete  "Complete"                  built, and when it has parts of its own, its whole outcome complete
     set_aside "Set aside"                 discarded or archived without completing: no longer required
+    blocked   "Waits for a job that can't be found" / "… wait for each other"   it can never start as things are
+    missing   "This part can't be found"  named by its job but not on this computer: still required, never dropped
+
+A dependency waits for the job's whole outcome (`outcome_done`), with one exception: a part that depends on the job it
+belongs to waits only for that job's own first story (Part 1, its `status`), since the job's outcome includes the part.
 
 The outcome is complete when every required part is complete, every requirement the job owns is fulfilled (its part is
 complete and its review judged its criteria Met), final verification passed on the integrated code
@@ -26,6 +31,7 @@ import time
 from typing import Any, Callable
 
 WAVE_CAP = 3                 # parts planned at once for one job
+DEPTH_LIMIT = 8              # nesting followed when working out an outcome; deeper (or a loop) counts as not done
 PLANNING_STALE = 45 * 60     # a planning run older than this has died; the part is ready again (by hand)
 COMPLETE, SET_ASIDE = "completed", ("discarded", "archived")
 
@@ -47,21 +53,81 @@ def numbers(job: dict[str, Any]) -> dict[str, int]:
     return found
 
 
-def _waiting_on(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[str]:
-    return [d for d in part.get("depends_on") or [] if (find(str(d)) or {}).get("status") != COMPLETE]
+def _ids(job: dict[str, Any]) -> set[str]:
+    """The ids a job answers to: its own, and the waiting part's it replaced."""
+    return {str(i) for i in (job.get("job_id"), job.get("replaces")) if i}
+
+
+def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> bool:
+    """Whether the job's outcome is done: built, and when it has parts, its whole outcome complete (every part, its
+    requirements and its final verification). A loop of parents, or nesting past DEPTH_LIMIT, is not done (fails closed)."""
+    if not job or str(job.get("status") or "") != COMPLETE:
+        return False
+    if not has_parts(job):
+        return True
+    key = str(job.get("job_id") or "")
+    if key in _seen or len(_seen) >= DEPTH_LIMIT:
+        return False
+    out = outcome(job, find, _seen=_seen + (key,))
+    return bool(out and out["complete"])
+
+
+def _depends_on_its_job(part: dict[str, Any], dep: dict[str, Any]) -> bool:
+    """`dep` is the job this part belongs to (it lists the part among its parts)."""
+    return bool(_ids(part) & set(part_ids(dep)))
+
+
+def _dep_done(part: dict[str, Any], dep: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...]) -> bool:
+    if _depends_on_its_job(part, dep):
+        return str(dep.get("status") or "") == COMPLETE   # its job's own first story: a milestone, not the whole outcome
+    return outcome_done(dep, find, _seen)
+
+
+def _waiting_on(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> list[str]:
+    return [str(d) for d in part.get("depends_on") or [] if not (dep := find(str(d))) or not _dep_done(part, dep, find, _seen)]
+
+
+def _in_loop(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> bool:
+    """Whether following `depends_on` from this part comes back to it: those parts wait for each other forever."""
+    mine, stack, seen = _ids(part), [str(d) for d in part.get("depends_on") or []], set()
+    while stack and len(seen) < 200:
+        d = stack.pop()
+        if d in mine:
+            return True
+        if d in seen:
+            continue
+        seen.add(d)
+        dep = find(d)
+        if dep:
+            if _ids(dep) & mine:
+                return True
+            stack += [str(x) for x in dep.get("depends_on") or []]
+    return False
 
 
 def state(part: dict[str, Any], find: Callable[[str], dict[str, Any] | None], numbered: dict[str, int],
-          own_label: str = "", now: float | None = None) -> dict[str, str]:
-    """{"key", "label"} for one part. `own_label` is the part's own job state label, used while it's being built."""
+          own_label: str = "", now: float | None = None, _seen: tuple[str, ...] = (), own: bool = False) -> dict[str, str]:
+    """{"key", "label"} for one part. `own_label` is the part's own job state label, used while it's being built. `own`:
+    the job's own first story (Part 1), complete once built (its parts are the rest of the job, not part of Part 1)."""
     now = time.time() if now is None else now
     status = str(part.get("status") or "")
     if status == COMPLETE:
-        return {"key": "complete", "label": "Complete"}
+        if own or outcome_done(part, find, _seen):
+            return {"key": "complete", "label": "Complete"}
+        key = str(part.get("job_id") or "")
+        nested = (outcome(part, find, now=now, _seen=_seen + (key,))
+                  if has_parts(part) and key not in _seen and len(_seen) < DEPTH_LIMIT else None)
+        return {"key": "building", "label": f"Its own parts: {nested['headline'][0].lower() + nested['headline'][1:]}" if nested
+                else "Can't be worked out: its parts loop back to it or nest too deep."}
     if status in SET_ASIDE:
         return {"key": "set_aside", "label": "Set aside"}
     if status == "backlog":
-        open_deps = _waiting_on(part, find)
+        if _in_loop(part, find):
+            return {"key": "blocked", "label": "Can't start: these parts wait for each other. Change what one of them waits for."}
+        missing = [d for d in part.get("depends_on") or [] if not find(str(d))]
+        if missing:
+            return {"key": "blocked", "label": f"Can't start: it waits for a job that can't be found ({missing[0]})."}
+        open_deps = _waiting_on(part, find, _seen)
         if open_deps:
             first = open_deps[0]
             name = f"Part {numbered[first]}" if first in numbered else ((find(first) or {}).get("title") or "another part")
@@ -89,7 +155,7 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
+def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], _seen: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
     fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
@@ -109,7 +175,8 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
         if rid in owners:
             pid, part = owners[rid]
             row["owner"] = numbered.get(pid)
-            if str(part.get("status") or "") != COMPLETE:
+            done = str(part.get("status") or "") == COMPLETE if part is job else outcome_done(part, find, _seen)
+            if not done:
                 row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.")
             else:
                 ok, why = _review_evidence(part)
@@ -161,7 +228,8 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
 
 
 def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
-            own_label: Callable[[dict[str, Any]], str] = lambda part: "", now: float | None = None) -> dict[str, Any] | None:
+            own_label: Callable[[dict[str, Any]], str] = lambda part: "", now: float | None = None,
+            _seen: tuple[str, ...] = ()) -> dict[str, Any] | None:
     """The job's outcome status, or None for a job without parts: each part (number, title, state, what it waits for),
     each requirement and its evidence (`fulfilment`), the final verification, and the headline. `complete` only when
     all four hold: every required part complete, every requirement fulfilled, final verification passed on the
@@ -174,19 +242,22 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     rows = []
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in ids]
     for pid, part in entries:
-        if part is None:
+        if part is None:  # named but not found (deleted, or not synced here yet): still required, never dropped
+            rows.append({"id": pid, "number": numbered.get(pid), "title": pid, "state": "missing",
+                         "label": "This part can't be found. Restore it, or set its work aside on purpose.",
+                         "waits_for": [], "own": False, "serves": True})
             continue
-        st = state(part, find, numbered, own_label(part), now)
+        st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job)
         story = part.get("story") if isinstance(part.get("story"), dict) else {}
         rows.append({"id": pid, "number": numbered.get(pid), "title": story.get("title") if part is job
                      else part.get("title") or pid, "state": st["key"], "label": st["label"],
-                     "waits_for": [d for d in _waiting_on(part, find)], "own": part is job,
+                     "waits_for": [d for d in _waiting_on(part, find, _seen)], "own": part is job,
                      # a part that owns none of the job's requirements may not serve it (a fix part needn't own one)
                      "serves": not (owned_ids and story and not story.get("covers") and not str(story.get("id") or "").startswith("fix-"))})
     required = [r for r in rows if r["state"] != "set_aside"]
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)
-    reqs = fulfilment(job, find)
+    reqs = fulfilment(job, find, _seen)
     gaps = [r for r in reqs if r["state"] != "fulfilled"]
     check = verification(job, now)
     complete = parts_complete and not gaps and check["state"] == "passed"

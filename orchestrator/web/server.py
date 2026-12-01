@@ -5437,6 +5437,13 @@ def build_plan_epic(params: dict[str, Any], root: Path) -> list[str]:
                           "branch_mode": "new", "no_dispatch": True}, root)
 
 
+def _only_free_models(models: Any) -> bool:
+    """A job's allowed models are all free ones (how a free-only job is recorded: new_job.py keeps only free models)."""
+    from orchestrator.scripts.model_registry import get_model
+    ids = [str(m) for m in models or [] if m] if isinstance(models, list) else []
+    return bool(ids) and all((meta := get_model(m)) is not None and meta.cost_factor == 0.0 for m in ids)
+
+
 def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> list[str]:
     """Plan work an earlier job left for later. It follows that job's branch choice: work that builds on commits made on the
     current branch can't start from the base branch."""
@@ -5450,9 +5457,11 @@ def _plan_deferred_slice(job_id: str, waiting: dict[str, Any], root: Path) -> li
             break
     # A part of a YOLO job is YOLO too: planned, taken in and built without stopping, as its job was
     yolo = bool(waiting.get("yolo") or waiting.get("is_yolo") or parent.get("yolo") or parent.get("is_yolo"))
+    # and a part of a free-only job is free-only: its job asked for free models, or may use only free ones
+    free = bool(waiting.get("free") or parent.get("free") or _only_free_models(parent.get("allowed_models")))
     argv = build_new_job({"type": "feature", "summary": str(waiting.get("title") or waiting.get("summary") or "")[:500],
                           "spec": str(waiting.get("description") or waiting.get("summary") or ""),
-                          "feature": waiting.get("feature") or "", "no_dispatch": not yolo, "yolo": yolo,
+                          "feature": waiting.get("feature") or "", "no_dispatch": not yolo, "yolo": yolo, "free": free,
                           "branch_mode": "current" if parent.get("branch_mode") == "current" else "new"}, root)
     return argv + ["--replaces", job_id]
 
