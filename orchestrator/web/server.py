@@ -9449,6 +9449,12 @@ class UIHandler(BaseHTTPRequestHandler):
                         raise UIError(f"Couldn't read the request: {exc}", HTTPStatus.BAD_GATEWAY)
 
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
+        elif method == "GET" and parts == ["activity", "measures"]:
+            # How jobs are running toward their outcomes (execution_measures), over every job here, active and archived
+            from orchestrator import execution_measures
+            jobs = [read_json_file(p) for folder in (jobs_dir(root), jobs_dir(root) / "archive") if folder.is_dir()
+                    for p in sorted(folder.glob("*.json")) if not re.search(r"_task_\d+$", p.stem)]
+            self._json(execution_measures.measures(jobs))
         elif method == "GET" and parts == ["new-job", "measures"]:
             # How New job is doing (intake gap 19), over every job it made here, active and archived
             from orchestrator import intake

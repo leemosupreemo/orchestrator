@@ -17026,6 +17026,25 @@ function answersSlug(draft) {
   return (draft.answers?.name || "your-project").trim().replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "your-project";
 }
 
+// How jobs are running toward their outcomes (execution_measures, GET activity/measures): pauses avoided, the person's
+// interventions, carrying on instead of stopping, and verified outcomes.
+function executionMeasuresHtml(m) {
+  if (!m?.jobs) return `<p class="muted">No jobs yet.</p>`;
+  const hrs = (n) => (n == null ? "—" : n < 1 ? `${Math.round(n * 60)} min` : n < 48 ? `${Math.round(n * 10) / 10} h` : `${Math.round(n / 24)} days`);
+  const rows = [
+    ["Questions answered without stopping", m.pauses_avoided],
+    ["Answered by YOLO", m.yolo_answers],
+    ["Your answers and approvals", m.person_interventions],
+    ["Times a builder was told to carry on", m.continuations],
+    ["Plans the Senior Architect reviewed twice", m.architect_second_rounds],
+    ["Outcomes verified", m.outcomes_verified],
+    ["Final checks that failed", m.final_checks_failed],
+    ["Typical time to a verified outcome", hrs(m.median_hours_to_verified)],
+    ["Your interventions per verified outcome", m.median_interventions_per_verified ?? "—"],
+  ];
+  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>`;
+}
+
 pages.activity = async () => {
   const running = state.runs.filter((r) => r.running && !isBackgroundRun(r));
   const finished = state.runs.filter((r) => !r.running && !isBackgroundRun(r));
@@ -17041,7 +17060,16 @@ pages.activity = async () => {
       ${finished.length || !earlier.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${finished.length || ""}</span></div><div class="list">${finished.map(runItem).join("") || `<div class="empty">Nothing has run yet. Start one with New job, or run your tests from Tests.</div>`}</div></section>` : ""}
       ${earlier.length ? `<section class="card"><div class="card-h"><h2>Earlier runs</h2><span class="count">${earlier.length}</span></div>
         <div class="list" id="earlier-runs">${earlier.map((r, n) => n < 10 ? earlierRow(r) : earlierRow(r).replace("<a ", "<a hidden ")).join("")}</div>
-        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}`,
+        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}
+      <details class="fold mt-16" id="execution-measures"><summary class="linklike muted">How jobs are running</summary><div class="card card-b mt-8" id="execution-measures-body"><span class="muted">Loading…</span></div></details>`,
+    after: () => {
+      $("#execution-measures")?.addEventListener("toggle", async (e) => {
+        if (!e.target.open || e.target.dataset.loaded) return;
+        e.target.dataset.loaded = "1";
+        try { $("#execution-measures-body").innerHTML = executionMeasuresHtml(await api("activity/measures")); }
+        catch (err) { $("#execution-measures-body").textContent = err.message; }
+      });
+    },
   };
 };
 

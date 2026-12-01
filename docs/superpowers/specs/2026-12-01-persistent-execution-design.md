@@ -1,6 +1,6 @@
 # Persistent goal execution and intelligent escalation
 
-Status: **slices 1–3 built** (2026-12-01); slice 4 (measures) planned. Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
+Status: **all four slices built** (2026-12-01). Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
 agents shouldn't stop early, ask needless permission or treat intermediate progress as completion; Orchestrator keeps going
 toward the approved outcome until it is verified or a legitimate stop occurs. Reuse the existing loops; no new engine.
 
@@ -66,3 +66,12 @@ and a part in review says it's one part of its job (`tests/test_status_notificat
 
 Not changed: previews were already non-blocking (only merging needs the person), so no wording was needed there; "Job
 Complete: FAILED" stays as it is (a failed build is a failure whatever the job).
+
+## Slice 4 as built
+
+`execution_measures.measures` over the jobs' own records (no new fields, no model call): pauses avoided, YOLO answers, the
+person's interventions, continuations, second architect rounds, verified outcomes and failed final checks, time to a verified
+outcome and interventions per verified outcome. Under **How jobs are running** on Activity (`tests/test_execution_measures.py`).
+
+Not measured: model cost (runs don't record a price), rework beyond fix attempts, and "unnecessary" pauses as such (a pause the
+person answered can't be told apart from a needed one; routed answers are the pauses avoided).
