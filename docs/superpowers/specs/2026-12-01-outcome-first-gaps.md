@@ -176,5 +176,11 @@ A static review after "all built" found six real gaps; each is now covered by `t
 | Final verification | Passed an unreadable verdict, a "can't tell" and left-out criteria (it read `needs_changes` and errors) | Approving verdict, no blockers, nothing unmet, every criterion Met (`review_failures`) |
 
 Still open: a whole-change review *skipped* because the job predates `outcome_base` doesn't fail the check (it isn't a verdict;
-the page says it was skipped). The no-change rules are phrase patterns: a request that implies no change in other words is
-still caught only by Continue's reading.
+the page says it was skipped).
+
+**Wording the phrase rules miss** (added after): the feature planner, which reads every freestyle request anyway, now says
+what it asks the job to make (`execution_scope`). A request it reads as a mockup, tests or report only, whose scope nobody
+settled, waits for the person with four choices, even in YOLO (`intake.planner_scope_gate`, `server.answer_scope`;
+`tests/test_planner_scope_gate.py`). Nothing is built before planning, so this is still before any code changes. The planner
+can misread too, but the cost of that is one question, not a wrong build. Not checked against a live planner yet: whether
+models fill the new field reliably shows only in real runs (a missing field means no gate, as before).

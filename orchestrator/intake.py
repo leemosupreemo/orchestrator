@@ -306,6 +306,25 @@ def scope_hint(text: str) -> str:
     return ""
 
 
+# The planner's backstop (after the phrase rules and Continue): the feature planner says what the request asks the job to
+# make (`execution_scope` in its plan). When it says no app change and nobody settled the scope, the job waits for the
+# person to say, even in YOLO (never answered automatically: it is a permission, not a detail).
+SCOPE_GATE_LABELS = {"mockup": "a mockup only", "tests": "tests only", "report": "an answer or report only"}
+
+
+def planner_scope_gate(freestyle: bool, planner_scope: Any, seen: dict[str, Any] | None, settled: bool = False) -> str:
+    """mockup, tests or report when a freestyle job must wait for the person's scope answer; "" otherwise."""
+    scope = str(planner_scope or "").strip().lower()
+    if not freestyle or settled or scope_answered(seen) or scope not in SCOPE_GATE_LABELS:
+        return ""
+    return scope
+
+
+def scope_gate_question(scope: str) -> str:
+    return (f"The planner read this as asking for {SCOPE_GATE_LABELS.get(scope, 'no change to the app')}, not a change to the app. "
+            "What should this job make?")
+
+
 def scope_answered(seen: dict[str, Any] | None) -> bool:
     return any(a.get("id") == "execution_scope" for a in (seen or {}).get("answers") or [] if isinstance(a, dict))
 

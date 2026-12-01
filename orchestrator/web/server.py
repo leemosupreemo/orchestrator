@@ -3303,6 +3303,43 @@ def related_work(root: Path, job: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+SCOPE_ANSWERS = {"production": "Change the app", "mockup": "A mockup only: no app code changed",
+                 "tests": "Tests only: no app code changed", "report": "An answer or report only: nothing changed"}
+
+
+def answer_scope(root: Path, path: Path, job: dict[str, Any], scope: str) -> dict[str, Any]:
+    """Settle what a job held by the planner's scope check makes (intake.planner_scope_gate), recorded on it (`scope_check`,
+    and the question in `clarification_history`, so it is never asked again). Change the app: its plan goes on, and a
+    YOLO job is approved as it would have been. A mockup or tests only: a Design or Tests job takes its place (linked by
+    `supersedes`) and it is archived. An answer or report only: it is archived and the page opens Ask AI (`ask`).
+    Returns what the endpoint does next: `launch` (action, params), `archive`, `ask`."""
+    check = job.get("scope_check") if isinstance(job.get("scope_check"), dict) else None
+    if not check or check.get("answer"):
+        raise UIError("This job isn't waiting for what it should make.", HTTPStatus.CONFLICT)
+    if scope not in SCOPE_ANSWERS:
+        raise UIError("Choose what this job should make.")
+    question = str(job.get("human_clarification_question") or "What should this job make?")
+    job["scope_check"] = {**check, "answer": scope, "answered_at": datetime.now().isoformat(timespec="seconds")}
+    job["clarification_history"] = list(job.get("clarification_history") or []) + [
+        {"question": question, "answer": SCOPE_ANSWERS[scope], "timestamp": datetime.now().isoformat(timespec="seconds"), "asker": "scope"}]
+    job["human_clarification_question"] = None
+    for key in ("clarification_asked_at", "clarification_run_id", "clarification_asker"):
+        job.pop(key, None)
+    request = str(check.get("request") or job.get("title") or "")
+    yolo = bool(job.get("yolo") or job.get("is_yolo"))
+    if scope == "production":
+        job["status"] = "planned"
+        write_json_file(path, job)
+        return {"ok": True, "scope": scope, **({"launch": ("approve", {"job": path.stem})} if yolo else {})}
+    write_json_file(path, job)
+    if scope == "report":
+        return {"ok": True, "scope": scope, "archive": True, "ask": request[:4000]}
+    params = {"type": "design" if scope == "mockup" else "coverage", "summary": request, "feature": str(job.get("feature") or ""),
+              "relation": {"kind": "supersedes", "job": path.stem}, "yolo": yolo,
+              **({"title": "Coverage expanding"} if scope == "tests" else {})}
+    return {"ok": True, "scope": scope, "archive": True, "launch": ("new_job", params)}
+
+
 def relate_info(root: Path, job_id: str) -> dict[str, Any]:
     """For New job started from a job's page: the job, and why new work can't be a part of it ("" when it can)."""
     from orchestrator import living_spec
@@ -9291,6 +9328,23 @@ class UIHandler(BaseHTTPRequestHandler):
             write_json_file(path, job)
             self._audit("outcome_decision", job=parts[1], op=op, target=target)
             self._json({"ok": True})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope-answer":
+            # The person's answer when the planner read a freestyle request as "no app change" (intake.planner_scope_gate)
+            if parts[1] in self.server.sessions.running_job_ids():
+                raise UIError("This job is running right now. Answer once it stops.", HTTPStatus.CONFLICT)
+            path = resolve_job_path(root, parts[1])
+            job = read_json_file(path)
+            out = answer_scope(root, path, job, str(self._body().get("scope") or ""))
+            if out.get("launch"):
+                action, params = out.pop("launch")
+                session = self._launch_run(action, params, root)
+                if action == "new_job":
+                    self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), fields=params.get("_fields"))
+                out["run"] = session.summary()
+            if out.pop("archive", False):  # after its replacement started, so the `supersedes` link found it here
+                archive_jobs(root, [parts[1]], set(self.server.sessions.running_job_ids()))
+            self._audit("scope_answered", job=parts[1], scope=job.get("scope_check", {}).get("answer"))
+            self._json(out)
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "relate":
             # New job started from a job's page (outcome-first A.4): which job, and whether new work could be a part of it
             self._json(relate_info(root, parts[1]))

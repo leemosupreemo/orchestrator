@@ -51,6 +51,7 @@ EXTRA_JOB_FIELDS = (
     # related work that isn't part of the job (job_lineage.RELATIONS)
     "discovered_in", "follow_up_to", "supersedes",
     "intake_measures",  # how making it went (intake.measures)
+    "scope_check",  # the planner's "no app change" check and the person's answer (intake.planner_scope_gate)
 )
 
 

@@ -7481,6 +7481,26 @@ function ownPartLabel(parts) {
   const own = !parts?.preview && (parts?.parts || []).find((p) => p.own);
   return own ? `Part ${own.number || 1} · ` : "";
 }
+// The planner read a freestyle request as "no app change" (intake.planner_scope_gate): the person says what the job makes,
+// with these four, never in free text (an answer that re-plans could be read the same way again). POST jobs/<id>/scope-answer.
+const SCOPE_CHOICES = [["production", "Change the app", "Its plan goes on as planned."],
+  ["mockup", "A mockup only", "A Design job takes its place; no app code changes."],
+  ["tests", "Tests only", "A Tests job takes its place; no app code changes."],
+  ["report", "An answer or report only", "Ask AI answers it; nothing changes, and this job is put away."]];
+function scopeAnswerHtml(jobId) {
+  return `<div class="stack gap-8 scope-answer">${SCOPE_CHOICES.map(([v, label, what]) => `<button type="button" class="btn" data-scope-answer="${esc(v)}" data-job="${esc(jobId)}"><strong>${esc(label)}</strong> <span class="muted">${esc(what)}</span></button>`).join("")}</div>`;
+}
+if (typeof document !== "undefined") document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-scope-answer]");
+  if (!el) return;
+  el.disabled = true;
+  try {
+    const out = await api(`jobs/${encodeURIComponent(el.dataset.job)}/scope-answer`, { method: "POST", body: { scope: el.dataset.scopeAnswer } });
+    if (out.ask) { openAskAi({ prompt: out.ask }); location.hash = "#/"; return; }
+    if (out.run && out.scope !== "production") { toast(`Started a ${out.scope === "mockup" ? "Design" : "Tests"} job in its place`); location.hash = `#/runs/${encodeURIComponent(out.run.id)}`; return; }
+    toast(out.run ? "Approved: it carries on" : "Its plan is ready for you to approve"); await route();
+  } catch (err) { toast(err.message, true); el.disabled = false; }
+});
 // ---- end job page links
 
 pages.job = async ([id]) => {
@@ -8144,7 +8164,7 @@ pages.job = async ([id]) => {
       <div class="card-b clarify-thread">
         ${visibleQuestions.length ? `
           ${clarificationThread(visibleQuestions)}
-          ${s.question ? `<form class="clarify-reply" id="clarify-reply" data-job="${esc(s.id)}">
+          ${s.question && job.clarification_asker === "scope" ? scopeAnswerHtml(s.id) : s.question ? `<form class="clarify-reply" id="clarify-reply" data-job="${esc(s.id)}">
             <div class="clarify-input-row">
               <label class="field clarify-field"><span class="sr-only">Your answer</span><textarea name="answer" rows="2" required placeholder="Your answer (Enter sends, Shift+Enter for a new line)"></textarea></label>
               <div class="clarify-buttons">

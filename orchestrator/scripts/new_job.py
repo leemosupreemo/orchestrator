@@ -1481,6 +1481,14 @@ def main(args_override: list[str] | None = None) -> None:
             paths = make_job_paths(job_id)
 
         status = "planned"
+        # The planner's backstop for "no change wanted" (intake.planner_scope_gate): it said this asks for a mockup, tests or a
+        # report only and nobody settled what the job makes. It waits for the person, even in YOLO; never answered for them.
+        from orchestrator import intake as intake_gate
+        scope_gate = "" if clarification else intake_gate.planner_scope_gate(
+            freestyle, (plan or {}).get("execution_scope"), intake_seen, settled=bool(((existing_job or {}).get("scope_check") or {}).get("answer")))
+        if scope_gate:
+            clarification = intake_gate.scope_gate_question(scope_gate)
+            print(f"      - Waiting for you: the planner read this as {intake_gate.SCOPE_GATE_LABELS[scope_gate]}.", flush=True)
         if clarification:
             status = "human-needed"
 
@@ -1580,11 +1588,15 @@ def main(args_override: list[str] | None = None) -> None:
         if existing_job and args.job_type == "feature":
             job["type"] = "feature-plan"
         
+        if scope_gate:
+            job["scope_check"] = {"planner_said": scope_gate, "request": str(args.summary or "")[:20_000], "at": now_iso()}
         if clarification:
             job["human_clarification_question"] = clarification
             job["clarification_asked_at"] = now_iso()
             job["clarification_run_id"] = os.environ.get("ORCHESTRATOR_RUN_ID") or job.get("clarification_run_id")
-            if verification and verification.get("status") in ("rejected", "concerns"):
+            if scope_gate:
+                job["clarification_asker"] = "scope"   # answered on the page with its four choices (POST jobs/<id>/scope-answer)
+            elif verification and verification.get("status") in ("rejected", "concerns"):
                 job["clarification_asker"] = "architect"
             else:
                 job["clarification_asker"] = "planner"

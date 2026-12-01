@@ -30,6 +30,7 @@ Required JSON schema:
 ...
   "constraints": ["string"],
   "risks": ["string"],
+  "execution_scope": "string: production | mockup | tests | report. What the REQUEST asks this job to make: production (the app's code changes) unless the request asks for no change to the app's code: only mockups or designs (mockup), only tests (tests), or only an answer, explanation, investigation or report (report)",
   "clarification_needed": "string (OPTIONAL: if you cannot form a solid plan without more info. Under 80 words: your recommendation, why you are blocked, and what each answer changes.)",
   "tasks": [
     {
