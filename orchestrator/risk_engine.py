@@ -84,6 +84,10 @@ SELF_RESOLVED_CONFLICT_RE = re.compile(
     re.IGNORECASE,
 )
 AUTHORITATIVE_CONFLICT_SOURCES = {"prd.md#not this", "docs/architecture.json", "user_request#constraint"}
+# A part of a bigger job inherits its job's constraints (progressive decomposition); its own assignment is more specific.
+INHERITED_SOURCE_RE = re.compile(r"\binherited\b", re.IGNORECASE)
+OWN_ASSIGNMENT_SOURCE_RE = re.compile(r"\b(?:assigned|assignment|final override|this part|own story|story-\d+|R-\d+)\b", re.IGNORECASE)
+NON_GOAL_RE = re.compile(r"\b(?:non-goals?|out of scope|not this|won'?t do|must not)\b", re.IGNORECASE)
 
 
 def _auto_resolve_repo_conflict(conflict: dict[str, Any]) -> tuple[bool, str, str]:
@@ -95,6 +99,13 @@ def _auto_resolve_repo_conflict(conflict: dict[str, Any]) -> tuple[bool, str, st
     desc = " ".join(str(conflict.get("description") or "").split()).strip()
     if src_a.lower() in AUTHORITATIVE_CONFLICT_SOURCES or src_b.lower() in AUTHORITATIVE_CONFLICT_SOURCES:
         return False, "", ""
+
+    # What a part inherited from its job against the part's own assignment: the part's own, more specific one wins.
+    # An inherited non-goal is the exception: it is how a job keeps its parts in scope, so that still needs a person.
+    for inherited, own in ((src_a, src_b), (src_b, src_a)):
+        if (INHERITED_SOURCE_RE.search(inherited) and OWN_ASSIGNMENT_SOURCE_RE.search(own) and not INHERITED_SOURCE_RE.search(own)
+                and not NON_GOAL_RE.search(f"{inherited} {desc}")):
+            return True, f"This part's own assignment ({own}) is followed over what it inherited from its job ({inherited}): {desc.rstrip('. ')}", own
 
     a_is_doc = bool(DOC_LABEL_SOURCE_RE.search(src_a))
     b_is_doc = bool(DOC_LABEL_SOURCE_RE.search(src_b))

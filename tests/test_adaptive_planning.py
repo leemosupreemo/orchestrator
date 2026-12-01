@@ -613,6 +613,24 @@ class PlannerBenchmarkEvaluationTests(unittest.TestCase):
         self.assertEqual(len(spec.get("resolved_conflicts") or []), 1)
         self.assertTrue(any("CamelotHills" in a["text"] for a in spec["assumptions"]))
 
+    def test_a_parts_own_assignment_wins_over_what_it_inherited_but_not_over_a_non_goal(self):
+        # Job 21's Part 4 (2026-11-30): its job's constraints said the Cotswold visit, its own assignment said the city.
+        def gate(source_a, description):
+            spec = living_spec.normalize({"pass": "spec", "title": "[Albion Cities] Enter Camelot", "intent": "Enter Camelot city",
+                                          "conflicts": [{"requirement_a": "Visit the Cotswold forge", "source_a": source_a,
+                                                         "requirement_b": "Visit the city merchant", "source_b": "user_prompt: assigned R-4 and final override",
+                                                         "description": description}]}, raw_input="Enter Camelot")
+            return risk_engine.evaluate(spec), spec
+        res, spec = gate("user_prompt: inherited constraints",
+                         "A single visit cannot have both destinations. The explicit child assignment and final override select the city.")
+        self.assertTrue(res["intent_gate_passed"])
+        self.assertEqual(spec["resolved_conflicts"][0]["resolved_by"], "user_prompt: assigned R-4 and final override")
+        self.assertTrue(any("own assignment" in a["text"] for a in spec["assumptions"]))
+        res, _ = gate("user_prompt: inherited non-goals", "The job says the city is out of scope for now.")
+        self.assertFalse(res["intent_gate_passed"])                         # a job's non-goal still needs a person
+        res, _ = gate("user_prompt: original request", "Which destination?")
+        self.assertFalse(res["intent_gate_passed"])                         # nothing inherited: unchanged
+
     def test_scenario_5_outdated_input_flags_stale_paths_and_records_real_candidates(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
