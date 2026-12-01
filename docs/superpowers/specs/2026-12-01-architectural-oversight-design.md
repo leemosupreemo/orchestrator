@@ -95,6 +95,9 @@ have (oversight review fixes: none under a mockup or tests job). Tests: `tests/t
 - **Reviews**: `review_ready` gets the approved architecture (reviewer rules); the final check's brief asks for coherence
   between parts (duplication, broken contracts, architecture drift); a replan can't drop an approved requirement id.
 
+Fixed after: while a checkpoint runs, the parts loop plans nothing more for that job (`oversight.checkpoint_running`); at
+first it planned the next wave on the very next tick. Found by the functional test of `parts_tick`.
+
 Not in this slice: "correct_implementation" doesn't make a fix part by itself (the person decides; a fix part from a checkpoint
 is slice 4's routing); YOLO doesn't resolve a blocker (never overridden automatically). Tests: `tests/test_checkpoints.py`.
 

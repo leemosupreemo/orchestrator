@@ -123,15 +123,20 @@ def last_checkpoint(parent: dict[str, Any]) -> dict[str, Any] | None:
     return found[-1] if found else None
 
 
+def checkpoint_running(parent: dict[str, Any], now: float | None = None) -> bool:
+    """A checkpoint started for this job and hasn't finished (or gone stale): its parts wait for it before more are planned."""
+    import time
+    running = parent.get("checkpoint_running")
+    return bool(running) and (time.time() if now is None else now) - float(running) < CHECKPOINT_STALE
+
+
 def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None) -> bool:
     """Whether to look at a consequential job's finished parts before planning more: it has CHECKPOINT_MIN_PARTS parts or
     more, a part was completed since the last checkpoint, and some part is ready to be planned now."""
-    import time
     from orchestrator import job_parts
     if len(job_parts.part_ids(parent)) < CHECKPOINT_MIN_PARTS or not job_parts.ready_wave(parent, find):
         return False
-    running = parent.get("checkpoint_running")
-    if running and (time.time() if now is None else now) - float(running) < CHECKPOINT_STALE:
+    if checkpoint_running(parent, now):
         return False
     done = _done_parts(parent, find)
     last = last_checkpoint(parent)

@@ -15,6 +15,9 @@ The orchestrator operates as a standalone CLI tool that can be integrated into a
 5.  **LLM Integration (`orchestrator/scripts/llm.py`)**: Provides a unified interface to multiple AI providers (Antigravity, Claude, OpenAI, Ollama).
 6.  **Job Management**: State is persisted in `.orchestrator/jobs/` as JSON files, allowing for asynchronous execution and recovery. How a job stops, recovers, is backed up and moves between computers: [Job recovery and ownership](job-recovery.md).
 7.  **Live Run Status & Timeline (`orchestrator/web/run_progress.py`, `orchestrator/web/run_timeline.py`)**: Streams worker phases, adaptive planning stages (`[spec]`), gate checkpoints (`[gate]`), and active model calls into the web UI's live status container and step timeline.
+8.  **Outcomes and parts (`orchestrator/job_parts.py`, `orchestrator/job_lineage.py`)**: A job's outcome is worked out when read, from its parts, their evidence and the final check (`scripts/final_check.py`); a part inherits what the job above owns, rules out and constrains, and its builder, reviewer and architect are told it (`job_lineage.delegation_block`). Links that aren't parts (found in, follow-up to, supersedes) never count in an outcome. See `docs/ai-workflow.md`.
+9.  **Architectural oversight (`orchestrator/oversight.py`, `orchestrator/scripts/checkpoint.py`)**: What the Senior Architect's verification covered (a fingerprint of plan, requirements and architecture version), its state, and whether a job may start (`dispatch_block`, used by `schedule_job.py` and `worker_run.run_local`); checkpoints between waves of a job's parts, whose blockers hold the parts they name until the person decides. Read-only Implementation alignment lives in `orchestrator/architecture.py`. Design: `docs/superpowers/specs/2026-12-01-architectural-oversight-design.md`.
+10. **Persistent execution (`orchestrator/scripts/common.py`, `orchestrator/scripts/worker_run.py`, `orchestrator/execution_measures.py`)**: An agent's question is routed by kind (`route_question`: carry on, decide, or ask; material decisions always go to the person); a builder that ends a task unwritten is carried on twice with its reason (`MAX_CONTINUATIONS`); notifications say what was reached (`job_parts.milestone`); Activity sums it up. Design: `docs/superpowers/specs/2026-12-01-persistent-execution-design.md`.
 
 ## Adaptive Specification & Planning Architecture
 
@@ -62,8 +65,8 @@ The system uses a tiered agent architecture:
 *   **Planner**: Analyzes requirements and breaks them down into actionable tasks.
 *   **Designer**: Creates high-fidelity specs for features (Stitch AI mode).
 *   **Builder**: Executes individual tasks, writing code and tests.
-*   **Reviewer**: Analyzes code changes for quality and adherence to standards.
-*   **Verifier**: Validates that the implementation meets the original requirements.
+*   **Reviewer**: Analyzes code changes for quality and adherence to standards and the approved architecture, and reports a wrong approach (re-planned) apart from wrong code (fixed).
+*   **Verifier (Senior Architect)**: Independently reviews consequential plans before they're built, from another model family than the planner where allowed, with one revision and one re-verification before the person decides; looks at finished parts between waves (checkpoints); and checks read-only that the code still follows the approved architecture.
 *   **Debugger**: Specialized agent for root-cause analysis and fixing failures.
 
 ## Execution Modes

@@ -626,6 +626,42 @@ class YoloAutorespondTests(unittest.TestCase):
         self.assertEqual(auto, [("planner", "Should punctuation count towards the seven letters?"),
                                 ("builder", "Which colour should the bonus badge be?")], self.explain())
 
+class PersistentExecutionTests(unittest.TestCase):
+    """A job that isn't YOLO, whose builder first asks permission and then ends without writing anything, still finishes by
+    itself (persistent execution slices 1 and 2): the permission question is answered without stopping, and the early stop
+    is carried on with its reason. Nothing here needs the person."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.project = p = DummyProject([FREE]).create().fake_models("builder_asks_permission,builder_stops_early")
+        cls.plan_run = p.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new", "--no-dispatch",
+                                      "--planner", FREE, "--builder", FREE, "--reviewer", FREE, "--allowed-models", FREE, "--allowed-machines", "local")
+        cls.build_run = action(p, "approve")
+        cls.built = p.job()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def explain(self):
+        return "\n".join(re.sub(chr(27) + r"\[[0-9;?]*[a-zA-Z]", "", r.stdout)[-3000:] + r.stderr[-600:] for r in (self.plan_run, self.build_run))
+
+    def test_it_finishes_without_the_person(self):
+        self.assertEqual(self.built.get("status"), "review-needed", self.explain())
+        self.assertEqual(len([c for c in self.project.llm_calls() if c["role"] == "builder"]), 3)   # asked, stopped, built
+
+    def test_the_permission_question_was_answered_without_stopping(self):
+        routed = [h for h in self.built.get("clarification_history", []) if h.get("routed")]
+        self.assertEqual([(h["routed"], h["asker"]) for h in routed], [("permission", "builder")], self.explain())
+        self.assertNotIn("YOLO autoresponse", self.build_run.stdout)
+
+    def test_the_early_stop_was_carried_on_with_its_reason(self):
+        self.assertEqual(self.built.get("continuations"), 1, self.explain())
+        builder_prompts = [c["prompt"] for c in self.project.llm_calls() if c["role"] == "builder"]
+        self.assertIn("### CONTINUE THIS TASK (attempt 1) ###", builder_prompts[-1])
+        self.assertIn("score() or a new helper", builder_prompts[-1])
+
+
 class TaskCheckpointTests(unittest.TestCase):
     """Each finished task is its own commit, so the latest one can be undone."""
 

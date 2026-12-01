@@ -178,3 +178,43 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"""
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartsLoopTests(unittest.TestCase):
+    """The real background loop (UIServer.parts_tick), with its sessions faked."""
+    def setUp(self):
+        from orchestrator.web import server
+        self.server = server
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.jobs = server.jobs_dir(self.root)
+        self.jobs.mkdir(parents=True)
+        for jid, job in family().items():                                 # p2 and p4 done, p3 ready to plan
+            (self.jobs / f"{jid}.json").write_text(json.dumps(job))
+        self.fake = __import__("types").SimpleNamespace(root=self.root, sessions=mock.MagicMock(), child_env=lambda: {})
+
+    def tick(self):
+        with mock.patch.object(self.server, "build_plan_epic", side_effect=lambda params, root: ["plan", params["job"]]):
+            return self.server.UIServer.parts_tick(self.fake)
+
+    def test_a_checkpoint_runs_before_the_next_wave_and_nothing_is_planned_while_it_runs(self):
+        self.assertEqual(self.tick(), ["mp:checkpoint"])
+        argv = self.fake.sessions.start.call_args.args[2]
+        self.assertTrue(argv[-2].endswith("checkpoint.py") or "checkpoint.py" in " ".join(argv))
+        self.assertTrue(json.loads((self.jobs / "mp.json").read_text())["checkpoint_running"])
+        self.assertEqual(self.tick(), [])                                 # still looking: p3 isn't planned on top yet
+        self.assertEqual(self.fake.sessions.start.call_count, 1)
+        # the architect said proceed: the wave is planned
+        mp = json.loads((self.jobs / "mp.json").read_text())
+        mp.pop("checkpoint_running")
+        mp["checkpoints"] = [{"completed": ["p2", "p4"], "decision": "proceed", "findings": []}]
+        (self.jobs / "mp.json").write_text(json.dumps(mp))
+        self.assertEqual(self.tick(), ["p3"])
+
+    def test_a_blocker_keeps_the_named_part_unplanned(self):
+        mp = json.loads((self.jobs / "mp.json").read_text())
+        mp["checkpoints"] = [{"completed": ["p2", "p4"], **oversight.parse_checkpoint(answer("correct_implementation"), ["p2", "p3", "p4"])}]
+        (self.jobs / "mp.json").write_text(json.dumps(mp))
+        self.assertEqual(self.tick(), [])
+        self.fake.sessions.start.assert_not_called()

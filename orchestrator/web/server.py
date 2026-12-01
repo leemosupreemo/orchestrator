@@ -8374,6 +8374,8 @@ class UIServer(ThreadingHTTPServer):
                                     runtime / "logs" / "ui")
                 started.append(f"{parent_id}:checkpoint")
                 continue
+            if parent and oversight.checkpoint_running(parent):  # the architect is still looking: plan nothing on top yet
+                continue
             for part_id in job_parts.ready_wave(parent or {}, find) if parent else []:
                 if len(started) >= job_parts.WAVE_CAP:
                     return started

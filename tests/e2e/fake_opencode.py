@@ -15,6 +15,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   asks_twice     a freestyle request: ask a question, then a follow-up once it's answered, then plan
   planner_asks   the first plan comes with a question (a YOLO job answers it itself)
   builder_asks   the first build stops with a question (a YOLO job answers it itself)
+  builder_asks_permission  the first build stops to ask "should I proceed?" (answered without stopping, in any job)
+  builder_stops_early      the next build ends without writing anything, giving its reason (it's told to carry on)
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -202,6 +204,14 @@ def main() -> int:
             print(json.dumps({"status": "approved", "comments": "Grounded in wordgame/scoring.py.", "suggested_additions": [], "risks_identified": []}))
     elif role == "builder":
         builder_calls = sum(1 for c in state["calls"] if c["role"] == "builder")
+        if "builder_asks_permission" in BEHAVIOUR and builder_calls == 1:  # nothing written yet: it only asks
+            print("```json\n" + json.dumps({"summary": "Read wordgame/scoring.py.",
+                                             "clarification_needed": "I've found where the bonus goes. Should I proceed with the implementation?"}) + "\n```")
+            return 0
+        if "builder_stops_early" in BEHAVIOUR and builder_calls == (2 if "builder_asks_permission" in BEHAVIOUR else 1):
+            print("```json\n" + json.dumps({"summary": "Looked at the scoring code.",
+                                             "stopped_because": "I wasn't sure whether the bonus belongs in score() or a new helper."}) + "\n```")
+            return 0
         reply = build(prompt)
         if "builder_asks" in BEHAVIOUR and builder_calls == 1:
             reply = {**reply, "clarification_needed": "Which colour should the bonus badge be?"}
