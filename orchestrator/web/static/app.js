@@ -10295,7 +10295,7 @@ async function confirmServerAction(action, server, whereLabel) {
       <p class="muted">Installs <strong>Colima</strong>, <strong>Docker CLI</strong>, and <strong>Docker Compose</strong> via Homebrew (~700 MB download, including the lightweight Linux VM) and starts Docker automatically — no Docker Desktop or password needed.</p>`, "Install Docker", { compact: true });
   }
   if (action === "setup_profile") {
-    return formDialog("Set up profile server?", `<p>Create the development database on <strong>${esc(where)}</strong> from a validated baseline and start the server. Missing snapshot and image files are copied from a configured project computer over SSH.</p>`, "Set up and launch", { compact: true });
+    return formDialog("Set up profile server?", `<p>Orchestrator will prepare the server on <strong>${esc(where)}</strong>. If it needs files, it will copy them from another computer connected to this project. Then it will check the files, set up the game data, and start the server.</p>`, "Set up and launch", { compact: true });
   }
   const verb = { start: "Start", stop: "Stop", restart: "Restart" }[action];
   const command = { start: "docker compose up -d", stop: "docker compose stop", restart: "docker compose restart" }[action];
@@ -10322,7 +10322,9 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
     box.querySelectorAll("[data-server-pick]").forEach((row) => row.addEventListener("click", () => { serverPick = row.dataset.serverPick; draw(view); }));
     box.querySelectorAll("[data-server-action]").forEach((btn) => btn.addEventListener("click", async () => {
       const server = view.servers.find((x) => x.id === btn.closest("[data-server]").dataset.server);
-      const where = view.machines.find((m) => m.name === view.machine)?.label || "This computer";
+      const where = view.machine === "local"
+        ? (state.project?.computer?.name || "This computer")
+        : (view.machines.find((m) => m.name === view.machine)?.label || view.machine);
       const actName = (btn.dataset.serverAction === "start" && view.docker_installed === false) ? "install_docker" : btn.dataset.serverAction;
       if (await confirmServerAction(actName, server, where)) {
         if (actName === "install_docker") {
