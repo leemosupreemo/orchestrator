@@ -162,6 +162,9 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pend
  sortJobs:x=>x,homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10,
  sortArrow:()=>'',jobTableRow:()=>'<tr></tr>',jobSwipeRow:()=>'<div></div>',jobPill:()=>'',jobIsRunning:()=>false,kindPill:()=>'',ago:()=>'',plural:(n,w)=>n+' '+w,pill:()=>'',runningMark:''};
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 const take=(from,to)=>{const a=source.indexOf(from);return source.slice(a,source.indexOf(to,a));};
 vm.runInContext(take('const prdStatusPill','const pill = '),context);
 vm.runInContext(take('function prdSnippet','// The AI updated the product requirements by itself'),context);

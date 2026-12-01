@@ -331,6 +331,9 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pend
  sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',setupState:{complete:true},
  productStripHtml:()=>'<section id="product-strip"></section>',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
 vm.runInContext(source.slice(start,end),context);
 start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
@@ -362,6 +365,9 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pend
  sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
  productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
 vm.runInContext(source.slice(start,end),context);
 start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
@@ -405,6 +411,9 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,plural:(n,w)=>`${n} ${
  jobSwipeRow:j=>`<div class="row-item" data-id="${j.id}" data-status="${j.status}" data-label="${j.state?.label||''}" data-machine="${j.remote_machine?.name||''}">${j.title} · ${j.state?.label||''}</div>`,
  productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
 vm.runInContext(source.slice(start,end),context);
 start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
@@ -443,6 +452,9 @@ const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pend
  sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',statusLine:()=>'',
  productStripHtml:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
 vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
 const start=source.indexOf('pages.home = async'),end=source.indexOf('function jobHeaderActions(',start);
 vm.runInContext(source.slice(start,end),context);
 (async()=>console.log(JSON.stringify(await context.pages.home([],new URLSearchParams()))))().catch(e=>{console.error(e);process.exit(1)});

@@ -133,7 +133,7 @@ class RemoteArchiveTests(unittest.TestCase):
 class RemoteArchiveWiringTests(unittest.TestCase):
     def test_rows_from_another_computer_can_be_swiped_and_stay_hidden_until_it_syncs(self):
         row = APP[APP.index("function jobSwipeRow("):APP.index("// Archive keeps the branch and files")]
-        self.assertIn("if (j.active_run) return jobTableRow(j, { hidden, number });", row)   # only a running job can't be swiped
+        self.assertIn("if (j.active_run) return jobTableRow(j, { hidden, number, note });", row)   # only a running job can't be swiped
         self.assertIn("data-archive-remote=", row)
         handler = APP[APP.index('const button = e.target.closest("[data-archive-jobs]");'):APP.index("const remoteArchivePending")]
         self.assertIn('await api("jobs/archive-remote", { method: "POST", body: { ids } });', handler)

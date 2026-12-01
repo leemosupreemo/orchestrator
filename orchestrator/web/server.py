@@ -6356,8 +6356,23 @@ def archived_jobs(root: Path) -> list[dict[str, Any]]:
             "updated": work_ts,
             "owner_epoch": account.job_epoch(data) if not corrupt else 0,
             "archived": True,
+            # a completed part is archived like any job; Home still shows it in its job's group (outcome-first A.3)
+            **({"parent": parent} if not corrupt and (parent := job_lineage_parent(data)) else {}),
+            **({"replaces": data["replaces"]} if not corrupt and data.get("replaces") else {}),
         })
+    if any(i.get("parent") for i in items):  # numbered as its job numbers its parts
+        from orchestrator import job_lineage, job_parts
+        find = job_lineage.finder(runtime_dir(root))
+        for item in items:
+            if (parent_job := find(item.get("parent") or "")) is not None:
+                numbered = job_parts.numbers(parent_job)
+                item["number"] = numbered.get(item["id"]) or numbered.get(str(item.get("replaces") or ""))
     return items
+
+
+def job_lineage_parent(job: dict[str, Any]) -> str:
+    from orchestrator import job_lineage
+    return job_lineage.parent_id(job) or ""
 
 
 def analytics_state(settings: dict[str, Any]) -> dict[str, Any]:

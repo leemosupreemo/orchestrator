@@ -1,6 +1,6 @@
 # Outcome-first: the gaps left after progressive decomposition and adaptive intake
 
-Status: **A.1 and A.2 built** (2026-12-01). The rest are planned slices. This records the requirements document *Adaptive job intake,
+Status: **A.1, A.2 and A.3 built** (2026-12-01). The rest are planned slices. This records the requirements document *Adaptive job intake,
 decomposition & outcome-first UX* (draft for review, baseline `b6a9652`) against the code as it stands, keeping only what
 isn't built yet. Already built and not repeated here: `2026-11-30-progressive-decomposition-design.md` (parts, waves,
 fulfilment, final verification, split by outcome, parts preview) and `2026-11-30-adaptive-intake-design.md` (all four
@@ -32,7 +32,7 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 | 12 | A parent's own plan, tasks and review show as the whole job's, not as a labelled Part 1 | A.4 |
 | 13 | A part's page has no "Part N of …" breadcrumb and doesn't show what it inherits | A.4 |
 | 14 | Discovered work isn't asked "required for this outcome, or a follow-up?" | A.4 |
-| 15 | Home is a flat list: parts are separate rows with "Part N of …", not grouped under their outcome | A.3 |
+| 15 | Home is a flat list: parts are separate rows with "Part N of …", not grouped under their outcome | A.3 · **Fixed**: `homeGroups`, `homeGroupHtml` |
 
 ## Workstream B: what intake still lacks
 
@@ -86,3 +86,23 @@ Confirmed first by `tests/test_parts_evidence.py`, then fixed:
 - **Sync**: the fields an outcome is worked out from now travel between computers.
 
 Not done here: reassigning a requirement to another part has no button; revising the plan does it.
+
+## A.3 as built
+
+- **Grouping** (`homeGroups` in app.js's *Home grouping* section, pure; `tests/test_home_groups_js.py`): each row the filter
+  picks is mapped to its top job (`part_of`, or `parent` on archived entries, followed to `HOME_GROUP_DEPTH`; jobs that
+  name each other are rooted the same way from either side). Each top job is one group; its members are every job under
+  it that Home knows, active, finished or archived, depth-first in part order. A part whose job isn't on this computer is
+  grouped under a stand-in naming it.
+- **Rows** (`homeGroupHtml`): the outcome's own row with "N of M required parts complete · K need you", a toggle beside
+  the row's link (36px, `aria-expanded`, `aria-controls`), and its parts indented by depth (archived ones as plain rows).
+  A standalone job is its usual row.
+- **Open or closed** (`homeGroupOpen`): the person's last choice for that group, saved per project; else open when a
+  part needs them or the filter is Needs you.
+- **Lists and counts**: the Jobs list, the filter counts and Completed count groups. A finished part of an active job shows
+  in its group, not again under Completed. Paging (Show all) is by group and doesn't open collapsed ones.
+- **Archived entries** (`server.archived_jobs`) now carry `parent` and the part `number`, so completed parts stay in their
+  group after they're archived.
+
+Not changed: Running now and Activity stay per run. Group actions (archive, YOLO) still act on single jobs; nothing
+cascades. Not checked in a real browser (mobile layout, keyboard, dark mode): no headless browser here.

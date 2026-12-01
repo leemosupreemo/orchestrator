@@ -3892,13 +3892,13 @@ document.addEventListener("click", (e) => {
   route();
 });
 
-function jobTableRow(j, { hidden = false, number = null } = {}) {
+function jobTableRow(j, { hidden = false, number = null, note = "" } = {}) {
   const { title: cleanTitle, task: taskSub } = splitJobTitle(j.title);
   const parts = [
     taskSub ? esc(taskSub) : "",
     j.remote_machine ? `on ${esc(j.remote_machine.name)}${!j.remote_machine.online && j.synced_at ? ` (${j.remote_machine.known_presence === false ? "" : "offline, "}synced ${esc(ago(j.synced_at))})` : ""}` : "",
     j.continued_on ? `continued on ${esc(j.continued_on)}` : "", // another computer took this job over (Continue here)
-    partOfText(j) ? esc(partOfText(j)) : "",
+    note ? `<span class="accent">${esc(note)}</span>` : (partOfText(j) && !j.in_group ? esc(partOfText(j)) : ""),
     j.branch ? `<span class="mono">${esc(j.branch)}</span>` : "",
     j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
     j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "",
@@ -5060,16 +5060,135 @@ if (typeof window !== "undefined") window.addEventListener("resize", repositionO
 // Wrap idle job rows in a swipeable container so swiping left reveals the Archive confirmation button.
 // A job on another computer can be archived from here too: that computer archives its copy when it next hears from the
 // account (POST jobs/archive-remote), and Home stops showing it meanwhile (remoteArchivePending).
-function jobSwipeRow(j, { hidden = false, number = null } = {}) {
-  if (j.active_run) return jobTableRow(j, { hidden, number });
+// ---- Home grouping ---------------------------------------------------------------------------------------------------
+// Home lists the outcomes people asked for: a job with parts is one group with its parts (and theirs) nested under it in
+// part order, completed and archived parts included. A part whose job isn't on this computer is grouped under a stand-in
+// that names it. Pure over Home's job rows, so tests run it (tests/test_home_groups_js.py).
+const HOME_GROUP_DEPTH = 8;
+const homeParentId = (j) => j?.part_of?.id || j?.parent || "";
+const homeNeedsYou = (j) => j?.state?.group === "needs_you" && !j.active_run;
+
+// shown: the rows the filter picked (in Home's order); all: every row Home knows (active, finished, archived).
+// Returns [{root, members: [{job, depth}], attention}] in the order their first row appears in `shown`.
+function homeGroups(shown, all) {
+  const byId = new Map();
+  for (const j of all) if (j?.id && !byId.has(j.id)) byId.set(j.id, j);
+  const topOf = (j) => {
+    let cur = j;
+    const chain = [j];
+    const seen = new Set([j.id]);
+    for (let i = 0; i < HOME_GROUP_DEPTH; i++) {
+      const pid = homeParentId(cur);
+      if (!pid) break;
+      if (seen.has(pid)) {  // jobs that name each other as their job: one group, rooted the same whichever row it's found from
+        const loop = chain.slice(chain.findIndex((x) => x.id === pid));
+        return loop.reduce((a, b) => (String(a.id) <= String(b.id) ? a : b));
+      }
+      const parent = byId.get(pid);
+      if (!parent) return { id: pid, title: cur.part_of?.title || pid, placeholder: true };
+      seen.add(pid);
+      chain.push(parent);
+      cur = parent;
+    }
+    return cur;
+  };
+  const kids = new Map();
+  for (const j of byId.values()) {
+    const pid = homeParentId(j);
+    if (pid) kids.set(pid, [...(kids.get(pid) || []), j]);
+  }
+  const num = (j) => j.part_of?.number ?? j.number ?? Infinity;
+  const order = (a, b) => (num(a) - num(b)) || ((a.updated || 0) - (b.updated || 0));
+  const groups = new Map();
+  for (const j of shown) {
+    const root = topOf(j);
+    if (!groups.has(root.id)) groups.set(root.id, root);
+  }
+  return [...groups.values()].map((root) => {
+    const members = [];
+    const seen = new Set([root.id]);
+    const walk = (id, depth) => {
+      if (depth > HOME_GROUP_DEPTH) return;
+      for (const child of [...(kids.get(id) || [])].sort(order)) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        members.push({ job: child, depth });
+        walk(child.id, depth + 1);
+      }
+    };
+    walk(root.id, 1);
+    return { root, members, attention: members.filter(({ job }) => homeNeedsYou(job)).length };
+  });
+}
+
+// Whether a group starts open: what the person last chose for it, else open when a part needs them (or the filter is
+// Needs you), so the actionable part is in view.
+function homeGroupOpen(group, filter, saved) {
+  if (saved && Object.prototype.hasOwnProperty.call(saved, group.root.id)) return Boolean(saved[group.root.id]);
+  return group.attention > 0 || filter === "needs_you";
+}
+// ---- end Home grouping -----------------------------------------------------------------------------------------------
+
+function jobSwipeRow(j, { hidden = false, number = null, note = "" } = {}) {
+  if (j.active_run) return jobTableRow(j, { hidden, number, note });
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    ${jobTableRow(j, { number })}
+    ${jobTableRow(j, { number, note })}
     <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" title="Archive${esc(where)} (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
   </div>`;
 }
+
+// One group on Home: the outcome's row with a toggle beside it (not inside its link), then its parts, indented by depth.
+// A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
+function homeGroupHtml(group, { open = false, hidden = false, number = null } = {}) {
+  const { root, members, attention } = group;
+  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, number });
+  const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const note = [root.outcome ? `${root.outcome.done} of ${root.outcome.required} required parts complete` : "",
+    attention ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");
+  // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
+  const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
+      <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">Archived${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
+      <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div>
+      <div class="col-date"><span class="date-relative">${esc(ago(job.updated))}</span></div></a>`;
+  const head = root.archived ? archivedRow(root) : root.placeholder
+    ? `<a class="job-table-row job-group-standin" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
+        <div class="job-title">${esc(root.title)}</div><div class="job-meta">Its job isn't on this computer (archived, or not synced yet)</div></div></div>
+        <div class="col-type"></div><div class="col-status"></div><div class="col-date"></div></a>`
+    : jobSwipeRow(root, { number, note });
+  const memberRow = ({ job, depth }) => {
+    const row = job.archived ? archivedRow(job)
+      : jobSwipeRow({ ...job, in_group: true, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title });
+    return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
+  };
+  return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
+    <div class="job-group-head">
+      <button type="button" class="job-group-toggle" aria-expanded="${open}" aria-controls="${key}" data-group-toggle="${esc(root.id)}"
+        aria-label="${open ? "Hide" : "Show"} the parts of ${esc(root.title)}" title="${open ? "Hide" : "Show"} its parts"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      ${head}
+    </div>
+    <div class="job-group-parts" id="${key}"${open ? "" : " hidden"}>${members.map(memberRow).join("")}</div>
+  </div>`;
+}
+
+// Opening or closing a group is remembered per project (so a refresh or switching back keeps it).
+const homeGroupKey = () => `orchestrator_home_groups:${state.project?.root || ""}`;
+function homeGroupsSaved() { try { return JSON.parse(localStorage.getItem(homeGroupKey()) || "{}") || {}; } catch { return {}; } }
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+  const toggle = e.target.closest("[data-group-toggle]");
+  if (!toggle) return;
+  const open = toggle.getAttribute("aria-expanded") !== "true";
+  toggle.setAttribute("aria-expanded", String(open));
+  const name = toggle.getAttribute("aria-label").replace(/^(Show|Hide) /, "");
+  toggle.setAttribute("aria-label", `${open ? "Hide" : "Show"} ${name}`);
+  const parts = document.getElementById(toggle.getAttribute("aria-controls"));
+  if (parts) parts.hidden = !open;
+  const saved = homeGroupsSaved();
+  saved[toggle.dataset.groupToggle] = open;
+  try { localStorage.setItem(homeGroupKey(), JSON.stringify(saved)); } catch { /* remembered for this page only */ }
+});
 
 // Archive keeps the branch and files; Home's Archived section (or Undo here) brings a job back as it was.
 document.addEventListener("click", async (e) => {
@@ -5544,7 +5663,13 @@ pages.home = async (_, query) => {
   const jumpToFinished = requested === "done" || requested === "archived";
   const activeJobs = sortedJobs.filter((j) => !isFinished(j));
   const filteredJobs = sortedJobs.filter((j) => !isRunningNow(j) && HOME_FILTERS[filter][1](j));
-  const finishedJobs = sortedJobs.filter(isFinished);
+  // Grouped by outcome (outcome-first A.3): a job with parts is one row group, its parts nested; counts are of groups.
+  const groupPool = [...sortedJobs, ...archivedJobs];
+  const filteredGroups = homeGroups(filteredJobs, groupPool);
+  const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
+  const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
+  const finishedGroups = homeGroups(finishedJobs, groupPool);
+  const savedGroups = homeGroupsSaved();
   // What YOLO all continues is exactly the In progress list: work that is mid-build, never a job waiting for your decision.
   // Local jobs only: the switch can't change a job that runs on another computer.
   const inProgress = sortedJobs.filter((j) => !j.remote_machine && HOME_FILTERS.working[1](j));
@@ -5605,19 +5730,19 @@ pages.home = async (_, query) => {
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
-          <h2>Jobs <span class="count">${filteredJobs.length}</span></h2>
+          <h2>Jobs <span class="count">${filteredGroups.length}</span></h2>
           ${inProgress.length && state.you?.role !== "member" ? `<label class="yolo-switch home-yolo" title="On: every in-progress job keeps building without stopping for review. Off: they stop for review again."><input type="checkbox" role="switch" id="yolo-all" data-yolo-count="${inProgress.length}"${inProgress.every((j) => j.yolo) ? " checked" : ""}><span>YOLO all (${inProgress.length})</span></label>` : ""}
           <div class="row home-jobs-filters">
             <div class="filters">
               ${Object.entries(HOME_FILTERS).map(([key, [label, fn]]) => {
-                const count = sortedJobs.filter((j) => !isRunningNow(j) && fn(j)).length;
+                const count = homeGroups(sortedJobs.filter((j) => !isRunningNow(j) && fn(j)), groupPool).length;  // outcomes, not rows
                 if (key === "backlog" && !count && filter !== "backlog") return ""; // waiting epics only get a filter once there are some
                 return `<a class="btn small ${key === filter ? 'on' : ''}" href="#/?filter=${key}">${label} (${count})</a>`;
               }).join("")}
             </div>
           </div>
         </div>
-        ${filteredJobs.length ? `
+        ${filteredGroups.length ? `
           <div class="job-table">
             <div class="job-table-header">
               <div class="col-job">Job</div>
@@ -5626,18 +5751,18 @@ pages.home = async (_, query) => {
               <button type="button" class="col-date sort-head" data-sort="updated" aria-label="Sort by last modified"><span class="date-header-long">Last modified</span><span class="date-header-short">Date</span>${sortArrow("updated")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${filteredJobs.map((j, n) => jobSwipeRow(j, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1 })).join("")}
+              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, filter, savedGroups) })).join("")}
             </div>
-            ${filteredJobs.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredJobs.length}</button></div>` : ""}
+            ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
         ` : `<div class="empty">${runningRuns.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
       </section>
 
-      ${finishedJobs.length ? `<section class="card mb-16" id="home-finished">
-        <div class="card-h"><h2>Completed <span class="count">${finishedJobs.length}</span></h2></div>
+      ${finishedGroups.length ? `<section class="card mb-16" id="home-finished">
+        <div class="card-h"><h2>Completed <span class="count">${finishedGroups.length}</span></h2></div>
         <div class="job-table"><div class="job-table-body" id="finished-list">
-          ${finishedJobs.map((j, n) => jobSwipeRow(j, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1 })).join("")}</div>
-          ${finishedJobs.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedJobs.length}</button></div>` : ""}</div>
+          ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
+          ${finishedGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedGroups.length}</button></div>` : ""}</div>
       </section>` : ""}
       ${archivedJobs.length ? `<section class="card" id="home-archived-section">
         <details class="fold" id="home-archived"${requested === "archived" ? " open" : ""}><summary class="card-h"><h2>Archived <span class="count">${archivedJobs.length}</span></h2></summary>
@@ -9448,7 +9573,7 @@ document.addEventListener("click", (e) => {
   const all = e.target.closest("[data-show-all]");
   if (all) {
     const list = document.getElementById(all.dataset.showAll);
-    list.querySelectorAll("[hidden]").forEach((el) => { el.hidden = false; });
+    list.querySelectorAll("[hidden]:not(.job-group-parts)").forEach((el) => { el.hidden = false; });  // collapsed groups stay collapsed
     // Actions on those items (like Archive) only make sense once the items are on screen.
     document.querySelectorAll(`[data-shown-with="${CSS.escape(all.dataset.showAll)}"]`).forEach((el) => { el.hidden = false; });
     all.remove();
