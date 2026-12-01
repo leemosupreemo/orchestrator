@@ -8756,6 +8756,83 @@ function projectFilePickerHtml(groups) {
   </select>`;
 }
 
+// ---- New job intake logic -------------------------------------------------------------------------------------------
+// The New job page's decisions, kept out of the page so tests run them as they are (tests/test_new_job_intake_js.py):
+// which context each shortcut shows, what is sent, which suggestions are offered, the buttons, and what Continue's answers
+// become. No page and no network here: the page reads its fields, calls these, and draws what they return.
+const NJ_CAP_ORDER = ["details", "bugs", "repro", "logs", "brief", "done", "constraints", "look", "design_link", "test_area", "test_cases"];
+// What each shortcut shows by itself: the fields that kind of job had before.
+const NJ_SHORTCUT_CAPS = { bug: ["bugs", "repro", "logs"], feature: ["brief", "done", "constraints"], design: ["look", "design_link"],
+  coverage: ["test_area", "test_cases", "logs"], quick: [], freestyle: [] };
+
+// A shortcut is a choice of one, or none: tapping the chosen one again clears it (the request is then freestyle).
+function njTapShortcut(current, tapped) { return current === tapped ? "freestyle" : tapped; }
+
+// The context on screen: More detail first when it's there (a prefilled brief), then the shortcut's own fields in its
+// order (a Tests job's area before its logs), then anything added, in the usual order.
+function njShownCaps(type, added) {
+  const own = NJ_SHORTCUT_CAPS[type] || [], more = new Set(added || []);
+  const extra = NJ_CAP_ORDER.filter((id) => more.has(id) && !own.includes(id) && id !== "details");
+  return [...(more.has("details") ? ["details"] : []), ...own, ...extra];
+}
+
+// Suggestion chips worth showing: not already on screen, not dismissed, and a context the page can add (names: id → label).
+function njOfferedSuggestions(suggestions, shown, dismissed, names) {
+  const on = new Set(shown), gone = new Set(dismissed || []);
+  return (suggestions || []).filter((x) => names[x.cap] && !on.has(x.cap) && !gone.has(x.cap)).map((x) => ({ ...x, name: names[x.cap] }));
+}
+
+// Continue is optional: YOLO skips it, and once the request has been read the one button left creates the job.
+function njButtons({ yolo, refine }) {
+  const read = Boolean(refine && !refine.loading && !refine.note);
+  return { continueHidden: Boolean(yolo || refine),
+    createLabel: yolo || read || refine?.note ? "Create job" : "Skip refinement and create job",
+    createPrimary: Boolean(yolo || refine) };
+}
+
+// What the context on screen adds to the request (and nothing else: removed context isn't sent).
+function njContextParams(v, shown, logs) {
+  const on = new Set(shown), out = {};
+  const kept = (keys) => Object.fromEntries(keys.map((k) => [k, v[k]]));
+  out.spec = featureSpec({ ...(on.has("details") ? kept(["details"]) : {}), ...(on.has("brief") ? kept(["audience", "outcome"]) : {}),
+    ...(on.has("done") ? kept(["acceptance"]) : {}), ...(on.has("constraints") ? kept(["constraints"]) : {}) });
+  if (on.has("repro")) Object.assign(out, { repro: v.repro, expected: v.expected });
+  if (on.has("logs")) out.logs = [...(logs || [])];
+  if (on.has("look")) out.vibe = v.vibe === "other" ? (String(v.customVibe || "").trim() || NJ_EXISTING_LOOK) : v.vibe === "existing" ? NJ_EXISTING_LOOK : v.vibe;
+  if (on.has("design_link") && String(v.url || "").trim()) out.urls = [v.url.trim()];
+  if (on.has("test_area") && String(v.subsystems || "").trim()) out.subsystems = v.subsystems;
+  if (on.has("test_cases")) out.test_cases = v.test_cases;
+  return out;
+}
+
+// What Continue's reading and the answers become on the job (intake.clean_intake). picked: question id → the radio chosen
+// ("__ai", "__other" or an option; "execution_scope" for the scope question); own: question id → the "Something else" text.
+// Returns null when nothing was read, {error: "scope"} when what the job should make is still unsettled (skipping the
+// optional questions never settles it), else {intake, title?}. The server picks the planner from it (intake.route).
+function njIntake(refine, type, picked, own) {
+  if (!refine?.classification) return null;
+  const answers = [];
+  for (const q of refine.questions || []) {
+    const choice = picked[q.id];
+    if (!choice) continue;  // unanswered: the planner decides
+    if (choice === "__ai") answers.push({ id: q.id, question: q.question, answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai" });
+    else if (choice === "__other") { const text = String(own[q.id] || "").trim(); if (text) answers.push({ id: q.id, question: q.question, answer: text, chosen: "custom" }); }
+    else answers.push({ id: q.id, question: q.question, answer: choice, chosen: "option" });
+  }
+  const intake = { classification: refine.classification, summary: refine.summary, execution_scope: refine.execution_scope, answers };
+  let title;
+  if (refine.scope_question && type === "freestyle") {
+    const scope = picked.execution_scope;
+    if (!scope) return { error: "scope" };
+    const label = refine.scope_question.options.find((o) => o.value === scope)?.label || scope;
+    answers.unshift({ id: "execution_scope", question: refine.scope_question.question, answer: label, chosen: "option" });
+    intake.execution_scope = scope;
+    if (scope === "tests") title = "Coverage expanding";
+  }
+  return { intake, ...(title ? { title } : {}) };
+}
+// ---- end New job intake logic --------------------------------------------------------------------------------------
+
 pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
@@ -8844,9 +8921,8 @@ pages.new = async (_, query) => {
         <textarea name="test_cases" id="nj-test-cases" rows="3" maxlength="20000" placeholder="e.g. Login fails with wrong password&#10;Session expires after 30 minutes">${esc(st.v.test_cases)}</textarea>
       </div>`],
   ];
-  // What each shortcut shows by itself: the fields that kind of job had before.
-  const SHORTCUT_CAPS = { bug: ["bugs", "repro", "logs"], feature: ["brief", "done", "constraints"], design: ["look", "design_link"],
-    coverage: ["test_area", "test_cases", "logs"], quick: [], freestyle: [] };
+  const SHORTCUT_CAPS = NJ_SHORTCUT_CAPS;
+  const capNames = Object.fromEntries(CAPS.filter(([, name]) => name).map(([id, name]) => [id, name]));  // what "Add context" can add
   // The request box's prompt for each shortcut.
   const PROMPTS = {
     freestyle: "Anything: an idea, a feature, a problem, a design or a change. Say it however you like.",
@@ -8856,7 +8932,7 @@ pages.new = async (_, query) => {
     coverage: "e.g. Add tests for joining, leaving and reconnecting to a lobby",
     quick: "e.g. Rename Foo to Bar everywhere and update the docs",
   };
-  const shown = () => { const on = new Set([...SHORTCUT_CAPS[st.type] || [], ...st.added]); return CAPS.filter(([id]) => on.has(id)).map(([id]) => id); };
+  const shown = () => njShownCaps(st.type, st.added);
 
   const mine = () => st.attachments; // one list for the request, whatever the shortcut
   const form = () => $("#new-job");
@@ -8887,11 +8963,8 @@ pages.new = async (_, query) => {
   const suggestHtml = () => {
     const s = st.suggest;
     if (!s) return "";
-    const on = new Set(shown());
-    const offered = (s.suggestions || []).filter((x) => !on.has(x.cap) && !st.dismissed.has(x.cap)).map((x) => {
-      const name = CAPS.find(([id]) => id === x.cap)?.[1];
-      return name ? `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(name)}</button><button type="button" data-nj-dismiss="${esc(x.cap)}" aria-label="Not needed: ${esc(name)}">✕</button></span>` : "";
-    }).join("");
+    const offered = njOfferedSuggestions(s.suggestions, shown(), st.dismissed, capNames).map((x) =>
+      `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(x.name)}</button><button type="button" data-nj-dismiss="${esc(x.cap)}" aria-label="Not needed: ${esc(x.name)}">✕</button></span>`).join("");
     const bugs = s.several_bugs && st.type !== "bug" ? `<div class="notice" role="note">This looks like several problems. With <strong>Bug fix</strong>, each becomes its own job. <button type="button" class="btn small" data-nj-use-bug>Use Bug fix</button></div>` : "";
     return (offered ? `<div class="row gap-8 wrap align-center"><span class="muted">Suggested</span>${offered}</div>` : "") + bugs;
   };
@@ -8930,11 +9003,9 @@ pages.new = async (_, query) => {
         <span>${esc(q.question)} <span class="muted">(optional)</span></span>${q.why ? `<small class="hint-text">${esc(q.why)}</small>` : ""}
         ${radios(`nj-q-${q.id}`, [...q.options.map((o) => [o, `${esc(o)}${o === q.recommended ? ` <span class="muted">(recommended)</span>` : ""}`]), ["__ai", "Let AI decide"], ["__other", "Something else…"]])}
         <input type="text" name="nj-q-${esc(q.id)}-other" maxlength="1000" placeholder="Your answer" hidden></fieldset>`).join("");
-    const more = (r.suggested_context || []).filter((x) => !shown().includes(x.cap) && CAPS.some(([id, name]) => id === x.cap && name));
-    const moreHtml = more.length ? `<div class="row gap-8 wrap align-center"><span class="muted">Could help</span>${more.map((x) => {
-      const name = CAPS.find(([id]) => id === x.cap)[1];
-      return `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(name)}</button></span>`;
-    }).join("")}</div>` : "";
+    const more = njOfferedSuggestions(r.suggested_context, shown(), [], capNames);
+    const moreHtml = more.length ? `<div class="row gap-8 wrap align-center"><span class="muted">Could help</span>${more.map((x) =>
+      `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(x.name)}</button></span>`).join("")}</div>` : "";
     return `<section class="nj-refine stack" aria-labelledby="nj-refine-h">
       <h3 id="nj-refine-h">Refine your job</h3>
       <div>${r.summary ? `<strong>${esc(r.summary)}</strong><br>` : ""}<span class="muted">${esc(reading)}</span></div>
@@ -8942,13 +9013,10 @@ pages.new = async (_, query) => {
     </section>`;
   };
   const updateButtons = () => {
-    const yolo = form()?.elements.yolo?.checked, read = st.refine && !st.refine.loading && !st.refine.note;
+    const b = njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine });
     const go = $("#nj-continue"), create = $("#nj-create");
-    if (go) go.hidden = Boolean(yolo || st.refine);  // YOLO skips optional refinement
-    if (create) {
-      create.textContent = yolo || read || st.refine?.note ? "Create job" : "Skip refinement and create job";
-      create.classList.toggle("primary", Boolean(yolo || st.refine));
-    }
+    if (go) go.hidden = b.continueHidden;
+    if (create) { create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
   };
   const showRefine = () => { const box = $("#nj-refine"); if (box) box.innerHTML = refineHtml(); updateButtons(); };
   const readRequest = async () => {
@@ -8964,21 +9032,15 @@ pages.new = async (_, query) => {
     }
     showRefine();
   };
-  // The answers, as the job will carry them (intake.clean_intake). Unanswered optional questions are left to the planner.
-  const intakeAnswers = () => {
-    const r = st.refine;
-    if (!r?.classification) return null;
-    const f = form(), answers = [];
-    for (const q of r.questions || []) {
-      const picked = f.querySelector(`input[name="nj-q-${CSS.escape(q.id)}"]:checked`)?.value;
-      if (!picked) continue;
-      if (picked === "__ai") answers.push({ id: q.id, question: q.question, answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai" });
-      else if (picked === "__other") {
-        const own = f.elements[`nj-q-${q.id}-other`]?.value.trim();
-        if (own) answers.push({ id: q.id, question: q.question, answer: own, chosen: "custom" });
-      } else answers.push({ id: q.id, question: q.question, answer: picked, chosen: "option" });
+  // The radios chosen and "Something else" texts in the refine panel, for njIntake.
+  const refineChoices = () => {
+    const f = form(), picked = {}, own = {};
+    for (const q of st.refine?.questions || []) {
+      picked[q.id] = f.querySelector(`input[name="nj-q-${CSS.escape(q.id)}"]:checked`)?.value || "";
+      own[q.id] = f.elements[`nj-q-${q.id}-other`]?.value || "";
     }
-    return { classification: r.classification, summary: r.summary, execution_scope: r.execution_scope, answers };
+    picked.execution_scope = f.querySelector('input[name="nj-scope"]:checked')?.value || "";
+    return { picked, own };
   };
 
   let renderSeq = 0;
@@ -9100,7 +9162,7 @@ pages.new = async (_, query) => {
       // A shortcut is a choice of one, or none: tapping the chosen one again clears it (the request is then freestyle).
       form().querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("click", async () => {
         capture();
-        st.type = st.type === r.value ? "freestyle" : r.value;
+        st.type = njTapShortcut(st.type, r.value);
         r.checked = st.type === r.value;
         const heading = $("#page-title");
         if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
@@ -9219,31 +9281,16 @@ pages.new = async (_, query) => {
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free"),
           feature: f.get("feature") || "", links, files: mine().filter((u) => u.source !== "project").map((u) => u.path),
           project_files: mine().filter((u) => u.source === "project").map((u) => u.path) };
-        // Only the context on screen is sent, whatever the shortcut: removed context isn't, and nothing is filed by type.
-        const on = new Set(shown());
-        const kept = (keys) => Object.fromEntries(keys.map((k) => [k, v[k]]));
-        params.spec = featureSpec({ ...(on.has("details") ? kept(["details"]) : {}), ...(on.has("brief") ? kept(["audience", "outcome"]) : {}),
-          ...(on.has("done") ? kept(["acceptance"]) : {}), ...(on.has("constraints") ? kept(["constraints"]) : {}) });
-        if (on.has("repro")) Object.assign(params, { repro: v.repro, expected: v.expected });
-        if (on.has("logs")) params.logs = [...st.logs];
-        if (on.has("look")) params.vibe = v.vibe === "other" ? (v.customVibe.trim() || NJ_EXISTING_LOOK) : v.vibe === "existing" ? NJ_EXISTING_LOOK : v.vibe;
-        if (on.has("design_link") && String(v.url || "").trim()) params.urls = [v.url.trim()];
-        if (on.has("test_area") && String(v.subsystems || "").trim()) params.subsystems = v.subsystems;
-        if (on.has("test_cases")) params.test_cases = v.test_cases;
+        Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen
         if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
-        const intake = intakeAnswers();
-        if (intake) {
-          if (st.refine.scope_question && st.type === "freestyle") {
-            const scope = form().querySelector('input[name="nj-scope"]:checked')?.value;
-            if (!scope) { toast("Say what this job should make first: change the app, a mockup, or tests.", "warning"); form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" }); return; }
-            const label = st.refine.scope_question.options.find((o) => o.value === scope)?.label || scope;
-            intake.answers.unshift({ id: "execution_scope", question: st.refine.scope_question.question, answer: label, chosen: "option" });
-            intake.execution_scope = scope;
-            // The server routes it (intake.route): a mockup or tests answer makes a Design or Tests job, which can't change app code.
-            if (scope === "tests") params.title = "Coverage expanding";
-          }
-          params.intake = intake;
+        const { picked, own } = refineChoices();
+        const read = njIntake(st.refine, st.type, picked, own);
+        if (read?.error === "scope") {
+          toast("Say what this job should make first: change the app, a mockup, or tests.", "warning");
+          form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" });
+          return;
         }
+        if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") return;

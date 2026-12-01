@@ -193,6 +193,9 @@ instead of interpreting the request again.
 
 ## Tests
 
+Built: `tests/test_intake.py` (rules, reading, routing, server wiring), `tests/test_new_job_form.py` (context for any job), and `tests/test_new_job_intake_js.py`, which runs the page's own decision functions (the *New job intake logic* section of `app.js`) in Node: shortcuts, what is sent, suggestions, buttons, answers and the scope check. Not covered: drawing the page and clicking it in a browser, and a real model's reply (checked by hand with free models).
+
+
 - **`tests/test_new_job_form.py`:**
   - capabilities combine (Bug shortcut + design reference + done-criteria → all in the spec)
   - switching shortcut keeps text, attachments and links

@@ -42,6 +42,8 @@ The New job page takes one request and adds structure only when it helps (adapti
    non-production or `quick` job. `job["intake"]["route"]` (`type`, `chosen_by`: person, reading or default, `reason`)
    is shown on the job page (`intakeRouteHtml`).
 
+The page's decisions (what each shortcut shows, what is sent, which suggestions show, the buttons, what Continue's answers become) live in plain functions in `app.js`'s *New job intake logic* section (`njShownCaps`, `njContextParams`, `njOfferedSuggestions`, `njButtons`, `njIntake`), run in Node by `tests/test_new_job_intake_js.py`; the server side is tested in `tests/test_intake.py` and `tests/test_new_job_form.py`.
+
 With no shortcut and no reading, a request is planned **freestyle**: anything from a short two-sentence request to a full PRD with acceptance criteria and file references.
 
 ### Lifecycle Stages & Live Status Container

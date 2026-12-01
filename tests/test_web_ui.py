@@ -8993,7 +8993,7 @@ process.stdout.write(JSON.stringify(items));
         # Logs enabled for coverage jobs
         self.assertIn('coverage: ["test_area", "test_cases", "logs"]', app_js)
         self.assertIn('if (ids.includes("logs") && st.recent === null)', app_js)
-        self.assertIn('if (on.has("test_cases")) params.test_cases = v.test_cases;', app_js)
+        self.assertIn('if (on.has("test_cases")) out.test_cases = v.test_cases;', app_js)
 
 
 class JobDeleteEndpointTests(ServerTestCase):

@@ -62,7 +62,7 @@ class PageTests(unittest.TestCase):
     def test_a_chip_adds_context_only_when_tapped_and_can_be_dismissed(self):
         self.assertIn('if (take) { capture(); st.added.add(take.dataset.njSuggest); await render(); }', self.page)
         self.assertIn('if (dismiss) { st.dismissed.add(dismiss.dataset.njDismiss); showSuggestions(); }', self.page)
-        self.assertIn("!on.has(x.cap) && !st.dismissed.has(x.cap)", self.page)
+        self.assertIn("njOfferedSuggestions(s.suggestions, shown(), st.dismissed, capNames)", self.page)   # behaviour: test_new_job_intake_js
         self.assertIn('data-nj-use-bug>Use Bug fix</button>', self.page)       # several bugs: offered, not switched
 
     def test_the_product_nudge_follows_the_suggestions_too(self):
@@ -176,13 +176,14 @@ class InterpretWiringTests(unittest.TestCase):
     def test_the_page_offers_continue_and_skip_and_yolo_skips_refinement(self):
         self.assertIn('id="nj-create">Skip refinement and create job</button>', self.page)
         self.assertIn('id="nj-continue">Continue</button>', self.page)
-        self.assertIn("if (go) go.hidden = Boolean(yolo || st.refine);  // YOLO skips optional refinement", self.page)
+        self.assertIn("njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine })", self.page)   # behaviour: test_new_job_intake_js
         self.assertIn("Create it as written: planning works the same as before.", self.page)   # a failed reading falls back
 
     def test_skipping_questions_never_settles_what_the_job_may_change(self):
         self.assertIn('toast("Say what this job should make first: change the app, a mockup, or tests.", "warning")', self.page)
         self.assertNotIn('params.type = "design"', self.page)                    # the server routes it (slice 4)
-        self.assertIn('answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai"', self.page)
+        self.assertIn("const read = njIntake(st.refine, st.type, picked, own);", self.page)   # behaviour: test_new_job_intake_js
+        self.assertIn('if (read?.error === "scope") {', self.page)
 
 
 class RouteTests(unittest.TestCase):

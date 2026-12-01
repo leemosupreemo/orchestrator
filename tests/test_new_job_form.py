@@ -138,17 +138,14 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn("const mine = () => st.attachments;", self.page)
 
     def test_a_shortcut_is_one_or_none_and_any_context_can_be_added(self):
-        self.assertIn('st.type = st.type === r.value ? "freestyle" : r.value;', self.page)   # tap again to clear
-        self.assertIn('const SHORTCUT_CAPS = { bug: ["bugs", "repro", "logs"], feature: ["brief", "done", "constraints"], design: ["look", "design_link"],', self.page)
+        # What a tap does and what each shortcut shows: tests/test_new_job_intake_js.py. Here: the page uses them.
+        self.assertIn("st.type = njTapShortcut(st.type, r.value);", self.page)
+        self.assertIn("const shown = () => njShownCaps(st.type, st.added);", self.page)
         self.assertIn("const more = CAPS.filter(([id, name]) => name && !ids.includes(id));", self.page)   # Add context offers the rest
         self.assertIn('data-nj-drop-cap="${id}"', self.page)                    # and added context can be removed
 
     def test_only_context_on_screen_is_sent_and_logs_are_never_ticked_for_you(self):
-        self.assertIn("const on = new Set(shown());", self.page)
-        for line in ('if (on.has("repro")) Object.assign(params, { repro: v.repro, expected: v.expected });',
-                     'if (on.has("logs")) params.logs = [...st.logs];',
-                     'if (on.has("design_link") && String(v.url || "").trim()) params.urls = [v.url.trim()];'):
-            self.assertIn(line, self.page)
+        self.assertIn("Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen", self.page)
         self.assertNotIn("st.logs.add(st.recent[0].path)", self.page)
         self.assertIn("recent: probably this problem", self.page)
 
@@ -156,4 +153,4 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         js = self.APP.read_text()
         self.assertIn('const NJ_VIBES = [["existing", "Match this project\'s existing look"]', js)
         self.assertIn('vibe: "existing"', self.page)
-        self.assertIn('v.vibe === "existing" ? NJ_EXISTING_LOOK', self.page)
+        self.assertIn('v.vibe === "existing" ? NJ_EXISTING_LOOK', self.APP.read_text())   # behaviour: test_new_job_intake_js
