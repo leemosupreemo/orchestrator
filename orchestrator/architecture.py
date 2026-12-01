@@ -989,3 +989,76 @@ def summary(root: Path, prd_text: str = "") -> dict[str, Any]:
                         for cat in CATEGORIES},
             "prd_gaps": len(record.get("prd_gaps") or []), "prd_changed": prd_changed(record, prd_text),
             "revisit": revisit_reasons(record, prd_text)}
+
+
+# ---- Implementation alignment (architectural oversight slice 5) ---------------------------------------------------------
+# A read-only check that the code still follows the approved architecture, separate from proposing a new one: it never edits
+# the decision and never makes jobs. Each finding is aligned, drift or unclear; drift can become a job only if the person
+# chooses. The result is kept with the architecture version it checked, so a re-approved architecture shows it as older.
+AUDIT_STATUSES = ("aligned", "drift", "unclear")
+
+
+def audit_path(runtime: Path) -> Path:
+    return Path(runtime) / "ui" / "architecture-audit.json"
+
+
+def audit_prompt(record: dict[str, Any], ev: dict[str, Any], recent_jobs: list[dict[str, Any]]) -> str:
+    """What the auditing model is given: the approved decision (as the builder must follow it), a digest of the repository,
+    and what recent finished jobs changed. It runs where it can't change anything, so this is all it knows."""
+    jobs = "\n".join(f"- {j.get('title')}: {', '.join((j.get('files') or [])[:12]) or 'files not recorded'}" for j in recent_jobs[:15]) or "- none"
+    return f"""You check whether a software project's code still follows its approved architecture. You do not propose a new
+architecture and you change nothing: you report alignment.
+{context_block_from(record)}
+## The repository now
+{evidence_text(ev)}
+
+## Recent finished jobs and the files they changed
+{jobs}
+
+For each decision that matters (language and framework, the layers, the folder structure, the packages, each listed decision),
+say whether the code follows it: "aligned", "drift" (the code departs from it: duplicated frameworks, logic in the wrong layer,
+an unapproved package, structure ignored) or "unclear" (the digest can't tell). Evidence is file or folder names from above.
+Reply with ONE JSON object and nothing else:
+{{"summary": "One or two plain sentences: the bottom line.",
+ "findings": [{{"area": "Layers", "status": "drift", "detail": "What departs and why it matters, in one sentence.",
+               "evidence": ["Sources/Game/Network/"]}}]}}
+At most 10 findings; leave out what you can't support from the digest."""
+
+
+def context_block_from(record: dict[str, Any]) -> str:
+    """The decisions of a given record, for the alignment check (which reads the record it checks, approved or not)."""
+    lines = [f"- Chosen: {record.get('chosen', '')} (version {record.get('version', '1.0')})"]
+    for l in record.get("layers", []):
+        lines.append(f"- Layer {l.get('name')}: {l.get('responsibility')}")
+    if record.get("structure"):
+        lines.append("- Folders: " + "; ".join(record["structure"]))
+    if record.get("packages"):
+        lines.append("- Packages: " + ", ".join(p.get("name", "") for p in record["packages"]))
+    for d in record.get("decisions", []):
+        lines.append(f"- {d.get('topic')}: {d.get('choice')}")
+    return f"\n## Architecture to check against (version {record.get('version', '1.0')})\n" + "\n".join(lines) + "\n"
+
+
+def parse_audit(text: str, version: str, now: str = "") -> dict[str, Any]:
+    """The model's alignment report, checked; raises ValueError when it can't be read."""
+    data = _json_object(text)
+    findings = []
+    for f in data.get("findings") or []:
+        if not isinstance(f, dict) or not str(f.get("detail") or "").strip():
+            continue
+        status = str(f.get("status") or "unclear").lower()
+        findings.append({"area": _text(f.get("area"), 80) or "General", "status": status if status in AUDIT_STATUSES else "unclear",
+                         "detail": _text(f.get("detail"), 400), "evidence": _texts(f.get("evidence"), 5, 160)})
+    if not findings and not str(data.get("summary") or "").strip():
+        raise ValueError("The alignment check came back empty.")
+    return {"summary": _text(data.get("summary"), 400), "findings": findings[:10], "version": version, **({"at": now} if now else {})}
+
+
+def save_audit(runtime: Path, audit: dict[str, Any]) -> None:
+    path = audit_path(runtime)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(path, audit)
+
+
+def load_audit(runtime: Path) -> dict[str, Any] | None:
+    return _read_json(audit_path(runtime))

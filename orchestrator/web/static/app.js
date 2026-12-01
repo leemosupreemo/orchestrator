@@ -16853,6 +16853,23 @@ function archProgressHtml() {
     <span class="spacer"></span><button type="button" class="btn small ghost" id="arch-stop">Stop</button></div>`;
 }
 
+// Implementation alignment (oversight slice 5): a read-only check that the code still follows the architecture, apart from
+// proposing a new one. Drift can become a job only if the person chooses (Make a job…); the decision is never edited.
+function archAuditHtml(audit, decision, owner) {
+  if (!decision) return "";
+  const said = { aligned: ["done", "Aligned"], drift: ["attention", "Drift"], unclear: ["neutral", "Unclear"] };
+  const older = audit && decision.version && audit.version && audit.version !== decision.version;
+  const rows = (audit?.findings || []).map((f) => `<li class="part-row"><span><strong>${esc(f.area)}</strong> · ${esc(f.detail)}${
+      (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</span>
+    <span class="row gap-8"><span class="pill ${(said[f.status] || said.unclear)[0]}">${(said[f.status] || said.unclear)[1]}</span>${
+      f.status === "drift" && owner ? `<a class="btn small ghost" href="#/new?${new URLSearchParams({ summary: `Bring ${f.area} back in line with the architecture: ${f.detail}` })}">Make a job…</a>` : ""}</span></li>`).join("");
+  return `<div class="stack" id="arch-audit"><h3>Implementation alignment</h3>
+    <p class="muted">Whether the code still follows this architecture. Read-only: it never changes the architecture or starts work.</p>
+    ${audit ? `<p>${esc(audit.summary || "")} <span class="muted">${esc(audit.at ? `Checked ${ago(Date.parse(audit.at) / 1000)}` : "")}${older ? ` · against version ${esc(audit.version)}, before the current one` : ""}</span></p>
+      ${rows ? `<ul class="part-list">${rows}</ul>` : ""}` : ""}
+    ${owner ? `<div class="row"><button type="button" class="btn small" id="arch-audit-btn">${audit ? "Check again" : "Review implementation alignment"}</button></div>` : ""}</div>`;
+}
+
 function archSectionHtml(data) {
   const owner = state.you?.role !== "member";
   const { decision, proposal, categories, styles } = data;
@@ -16942,6 +16959,7 @@ function archSectionHtml(data) {
         ${owner ? `<div class="row gap-12 wrap"><button type="button" class="btn primary" id="arch-propose" data-mode="describe">Describe</button></div>` : ""}</div>`;
     html += archProgressHtml();
   }
+  if (decision && !proposal) html += archAuditHtml(data.audit, decision, owner);
   return html;
 }
 
@@ -17000,6 +17018,16 @@ async function mountArchitecture(container, view) {
   $("#arch-refresh")?.addEventListener("click", (e) => post("architecture/skip", e.currentTarget, (v) => saved(v, "Working assumption refreshed")));
   $("#arch-approve-current")?.addEventListener("click", (e) => post("architecture/approve", e.currentTarget, (v) => saved(v, "Architecture approved")));
   $("#arch-fitcheck")?.addEventListener("click", (e) => ask({ mode: "tweak", feedback: "The product requirements have changed since this was approved. Adjust the architecture only where they now need it, and list anything it no longer covers in prd_gaps." }, e.currentTarget));
+  $("#arch-audit-btn")?.addEventListener("click", async (e) => {  // read-only alignment check (oversight slice 5)
+    const button = e.currentTarget;
+    button.disabled = true; button.textContent = "Checking the code against it…";
+    try {
+      const found = await waitForTask(await api("architecture/audit", { method: "POST", body: {} }));
+      const drift = (found.findings || []).filter((f) => f.status === "drift").length;
+      toast(drift ? `${drift} area${drift === 1 ? "" : "s"} drifted from the architecture` : "The code follows the architecture", drift ? "warning" : undefined);
+      mountArchitecture(container, await api("architecture"));
+    } catch (err) { button.disabled = false; button.textContent = "Review implementation alignment"; toast(err.message, true); }
+  });
   $("#arch-tweak-btn")?.addEventListener("click", (e) => {
     const note = $("#arch-tweak").value.trim();
     if (!note) { toast("Say what to add or adjust first.", "warning"); $("#arch-tweak").focus(); return; }

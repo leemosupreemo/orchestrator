@@ -619,7 +619,7 @@ class DocumentationTests(unittest.TestCase):
         from orchestrator.web import server as ui
         source = Path(ui.__file__).read_text(encoding="utf-8")
         routes = set(re.findall(r'parts == \["architecture"(?:, "([a-z]+)")?\]', source))
-        self.assertEqual(routes, {"", "summary", "propose", "edit", "approve", "skip", "discard"})
+        self.assertEqual(routes, {"", "summary", "propose", "edit", "approve", "skip", "discard", "audit"})
         for route in routes:
             self.assertIn(f"/api/architecture{'/' + route if route else ''}`", self.reference, route)
 

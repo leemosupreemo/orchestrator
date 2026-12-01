@@ -845,6 +845,8 @@ Orchestrator decides which kind a proposal is from what it changes, not from wha
 
 The complete reference, including the style catalog, file formats and API, is `docs/architecture-step.md` in the Orchestrator repository.
 
+**Implementation alignment.** Under the approved architecture, **Review implementation alignment** checks whether the code still follows it: each area (language and framework, layers, folders, packages, each decision) is *Aligned*, *Drift* or *Unclear*, with the files that show it, judged from the project and what recent jobs changed. It's read-only: it never changes the architecture and never starts work. A drifted area offers **Make a job…**, which opens New job with it for you to decide on. **Check again** runs it again; a result from before the architecture was last approved says which version it checked.
+
 ## Packages
 
 The **Packages** page (under *Build & ship*) lists the libraries and plugins this project uses, and ones worth adding. It's per project.

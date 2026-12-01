@@ -167,5 +167,6 @@ tree are left alone. If the commit can't be made, the page says to commit them.
 | `POST /api/architecture/propose` | Starts a background proposal; body `mode` (optional) and `feedback` |
 | `POST /api/architecture/edit` | Changes the waiting proposal's chosen option, language, framework, commands or summary |
 | `POST /api/architecture/approve` | Approves the waiting proposal, or the working assumption as it is, and commits |
+| `POST /api/architecture/audit` | Implementation alignment: checks, read-only and in the background, whether the code still follows the architecture (each area aligned, drift or unclear); saves the result to `.orchestrator/ui/architecture-audit.json` with the version it checked. Never edits the decision or starts work |
 | `POST /api/architecture/skip` | Keeps a working assumption (or refreshes an inferred one) and commits |
 | `POST /api/architecture/discard` | Drops the waiting proposal |

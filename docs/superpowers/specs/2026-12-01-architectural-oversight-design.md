@@ -1,6 +1,6 @@
 # Architectural oversight: closing the Senior Architect loop
 
-Status: **Slices 1–4 built** (2026-12-01); slice 5 planned.
+Status: **all five slices built** (2026-12-01).
 
 Source: a review proposal (*Architectural Oversight — Implementation Requirements*, baseline `4c1d86e`) to extend the
 existing Senior Architect verification into a supervisory feedback loop, without a new agent framework, scheduler or
@@ -110,3 +110,15 @@ is slice 4's routing); YOLO doesn't resolve a blocker (never overridden automati
   checkpoint is resolved by it.
 
 Tests: `tests/test_corrective_routing.py`.
+
+## Slice 5 as built
+
+**Implementation alignment** on the Architecture page (`architecture.audit_prompt`, `parse_audit`, `save_audit`; `POST
+architecture/audit`; `archAuditHtml`): a background, read-only check by a model that can't change anything, from the
+approved decision, a digest of the repository and what the last finished jobs changed. Each area is aligned, drift or unclear,
+with evidence; the result keeps the version it checked. It never edits the decision and never makes a job; drift offers **Make
+a job…** for the person (`tests/test_architecture_audit.py`).
+
+Not synced between computers: it's a project-level reading stored in the runtime folder, and running it again is cheap. The
+model reads a digest, not every file, so subtle drift inside files can be missed; checkpoints and reviews (slices 3 and 4) read
+the code itself.

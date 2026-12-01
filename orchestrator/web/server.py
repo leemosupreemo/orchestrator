@@ -4334,7 +4334,22 @@ def architecture_view(root: Path) -> dict[str, Any]:
             "doc_path": architecture.DOC_PATH, "languages": list(architecture.LANGUAGES),
             "categories": architecture.CATEGORIES, "styles": architecture.STYLES,
             "prd_filled": prd_doc.is_filled_doc(prd_text), "prd_changed": architecture.prd_changed(decision, prd_text),
-            "revisit": architecture.revisit_reasons(decision, prd_text) if decision else []}
+            "revisit": architecture.revisit_reasons(decision, prd_text) if decision else [],
+            "audit": architecture.load_audit(rt)}  # Implementation alignment (oversight slice 5): read-only, never edits the decision
+
+
+def recent_job_changes(root: Path, limit: int = 15) -> list[dict[str, Any]]:
+    """The most recently finished jobs and the files they changed, for the alignment check across independent jobs."""
+    found = []
+    for folder in (jobs_dir(root), jobs_dir(root) / "archive"):
+        for path in folder.glob("*.json") if folder.is_dir() else []:
+            if re.search(r"_task_\d+$", path.stem):
+                continue
+            job = read_json_file(path)
+            if isinstance(job, dict) and str(job.get("status") or "") in ("completed", "review-needed"):
+                files = sorted(set(job.get("ai_modified_files") or []) | set(job.get("ai_untracked_files") or []))
+                found.append((str(job.get("updated_at") or ""), {"title": job.get("title") or path.stem, "files": files}))
+    return [j for _, j in sorted(found, key=lambda x: x[0], reverse=True)[:limit]]
 
 
 def architecture_review_job(root: Path, research: Callable[..., tuple[str, bool]], feedback: str = "", mode: str = "") -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
@@ -10248,6 +10263,25 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError("Unknown kind of architecture change.")
             work, commit = architecture_review_job(root, lambda r, prompt, **kw: self._research_call(r, prompt, **kw), feedback, mode)
             self._json({"task": self.server.tasks.start(work, commit, progress=True)}, HTTPStatus.ACCEPTED)
+        elif method == "POST" and parts == ["architecture", "audit"]:
+            # Implementation alignment (oversight slice 5): does the code still follow the architecture? Read-only, in the
+            # background; the model works where it can't change anything; the decision is never edited, no job is made.
+            record = architecture.load_decision(root)
+            if not record:
+                raise UIError("There's no architecture to check against yet.")
+            prompt = architecture.audit_prompt(record, architecture.evidence(root), recent_job_changes(root))
+            version = str(record.get("version") or "")
+
+            def audit_work() -> dict[str, Any]:
+                try:
+                    found = architecture.parse_audit(self._model_call(root, prompt, timeout=240), version,
+                                                     datetime.now().isoformat(timespec="seconds"))
+                except ValueError as exc:
+                    raise UIError(f"The alignment check couldn't be read: {exc}", HTTPStatus.BAD_GATEWAY)
+                architecture.save_audit(runtime_dir(root), found)
+                return found
+
+            self._json({"task": self.server.tasks.start(audit_work)}, HTTPStatus.ACCEPTED)
         elif method == "POST" and parts == ["architecture", "edit"]:
             self._require_owner("decide the architecture")
             body = self._body()
