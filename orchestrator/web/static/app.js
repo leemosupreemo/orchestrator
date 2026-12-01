@@ -9539,7 +9539,7 @@ pages.new = async (_, query) => {
       <div id="nj-disk-warning" hidden></div>
       ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
       ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`,
-        "Describe an idea, feature, problem, design or change, as briefly or in as much detail as you like.")}
+        "")}
       ${njRelatedHtml(st.related)}
       <div class="field"><span>Shortcuts${opt("optional")}</span>
         <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
