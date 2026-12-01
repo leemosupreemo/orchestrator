@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT.parent) not in sys.path:
@@ -281,38 +281,62 @@ def _question_key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))[:300]
 
 
-def route_question(question: str) -> dict[str, Any]:
-    """{"kind", "action": continue | decide | ask, "answer"} for an agent's question. Material decisions (high impact, or
-    costly to reverse) are always "ask", whatever else the question says."""
+def route_question(question: str, root: Path | None = None) -> dict[str, Any]:
+    """{"kind", "action": continue | decide | ask, "answer", "material"} for an agent's question. Product, authorization,
+    privacy, pricing and other high-impact decisions are "product" and always ask the person. A decision that's only costly
+    to reverse (a schema, an API) is "architecture": the Senior Architect is asked first (answer_without_person). A
+    technical choice is the agent's, told what the repository already has (risk_engine.investigate_decision_in_repo)."""
     from orchestrator import risk_engine
     text = str(question or "")
     risk = risk_engine.classify_decision_risk({"question": text})
-    if risk.get("impact") == "high" or risk.get("reversibility") == "costly":
-        kind = "architecture" if risk.get("reversibility") == "costly" else "product"
-        return {"kind": kind, "action": "ask", "answer": "", "material": True}
+    if risk.get("impact") == "high":
+        return {"kind": "product", "action": "ask", "answer": "", "material": True}
+    if risk.get("reversibility") == "costly":
+        return {"kind": "architecture", "action": "ask", "answer": "", "material": True}
     if ROUTE_PERMISSION.search(text):
         return {"kind": "permission", "action": "continue", "answer": ROUTED_ANSWERS["permission"], "material": False}
     if ROUTE_EVIDENCE.search(text):
         return {"kind": "evidence", "action": "continue", "answer": ROUTED_ANSWERS["evidence"], "material": False}
     if ROUTE_TECHNICAL.search(text) or risk.get("resolvable_by") == "repo_inspection":
-        return {"kind": "technical", "action": "decide", "answer": ROUTED_ANSWERS["technical"], "material": False}
+        answer = ROUTED_ANSWERS["technical"]
+        try:  # what the repository already has that bears on it: reuse before inventing
+            found = risk_engine.investigate_decision_in_repo({"question": text}, root) if root else None
+        except Exception:
+            found = None
+        if found and found.get("finding"):
+            answer += f" {found['finding']}."
+        return {"kind": "technical", "action": "decide", "answer": answer, "material": False}
     return {"kind": "question", "action": "ask", "answer": "", "material": False}
 
 
-def answer_without_person(job: dict[str, Any], question: str, asker: str) -> str | None:
+def answer_without_person(job: dict[str, Any], question: str, asker: str, *, root: Path | None = None,
+                          architect: Callable[[str], dict[str, Any] | None] | None = None) -> str | None:
     """The answer to an agent's question that doesn't need the person (route_question, then YOLO's autoresponse), recorded on
     the job; None when the person must answer. Bounded: MAX_ROUTED_ANSWERS routed answers a job, and never the same question
     twice; a material decision never gets an automatic answer, in YOLO either."""
-    route = route_question(question)
+    route = route_question(question, root)
     history = [e for e in job.get("clarification_history") or [] if isinstance(e, dict)]
     routed = [e for e in history if e.get("routed")]
     seen = {_question_key(e.get("question")) for e in routed}
-    if route["action"] != "ask" and len(routed) < MAX_ROUTED_ANSWERS and _question_key(question) not in seen:
-        record_clarification(job, question, route["answer"])
-        job["clarification_history"][-1].update(auto=True, asker=asker, routed=route["kind"])
-        print(f"\n↪️  The {asker} asked \"{str(question)[:200]}\" ({route['kind']}): answered without stopping. "
-              f"\"{route['answer'][:120]}…\"\n", flush=True)
-        return route["answer"]
+    fresh = len(routed) < MAX_ROUTED_ANSWERS and _question_key(question) not in seen
+
+    def routed_answer(kind: str, answer: str) -> str:
+        record_clarification(job, question, answer)
+        job["clarification_history"][-1].update(auto=True, asker=asker, routed=kind)
+        print(f"\n↪️  The {asker} asked \"{str(question)[:200]}\" ({kind}): answered without stopping. \"{answer[:120]}…\"\n", flush=True)
+        return answer
+
+    if route["action"] != "ask" and fresh:
+        return routed_answer(route["kind"], route["answer"])
+    if route["kind"] == "architecture" and fresh and architect is not None:
+        # costly to reverse but not a product matter: the Senior Architect decides if it can, before the person is asked
+        try:
+            said = architect(question) or {}
+        except Exception as exc:  # no architect, or its reply couldn't be read: the person, as before
+            print(f"      - The Senior Architect couldn't be asked ({exc}).", flush=True)
+            said = {}
+        if said.get("decide") and str(said.get("answer") or "").strip():
+            return routed_answer("architect", f"The Senior Architect decided: {str(said['answer']).strip()[:1500]}")
     if route["material"]:
         print(f"\n⏸️  A {route['kind']} decision that is high-impact or costly to reverse: waiting for you.\n", flush=True)
         return None

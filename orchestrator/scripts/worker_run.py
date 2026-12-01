@@ -64,7 +64,7 @@ from orchestrator import blockers, builder_check, job_runs, model_outcomes, reus
 from model_router import builder_for_task, resolve_builder_model
 
 
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 YOLO_KEYS = ("yolo", "is_yolo")  # the app's YOLO switch; the app writes both spellings
 
@@ -1037,6 +1037,43 @@ def link_run_to_tasks(job_path: Path, job: dict, tasks: list, indices: list[int]
     print(job_runs.task_marker(job["job_id"], members), flush=True)
 
 
+ARCHITECT_QUESTION = """You are the Senior Architect of this project. The builder working on a job asked a question that is costly
+to reverse (a data format, a schema, an API, a dependency) but isn't a product or permissions decision. Decide it if the
+approved architecture, the plan and the existing code settle it; say a person must decide if it changes what users get,
+what the product promises, or a trade-off only the owner can make. Use your tools to look at the code.
+{architecture}
+Job: {title}
+Plan: {summary}
+
+Question: {question}
+
+Reply with ONE JSON object and nothing else:
+{{"decide": true, "answer": "The decision and why, in at most three sentences.", "why": ""}}
+or {{"decide": false, "answer": "", "why": "Why the person must decide, in one sentence."}}"""
+
+
+def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
+    """The Senior Architect, for an agent's costly-to-reverse question (common.answer_without_person): a verifier model
+    from another family than the builder, within the job's allowed models (free-only included). None when none can run."""
+    def ask(question: str) -> Optional[dict]:
+        from llm import run_llm
+        from model_registry import get_model
+        from model_router import ModelRole, get_prioritized_models
+        from orchestrator import architecture
+        builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
+        options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=job.get("allowed_models"), avoid_family=builder_family)
+        if not options:
+            return None
+        plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+        prompt = ARCHITECT_QUESTION.format(architecture=architecture.context_block(ROOT, "verifier"), title=job.get("title") or "",
+                                           summary=str(plan.get("summary") or "")[:1500], question=question)
+        output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
+                                       role=ModelRole.VERIFIER, job_type=job.get("type") or "feature")
+        data = json.loads(extract_json_block(output), strict=False)
+        return {"decide": bool(data.get("decide")), "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
+    return ask
+
+
 # A builder that ends a task without writing it is told why it isn't done and carries on, this many times, before the person
 # is asked (persistent execution slice 2: docs/superpowers/specs/2026-12-01-persistent-execution-design.md).
 MAX_CONTINUATIONS = 2
@@ -1358,7 +1395,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         break
                     except BuilderClarificationNeeded as clarification:
                         # a question that needs no person (route_question), or YOLO's autoresponse: answer it and keep going
-                        if (answer := answer_without_person(job, clarification.question, "builder")) is not None:
+                        if (answer := answer_without_person(job, clarification.question, "builder", root=ROOT, architect=architect_for(job))) is not None:
                             record_clarification(task_job, clarification.question, answer)
                             task_job["clarification_history"][-1].update(auto=True, asker="builder")
                             job["status"] = task_job["status"] = "executing"
@@ -1461,7 +1498,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     try:
                         build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(temp_job_path, resume=False))
                     except BuilderClarificationNeeded as clarification:
-                        if (answer := answer_without_person(job, clarification.question, "builder")) is not None:
+                        if (answer := answer_without_person(job, clarification.question, "builder", root=ROOT, architect=architect_for(job))) is not None:
                             record_clarification(task_job, clarification.question, answer)
                             task_job["clarification_history"][-1].update(auto=True, asker="builder")
                             task_job["status"] = "executing"
@@ -1573,7 +1610,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 except BuilderClarificationNeeded as clarification:
                     fresh = read_json(job_path)  # the builder marked it as waiting on a question
                     # a question that needs no person (route_question), or YOLO's autoresponse: answer it and keep going
-                    if answer_without_person(fresh, clarification.question, "builder") is not None:
+                    if answer_without_person(fresh, clarification.question, "builder", root=ROOT, architect=architect_for(job)) is not None:
                         job = fresh
                         job["status"] = "executing"
                         write_json(job_path, job)
@@ -1679,7 +1716,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(job_path, resume=False))
                 except BuilderClarificationNeeded as clarification:
                     job = read_json(job_path)
-                    if answer_without_person(job, clarification.question, "builder") is not None:
+                    if answer_without_person(job, clarification.question, "builder", root=ROOT, architect=architect_for(job)) is not None:
                         job["status"] = "executing"
                         write_json(job_path, job)
                         continue
@@ -2887,7 +2924,7 @@ def execute_parallel_task_wave(
 
         if err is not None:
             if isinstance(err, BuilderClarificationNeeded):
-                if (answer := answer_without_person(job, err.question, "builder")) is not None:
+                if (answer := answer_without_person(job, err.question, "builder", root=ROOT, architect=architect_for(job))) is not None:
                     record_clarification(t_job, err.question, answer)
                     t_job["clarification_history"][-1].update(auto=True, asker="builder")
                     job["status"] = t_job["status"] = "executing"

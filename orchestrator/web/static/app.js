@@ -6698,7 +6698,7 @@ function clarificationThread(history) {
 
 // Questions an agent asked that needed no person (common.route_question): what kind they were, as the conversation says.
 const ROUTED_KIND_LABEL = { permission: "it asked whether to carry on", evidence: "it asked for a check Orchestrator runs itself",
-  technical: "a technical choice the code settles" };
+  technical: "a technical choice the code settles", architect: "the Senior Architect decided it" };
 
 // YOLO answered the AI's questions for the person: said in the job's hero, with the count against the limit.
 // Continued here from a computer that left uncommitted work (wip_backup.py backs it up to a hidden ref on origin): offer to
