@@ -3759,6 +3759,48 @@ function splitJobTitle(raw) {
 // A part of a larger job: "Part 2 of Multiplayer" (progressive decomposition).
 const partOfText = (j) => (j.part_of ? `${j.part_of.number ? `Part ${j.part_of.number}` : "Part"} of ${j.part_of.title}` : "");
 
+// A decision about a job's outcome (POST jobs/<id>/outcome, job_parts): waive a requirement, set a part aside on purpose,
+// confirm a part was merged, or decide work that couldn't become parts. The ones that need a reason ask for it.
+const OUTCOME_REASONS = {
+  waive: ["Waive this requirement", "Why doesn't this job need it any more? (It stays on record.)"],
+  set_aside: ["Set this part aside", "Why is this part no longer needed? Its requirements will still need a waiver or another part."],
+  drop: ["Drop this work", "Why isn't it needed?"],
+};
+function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
+  return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
+}
+// Work a job left for later but couldn't make parts of (it's already deep in a bigger job: living_spec.MAX_LEVELS).
+// It's kept until the person decides each: a separate job (opens New job with it), or dropped with why.
+function unplacedPartsHtml(job) {
+  const items = (job?.unplaced_parts || []).map((u, i) => ({ ...u, i }));
+  if (!items.length) return "";
+  const open = items.filter((u) => u.state === "open").length;
+  return `<section class="card mb-16" id="job-unplaced">
+    <div class="card-h"><h2>Left for later</h2><span class="muted">${open ? `${open} to decide` : "All decided"}</span></div>
+    <div class="card-b stack"><p class="muted">${esc(job.parts_refused || "This job can't have parts of its own, so decide what happens to each.")}</p>
+    <ul class="part-list">${items.map((u) => `<li class="part-row"><span>${esc(u.title)}</span>${u.state === "open"
+      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make a separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
+      : `<span class="pill neutral" title="${esc(u.reason || "")}">${u.state === "dropped" ? `Dropped${u.reason ? `: ${esc(u.reason)}` : ""}` : "Made a separate job"}</span>`}</li>`).join("")}</ul></div>
+  </section>`;
+}
+if (typeof document !== "undefined") document.addEventListener("click", async (e) => {  // (tests run these helpers without a page)
+  const el = e.target.closest("[data-outcome-op]");
+  if (!el) return;
+  const { outcomeOp: op, job, target, decision } = el.dataset, undo = Boolean(el.dataset.undo);
+  const ask = !undo && OUTCOME_REASONS[decision === "drop" ? "drop" : op];
+  let reason = "";
+  if (el.tagName !== "A") e.preventDefault();
+  if (ask) {
+    const got = await formDialog(ask[0], `<label class="field"><span>${esc(ask[1])}</span><textarea name="reason" rows="3" required maxlength="500"></textarea></label>`, "Save", { compact: true });
+    if (!got || !String(got.reason || "").trim()) return;
+    reason = got.reason;
+  }
+  try {
+    await api(`jobs/${encodeURIComponent(job)}/outcome`, { method: "POST", body: { op, target, reason, undo, decision } });
+    if (el.tagName !== "A") { toast("Saved"); await route(); }
+  } catch (err) { toast(err.message, true); }
+});
+
 // The Parts section: a job's parts, each with what it's waiting for, the requirements and their evidence, the final
 // verification, and the headline (job_parts.outcome).
 function partsSectionHtml(parts, jobId = "") {
@@ -3767,7 +3809,8 @@ function partsSectionHtml(parts, jobId = "") {
   const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention" };
   const rows = parts.parts.map((p) => `<li class="part-row">
       <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || parts.preview || p.state === "missing" ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}</span>
-      <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span></li>`).join("");
+      <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span>${jobId && p.state === "missing" ? outcomeButton(jobId, "set_aside", p.id, "Set aside on purpose…")
+        : jobId && p.decided ? outcomeButton(jobId, "set_aside", p.id, "Undo", { undo: true }) : ""}</li>`).join("");
   const check = parts.verification || { state: "none" };
   const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
   const failedWhat = check.state === "failed" ? [
@@ -3775,20 +3818,28 @@ function partsSectionHtml(parts, jobId = "") {
     check.review?.needs_changes ? "the review found criteria not met" : "", check.review?.error ? "the review didn't finish" : "",
   ].filter(Boolean).join("; ") : "";
   const checkText = {
+    stale: "The requirements changed since it last ran, so it runs again.",
     none: !parts.parts_complete ? "Runs when all required parts are complete."
       : parts.gaps ? "Runs once every requirement is evidenced." : "Next.",
     running: "Running: building and testing the combined code, then reviewing it as a whole.",
     waiting: check.reason || "Waiting.",
-    passed: `Passed${check.reused ? " (the build and tests already passed on exactly this code)" : ""}.${check.review?.skipped ? ` ${check.review.skipped}` : ""}`,
+    passed: `Passed${check.reused ? " (the build and tests already passed on exactly this code)" : ""}${check.legacy ? " (recorded before checks kept which requirements they checked)" : ""}.${check.review?.skipped ? ` ${check.review.skipped}` : ""}`,
     failed: `Failed: ${failedWhat || "see the run log"}.`,
   }[check.state] || "";
+  // A part whose branch is gone and whose changes weren't found: the person can say it was merged.
+  const unconfirmed = check.state === "waiting" && /^Can't confirm Part (\d+)/.exec(check.reason || "");
+  const unconfirmedPart = unconfirmed && parts.parts.find((p) => String(p.number) === unconfirmed[1]);
   const checkButton = parts.preview ? "" : parts.blocked ? button("fix_part", "Make a part to fix it")
+    : unconfirmedPart && jobId ? outcomeButton(jobId, "confirm_merged", unconfirmedPart.id, `Part ${unconfirmed[1]} was merged`)
     : check.state === "none" && parts.parts_complete && !parts.gaps ? button("final_check", "Run now") : "";
   const reqs = parts.requirements || [];
-  const reqLabel = { fulfilled: "Fulfilled", pending: parts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it" };
+  const reqLabel = { fulfilled: "Fulfilled", pending: parts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it",
+    set_aside: "Its part was set aside", waived: "Waived" };
   const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${parts.preview ? `Requirements: which part does each` : `Requirements: ${reqs.length - parts.gaps} of ${reqs.length} fulfilled`}</summary>
       <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
-        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
+        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span>${
+          parts.preview || !jobId ? "" : r.state === "set_aside" || r.state === "unowned" ? outcomeButton(jobId, "waive", r.id, "Waive…")
+            : r.state === "waived" ? outcomeButton(jobId, "waive", r.id, "Undo waiver", { undo: true }) : ""}</li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
     <ul class="part-list card-b">${rows}
@@ -8129,6 +8180,7 @@ pages.job = async ([id]) => {
       ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : data.blockers, data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
 
       ${intakeRouteHtml(job)}
+      ${unplacedPartsHtml(job)}
       ${clarifyCardHtml}
 
       ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">

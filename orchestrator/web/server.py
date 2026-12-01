@@ -9125,6 +9125,41 @@ class UIHandler(BaseHTTPRequestHandler):
             for job in jobs:
                 job["active_run"] = job["id"] in running
             self._json({"jobs": jobs})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "outcome":
+            # The person's decisions about a job's outcome (job_parts): waive a requirement or set a part aside on purpose
+            # (each with why, and undoable), confirm a part whose branch is gone was merged, or decide work that couldn't
+            # become parts (a separate job, or dropped with why). Nothing is waived or set aside except this way.
+            from orchestrator import job_lineage, job_parts
+            if parts[1] in self.server.sessions.running_job_ids():
+                raise UIError("This job is running right now. Decide once it stops.", HTTPStatus.CONFLICT)
+            body = self._body()
+            op, target, reason = str(body.get("op") or ""), str(body.get("target") or ""), str(body.get("reason") or "")
+            path = resolve_job_path(root, parts[1])
+            job = read_json_file(path)
+            try:
+                if op == "waive":
+                    job_parts.waive(job, target, reason, undo=bool(body.get("undo")))
+                elif op == "set_aside":
+                    if target not in job_parts.part_ids(job):
+                        raise ValueError("That isn't one of this job's parts.")
+                    job_parts.set_aside(job, target, reason, undo=bool(body.get("undo")))
+                elif op == "unplaced":
+                    job_parts.decide_unplaced(job, int(target or -1), str(body.get("decision") or ""), reason)
+                elif op == "confirm_merged":
+                    part = job_lineage.finder(runtime_dir(root))(target)
+                    if not part or target not in job_parts.part_ids(job):
+                        raise ValueError("That isn't one of this job's parts.")
+                    part_path = resolve_job_path(root, str(part.get("job_id")), include_archived=True)
+                    write_json_file(part_path, {**read_json_file(part_path), "merge_confirmed": {"at": time.time()}})
+                    if (job.get("outcome_verification") or {}).get("result") == "waiting":
+                        job.pop("outcome_verification", None)   # look again now rather than in ten minutes
+                else:
+                    raise ValueError("Unknown decision.")
+            except ValueError as exc:
+                raise UIError(str(exc))
+            write_json_file(path, job)
+            self._audit("outcome_decision", job=parts[1], op=op, target=target)
+            self._json({"ok": True})
         elif method == "POST" and parts == ["new-job", "suggest"]:
             # Instant context suggestions for the request being typed (intake.py): rules only, no AI, nothing attached
             from orchestrator import intake

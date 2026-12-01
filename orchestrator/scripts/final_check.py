@@ -7,8 +7,10 @@
 1. Only when every required part is complete and every requirement fulfilled (job_parts.outcome).
 2. The integrated code: when the job's branch still holds every part's commits, that branch's head (parts built on one
    branch); otherwise the base branch, which completed parts were merged into. A part whose branch still exists and
-   isn't in it is waited for ("Waiting for Part 3 to be merged"). A part whose branch is gone counts as merged (a
-   squash merge leaves no commit in common).
+   isn't in it is waited for ("Waiting for Part 3 to be merged"). A part whose branch is gone counts as merged only
+   with proof: its changes are in the base branch (a squash merge leaves no commit in common, so the part's whole
+   change is checked to be already applied there, `changes_present`), or a person confirmed the merge
+   (`merge_confirmed` on the part). Otherwise it waits, saying so; a deleted branch alone proves nothing.
 3. Build and full tests: reused when a job's recorded evidence (verified.json) is for exactly that commit with nothing
    uncommitted; otherwise run once in a throwaway checkout of it (worktrees.scratch), as any job runs them. Its own
    evidence is kept (`<job>_final`), so checking the same code again reuses it.
@@ -16,7 +18,8 @@
    by the job's reviewer: parts that pass alone can still fail together. Skipped, and said so, for a job made before
    `outcome_base` was recorded.
 5. Recorded as `outcome_verification`: commit, results, reused evidence, the review's verdict and findings, `result`.
-   A failure is blocking: the job page offers a part to fix it (job_actions.py fix-part). It changes no code.
+   A failure is blocking: the job page offers a part to fix it (job_actions.py fix-part). It changes no code. The
+   record keeps what it checked (`requirements`, job_parts.fingerprint): amending the requirements makes it stale.
 """
 from __future__ import annotations
 
@@ -58,6 +61,36 @@ def _commits(part: dict[str, Any]) -> list[str]:
     return [str(c) for c in (part.get("task_commits") or {}).values() if c] if isinstance(part.get("task_commits"), dict) else []
 
 
+def changes_present(commit: str, part: dict[str, Any]) -> bool:
+    """Whether the part's whole change (from before its first commit to its last) is already applied in `commit`: how a
+    squash-merged part is found once its branch and merge commit are gone. Checked against `commit`'s tree in a scratch
+    index, so nothing is checked out. A part whose commits are no longer in the repository can't be proven."""
+    import os
+    import tempfile
+    mine = _commits(part)
+    if not mine:
+        return False
+    first = next((c for c in mine if all(_contains(o, c) for o in mine)), None)    # an ancestor of all the others
+    last = next((c for c in mine if all(_contains(c, o) for o in mine)), None)     # contains all the others
+    if not first or not last:
+        return False
+    try:
+        diff = subprocess.run(["git", "diff", "--binary", f"{first}^", last], cwd=ROOT, capture_output=True, timeout=60)
+        if diff.returncode != 0:
+            return False
+        if not diff.stdout.strip():
+            return True   # it changed nothing
+        with tempfile.TemporaryDirectory() as scratch:
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
+            if subprocess.run(["git", "read-tree", commit], cwd=ROOT, env=env, capture_output=True, timeout=60).returncode != 0:
+                return False
+            applied = subprocess.run(["git", "apply", "--cached", "--check", "--reverse", "-"], cwd=ROOT, env=env, input=diff.stdout,
+                                     capture_output=True, timeout=60)
+            return applied.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def integrated_commit(job: dict[str, Any], parts: list[dict[str, Any]], numbered: dict[str, int]) -> tuple[str | None, str]:
     """(the commit holding every part's work, "") or (None, what it waits for)."""
     branch = str(job.get("branch") or "")
@@ -75,9 +108,16 @@ def integrated_commit(job: dict[str, Any], parts: list[dict[str, Any]], numbered
         mine = _commits(part)
         part_branch = str(part.get("branch") or "")
         branch_head = _git("rev-parse", "--verify", "--quiet", f"{part_branch}^{{commit}}") if part_branch else None
-        if mine and not any(_contains(commit, c) for c in mine) and branch_head and not _contains(commit, branch_head):
-            number = numbered.get(str(part.get("replaces") or part.get("job_id")))
-            return None, f"Waiting for {f'Part {number}' if number else part.get('title') or 'a part'} to be merged into {base}."
+        if not mine or all(_contains(commit, c) for c in mine) or (branch_head and _contains(commit, branch_head)):
+            continue   # merged (or changed nothing it recorded)
+        number = numbered.get(str(part.get("replaces") or part.get("job_id")))
+        name = f"Part {number}" if number else part.get("title") or "a part"
+        if branch_head:
+            return None, f"Waiting for {name} to be merged into {base}."
+        if part.get("merge_confirmed") or changes_present(commit, part):
+            continue   # a squash merge whose changes are there, or one a person confirmed
+        return None, (f"Can't confirm {name}'s changes are in {base}: its branch is gone and its changes weren't found there. "
+                      "If it was merged, confirm it on the job page.")
     return commit, ""
 
 
@@ -172,7 +212,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and p.get("status") == job_parts.COMPLETE]
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
-    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit}
+    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": job_parts.fingerprint(job)}
     if not commit:
         record.update(result="waiting", reason=waiting)
     else:

@@ -150,8 +150,9 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
     if review.get("needs_changes") or review.get("unmet_criteria") or review.get("has_blockers"):
         return False, "its review found criteria not met or a blocker"
     criteria = (part.get("story") or {}).get("acceptance_criteria") or []
-    if criteria and not review.get("met_criteria"):
-        return False, "its review didn't mark its criteria Met"
+    met = len(review.get("met_criteria") or [])
+    if criteria and met < len(criteria):  # every criterion, not any one (the review lists each it judged Met)
+        return False, f"its review marked {met} of {len(criteria)} criteria Met"
     return True, ""
 
 
@@ -169,20 +170,90 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
         for rid in ((part or {}).get("story") or {}).get("covers") or []:
             owners.setdefault(str(rid), (pid, part))
     rows = []
+    waived = job.get("waived") if isinstance(job.get("waived"), dict) else {}
+    aside = job.get("parts_set_aside") if isinstance(job.get("parts_set_aside"), dict) else {}
     for req in requirements:
         rid = str(req["id"])
         row = {"id": rid, "text": str(req.get("text") or ""), "owner": None, "state": "unowned", "why": "No part owns it."}
         if rid in owners:
+            row["owner"] = numbered.get(owners[rid][0])
+        if isinstance(waived.get(rid), dict):  # the person decided this outcome doesn't need it, and said why
+            row.update(state="waived", why=f"Waived: {waived[rid].get('reason') or ''}".strip())
+        elif rid in owners:
             pid, part = owners[rid]
-            row["owner"] = numbered.get(pid)
             done = str(part.get("status") or "") == COMPLETE if part is job else outcome_done(part, find, _seen)
-            if not done:
+            if not done and (str(part.get("status") or "") in SET_ASIDE or pid in aside):
+                row.update(state="set_aside", why=f"Part {numbered.get(pid)} was set aside. Waive this requirement (and say why), "
+                                                 "or revise the plan so another part owns it.")
+            elif not done:
                 row.update(state="pending", why=f"Part {numbered.get(pid)} isn't complete.")
             else:
                 ok, why = _review_evidence(part)
                 row.update(state="fulfilled" if ok else "unevidenced", why="" if ok else f"Part {numbered.get(pid)} {why}.")
         rows.append(row)
     return rows
+
+
+DONE_REQUIREMENT = ("fulfilled", "waived")   # anything else is a gap
+
+
+def _decision(reason: str, now: float | None) -> dict[str, Any]:
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        raise ValueError("Say why, so the decision is on record.")
+    return {"reason": reason[:500], "at": time.time() if now is None else now}
+
+
+def waive(job: dict[str, Any], rid: str, reason: str, undo: bool = False, now: float | None = None) -> None:
+    """Record that the job's outcome doesn't need requirement `rid` (with why), or take that back. Edits `job`."""
+    waived = dict(job.get("waived") or {})
+    if undo:
+        waived.pop(str(rid), None)
+    else:
+        waived[str(rid)] = _decision(reason, now)
+    job["waived"] = waived
+
+
+def set_aside(job: dict[str, Any], pid: str, reason: str, undo: bool = False, now: float | None = None) -> None:
+    """Set part `pid` aside on purpose (one that can't be found, most often), with why, or take that back. Its
+    requirements still need a waiver or another owner. Edits `job`."""
+    aside = dict(job.get("parts_set_aside") or {})
+    if undo:
+        aside.pop(str(pid), None)
+    else:
+        aside[str(pid)] = _decision(reason, now)
+    job["parts_set_aside"] = aside
+
+
+UNPLACED_DECISIONS = {"separate_job": "Made a separate job", "drop": "Dropped"}
+
+
+def decide_unplaced(job: dict[str, Any], index: int, decision: str, reason: str, now: float | None = None) -> None:
+    """Work a job left for later but couldn't make parts of (too deep, living_spec.MAX_LEVELS): the person makes it a
+    separate job, or drops it with a reason. Edits `job`."""
+    items = list(job.get("unplaced_parts") or [])
+    if decision not in UNPLACED_DECISIONS or not 0 <= index < len(items):
+        raise ValueError("Unknown decision or item.")
+    record = _decision(reason, now) if decision == "drop" else {"reason": "", "at": time.time() if now is None else now}
+    items[index] = {**items[index], "state": "dropped" if decision == "drop" else decision, **record}
+    job["unplaced_parts"] = items
+
+
+def fingerprint(job: dict[str, Any]) -> str:
+    """What a final verification checked: the requirements and criteria, the parts, and the decisions about them. A
+    passed check for another fingerprint is stale (the scope changed since)."""
+    import hashlib
+    import json as _json
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    what = {
+        "requirements": sorted((str(r.get("id")), " ".join(str(r.get("text") or "").split())) for r in spec.get("functional_requirements") or []
+                               if isinstance(r, dict) and r.get("id")),
+        "criteria": [" ".join(str(a.get("text") if isinstance(a, dict) else a).split()) for a in spec.get("acceptance_criteria") or []],
+        "parts": part_ids(job),
+        "waived": sorted((job.get("waived") or {}).keys()),
+        "set_aside": sorted((job.get("parts_set_aside") or {}).keys()),
+    }
+    return hashlib.sha256(_json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
 
 VERIFY_STALE = 3 * 3600   # a final verification "running" longer than this died with its process
@@ -197,6 +268,11 @@ def verification(job: dict[str, Any], now: float | None = None) -> dict[str, Any
     result = record.get("result")
     if result == "running" and now - float(record.get("at") or 0) > VERIFY_STALE:
         result = None
+    if result in ("passed", "failed"):
+        if record.get("requirements") and record["requirements"] != fingerprint(job):
+            return {**record, "state": "stale"}   # the scope changed since: it checked something else
+        if result == "passed" and not record.get("requirements"):
+            return {**record, "state": "passed", "legacy": True}   # from before checks recorded what they checked
     return {**record, "state": result if result in ("running", "waiting", "passed", "failed") else "none"}
 
 
@@ -224,7 +300,7 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
         return False
     if check["state"] == "waiting":
         return (time.time() if now is None else now) - float(check.get("at") or 0) >= WAIT_RETRY
-    return check["state"] == "none" or float(check.get("at") or 0) < last_completed_at(job, find)
+    return check["state"] in ("none", "stale") or float(check.get("at") or 0) < last_completed_at(job, find)
 
 
 def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
@@ -242,6 +318,12 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     rows = []
     entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in ids]
     for pid, part in entries:
+        decided = (job.get("parts_set_aside") or {}).get(pid) if isinstance(job.get("parts_set_aside"), dict) else None
+        if isinstance(decided, dict):  # set aside on purpose by the person, with why
+            rows.append({"id": pid, "number": numbered.get(pid), "title": (part or {}).get("title") or pid, "state": "set_aside",
+                         "label": f"Set aside on purpose: {decided.get('reason') or ''}".strip(), "waits_for": [], "own": False,
+                         "serves": True, "decided": True})
+            continue
         if part is None:  # named but not found (deleted, or not synced here yet): still required, never dropped
             rows.append({"id": pid, "number": numbered.get(pid), "title": pid, "state": "missing",
                          "label": "This part can't be found. Restore it, or set its work aside on purpose.",
@@ -258,13 +340,17 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     done = sum(1 for r in required if r["state"] == "complete")
     parts_complete = bool(required) and done == len(required)
     reqs = fulfilment(job, find, _seen)
-    gaps = [r for r in reqs if r["state"] != "fulfilled"]
+    gaps = [r for r in reqs if r["state"] not in DONE_REQUIREMENT]
     check = verification(job, now)
     complete = parts_complete and not gaps and check["state"] == "passed"
     if not parts_complete:
         headline = f"In progress · {done} of {len(required)} parts complete"
+    elif decide := [g for g in gaps if g["state"] == "set_aside"]:   # nothing to build: the person waives or reassigns
+        headline = f"All parts complete · {len(decide)} requirement{'s' if len(decide) != 1 else ''} need{'' if len(decide) != 1 else 's'} a decision"
     elif gaps:
         headline = f"All parts complete · {len(gaps)} requirement{'s' if len(gaps) != 1 else ''} not yet evidenced"
+    elif check["state"] == "stale":
+        headline = "All parts complete · requirements changed since final verification: it runs again"
     elif check["state"] == "failed":
         headline = "Final verification failed"
     elif check["state"] == "passed":

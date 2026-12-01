@@ -1331,9 +1331,12 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], spli
         return []
     from orchestrator import job_lineage
     above = job_lineage.ancestors(runtime, parent_job)
-    if len(above) >= MAX_LEVELS - 1:  # too deep: its follow-ups stay as lines in its plan
+    if len(above) >= MAX_LEVELS - 1:  # too deep for parts of its own: kept on the job until the person decides each one
         parent_job["parts_refused"] = (f"This job is already {len(above) + 1} levels down, so what it leaves for later "
-                                       "stays in its plan instead of becoming parts of their own.")
+                                       "can't become parts of their own. Decide each: a separate job, or drop it.")
+        known = {_title_key(u.get("title")): u for u in parent_job.get("unplaced_parts") or [] if isinstance(u, dict)}
+        parent_job["unplaced_parts"] = [known.get(_title_key(p["title"])) or {"title": p["title"], "story": p.get("story") or {}, "state": "open"}
+                                        for p in parts]   # a re-plan keeps decisions already made
         return list(parent_job.get("deferred_job_ids") or [])
     # A part that repeats a job above it is the same work again: it isn't made.
     taken = {_title_key(t) for a in [parent_job, *above] for t in (a.get("title"), (a.get("story") or {}).get("title")) if t}

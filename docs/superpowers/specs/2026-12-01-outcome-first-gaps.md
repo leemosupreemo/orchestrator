@@ -1,6 +1,6 @@
 # Outcome-first: the gaps left after progressive decomposition and adaptive intake
 
-Status: **A.1 built** (2026-12-01). The rest are planned slices. This records the requirements document *Adaptive job intake,
+Status: **A.1 and A.2 built** (2026-12-01). The rest are planned slices. This records the requirements document *Adaptive job intake,
 decomposition & outcome-first UX* (draft for review, baseline `b6a9652`) against the code as it stands, keeping only what
 isn't built yet. Already built and not repeated here: `2026-11-30-progressive-decomposition-design.md` (parts, waves,
 fulfilment, final verification, split by outcome, parts preview) and `2026-11-30-adaptive-intake-design.md` (all four
@@ -17,12 +17,12 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 | 2 | A part that can't be found was dropped from the list and the count | A.1 | **Fixed**: state `missing`, still required |
 | 3 | Parts waiting for each other, or for a job that doesn't exist, waited forever with no reason | A.1 | **Fixed**: state `blocked` with the reason |
 | 9 | Free-only (and a job allowed only free models) didn't carry to its parts | A.1 | **Fixed**: `server._plan_deferred_slice` |
-| 4 | A part's review counts as fulfilling every criterion if it marks any one Met | A.2 | Open |
-| 5 | Final verification counts a part whose branch is gone as merged | A.2 | Open |
-| 6 | A passed final verification isn't tied to the approved requirements: amending them without a new part leaves it passed | A.2 | Open |
-| 7 | A set-aside part's requirements stay as gaps (right), but there's no reassign, waive or amend action, and the reason says only "isn't complete". The same action is needed for a **missing** part (A.1 shows it, but there's nothing to click to set it aside on purpose; found on job 21, whose list still named 5 deleted duplicates) | A.2 | Open |
-| 8 | At the depth limit, further follow-ups become plan text instead of tracked requirements with a visible decision | A.2 | Open |
-| 10 | Nothing tests that the parts fields (`parent_job_id`, `story`, `depends_on`, `outcome_verification`) survive sync and version differences | A.2 | Open |
+| 4 | A part's review counts as fulfilling every criterion if it marks any one Met | A.2 | **Fixed**: every criterion Met |
+| 5 | Final verification counts a part whose branch is gone as merged | A.2 | **Fixed**: `final_check.changes_present`, or confirmed |
+| 6 | A passed final verification isn't tied to the approved requirements: amending them without a new part leaves it passed | A.2 | **Fixed**: `job_parts.fingerprint`, state `stale` |
+| 7 | A set-aside part's requirements stay as gaps (right), but there's no reassign, waive or amend action, and the reason says only "isn't complete". The same action is needed for a **missing** part (A.1 shows it, but there's nothing to click to set it aside on purpose; found on job 21, whose list still named 5 deleted duplicates) | A.2 | **Fixed**: `waive`, `set_aside` |
+| 8 | At the depth limit, further follow-ups become plan text instead of tracked requirements with a visible decision | A.2 | **Fixed**: `unplaced_parts`, Left for later |
+| 10 | Nothing tests that the parts fields (`parent_job_id`, `story`, `depends_on`, `outcome_verification`) survive sync and version differences | A.2 | **Fixed**: `job_sync.EXTRA_JOB_FIELDS` |
 
 ## Workstream A: related work and pages
 
@@ -61,3 +61,28 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 
 Guards that already held and are now tested: a planned part found through `replaces` stands for its waiting id in state,
 readiness and numbering; a part still finds its archived parent.
+
+## A.2 as built
+
+Confirmed first by `tests/test_parts_evidence.py`, then fixed:
+
+- **Evidence covers each criterion** (`job_parts._review_evidence`): the review must list as many Met criteria as the part's
+  story has; "its review marked 1 of 3 criteria Met" otherwise. (Counted, not matched by text: reviews word criteria
+  their own way.)
+- **Decisions on record** (`waive`, `set_aside`, `decide_unplaced`, each needing a reason, the first two undoable; `POST
+  jobs/<id>/outcome`). A requirement whose part was set aside is `set_aside` until waived (`waived`, not a gap) or owned
+  by another part; a missing part can be set aside on purpose. Nothing is waived any other way.
+- **Merge proof** (`final_check.changes_present`): a part whose branch is gone counts as merged only if its whole change
+  (before its first commit to its last) is already applied in the base branch, checked in a scratch index, or a person
+  confirmed it (`merge_confirmed`). Otherwise final verification waits with "Can't confirm Part N's changes are in …",
+  and the page offers **Part N was merged**. Later edits to the same lines can hide a real squash merge; the
+  confirmation covers that.
+- **Freshness** (`fingerprint`): the record keeps a fingerprint of the requirements, criteria, parts and decisions it
+  checked; a different one makes it `stale` and it runs again. A passed record without one is shown as from before this
+  (`legacy`), not silently trusted as current.
+- **Depth limit**: a job too deep for parts keeps what it left for later as `unplaced_parts` (re-plans keep decisions),
+  shown in **Left for later** with **Make a separate job** (opens New job with it; not a part, so not counted in the
+  outcome) or **Drop…**.
+- **Sync**: the fields an outcome is worked out from now travel between computers.
+
+Not done here: reassigning a requirement to another part has no button; revising the plan does it.

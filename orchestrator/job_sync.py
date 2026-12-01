@@ -45,6 +45,9 @@ EXTRA_JOB_FIELDS = (
     "build_no_changes", "test_validation", "production_defects", "task_growth", "output_digests",
     "is_orchestrator_improvement", "tag", "scope_accepted", "cruft_accepted",
     "linked_issues", "jira", "linked_logs", "context_files",
+    # what a job's outcome is worked out from (job_parts): parts, their evidence, and the person's decisions about them
+    "subtask_job_ids", "replaces", "outcome_base", "outcome_verification", "review_outcome", "completed_at",
+    "waived", "parts_set_aside", "unplaced_parts", "merge_confirmed", "intake",
 )
 
 
