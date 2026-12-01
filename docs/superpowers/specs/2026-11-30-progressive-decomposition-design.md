@@ -266,6 +266,19 @@ Per slice, with the existing patterns (pure functions over job dicts, `test_livi
 4. **Splitting by outcome, guards and early scope.** "Split into jobs" by stories; depth limit; repeat check; the scope
    message at plan review.
 
+## Adjustments after first use (2026-11-30)
+
+The first real request in parts ("Complete all Albion zones", 6 stories) was flagged by the architect as a scope cut it
+couldn't see acknowledged: the job had taken Part 1's title, its summary described only Part 1, and the architect never
+saw the parts. Three changes:
+
+- **The job names the outcome.** A job whose spec has several stories keeps the spec's title (the outcome); its plan's
+  summary starts "Part 1 of N: …" (`living_spec.name_the_outcome`).
+- **The architect sees the sequence.** Its input carries the parts, each with what it owns and waits for, and is told to
+  judge the plan as Part 1 of them and to say if the sequence itself is wrong (`living_spec.parts_block`).
+- **Parts before approval.** The job page shows the parts the plan will make before it is approved, with which part owns
+  each requirement (`job_parts.preview`); all views number parts the same way (`living_spec.parts_in_order`).
+
 ## Later (not in this design)
 
 - A pure parent for very broad requests (a whole product) with no natural first part for the job itself to build.

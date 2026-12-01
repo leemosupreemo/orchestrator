@@ -1337,7 +1337,7 @@ def main(args_override: list[str] | None = None) -> None:
                     if needs_test_cases:
                         verifier_prompt = f"{verifier_prompt}\n{tc.VERIFIER_INSTRUCTIONS}"
                     verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
-                    verifier_input = f"{verifier_prompt}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### GENERATED PLAN ###\n{llm_output}"
+                    verifier_input = f"{verifier_prompt}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{llm_output}"
                 
                     try:
                         v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type)
@@ -1441,6 +1441,7 @@ def main(args_override: list[str] | None = None) -> None:
                 clarification = ("This plan includes something the job it is part of rules out:\n- " + "\n- ".join(lineage_conflicts)
                                  + "\nConfirm whether this part should do it anyway, or re-plan it without.")
 
+            living_spec.name_the_outcome(plan, spec)  # a request in parts keeps its outcome's title; the plan is Part 1 of N
             title, body, labels, job_id_kind, job_type = issue_payload_for_job(
                 args.job_type,
                 plan,

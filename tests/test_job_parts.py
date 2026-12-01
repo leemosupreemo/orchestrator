@@ -431,6 +431,11 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         self.assertIn('Part 1 · Play a match</span>', html)                  # the job's own part isn't a link to itself
         self.assertEqual(self.render("partOfText(arg)", {"part_of": {"number": 2, "title": "Multiplayer"}}), "Part 2 of Multiplayer")
         self.assertEqual(self.render("partsSectionHtml(arg)", None), "")
+        preview = job_parts.preview({"job_id": "j21", "status": "planned", "spec": ALBION})
+        html = self.render("partsSectionHtml(arg)", preview)
+        self.assertNotIn("Final verification", html)                                  # nothing to verify before approval
+        self.assertIn("Part 2 · Explore Camelot Hills</span>", html)                   # not a link: it doesn't exist yet
+        self.assertIn("Requirements: which part does each", html)
 
 
 # ---- Slice 3: fulfilment and final verification ----
@@ -756,3 +761,55 @@ class ScopeMessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- Naming the outcome, the architect's view, and the parts before approval ----
+
+ALBION = {"title": "[World] Complete Albion zones", "ready_story": {"id": "story-1"},
+          "functional_requirements": [{"id": f"R-{n}", "text": f"Requirement {n}"} for n in range(1, 5)],
+          "stories": [{"id": "story-1", "title": "Walk to Ellyn and browse armour", "slice": "MVP", "covers": ["R-1"], "depends_on": []},
+                      {"id": "story-2", "title": "Explore Camelot Hills", "slice": "Next", "covers": ["R-2"], "depends_on": ["story-1"]},
+                      {"id": "story-3", "title": "The rest of outdoor Albion", "slice": "Next", "covers": ["R-3"], "depends_on": []},
+                      {"id": "story-4", "title": "Journeys across Albion", "slice": "Later", "covers": [], "depends_on": ["story-2", "story-3"]}]}
+
+
+class OutcomeNamingTests(unittest.TestCase):
+    def test_a_request_in_parts_keeps_its_outcomes_title_and_says_part_1_of_n(self):
+        plan = {"title": "[Camelot Hills] Walk to Ellyn", "summary": "Deliver one playable visit to the forge."}
+        living_spec.name_the_outcome(plan, ALBION)
+        self.assertEqual(plan["title"], "[World] Complete Albion zones")
+        self.assertEqual(plan["summary"], "Part 1 of 4: Walk to Ellyn and browse armour. Deliver one playable visit to the forge.")
+        living_spec.name_the_outcome(plan, ALBION)                                  # a replan doesn't prefix it twice
+        self.assertEqual(plan["summary"].count("Part 1 of 4"), 1)
+        single = {"title": "Fix the shop", "summary": "x"}
+        self.assertEqual(living_spec.name_the_outcome(single, {"title": "Shop", "stories": ALBION["stories"][:1]}), {"title": "Fix the shop", "summary": "x"})
+
+    def test_the_architect_reviews_part_1_as_part_of_the_sequence(self):
+        block = living_spec.parts_block(ALBION)
+        self.assertIn("### THE PARTS THIS REQUEST BREAKS INTO ###", block)
+        self.assertIn("the plan below builds only Part 1. The other parts are not dropped", block)
+        self.assertIn("This is 4 parts. Part 1 is planned now; Part 2 waits for Part 1; Part 3 can start alongside it; "
+                      "Part 4 is planned for later.", block)
+        self.assertIn("- Part 2: Explore Camelot Hills (Next; owns R-2; waits for Part 1)", block)
+        self.assertIn("- Part 4: Journeys across Albion (Later; owns no requirement; waits for Part 2, Part 3)", block)
+        self.assertEqual(living_spec.parts_block({"stories": ALBION["stories"][:1]}), "")
+
+    def test_the_planner_names_the_outcome_and_the_architect_gets_the_parts(self):
+        source = (Path(__file__).resolve().parents[1] / "orchestrator/scripts/new_job.py").read_text()
+        self.assertIn("{living_spec.parts_block(spec)}### GENERATED PLAN ###", source)
+        naming = source.index("living_spec.name_the_outcome(plan, spec)")
+        self.assertLess(naming, source.index("title, body, labels, job_id_kind, job_type = issue_payload_for_job("))
+
+
+class PartsPreviewTests(unittest.TestCase):
+    def test_before_approval_the_page_shows_the_parts_the_plan_will_make(self):
+        job = {"job_id": "j21", "status": "human-needed", "spec": ALBION}
+        out = job_parts.preview(job)
+        self.assertEqual([(r["number"], r["title"], r["label"]) for r in out["parts"]],
+                         [(1, "Walk to Ellyn and browse armour", "Planned now"), (2, "Explore Camelot Hills", "Will wait for Part 1"),
+                          (3, "The rest of outdoor Albion", "Starts once you approve"), (4, "Journeys across Albion", "Planned for later")])
+        self.assertEqual([(r["id"], r["owner"]) for r in out["requirements"]], [("R-1", 1), ("R-2", 2), ("R-3", 3), ("R-4", None)])
+        self.assertTrue(out["preview"])
+        self.assertEqual(out["headline"], "4 parts: this plan is Part 1; the others are made when you approve it")
+        self.assertIsNone(job_parts.preview({**job, "deferred_job_ids": ["p2"]}))       # the real parts take over
+        self.assertIsNone(job_parts.preview({**job, "spec": {"stories": ALBION["stories"][:1]}}))

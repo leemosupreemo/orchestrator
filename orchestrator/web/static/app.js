@@ -3765,7 +3765,7 @@ function partsSectionHtml(parts, jobId = "") {
   if (!parts?.parts?.length) return "";
   const tone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral" };
   const rows = parts.parts.map((p) => `<li class="part-row">
-      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}</span>
+      <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || parts.preview ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}</span>
       <span class="pill ${tone[p.state] || "neutral"}">${esc(p.label)}</span></li>`).join("");
   const check = parts.verification || { state: "none" };
   const button = (action, label) => (jobId && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: jobId })}>${esc(label)}</button>` : "");
@@ -3781,17 +3781,17 @@ function partsSectionHtml(parts, jobId = "") {
     passed: `Passed${check.reused ? " (the build and tests already passed on exactly this code)" : ""}.${check.review?.skipped ? ` ${check.review.skipped}` : ""}`,
     failed: `Failed: ${failedWhat || "see the run log"}.`,
   }[check.state] || "";
-  const checkButton = parts.blocked ? button("fix_part", "Make a part to fix it")
+  const checkButton = parts.preview ? "" : parts.blocked ? button("fix_part", "Make a part to fix it")
     : check.state === "none" && parts.parts_complete && !parts.gaps ? button("final_check", "Run now") : "";
   const reqs = parts.requirements || [];
-  const reqLabel = { fulfilled: "Fulfilled", pending: "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it" };
-  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">Requirements: ${reqs.length - parts.gaps} of ${reqs.length} fulfilled</summary>
+  const reqLabel = { fulfilled: "Fulfilled", pending: parts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it" };
+  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${parts.preview ? `Requirements: which part does each` : `Requirements: ${reqs.length - parts.gaps} of ${reqs.length} fulfilled`}</summary>
       <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
         <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
     <ul class="part-list card-b">${rows}
-      <li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li></ul>
+      ${parts.preview ? "" : `<li class="part-row"><span class="part-name">Final verification</span><span class="muted">${esc(checkText)}${checkButton}</span></li>`}</ul>
     ${reqHtml}
   </section>`;
 }

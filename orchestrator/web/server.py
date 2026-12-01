@@ -3248,7 +3248,7 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     a job without parts."""
     from orchestrator import job_lineage, job_parts
     if not job_parts.has_parts(job):
-        return None
+        return job_parts.preview(job)  # before approval: the parts its plan will make, to decide with the sequence in view
     find = job_lineage.finder(runtime_dir(root))
     out = job_parts.outcome(job, find, own_label=lambda part: job_state(part, root, find=find)["label"])
     if out:

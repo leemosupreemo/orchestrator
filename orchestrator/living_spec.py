@@ -1415,32 +1415,76 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], spli
     return created
 
 
-def scope_message(spec: dict[str, Any] | None, split: bool = False) -> str:
-    """At plan review, how many parts this is and how they'll run, before any is planned: "This is 3 parts. Part 1 is
-    planned now; Part 2 can start alongside it; Part 3 waits for Part 1." "" for a single outcome."""
+def parts_in_order(spec: dict[str, Any] | None, split: bool = False) -> list[dict[str, Any]]:
+    """The parts a request breaks into, numbered as the job will show them: the ready story first (the job builds it
+    itself, unless it is split), then the rest. Each is {number, story, needs (part numbers), when}: "now", "later",
+    "alongside" or "after" (waiting for `needs`). [] for a single outcome."""
     spec = spec if isinstance(spec, dict) else {}
     stories = [st for st in spec.get("stories") or [] if isinstance(st, dict) and st.get("title")]
     if len(stories) < 2:
-        return ""
+        return []
     ready_id = (spec.get("ready_story") or {}).get("id") or stories[0].get("id")
-    ordered = sorted(stories, key=lambda st: st.get("id") != ready_id) if not split else stories
+    ordered = stories if split else sorted(stories, key=lambda st: st.get("id") != ready_id)
     number = {}
     for n, st in enumerate(ordered, start=1):
         for key in (st.get("id"), st.get("title")):
             if key:
                 number[str(key).strip().lower()] = n
-    phrases = []
+    parts = []
     for n, st in enumerate(ordered, start=1):
         needs = sorted({number[d.strip().lower()] for d in st.get("depends_on") or [] if d.strip().lower() in number} - {n})
-        if st.get("slice") == "Later":
-            phrases.append(f"Part {n} is planned for later")
-        elif needs:
-            phrases.append(f"Part {n} waits for " + " and ".join(f"Part {d}" for d in needs))
-        elif n == 1 and not split:
-            phrases.append("Part 1 is planned now")
-        else:
-            phrases.append(f"Part {n} can start {'alongside it' if not split else 'straight away'}")
-    return f"This is {len(ordered)} parts. " + "; ".join(phrases) + "."
+        when = ("later" if st.get("slice") == "Later" else "after" if needs else "now" if n == 1 and not split else "alongside")
+        parts.append({"number": n, "story": st, "needs": needs, "when": when})
+    return parts
+
+
+def scope_message(spec: dict[str, Any] | None, split: bool = False) -> str:
+    """At plan review, how many parts this is and how they'll run, before any is planned: "This is 3 parts. Part 1 is
+    planned now; Part 2 can start alongside it; Part 3 waits for Part 1." "" for a single outcome."""
+    parts = parts_in_order(spec, split)
+    if not parts:
+        return ""
+    phrase = {"later": "is planned for later", "now": "is planned now",
+              "alongside": "can start straight away" if split else "can start alongside it"}
+    said = [f"Part {p['number']} waits for " + " and ".join(f"Part {d}" for d in p["needs"]) if p["when"] == "after"
+            else f"Part {p['number']} {phrase[p['when']]}" for p in parts]
+    return f"This is {len(parts)} parts. " + "; ".join(said) + "."
+
+
+def name_the_outcome(plan: dict[str, Any], spec: dict[str, Any] | None) -> dict[str, Any]:
+    """A request that breaks into parts is still one job about the whole outcome: the job keeps the outcome's title
+    (the spec's), and its summary says it builds Part 1 of N, so nobody (the person, the architect) reads the plan of
+    Part 1 as the whole request cut down. Unchanged for a single outcome. In place; returns the plan."""
+    parts = parts_in_order(spec)
+    if not parts or not isinstance(plan, dict):
+        return plan
+    if (spec or {}).get("title"):
+        plan["title"] = spec["title"]
+    first = str(parts[0]["story"].get("title") or "").strip()
+    summary = str(plan.get("summary") or "").strip()
+    if not summary.startswith("Part 1 of"):
+        plan["summary"] = f"Part 1 of {len(parts)}: {first}." + (f" {summary}" if summary else "")
+    return plan
+
+
+def parts_block(spec: dict[str, Any] | None) -> str:
+    """For the architect's review: the parts the request breaks into, so the plan of Part 1 is judged as Part 1 of an
+    agreed sequence, not as the request cut down. "" for a single outcome."""
+    parts = parts_in_order(spec)
+    if not parts:
+        return ""
+    lines = ["### THE PARTS THIS REQUEST BREAKS INTO ###",
+             "The request is the whole outcome; the plan below builds only Part 1. The other parts are not dropped: when "
+             "the plan is approved each becomes a waiting part of this job, planned later against the code as it is then, "
+             "and the job is complete only when every part is done and they are verified together. Judge the plan as "
+             "Part 1 of this sequence, and say if the sequence itself is wrong (a part missing, out of order, or too big).",
+             scope_message(spec)]
+    for p in parts:
+        st = p["story"]
+        owns = f"owns {', '.join(st.get('covers') or [])}" if st.get("covers") else "owns no requirement"
+        waits = f"; waits for {', '.join(f'Part {d}' for d in p['needs'])}" if p["needs"] else ""
+        lines.append(f"- Part {p['number']}: {st.get('title')} ({st.get('slice') or 'Next'}; {owns}{waits})")
+    return "\n".join(lines) + "\n"
 
 
 def outcome_base(root: Path, job: dict[str, Any]) -> str:

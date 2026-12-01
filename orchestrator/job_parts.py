@@ -222,3 +222,31 @@ def ready_wave(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     busy = sum(1 for key in states.values() if key in ("planning", "feedback"))
     ready = [pid for pid, p in parts if p and states.get(pid) == "ready" and p.get("story") and not p.get("auto_planned")]
     return ready[:max(0, cap - busy)]
+
+
+PREVIEW_LABELS = {"now": "Planned now", "alongside": "Starts once you approve", "later": "Planned for later"}
+
+
+def preview(job: dict[str, Any]) -> dict[str, Any] | None:
+    """Before the plan is approved, the parts it will make (from its spec's stories, living_spec.parts_in_order), so
+    the person decides on the plan with the whole sequence in view. Part 1 is this plan; the rest say when they'll
+    start. Each requirement shows the part that owns it. None for a single outcome or once the parts exist."""
+    from orchestrator import living_spec
+    if has_parts(job) or str(job.get("status") or "") in ("decomposed",) + SET_ASIDE + (COMPLETE,):
+        return None
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    parts = living_spec.parts_in_order(spec)
+    if not parts:
+        return None
+    rows = [{"id": str(job.get("job_id")) if p["number"] == 1 else f"preview-{p['number']}", "number": p["number"],
+             "title": p["story"].get("title"), "state": "planning" if p["number"] == 1 else "later" if p["when"] == "later" else "waiting",
+             "label": (f"Will wait for " + " and ".join(f"Part {d}" for d in p["needs"])) if p["when"] == "after"
+             else PREVIEW_LABELS[p["when"]], "waits_for": [], "own": p["number"] == 1, "serves": bool(p["story"].get("covers"))}
+            for p in parts]
+    owner = {str(c): p["number"] for p in parts for c in p["story"].get("covers") or []}
+    requirements = [{"id": str(r["id"]), "text": str(r.get("text") or ""), "owner": owner.get(str(r["id"])),
+                     "state": "pending" if str(r["id"]) in owner else "unowned", "why": ""}
+                    for r in spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")]
+    return {"preview": True, "parts": rows, "done": 0, "required": len(rows), "parts_complete": False, "requirements": requirements,
+            "gaps": len(requirements), "verification": {"state": "none"}, "complete": False, "blocked": False,
+            "headline": f"{len(rows)} parts: this plan is Part 1; the others are made when you approve it"}
