@@ -9288,7 +9288,7 @@ pages.new = async (_, query) => {
       <input type="file" id="nj-files" class="sr-only" multiple accept="${accept}" aria-label="${esc(label)}">
       <label class="prd-drop upload-drop file-picker" for="nj-files" id="nj-drop">${filePickerContent("Add files to your job", hint)}</label>
       ${projectFilePickerHtml(contextGroups)}
-      <div class="upload-chips row" id="nj-chips" aria-live="polite"></div></div>`;
+      </div>`;
   const contextBox = () => uploadBox("Files for context", "Specs, screenshots, designs, logs, data or code the AI should look at.", NJ_CONTEXT_ACCEPT);
   const logPicker = () => {
     // Nothing is ticked for you: the newest log from the last day is only marked as probably being about this.
@@ -9544,27 +9544,39 @@ pages.new = async (_, query) => {
     <form class="card card-b stack" id="new-job">
       <div id="nj-disk-warning" hidden></div>
       ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
-      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`,
-        "")}
+      <div class="nj-entry">
+      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
+      <div class="nj-entry-actions row gap-8">
+        <details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+          <div class="more-menu">
+            <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
+            <button class="btn small" type="button" data-nj-menu="design">Add design specs</button>
+            <button class="btn small" type="button" data-nj-menu="logs">Add logs</button>
+            <button class="btn small" type="button" data-nj-menu="files">Add files</button>
+            <button class="btn small" type="button" data-nj-menu="links">Link from your apps</button>
+            <div id="nj-add-context"></div>
+          </div>
+        </details>
+        <details class="more left" id="nj-options-menu"><summary class="btn small">Options</summary><div class="more-menu nj-options">
+          <label class="check risky"><input type="checkbox" name="yolo"><span><strong>YOLO (Autopilot)</strong><small>Runs without confirmations or review pauses.</small></span></label>
+          <label class="check"><input type="checkbox" name="free"${projectFreeOnly ? " checked disabled" : ""}><span><strong>Use free AI only</strong><small>${projectFreeOnly ? "On for this whole project (Configuration › AI)." : "Only uses free models and never falls back to paid ones."}</small></span></label>
+        </div></details>
+      </div>
+      </div>
+      <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
+      <div id="nj-files-panel" hidden>${contextBox()}</div>
+      <div id="nj-links-panel" hidden><div id="nj-links">${links.html}</div></div>
       ${njRelatedHtml(st.related)}
-      <div class="field"><span>Shortcuts${opt("optional")}</span>
-        <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
-          `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}
-        </div>
-        <small class="hint-text">For more specific work: each shows the details that kind of job usually needs. Tap again to clear it.</small></div>
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
-      <div id="nj-add-context"></div>
-      ${contextBox()}
-      <div id="nj-links">${links.html}</div>
-      ${featureSelect()}
-      <div class="autopilot-option stack gap-8">
-        <label class="check risky"><input type="checkbox" name="yolo"><span><strong>YOLO (Autopilot)</strong><small>Runs without confirmations or review pauses.</small></span></label>
-        <label class="check"><input type="checkbox" name="free"${projectFreeOnly ? " checked disabled" : ""}><span><strong>Use free AI only</strong><small>${projectFreeOnly ? "On for this whole project (Configuration › AI)." : "Only uses free models and never falls back to paid ones."}</small></span></label>
-      </div>
       <details class="advanced"><summary>Advanced</summary>
         <div class="stack">
+          <div class="field"><span>Shortcuts${opt("optional")}</span>
+            <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
+              `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}</div>
+          </div>
+          ${featureSelect()}
           <label class="check"><input type="checkbox" name="no_dispatch"><span>Plan only<small>Stop after planning so you can review the plan first.</small></span></label>
           <small class="hint-text" id="nj-mode-note" hidden>With both on, planning runs without stopping, then the job waits for you. Once you start it, it builds in YOLO.</small>
         </div>
@@ -9639,6 +9651,40 @@ pages.new = async (_, query) => {
           await render();
         }
       });
+      form().querySelectorAll("[data-nj-menu]").forEach((button) => button.addEventListener("click", async () => {
+        const choice = button.dataset.njMenu;
+        $("#nj-context-menu").open = false;
+        if (choice === "files" || choice === "links") {
+          $(`#nj-${choice}-panel`).hidden = false;
+          $(`#nj-${choice}-panel`).scrollIntoView({ block: "nearest" });
+          return;
+        }
+        if (choice === "logs") {
+          capture(); st.added.add("logs"); await render();
+          $("#nj-files-panel").hidden = false;
+          form().querySelector("[data-cap=logs]")?.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        const requirements = choice === "requirements";
+        const title = requirements ? "Product requirements" : "Design specs";
+        const fields = requirements
+          ? [["purpose", "What are you building and why?"], ["audience", "Who is it for?"], ["features", "Requirements and outcomes"], ["constraints", "Constraints and exclusions"]]
+          : [["direction", "Visual direction"], ["details", "Design requirements and interactions"], ["references", "References or links"]];
+        const body = `<p>Add details for this job, or import a file.</p>${fields.map(([name, label]) => `<label class="field"><span>${esc(label)}</span><textarea name="${name}" rows="2"></textarea></label>`).join("")}<label class="btn small" for="nj-dialog-file">Import file</label><input type="file" id="nj-dialog-file" class="sr-only" accept="${NJ_CONTEXT_ACCEPT}">`;
+        const pending = formDialog(title, body, "Add to job");
+        let file = null;
+        $("#nj-dialog-file")?.addEventListener("change", (event) => { file = event.target.files?.[0] || null; });
+        const result = await pending;
+        if (!result) return;
+        capture();
+        const content = fields.map(([name, label]) => result[name]?.trim() ? `${label}\n${result[name].trim()}` : "").filter(Boolean).join("\n\n");
+        if (content) { st.v.details = [st.v.details, `${title}\n${content}`].filter(Boolean).join("\n\n"); st.added.add("details"); }
+        if (file) {
+          if (file.size > NJ_UPLOAD_LIMIT) toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning");
+          else { st.uploading += 1; chips(); try { mine().push(await uploadFile(file)); } catch (err) { toast(`${file.name}: ${err.message}`, true); } finally { st.uploading -= 1; } }
+        }
+        saveDraft(); await render(); chips();
+      }));
       links.wire(form().querySelector("#nj-links"));
       // Files, project files and earlier jobs' files: one list for the request, wired once.
       $("#nj-files")?.addEventListener("change", async (e) => {

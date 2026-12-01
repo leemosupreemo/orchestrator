@@ -6098,3 +6098,10 @@ fieldset.field:has(:is(input, select, textarea):is([required], [aria-required="t
 @media (prefers-reduced-motion: reduce) {
   #nj-request-box::placeholder { transition: none; }
 }
+
+.nj-entry { position: relative; }
+.nj-entry textarea { padding-bottom: 3.5rem; }
+.nj-entry-actions { position: absolute; bottom: 0.65rem; left: 0.65rem; }
+.nj-options { min-width: 18rem; padding: 1rem; display: grid; gap: 0.75rem; }
+#nj-context-menu .more-menu { min-width: 15rem; }
+#nj-add-context { padding: 0.25rem; }

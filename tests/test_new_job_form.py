@@ -133,9 +133,19 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('field("What do you want to build or do?"', self.page)
         self.assertEqual(self.page.count('name="summary"'), 1)                    # no per-kind request box
         self.assertIn('$("#nj-fields").innerHTML = gapNote + ids.map(', self.page)   # only the context is redrawn
-        self.assertIn("${contextBox()}\n      <div id=\"nj-links\">${links.html}</div>", self.page)   # files and links outside it
+        self.assertIn('id="nj-files-panel" hidden>${contextBox()}', self.page)   # files and links outside it
         self.assertNotIn("st.uploads", self.page)                                 # one attachment list, not one per kind
         self.assertIn("const mine = () => st.attachments;", self.page)
+
+    def test_context_and_execution_options_are_grouped_with_the_request(self):
+        self.assertIn('id="nj-context-menu"', self.page)
+        self.assertIn('data-nj-menu="requirements"', self.page)
+        self.assertIn('data-nj-menu="design"', self.page)
+        self.assertIn('data-nj-menu="logs"', self.page)
+        self.assertIn('await uploadFile(file)', self.page)
+        self.assertIn('st.v.details = [st.v.details', self.page)
+        self.assertLess(self.page.index('id="nj-options-menu"'), self.page.index('name="yolo"'))
+        self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
     def test_a_shortcut_is_one_or_none_and_any_context_can_be_added(self):
         # What a tap does and what each shortcut shows: tests/test_new_job_intake_js.py. Here: the page uses them.
