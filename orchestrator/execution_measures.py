@@ -44,6 +44,24 @@ def _median(values: list[float]) -> float | None:
     return round(values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2, 1)
 
 
+def _family(root: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return `root` and all nested child parts (`deferred_job_ids` / `subtask_job_ids`) present in `by_id`."""
+    out, seen, queue = [], set(), [root]
+    while queue:
+        cur = queue.pop(0)
+        cid = str(cur.get("job_id") or "")
+        if cid:
+            if cid in seen:
+                continue
+            seen.add(cid)
+        out.append(cur)
+        for pid in dict.fromkeys(list(cur.get("deferred_job_ids") or []) + list(cur.get("subtask_job_ids") or [])):
+            key = str(pid)
+            if key in by_id and key not in seen:
+                queue.append(by_id[key])
+    return out
+
+
 def measures(jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """The summary the Activity page shows, over every job here, active and archived."""
     jobs = [j for j in jobs if isinstance(j, dict)]
@@ -61,8 +79,7 @@ def measures(jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
         start, end = _when(job.get("created_at")), _when(record.get("finished_at") or record.get("at"))
         if start is not None and end is not None and end >= start:
             hours.append((end - start) / 3600)
-        family = [job] + [by_id[p] for p in dict.fromkeys(list(job.get("deferred_job_ids") or []) + list(job.get("subtask_job_ids") or []))
-                          if p in by_id]
+        family = _family(job, by_id)
         per_outcome.append(sum(person_interventions(j) for j in family))
     return {
         "jobs": len(jobs),
