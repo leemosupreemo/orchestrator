@@ -1,6 +1,6 @@
 # Persistent goal execution and intelligent escalation
 
-Status: **slices 1 and 2 built** (2026-12-01); slices 3–4 planned. Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
+Status: **slices 1–3 built** (2026-12-01); slice 4 (measures) planned. Source: a requirements note (*Persistent Goal Execution & Intelligent Escalation*):
 agents shouldn't stop early, ask needless permission or treat intermediate progress as completion; Orchestrator keeps going
 toward the approved outcome until it is verified or a legitimate stop occurs. Reuse the existing loops; no new engine.
 
@@ -55,3 +55,14 @@ sits where the worker already computes what changed, so it reuses that and adds 
 
 Not yet: a task that *fails* its build or tests goes to the existing fix loop as before (that is recovery already); a builder
 that writes part of a task and stops isn't detected beyond what the build, tests and later review catch.
+
+## Slice 3 as built
+
+`job_parts.milestone` and `verified_notice` decide what a notification says: "Part N built" (with the outcome's progress),
+"Part 1 built", "Ready for review", "Outcome verified" or "Final check failed". Used by the worker (replacing "Job Complete:
+SUCCESS"), by `final_check` (new: a notification when an outcome is verified or its check fails) and by the server's push
+events (`notifier.Tracker(describe=…)`, `server.run_outcome_notice`); the job's state says **Outcome verified** once it is,
+and a part in review says it's one part of its job (`tests/test_status_notifications.py`).
+
+Not changed: previews were already non-blocking (only merging needs the person), so no wording was needed there; "Job
+Complete: FAILED" stays as it is (a failed build is a failure whatever the job).

@@ -34,8 +34,11 @@ class Tracker:
         self._seen: set[str] | None = None
         self._runs: dict[str, bool] = {}  # run id -> was running
 
-    def update(self, items: list[dict[str, Any]], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Events since the last call: [{kind, key, title, body, path}]. `path` is a UI hash route."""
+    def update(self, items: list[dict[str, Any]], runs: list[dict[str, Any]],
+               describe: Callable[[dict[str, Any]], dict[str, str] | None] | None = None) -> list[dict[str, Any]]:
+        """Events since the last call: [{kind, key, title, body, path}]. `path` is a UI hash route. `describe(run)` says
+        what a run that finished well means for its job's outcome ({title, body}: "Part 2 built", "Outcome verified"...),
+        so a finished part isn't announced as a finished job; without it, or when it has nothing to say, "Finished"."""
         ids = {i["id"] for i in items}
         first = self._seen is None
         events: list[dict[str, Any]] = []
@@ -48,8 +51,17 @@ class Tracker:
             was = self._runs.get(run["id"])
             if was and not run.get("running"):
                 name = run.get("title") or run.get("action") or "A run"
-                if run.get("exit_code") == 0:
-                    target = run.get("result_job") or run.get("job")
+                said = None
+                if describe and run.get("exit_code") == 0:  # a failure reaches the inbox (Needs you) and is sent from there
+                    try:
+                        said = describe(run)
+                    except Exception:  # a nicety: never stop the notification over it
+                        said = None
+                target = run.get("result_job") or run.get("job")
+                if said:
+                    events.append({"kind": said.get("kind") or "done", "key": f"{run['id']}:ended", "title": said["title"],
+                                   "body": said["body"], "path": f"#/jobs/{target}" if target else f"#/runs/{run['id']}"})
+                elif run.get("exit_code") == 0:
                     events.append({"kind": "done", "key": f"{run['id']}:ended", "title": "Finished", "body": f"{name} finished.",
                                    "path": f"#/jobs/{target}" if target else f"#/runs/{run['id']}"})
                 elif not run.get("job"):  # a failed run on a job is already in the inbox as a failed job

@@ -1024,6 +1024,13 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         elif not out["complete"] and summary["state"].get("group") == "done":
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Its own part is finished; its other parts are still to come.", "next": None}
+        elif out["complete"] and summary["state"].get("group") == "done":  # not just built: the whole outcome, checked together
+            summary["state"] = {**summary["state"], "label": "Outcome verified",
+                                "reason": "Every part is complete and the combined result passed its final check."}
+    if summary.get("part_of") and summary["state"].get("label") in ("Ready for review", "Ready to merge"):
+        # reviewing a part finishes that part, not the job it belongs to (persistent execution slice 3)
+        summary["state"] = {**summary["state"], "reason": f"{summary['state'].get('reason') or ''} This is one part of "
+                            f"“{summary['part_of']['title']}”: that job is done when all its parts are and its final check passes.".strip()}
     return summary
 
 
@@ -3286,6 +3293,25 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
             part = job if row["own"] else find(row["id"])
             row["job_id"] = str((part or {}).get("job_id") or row["id"])
     return out
+
+
+def run_outcome_notice(root: Path, run: dict[str, Any]) -> dict[str, str] | None:
+    """What a run that finished well means for its job's outcome, for the push notification (notifier.Tracker): a final
+    check that passed is the outcome verified; a build that left its job ready for review is "Part 2 built", "Part 1
+    built" or "Ready for review" (job_parts.milestone). None: plain "Finished"."""
+    from orchestrator import job_lineage, job_parts
+    target = str(run.get("result_job") or run.get("job") or "")
+    if not job_lineage.SAFE_ID.fullmatch(target):
+        return None
+    find = job_lineage.finder(runtime_dir(root))
+    job = find(target)
+    if not job:
+        return None
+    if run.get("action") == "final_check":
+        return job_parts.verified_notice(job, job.get("outcome_verification") or {})
+    if str(job.get("status") or "") == "review-needed":
+        return job_parts.milestone(job, find)
+    return None
 
 
 def oversight_view(root: Path, job: dict[str, Any]) -> dict[str, Any]:
@@ -8392,7 +8418,8 @@ class UIServer(ThreadingHTTPServer):
         root = self.root
         if root is None:
             return []
-        events = tracker.update(inbox_overview(root, self.sessions, with_others=False, jobs=jobs)["here"], self.sessions.list())
+        events = tracker.update(inbox_overview(root, self.sessions, with_others=False, jobs=jobs)["here"], self.sessions.list(),
+                                describe=lambda run: run_outcome_notice(root, run))
         machine = account.load_machine()
         if machine and events:  # phones and browsers on the account, even with no tab open
             try:

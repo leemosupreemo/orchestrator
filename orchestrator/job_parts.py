@@ -414,3 +414,35 @@ def preview(job: dict[str, Any]) -> dict[str, Any] | None:
     return {"preview": True, "parts": rows, "done": 0, "required": len(rows), "parts_complete": False, "requirements": requirements,
             "gaps": len(requirements), "verification": {"state": "none"}, "complete": False, "blocked": False,
             "headline": f"{len(rows)} parts: this plan is Part 1; the others are made when you approve it"}
+
+
+def milestone(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> dict[str, str]:
+    """What a job reaching review means for its outcome, said without overstating it (persistent execution slice 3): a part
+    built is not its job done, and a job's own Part 1 built is not the job done. {"kind", "title", "body"}; kind is
+    part_built, own_part_built or ready_for_review."""
+    from orchestrator import job_lineage
+    title = str(job.get("title") or job.get("job_id") or "This job")
+    above = job_lineage.parent_id(job)
+    parent = find(above) if above else None
+    if parent:
+        number = numbers(parent).get(str(job.get("job_id") or "")) or numbers(parent).get(str(job.get("replaces") or ""))
+        out = outcome(parent, find)
+        progress = f" {parent.get('title') or above}: {out['headline'][0].lower() + out['headline'][1:]}." if out else ""
+        return {"kind": "part_built", "title": f"Part {number} built" if number else "Part built",
+                "body": f"{title} is ready for review.{progress} The job isn't done until all its parts are and its final check passes."}
+    if has_parts(job) and (out := outcome(job, find)):
+        return {"kind": "own_part_built", "title": "Part 1 built",
+                "body": f"{title}: its own part is ready for review; {out['headline'][0].lower() + out['headline'][1:]}."}
+    return {"kind": "ready_for_review", "title": "Ready for review", "body": f"{title} is built and its tests pass: review it."}
+
+
+def verified_notice(job: dict[str, Any], record: dict[str, Any]) -> dict[str, str] | None:
+    """The notification for a final verification that finished (final_check): the outcome verified, or what failed."""
+    title = str(job.get("title") or job.get("job_id") or "This job")
+    if record.get("result") == "passed":
+        return {"kind": "outcome_verified", "title": "Outcome verified",
+                "body": f"{title}: every part is complete and the combined result passed its final check."}
+    if record.get("result") == "failed":
+        why = "; ".join((record.get("review") or {}).get("failures") or []) or ("the build or tests failed" if not (record.get("build_ok") and record.get("test_ok")) else "see the job")
+        return {"kind": "outcome_failed", "title": "Final check failed", "body": f"{title}: {why}. Needs you: make a part to fix it."}
+    return None

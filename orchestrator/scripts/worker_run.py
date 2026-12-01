@@ -2000,10 +2000,16 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         # Send completion notification
         job_summary = job.get("plan", {}).get("summary")
+        # What this means for the outcome (job_parts.milestone): a part or a job's own Part 1 built isn't the job done
+        try:
+            from orchestrator import job_lineage, job_parts
+            reached = job_parts.milestone(job, job_lineage.finder(PROJECT_CONFIG.runtime_dir))
+        except Exception:
+            reached = {"title": "Ready for review", "body": f"{job['title']} is built and its tests pass: review it."}
         send_notifications(
-            job, 
-            "Job Complete: SUCCESS", 
-            f"Implementation successful for {job_label}.\n" + (f"PR: #{pr_number}" if pr_number else f"Branch: {branch}") + f"\nTitle: {job['title']}",
+            job,
+            reached["title"],
+            reached["body"] + "\n" + (f"PR: #{pr_number}" if pr_number else f"Branch: {branch}") + f"\nTitle: {job['title']}",
             summary=job_summary
         )
         try:

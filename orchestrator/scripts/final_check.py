@@ -270,7 +270,21 @@ def main(argv: list[str] | None = None) -> int:
     record = check(path)
     print({"passed": "Final verification passed.", "failed": "Final verification FAILED.", "waiting": record.get("reason"),
            "not_ready": record.get("reason")}.get(record["result"], record["result"]), flush=True)
+    notify(read_json(path), record)
     return 0 if record["result"] == "passed" else 1
+
+
+def notify(job: dict[str, Any], record: dict[str, Any], run: Callable[..., Any] = subprocess.run) -> None:
+    """Tell the person the outcome was verified, or that its final check failed and needs them (job_parts.verified_notice),
+    the same way the worker notifies (notify.py). Waiting or not ready isn't news."""
+    notice = job_parts.verified_notice(job, record)
+    if not notice:
+        return
+    try:
+        run([sys.executable, str(Path(__file__).resolve().parent / "notify.py"), notice["title"], notice["body"], str(job.get("job_id") or "")],
+            cwd=str(ROOT), check=False)
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":
