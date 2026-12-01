@@ -94,7 +94,7 @@ SCOPES = ("atomic change", "feature", "epic", "product")
 LEVELS = ("low", "medium", "high", "unknown")
 AMBIGUITY = ("clear", "assumptions needed", "clarification required")
 # What a job may change. Production is any normal job; mockup and tests are the enforced non-production kinds (job_scope.py).
-EXECUTION_SCOPES = ("production", "mockup", "tests", "unclear")
+EXECUTION_SCOPES = ("production", "mockup", "tests", "report", "unclear")
 CAP_IDS = tuple(REASONS) + ("brief", "details")
 MAX_QUESTIONS = 3
 LET_AI_DECIDE = "Let AI decide"
@@ -103,7 +103,8 @@ SCOPE_QUESTION = {
     "question": "What should this job make?",
     "options": [{"value": "production", "label": "Change the app"},
                 {"value": "mockup", "label": "A mockup only: no app code changed"},
-                {"value": "tests", "label": "Tests only: no app code changed"}],
+                {"value": "tests", "label": "Tests only: no app code changed"},
+                {"value": "report", "label": "An answer or report only: nothing changed"}],
 }
 
 
@@ -135,7 +136,7 @@ Allowed values:
 - scope: {", ".join(SCOPES)}
 - complexity and risk: {", ".join(LEVELS)}
 - ambiguity: {", ".join(AMBIGUITY)}
-- execution_scope: production (the app's code changes), mockup or tests (ONLY if the request asks for no app changes), unclear (can't tell)
+- execution_scope: production (the app's code changes), mockup or tests (ONLY if the request asks for no app changes), report (it asks to investigate, explain or report, not to change anything), unclear (can't tell)
 - suggested_context cap: {", ".join(CAP_IDS)}
 
 Reply with ONE valid JSON object and nothing else, shaped exactly like this example (values here are only an example):
@@ -297,9 +298,89 @@ def route(shortcut: str, seen: dict[str, Any] | None) -> dict[str, str]:
         return {"type": "design", "chosen_by": "person", "reason": "You said a mockup only, so it can't change the app's code."}
     if said and scope == "tests":
         return {"type": "coverage", "chosen_by": "person", "reason": "You said tests only, so it can't change the app's code."}
+    if said and scope == "report":  # answered by Ask AI, which can't change anything: never a job (build_new_job refuses it)
+        return {"type": "report", "chosen_by": "person", "reason": "You said an answer or report only, so nothing may change."}
     c = seen.get("classification") or {}
     if (c.get("intent") == ["fix"] and c.get("deliverable") in ("code", "working product")
             and set(c.get("disciplines") or []) <= {"engineering", "testing"} and scope in ("production", "")):
         return {"type": "bug", "chosen_by": "reading",
                 "reason": "Continue read it as fixing something broken, so it's planned as a bug fix."}
     return {"type": "freestyle", "chosen_by": "default", "reason": "Planned from your own words: no shortcut was chosen."}
+
+
+# ---- Success measures (intake gap 19) ---------------------------------------------------------------------------------
+# What New job records about each job it makes (`intake_measures`) and what it adds up to: how long making a job takes, how
+# often Continue is used and what its reading costs, questions the planner asked again after intake had asked them, and
+# jobs routed by the reading or by default whose planner changed the kind of job.
+
+def clean_measures(raw: Any) -> dict[str, Any]:
+    """The page's numbers for one New job, bounded; {} when there are none."""
+    if not isinstance(raw, dict):
+        return {}
+
+    def num(value: Any, top: float) -> float | None:
+        try:
+            n = float(value)
+        except (TypeError, ValueError):
+            return None
+        return round(min(max(n, 0.0), top), 1)
+    out: dict[str, Any] = {}
+    for key, top in (("seconds_to_create", 86_400), ("questions_shown", 20), ("questions_answered", 20)):
+        if (n := num(raw.get(key), top)) is not None:
+            out[key] = n
+    for key in ("continue_used", "draft_restored"):
+        if key in raw:
+            out[key] = bool(raw.get(key))
+    reading = raw.get("reading") if isinstance(raw.get("reading"), dict) else {}
+    if reading:
+        out["reading"] = {k: v for k, v in (("seconds", num(reading.get("seconds"), 600)), ("attempts", num(reading.get("attempts"), 5)),
+                                             ("free_only", bool(reading.get("free_only")))) if v is not None}
+    return out
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if len(w) > 2}
+
+
+def repeated_questions(job: dict[str, Any]) -> int:
+    """Questions the planner asked that intake had already asked and the person answered (most of their words shared)."""
+    answered = [_words(a.get("question")) for a in (job.get("intake") or {}).get("answers") or [] if isinstance(a, dict) and a.get("answer")]
+    later = [h for h in job.get("clarification_history") or [] if isinstance(h, dict) and h.get("asker") != "intake"]
+    return sum(1 for h in later if (w := _words(h.get("question"))) and any(len(w & a) >= 0.6 * min(len(w), len(a)) for a in answered if a))
+
+
+PLANNED_AS = {"freestyle": "feature", "bug": "bug", "feature": "feature", "design": "design", "coverage": "coverage", "quick": "quick"}
+
+
+def rerouted(job: dict[str, Any]) -> bool:
+    """A job the reading or the default routed (not the person) whose kind changed after it was made."""
+    route = (job.get("intake") or {}).get("route") or {}
+    if route.get("chosen_by") not in ("reading", "default"):
+        return False
+    planned = PLANNED_AS.get(str(route.get("type") or ""))
+    kind = str(job.get("type") or "")
+    family = {"bug-fix": "bug", "bug-investigate": "bug", "feature-plan": "feature", "feature-design": "design", "test-audit": "coverage",
+              "quick-fix": "quick", "epic": "feature"}.get(kind, kind)
+    return bool(planned and family and family != planned)
+
+
+def measures(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The summary New job shows: over the jobs it made that recorded measures."""
+    made = [j for j in jobs if isinstance(j, dict) and isinstance(j.get("intake_measures"), dict) and j["intake_measures"]]
+
+    def median(values: list[float]) -> float | None:
+        values = sorted(values)
+        return None if not values else round(values[len(values) // 2] if len(values) % 2 else (values[len(values) // 2 - 1] + values[len(values) // 2]) / 2, 1)
+    m = [j["intake_measures"] for j in made]
+    readings = [x["reading"] for x in m if isinstance(x.get("reading"), dict)]
+    return {
+        "jobs": len(made),
+        "median_seconds_to_create": median([x["seconds_to_create"] for x in m if "seconds_to_create" in x]),
+        "continue_used": sum(1 for x in m if x.get("continue_used")),
+        "questions_answered": sum(x.get("questions_answered", 0) for x in m),
+        "repeated_questions": sum(repeated_questions(j) for j in made),
+        "rerouted": sum(1 for j in made if rerouted(j)),
+        "median_reading_seconds": median([r["seconds"] for r in readings if "seconds" in r]),
+        "readings_retried": sum(1 for r in readings if r.get("attempts", 1) > 1),
+        "readings_free": sum(1 for r in readings if r.get("free_only")),
+    }

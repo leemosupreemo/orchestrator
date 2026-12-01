@@ -210,7 +210,7 @@ class RelationParamTests(unittest.TestCase):
 
     def test_the_new_job_gets_its_link_and_the_finished_one_is_unchanged(self):
         (self.jobs / "b.json").write_text(json.dumps({"job_id": "b", "title": "Remember me"}))
-        server.record_relation(self.jobs / "b.json", {"kind": "follow_up_to", "job": "a"})
+        server.record_fields(self.jobs / "b.json", {"follow_up_to": "a"})
         self.assertEqual(json.loads((self.jobs / "b.json").read_text())["follow_up_to"], "a")
         self.assertEqual(json.loads((self.jobs / "a.json").read_text()), {"job_id": "a", "title": "Lobby", "status": "completed"})
         info = server.relate_info(self.root, "a")
@@ -218,10 +218,10 @@ class RelationParamTests(unittest.TestCase):
 
     def test_wiring(self):
         import inspect
-        self.assertIn('params["_relation"] = relation', inspect.getsource(server.build_new_job))
+        self.assertIn('fields[relation["kind"]] = relation["job"]', inspect.getsource(server.build_new_job))
         source = inspect.getsource(server)
-        self.assertIn('"intake", "relation"]', source)
-        self.assertIn("relation=params.get(\"_relation\") if key == \"new_job\" else None", source)
+        self.assertIn('"intake", "relation", "measures"]', source)
+        self.assertIn("fields=params.get(\"_fields\") if key == \"new_job\" else None", source)
         self.assertIn('parts[2] == "parts"', source)
         self.assertIn("living_spec.part_refusal(runtime_dir(root), job)", source)
 

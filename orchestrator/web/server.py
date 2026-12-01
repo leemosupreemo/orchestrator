@@ -3299,14 +3299,18 @@ def relation_param(root: Path, value: Any) -> dict[str, str] | None:
     return {"kind": kind, "job": target}
 
 
-def record_relation(job_path: Path, relation: dict[str, str]) -> None:
-    """Write a just-created job's link to the job it was started from (relation_param), once its file can be read."""
+RECORDED_FIELDS = ("discovered_in", "follow_up_to", "supersedes", "intake_measures")
+
+
+def record_fields(job_path: Path, fields: dict[str, Any]) -> None:
+    """Write what build_new_job worked out onto the job it made, once its file can be read: its link to the job it was
+    started from (relation_param; never to itself) and New job's measures. Only those fields."""
     for _ in range(10):  # the job file may still be mid-write
         job = read_json_file(job_path)
         if job:
-            if job.get("job_id") != relation["job"]:
-                job[relation["kind"]] = relation["job"]
-                write_json_file(job_path, job)
+            wanted = {k: v for k, v in fields.items() if k in RECORDED_FIELDS and v != job.get("job_id")}
+            if wanted:
+                write_json_file(job_path, {**job, **wanted})
             return
         time.sleep(0.5)
 
@@ -5366,6 +5370,8 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     if intake_seen:
         intake_seen["route"] = intake_mod.route(job_type, intake_seen)
         job_type = intake_seen["route"]["type"]
+        if job_type == "report":  # nothing may change: the page sends it to Ask AI, which can't change the project
+            raise UIError("An answer or report only isn't a job: ask it in Ask AI, which reads the project and changes nothing.")
     # The whole request, whatever the shortcut: the title is its first line (new_job_form.compose)
     summary_in = _text(params, "summary", required=True, limit=20_000)
     fields = {"summary": summary_in, "details": _text(params, "spec", limit=200_000), "repro": _text(params, "repro", limit=20_000),
@@ -5469,8 +5475,15 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         argv.append("--free")
     if params.get("is_orchestrator_improvement") or params.get("tag") == "improve_orchestrator":
         params["_tag"] = "improve_orchestrator"
-    if relation := relation_param(root, params.get("relation")):  # recorded on the job once it exists
-        params["_relation"] = relation
+    # Recorded on the job once it exists (_watch_for_created_job): its link to the job it was started from, and New job's
+    # measures of how making it went (intake gap 19).
+    fields: dict[str, Any] = {}
+    if relation := relation_param(root, params.get("relation")):
+        fields[relation["kind"]] = relation["job"]
+    if measures := intake_mod.clean_measures(params.get("measures")):
+        fields["intake_measures"] = measures
+    if fields:
+        params["_fields"] = fields
     return argv
 
 
@@ -7454,7 +7467,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
@@ -9290,16 +9303,24 @@ class UIHandler(BaseHTTPRequestHandler):
                                              attachments=[str(a) for a in (body.get("attachments") or []) if isinstance(a, str)])
 
             def work() -> dict[str, Any]:
+                started = time.time()
+                cost = lambda attempts: {"cost": {"seconds": round(time.time() - started, 1), "attempts": attempts, "free_only": bool(allow)}}
                 try:
-                    return intake.parse_interpretation(self._model_call(root, prompt, timeout=90, allow=allow), shortcut=shortcut, shown=shown)
+                    return {**intake.parse_interpretation(self._model_call(root, prompt, timeout=90, allow=allow), shortcut=shortcut, shown=shown), **cost(1)}
                 except intake.IntakeError:
                     try:  # once more, reminded to answer with the JSON only
-                        return intake.parse_interpretation(self._model_call(root, prompt + intake.REMINDER, timeout=90, allow=allow),
-                                                           shortcut=shortcut, shown=shown)
+                        return {**intake.parse_interpretation(self._model_call(root, prompt + intake.REMINDER, timeout=90, allow=allow),
+                                                              shortcut=shortcut, shown=shown), **cost(2)}
                     except intake.IntakeError as exc:
                         raise UIError(f"Couldn't read the request: {exc}", HTTPStatus.BAD_GATEWAY)
 
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
+        elif method == "GET" and parts == ["new-job", "measures"]:
+            # How New job is doing (intake gap 19), over every job it made here, active and archived
+            from orchestrator import intake
+            jobs = [read_json_file(p) for folder in (jobs_dir(root), jobs_dir(root) / "archive") if folder.is_dir()
+                    for p in sorted(folder.glob("*.json")) if not re.search(r"_task_\d+$", p.stem)]
+            self._json(intake.measures([j for j in jobs if isinstance(j, dict)]))
         elif method == "GET" and parts == ["new-job", "unfinished"]:
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests
@@ -9317,7 +9338,7 @@ class UIHandler(BaseHTTPRequestHandler):
             params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
             session = self._launch_run("new_job", params, root)
             self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"),
-                                        relation=params.get("_relation"))
+                                        fields=params.get("_fields"))
             pending_requests.done(runtime_dir(root), parts[2])  # the new run keeps its own copy
             self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "GET" and parts == ["new-job", "context-files"]:
@@ -11187,7 +11208,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._watch_for_created_job(session, root, params.get("_linked") if key == "new_job" else None,
                                         params.get("_attachments") if key == "new_job" else None,
                                         tag=params.get("_tag") or params.get("tag") if key == "new_job" else None,
-                                        relation=params.get("_relation") if key == "new_job" else None)
+                                        fields=params.get("_fields") if key == "new_job" else None)
         self._json({"run": session.summary()}, HTTPStatus.CREATED)
 
     def _in_progress_jobs(self, root: Path) -> list[dict[str, Any]]:
@@ -11247,7 +11268,7 @@ class UIHandler(BaseHTTPRequestHandler):
     def _watch_for_created_job(self, session: PtySession, root: Path, linked: list[dict[str, str]] | None = None,
                                 attachments: dict[str, Any] | None = None,
                                 tag: str | None = None, defect_of: tuple[str, int] | None = None,
-                                relation: dict[str, str] | None = None) -> None:
+                                fields: dict[str, Any] | None = None) -> None:
         """Links the job a new-job/fix run creates, so its run can offer "Open job". (Its feature is recorded by new_job.py.)"""
         before = {p.name for p in jobs_dir(root).glob("*.json")} if jobs_dir(root).exists() else set()
 
@@ -11266,8 +11287,8 @@ class UIHandler(BaseHTTPRequestHandler):
                             self._record_attachments(newest, attachments)
                         if tag:
                             self._record_tag(newest, tag)
-                        if relation:
-                            record_relation(newest, relation)
+                        if fields:
+                            record_fields(newest, fields)
                         if defect_of:
                             for _ in range(10):  # the job file may still be mid-write
                                 if read_json_file(newest):

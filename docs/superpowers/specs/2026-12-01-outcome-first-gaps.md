@@ -1,6 +1,6 @@
 # Outcome-first: the gaps left after progressive decomposition and adaptive intake
 
-Status: **Workstream A built: A.1 to A.4** (2026-12-01). Workstream B (gaps 16–19) is next. The rest are planned slices. This records the requirements document *Adaptive job intake,
+Status: **all built** (2026-12-01): workstream A (A.1 to A.4) and workstream B (gaps 16–19). The rest are planned slices. This records the requirements document *Adaptive job intake,
 decomposition & outcome-first UX* (draft for review, baseline `b6a9652`) against the code as it stands, keeping only what
 isn't built yet. Already built and not repeated here: `2026-11-30-progressive-decomposition-design.md` (parts, waves,
 fulfilment, final verification, split by outcome, parts preview) and `2026-11-30-adaptive-intake-design.md` (all four
@@ -36,12 +36,12 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 
 ## Workstream B: what intake still lacks
 
-| # | Gap |
-|---|---|
-| 16 | "Investigate and report" requests are planned freestyle by the feature planner, which can write code |
-| 17 | The New job draft doesn't survive a page reload |
-| 18 | Bugs split from one report each get all of its attached evidence |
-| 19 | No success measures (time to create, repeated questions, wrong routes, intake cost) |
+| # | Gap | State |
+|---|---|---|
+| 16 | "Investigate and report" requests are planned freestyle by the feature planner, which can write code | **Fixed**: scope `report` → Ask AI |
+| 17 | The New job draft doesn't survive a page reload | **Fixed**: `njDraftRestore` |
+| 18 | Bugs split from one report each get all of its attached evidence | **Fixed**: `njBugEvidence` |
+| 19 | No success measures (time to create, repeated questions, wrong routes, intake cost) | **Fixed**: `intake.measures` |
 
 ## A.1 as built
 
@@ -141,3 +141,23 @@ cascades. Not checked in a real browser (mobile layout, keyboard, dark mode): no
 
 Not built: a button to mark one job as superseding another (the field, sync and display exist), and the small-defect
 cases of the requirements' table (fixed inside a part's own iterations, as today). Not checked in a real browser.
+
+## Workstream B as built
+
+- **16, report only** (`intake.SCOPE_QUESTION` option `report`, `intake.route`): the reading may suggest it, but only the
+  person's answer to *What should this job make?* routes there, and `build_new_job` refuses a `report` route. The page opens
+  **Ask AI** with the request instead: its model works in an empty folder, so nothing in the project can change. Trade-off:
+  Ask AI answers from the context it is given (requirements, documents, structure, the start of the main files, history),
+  not by opening every file, so a deep investigation may need a follow-up question there.
+- **17, the draft** (`njDraftRestore`): the typed fields, shortcut and added context are kept in localStorage per project on
+  every edit, and dropped when the request is sent (a run that doesn't finish is offered again on Home, `pending_requests`),
+  after 7 days, or with **Start empty**. A link that prefills the form wins. Uploaded attachments aren't kept.
+- **18, evidence per bug** (`njEvidenceItems`, `njBugEvidence`, `njBugParams`): logs, files, project files, design links and
+  app links each start ticked for the bugs whose text names them, or for every bug when none does; the person changes them in
+  the split dialog.
+- **19, measures** (`njMeasures`, `intake.clean_measures`, `record_fields`, `intake.measures`, `GET new-job/measures`): time to
+  make the job, Continue used, questions shown and answered, the reading's time, attempts and free-only use, whether a draft
+  came back; summed with questions the planner asked again and reading-routed jobs whose kind changed, under **How New job is
+  doing**. Which model read it, and its money cost, aren't recorded: the reading's child process doesn't report the model.
+
+All four tested in `tests/test_intake_extras.py`. Not checked in a real browser.

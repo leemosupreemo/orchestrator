@@ -50,6 +50,7 @@ EXTRA_JOB_FIELDS = (
     "waived", "parts_set_aside", "unplaced_parts", "merge_confirmed", "intake",
     # related work that isn't part of the job (job_lineage.RELATIONS)
     "discovered_in", "follow_up_to", "supersedes",
+    "intake_measures",  # how making it went (intake.measures)
 )
 
 

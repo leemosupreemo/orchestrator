@@ -8941,23 +8941,27 @@ async function splitBugsAndCreate(params, button) {
     return "single";
   }
   let keepOne = false;
+  const items = njEvidenceItems(params), starts = njBugEvidence(bugs, items);
+  const evidence = (i) => (items.length ? `<details class="fold bug-split-evidence"><summary class="linklike muted">Evidence: ${starts[i].length} of ${items.length}</summary>
+      ${items.map((it, j) => `<label class="check"><input type="checkbox" name="ev${i}_${j}" ${starts[i].includes(j) ? "checked" : ""}><span>${esc(it.name)}</span></label>`).join("")}</details>` : "");
   const rows = bugs.map((b, i) => `<div class="bug-split-row"><label class="check"><input type="checkbox" name="on${i}" checked><span class="sr-only">Create a job for this bug</span></label>
     <input type="text" name="s${i}" value="${esc(b.summary)}" maxlength="200" aria-label="Bug ${i + 1}">
-    ${b.repro || b.expected ? `<small class="muted">${esc([b.repro && "has repro steps", b.expected && "has expected behaviour"].filter(Boolean).join(" · "))}</small>` : ""}</div>`).join("");
+    ${b.repro || b.expected ? `<small class="muted">${esc([b.repro && "has repro steps", b.expected && "has expected behaviour"].filter(Boolean).join(" · "))}</small>` : ""}${evidence(i)}</div>`).join("");
   const dialog = formDialog(`Found ${bugs.length} bugs`, `<p>Each becomes its own job. Untick any you don't want, and fix a summary if it isn't right.</p>
     <div class="bug-split-list">${rows}</div>
-    <p class="muted">Attached logs, files and links are added to every job.</p>
+    ${items.length ? `<p class="muted">Each job gets only the logs, files and links ticked under its Evidence: those its text names, or all of them when no bug names one.</p>` : ""}
     <p><button type="button" class="btn small ghost" id="bugs-keep-one">Keep it as one job</button></p>`, "Create the jobs");
   $("#bugs-keep-one")?.addEventListener("click", () => { keepOne = true; $("#dialog").close("cancel"); });
   const values = await dialog;
   if (keepOne) return "single";
   if (!values) return "cancel";
-  const chosen = bugs.map((b, i) => ({ ...b, summary: String(values[`s${i}`] || "").trim(), on: values[`on${i}`] === "on" })).filter((b) => b.on && b.summary);
+  const chosen = bugs.map((b, i) => ({ ...b, summary: String(values[`s${i}`] || "").trim(), on: values[`on${i}`] === "on",
+    ticked: items.map((_, j) => j).filter((j) => values[`ev${i}_${j}`] === "on") })).filter((b) => b.on && b.summary);
   if (!chosen.length) { toast("Tick at least one bug.", "warning"); return "cancel"; }
   const started = [], failed = [];
   for (const bug of chosen) {
     try {
-      await api("runs", { method: "POST", body: { action: "new_job", params: { ...params, summary: bug.summary, repro: bug.repro || "", expected: bug.expected || "" }, ...terminalSize() } });
+      await api("runs", { method: "POST", body: { action: "new_job", params: njBugParams(params, bug, items, bug.ticked), ...terminalSize() } });
       started.push(bug.summary);
     } catch (e) { failed.push(`${bug.summary}: ${e.message}`); }
   }
@@ -9052,6 +9056,7 @@ function njIntake(refine, type, picked, own) {
     const label = refine.scope_question.options.find((o) => o.value === scope)?.label || scope;
     answers.unshift({ id: "execution_scope", question: refine.scope_question.question, answer: label, chosen: "option" });
     intake.execution_scope = scope;
+    if (scope === "report") return { ask: true };  // nothing may change: Ask AI answers it, no job is made
     if (scope === "tests") title = "Coverage expanding";
   }
   return { intake, ...(title ? { title } : {}) };
@@ -9074,6 +9079,69 @@ function njRelation(rel, choice) {
   if (!rel.part_refusal && !choice) return { error: "related" };
   if (!rel.part_refusal && choice === "part") return { part: true };
   return { relation: { kind: "follow_up_to", job: rel.id } };
+}
+// Several bugs from one report (intake gap 18): each gets the evidence that's about it, not all of it. Items: the logs,
+// files, project files, design links and app links attached to the report. An item a bug's text names (its file name
+// without extension) starts ticked for the bugs that name it; one no bug names starts ticked for every bug. The person
+// changes either in the dialog. Returns, for each bug, the indexes of the items it starts with.
+function njEvidenceItems(params) {
+  const base = (p) => String(p).split(/[\\/]/).pop();
+  return [
+    ...(params.logs || []).map((v) => ({ field: "logs", value: v, name: base(v) })),
+    ...(params.files || []).map((v) => ({ field: "files", value: v, name: base(v) })),
+    ...(params.project_files || []).map((v) => ({ field: "project_files", value: v, name: base(v) })),
+    ...(params.urls || []).map((v) => ({ field: "urls", value: v, name: v })),
+    ...(params.links || []).map((v) => ({ field: "links", value: v, name: v.ref || v.title || v.url || "Link" })),
+  ];
+}
+function njBugEvidence(bugs, items) {
+  const stem = (n) => String(n).toLowerCase().replace(/\.[a-z0-9]{1,8}$/, "");
+  const said = (bug, item) => { const s = stem(item.name); return s.length >= 3 && `${bug.summary} ${bug.repro || ""} ${bug.expected || ""}`.toLowerCase().includes(s); };
+  return bugs.map((bug) => items.map((item, j) => [item, j]).filter(([item]) => said(bug, item) || !bugs.some((b) => said(b, item))).map(([, j]) => j));
+}
+// One bug's params: the report's, with only the evidence ticked for it.
+function njBugParams(params, bug, items, ticked) {
+  const out = { ...params, summary: bug.summary, repro: bug.repro || "", expected: bug.expected || "" };
+  for (const field of ["logs", "files", "project_files", "urls", "links"]) if (field in params) out[field] = [];
+  ticked.forEach((j) => { const it = items[j]; if (it) out[it.field] = [...(out[it.field] || []), it.value]; });
+  return out;
+}
+// The New job draft (intake gap 17): what was typed is kept in this browser, per project, until the job is created, so a
+// reload or a closed tab doesn't lose it. A link that prefills the form wins over a draft; a draft over a week old is
+// dropped. Attachments aren't kept (they are uploaded files; the form shows them again only while it stays open).
+const NJ_DRAFT_DAYS = 7;
+function njDraftRestore(saved, query, now = Date.now()) {
+  if (!saved || typeof saved !== "object" || !saved.v || typeof saved.v !== "object") return null;
+  if (["summary", "spec", "area", "gap", "related", "test_cases"].some((k) => query.get(k))) return null;
+  if (!(now - Number(saved.at || 0) < NJ_DRAFT_DAYS * 86400000)) return null;
+  const v = Object.fromEntries(Object.entries(saved.v).filter(([, x]) => typeof x === "string").map(([k, x]) => [k, x.slice(0, 200000)]));
+  if (!Object.entries(v).some(([k, x]) => !["vibe"].includes(k) && x.trim())) return null;
+  return { v, type: typeof saved.type === "string" ? saved.type : "", added: Array.isArray(saved.added) ? saved.added.filter((x) => typeof x === "string") : [], at: Number(saved.at) };
+}
+// What New job records about making a job (intake gap 19; intake.clean_measures): how long from opening the page, whether
+// Continue read it and what that cost, how many of its questions were shown and answered, and whether a draft came back.
+function njMeasures(st, read, now = Date.now()) {
+  const shown = (st.refine?.questions || []).length + (st.refine?.scope_question ? 1 : 0);
+  return { seconds_to_create: Math.round((now - st.openedAt) / 1000), continue_used: Boolean(st.refine?.classification),
+    questions_shown: shown, questions_answered: (read?.intake?.answers || []).length, draft_restored: Boolean(st.draftRestored),
+    ...(st.refine?.cost ? { reading: st.refine.cost } : {}) };
+}
+// The summary under New job: what the measures add up to (GET new-job/measures).
+function njMeasuresHtml(m) {
+  if (!m?.jobs) return `<p class="muted">Nothing measured yet: each job made from this page from now on is counted.</p>`;
+  const secs = (n) => (n == null ? "—" : n < 90 ? `${Math.round(n)} s` : `${Math.round(n / 60)} min`);
+  const rows = [
+    ["Jobs made here", m.jobs],
+    ["Typical time to make one", secs(m.median_seconds_to_create)],
+    ["Read first with Continue", `${m.continue_used} of ${m.jobs}`],
+    ["Questions answered at intake", m.questions_answered],
+    ["Asked again by the planner", m.repeated_questions],
+    ["Routed by the reading, then changed kind", m.rerouted],
+    ["Typical reading time", secs(m.median_reading_seconds)],
+    ["Readings that needed a second try", m.readings_retried],
+    ["Readings on free AI only", m.readings_free],
+  ];
+  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>`;
 }
 // ---- end New job intake logic --------------------------------------------------------------------------------------
 
@@ -9103,6 +9171,18 @@ pages.new = async (_, query) => {
       if (st.gap.feature && !query.get("feature")) query.set("feature", st.gap.feature);
     } catch (err) { toast(`Couldn't prefill from ${query.get("gap")}: ${err.message}`, "warning"); st.v.summary = `Add tests for ${query.get("gap")}`; }
   }
+  const draftKey = `orchestrator_new_job_draft:${state.project?.root || ""}`;
+  let draft = null;
+  try { draft = njDraftRestore(JSON.parse(localStorage.getItem(draftKey) || "null"), query); } catch { /* no draft */ }
+  st.openedAt = Date.now();
+  st.draftRestored = Boolean(draft);
+  if (draft) {
+    Object.assign(st.v, draft.v);
+    if (!wanted && JOB_TYPE_INFO.some(([v]) => v === draft.type)) st.type = draft.type;
+    draft.added.forEach((c) => st.added.add(c));
+  }
+  const saveDraft = () => { try { localStorage.setItem(draftKey, JSON.stringify({ v: st.v, type: st.type, added: [...st.added], at: Date.now() })); } catch { /* storage full or off */ } };
+  const dropDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* nothing kept */ } };
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
   if (query.get("related")) {  // started from a job's page: New related job…
     try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
@@ -9375,6 +9455,7 @@ pages.new = async (_, query) => {
     html: `
     <form class="card card-b stack" id="new-job">
       <div id="nj-disk-warning" hidden></div>
+      ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
       ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`,
         "Describe an idea, feature, problem, design or change, as briefly or in as much detail as you like.")}
       ${njRelatedHtml(st.related)}
@@ -9404,7 +9485,8 @@ pages.new = async (_, query) => {
       <div class="row gap-8"><span class="spacer"></span>
         <button class="btn big" type="submit" id="nj-create">Skip refinement and create job</button>
         <button class="btn primary big" type="button" id="nj-continue">Continue</button></div>
-    </form>`,
+    </form>
+    <details class="fold mt-16" id="nj-measures"><summary class="linklike muted">How New job is doing</summary><div class="card card-b mt-8" id="nj-measures-body"><span class="muted">Loading…</span></div></details>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -9420,6 +9502,14 @@ pages.new = async (_, query) => {
       }));
       $("#nj-request-box")?.addEventListener("input", askSuggestions);
       $("#nj-continue")?.addEventListener("click", readRequest);
+      form().addEventListener("input", () => { capture(); saveDraft(); });
+      $("#nj-measures")?.addEventListener("toggle", async (e) => {
+        if (!e.target.open || e.target.dataset.loaded) return;
+        e.target.dataset.loaded = "1";
+        try { $("#nj-measures-body").innerHTML = njMeasuresHtml(await api("new-job/measures")); }
+        catch (err) { $("#nj-measures-body").textContent = err.message; }
+      });  // kept until the job is created (njDraftRestore)
+      $("#nj-draft-clear")?.addEventListener("click", () => { dropDraft(); route(); });
       form().addEventListener("change", (e) => {
         if (e.target.name === "yolo") updateButtons();
         const other = e.target.name?.startsWith("nj-q-") && e.target.type === "radio" ? form().elements[`${e.target.name}-other`] : null;
@@ -9505,6 +9595,7 @@ pages.new = async (_, query) => {
         else toast(`Added ${file.name}. Check it, then create the job.`, "info");
       };
       form().addEventListener("change", (e) => {
+        if (e.target.name === "nj-scope" && $("#nj-create")) $("#nj-create").textContent = e.target.value === "report" ? "Ask AI" : "Create job";
         if (e.target.name === "yolo" || e.target.name === "no_dispatch") {
           const note = $("#nj-mode-note");
           if (note) note.hidden = !(form().elements.yolo?.checked && form().elements.no_dispatch?.checked);
@@ -9539,13 +9630,19 @@ pages.new = async (_, query) => {
           form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" });
           return;
         }
-        if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
         const related = njRelation(st.related, f.get("nj-related"));
         if (related?.error) {
           toast(`Say whether this is needed for “${st.related.title}” first.`, "warning");
           form().querySelector("[data-nj-related]")?.scrollIntoView({ block: "center" });
           return;
         }
+        dropDraft();  // it's being sent now; a run that doesn't finish is offered again on Home (pending_requests)
+        if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
+          openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000) });
+          return;
+        }
+        if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
+        params.measures = njMeasures(st, read);
         if (related?.part) {  // a new part of that job, planned like any ready part: no New job run
           try {
             const made = await api(`jobs/${encodeURIComponent(st.related.id)}/parts`, { method: "POST", body: { summary: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n") } });
