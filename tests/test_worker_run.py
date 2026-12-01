@@ -285,7 +285,8 @@ class WorkerRunTests(unittest.TestCase):
 
     def test_a_task_that_outgrew_its_plan_pauses_the_job_before_the_next_task(self):
         with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
-             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=self.GROWN):
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=self.GROWN), \
+             patch.object(worker, 'architect_for', return_value=lambda question: None):
             worker.execute_job(path)
             job = worker.read_json(path)
             self.assertEqual(calls['run_builder'].call_count, 1)  # Task 2 was not started
@@ -295,6 +296,26 @@ class WorkerRunTests(unittest.TestCase):
             self.assertFalse(job.get('last_error'))  # a pause to decide, not a failure
             calls['send_notifications'].assert_called_once()
             calls['debug'].assert_not_called()
+
+    def test_partial_task_retries_before_next_task(self):
+        partial = (True, True, Path("summary"), {"action": "patch", "unmet_criteria": ["Handle reconnect"]})
+        with self.pipeline(self.two_task_job(), results=[partial, self.PATCHED, self.PATCHED], states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None):
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            self.assertEqual(job["continuations"], 1)
+            self.assertEqual(job["completed_task_indices"], [0, 1])
+            self.assertEqual(calls["run_builder"].call_count, 3)
+
+    def test_growth_within_approved_scope_continues_after_architect_check(self):
+        def decide(question):
+            self.assertIn("950 lines", question)
+            return {"decide": True, "answer": "The larger diff implements the approved task."}
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=self.GROWN), \
+             patch.object(worker, 'architect_for', return_value=decide):
+            worker.execute_job(path)
+            self.assertEqual(worker.read_json(path)['completed_task_indices'], [0, 1])
 
     def test_a_plan_of_several_tasks_is_checked_once_more_with_all_of_them_together(self):
         with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
@@ -488,6 +509,11 @@ class WorkerRunTests(unittest.TestCase):
         self.assertEqual(worker.task_validation(['app.py'], ran, True, True), ('passed', 'Project tests passed · Changed app.py'))
         self.assertEqual(worker.task_validation(['app.py'], ran, True, False)[0], 'failed')
         self.assertEqual(worker.task_validation([], {'action': 'investigate'}, True, True)[0], 'incomplete')
+
+    def test_partial_patch_with_green_tests_still_needs_continuation(self):
+        output = {"action": "patch", "unmet_criteria": ["Reconnect restores the lobby"]}
+        self.assertEqual(worker.task_validation(["app.py"], output, True, True),
+                         ("incomplete", "Reconnect restores the lobby"))
 
     def test_a_batch_of_small_tasks_passes_or_fails_as_one(self):
         feature = self.two_task_job()

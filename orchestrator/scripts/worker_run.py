@@ -1070,7 +1070,7 @@ def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
         output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
                                        role=ModelRole.VERIFIER, job_type=job.get("type") or "feature")
         data = json.loads(extract_json_block(output), strict=False)
-        return {"decide": bool(data.get("decide")), "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
+        return {"decide": data.get("decide") is True, "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
     return ask
 
 
@@ -1079,11 +1079,23 @@ def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
 MAX_CONTINUATIONS = 2
 
 
+def remaining_work(output: dict | None) -> str:
+    output = output or {}
+    criteria = output.get("unmet_criteria")
+    if isinstance(criteria, list):
+        remaining = "; ".join(c.strip() for c in criteria if isinstance(c, str) and c.strip())
+        if remaining:
+            return remaining[:1000]
+    return str(output.get("stopped_because") or "").strip()[:400]
+
+
 def continuation_reason(output: dict | None) -> str:
     """Why the builder says it stopped (`stopped_because`, which its prompt asks for when it ends without finishing), else
     what it said it did, else that it gave no reason."""
     output = output if isinstance(output, dict) else {}
-    for key in ("stopped_because", "summary", "risks"):
+    if remaining := remaining_work(output):
+        return remaining
+    for key in ("summary", "risks"):
         text = " ".join(str(output.get(key) or "").split())
         if text:
             return text[:400] if key == "stopped_because" else f"it gave no reason; it said: {text[:300]}"
@@ -1095,6 +1107,8 @@ def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: boo
     guide the builder; they don't decide whether the work counts."""
     if not build_ok or not test_ok:
         return "failed", "The build or tests failed. See the run log."
+    if remaining := remaining_work(output):
+        return "incomplete", remaining
     action = output.get("action")
     if action not in ("patch", "add_logging") and (action or not files):
         return "incomplete", "AI did not write code. The task was not implemented."
@@ -1340,6 +1354,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 
                 # Create a temporary, task-specific job object for the builder
                 task_job = copy.deepcopy(job)
+                task_job["continuations"] = 0
                 task_job['job_id'] = f"{job['job_id']}_task_{i+1}" # Unique ID per task
                 task_job['task_of'] = job['job_id']  # its pictures and reports belong on the job's page
                 task_job['title'] = f"{job['title']} (Task {i+1}: {active_task['title']})"
@@ -1493,7 +1508,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     job["continuations"] = int(job.get("continuations") or 0) + 1   # counted on the job (persistent execution measures)
                     write_json(temp_job_path, task_job)
                     write_json(job_path, job)
-                    print(f"      - Task {i+1} ended without being written ({reason[:160]}). Carrying on "
+                    print(f"      - Task {i+1} is unfinished ({reason[:160]}). Carrying on "
                           f"({task_job['continuations']} of {MAX_CONTINUATIONS})...", flush=True)
                     try:
                         build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(temp_job_path, resume=False))
@@ -1543,6 +1558,19 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     growth = check_task_growth(job, i, task) if i < len(tasks) - 1 else None
                     if growth:
                         said = task_growth.sentence(i, growth["reasons"])
+                        commit = (job.get("task_commits") or {}).get(str(i), "")
+                        question = (f"{said} Inspect task commit {commit} and approved task {i+1}: {task}. "
+                                    "Return decide=true only if continuing the existing plan is safe and in scope.")
+                        try:
+                            decision = architect_for(job)(question) or {}
+                        except Exception as error:
+                            print(f"      - Architect unavailable: {error}", flush=True)
+                            decision = {}
+                        if decision.get("decide") is True and decision.get("answer"):
+                            record_clarification(job, question, decision["answer"])
+                            job["clarification_history"][-1].update(auto=True, routed=True, asker="architect")
+                            write_json(job_path, job)
+                            continue
                         print(f"\n      - ⚠️  {said} Pausing before Task {i+2}.")
                         job["task_growth"] = {"task": i, "text": said, "added": growth["added"], "files": growth["files"]}
                         job["status"] = "human-needed"
@@ -1702,15 +1730,15 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         # before no_change_stop asks the person. Not when it said its edits were blocked (a retry can't help), in a fix attempt,
         # or when a helper machine ran it.
         single_run = not committing_only and not (job.get("type") == "feature-plan" and job.get("approved"))
-        if (not already_stopped and not changed_now and single_run and remote_result is None and not is_debug
+        if (not already_stopped and (not changed_now or remaining_work(task_output)) and single_run and remote_result is None and not is_debug
                 and os.environ.get("AI_DEBUG_CHILD") != "1" and job.get("type") not in NO_CHANGE_EXEMPT_TYPES):
-            while (not changed_now and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
+            while ((not changed_now or remaining_work(task_output)) and build_ok and test_ok and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
                    and not any(w in str((task_output or {}).get("summary") or "").lower() for w in BLOCKED_EDIT_WORDS)):
-                reason = job.get("builder_stopped_because") or continuation_reason(task_output)
+                reason = continuation_reason(task_output)
                 job["continuations"] = int(job.get("continuations") or 0) + 1
                 job["continuation"] = {"reason": reason, "attempt": job["continuations"]}
                 write_json(job_path, job)
-                print(f"      - The build ended without changing anything ({reason[:160]}). Carrying on "
+                print(f"      - The build is unfinished ({reason[:160]}). Carrying on "
                       f"({job['continuations']} of {MAX_CONTINUATIONS})...", flush=True)
                 try:
                     build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(job_path, resume=False))
@@ -1742,9 +1770,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             if job.pop("continuation", None) is not None:  # only for the run that asked it to carry on
                 write_json(job_path, job)
         stop = "" if already_stopped else no_change_stop(job, changed_now, debug_attempt=os.environ.get("AI_DEBUG_CHILD") == "1")
+        partial = remaining_work(task_output) if single_run and changed_now and build_ok and test_ok and not already_stopped else ""
+        if partial:
+            stop = f"The builder left approved work unfinished: {partial}"
         if stop:
             print(f"\n⚠️ {stop}")
-            job["build_no_changes"] = True
+            job["build_no_changes"] = not changed_now
             job["status"] = "human-needed"
             job["last_error"] = stop
             job["worker_pid"] = None
@@ -1753,7 +1784,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 job["debug_history"][-1]["result"] = {"build_ok": build_ok, "tests_ok": test_ok, "notes": "The fix attempt changed no files"}
             write_json(job_path, job)
             update_issue_status(issue_number, "status:human-needed", ["status:executing"])
-            send_notifications(job, "Job Paused: nothing was built", f"{stop}\nTitle: {job['title']}")
+            send_notifications(job, "Job Paused: unfinished work" if partial else "Job Paused: nothing was built", f"{stop}\nTitle: {job['title']}")
             return
         if changed_now:
             job.pop("build_no_changes", None)

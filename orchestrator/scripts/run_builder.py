@@ -249,7 +249,7 @@ def run_builder(job_path: Path, resume: bool = False) -> tuple[bool, bool, Path]
         cont = job.get("continuation") if isinstance(job.get("continuation"), dict) else {}
         continuation_context = f"""
 ### CONTINUE THIS TASK (attempt {cont.get('attempt')}) ###
-Your previous attempt ended without writing this task. Your reason: {cont.get('reason')}.
+Your previous attempt left approved work unfinished. Your reason: {cont.get('reason')}.
 Orchestrator decides when work is complete, from the build, the project's own tests and this task's acceptance criteria, not
 from a summary. Finish the task now: write the code and its tests. Don't stop to ask permission or to report progress. Stop
 only for something outside this task or a decision only a person can make, and then say exactly what in `stopped_because`.
@@ -341,6 +341,8 @@ Available Tests (use for selecting test_command):
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
 {product_context}{delegation_context}
+In your JSON result include unmet_criteria, a list of approved acceptance criteria still unfinished or lacking evidence.
+Use an empty list when all criteria are covered. Preserve completed work on continuation.
 {peer_lanes}{reuse_context}{ui_screenshot_block}Brief:
 {brief}
 """
