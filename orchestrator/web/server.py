@@ -9131,7 +9131,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 from orchestrator.project_setup import models_ready_here
                 from orchestrator.scripts.model_registry import get_free_models
                 ready = set(models_ready_here(root))
-                allow = [m.id for m in get_free_models() if m.id in ready]
+                allow = intake.prefer_hosted([m.id for m in get_free_models() if m.id in ready])
                 if not allow:
                     self._json({"unavailable": "No free AI model is set up, so the request wasn't read first. Create it as written."})
                     return
@@ -9141,8 +9141,12 @@ class UIHandler(BaseHTTPRequestHandler):
             def work() -> dict[str, Any]:
                 try:
                     return intake.parse_interpretation(self._model_call(root, prompt, timeout=90, allow=allow), shortcut=shortcut, shown=shown)
-                except intake.IntakeError as exc:
-                    raise UIError(f"Couldn't read the request: {exc}", HTTPStatus.BAD_GATEWAY)
+                except intake.IntakeError:
+                    try:  # once more, reminded to answer with the JSON only
+                        return intake.parse_interpretation(self._model_call(root, prompt + intake.REMINDER, timeout=90, allow=allow),
+                                                           shortcut=shortcut, shown=shown)
+                    except intake.IntakeError as exc:
+                        raise UIError(f"Couldn't read the request: {exc}", HTTPStatus.BAD_GATEWAY)
 
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
         elif method == "GET" and parts == ["new-job", "unfinished"]:

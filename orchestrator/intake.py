@@ -128,23 +128,37 @@ REQUEST:
 {text.strip()[:20000]}
 >>>
 
-Reply with ONE JSON object and nothing else:
-{{
-  "summary": "one short sentence naming the outcome",
-  "classification": {{
-    "intent": [one or more of {list(INTENTS)}],
-    "disciplines": [one or more of {list(DISCIPLINES)}],
-    "deliverable": one of {list(DELIVERABLES)},
-    "scope": one of {list(SCOPES)},
-    "complexity": one of {list(LEVELS)},
-    "risk": one of {list(LEVELS)},
-    "ambiguity": one of {list(AMBIGUITY)}
-  }},
-  "execution_scope": one of {list(EXECUTION_SCOPES)}  (mockup or tests ONLY if the request asks for no app changes; unclear if you can't tell),
-  "suggested_context": [{{"cap": one of {list(CAP_IDS)}, "reason": "why, in a few words"}}],
-  "questions": [{{"id": "short_snake_id", "question": "...", "options": ["...", "..."], "recommended": "one of the options",
-                  "why": "what changes with the answer", "impact": "high or low", "reversibility": "easy or costly"}}]
-}}"""
+Allowed values:
+- intent (one or more): {", ".join(INTENTS)}
+- disciplines (one or more): {", ".join(DISCIPLINES)}
+- deliverable: {", ".join(DELIVERABLES)}
+- scope: {", ".join(SCOPES)}
+- complexity and risk: {", ".join(LEVELS)}
+- ambiguity: {", ".join(AMBIGUITY)}
+- execution_scope: production (the app's code changes), mockup or tests (ONLY if the request asks for no app changes), unclear (can't tell)
+- suggested_context cap: {", ".join(CAP_IDS)}
+
+Reply with ONE valid JSON object and nothing else, shaped exactly like this example (values here are only an example):
+{{"summary": "A weekly leaderboard for photo mode",
+ "classification": {{"intent": ["create"], "disciplines": ["engineering", "design"], "deliverable": "working product",
+   "scope": "feature", "complexity": "medium", "risk": "medium", "ambiguity": "assumptions needed"}},
+ "execution_scope": "production",
+ "suggested_context": [{{"cap": "look", "reason": "the screen should match the app"}}],
+ "questions": [{{"id": "ranking_attempts", "question": "Which attempts count toward the ranking?",
+   "options": ["First attempt", "Best attempt", "All attempts"], "recommended": "Best attempt",
+   "why": "Decides what is stored and whether retries help", "impact": "high", "reversibility": "costly"}}]}}"""
+
+
+# Sent once more when the first reply couldn't be read.
+REMINDER = "\n\nYour previous reply was not one valid JSON object. Reply with ONLY the JSON object, no other text."
+
+
+def prefer_hosted(models: list[str]) -> list[str]:
+    """The free models intake may use: the hosted ones (OpenCode's free models) when there are any. Small local models
+    break the JSON or ask off-topic questions (checked 2026-11-30: "How long should it run for?" for a login crash), and a
+    poor reading is worse than none. With only local models, those are used."""
+    hosted = [m for m in models if str(m).startswith("opencode/")]
+    return hosted or list(models)
 
 
 class IntakeError(ValueError):

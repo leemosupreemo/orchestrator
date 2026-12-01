@@ -119,7 +119,18 @@ class InterpretTests(unittest.TestCase):
         prompt = intake.interpret_prompt("Build a leaderboard", shortcut="freestyle", shown=["logs"], attachments=["prd.md"])
         self.assertIn("Do NOT plan", prompt)
         self.assertIn("prd.md", prompt)
-        self.assertIn("'design_link'", prompt)
+        self.assertIn("design_link", prompt)
+
+    def test_free_only_uses_hosted_free_models_when_there_are_any(self):
+        self.assertEqual(intake.prefer_hosted(["deepseek", "opencode/beam-free", "gemma3:4b", "opencode/iceman-free"]),
+                         ["opencode/beam-free", "opencode/iceman-free"])                  # hosted only, when there are any
+        self.assertEqual(intake.prefer_hosted(["deepseek", "gemma3:4b"]), ["deepseek", "gemma3:4b"])
+
+    def test_the_prompts_example_is_valid_json(self):
+        import json
+        prompt = intake.interpret_prompt("x")
+        example = prompt[prompt.index("{", prompt.index("shaped exactly like this example")):]
+        self.assertEqual(json.loads(example)["execution_scope"], "production")
 
     def test_answers_reach_the_planner_as_already_asked(self):
         seen = intake.clean_intake({"classification": {"intent": ["create"], "deliverable": "working product", "scope": "galaxy"},
@@ -151,7 +162,8 @@ class InterpretWiringTests(unittest.TestCase):
 
     def test_the_server_reads_in_the_background_and_keeps_free_only(self):
         self.assertIn('parts == ["new-job", "interpret"]', self.api)
-        self.assertIn("allow = [m.id for m in get_free_models() if m.id in ready]", self.api)
+        self.assertIn("allow = intake.prefer_hosted([m.id for m in get_free_models() if m.id in ready])", self.api)
+        self.assertIn("prompt + intake.REMINDER", self.api)                     # one retry when the reply can't be read
         self.assertIn('"unavailable": "No free AI model is set up', self.api)
         self.assertIn("self._model_call(root, prompt, timeout=90, allow=allow)", self.api)
 
