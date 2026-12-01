@@ -307,8 +307,8 @@ def add_checkpoint(parent: dict[str, Any], entry: dict[str, Any]) -> dict[str, A
         for f in open_findings(parent):
             if f.get("id") in confirmed:
                 f.update(state="resolved", resolved_by="checkpoint")
-            elif f.get("state") == "fixing" and f.get("fix_part") in done:
-                f["state"] = "open"   # its fix is finished, and the architect didn't confirm it fixed the finding
+            elif f.get("state") == "fixing" and (f.get("fix_part") in done or f.get("fix_part") == "re-plan"):
+                f["state"] = "open"   # its fix (a part, or a re-plan) is done, and the architect didn't confirm it fixed the finding
     for f in entry.get("findings") or []:
         if f.get("severity") == "blocker":
             f.setdefault("state", "open")
@@ -345,3 +345,22 @@ def resolve_checkpoint(parent: dict[str, Any], reason: str, now: str = "") -> di
         f.update(state="resolved", resolved_by="person")
     last["resolved"] = decided
     return last
+
+
+MAX_AUTO_REPLANS = 1   # automatic re-plans of a job's remaining parts from checkpoints, per job
+
+
+def auto_correctable(parent: dict[str, Any], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The open blockers a checkpoint's correction may handle by itself (stabilization 5), or [] when the person decides:
+    every blocker cites only requirements the job already has (within the approved scope), and none of them came back after
+    an automatic fix (bounded: one automatic try per finding)."""
+    owned = {str(r.get("id")) for r in (parent.get("spec") or {}).get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")}
+    blockers = [f for f in open_blockers(parent)]
+    if not blockers:
+        return []
+    tried = {f.get("id") for f in _findings(parent) if f.get("auto_fixed")}
+    for f in blockers:
+        reqs = set(f.get("requirement_ids") or [])
+        if not reqs or not reqs <= owned or f.get("id") in tried or f.get("auto_fixed"):
+            return []
+    return blockers

@@ -115,7 +115,46 @@ def run(path: Path, llm: Callable[..., Any] | None = None) -> dict[str, Any] | N
                              "summary": "The architect's checkpoint answer couldn't be read, so this checkpoint wasn't applied."})
     entry = record(path, {**base, **reply})
     print(f"Checkpoint: {entry['decision']}. {entry['summary']}", flush=True)
+    correct(path)
     return entry
+
+
+def correct(path: Path) -> str:
+    """Bounded automatic correction within the approved scope (oversight.auto_correctable): "fix a finished part first"
+    makes the corrective part the person's button makes; "revise the remaining plan" re-plans once per job
+    (MAX_AUTO_REPLANS). The findings are then "being fixed": only a later checkpoint resolves them. Anything else, or
+    anything outside the scope, waits for the person. Returns what it did ("fix part", "re-plan" or "")."""
+    import job_actions
+    job = read_json(path)
+    last = oversight.last_checkpoint(job) or {}
+    if last.get("resolved") or last.get("unavailable"):
+        return ""
+    targets = oversight.auto_correctable(job, last)
+    if not targets:
+        return ""
+    if last.get("decision") == "correct_implementation":
+        if job_actions.fix_part_from_checkpoint(path, job, last) != 0:
+            return ""
+        job = read_json(path)
+        for f in oversight.open_findings(job):
+            if f.get("state") == "fixing":
+                f["auto_fixed"] = True
+        write_json(path, job)
+        print("  Made a part to fix it, within the job's approved scope; the next checkpoint checks it.", flush=True)
+        return "fix part"
+    if last.get("decision") == "revise_remaining_plan" and int(job.get("auto_replans") or 0) < oversight.MAX_AUTO_REPLANS:
+        change = ("The architect's checkpoint found the remaining parts' plan no longer fits what was built:\n"
+                  + "\n".join(f"- {f.get('recommendation')} ({', '.join(f.get('evidence') or [])})" for f in targets)
+                  + "\nRevise only the parts not yet built, within the approved requirements.")
+        job["auto_replans"] = int(job.get("auto_replans") or 0) + 1
+        for f in targets:
+            f.update(state="fixing", fix_part="re-plan", auto_fixed=True)
+        last["resolved"] = {"by": "automatic re-plan", "at": now_iso()}
+        write_json(path, job)
+        job_actions.revise(path, change, "", "")
+        print("  Re-planned the remaining parts once, within the approved scope; the next checkpoint checks it.", flush=True)
+        return "re-plan"
+    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
