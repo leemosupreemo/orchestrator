@@ -25,6 +25,24 @@ class ComposeTests(unittest.TestCase):
         self.assertIn(f"PREFERRED VIBE: {N.DEFAULT_VIBE}", N.compose("design", {"summary": "Profile screen"})[1])
         self.assertTrue(N.compose("design", {"summary": "Profile screen", "vibe": "Cyberpunk, neon"})[1].startswith("DESIGN VISION: Profile screen"))
 
+    def test_any_job_carries_the_other_kinds_context_once(self):
+        # Adaptive intake slice 1: context is added to a job whatever its shortcut, and lands where its spec has no place for it.
+        _, spec = N.compose("feature", {"summary": "Rematch", "repro": "1. Finish a match", "expected": "A rematch button",
+                                        "vibe": "match this project's existing look", "subsystems": "Lobby", "test_cases": "Both accept"})
+        for section in ("VISION: Rematch", "REPRO STEPS:\n1. Finish a match", "EXPECTED BEHAVIOR:\nA rematch button",
+                        "PREFERRED LOOK AND FEEL: match this project's existing look", "AREA TO TEST: Lobby", "SPECIFIC TEST CASES:\nBoth accept"):
+            self.assertIn(section, spec)
+        _, bug = N.compose("bug", {"summary": "Crash", "repro": "1. Join", "vibe": "dark"})
+        self.assertEqual(bug.count("REPRO STEPS:"), 1)                          # a bug's own section, not repeated
+        self.assertIn("PREFERRED LOOK AND FEEL: dark", bug)
+        _, design = N.compose("design", {"summary": "Profile", "vibe": "dark", "test_cases": "Edit saves"})
+        self.assertNotIn("PREFERRED LOOK AND FEEL", design)                     # Design has PREFERRED VIBE already
+        self.assertIn("SPECIFIC TEST CASES:\nEdit saves", design)
+        _, freestyle = N.compose("freestyle", {"summary": "Make onboarding nicer", "vibe": "playful"})
+        self.assertTrue(freestyle.endswith("PREFERRED LOOK AND FEEL: playful"))
+        self.assertEqual(N.compose("quick", {"summary": "Rename Foo"}), ("Rename Foo", ""))
+        self.assertEqual(N.compose("quick", {"summary": "Rename Foo", "expected": "Bar everywhere"})[1], "EXPECTED BEHAVIOR:\nBar everywhere")
+
     def test_coverage_and_feature(self):
         self.assertEqual(N.compose("coverage", {"summary": "Lobby", "subsystems": "Seat service"})[1], "COVERAGE FOCUS: Lobby\n\nSUBSYSTEMS: Seat service")
         self.assertIn("SUBSYSTEMS: Lobby", N.compose("coverage", {"summary": "Lobby"})[1])
@@ -101,3 +119,41 @@ class AttachmentsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdaptiveIntakeFormTests(unittest.TestCase):
+    """The New job page (adaptive intake slice 1): one request box, an optional shortcut, context for any job."""
+    APP = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
+
+    def setUp(self):
+        js = self.APP.read_text()
+        self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+
+    def test_the_request_is_drawn_once_and_shortcuts_only_redraw_context(self):
+        self.assertIn('field("What do you want to build or do?"', self.page)
+        self.assertEqual(self.page.count('name="summary"'), 1)                    # no per-kind request box
+        self.assertIn('$("#nj-fields").innerHTML = gapNote + ids.map(', self.page)   # only the context is redrawn
+        self.assertIn("${contextBox()}\n      <div id=\"nj-links\">${links.html}</div>", self.page)   # files and links outside it
+        self.assertNotIn("st.uploads", self.page)                                 # one attachment list, not one per kind
+        self.assertIn("const mine = () => st.attachments;", self.page)
+
+    def test_a_shortcut_is_one_or_none_and_any_context_can_be_added(self):
+        self.assertIn('st.type = st.type === r.value ? "freestyle" : r.value;', self.page)   # tap again to clear
+        self.assertIn('const SHORTCUT_CAPS = { bug: ["bugs", "repro", "logs"], feature: ["brief", "done", "constraints"], design: ["look", "design_link"],', self.page)
+        self.assertIn("const more = CAPS.filter(([id, name]) => name && !ids.includes(id));", self.page)   # Add context offers the rest
+        self.assertIn('data-nj-drop-cap="${id}"', self.page)                    # and added context can be removed
+
+    def test_only_context_on_screen_is_sent_and_logs_are_never_ticked_for_you(self):
+        self.assertIn("const on = new Set(shown());", self.page)
+        for line in ('if (on.has("repro")) Object.assign(params, { repro: v.repro, expected: v.expected });',
+                     'if (on.has("logs")) params.logs = [...st.logs];',
+                     'if (on.has("design_link") && String(v.url || "").trim()) params.urls = [v.url.trim()];'):
+            self.assertIn(line, self.page)
+        self.assertNotIn("st.logs.add(st.recent[0].path)", self.page)
+        self.assertIn("recent: probably this problem", self.page)
+
+    def test_design_defaults_to_the_projects_own_look(self):
+        js = self.APP.read_text()
+        self.assertIn('const NJ_VIBES = [["existing", "Match this project\'s existing look"]', js)
+        self.assertIn('vibe: "existing"', self.page)
+        self.assertIn('v.vibe === "existing" ? NJ_EXISTING_LOOK', self.page)

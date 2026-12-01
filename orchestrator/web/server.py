@@ -5297,7 +5297,8 @@ def project_context_files(root: Path, chosen: Any) -> list[tuple[str, str]]:
 
 def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     job_type = _choice(params, "type", JOB_TYPES, "freestyle")
-    summary_in = _text(params, "summary", required=True, limit=20_000 if job_type in ("quick", "bug", "freestyle") else 500)
+    # The whole request, whatever the shortcut: the title is its first line (new_job_form.compose)
+    summary_in = _text(params, "summary", required=True, limit=20_000)
     fields = {"summary": summary_in, "details": _text(params, "spec", limit=200_000), "repro": _text(params, "repro", limit=20_000),
               "expected": _text(params, "expected", limit=20_000), "vibe": _text(params, "vibe", limit=200),
               "subsystems": _text(params, "subsystems", limit=5_000), "test_cases": _text(params, "test_cases", limit=20_000)}
@@ -5310,12 +5311,12 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     spec += block
 
     # Attachments: logs chosen from the recent list, and files uploaded just now (or for an earlier job). Both live in the
-    # runtime folder. A bug report or tests job pastes the end of a log in; anything else attached is a file to open,
-    # however it ends (a .md spec isn't a log). Files of the project itself come as `project_files`, from the list the
-    # form offered (context_files), and are referred to where they are.
+    # runtime folder. Any job pastes the end of a log in (logs can be added to any job); anything else attached is a file
+    # to open, however it ends (a .md spec isn't a log). Files of the project itself come as `project_files`, from the
+    # list the form offered (context_files), and are referred to where they are.
     log_rels = [str(p) for p in (params.get("logs") or []) if isinstance(p, str)][:10]
     file_rels = [str(p) for p in (params.get("files") or []) if isinstance(p, str)][:10]
-    as_log = lambda rel: job_type in ("bug", "coverage") and new_job_form.upload_kind(rel) == "log"
+    as_log = lambda rel: job_type != "quick" and new_job_form.upload_kind(rel) == "log"
     logs, files = [], []
     for rel in log_rels + [r for r in file_rels if as_log(r)]:
         path = runtime_file(root, rel)

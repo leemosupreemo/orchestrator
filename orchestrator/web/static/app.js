@@ -8642,7 +8642,9 @@ const JOB_TYPE_INFO = [
   ["coverage", "Tests", "Add missing tests"],
   ["quick", "Quick change", "A small tweak"],
 ];
-const NJ_VIBES = [["minimalist", "Minimalist: clean, lots of space"], ["glassmorphism", "Glassy: frosted glass, vivid colour"], ["brutalist", "Bold: raw, high contrast"],
+// A design follows the project's own look unless the person picks another.
+const NJ_EXISTING_LOOK = "match this project's existing look: its design system, colours and current screens";
+const NJ_VIBES = [["existing", "Match this project's existing look"], ["minimalist", "Minimalist: clean, lots of space"], ["glassmorphism", "Glassy: frosted glass, vivid colour"], ["brutalist", "Bold: raw, high contrast"],
   ["high-energy", "Playful: animated, dynamic"], ["gothic-noir", "Dark and moody"], ["other", "Something else…"]];
 const NJ_UPLOAD_LIMIT = 25 * 1024 * 1024;
 
@@ -8753,18 +8755,23 @@ pages.new = async (_, query) => {
   const skipKey = `orchestrator_skip_discovery:${state.project?.root || ""}`;
   const skipped = () => { try { return localStorage.getItem(skipKey) === "1"; } catch { return false; } };
   const wanted = query.get("type");
-  const st = { type: JOB_TYPE_INFO.some(([v]) => v === wanted) ? wanted : "freestyle", uploads: {}, uploading: 0, logs: new Set(), recent: null, testCases: null,
-    v: { summary: query.get("summary") || query.get("area") || "", details: query.get("spec") || "", audience: "", outcome: "", acceptance: "", constraints: "", repro: "", expected: "", vibe: "minimalist", customVibe: "", subsystems: "", test_cases: query.get("test_cases") || "", url: "" } };
+  // One request, whatever the work (docs/superpowers/specs/2026-11-30-adaptive-intake-design.md). A shortcut is optional:
+  // it picks how the job is planned and shows the context that kind of work usually needs; "Add context" adds any other
+  // context to any job. The request, attachments and links are drawn once, so changing the shortcut never loses them.
+  const st = { type: JOB_TYPE_INFO.some(([v]) => v === wanted) ? wanted : "freestyle", attachments: [], uploading: 0, logs: new Set(), recent: null, testCases: null,
+    added: new Set(),
+    v: { summary: query.get("summary") || query.get("area") || "", details: query.get("spec") || "", audience: "", outcome: "", acceptance: "", constraints: "", repro: "", expected: "", vibe: "existing", customVibe: "", subsystems: "", test_cases: query.get("test_cases") || "", url: "" } };
 
   // "Add tests" on an untested file (Tests page): prefill the job from the file itself (orchestrator/gap_brief.py).
   if (query.get("gap")) {
     try {
       st.gap = await api(`tests/gap-brief?path=${encodeURIComponent(query.get("gap"))}&platform=${encodeURIComponent(query.get("platform") || "")}&uncovered=${encodeURIComponent(query.get("uncovered") || "")}`);
       st.type = "coverage";
-      Object.assign(st.v, { summary: st.gap.area, details: st.gap.spec, test_cases: st.gap.test_cases });
+      Object.assign(st.v, { summary: st.gap.summary || `Add tests for ${st.gap.area}`, subsystems: st.gap.area, details: st.gap.spec, test_cases: st.gap.test_cases });
       if (st.gap.feature && !query.get("feature")) query.set("feature", st.gap.feature);
     } catch (err) { toast(`Couldn't prefill from ${query.get("gap")}: ${err.message}`, "warning"); st.v.summary = `Add tests for ${query.get("gap")}`; }
   }
+  if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
 
   const loadTestCases = async () => {
     if (st.testCases !== null) return st.testCases;
@@ -8784,91 +8791,66 @@ pages.new = async (_, query) => {
       <label class="prd-drop upload-drop file-picker" for="nj-files" id="nj-drop">${filePickerContent("Add files to your job", hint)}</label>
       ${projectFilePickerHtml(contextGroups)}
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div></div>`;
-  const contextBox = () => uploadBox("Files for context", "Specs, screenshots, designs, data or code the AI should look at.", NJ_CONTEXT_ACCEPT);
+  const contextBox = () => uploadBox("Files for context", "Specs, screenshots, designs, logs, data or code the AI should look at.", NJ_CONTEXT_ACCEPT);
   const logPicker = () => {
+    // Nothing is ticked for you: the newest log from the last day is only marked as probably being about this.
     const rows = (st.recent || []).map((l, i) => `<label class="check"><input type="checkbox" data-nj-log="${esc(l.path)}" ${st.logs.has(l.path) ? "checked" : ""}>
-      <span>${esc(l.label)}<small>${esc(ago(l.mtime))} · ${esc(formatBytes(l.size))}${l.kind === "device" ? " · from a phone" : ""}${i === 0 ? " · newest" : ""}</small></span></label>`).join("");
+      <span>${esc(l.label)}<small>${esc(ago(l.mtime))} · ${esc(formatBytes(l.size))}${l.kind === "device" ? " · from a phone" : ""}${i === 0 && Date.now() / 1000 - l.mtime < 86400 ? " · recent: probably this problem" : ""}</small></span></label>`).join("");
     return `<fieldset class="field nj-logs"><span>Attach logs</span>
-      ${st.recent === null ? `<small class="muted">Looking for recent logs…</small>` : rows}
-      ${uploadBox("Upload logs or screenshots", "A crash log, a console dump, a screenshot of the problem.", "image/*,.log,.txt,.json,.md,.crash,.ips")}</fieldset>`;
+      ${st.recent === null ? `<small class="muted">Looking for recent logs…</small>` : rows || `<small class="muted">No recent logs. Add one under Files for context.</small>`}
+      <small class="hint-text">Other logs or screenshots: add them under Files for context.</small></fieldset>`;
   };
   const featureSelect = () => features.length ? `${field(`Part of a feature${opt("optional")}`, `<select name="feature" id="nj-feature-select"><option value="">None</option>${features.map((f) => `<option value="${esc(f.id)}" ${query.get("feature") === f.id ? "selected" : ""}>${esc(f.name)}${f.kpis?.length ? ` · ${plural(f.kpis.length, "KPI")}` : ""}</option>`).join("")}</select>`)}<div id="nj-feature-measurement" class="muted t-secondary" aria-live="polite"></div>` : "";
 
-  const fieldsHtml = async () => {
-    const v = st.v;
-    switch (st.type) {
-      case "bug": {
-        const picker = await linkPickerHtml({ prefer: ["sentry", "unity", "jira"], label: "Link a Sentry error, build or ticket", emptyHint: "" });
-        return { picker, html: `
-          ${field("What's going wrong?", `<textarea name="summary" required rows="3" maxlength="20000" placeholder="e.g. Rejoining a lobby after backgrounding shows an empty seat">${esc(v.summary)}</textarea>`)}
-          <div class="row gap-8 align-center wrap nj-bug-list">
-            <input type="file" id="nj-bug-list" class="sr-only" accept=".txt,.md,.csv,.tsv,.eml,.log,.json,text/*">
-            <label class="btn small" for="nj-bug-list">Add a list of bugs…</label>
-            <small class="hint-text">Or paste several above. Each becomes its own job.</small>
-          </div>
-          ${field(`Describe repro steps 1 line at a time.${opt("optional")}`, `<textarea name="repro" rows="3" placeholder="1. Join a lobby&#10;2. Background the app for 30 seconds&#10;3. Come back">${esc(v.repro)}</textarea>`, "One step per line. If you pasted several bugs above, put each one's steps with it instead.")}
-          ${field(`What should happen instead?${opt("optional")}`, `<input type="text" name="expected" maxlength="2000" value="${esc(v.expected)}" placeholder="The seat is still mine">`)}
-          ${logPicker()}${picker.html}` };
-      }
-      case "feature": {
-        const picker = await linkPickerHtml({ prefer: ["jira", "trello"], label: "Link a ticket or card", emptyHint: "" });
-        return { picker, html: `
-          ${field("What should it do?", `<input type="text" name="summary" required maxlength="500" value="${esc(v.summary)}" placeholder="e.g. Let either player ask for a rematch">`)}
-          <div class="brief-grid">
-            ${field(`Who is it for?${opt("optional")}`, `<input type="text" name="audience" maxlength="500" value="${esc(v.audience)}" placeholder="e.g. Players finishing a match">`)}
-            ${field(`What will they achieve?${opt("optional")}`, `<input type="text" name="outcome" maxlength="1000" value="${esc(v.outcome)}" placeholder="e.g. Play again without making a new lobby">`)}
-          </div>
-          ${field(`What counts as done?${opt("optional")}`, `<textarea name="acceptance" rows="3" maxlength="5000" placeholder="Both players accept → a new match starts&#10;Either declines → return to the lobby">${esc(v.acceptance)}</textarea>`)}
-          ${contextBox()}
-          <details class="advanced"><summary>Constraints and context</summary><div class="stack">
-            ${field("Constraints or things to leave out", `<input type="text" name="constraints" maxlength="2000" value="${esc(v.constraints)}" placeholder="e.g. Keep the existing lobby; no ranked rematches">`)}
-            ${field("Additional context", `<textarea name="spec" rows="3" placeholder="Rules, references, or an existing brief">${esc(v.details)}</textarea>`)}
-            <small class="hint-text">Leave answers blank and the AI will list its assumptions in the plan.</small>
-          </div></details>
-          ${picker.html}` };
-      }
-      case "design": {
-        const picker = await linkPickerHtml({ prefer: ["figma"], label: "Pick a Figma design", emptyHint: "" });
-        const vibeOptions = NJ_VIBES.map(([k, t]) => `<option value="${k}" ${k === v.vibe ? "selected" : ""}>${esc(t)}</option>`).join("");
-        return { picker, html: `
-          ${field("What are you designing?", `<textarea name="summary" required rows="3" maxlength="500" placeholder="e.g. A profile screen with stats, recent matches and an edit button">${esc(v.summary)}</textarea>`)}
-          ${field("Look and feel", `<select name="vibe">${vibeOptions}</select>`)}
-          <div class="field" id="nj-custom-vibe" ${v.vibe === "other" ? "" : "hidden"}>${field("Describe it", `<input type="text" name="customVibe" maxlength="200" value="${esc(v.customVibe)}" placeholder="e.g. Soft UI, like Things 3">`)}</div>
-          <fieldset class="field"><span>References${opt("optional")}</span>
-            ${uploadBox("Upload files", "Images, a PDF, a .fig file or an HTML mockup: screens you like, a sketch, an existing design.", "image/*,.pdf,.fig,.html,.htm", false)}
-            ${picker.connected ? picker.html : field("Or paste a link", `<input type="url" name="url" value="${esc(v.url)}" placeholder="https://www.figma.com/design/…">`,
-              `A Figma or other design link. <a href="#/connections">Connect Figma</a> to search your files here instead.`)}</fieldset>
-          ${field(`Anything else?${opt("optional")}`, `<textarea name="spec" rows="2" placeholder="Constraints, accessibility needs, things to avoid">${esc(v.details)}</textarea>`)}` };
-      }
-      case "coverage": {
-        const cases = await loadTestCases();
-        const areas = [...new Set(cases.map((c) => c.area).filter(Boolean))];
-        const gapNote = st.gap ? `<div class="notice">Prefilled for <span class="mono">${esc(st.gap.path)}</span>: what it is, how to test it, the tests to follow, where new ones go and when it's done${st.gap.test_cases ? ", plus matching test cases" : ""}${st.gap.feature ? " and its feature" : ""}. Change anything you like.</div>` : "";
-        return { picker: null, html: `
-          ${gapNote}
-          ${field("Choose area to test", `<input type="text" name="summary" list="nj-area-list" required maxlength="500" value="${esc(v.summary)}" placeholder="e.g. Lobby, Authentication, or Checkout">`, "Pick an existing area or type a new one to focus coverage on.")}
-          ${areas.length ? `<datalist id="nj-area-list">${areas.map((a) => `<option value="${esc(a)}">`).join("")}</datalist>` : ""}
-          ${field(`What should be covered?${opt("optional")}`, `<textarea name="spec" rows="${st.gap ? 14 : 3}" maxlength="20000" placeholder="Describe scenarios, edge cases, failure modes, or specific behaviors to test...">${esc(v.details)}</textarea>`, "Be as descriptive as you like: scenarios, edge cases, or expected behaviors.")}
-          <div class="field">
-            <div class="row align-center justify-between">
-              <span>Specific test cases${opt("optional")}</span>
-              ${cases.length ? `<button type="button" class="btn small ghost" id="nj-import-tc-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Import from test cases</button>` : ""}
-            </div>
-            <textarea name="test_cases" id="nj-test-cases" rows="3" maxlength="20000" placeholder="e.g. Login fails with wrong password&#10;Session expires after 30 minutes">${esc(v.test_cases)}</textarea>
-          </div>
-          ${logPicker()}` };
-      }
-      case "freestyle":
-        return { picker: null, html: `${field("What do you want?", `<textarea name="summary" required rows="6" maxlength="20000" placeholder="Anything: an idea, a problem, a change. Say it however you like.">${esc(v.summary)}</textarea>`)}${contextBox()}` };
-      default:
-        return { picker: null, html: `${field("What should change?", `<textarea name="summary" required rows="4" maxlength="20000" placeholder="e.g. Rename Foo to Bar everywhere and update the docs">${esc(v.summary)}</textarea>`)}${contextBox()}` };
-    }
+  // The context a job can carry, whatever its shortcut: [id, name in "Add context", html]. Order here is order on screen.
+  const CAPS = [
+    ["details", "More detail", () => field(`More detail${opt("optional")}`, `<textarea name="spec" rows="${st.gap ? 14 : 3}" maxlength="200000" placeholder="Rules, references, scenarios, an existing brief">${esc(st.v.details)}</textarea>`)],
+    ["bugs", "", () => `<div class="row gap-8 align-center wrap nj-bug-list">
+        <input type="file" id="nj-bug-list" class="sr-only" accept=".txt,.md,.csv,.tsv,.eml,.log,.json,text/*">
+        <label class="btn small" for="nj-bug-list">Add a list of bugs…</label>
+        <small class="hint-text">Or paste several above. Each becomes its own job.</small>
+      </div>`],
+    ["repro", "Repro steps and expected result", () => `${field(`Describe repro steps 1 line at a time.${opt("optional")}`, `<textarea name="repro" rows="3" placeholder="1. Join a lobby&#10;2. Background the app for 30 seconds&#10;3. Come back">${esc(st.v.repro)}</textarea>`, "One step per line. If you pasted several bugs above, put each one's steps with it instead.")}
+      ${field(`What should happen instead?${opt("optional")}`, `<input type="text" name="expected" maxlength="2000" value="${esc(st.v.expected)}" placeholder="The seat is still mine">`)}`],
+    ["logs", "Logs", () => logPicker()],
+    ["brief", "Who it's for and what they'll achieve", () => `<div class="brief-grid">
+        ${field(`Who is it for?${opt("optional")}`, `<input type="text" name="audience" maxlength="500" value="${esc(st.v.audience)}" placeholder="e.g. Players finishing a match">`)}
+        ${field(`What will they achieve?${opt("optional")}`, `<input type="text" name="outcome" maxlength="1000" value="${esc(st.v.outcome)}" placeholder="e.g. Play again without making a new lobby">`)}
+      </div>`],
+    ["done", "What counts as done", () => field(`What counts as done?${opt("optional")}`, `<textarea name="acceptance" rows="3" maxlength="5000" placeholder="Both players accept → a new match starts&#10;Either declines → return to the lobby">${esc(st.v.acceptance)}</textarea>`, "Leave it blank and the AI will list its assumptions in the plan.")],
+    ["constraints", "Constraints or things to leave out", () => field(`Constraints or things to leave out${opt("optional")}`, `<input type="text" name="constraints" maxlength="2000" value="${esc(st.v.constraints)}" placeholder="e.g. Keep the existing lobby; no ranked rematches">`)],
+    ["look", "Look and feel", () => `${field("Look and feel", `<select name="vibe">${NJ_VIBES.map(([k, t]) => `<option value="${k}" ${k === st.v.vibe ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`)}
+      <div class="field" id="nj-custom-vibe" ${st.v.vibe === "other" ? "" : "hidden"}>${field("Describe it", `<input type="text" name="customVibe" maxlength="200" value="${esc(st.v.customVibe)}" placeholder="e.g. Soft UI, like Things 3">`)}</div>`],
+    ["design_link", "A design link", () => field(`Design link${opt("optional")}`, `<input type="url" name="url" value="${esc(st.v.url)}" placeholder="https://www.figma.com/design/…">`,
+      `A Figma or other design link. Images, a PDF or a .fig file go under Files for context; a connected Figma is under Link from your apps.`)],
+    ["test_area", "Area to test", () => `${field(`Choose area to test${opt("optional")}`, `<input type="text" name="subsystems" list="nj-area-list" maxlength="500" value="${esc(st.v.subsystems)}" placeholder="e.g. Lobby, Authentication, or Checkout">`, "Pick an existing area or type a new one to focus coverage on.")}
+      ${st.areas?.length ? `<datalist id="nj-area-list">${st.areas.map((a) => `<option value="${esc(a)}">`).join("")}</datalist>` : ""}`],
+    ["test_cases", "Specific test cases", () => `<div class="field">
+        <div class="row align-center justify-between">
+          <span>Specific test cases${opt("optional")}</span>
+          ${st.testCases?.length ? `<button type="button" class="btn small ghost" id="nj-import-tc-btn"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg> Import from test cases</button>` : ""}
+        </div>
+        <textarea name="test_cases" id="nj-test-cases" rows="3" maxlength="20000" placeholder="e.g. Login fails with wrong password&#10;Session expires after 30 minutes">${esc(st.v.test_cases)}</textarea>
+      </div>`],
+  ];
+  // What each shortcut shows by itself: the fields that kind of job had before.
+  const SHORTCUT_CAPS = { bug: ["bugs", "repro", "logs"], feature: ["brief", "done", "constraints"], design: ["look", "design_link"],
+    coverage: ["test_area", "test_cases", "logs"], quick: [], freestyle: [] };
+  // The request box's prompt for each shortcut.
+  const PROMPTS = {
+    freestyle: "Anything: an idea, a feature, a problem, a design or a change. Say it however you like.",
+    feature: "e.g. Let either player ask for a rematch",
+    bug: "e.g. Rejoining a lobby after backgrounding shows an empty seat",
+    design: "e.g. A profile screen with stats, recent matches and an edit button",
+    coverage: "e.g. Add tests for joining, leaving and reconnecting to a lobby",
+    quick: "e.g. Rename Foo to Bar everywhere and update the docs",
   };
+  const shown = () => { const on = new Set([...SHORTCUT_CAPS[st.type] || [], ...st.added]); return CAPS.filter(([id]) => on.has(id)).map(([id]) => id); };
 
-  const mine = () => (st.uploads[st.type] ||= []); // files belong to the kind of job they were added to
+  const mine = () => st.attachments; // one list for the request, whatever the shortcut
   const form = () => $("#new-job");
   const read = (name) => form()?.elements[name]?.value ?? undefined;
-  const capture = () => { // remember what was typed before the fields are swapped
+  const capture = () => { // remember what was typed before the context fields are redrawn
     const v = st.v;
     for (const [key, name] of [["summary", "summary"], ["details", "spec"], ["audience", "audience"], ["outcome", "outcome"], ["acceptance", "acceptance"], ["constraints", "constraints"], ["repro", "repro"], ["expected", "expected"], ["vibe", "vibe"], ["customVibe", "customVibe"], ["subsystems", "subsystems"], ["test_cases", "test_cases"], ["url", "url"]]) {
       const val = read(name); if (val !== undefined) v[key] = val;
@@ -8880,65 +8862,32 @@ pages.new = async (_, query) => {
       + (st.uploading ? `<span class="muted">Uploading…</span>` : "");
   };
 
-  let picker = null;
   let renderSeq = 0;
   const render = async () => {
     const seq = ++renderSeq;
-    const type = st.type;
-    const out = await fieldsHtml();
-    if (seq !== renderSeq || type !== st.type || !$("#nj-fields")) return;
-    picker = out.picker;
+    const ids = shown();
+    if (ids.includes("test_area") || ids.includes("test_cases")) {
+      const cases = await loadTestCases();
+      st.areas = [...new Set(cases.map((c) => c.area).filter(Boolean))];
+    }
+    if (seq !== renderSeq || !$("#nj-fields")) return;
     // A feature or design is planned against who it's for and what version 1 won't do; offer to write that down first.
     const nudge = undefinedProduct && !skipped() && (st.type === "feature" || st.type === "design");
     $("#nj-discovery").innerHTML = nudge ? `<div class="notice" role="note"><strong>Before the first feature: what are you building, and who is it for?</strong>
       <div class="muted">Plans are much better when the AI knows. Say it in a few sentences, let it draft one from this project, or import a PRD you already have.</div>
       <div class="row"><a class="btn small primary" href="#/product">Define the product first</a><button type="button" class="btn small ghost" id="nj-skip-discovery">Skip for now</button></div></div>` : "";
     $("#nj-skip-discovery")?.addEventListener("click", () => { try { localStorage.setItem(skipKey, "1"); } catch { /* remembered for this visit only */ } undefinedProduct = false; $("#nj-discovery").innerHTML = ""; });
-    $("#nj-fields").innerHTML = out.html;
-    const updateFeatureMeasurement = () => {
-      const feature = features.find((f) => f.id === $("#nj-feature-select")?.value);
-      const note = $("#nj-feature-measurement");
-      if (!note) return;
-      note.innerHTML = feature && !(feature.kpis || []).length
-        ? `No success measure is defined for ${esc(feature.name)} yet. <a href="#/measure?feature=${encodeURIComponent(feature.id)}" target="_blank" rel="noopener">Add a KPI or ask AI to suggest one ↗</a>. You can continue without one.`
-        : feature ? `${(feature.kpis || []).length} KPI${(feature.kpis || []).length === 1 ? "" : "s"} will be included in this job's instructions.` : "";
-    };
-    $("#nj-feature-select")?.addEventListener("change", updateFeatureMeasurement);
-    updateFeatureMeasurement();
-    picker?.wire();
-    chips();
-    $("#nj-fields input, #nj-fields textarea")?.focus({ preventScroll: true });
-    $("#nj-files")?.addEventListener("change", async (e) => {
-      for (const file of [...e.target.files]) {
-        if (file.size > NJ_UPLOAD_LIMIT) { toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
-        st.uploading += 1; chips();
-        try { const type = st.type; const saved = await uploadFile(file); (st.uploads[type] ||= []).push(saved); } catch (err) { toast(`${file.name}: ${err.message}`, true); }
-        st.uploading -= 1; chips();
-      }
-      e.target.value = "";
-    });
-    // Dropped files go through the same path as chosen ones.
-    const drop = $("#nj-drop");
-    if (drop) {
-      drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-      drop.addEventListener("drop", (e) => {
-        e.preventDefault(); drop.classList.remove("over");
-        const input = $("#nj-files");
-        if (!e.dataTransfer?.files?.length || !input) return;
-        input.files = e.dataTransfer.files;
-        input.dispatchEvent(new Event("change"));
-      });
-    }
-    $("#nj-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
-    $("#nj-project-file")?.addEventListener("change", (e) => {  // a file already in the project, or attached to an earlier job
-      const o = e.target.selectedOptions[0];
-      if (o?.value && !mine().some((u) => u.path === o.value)) {
-        mine().push({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
-        chips();
-      }
-      e.target.value = "";
-    });
+    const gapNote = st.gap && st.type === "coverage" ? `<div class="notice">Prefilled for <span class="mono">${esc(st.gap.path)}</span>: what it is, how to test it, the tests to follow, where new ones go and when it's done${st.gap.test_cases ? ", plus matching test cases" : ""}${st.gap.feature ? " and its feature" : ""}. Change anything you like.</div>` : "";
+    const fromShortcut = new Set(SHORTCUT_CAPS[st.type] || []);
+    $("#nj-fields").innerHTML = gapNote + ids.map((id) => {
+      const [, name, html] = CAPS.find(([c]) => c === id);
+      const remove = fromShortcut.has(id) ? "" : `<button type="button" class="btn small ghost nj-cap-remove" data-nj-drop-cap="${id}" aria-label="Remove ${esc(name)}">Remove</button>`;
+      return `<div class="nj-cap stack" data-cap="${id}">${html()}${remove}</div>`;
+    }).join("");
+    const more = CAPS.filter(([id, name]) => name && !ids.includes(id));
+    $("#nj-add-context").innerHTML = more.length ? `<select class="inline-select" id="nj-add-context-select" aria-label="Add context">
+      <option value="">Add context…</option>${more.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select>` : "";
+    $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
     $("select[name=vibe]")?.addEventListener("change", (e) => { $("#nj-custom-vibe").hidden = e.target.value !== "other"; });
     $("#nj-import-tc-btn")?.addEventListener("click", async () => {
       const cases = await loadTestCases();
@@ -8985,27 +8934,33 @@ pages.new = async (_, query) => {
       }
     });
     document.querySelectorAll("[data-nj-log]").forEach((box) => box.addEventListener("change", () => { box.checked ? st.logs.add(box.dataset.njLog) : st.logs.delete(box.dataset.njLog); }));
-    if ((st.type === "bug" || st.type === "coverage") && st.recent === null) {
-      // only a log from the last day is likely to be about this problem, so only that one starts ticked
-      try { st.recent = (await api("recent-logs")).logs; if (st.logs.size === 0 && st.recent[0] && Date.now() / 1000 - st.recent[0].mtime < 86400) st.logs.add(st.recent[0].path);  } catch { st.recent = []; }
-      if (seq === renderSeq && (st.type === "bug" || st.type === "coverage")) { capture(); await render(); }
+    if (ids.includes("logs") && st.recent === null) {
+      try { st.recent = (await api("recent-logs")).logs; } catch { st.recent = []; }
+      if (seq === renderSeq) { capture(); await render(); }
     }
   };
 
   // The heading names the kind of job when it says more than "New job": a Tests job is about test coverage.
   const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");
+  const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
   return {
     title: pageTitle(),
     sub: "",
     html: `
     <form class="card card-b stack" id="new-job">
       <div id="nj-disk-warning" hidden></div>
-      <div class="field"><span>What kind of work?</span>
-        <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.map(([v, t, d]) =>
+      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`,
+        "Describe an idea, feature, problem, design or change, as briefly or in as much detail as you like.")}
+      <div class="field"><span>Shortcuts${opt("optional")}</span>
+        <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
           `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}
-        </div></div>
+        </div>
+        <small class="hint-text">For more specific work: each shows the details that kind of job usually needs. Tap again to clear it.</small></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
+      <div id="nj-add-context"></div>
+      ${contextBox()}
+      <div id="nj-links">${links.html}</div>
       ${featureSelect()}
       <div class="autopilot-option stack gap-8">
         <label class="check risky"><input type="checkbox" name="yolo"><span><strong>YOLO (Autopilot)</strong><small>Runs without confirmations or review pauses.</small></span></label>
@@ -9022,13 +8977,71 @@ pages.new = async (_, query) => {
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
-      form().querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("change", async () => {
-        capture(); st.type = r.value;
+      // A shortcut is a choice of one, or none: tapping the chosen one again clears it (the request is then freestyle).
+      form().querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("click", async () => {
+        capture();
+        st.type = st.type === r.value ? "freestyle" : r.value;
+        r.checked = st.type === r.value;
         const heading = $("#page-title");
         if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
         await render();
       }));
+      form().addEventListener("change", async (e) => {
+        if (e.target.id !== "nj-add-context-select" || !e.target.value) return;
+        capture(); st.added.add(e.target.value); await render();
+        form().querySelector(`[data-cap="${e.target.value}"] input, [data-cap="${e.target.value}"] textarea, [data-cap="${e.target.value}"] select`)?.focus();
+      });
+      form().addEventListener("click", async (e) => {
+        const drop = e.target.closest("[data-nj-drop-cap]");
+        if (!drop) return;
+        capture(); st.added.delete(drop.dataset.njDropCap); await render();
+      });
+      links.wire(form().querySelector("#nj-links"));
+      // Files, project files and earlier jobs' files: one list for the request, wired once.
+      $("#nj-files")?.addEventListener("change", async (e) => {
+        for (const file of [...e.target.files]) {
+          if (file.size > NJ_UPLOAD_LIMIT) { toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
+          st.uploading += 1; chips();
+          try { mine().push(await uploadFile(file)); } catch (err) { toast(`${file.name}: ${err.message}`, true); }
+          st.uploading -= 1; chips();
+        }
+        e.target.value = "";
+      });
+      // Dropped files go through the same path as chosen ones.
+      const drop = $("#nj-drop");
+      if (drop) {
+        drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+        drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+        drop.addEventListener("drop", (e) => {
+          e.preventDefault(); drop.classList.remove("over");
+          const input = $("#nj-files");
+          if (!e.dataTransfer?.files?.length || !input) return;
+          input.files = e.dataTransfer.files;
+          input.dispatchEvent(new Event("change"));
+        });
+      }
+      $("#nj-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
+      $("#nj-project-file")?.addEventListener("change", (e) => {  // a file already in the project, or attached to an earlier job
+        const o = e.target.selectedOptions[0];
+        if (o?.value && !mine().some((u) => u.path === o.value)) {
+          mine().push({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
+          chips();
+        }
+        e.target.value = "";
+      });
+      const updateFeatureMeasurement = () => {
+        const feature = features.find((f) => f.id === $("#nj-feature-select")?.value);
+        const note = $("#nj-feature-measurement");
+        if (!note) return;
+        note.innerHTML = feature && !(feature.kpis || []).length
+          ? `No success measure is defined for ${esc(feature.name)} yet. <a href="#/measure?feature=${encodeURIComponent(feature.id)}" target="_blank" rel="noopener">Add a KPI or ask AI to suggest one ↗</a>. You can continue without one.`
+          : feature ? `${(feature.kpis || []).length} KPI${(feature.kpis || []).length === 1 ? "" : "s"} will be included in this job's instructions.` : "";
+      };
+      $("#nj-feature-select")?.addEventListener("change", updateFeatureMeasurement);
+      updateFeatureMeasurement();
+      chips();
       await render();
+      $("#nj-request-box")?.focus({ preventScroll: true });
       // Several bugs from a file (a list, notes, an exported email or CSV): its text goes in the box and, when it holds more
       // than one bug, straight on to separating them, so the next thing you see is the list to check. A file dropped on the
       // box works the same way.
@@ -9070,11 +9083,18 @@ pages.new = async (_, query) => {
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free"),
           feature: f.get("feature") || "", links, files: mine().filter((u) => u.source !== "project").map((u) => u.path),
           project_files: mine().filter((u) => u.source === "project").map((u) => u.path) };
-        if (st.type === "bug") Object.assign(params, { repro: v.repro, expected: v.expected, logs: [...st.logs] });
-        if (st.type === "feature") params.spec = featureSpec(v);
-        if (st.type === "design") Object.assign(params, { spec: v.details, vibe: v.vibe === "other" ? (v.customVibe.trim() || "minimalist") : v.vibe, urls: v.url.trim() ? [v.url.trim()] : [] });
-        if (st.type === "coverage") Object.assign(params, { subsystems: v.subsystems || v.summary, spec: v.details, test_cases: v.test_cases, logs: [...st.logs],
-          title: st.gap && v.summary === st.gap.area ? st.gap.summary : "Coverage expanding" });
+        // Only the context on screen is sent, whatever the shortcut: removed context isn't, and nothing is filed by type.
+        const on = new Set(shown());
+        const kept = (keys) => Object.fromEntries(keys.map((k) => [k, v[k]]));
+        params.spec = featureSpec({ ...(on.has("details") ? kept(["details"]) : {}), ...(on.has("brief") ? kept(["audience", "outcome"]) : {}),
+          ...(on.has("done") ? kept(["acceptance"]) : {}), ...(on.has("constraints") ? kept(["constraints"]) : {}) });
+        if (on.has("repro")) Object.assign(params, { repro: v.repro, expected: v.expected });
+        if (on.has("logs")) params.logs = [...st.logs];
+        if (on.has("look")) params.vibe = v.vibe === "other" ? (v.customVibe.trim() || NJ_EXISTING_LOOK) : v.vibe === "existing" ? NJ_EXISTING_LOOK : v.vibe;
+        if (on.has("design_link") && String(v.url || "").trim()) params.urls = [v.url.trim()];
+        if (on.has("test_area") && String(v.subsystems || "").trim()) params.subsystems = v.subsystems;
+        if (on.has("test_cases")) params.test_cases = v.test_cases;
+        if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") return;

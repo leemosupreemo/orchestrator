@@ -113,12 +113,13 @@ def compose(job_type: str, f: dict[str, Any]) -> tuple[str, str]:
     if not summary:
         raise FormError("Say what this is about.")
     details = _clean(f.get("details"))
+    extra = _other_context(job_type, f)
     if job_type == "quick":
-        return summary, ""
+        return summary, extra
     short = summary.splitlines()[0][:500]
     if job_type == "freestyle":
         spec = f"REQUEST (in their own words, no job type chosen):\n{summary}"
-        return short, spec + (f"\n\nADDITIONAL DETAILS:\n{details}" if details else "")
+        return short, spec + (f"\n\nADDITIONAL DETAILS:\n{details}" if details else "") + (f"\n\n{extra}" if extra else "")
     if job_type == "bug":
         spec = f"SUMMARY: {summary}\n\nREPRO STEPS:\n{_clean(f.get('repro'))}\n\nEXPECTED BEHAVIOR:\n{_clean(f.get('expected'))}"
     elif job_type == "coverage":
@@ -133,7 +134,25 @@ def compose(job_type: str, f: dict[str, Any]) -> tuple[str, str]:
         spec = f"VISION: {summary}"
     if details:
         spec += f"\n\nADDITIONAL DETAILS:\n{details}"
-    return short, spec
+    return short, spec + (f"\n\n{extra}" if extra else "")
+
+
+def _other_context(job_type: str, f: dict[str, Any]) -> str:
+    """Context the New job form lets any job carry (repro steps, a look and feel, an area and test cases), for a job
+    whose own spec doesn't already have a place for it."""
+    sections = []
+    if job_type != "bug":
+        for key, label in (("repro", "REPRO STEPS"), ("expected", "EXPECTED BEHAVIOR")):
+            if text := _clean(f.get(key)):
+                sections.append(f"{label}:\n{text}")
+    if job_type != "design" and (vibe := _clean(f.get("vibe"))):
+        sections.append(f"PREFERRED LOOK AND FEEL: {vibe}")
+    if job_type != "coverage":
+        if area := _clean(f.get("subsystems")):
+            sections.append(f"AREA TO TEST: {area}")
+        if cases := _clean(f.get("test_cases")):
+            sections.append(f"SPECIFIC TEST CASES:\n{cases}")
+    return "\n\n".join(sections)
 
 
 def attachments_block(logs: list[tuple[str, str]], files: list[tuple[str, str, str]]) -> str:

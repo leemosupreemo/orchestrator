@@ -3714,6 +3714,8 @@ textarea.code-editor.tall { min-height: 220px; }
 /* New job */
 .nj-logs { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .nj-logs .check small { display: block; color: var(--muted); }
+/* Context added to a job with "Add context": its Remove sits under it, at the end of the row. */
+.nj-cap > .nj-cap-remove { align-self: flex-end; }
 .upload-chips { gap: var(--space-2); flex-wrap: wrap; }
 input[type="file"] { font: inherit; color: var(--muted); max-width: 100%; }
 input[type="file"]::file-selector-button { font: inherit; padding: var(--space-2) var(--space-3); margin-right: var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); cursor: pointer; }

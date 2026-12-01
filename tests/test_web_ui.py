@@ -953,9 +953,10 @@ process.stdout.write(JSON.stringify({
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         html = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "index.html").read_text()
         self.assertIn('["freestyle", "Freestyle", "Say it your way"]', js)
-        fields = js[js.index('case "freestyle":'):][:1500]
-        self.assertIn('name="summary" required', fields)
-        self.assertNotIn("asks a question or two", fields)
+        page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        self.assertIn('<textarea name="summary" id="nj-request-box" required', page)   # one request box: freestyle is no shortcut
+        self.assertIn('JOB_TYPE_INFO.filter(([v]) => v !== "freestyle")', page)
+        self.assertNotIn("asks a question or two", page)
         job = js[js.index("pages.job = async"):]
         self.assertIn("clarificationThread(job.clarification_history)", job)
         self.assertIn("function clarificationThread", js)
@@ -5458,8 +5459,8 @@ class AccessibilityStaticTests(unittest.TestCase):
 
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
-        for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Upload logs or screenshots",
-                       "Choose area to test", "What should change?", "recent-logs", "uploadFile(", "Pick a Figma design"):
+        for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
+                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", "Add context…"):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
@@ -6548,8 +6549,10 @@ class SplitBugsTests(ServerTestCase):
         self.assertEqual(title, "The lobby shows an empty seat after rejoining.")  # first line only
         spec_file = Path(argv[argv.index("--spec-file") + 1])
         self.assertIn(long_text.strip(), spec_file.read_text())  # the whole text is in the spec the planner reads
+        argv = ui.build_new_job({"type": "feature", "summary": long_text}, self.root)   # every kind takes the whole request
+        self.assertEqual(argv[argv.index("--summary") + 1], "The lobby shows an empty seat after rejoining.")
         with self.assertRaises(ui.UIError):
-            ui.build_new_job({"type": "feature", "summary": "x" * 501}, self.root)  # other kinds keep their limit
+            ui.build_new_job({"type": "feature", "summary": "x" * 20_001}, self.root)
 
 
 class SplitBugsFormTests(unittest.TestCase):
@@ -6574,8 +6577,8 @@ class SplitBugsFormTests(unittest.TestCase):
 
     def test_the_bug_form_tells_people_they_can_paste_several(self):
         app = self.APP.read_text()
-        form = app[app.index('case "bug": {'):][:1800]
-        self.assertIn('<textarea name="summary" required rows="3" maxlength="20000"', form)  # room to paste
+        self.assertIn('<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000"', app)  # room to paste
+        form = app[app.index('["bugs", "", () =>'):][:800]
         self.assertIn("Add a list of bugs…", form)  # or add a file of them
         self.assertIn("Or paste several above. Each becomes its own job.", form)
 
@@ -8978,7 +8981,7 @@ process.stdout.write(JSON.stringify(items));
         app_js = (static / "app.js").read_text()
         # Non-redundant, descriptive area and scenarios fields
         self.assertIn("Choose area to test", app_js)
-        self.assertIn("What should be covered?", app_js)
+        self.assertIn('["details", "More detail"', app_js)   # what to cover goes in the request, or in More detail
         self.assertNotIn("What should be tested?", app_js)
         self.assertNotIn("Specific parts", app_js)
         # Specific test cases with import mechanism
@@ -8986,8 +8989,9 @@ process.stdout.write(JSON.stringify(items));
         self.assertIn("Import from test cases", app_js)
         self.assertIn("name=\"test_cases\"", app_js)
         # Logs enabled for coverage jobs
-        self.assertIn('(st.type === "bug" || st.type === "coverage") && st.recent === null', app_js)
-        self.assertIn('if (st.type === "coverage") Object.assign(params, { subsystems: v.subsystems || v.summary, spec: v.details, test_cases: v.test_cases, logs: [...st.logs]', app_js)
+        self.assertIn('coverage: ["test_area", "test_cases", "logs"]', app_js)
+        self.assertIn('if (ids.includes("logs") && st.recent === null)', app_js)
+        self.assertIn('if (on.has("test_cases")) params.test_cases = v.test_cases;', app_js)
 
 
 class JobDeleteEndpointTests(ServerTestCase):

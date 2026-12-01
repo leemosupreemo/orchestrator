@@ -1,6 +1,6 @@
 # Adaptive intake: one request, context when it helps, an explicit output scope
 
-Status: **draft for review** (2026-11-30). Nothing built yet. Four open questions at the end.
+Status: **reviewed, decisions recorded** (2026-11-30). **Slice 1 built** (`pages.new` in `app.js`: `CAPS`, `SHORTCUT_CAPS`; `new_job_form._other_context`; `tests/test_new_job_form.py`). Built differently from the text below: the bug-list button is part of the Bug shortcut only (it isn't in Add context), and "More detail" is a context of its own, shown when a brief is prefilled. See **Decisions** at the end.
 
 The governing rule is the one progressive decomposition uses, applied at the front door: **minimum necessary structure at
 intake**. The person says what they want in their own words. Orchestrator adds the context controls that would help, asks
@@ -130,17 +130,40 @@ It costs nothing and works offline and in free mode. An unclassified request sim
 
 **Outcome:** the right controls appear without picking a type.
 
-### Slice 3: optional questions before creating
+### Slice 3: AI interpretation and optional refinement
 
-**Continue** (shown in place of Create when the request is short or open-ended) makes one bounded AI call:
+**Continue** makes one bounded AI call. **Skip refinement and create job** is always beside it.
 
-- in: the request and attachment names
-- out: **zero to three** optional questions, each with options, a recommended answer and "Let AI decide"
+- in: the request, attachment names, the project's context and any answers already given
+- out, all from the same call:
+  - a provisional **classification**, refined later by planning and never a required field:
+
+    | Dimension | Values |
+    |---|---|
+    | intent (several) | create, fix, improve, investigate, maintain, remove |
+    | discipline (several) | design, engineering, testing, research, infrastructure |
+    | deliverable | code, mockup, prototype, report, working product |
+    | scope | atomic change, feature, epic, product |
+    | complexity / risk | low, medium, high, unknown |
+    | ambiguity | clear, assumptions needed, clarification required |
+
+  - **context suggestions** beyond what the rules found ("make onboarding feel like Airbnb" → design references)
+  - the **proposed deliverable and execution scope**
+  - **zero to three** optional questions, each with options, a recommended answer and "Let AI decide"
+
+The rules (slice 2) stay for instant, free suggestions; this call adds the semantic reading on top. No second
+interpretation mechanism is added in slice 4: routing reads this classification.
 
 It uses `risk_engine.classify_decision_risk` to drop questions that are low-impact or easy to reverse. It obeys free-only
 and skips itself under YOLO. **Skip refinement** or any failure creates the job as typed. Answers go into the spec and into
 `clarification_history` as answered, with "Let AI decide" recorded as an accepted default, so the planner's own round 1
 starts from them. Nothing new syncs: those fields already travel with the job (`job_sync.py`).
+
+Skipping questions is not the same as authorizing scope. If the deliverable is unclear (a mockup, or a change to the
+app?), skipping still asks that one thing before production code may change, unless a shortcut already settled it.
+
+The classification and answers are stored on the job (`intake`) and passed to the planner, so planning starts from them
+instead of interpreting the request again.
 
 **Outcome:** better briefs with no mandatory questionnaire and no question asked twice.
 
@@ -155,6 +178,18 @@ starts from them. Nothing new syncs: those fields already travel with the job (`
   page can say why it was planned that way.
 
 **Outcome:** the person's intent decides both the form and the execution, and the nonproduction guarantees are unchanged.
+
+## Guardrails
+
+- **No taxonomy forcing.** A request that fits no category is still a valid job (planned freestyle).
+- **No redundant questions.** Attachments, project context, imported briefs and earlier answers are checked before asking.
+- **No automatic attachment.** Suggested logs, designs and test cases need the person's tap.
+- **No duplicate analysis.** Intake's classification and answers go to the planner.
+- **Graceful degradation.** If the intake call fails, or no permitted model is available (free-only), the request goes on
+  as typed and is planned freestyle.
+- **YOLO** skips optional refinement, but never bypasses an execution boundary or widens authorization.
+- **Regression protection.** Slice 1 changes what the form submits: every existing job type is tested for the same
+  submitted fields.
 
 ## Tests
 
@@ -182,16 +217,16 @@ starts from them. Nothing new syncs: those fields already travel with the job (`
 - **No product metrics dashboard yet.** These are worth tracking once slices 2–3 exist: time to create, questions asked
   again during planning, replans caused by requirements, and wrong routes.
 
-## Open questions
+## Decisions (review, 2026-11-30)
 
-1. **The interpreter: rules or AI?** *Recommended:* rules only (slice 2); AI is used only for the slice 3 questions. That
-   is cheaper, instant, and the same in free mode. The cost is cruder suggestions.
-2. **Questions before creating: worth an extra AI call, or should the planner's questions surface sooner?** *Recommended:*
-   the bounded call in slice 3, skippable, and off under YOLO, with answers fed into `clarification_history`. The
-   alternative is creating the job straight away and showing the planner's first questions on the run page (no new call,
-   but the person waits for planning to reach them).
-3. **Shortcuts: one route, or several?** *Recommended:* one route (it decides the planner and scope), with the other
-   types' fields available through Add context. Choosing two routes would blur exactly the scope line principle 4 protects.
-4. **"Design and build":** a production feature with design references (*recommended*, slice 4), or a mockup job followed
-   by a build part? The second fits progressive decomposition (Part 1 a mockup, Part 2 the build) and could come later as
-   a Part type.
+1. **Rules or AI for context suggestions: both.** Rules give instant, free suggestions (slice 2). The slice 3 AI call
+   adds the semantic reading: classification, extra suggestions, the proposed deliverable and the questions, all in one
+   call. Rules are not the permanent authority.
+2. **Questions before creating: yes, one optional pass,** with **Skip refinement and create job** always available.
+   Skipping questions never authorizes an unclear execution scope.
+3. **One shortcut for now,** because planners and sandbox restrictions depend on it. Later the shortcut becomes only a
+   convenience: zero or one shortcut, several intents and disciplines, several context capabilities, and one explicit
+   execution contract.
+4. **Design and build is a production feature** with design requirements and references. Whether design is a task or a
+   separate part is decided by progressive decomposition. A mockup-only job is only for "explore designs without
+   building".
