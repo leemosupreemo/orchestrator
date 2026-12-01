@@ -5948,6 +5948,29 @@ def servers_view(root: Path, machine: str | None) -> dict[str, Any]:
             "rule": servers.protected_rule(root), "app": selection}
 
 
+
+def job_test_servers(root: Path) -> dict[str, Any]:
+    """Find stopped, explicitly required containers for per-job tests on this computer."""
+    from orchestrator import servers, test_commands
+    config = read_json_file(runtime_dir(root) / "project.json")
+    commands, _ = test_commands.parse(config.get("test_commands"), root)
+    required = sorted({item.split(":", 1)[1] for command in commands if command.tier == "per-job"
+                       for item in command.requires if item.startswith("container:")})
+    missing = [name for name in required if not test_commands.container_running(name)]
+    if not missing:
+        return {"missing": [], "servers": [], "unmatched": []}
+    found = servers.find(root)
+    shell = servers.LocalShell(root)
+    matches = []
+    covered = set()
+    for server in found:
+        containers = servers._labeled_containers(server, shell)
+        names = {c.get("container_name") for c in containers}
+        if names.intersection(missing):
+            covered.update(names.intersection(missing))
+            matches.append({"id": server["id"], "name": server["name"], "machine": "local"})
+    return {"missing": missing, "servers": matches, "unmatched": [name for name in missing if name not in covered]}
+
 def save_servers_for_app(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     """Which servers are started before a build is sent."""
     from orchestrator import servers
@@ -11153,6 +11176,21 @@ class UIHandler(BaseHTTPRequestHandler):
             task = self.server.tasks.start(lambda: signing_find(root, platform or "ios"))
             self._audit("signing_key_search", platform=platform)
             self._json({"task": task}, HTTPStatus.ACCEPTED)
+        elif method == "GET" and parts == ["servers", "job-test-readiness"]:
+            self._require_owner("check the servers needed by job tests")
+            self._json(job_test_servers(root))
+        elif method == "POST" and parts == ["servers", "start-for-job"]:
+            self._require_owner("start servers needed by job tests")
+            from orchestrator import servers as server_tools
+            needed = job_test_servers(root)
+            if not needed["servers"]:
+                raise UIError("No matching stopped server is available to start.")
+            def start_job_servers():
+                messages = []
+                ok = server_tools.ensure_running(needed["servers"], server_tools.find(root),
+                                                  lambda machine: server_tools.LocalShell(root), messages.append)
+                return {"ok": ok, "message": " ".join(messages)}
+            self._json({"task": self.server.tasks.start(start_job_servers)}, HTTPStatus.ACCEPTED)
         elif method == "GET" and parts == ["servers", "profile-readiness"]:
             self._require_owner("check profile server setup")
             from orchestrator import profile_server, servers as server_tools

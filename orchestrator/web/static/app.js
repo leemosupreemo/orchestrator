@@ -683,6 +683,29 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
     return;
   }
   if (meta.confirm && !skipConfirm && !(await formDialog(meta.title, `<p>${esc(meta.confirm)}</p>`, "Continue", { compact: true }))) return;
+  if ((["execute", "resume", "debug", "fix", "approve", "schedule"].includes(action) && params?.job)
+      || (action === "new_job" && params?.yolo && !params?.no_dispatch)) {
+    let readiness;
+    try { readiness = await api("servers/job-test-readiness"); }
+    catch (error) { toast(`Couldn't check servers for tests: ${error.message}`, true); return; }
+    if (readiness.missing?.length) {
+      const names = readiness.missing.map(esc).join(", ");
+      const canStart = readiness.servers?.length > 0 && !readiness.unmatched?.length;
+      const message = canStart
+        ? `<p>Some tests need a server that isn't running (${names}). Start it before this job, or continue without it. Tests that need it will be blocked until it is running.</p>`
+        : `<p>Some tests need a server that isn't running (${names}). Orchestrator couldn't match it to a server it can start. You can continue, and those tests will be blocked until it is running.</p>`;
+      const start = await formDialog("Start the server for testing?", message + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Skip and start job</button>` : ""), canStart ? "Start server" : "Continue", { compact: true, allowSkip: canStart });
+      if (!start) return;
+      if (canStart && !start.skip) {
+        if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+        try {
+          const result = await waitForTask(await api("servers/start-for-job", { method: "POST", body: {} }), { timeoutMs: 20 * 60 * 1000 });
+          if (!result.ok) { toast(result.message || "The server couldn't start.", true); return; }
+        } catch (error) { toast(`Couldn't start the server: ${error.message}`, true); return; }
+        finally { if (button) { button.disabled = false; button.removeAttribute("aria-busy"); } }
+      }
+    }
+  }
   const origHtml = button ? button.innerHTML : "";
   if (button) {
     button.disabled = true;
@@ -725,7 +748,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
   }
 }
 
-function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact = false, cancelLabel = "Cancel" } = {}) {
+function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact = false, cancelLabel = "Cancel", allowSkip = false } = {}) {
   const dlg = $("#dialog");
   if (dlg) dlg.tabIndex = -1;
   if (compact) dlg.classList.add("dialog-compact");
@@ -740,6 +763,7 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
   $("#dialog-ok").disabled = false;
   dlg.returnValue = "";
   if (!dlg.open) dlg.showModal();
+  if (allowSkip) $("#dialog-body [data-dialog-skip]")?.addEventListener("click", () => dlg.close("skip"));
   // Do not auto-focus <select>: focusing a select on dialog open pops open its native dropdown menu on Safari/iOS.
   const first = $("#dialog-body textarea, #dialog-body input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
   if (first) {
@@ -756,6 +780,7 @@ function formDialog(title, bodyHtml, okLabel = "Run", { danger = false, compact 
       const wasOk = dlg.returnValue === "ok" && !$("#dialog-ok")?.disabled;
       $("#dialog-ok").className = "btn primary";
       $("#dialog-ok").disabled = false;
+      if (allowSkip && dlg.returnValue === "skip") return resolve({ skip: true });
       if (!wasOk) return resolve(null);
       resolve(Object.fromEntries(new FormData($("#dialog-form")).entries()));
     }, { once: true });

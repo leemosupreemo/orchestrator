@@ -828,3 +828,26 @@ console.log(JSON.stringify({{ defaultHtml, switchedHtml }}));
         self.assertNotIn("Launch server", rendered["defaultHtml"])
         self.assertIn("server (compose.profile) is already online", rendered["switchedHtml"])
         self.assertNotIn("No server is online right now.", rendered["switchedHtml"])
+
+
+class JobServerReadinessTests(unittest.TestCase):
+    def test_only_per_job_container_requirements_are_checked_and_matched(self):
+        from orchestrator.web import server
+        config = {"test_commands": [
+            {"name": "live", "command": "run-live", "requires": ["container:game-server"]},
+            {"name": "manual", "command": "run-manual", "tier": "manual", "requires": ["container:other"]},
+        ]}
+        found = [{"id": "game", "name": "Game"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "read_json_file", return_value=config), \
+             patch("orchestrator.test_commands.container_running", return_value=False), \
+             patch.object(servers, "find", return_value=found), \
+             patch.object(servers, "_labeled_containers", return_value=[{"container_name": "game-server"}]):
+            result = server.job_test_servers(Path(tmp))
+        self.assertEqual(result, {"missing": ["game-server"], "servers": [{"id": "game", "name": "Game", "machine": "local"}], "unmatched": []})
+
+    def test_unmatched_container_is_not_presented_as_startable(self):
+        from orchestrator.web import server
+        config = {"test_commands": [{"name": "live", "command": "run", "requires": ["container:unknown"]}]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "read_json_file", return_value=config), \
+             patch("orchestrator.test_commands.container_running", return_value=False), patch.object(servers, "find", return_value=[]):
+            self.assertEqual(server.job_test_servers(Path(tmp))["unmatched"], ["unknown"])
