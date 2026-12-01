@@ -297,6 +297,17 @@ class WorkerRunTests(unittest.TestCase):
             calls['send_notifications'].assert_called_once()
             calls['debug'].assert_not_called()
 
+    def test_single_job_with_unmet_criterion_pauses_after_bounded_retries(self):
+        partial = (True, True, Path("summary"), {"action": "patch", "unmet_criteria": ["Handle reconnect"]})
+        with self.pipeline(results=[partial] * 3, states=self.EDITED) as (path, calls):
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            self.assertEqual(job["status"], "human-needed")
+            self.assertIn("Handle reconnect", job["last_error"])
+            self.assertFalse(job["build_no_changes"])
+            self.assertEqual(calls["run_builder"].call_count, 3)
+            calls["push_branch_for_review"].assert_not_called()
+
     def test_partial_task_retries_before_next_task(self):
         partial = (True, True, Path("summary"), {"action": "patch", "unmet_criteria": ["Handle reconnect"]})
         with self.pipeline(self.two_task_job(), results=[partial, self.PATCHED, self.PATCHED], states=self.EDITED) as (path, calls), \
