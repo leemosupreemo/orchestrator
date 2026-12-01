@@ -9095,6 +9095,25 @@ class UIHandler(BaseHTTPRequestHandler):
             for job in jobs:
                 job["active_run"] = job["id"] in running
             self._json({"jobs": jobs})
+        elif method == "GET" and parts == ["new-job", "unfinished"]:
+            # New job requests whose planning ended without making the job (pending_requests): Home offers them again
+            from orchestrator import pending_requests
+            running = {r["id"] for r in self.server.sessions.list() if r.get("running")}
+            self._json({"requests": pending_requests.unfinished(runtime_dir(root), running)})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["new-job", "unfinished"] and parts[3] in ("restart", "dismiss"):
+            from orchestrator import pending_requests
+            record = pending_requests.get(runtime_dir(root), parts[2])
+            if record is None:
+                raise UIError("That request isn't waiting any more.", HTTPStatus.NOT_FOUND)
+            if parts[3] == "dismiss":
+                pending_requests.done(runtime_dir(root), parts[2])
+                self._json({"ok": True})
+                return
+            params = {**record["params"], "allow_duplicate": True}  # the same request as before, exactly as asked
+            session = self._launch_run("new_job", params, root)
+            self._watch_for_created_job(session, root, params.get("_linked"), params.get("_attachments"), tag=params.get("tag"))
+            pending_requests.done(runtime_dir(root), parts[2])  # the new run keeps its own copy
+            self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "GET" and parts == ["new-job", "context-files"]:
             self._json(context_files(root))  # what the New job form offers to attach from the project
         elif method == "GET" and parts == ["analytics"]:
@@ -10853,6 +10872,7 @@ class UIHandler(BaseHTTPRequestHandler):
             # A job is building in this folder on its own branch: switching or pulling here would pull it out from under it.
             raise UIError(f"“{busy.get('title') or 'A job'}” is working in the project folder on its branch. "
                           "Switch branches or pull once it finishes.", HTTPStatus.CONFLICT)
+        request = dict(params) if key == "new_job" else None  # as asked, before building the run adds its own keys
         argv = action.build(params, root)
         title = action.title
         job_title = ""
@@ -10881,6 +10901,9 @@ class UIHandler(BaseHTTPRequestHandler):
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
         self._audit("run_started", action=key, job=job_id)
+        if request is not None:  # kept until the job exists, so a planning run that dies doesn't take the request along
+            from orchestrator import pending_requests
+            pending_requests.save(runtime_dir(root), session.id, request, title)
         if job_id and not side and getattr(self.server, "_state_sync_running", False):
             t = threading.Timer(2.0, self.server.wake_state_sync)
             t.daemon = True
@@ -11027,6 +11050,8 @@ class UIHandler(BaseHTTPRequestHandler):
                     if created:
                         newest = max(created, key=lambda p: p.stat().st_mtime)
                         session.result_job = newest.stem
+                        from orchestrator import pending_requests
+                        pending_requests.done(runtime_dir(root), session.id)  # the job exists: its request is in it
                         if linked:
                             self._record_links(newest, linked)
                         if attachments and (attachments.get("logs") or attachments.get("refs")):

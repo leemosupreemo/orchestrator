@@ -91,17 +91,26 @@ class PartsTests(unittest.TestCase):
         parent = self.parent()
         made = living_spec.create_deferred_backlog_jobs(self.runtime, parent)
         parts = [self.load(i) for i in made]
-        self.assertEqual([p["title"] for p in parts], ["Rejoin a dropped match", "Invite a friend", "Spectator mode for tournaments"])
-        rejoin, invite, spectator = parts
+        self.assertEqual([p["title"] for p in parts], ["Rejoin a dropped match", "Invite a friend"])   # the stories are the parts
+        rejoin, invite = parts
         self.assertEqual((rejoin["parent_job_id"], rejoin["deferred_from"], rejoin["status"]), ("20261130-feature-mp",) * 2 + ("backlog",))
         self.assertEqual(rejoin["story"], {"id": "story-2", "title": "Rejoin a dropped match", "slice": "Next", "covers": ["R-2"],
                                            "acceptance_criteria": ["A player who reconnects within 60 s resumes"]})
         self.assertEqual(rejoin["depends_on"], ["20261130-feature-mp"])        # waits for the job's own first story
         self.assertEqual(invite["depends_on"], [rejoin["job_id"]])             # named by title
         self.assertIn("Done when:\n- A player who reconnects within 60 s resumes", rejoin["description"])
-        self.assertNotIn("story", spectator)                                   # a plain deferred line still makes a part
         self.assertEqual(parent["story"]["id"], "story-1")                     # the job owns its first story explicitly
         self.assertEqual(living_spec.create_deferred_backlog_jobs(self.runtime, parent), made)  # nothing new the second time
+
+    def test_reworded_deferred_lines_dont_duplicate_the_story_parts(self):
+        # Job 21's real case: three planning passes left the same stories in plan.deferred, reworded each time.
+        parent = self.parent()
+        parent["plan"]["deferred"] = ["story-2 — Complete the remainder of Camelot Hills", "Rejoin a dropped match beyond the lobby",
+                                      "Invite friends by link: send it from the lobby", "story-3 — Invite a friend"]
+        made = living_spec.create_deferred_backlog_jobs(self.runtime, parent)
+        self.assertEqual([self.load(i)["title"] for i in made], ["Rejoin a dropped match", "Invite a friend"])
+        alone = {"job_id": "solo", "title": "Solo", "plan": {"deferred": ["Weekly season reset and badges"]}}
+        self.assertEqual(len(living_spec.create_deferred_backlog_jobs(self.runtime, alone)), 1)   # no stories: lines still make parts
 
     def test_planning_a_part_keeps_its_place_in_the_job(self):
         parent = self.parent()

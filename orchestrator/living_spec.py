@@ -1301,10 +1301,9 @@ def deferred_parts(parent_job: dict[str, Any], split: bool = False) -> list[dict
     later = [st for st in stories if split or st.get("id") != ready_id] if len(stories) > 1 else []
     parts = [{"title": str(st["title"])[:80], "summary": str(st.get("summary") or st["title"]), "story": _story_ref(st),
               "after": list(st.get("depends_on") or [])} for st in later]
-    story_titles = [str(st["title"]).strip().lower() for st in stories]
+    if parts:  # the stories are the parts: deferred lines are the planner restating them (often reworded, and they
+        return parts  # pile up over replans), so making parts of them too would duplicate every story
     for item in [str(d).strip() for d in (plan.get("deferred") or spec.get("deferred") or []) if str(d).strip()]:
-        if any(item.lower().startswith(t) for t in story_titles):
-            continue  # the line spec.deferred made from a story already turned into a part
         head = item.split(":", 1)[0].strip()
         parts.append({"title": head[:80] if ":" in item and len(head) >= 6 else item[:80], "summary": item, "story": None, "after": []})
     return parts

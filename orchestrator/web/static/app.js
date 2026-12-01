@@ -5058,6 +5058,17 @@ document.addEventListener("click", async (e) => {
   } catch (err) { button.disabled = false; toast(err.message, true); }
 });
 
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-unfinished-plan]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const res = await api(`new-job/unfinished/${encodeURIComponent(button.dataset.unfinishedPlan)}/${button.dataset.op}`, { method: "POST", body: {} });
+    if (res?.run?.id) { toast("Planning started again, as you asked it"); location.hash = `#/runs/${encodeURIComponent(res.run.id)}`; }
+    else { button.closest("li")?.remove(); if (!document.querySelector("#unfinished-plans li")) document.querySelector("#unfinished-plans")?.remove(); }
+  } catch (err) { button.disabled = false; toast(err.message, true); }
+});
+
 // Jobs on another computer archived from here, until that computer's snapshot says so (a day at most), so Home doesn't
 // show them again in the meantime. Kept in this browser.
 const remoteArchivePending = (() => {
@@ -5299,13 +5310,14 @@ pages.home = async (_, query) => {
     if (download && !finishProjectDownload(download)) return {stale:true};
     return setupPage(setupState);
   }
-  const [{ jobs }, waiting, product, archivedList, homeGit, homePreview, homeBlockers, syncHealth, ollamaRecs] = await Promise.all([
+  const [{ jobs }, waiting, product, archivedList, homeGit, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
     api("git").catch(() => ({})), api("preview").catch(() => null),
     // POST also resumes the jobs whose blocker has cleared since; someone who can't start runs just reads the list
     api("blockers", { method: "POST", body: {} }).catch(() => api("blockers").catch(() => null)),
     api("sync-health").catch(() => null),
     state.you?.role === "member" ? Promise.resolve(null) : api("ollama/recommendations").catch(() => null),
+    api("new-job/unfinished").catch(() => ({ requests: [] })),  // planning that ended without making its job
   ]);
   if (homeBlockers?.resumed?.length) toast(`${plural(homeBlockers.resumed.length, "blocked job")} resumed: what stopped ${homeBlockers.resumed.length === 1 ? "it" : "them"} is cleared.`);
   if (!sameProject()) return {stale: true};
@@ -5536,6 +5548,7 @@ pages.home = async (_, query) => {
       <section class="card mb-16" id="home-server-card" hidden></section>
       ${!productComplete ? productCardHtml : ""}
 
+      ${unfinishedPlansHtml(unfinishedPlans?.requests)}
       ${runningBanner}
 
       <section class="card" id="home-jobs">
@@ -5678,6 +5691,19 @@ if (typeof document !== "undefined") {
       toast(err.message, true);
     }
   });
+}
+
+// New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
+// (pending_requests.py), so it can be started again exactly as asked, YOLO and all.
+function unfinishedPlansHtml(requests) {
+  if (!requests?.length) return "";
+  return `<section class="notice warn mb-16" id="unfinished-plans" role="status">
+    <p><strong>${requests.length === 1 ? "A new job's planning didn't finish" : `${requests.length} new jobs' planning didn't finish`}</strong></p>
+    <ul class="part-list">${requests.map((r) => `<li class="part-row"><span>“${esc(r.summary)}”
+      <span class="muted">${esc([r.type, r.yolo ? "YOLO" : "", r.start ? "starts by itself" : ""].filter(Boolean).join(" · "))}</span></span>
+      <span class="row gap-8"><button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart">Start again</button>
+      <button type="button" class="btn small ghost" data-unfinished-plan="${esc(r.id)}" data-op="dismiss">Dismiss</button></span></li>`).join("")}</ul>
+  </section>`;
 }
 
 function jobHeaderActions(s, links = [], ctx = {}) {
