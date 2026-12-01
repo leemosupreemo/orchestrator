@@ -160,10 +160,13 @@ console.log(JSON.stringify({{ single, several }}));
 """
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         several = out["several"]
-        self.assertIn('<span class="muted t-secondary">Server</span><select id="server-pick"', several)       # a visible label
-        self.assertIn("This project has 2 servers (one per Docker setup). Pick one to see and control it here", several)
-        self.assertIn("server (compose.profile) · Online · Starts with builds</option>", several)
-        self.assertNotIn(">Starts with builds</span>", several)                       # said once, in the menu
+        # Every server listed with its own status; the picked one is the one the card's facts and buttons are for.
+        self.assertIn('<ul class="server-list" role="radiogroup" aria-label="Servers">', several)
+        self.assertIn('role="radio" aria-checked="false" data-server-pick="core">\n      <span class="server-row-name" title="OpenDAoC-Core">OpenDAoC-Core</span>\n      \n      <span class="pill ">Offline</span>', several)
+        self.assertIn('class="server-row is-chosen" role="radio" aria-checked="true" data-server-pick="srv">', several)
+        self.assertIn('<span class="server-row-name" title="server (compose.profile)">server (compose.profile)</span>\n      <span class="pill" title="Sending a build starts this server first">Starts with builds</span>\n      <span class="pill ok">Online</span>', several)
+        self.assertNotIn("servers.", several.split("server-list")[0].split("card-b")[-1])  # no "This project has 2 servers" sentence
+        self.assertNotIn("<select id=\"server-pick\"", several)
         self.assertIn('<dt title="Where your app or game connects to this server on its computer.">Ports</dt>', several)
         self.assertIn('<dd><code class="mono">v0.1.3-131-g661a3e4</code> on <span class="mono">codex/two-faction</span></dd>', several)
         self.assertIn("<dt", several)
@@ -174,7 +177,9 @@ console.log(JSON.stringify({{ single, several }}));
         single = out["single"]
         self.assertIn("<strong>server (compose.profile)</strong>", single)
         self.assertIn(">Starts with builds</span>", single)                           # one server: the pill says it
-        self.assertNotIn("server-pick", single)
+        self.assertNotIn("server-list", single)                                       # one server: just its name
+        css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", css.split(".server-list {")[1].split("}")[0])   # rows fit a narrow card
 
     def test_the_overall_state(self):
         def state(*rows):

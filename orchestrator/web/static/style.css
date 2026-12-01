@@ -4047,6 +4047,16 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-machine-offer, .account-machine-problems { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .account-machine-problems { color: var(--warn); }
 .task-placement { margin-top: var(--space-2); line-height: 1.5; }
+/* Several servers: one row each, with its status; the picked row is the one the card's facts and buttons are for */
+.server-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); min-width: 0; }
+.server-list > li { min-width: 0; }  /* a long name shortens with … instead of widening the card */
+.server-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); background: var(--panel); color: var(--text); font: inherit;
+  text-align: left; cursor: pointer; }
+.server-row:hover { border-color: var(--accent); }
+.server-row.is-chosen { border-color: var(--accent); background: var(--accent-soft); }
+.server-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-row .pill { flex: 0 0 auto; }
 .server-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0;
   font-size: var(--type-secondary); }
 .server-facts dt { color: var(--muted); cursor: help; }

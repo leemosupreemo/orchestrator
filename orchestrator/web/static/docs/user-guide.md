@@ -709,9 +709,9 @@ including a server repository cloned inside your project), a **Server** card sho
 **Reading the card.** The top line says whether the server is **Online**, **Offline**, starting or unhealthy, and for how
 long it has been up. Under it, each fact has a plain label (hover a label for what it means):
 
-- **Server**: which one the card shows. A project with more than one compose file has more than one server, and the
-  menu picks the one this card shows and controls. Picking one changes nothing about the others: they keep running or
-  stay stopped as they are. Each choice in the menu says whether it is online and whether it **starts with builds**.
+- **Servers**: a project with more than one compose file has more than one server. The card lists them all, each
+  with its status (and **Starts with builds** when it does); tap one to make the card's facts and buttons about
+  it. Picking one changes nothing about the others: they keep running or stay stopped as they are.
 - **Ports**: where your app or game connects to the server on its computer (`localhost:11300`).
 - **Code**: the version of the server's code that is running: its latest tag, how many commits since, the commit, and
   the branch (for example `v0.1.3-131-g661a3e4f2 on codex/two-faction-foundation`).

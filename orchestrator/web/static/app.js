@@ -9188,11 +9188,18 @@ function pickDefaultServer(view) {
     || list[0];
 }
 
-function serverOptionLabel(x, view) {
-  const base = serverLabel(x);
-  const isApp = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
-  const stateTag = view.docker === false ? "" : (x.status?.state === "running" ? " · Online" : x.status?.state === "partial" ? " · Partly online" : "");
-  return `${base}${stateTag}${isApp ? " · Starts with builds" : ""}`;
+// A project with more than one server lists them all, each with its status; the row picked is the one the card's facts
+// and buttons are for. Rows, not a menu: the names are long and the card is narrow.
+function serverListHtml(view, chosenId) {
+  return `<ul class="server-list" role="radiogroup" aria-label="Servers">${view.servers.map((x) => {
+    const [label, tone] = view.docker === false ? ["Offline", ""] : (SERVER_STATE[x.status?.state] || [x.status?.state || "Unknown", ""]);
+    const chosen = x.id === chosenId;
+    const builds = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
+    return `<li><button type="button" class="server-row${chosen ? " is-chosen" : ""}" role="radio" aria-checked="${chosen}" data-server-pick="${esc(x.id)}">
+      <span class="server-row-name" title="${esc(serverLabel(x))}">${esc(serverLabel(x))}</span>
+      ${builds ? `<span class="pill" title="Sending a build starts this server first">Starts with builds</span>` : ""}
+      <span class="pill ${tone}">${esc(label)}</span></button></li>`;
+  }).join("")}</ul>`;
 }
 
 function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) {
@@ -9230,7 +9237,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   ].filter(Boolean);
   const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
     `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const buildsPill = onSend && view.servers.length < 2 ? `<span class="pill" title="Sending a build starts this server first (Details › Also start it when I send a build)">Starts with builds</span>` : "";
+  const buildsPill = onSend ? `<span class="pill" title="Sending a build starts this server first (Details › Also start it when I send a build)">Starts with builds</span>` : "";
   const several = view.servers.length > 1;
   const otherOnline = !dockerOff ? view.servers.filter((x) => x.id !== sv.id && x.status?.state === "running") : [];
   const hint = dockerMissing
@@ -9254,11 +9261,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     </div>
     <div class="card-b stack gap-12">
       <div class="stack gap-4 server-summary">
-        <div class="row gap-8 align-center flex-wrap">
-          ${several ? `<label class="row gap-8 align-center"><span class="muted t-secondary">Server</span><select id="server-pick" class="inline-select" aria-describedby="server-pick-help">${view.servers.map((x) => `<option value="${esc(x.id)}"${x.id === sv.id ? " selected" : ""}>${esc(serverOptionLabel(x, view))}</option>`).join("")}</select></label>` : `<strong>${esc(serverLabel(sv))}</strong>`}
-          ${buildsPill}
-        </div>
-        ${several ? `<p class="muted t-secondary m-0" id="server-pick-help">This project has ${view.servers.length} servers (one per Docker setup). Pick one to see and control it here; the others keep running or stay stopped as they are.</p>` : ""}
+        ${several ? serverListHtml(view, sv.id) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>`}
         ${factsHtml}
         ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
       </div>
@@ -9547,7 +9550,7 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
     onState(picked ? { required: (view.app || []).some((a) => a.id === picked.id && a.machine === view.machine),
       ready: view.docker !== false && picked.status?.state === "running" } : null);
     box.querySelector("#server-machine")?.addEventListener("change", (e) => load(e.target.value));
-    box.querySelector("#server-pick")?.addEventListener("change", (e) => { serverPick = e.target.value; draw(view); });
+    box.querySelectorAll("[data-server-pick]").forEach((row) => row.addEventListener("click", () => { serverPick = row.dataset.serverPick; draw(view); }));
     box.querySelectorAll("[data-server-action]").forEach((btn) => btn.addEventListener("click", async () => {
       const server = view.servers.find((x) => x.id === btn.closest("[data-server]").dataset.server);
       const where = view.machines.find((m) => m.name === view.machine)?.label || "This computer";
