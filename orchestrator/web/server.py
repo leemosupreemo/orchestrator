@@ -3311,7 +3311,9 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
         from orchestrator import oversight
         if last := oversight.last_checkpoint(job):  # the architect's latest look between waves (slice 3)
             out["checkpoint"] = {**last, "needs_person": oversight.needs_person(job),
-                                 "running": bool(job.get("checkpoint_running"))}
+                                 "running": bool(job.get("checkpoint_running")),
+                                 # blockers still open from any checkpoint (open or being fixed), not only the latest's
+                                 "open_findings": oversight.open_findings(job)}
         elif job.get("checkpoint_running"):
             out["checkpoint"] = {"running": True}
     return out
@@ -8407,7 +8409,7 @@ class UIServer(ThreadingHTTPServer):
         from orchestrator import oversight
         for parent_id in sorted(parents):
             parent = find(parent_id)
-            if parent and oversight.checkpoint_due(parent, find):
+            if parent and oversight.checkpoint_due(parent, find, root=root):
                 # parts finished since the last look: the architect checks them before more are planned on top (slice 3)
                 try:
                     path = resolve_job_path(root, parent_id, include_archived=True)

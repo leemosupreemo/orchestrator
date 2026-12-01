@@ -116,7 +116,7 @@ class ScriptTests(unittest.TestCase):
     def test_it_records_the_architects_answer_and_what_it_looked_at(self):
         entry = self.run_with([json.dumps(answer("correct_implementation"))])
         saved = json.loads(self.path.read_text())
-        self.assertEqual((entry["decision"], entry["completed"], entry["model"]), ("correct_implementation", ["p2", "p4"], "gpt-5.5"))
+        self.assertEqual((entry["decision"], entry["completed"], entry["model"]), ("correct_implementation", ["mp", "p2", "p4"], "gpt-5.5"))  # Part 1 is finished work too
         self.assertEqual(saved["checkpoints"][-1]["findings"][0]["affected_parts"], ["p3"])
         self.assertNotIn("checkpoint_running", saved)
 
@@ -128,7 +128,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_the_evidence_names_finished_and_remaining_parts(self):
         text = self.cp.evidence(json.loads(self.path.read_text()), job_lineage.finder(self.runtime))
-        self.assertIn("## Finished parts", text)
+        self.assertIn("## Finished work", text)
         self.assertIn("(id p2;", text)
         self.assertIn("## Remaining parts", text)
         self.assertIn("Waits for: p2", text)
@@ -139,7 +139,7 @@ class WiringTests(unittest.TestCase):
         import inspect
         from orchestrator.web import server
         tick = inspect.getsource(server.UIServer.parts_tick)
-        self.assertLess(tick.index("oversight.checkpoint_due(parent, find)"), tick.index("job_parts.ready_wave(parent or {}, find)"))
+        self.assertLess(tick.index("oversight.checkpoint_due(parent, find, root=root)"), tick.index("job_parts.ready_wave(parent or {}, find)"))
         self.assertIn('"checkpoint.py"', tick)
         self.assertIn('architecture.context_block(ROOT, "reviewer")', (ROOT / "orchestrator" / "scripts" / "review_ready.py").read_text())
         self.assertIn("Judge architectural coherence too", (ROOT / "orchestrator" / "scripts" / "final_check.py").read_text())

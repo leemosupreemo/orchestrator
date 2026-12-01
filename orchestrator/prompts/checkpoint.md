@@ -22,11 +22,14 @@ Reply with ONE JSON object and nothing else:
 {
   "decision": "proceed | correct_implementation | revise_remaining_plan | request_evidence | escalate",
   "summary": "One or two plain sentences: the bottom line.",
+  "resolved": ["ARCH-000 (ids of findings still open that the code now shows fixed; leave out any you can't confirm)"],
   "findings": [
     {"id": "ARCH-001", "severity": "blocker | major | minor", "affected_parts": ["<part job id>"],
      "evidence": ["path/to/file.py:120"], "recommendation": "What to do, in one sentence.", "requirement_ids": ["R-2"]}
   ]
 }
 ```
+If findings are still open from an earlier checkpoint, check each against the code: list the fixed ones in `resolved`,
+and don't repeat them as new findings; one still unfixed stays open by itself.
 A `blocker` holds the parts it names from being planned until the person decides; use it only for a problem later parts
 would build on. Name parts by the job ids given below. Keep findings few (at most 5) and grounded in the code.

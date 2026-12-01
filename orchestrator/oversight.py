@@ -147,9 +147,43 @@ class CheckpointError(ValueError):
     pass
 
 
+CHECKPOINT_RETRY = 30 * 60    # an unavailable checkpoint (no model, unreadable answer) is tried again after this long
+FINDING_STATES = ("open", "fixing", "resolved")
+
+
+def _when(value: Any) -> float:
+    """Seconds since the epoch for an ISO time or a number; 0 when unknown."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(value)).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def _done_parts(parent: dict[str, Any], find: Any) -> list[str]:
+    """The finished work a checkpoint looks at: the job's own Part 1 once it's built (it has its own story and is
+    completed), and each part whose outcome is done."""
     from orchestrator import job_parts
-    return sorted(pid for pid in job_parts.part_ids(parent) if (part := find(pid)) and job_parts.outcome_done(part, find))
+    done = sorted(pid for pid in job_parts.part_ids(parent) if (part := find(pid)) and job_parts.outcome_done(part, find))
+    if parent.get("story") and str(parent.get("status") or "") == "completed":
+        done = [str(parent.get("job_id") or "")] + done
+    return done
+
+
+def _commits(job: dict[str, Any]) -> list[str]:
+    return sorted(str(c) for c in (job.get("task_commits") or {}).values() if c) if isinstance(job.get("task_commits"), dict) else []
+
+
+def checkpoint_basis(parent: dict[str, Any], find: Any, root: Path | None = None) -> str:
+    """What a checkpoint looked at: the finished work and its commits, the job's requirements and decisions
+    (job_parts.fingerprint) and the architecture version. A change to any makes the checkpoint stale."""
+    from orchestrator import job_parts
+    done = _done_parts(parent, find)
+    commits = {pid: _commits(parent if pid == parent.get("job_id") else (find(pid) or {})) for pid in done}
+    payload = json.dumps([done, commits, job_parts.fingerprint(parent), _architecture_version(root)], sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def last_checkpoint(parent: dict[str, Any]) -> dict[str, Any] | None:
@@ -164,17 +198,27 @@ def checkpoint_running(parent: dict[str, Any], now: float | None = None) -> bool
     return bool(running) and (time.time() if now is None else now) - float(running) < CHECKPOINT_STALE
 
 
-def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None) -> bool:
-    """Whether to look at a consequential job's finished parts before planning more: it has CHECKPOINT_MIN_PARTS parts or
-    more, a part was completed since the last checkpoint, and some part is ready to be planned now."""
+def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None, root: Path | None = None) -> bool:
+    """Whether to look at a consequential job's finished work before planning more: it has CHECKPOINT_MIN_PARTS parts or
+    more, some finished work, a part ready to plan, and what the last checkpoint looked at has changed (or it was
+    unavailable, and CHECKPOINT_RETRY has passed)."""
+    import time
     from orchestrator import job_parts
     if len(job_parts.part_ids(parent)) < CHECKPOINT_MIN_PARTS or not job_parts.ready_wave(parent, find):
         return False
     if checkpoint_running(parent, now):
         return False
     done = _done_parts(parent, find)
+    if not done:
+        return False
     last = last_checkpoint(parent)
-    return bool(done) and done != (last or {}).get("completed")
+    if not last:
+        return True
+    if not last.get("basis"):  # recorded before checkpoints kept what they looked at
+        return done != last.get("completed") and [d for d in done if d != parent.get("job_id")] != last.get("completed")
+    if last["basis"] != checkpoint_basis(parent, find, root):
+        return True
+    return bool(last.get("unavailable")) and (time.time() if now is None else now) - _when(last.get("at")) >= CHECKPOINT_RETRY
 
 
 def parse_checkpoint(raw: Any, part_ids: list[str]) -> dict[str, Any]:
@@ -202,19 +246,42 @@ def parse_checkpoint(raw: Any, part_ids: list[str]) -> dict[str, Any]:
     if decision == "proceed":
         findings = [f for f in findings if f["severity"] != "blocker"] + [
             {**f, "severity": "major"} for f in findings if f["severity"] == "blocker"]   # "proceed" can't also block
-    return {"decision": decision, "summary": " ".join(str(raw.get("summary") or "").split())[:400], "findings": findings}
+    for f in findings:
+        if f["severity"] == "blocker":
+            f["state"] = "open"
+    resolved = [str(r)[:20] for r in raw.get("resolved") or [] if isinstance(r, (str, int))][:20]
+    return {"decision": decision, "summary": " ".join(str(raw.get("summary") or "").split())[:400], "findings": findings,
+            **({"resolved": resolved} if resolved else {})}
+
+
+def _findings(parent: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every blocker finding of every checkpoint, with its state (open, fixing, resolved). A checkpoint the person went
+    ahead over (before findings had states) counts as resolved."""
+    out = []
+    for c in parent.get("checkpoints") or []:
+        if not isinstance(c, dict):
+            continue
+        for f in c.get("findings") or []:
+            if isinstance(f, dict) and f.get("severity") == "blocker":
+                if not f.get("state"):
+                    f["state"] = "resolved" if c.get("resolved") and c["resolved"].get("by") == "person" else "open"
+                out.append(f)
+    return out
+
+
+def open_findings(parent: dict[str, Any]) -> list[dict[str, Any]]:
+    """Blockers not yet resolved, from any checkpoint: a later checkpoint doesn't supersede them. Fixing ones included."""
+    return [f for f in _findings(parent) if f.get("state") != "resolved"]
 
 
 def open_blockers(parent: dict[str, Any]) -> list[dict[str, Any]]:
-    """The latest checkpoint's blocker findings, unless the person resolved that checkpoint."""
-    last = last_checkpoint(parent)
-    if not last or last.get("resolved"):
-        return []
-    return [f for f in last.get("findings") or [] if isinstance(f, dict) and f.get("severity") == "blocker"]
+    """Open blockers that nothing is fixing yet: these hold parts and need the person."""
+    return [f for f in open_findings(parent) if f.get("state") != "fixing"]
 
 
 def held_parts(parent: dict[str, Any]) -> set[str]:
-    """Parts a checkpoint blocker holds from being planned. A blocker that names no part holds every part not yet planned."""
+    """Parts an open blocker holds from being planned. A blocker that names no part holds every part not yet planned. One
+    being fixed holds nothing itself: the parts it named wait for the fix part instead."""
     from orchestrator import job_parts
     held: set[str] = set()
     for f in open_blockers(parent):
@@ -223,18 +290,58 @@ def held_parts(parent: dict[str, Any]) -> set[str]:
 
 
 def needs_person(parent: dict[str, Any]) -> bool:
-    """The latest checkpoint wants the person: a blocker, or a decision other than proceed, not yet resolved."""
+    """The person must decide: an open blocker nothing is fixing, or the latest checkpoint's decision (other than proceed,
+    and not unavailable) hasn't been acted on."""
     last = last_checkpoint(parent)
-    return bool(last and not last.get("resolved") and (last.get("decision") != "proceed" or open_blockers(parent)))
+    pending = bool(last and not last.get("resolved") and not last.get("unavailable") and last.get("decision") != "proceed")
+    return bool(open_blockers(parent)) or pending
+
+
+def add_checkpoint(parent: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    """Record a checkpoint's answer. Earlier findings it says are now resolved (`resolved`: ids it checked) become
+    resolved; an earlier finding being fixed whose fix part is now finished, and not confirmed resolved, is open again.
+    Older checkpoints are kept while they hold open findings, else the last 10."""
+    confirmed = set(entry.get("resolved") or [])
+    done = set(entry.get("completed") or [])
+    if not entry.get("unavailable"):
+        for f in open_findings(parent):
+            if f.get("id") in confirmed:
+                f.update(state="resolved", resolved_by="checkpoint")
+            elif f.get("state") == "fixing" and f.get("fix_part") in done:
+                f["state"] = "open"   # its fix is finished, and the architect didn't confirm it fixed the finding
+    for f in entry.get("findings") or []:
+        if f.get("severity") == "blocker":
+            f.setdefault("state", "open")
+    kept = [c for c in parent.get("checkpoints") or [] if isinstance(c, dict)] + [entry]
+    keep = {id(c) for c in kept[-10:]} | {id(c) for c in kept if any(f.get("state") != "resolved" for f in c.get("findings") or []
+                                                                    if isinstance(f, dict) and f.get("severity") == "blocker")}
+    parent["checkpoints"] = [c for c in kept if id(c) in keep]
+    return entry
+
+
+def mark_fixing(parent: dict[str, Any], fix_part: str, now: str = "") -> list[dict[str, Any]]:
+    """A fix part was made for the open blockers: they're being fixed (not resolved: a later checkpoint confirms that), and
+    the latest checkpoint's decision has been acted on."""
+    fixing = open_blockers(parent)
+    for f in fixing:
+        f.update(state="fixing", fix_part=fix_part)
+    last = last_checkpoint(parent)
+    if last and not last.get("resolved"):
+        last["resolved"] = {"by": "fix part", "fix_part": fix_part, **({"at": now} if now else {})}
+    return fixing
 
 
 def resolve_checkpoint(parent: dict[str, Any], reason: str, now: str = "") -> dict[str, Any]:
-    """The person read the latest checkpoint and decided to go on anyway (their reason kept): its blockers no longer hold
-    parts. Revising the remaining plan instead is the job's own Revise. Raises ValueError when there's nothing to resolve."""
+    """The person read the open findings and the latest checkpoint and decided to go on anyway (their reason kept): every
+    open blocker is resolved by them. Revising the remaining plan instead is the job's own Revise. Raises ValueError when
+    there's nothing to resolve."""
     last = last_checkpoint(parent)
-    if not last or last.get("resolved") or not needs_person(parent):
+    if not last or not needs_person(parent):
         raise ValueError("The architect's checkpoint isn't waiting for you.")
     if not str(reason or "").strip():
         raise ValueError("Say why you're going ahead.")
-    last["resolved"] = {"by": "person", "reason": str(reason).strip()[:500], **({"at": now} if now else {})}
+    decided = {"by": "person", "reason": str(reason).strip()[:500], **({"at": now} if now else {})}
+    for f in open_findings(parent):
+        f.update(state="resolved", resolved_by="person")
+    last["resolved"] = decided
     return last

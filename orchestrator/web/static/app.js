@@ -3773,14 +3773,18 @@ const CHECKPOINT_SAID = { proceed: "Proceed", correct_implementation: "Fix a fin
 function checkpointRowHtml(c, jobId) {
   if (!c) return "";
   if (!c.decision) return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="muted">Looking at the finished parts…</span></li>`;
-  const findings = (c.findings || []).map((f) => `<li><span class="pill ${f.severity === "blocker" ? "attention" : "neutral"}">${esc(f.severity)}</span> ${esc(f.recommendation)}${
+  // the latest checkpoint's findings, and blockers still open from earlier ones (a later checkpoint doesn't supersede them)
+  const latestIds = new Set((c.findings || []).map((f) => f.id));
+  const shown = [...(c.findings || []), ...(c.open_findings || []).filter((f) => !latestIds.has(f.id))];
+  const stateSaid = { open: "", fixing: " · being fixed", resolved: " · resolved" };
+  const findings = shown.map((f) => `<li><span class="pill ${f.severity === "blocker" && f.state !== "resolved" ? "attention" : "neutral"}">${esc(f.severity)}${esc(stateSaid[f.state] || "")}</span> ${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
   const button = (action, label) => ` <button type="button" class="btn small" ${typeof act === "function" ? act(action, { job: jobId }) : ""}>${esc(label)}</button>`;
   const actions = c.needs_person && jobId ? `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}` : "";
   const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
-    findings ? `<li class="part-row"><details class="fold"><summary class="linklike muted">Findings (${(c.findings || []).length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
+    findings ? `<li class="part-row"><details class="fold"><summary class="linklike muted">Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;

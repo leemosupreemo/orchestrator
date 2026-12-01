@@ -20,9 +20,23 @@ from orchestrator import architecture, job_lineage, job_parts, oversight
 from orchestrator.project_config import PROJECT_CONFIG
 
 
-def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> str:
-    """What the architect is shown: the job's requirements, non-goals and constraints; each finished part (what it owns, its
-    summary, the files it changed, its review); each remaining part (its done-when and what it waits for)."""
+DIFF_PER_PART = 6000      # characters of each finished part's diff the architect is shown
+DIFF_TOTAL = 30_000
+
+
+def git_diff(sha: str) -> str:
+    """What one commit changed (stat and patch), from the repository's objects, so a part built on another branch, or a
+    worktree, is read from its own commit, not from what this checkout happens to have."""
+    import subprocess
+    done = subprocess.run(["git", "show", "--stat", "--patch", "--no-color", "--format=commit %H%n%s", sha],
+                          cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+    return done.stdout if done.returncode == 0 else f"(commit {sha} isn't in this repository)"
+
+
+def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None], diff: Callable[[str], str] = git_diff) -> str:
+    """What the architect is shown: the job's requirements, non-goals and constraints; the findings still open from earlier
+    checkpoints (to confirm resolved or not); each piece of finished work, the job's own Part 1 included (what it owns, its
+    summary, its review and the diff of its commits); and each remaining part (its done-when and what it waits for)."""
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
     lines = [f"# Job: {job.get('title')} ({job.get('job_id')})", "", "## Requirements"]
     lines += [f"- {r.get('id')}: {r.get('text')}" for r in spec.get("functional_requirements") or [] if isinstance(r, dict)]
@@ -30,30 +44,41 @@ def evidence(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) 
         items = [str(x.get("text") if isinstance(x, dict) else x) for x in spec.get(key) or []]
         if items:
             lines += ["", f"## {title}", *[f"- {x}" for x in items]]
+    still_open = oversight.open_findings(job)
+    if still_open:
+        lines += ["", "## Findings still open (say which are now resolved, by id, in `resolved`)"]
+        lines += [f"- {f.get('id')} ({f.get('state')}): {f.get('recommendation')} [{', '.join(f.get('evidence') or [])}]" for f in still_open]
     numbered = job_parts.numbers(job)
-    done, left = [], []
-    for pid in job_parts.part_ids(job):
-        part = find(pid)
+    done_ids = set(oversight._done_parts(job, find))
+    done, left, budget = [], [], DIFF_TOTAL
+    entries = ([(str(job.get("job_id")), job)] if job.get("story") else []) + [(pid, find(pid)) for pid in job_parts.part_ids(job)]
+    for pid, part in entries:
         if not part:
             continue
         story = part.get("story") if isinstance(part.get("story"), dict) else {}
-        head = f"### Part {numbered.get(pid, '?')}: {part.get('title')} (id {pid}; owns {', '.join(story.get('covers') or []) or 'no requirement'})"
-        if job_parts.outcome_done(part, find):
+        head = f"### Part {numbered.get(pid, '?')}: {story.get('title') if part is job else part.get('title')} (id {pid}; owns {', '.join(story.get('covers') or []) or 'no requirement'})"
+        if pid in done_ids:
             review = part.get("review_outcome") if isinstance(part.get("review_outcome"), dict) else {}
-            files = sorted(set(part.get("ai_modified_files") or []) | set(part.get("ai_untracked_files") or []))
+            patch = ""
+            for sha in oversight._commits(part):
+                if budget <= 0:
+                    break
+                text = diff(sha)[:min(DIFF_PER_PART, budget)]
+                budget -= len(text)
+                patch += text + "\n"
             done += [head, f"Summary: {' '.join(str(part.get('builder_summary') or part.get('summary') or '').split())[:600]}",
-                     f"Files changed: {', '.join(files[:30]) or 'not recorded'}",
-                     f"Review: {review.get('verdict') or 'none'}" + (f"; {str(review.get('feedback'))[:400]}" if review.get("feedback") else ""), ""]
-        else:
+                     f"Review: {review.get('verdict') or 'none'}" + (f"; {str(review.get('feedback'))[:400]}" if review.get("feedback") else ""),
+                     "Diff:" if patch else "Diff: no commits recorded", *([patch.rstrip()] if patch else []), ""]
+        elif part is not job:
             criteria = [str(c) for c in story.get("acceptance_criteria") or []]
             left += [head, f"Done when: {'; '.join(criteria) or 'not stated'}",
                      f"Waits for: {', '.join(str(d) for d in part.get('depends_on') or []) or 'nothing'}", ""]
-    return "\n".join(lines + ["", "## Finished parts", *done, "## Remaining parts", *left])
+    return "\n".join(lines + ["", "## Finished work", *done, "## Remaining parts", *left])
 
 
 def record(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
     latest = read_json(path)  # the job may have changed while the architect worked: add only the checkpoint
-    latest["checkpoints"] = (list(latest.get("checkpoints") or []) + [entry])[-10:]
+    oversight.add_checkpoint(latest, entry)
     latest.pop("checkpoint_running", None)
     write_json(path, latest)
     return entry
@@ -63,7 +88,7 @@ def run(path: Path, llm: Callable[..., Any] | None = None) -> dict[str, Any] | N
     job = read_json(path)
     find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
     completed = oversight._done_parts(job, find)
-    base = {"at": now_iso(), "completed": completed}
+    base = {"at": now_iso(), "completed": completed, "basis": oversight.checkpoint_basis(job, find, ROOT)}
     from model_registry import get_model
     from model_router import ModelRole, get_prioritized_models
     planner_family = getattr(get_model(str(job.get("actual_planner_used") or job.get("planner") or "")), "family", None)

@@ -247,8 +247,9 @@ def approve(path: Path) -> int:
 
 def fix_part_from_checkpoint(path: Path, job: dict[str, Any], checkpoint: dict[str, Any]) -> int:
     """The architect's checkpoint said a finished part's code must be fixed first (oversight slice 3/4): its findings become
-    a new part's "done when" (so the fix is judged against the findings, not just a passing build), and the checkpoint is
-    resolved by that part, so the parts it held can go on once it's complete."""
+    a new part's "done when" (so the fix is judged against the findings, not just a passing build), the findings are
+    marked as being fixed (not resolved: the next checkpoint, once the fix is done, confirms it), and the parts they held
+    wait for the fix part."""
     from orchestrator import living_spec, oversight
     runtime = path.parent.parent if path.parent.name == "jobs" else path.parent.parent.parent
     if kind := living_spec.nonproduction_kind(runtime, job):
@@ -265,7 +266,7 @@ def fix_part_from_checkpoint(path: Path, job: dict[str, Any], checkpoint: dict[s
         if held_path.is_file() and (part := read_json(held_path)).get("status") == "backlog":
             part["depends_on"] = list(dict.fromkeys(list(part.get("depends_on") or []) + [part_id]))
             write_json(held_path, part)
-    oversight.resolve_checkpoint(job, f"A part was made to fix it ({part_id}).", now_iso())
+    oversight.mark_fixing(job, part_id, now_iso())   # being fixed: a later checkpoint confirms it resolved
     write_json(path, job)
     print(f"Made part {part_id} to fix what the checkpoint found; its plan is made automatically.")
     return 0

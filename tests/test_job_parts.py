@@ -405,7 +405,9 @@ class ServerPartsTests(unittest.TestCase):
         from unittest.mock import MagicMock
         self.save(family(p3={"depends_on": []}))
         fake = SimpleNamespace(root=self.root, sessions=MagicMock(), child_env=lambda: {})
-        with patch.object(self.server, "build_plan_epic", side_effect=lambda params, root: ["plan", params["job"]]):
+        # how the wave is planned; the architect's checkpoint before it is tests/test_checkpoints.py
+        with patch.object(self.server, "build_plan_epic", side_effect=lambda params, root: ["plan", params["job"]]), \
+             patch("orchestrator.oversight.checkpoint_due", return_value=False):
             started = self.server.UIServer.parts_tick(fake)
             again = self.server.UIServer.parts_tick(fake)
         self.assertEqual((started, again), (["p2", "p3"], []))

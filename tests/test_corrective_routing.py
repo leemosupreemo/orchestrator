@@ -106,7 +106,8 @@ class ActionTests(unittest.TestCase):
         fix = json.loads((self.runtime / "jobs" / f"{fix_id}.json").read_text())
         self.assertEqual(fix["story"]["acceptance_criteria"], ["Reuse LobbyStore in Part 2."])   # judged against the finding
         self.assertIn(fix_id, json.loads((self.runtime / "jobs" / "p3.json").read_text())["depends_on"])
-        self.assertIn(fix_id, parent["checkpoints"][-1]["resolved"]["reason"])
+        self.assertEqual(parent["checkpoints"][-1]["resolved"], {"by": "fix part", "fix_part": fix_id, "at": parent["checkpoints"][-1]["resolved"]["at"]})
+        self.assertEqual(parent["checkpoints"][-1]["findings"][0]["state"], "fixing")     # resolved only once a later check confirms it
         self.assertFalse(oversight.needs_person(parent))
 
     def test_the_job_offers_the_right_next_step(self):
