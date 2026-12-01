@@ -7501,6 +7501,19 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
     toast(out.run ? "Approved: it carries on" : "Its plan is ready for you to approve"); await route();
   } catch (err) { toast(err.message, true); el.disabled = false; }
 });
+// The plan card's Senior Architect line (server.oversight_view): what its independent review said, in which round and by
+// which model, and whether the plan as it is now was approved (an edit after approval needs a new one).
+function architectLineHtml(o) {
+  if (!o || o.state === "not_required" && !o.approved_by) return "";
+  const said = { not_required: "Not needed: a small, grounded plan", unavailable: "Couldn't review this plan", approved: "Approved",
+    concerns: "Raised concerns", rejected: "Rejected", stale: "Approved an earlier version of this plan" }[o.state] || o.state;
+  const round = o.round > 1 ? ` after one revision` : "";
+  const by = o.verifier ? ` · ${o.verifier}` : "";
+  const approval = o.approved_by ? (o.approval_current ? ` · approved by ${o.approved_by === "person" ? "you" : o.approved_by === "gate" ? "the Plan Gate" : "the architect"}`
+    : " · changed since it was approved") : "";
+  const tone = o.state === "approved" && (o.approval_current || !o.approved_by) ? "" : " plan-flag";
+  return `<span class="plan-architect${tone}" title="Senior Architect: an independent review of consequential plans">Senior Architect: ${esc(said + round + by + approval)}</span>`;
+}
 // ---- end job page links
 
 pages.job = async ([id]) => {
@@ -8033,6 +8046,7 @@ pages.job = async ([id]) => {
       <div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
         ${size.too_large ? `<span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
         ${data.parts_scope ? `<span class="plan-scope">${esc(data.parts_scope)}</span>` : ""}
+        ${architectLineHtml(data.oversight)}
         ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}</div>
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}

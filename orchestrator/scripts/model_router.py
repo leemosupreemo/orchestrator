@@ -62,12 +62,16 @@ def score_model(model: ModelMetadata, role: str) -> float:
         
     return score
 
-def get_prioritized_models(role: str | None = None, allowed_models: list[str] | None = None, preferred_family: str | None = None) -> list[str]:
+def get_prioritized_models(role: str | None = None, allowed_models: list[str] | None = None, preferred_family: str | None = None,
+                           avoid_family: str | None = None) -> list[str]:
     """
     Returns a list of model IDs prioritized by suitability for the role.
     - role: The role to prioritize for (planner, builder, etc.)
     - allowed_models: Restriction list (IDs or aliases)
     - preferred_family: If specified, models in this family get a boost
+    - avoid_family: If specified, and another family has a model that meets the role's minimum tier, this family's
+      models go after every other one (the architect verifying a plan is independent of the planner's family where a
+      capable one is allowed). Without such a model the best one is used, whatever its family.
     """
     all_models = get_all_models()
     
@@ -91,6 +95,8 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         return [m.id for m in sorted_models]
 
     # Score and sort
+    min_tier = int((ROLE_REQUIREMENTS.get(role) or {}).get("min_tier", ModelTier.LOW))
+    avoid = bool(avoid_family) and any(m.family != avoid_family and int(m.tier) <= min_tier for m in models_to_score)
     scored_models = []
     for m in models_to_score:
         score = score_model(m, role)
@@ -98,6 +104,8 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         # Boost preferred family
         if preferred_family and m.family == preferred_family:
             score += 25
+        if avoid and m.family == avoid_family:
+            score -= 1000
             
         scored_models.append((m, score))
         

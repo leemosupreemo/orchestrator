@@ -457,20 +457,18 @@ def should_run_architect_verifier(
     plan: dict[str, Any],
     planner_meta: Any = None,
 ) -> bool:
-    """Return True only when the Senior Architect verifier LLM adds value beyond the deterministic Plan Gate.
+    """Return True when the Senior Architect's independent review is needed: every consequential plan, whatever the
+    planner's tier (a strong planner isn't an independent judge of its own plan).
 
-    Skips the extra verifier LLM call when:
-    - The planner is already an Extreme-tier model, OR
-    - The planner is a High-tier paid model AND the deterministic Plan Gate auto-passes
-      (Small size, working vertical slices, 100% test-case coverage, no manifest edits,
-      no high-impact/costly decisions, single-story slice, and every task grounded in concrete files & tests).
+    Skips the extra verifier LLM call only for a plan that isn't consequential, from a capable paid planner (Extreme or
+    High tier): the deterministic Plan Gate auto-passes (Small size, working vertical slices, 100% test-case coverage, no
+    manifest edits, no high-impact/costly decisions), it's a single story with nothing deferred, at most 3 tasks, and
+    every task is grounded in concrete files and tests. A free, Medium- or Low-tier planner is always checked. A planner
+    the registry doesn't know (`planner_meta` None) is judged by its plan alone, like a capable one: a consequential plan
+    is verified, a small grounded one isn't.
     """
-    if planner_meta is None:
-        return False
-    tier_val = int(getattr(planner_meta, "tier", 1))
-    if tier_val <= 1:  # ModelTier.EXTREME
-        return False
-    cost_factor = float(getattr(planner_meta, "cost_factor", 1.0) or 0.0)
+    tier_val = int(getattr(planner_meta, "tier", 2)) if planner_meta is not None else 2
+    cost_factor = float(getattr(planner_meta, "cost_factor", 1.0) or 0.0) if planner_meta is not None else 1.0
     if cost_factor <= 0.0 or tier_val >= 3:
         # Free or medium/low-tier models benefit from Senior Architect verification
         return True

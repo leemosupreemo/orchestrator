@@ -435,6 +435,8 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
                 ]
 
                 def fake_llm_two_pass(model, prompt, *a, **k):
+                    if k.get("role") == "verifier":  # the Senior Architect reviews this multi-story plan (oversight): not a planning pass
+                        return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
                     calls_two_pass.append(prompt)
                     return (replies[min(len(calls_two_pass) - 1, len(replies) - 1)], "mock-model", f"sid-{len(calls_two_pass)}")
 

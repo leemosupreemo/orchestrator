@@ -615,6 +615,10 @@ def main() -> None:
     print_phase("scheduling")
     job_path = Path(args.job_file)
     job = normalize_job(load_job(job_path))
+    from orchestrator import oversight
+    if not args.resume and (why := oversight.dispatch_block(job, ROOT)):  # this computer or another: never without a current approval
+        print(f"\n⛔ Not scheduled: {why}", flush=True)
+        sys.exit(2)
     machines = load_machines()
 
     while True:

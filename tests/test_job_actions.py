@@ -183,11 +183,11 @@ class ApproveReviseTests(unittest.TestCase):
         self.assertIn("Add tests", feedback)
         self.assertIn("- Unit test", feedback)
 
-    def test_accepting_the_architects_suggestions_does_not_ask_the_architect_again(self):
+    def test_accepting_the_architects_suggestions_replans_and_asks_the_architect_once_more(self):
         # Otherwise a verifier that always finds something would hold the job in "concerns" forever.
         job = {"status": "human-needed", "type": "bug-fix", "verification": {"status": "concerns", "comments": "Add tests"}}
         _, _, argv, _ = self.run_action(job, "approve")
-        self.assertIn("--skip-verify", argv)
+        self.assertEqual(argv[argv.index("--architect-round") + 1], "2")  # verified again, once (oversight.MAX_ROUNDS)
 
     def test_accepting_architect_suggestions_on_yolo_job_auto_approves_and_schedules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,7 +215,7 @@ class ApproveReviseTests(unittest.TestCase):
             saved = json.loads(path.read_text())
         self.assertTrue(saved["approved"])
         self.assertEqual(len(calls), 2)
-        self.assertIn("--skip-verify", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--architect-round") + 1], "2")  # one revision, verified again (oversight)
         self.assertTrue(calls[1][1].endswith("schedule_job.py"))
 
     def test_approve_refuses_other_states(self):

@@ -109,10 +109,12 @@ class OfflinePipelineTests(unittest.TestCase):
         self.assertFalse(plan.get("slice_warnings"))
         self.assertTrue(plan["tasks"][0]["acceptance_criteria"])
 
-    def test_the_architect_is_asked_once_then_its_suggestions_are_accepted_without_asking_again(self):
+    def test_accepting_the_architects_suggestions_replans_and_verifies_once_more(self):
         self.assertEqual(self.after_plan["status"], "human-needed")
         self.assertEqual(self.after_plan["verification"]["status"], "concerns")
-        self.assertEqual(len(self.calls("verifier")), 1, "accepting the suggestions must not re-run the verifier")
+        # oversight slice 1: the revision is verified again, once (never unchecked, never an endless loop)
+        self.assertEqual(len(self.calls("verifier")), 2, "the revised plan must be verified once more")
+        self.assertEqual((self.after_accept["verification"]["status"], self.after_accept["verification"]["round"]), ("approved", 2))
         self.assertEqual(self.after_accept["status"], "planned", self.explain())
         self.assertEqual(self.after_accept["clarification_history"] if "clarification_history" in self.after_accept else [], [])
 

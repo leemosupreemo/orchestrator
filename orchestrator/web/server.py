@@ -1164,6 +1164,9 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     if status == "planned":
         if job.get("type") == "feature-plan" and not job.get("approved"):
             return state("needs_you", "attention", "Pending approval", "Approve the plan to start building its tasks.", "approve", "Approve plan")
+        from orchestrator import oversight
+        if why := oversight.dispatch_block(job, root):  # approved, then changed (or never approved): it won't start as it is
+            return state("needs_you", "attention", "Approve again", why, "approve", "Approve plan")
         return state("needs_you", "attention", "Planned", "Start building when you're happy with the plan.", "schedule", "Start")
     if status == "review-needed":
         base = job.get("base_branch")
@@ -3285,6 +3288,17 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def oversight_view(root: Path, job: dict[str, Any]) -> dict[str, Any]:
+    """The plan card's line about the Senior Architect (oversight): its review's state, round and model, and who approved
+    the plan as it is now."""
+    from orchestrator import oversight
+    v = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    approval = job.get("plan_approval") if isinstance(job.get("plan_approval"), dict) else None
+    return {"state": oversight.verification_state(job, root), "round": v.get("round"), "verifier": v.get("verifier_model") or "",
+            "approved_by": (approval or {}).get("by") or "",
+            "approval_current": bool(approval) and approval.get("fingerprint") == oversight.job_fingerprint(job, root)}
+
+
 def related_work(root: Path, job: dict[str, Any]) -> list[dict[str, Any]]:
     """The job page's Related work (job_lineage.related): follow-ups, what it found and what replaced it, each with its
     state. Never part of the job's outcome. A linked job that isn't on this computer is listed without a link."""
@@ -3483,6 +3497,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": job_parts_view(root, job),
         "related": related_work(root, job),
+        "oversight": oversight_view(root, job),
         "inherits": part_inherits(root, job),
         "parts_scope": living_spec.scope_message(job.get("spec")) if not job.get("parent_job_id") or job.get("status") != "backlog" else "",
         "pipeline": pipeline,

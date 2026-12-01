@@ -20,6 +20,9 @@ if str(PACKAGE_ROOT) not in sys.path:
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+# What the Senior Architect was asked, in tests whose fake model answers it separately from the planner
+VERIFIER_PROMPTS: list[str] = []
+
 class E2EWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
         # Create a temporary project root
@@ -166,6 +169,9 @@ class E2EWorkflowTests(unittest.TestCase):
         prompts = []
 
         def fake_llm(model, prompt, *a, **k):
+            if k.get("role") == "verifier":  # the Senior Architect (oversight slice 1): approves; not a planner call
+                VERIFIER_PROMPTS.append(prompt)
+                return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
             prompts.append(prompt)
             return (self.PLAN, "gemini-3.1-pro-preview", "sid")  # a real model id, so the verification step runs as it does for real jobs
 
@@ -191,8 +197,9 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertLess(prompts[0].index("Product context"), prompts[0].index("Raw input:"))
 
     def test_the_plan_verifier_checks_the_plan_against_the_requirements(self):
+        VERIFIER_PROMPTS.clear()
         prompts = self.plan_with_docs(self.prd_with_non_goals())
-        verifier = [p for p in prompts if "### GENERATED PLAN ###" in p]
+        verifier = [p for p in prompts + VERIFIER_PROMPTS if "### GENERATED PLAN ###" in p]
         self.assertTrue(verifier, "the verifier did not run")
         self.assertIn("builds something under \"Not this\"", verifier[0])
         self.assertIn("No chat", verifier[0])
@@ -211,6 +218,9 @@ class E2EWorkflowTests(unittest.TestCase):
         prompts, queue = [], list(replies)
 
         def fake_llm(model, prompt, *a, **k):
+            if k.get("role") == "verifier":  # the Senior Architect (oversight slice 1): approves; not a planner call
+                VERIFIER_PROMPTS.append(prompt)
+                return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
             prompts.append(prompt)
             return (queue.pop(0) if len(queue) > 1 else queue[0], "mock-model", "sid")
 
@@ -260,6 +270,9 @@ class E2EWorkflowTests(unittest.TestCase):
         seen = []
 
         def fake_llm(model, prompt, *a, **k):
+            if k.get("role") == "verifier":  # the Senior Architect (oversight slice 1): approves; not a planner call
+                VERIFIER_PROMPTS.append(prompt)
+                return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
             seen.append((model, k.get("allowed_models")))
             return (self.plan_json(self.SLICED), free, "sid")
 
@@ -271,13 +284,13 @@ class E2EWorkflowTests(unittest.TestCase):
         with patch("orchestrator.scripts.new_job.run_llm", side_effect=fake_llm), patch("orchestrator.scripts.new_job.ROOT", self.root), \
                 patch("orchestrator.scripts.new_job.gh_text", return_value=""), patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
             with patch("sys.stdin", io.StringIO("")):
-                new_job.main(["feature", "--no-dispatch", "--update", str(path), "--feedback", "answer", "--skip-verify"])
+                new_job.main(["feature", "--no-dispatch", "--update", str(path), "--feedback", "answer"])
         job = json.loads(path.read_text())
         self.assertEqual((job["planner"], job["builder"], job["reviewer"]), (free, free, free))
         self.assertEqual(job["allowed_models"], [free])
         self.assertEqual(job["allowed_machines"], ["local"])
         self.assertEqual(job["branch_mode"], "manual")
-        self.assertEqual(seen, [(free, [free])])  # one call (verification skipped), and only the allowed model
+        self.assertEqual(seen, [(free, [free])])  # one planner call, and only the allowed model
 
     def test_web_replan_reuses_saved_raw_input_and_settings_without_prompting(self):
         # Answering a question from the web app runs new_job.py --update with ORCHESTRATOR_NONINTERACTIVE=1 and no --summary.
@@ -287,6 +300,9 @@ class E2EWorkflowTests(unittest.TestCase):
         prompts = []
 
         def fake_llm(model, prompt, *a, **k):
+            if k.get("role") == "verifier":  # the Senior Architect (oversight slice 1): approves; not a planner call
+                VERIFIER_PROMPTS.append(prompt)
+                return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
             prompts.append(prompt)
             return (self.plan_json(self.SLICED), free, "sid")
 
@@ -319,7 +335,6 @@ class E2EWorkflowTests(unittest.TestCase):
             new_job.main([
                 "feature", "--no-dispatch", "--update", str(path),
                 "--feedback", "### USER CLARIFICATION ###\nUse UserDefaults for persistence.",
-                "--skip-verify",
             ])
         job = json.loads(path.read_text())
         self.assertEqual(len(prompts), 1)
@@ -336,6 +351,9 @@ class E2EWorkflowTests(unittest.TestCase):
         prompts = []
 
         def fake_llm(model, prompt, *a, **k):
+            if k.get("role") == "verifier":  # the Senior Architect (oversight slice 1): approves; not a planner call
+                VERIFIER_PROMPTS.append(prompt)
+                return (json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v")
             prompts.append(prompt)
             return (self.plan_json(self.SLICED), free, "sid")
 
@@ -364,7 +382,6 @@ class E2EWorkflowTests(unittest.TestCase):
             new_job.main([
                 "feature", "--no-dispatch", "--update", str(path),
                 "--feedback", "### USER CLARIFICATION ###\nReset the timer too.",
-                "--skip-verify",
             ])
         job = json.loads(path.read_text())
         self.assertEqual(len(prompts), 1)
@@ -453,7 +470,7 @@ class E2EWorkflowTests(unittest.TestCase):
         job_files = list(jobs_dir.glob("*.json"))
         self.assertEqual(len(job_files), 1)
         job_data = json.loads(job_files[0].read_text())
-        self.assertIsNone(job_data["verification"])
+        self.assertEqual(job_data["verification"]["status"], "unavailable")   # recorded, not dropped (oversight)
         self.assertEqual(job_data["status"], "human-needed")
         mock_create_issue.assert_called_once()
 

@@ -24,7 +24,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from common import read_json, record_clarification, write_json
+from common import ROOT, now_iso, read_json, record_clarification, write_json
+from orchestrator import oversight
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -205,11 +206,17 @@ def approve(path: Path) -> int:
     """The console's [A] Approve for everything except answering a question."""
     job = read_json(path)
     feedback = architect_feedback(job)
-    if feedback:
+    verified = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    if feedback and int(verified.get("round") or 1) < oversight.MAX_ROUNDS:
         print("Integrating the architect's suggestions and re-planning...\n")
-        # The person has accepted the architect's input; asking the architect again would only raise fresh concerns, forever.
-        code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path), "--feedback", feedback, "--skip-verify"])
+        # One revision, then one independent re-verification (oversight.MAX_ROUNDS): never an endless loop, never unchecked.
+        code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path), "--feedback", feedback,
+                                         "--architect-round", str(int(verified.get("round") or 1) + 1)])
         return _maybe_auto_schedule_yolo(path) if code == 0 else code
+    if feedback:  # the architect still objects after a revision: the person has read it and goes ahead with this plan
+        job["status"] = "planned"
+        job["human_clarification_question"] = None
+        print("Going ahead with this plan as it is, over the Senior Architect's remaining objection (your decision).\n")
     if job.get("status") == "designing":
         print("Design approved. Generating implementation tasks from it...\n")
         apply_design_approval(job)
@@ -219,6 +226,7 @@ def approve(path: Path) -> int:
         print(f"Nothing to approve: the job is '{job.get('status')}'.")
         return 1
     job["approved"] = True
+    oversight.approve(job, "person", ROOT, now_iso())  # this plan, as it is now: an edit after this needs a new approval
     try:
         from orchestrator import living_spec
         rt_dir = path.parent.parent if path.parent.name == "jobs" else Path(".orchestrator")

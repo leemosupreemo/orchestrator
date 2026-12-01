@@ -1,0 +1,68 @@
+# Architectural oversight: closing the Senior Architect loop
+
+Status: **Slice 1 built** (2026-12-01); slices 2–5 planned.
+
+Source: a review proposal (*Architectural Oversight — Implementation Requirements*, baseline `4c1d86e`) to extend the
+existing Senior Architect verification into a supervisory feedback loop, without a new agent framework, scheduler or
+specification format. This record keeps what the code confirmed and the order it's built in.
+
+## What the code confirmed (checked at `fd9ee12`)
+
+| Claim | Found | Where |
+|---|---|---|
+| Extreme-tier planners skip the architect entirely | **Yes**: `tier <= EXTREME → return False`; an unknown planner also skips | `risk_engine.should_run_architect_verifier` |
+| Accepting the architect's suggestions re-plans without re-verifying | **Yes**: `--skip-verify` | `job_actions.approve` |
+| In YOLO a rejected or concerned plan is revised and goes on unchecked | **Yes**: one re-plan, `clarification = None`, no second verification | `new_job.py` verification step |
+| Verification has two states (ran / didn't) | **Yes**: not required, unavailable, rejected, stale aren't distinguished on the job | `new_job.py`, `evaluate_plan_gate` |
+| Approval isn't bound to what was reviewed | **Yes**: no fingerprint; editing tasks keeps the approval | `plan_edit.py`, `schedule_job.py` (checks `approved` only for `feature-plan`) |
+| The verifier may be the planner's own model family | **Yes**: `get_prioritized_models` can boost a family, not avoid one | `model_router.py` |
+| The reviewer doesn't see the approved architecture | **Yes**; the builder does (`run_builder.py:268`) | `review_ready.py` |
+| Every review finding goes to the builder's gap-closure fix | **Yes**: `needs_changes` → automated fix, never back to planning | `worker_run.py:1867` |
+
+Already in place (not rebuilt): parts inherit non-goals, constraints, owned requirements and sibling outcomes
+(`job_lineage.context`, outcome-first A.1–A.4); the integrated final review (`final_check`, now fail-closed); the
+approved architecture record and its context block (`architecture.py`); the builder's architecture context.
+
+## Slices
+
+1. **Close the verification loop (P0).** Consequential plans are verified whatever the planner's tier; the verifier is
+   from another model family where one is allowed; after the architect asks for changes there is one revision and one
+   independent re-verification, then the person decides (also in YOLO: a material blocker is never overridden). The
+   verification's state is recorded (not required, unavailable, approved, concerns, rejected) with a fingerprint of the
+   plan, requirements and architecture version it reviewed; a material change makes it stale, and dispatch refuses a job
+   whose required approval is missing or stale until it's approved again.
+2. **Delegation contracts (P0).** Each part carries owned requirements, criteria, dependencies and its allowed output
+   scope; the verifier prompt checks decomposition, ownership, needless complexity and integration contracts; parts and
+   builders are given the approved architecture decisions and unresolved architect findings that apply to them.
+3. **Parent-level checkpoints (P1).** Before planning a consequential later wave, a parent-level architect checkpoint
+   with a structured response (`proceed`, `correct_implementation`, `revise_remaining_plan`, `request_evidence`,
+   `escalate`) routed through existing actions; blockers hold only the affected parts; the reviewer and final check judge
+   architectural coherence too. A small `oversight.py` if it avoids duplication; no new scheduler.
+4. **Route corrective work (P1).** The reviewer separates implementation defects from architectural ones; the first go
+   to the existing repair loop, the second back to planning (`revise`, `fix_part`).
+5. **Project-level conformance (P2).** A read-only "Implementation alignment" audit on the Architecture page; findings
+   synced; approved architecture never amended automatically.
+
+Guardrails throughout: no extra model call for simple, low-risk jobs; allowed-model and free-only limits respected;
+bounded rounds; YOLO automates routine corrections but never overrides an unresolved material blocker.
+
+## Slice 1 as built
+
+Tests first (`tests/test_architect_loop.py`, 7 of them failing on the old code), then:
+
+- **When** (`risk_engine.should_run_architect_verifier`): the Extreme-tier exemption is gone; any planner skips the
+  architect only for a small, grounded, single-story plan that auto-passes the Plan Gate. Free, Medium and Low tiers are
+  always checked; an unknown planner is judged by its plan. No verification while a clarifying question is open.
+- **Who** (`model_router.get_prioritized_models(avoid_family=…)`): the planner's family is avoided when another family has
+  a model meeting the verifier's minimum tier (Extreme); otherwise the best allowed model verifies.
+- **How many rounds** (`new_job.verify_plan`, `revise_for_architect`, `--architect-round`, `job_actions.approve`):
+  one revision and one fresh verification; still not approved → the person decides, even in YOLO, and Approve then
+  accepts the plan as it is. `--skip-verify` is gone.
+- **What an approval covers** (`oversight.fingerprint`, `approve`, `verification_state`, `dispatch_block`): tasks,
+  requirements, acceptance criteria and the approved architecture version. Approvals record who (architect, gate,
+  person). A not-yet-started job that needed the architect doesn't start, by `schedule_job.py` on any machine or by Run
+  now, without an approval of its current plan; its state is **Approve again**. Records synced.
+- **Shown** on the plan card (`architectLineHtml`).
+
+Not in this slice: re-verifying a plan edited after it started (a resume isn't blocked; slice 3's checkpoints cover work
+under way); `plan_edit` itself writes nothing (staleness is computed).
