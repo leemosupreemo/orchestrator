@@ -129,7 +129,7 @@ class PlanEpicTests(unittest.TestCase):
         out = rr.summarize("answer", output, 0, job=job)
         self.assertEqual(out["tone"], "warn")
         self.assertEqual(out["headline"], "Plan updated — architect raised concerns (nothing built yet)")
-        self.assertIn("Planning only: no code files were changed yet.", out["details"])
+        self.assertFalse(any("Planning only" in d or d.startswith("Open the job") for d in out["details"]))  # the headline and the card say it
         self.assertTrue(any("Updated 2 tasks: Drop stale #18 remnants; Tune Camelot Hills density" in d for d in out["details"]))
         self.assertTrue(any("Keep vegetation density tuning in scope." in d for d in out["details"]))
         self.assertFalse(any(d.startswith("[gate]") for d in out["details"]))
@@ -145,7 +145,7 @@ class PlanEpicTests(unittest.TestCase):
         out = rr.summarize("revise", output, 0, job=job)
         self.assertEqual(out["tone"], "warn")
         self.assertEqual(out["headline"], "Plan updated — ready for approval (nothing built yet)")
-        self.assertIn("Planning only: no code files were changed yet.", out["details"])
+        self.assertEqual(out["details"], ["Updated 1 task: Increase grassland density"])   # said once: no repeats of the headline
         self.assertTrue(any("Updated 1 task: Increase grassland density" in d for d in out["details"]))
 
 

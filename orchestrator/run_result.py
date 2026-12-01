@@ -277,7 +277,7 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
     question = str((job or {}).get("human_clarification_question") or "").strip()
     issue = next((m.group(1) for m in (re.search(r"(?:Created|Updated) issue:\s*#(\d+)", l) for l in lines) if m), "")
 
-    details: list[str] = ["Planning only: no code files were changed yet."]
+    details: list[str] = []  # the headline says nothing was built; the plan card under it has the buttons
     if task_titles:
         shown = "; ".join(task_titles[:3]) + (f" (+{len(task_titles) - 3} more)" if len(task_titles) > 3 else "")
         details.append(f"{'Updated' if is_update else 'Planned'} {_plural(len(task_titles), 'task')}: {shown}")
@@ -288,7 +288,6 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
         comments = " ".join(str(verification.get("comments") or "").split())
         if comments:
             details.append(f"Architect review: {comments}")
-        details.append("Open the job to review or accept the architect's suggestions, then approve to start building.")
         headline = ("Plan updated — architect raised concerns (nothing built yet)"
                     if is_update else "Plan created — architect raised concerns (nothing built yet)")
         return _result(headline, details, "warn")
@@ -298,7 +297,6 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
         details.append("Open the job to answer so planning can continue.")
         return _result("Plan paused — waiting on your answer (nothing built yet)", details, "warn")
 
-    details.append("Open the job to review and approve the plan so building can start.")
     headline = ("Plan updated — ready for approval (nothing built yet)"
                 if is_update else "Plan ready for approval (nothing built yet)")
     return _result(headline, details, "warn")

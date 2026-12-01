@@ -17610,7 +17610,7 @@ function runStatus(r, vc = null) {
     : r.action === "plan_epic" && r.result_job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.result_job)}">Review plan</a>` // the epic's waiting job is gone: planning replaced it
     : r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">See pulled logs</a>`
     : r.result_job && !r.job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.result_job)}">Open job</a>`
-    : planReviewWaiting && (r.job || r.result_job) ? `<a class="btn small" href="#/jobs/${encodeURIComponent(r.job || r.result_job)}">Open job</a>`
+    : planReviewWaiting ? ""  // the plan card under it has Open job and the decision
     : doneNext ? `<button type="button" class="btn small primary" ${act(doneNext.action, doneNext.params || {})}>${esc(doneNext.label)}</button>`
     : "")
     : "";
@@ -17654,8 +17654,9 @@ function runStatus(r, vc = null) {
   const stateText = r.waiting ? "Waiting for input" : stopping ? "Stopping…" : "";
   const stateItem = stateText ? `<div><dt>State</dt><dd>${esc(stateText)}</dd></div>` : "";
   const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
-  const specStageItem = specStageText ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
-  const gateStateItem = p.gate_state ? `<div><dt>Gate status</dt><dd data-run-gate-state>${esc(p.gate_state)}</dd></div>` : "";
+  const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
+  // A finished run's headline already says a plan waits for review: only a gate it doesn't say (auto-passed) stays.
+  const gateStateItem = p.gate_state && !(done && /ready for review|needs attention/i.test(p.gate_state)) ? `<div><dt>Gate status</dt><dd data-run-gate-state>${esc(p.gate_state)}</dd></div>` : "";
   const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
   const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
 
@@ -18642,7 +18643,7 @@ function renderRunPlanReviewHtml(r, jobData) {
 
   if (isWaitingApproval) {
     const title = size.too_large ? "Too big for one job"
-      : nextAction === "approve" ? (s.status === "designing" ? "Approve this design" : "Approve this plan")
+      : nextAction === "approve" ? (s.status === "designing" ? "The design" : "The plan")  // the button says Approve
       : "Ready to start";
     const actionsHtml = `<button type="button" class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
       ? `<button type="button" class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button><button type="button" class="btn small" ${act(next.action, { job: s.id })}>${esc(next.label)} anyway</button>`

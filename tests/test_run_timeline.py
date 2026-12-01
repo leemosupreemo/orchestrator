@@ -457,7 +457,8 @@ process.stdout.write(JSON.stringify({{
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertTrue(out["fetchPlan"])
         self.assertFalse(out["fetchExec"])
-        self.assertIn("Approve this plan", out["approveHtml"])
+        self.assertIn("The plan", out["approveHtml"])
+        self.assertNotIn("Approve this plan", out["approveHtml"])                       # the button says Approve
         self.assertIn('data-action="approve"', out["approveHtml"])
         self.assertIn('data-action="revise"', out["approveHtml"])
         self.assertIn("Make Camelot Hills grass denser.", out["approveHtml"])
