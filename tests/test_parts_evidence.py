@@ -299,7 +299,7 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
                "unplaced_parts": [{"title": "Invite friends", "state": "open"}, {"title": "Season reset", "state": "dropped", "reason": "Not this release"}]}
         html = self.render("unplacedPartsHtml(arg)", job)
         self.assertIn("<h2>Left for later</h2><span class=\"muted\">1 to decide</span>", html)
-        self.assertIn('href="#/new?summary=Invite%20friends" data-outcome-op="unplaced" data-decision="separate_job"', html)
+        self.assertIn('href="#/new?summary=Invite%20friends&related=deep" data-outcome-op="unplaced" data-decision="separate_job"', html)
         self.assertIn('data-target="0" data-decision="drop">Drop…</button>', html)
         self.assertIn("Dropped: Not this release", html)
         self.assertEqual(self.render("unplacedPartsHtml(arg)", {"job_id": "x"}), "")

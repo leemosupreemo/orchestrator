@@ -3779,7 +3779,7 @@ function unplacedPartsHtml(job) {
     <div class="card-h"><h2>Left for later</h2><span class="muted">${open ? `${open} to decide` : "All decided"}</span></div>
     <div class="card-b stack"><p class="muted">${esc(job.parts_refused || "This job can't have parts of its own, so decide what happens to each.")}</p>
     <ul class="part-list">${items.map((u) => `<li class="part-row"><span>${esc(u.title)}</span>${u.state === "open"
-      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make a separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
+      ? `<span class="row gap-8"><a class="btn small" href="#/new?summary=${encodeURIComponent(u.title)}&related=${encodeURIComponent(job.job_id)}" data-outcome-op="unplaced" data-decision="separate_job" data-job="${esc(job.job_id)}" data-target="${u.i}">Make a separate job</a>${outcomeButton(job.job_id, "unplaced", u.i, "Drop…", { decision: "drop" })}</span>`
       : `<span class="pill neutral" title="${esc(u.reason || "")}">${u.state === "dropped" ? `Dropped${u.reason ? `: ${esc(u.reason)}` : ""}` : "Made a separate job"}</span>`}</li>`).join("")}</ul></div>
   </section>`;
 }
@@ -5915,6 +5915,7 @@ function jobHeaderActions(s, links = [], ctx = {}) {
       // Reviews by the AI tools themselves (tool_abilities.py), only those this computer's ready tools have
       ...(!archived && s.branch && ctx.hasChanges ? (ctx.abilities || []).filter((a) => !a.billed || state.you?.role !== "member")
         .map((a) => [`${a.label}${a.billed ? "…" : ""}`, act(a.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job: s.id, ability: a.id }), a.what]) : []),
+      ["New related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
       !archived && Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator") && !s.submitted_for_inclusion
         && ["Submit for Prize 🏆", `data-submit-inclusion="${esc(s.id)}" data-job-title="${esc(s.title || '')}"`, "Submit this improvement to the core team for permanent inclusion"],
@@ -5941,6 +5942,11 @@ function jobHeaderActions(s, links = [], ctx = {}) {
   }
   return moreMenu(items, { compact: true });
 }
+
+document.addEventListener("click", (e) => {  // New job, linked to this job (outcome-first A.4)
+  const el = e.target.closest("[data-related-job]");
+  if (el) location.hash = `#/new?related=${encodeURIComponent(el.dataset.relatedJob)}`;
+});
 
 document.addEventListener("click", async (e) => {
   const mv = e.target.closest("[data-job-feature]");
@@ -9050,6 +9056,25 @@ function njIntake(refine, type, picked, own) {
   }
   return { intake, ...(title ? { title } : {}) };
 }
+// New job started from a job's page (outcome-first A.4): is the new work needed for that job's outcome (a part, which
+// amends its scope on record) or a follow-up (a separate job, linked)? Asked only when it could be a part; a finished job,
+// a tests-only job or one too deep for parts takes a follow-up, and the page says why. Never decided for the person.
+function njRelatedHtml(rel) {
+  if (!rel) return "";
+  const name = `“${esc(rel.title)}”`;
+  if (rel.part_refusal) return `<div class="notice" data-nj-related>A follow-up to ${name}. ${esc(rel.part_refusal)}</div>`;
+  return `<fieldset class="field nj-refine-q" data-nj-related><span>Is this needed for ${name} to be done? <span class="muted">(needed before it's created)</span></span>
+    <label class="check"><input type="radio" name="nj-related" value="part"><span>Yes, it's part of that job<small>It becomes a new required part, and its requirement is added to that job, so its final check runs again.</small></span></label>
+    <label class="check"><input type="radio" name="nj-related" value="follow_up"><span>No, it's a follow-up<small>A separate job, linked to that one. That job's outcome doesn't change.</small></span></label></fieldset>`;
+}
+// What to do on create: null (not started from a job), {error: "related"} (the question is unanswered), {part: true},
+// or {relation} to send with the new job.
+function njRelation(rel, choice) {
+  if (!rel) return null;
+  if (!rel.part_refusal && !choice) return { error: "related" };
+  if (!rel.part_refusal && choice === "part") return { part: true };
+  return { relation: { kind: "follow_up_to", job: rel.id } };
+}
 // ---- end New job intake logic --------------------------------------------------------------------------------------
 
 pages.new = async (_, query) => {
@@ -9079,6 +9104,10 @@ pages.new = async (_, query) => {
     } catch (err) { toast(`Couldn't prefill from ${query.get("gap")}: ${err.message}`, "warning"); st.v.summary = `Add tests for ${query.get("gap")}`; }
   }
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
+  if (query.get("related")) {  // started from a job's page: New related job…
+    try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
+    catch (err) { toast(`Couldn't find the job this was started from: ${err.message}`, "warning"); }
+  }
 
   const loadTestCases = async () => {
     if (st.testCases !== null) return st.testCases;
@@ -9348,6 +9377,7 @@ pages.new = async (_, query) => {
       <div id="nj-disk-warning" hidden></div>
       ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`,
         "Describe an idea, feature, problem, design or change, as briefly or in as much detail as you like.")}
+      ${njRelatedHtml(st.related)}
       <div class="field"><span>Shortcuts${opt("optional")}</span>
         <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
           `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}
@@ -9510,6 +9540,21 @@ pages.new = async (_, query) => {
           return;
         }
         if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
+        const related = njRelation(st.related, f.get("nj-related"));
+        if (related?.error) {
+          toast(`Say whether this is needed for “${st.related.title}” first.`, "warning");
+          form().querySelector("[data-nj-related]")?.scrollIntoView({ block: "center" });
+          return;
+        }
+        if (related?.part) {  // a new part of that job, planned like any ready part: no New job run
+          try {
+            const made = await api(`jobs/${encodeURIComponent(st.related.id)}/parts`, { method: "POST", body: { summary: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n") } });
+            toast(made.number ? `Added as Part ${made.number}` : "Added as a part");
+            location.hash = `#/jobs/${encodeURIComponent(st.related.id)}`;
+          } catch (err) { toast(err.message, true); }
+          return;
+        }
+        if (related?.relation) params.relation = related.relation;
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") return;

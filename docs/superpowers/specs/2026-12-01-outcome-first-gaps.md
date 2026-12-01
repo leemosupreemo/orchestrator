@@ -1,6 +1,6 @@
 # Outcome-first: the gaps left after progressive decomposition and adaptive intake
 
-Status: **A.1, A.2, A.3 and A.4's pages built** (2026-12-01); A.4's follow-up question is next. The rest are planned slices. This records the requirements document *Adaptive job intake,
+Status: **Workstream A built: A.1 to A.4** (2026-12-01). Workstream B (gaps 16–19) is next. The rest are planned slices. This records the requirements document *Adaptive job intake,
 decomposition & outcome-first UX* (draft for review, baseline `b6a9652`) against the code as it stands, keeping only what
 isn't built yet. Already built and not repeated here: `2026-11-30-progressive-decomposition-design.md` (parts, waves,
 fulfilment, final verification, split by outcome, parts preview) and `2026-11-30-adaptive-intake-design.md` (all four
@@ -31,7 +31,7 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 | 11 | No "follow-up to", "discovered in" or "supersedes" links, and no Related work section | A.4 · **Fixed**: `job_lineage.RELATIONS`, Related work |
 | 12 | A parent's own plan, tasks and review show as the whole job's, not as a labelled Part 1 | A.4 · **Fixed**: `ownPartLabel` |
 | 13 | A part's page has no "Part N of …" breadcrumb and doesn't show what it inherits | A.4 · **Fixed**: `job_lineage.inherits` |
-| 14 | Discovered work isn't asked "required for this outcome, or a follow-up?" | A.4 |
+| 14 | Discovered work isn't asked "required for this outcome, or a follow-up?" | A.4 · **Fixed**: `njRelation`, `add_required_part` |
 | 15 | Home is a flat list: parts are separate rows with "Part N of …", not grouped under their outcome | A.3 · **Fixed**: `homeGroups`, `homeGroupHtml` |
 
 ## Workstream B: what intake still lacks
@@ -126,5 +126,18 @@ cascades. Not checked in a real browser (mobile layout, keyboard, dark mode): no
 - **Part 1** (`ownPartLabel`): a job with parts (not a preview) titles its Plan, Tasks and Changes cards "Part 1 · …".
   The title and Parts headline stay the whole outcome's. The storage model is unchanged (the parent still builds Part 1).
 
-Not in this commit: gap 14, asking whether newly found work is required for the outcome or a follow-up, and a way to make
-a follow-up or superseding job from a job's page (until then only defect bug jobs get a link automatically).
+## A.4 (follow-ups) as built
+
+- **New related job…** in a job's More menu opens New job with `related=<id>`. When that job could take a part
+  (`living_spec.part_refusal` is empty: not finished, not tests-only, not too deep), the person must answer "Is this
+  needed for … to be done?" before it's created; nothing is pre-chosen.
+- **Needed** (`POST jobs/<id>/parts`, `living_spec.add_required_part`): the decision amends the scope on record, as a new
+  requirement `R-n` with `added_by: person`, so the outcome's fingerprint changes and final verification runs again. A
+  new part owns it, planned like any ready part. A job without parts first becomes its own Part 1 (a `story` covering its
+  existing requirements), and the new part waits for that while it's unbuilt (one folder, one branch).
+- **A follow-up**, or any job that can't take parts: a normal New job run that carries `relation`, checked
+  (`relation_param`) and written on the created job (`record_relation`). The earlier job is unchanged; it lists the
+  follow-up under Related work. **Make a separate job** in Left for later is linked the same way.
+
+Not built: a button to mark one job as superseding another (the field, sync and display exist), and the small-defect
+cases of the requirements' table (fixed inside a part's own iterations, as today). Not checked in a real browser.

@@ -1509,10 +1509,43 @@ def outcome_base(root: Path, job: dict[str, Any]) -> str:
     return ""
 
 
-def add_fix_part(runtime: Path, parent_job: dict[str, Any], title: str, problem: str, criteria: list[str]) -> str:
+def part_refusal(runtime: Path, job: dict[str, Any]) -> str:
+    """Why `job` can't take a new required part, or "" when it can (outcome-first A.4: newly found work)."""
+    from orchestrator import job_lineage
+    if str(job.get("status") or "") in ("completed", "archived", "discarded") or job.get("archived"):
+        return "It's finished, and stays finished: new work is a follow-up."
+    if job.get("type") == "coverage":
+        return "It's a tests-only job, so it can't own changes to the product: new work is a separate job."
+    if len(job_lineage.ancestors(Path(runtime), job)) >= MAX_LEVELS - 1:
+        return f"It's already {MAX_LEVELS} levels down, so it can't have parts of its own."
+    return ""
+
+
+def add_required_part(runtime: Path, parent_job: dict[str, Any], title: str, summary: str) -> str:
+    """Work the person decided is needed for `parent_job`'s outcome (A.4): their decision amends its scope on record (a new
+    requirement, `added_by: person`, so final verification runs again) and a new part owns it. A job without parts yet
+    becomes its own Part 1 first, owning its requirements. The part waits for that Part 1 while it's being built (one
+    folder, one branch). Returns the part's id; the caller saves `parent_job`."""
+    spec = parent_job["spec"] = parent_job.get("spec") if isinstance(parent_job.get("spec"), dict) else {}
+    reqs = spec["functional_requirements"] = spec.get("functional_requirements") if isinstance(spec.get("functional_requirements"), list) else []
+    taken = {int(m.group(1)) for r in reqs if isinstance(r, dict) and (m := re.fullmatch(r"R-(\d+)", str(r.get("id") or "")))}
+    rid = f"R-{max(taken, default=0) + 1}"
+    reqs.append({"id": rid, "text": title[:300], "added_by": "person", "added_at": datetime.now().isoformat(timespec="seconds")})
+    from orchestrator import job_parts
+    if not job_parts.has_parts(parent_job) and not parent_job.get("story"):
+        parent_job["story"] = {"id": "own", "title": parent_job.get("title") or "", "slice": "Now",
+                               "covers": [str(r.get("id")) for r in reqs if isinstance(r, dict) and r.get("id") and r.get("id") != rid]}
+    waits = [str(parent_job.get("job_id"))] if parent_job.get("story") and str(parent_job.get("status") or "") != "completed" else []
+    description = (f"# Part: {title}\n\n{summary}\n\nAdded to `{parent_job.get('job_id')}` ({parent_job.get('title')}) as {rid}: "
+                   "the person decided it is needed for that job's outcome.\n")
+    return add_fix_part(runtime, parent_job, title, summary, [title], covers=[rid], depends_on=waits, description=description)
+
+
+def add_fix_part(runtime: Path, parent_job: dict[str, Any], title: str, problem: str, criteria: list[str],
+                 covers: list[str] | None = None, depends_on: list[str] | None = None, description: str = "") -> str:
     """A new part of `parent_job` that fixes what final verification found (decision: a failure is fixed by a part,
     never by a builder run on the job itself). It waits for nothing and is planned like any ready part. Returns its id;
-    the caller saves `parent_job`."""
+    the caller saves `parent_job`. `covers`, `depends_on` and `description`: a required part instead (add_required_part)."""
     runtime = Path(runtime)
     folder = runtime / "jobs"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1526,9 +1559,11 @@ def add_fix_part(runtime: Path, parent_job: dict[str, Any], title: str, problem:
         "job_id": job_id, "type": "epic", "title": title[:80], "summary": problem[:400], "status": "backlog",
         "parent_job_id": parent_job.get("job_id"), "deferred_from": parent_job.get("job_id"),
         "feature": parent_job.get("feature") or None,
-        "story": {"id": f"fix-{job_id[-6:]}", "title": title[:80], "slice": "Next", "covers": [], "acceptance_criteria": criteria},
-        "description": (f"# Fix: {title}\n\nFinal verification of `{parent_job.get('job_id')}` ({parent_job.get('title')}) found:\n\n"
-                        f"{problem}\n\nDone when:\n" + "".join(f"- {c}\n" for c in criteria)),
+        "story": {"id": f"{'part' if covers else 'fix'}-{job_id[-6:]}", "title": title[:80], "slice": "Next", "covers": list(covers or []),
+                  "acceptance_criteria": criteria},
+        "description": (description or f"# Fix: {title}\n\nFinal verification of `{parent_job.get('job_id')}` ({parent_job.get('title')}) found:\n\n"
+                        f"{problem}\n\n") + "Done when:\n" + "".join(f"- {c}\n" for c in criteria),
+        **({"depends_on": list(depends_on)} if depends_on else {}),
         "created_at": now.isoformat(timespec="seconds"), "updated_at": now.isoformat(timespec="seconds"),
     }
     private_files.write_json(folder / f"{job_id}.json", record, indent=2)
