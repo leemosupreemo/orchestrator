@@ -102,9 +102,13 @@ class SshShell:
     target: str
     repo_path: str
 
+    def command(self, command: str, folder: str) -> str:
+        # Noninteractive SSH on macOS omits Homebrew and Docker from PATH.
+        return f'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.docker/bin"; cd {shlex.quote(folder)} && {command}'
+
     def run(self, command: str, cwd: str, timeout: int) -> tuple[int, str, bool]:
         folder = f"{self.repo_path.rstrip('/')}/{cwd}" if cwd not in ("", ".") else self.repo_path
-        remote = f"cd {shlex.quote(folder)} && {command}"
+        remote = self.command(command, folder)
         try:
             done = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", self.target, remote], capture_output=True,
                                   text=True, timeout=timeout, check=False)
@@ -542,6 +546,10 @@ def status(server: dict[str, Any], shell: Shell, *, docker: bool | None = None) 
     last = (output.strip().splitlines() or ["docker compose didn't answer"])[-1][:200]
     if not timed_out and _COMPOSE_FILE_ERROR.search(output or ""):
         # Docker answered and has nothing of this server's: it is offline, and its settings are why it can't be asked more.
+        from orchestrator.profile_server import supported
+        if supported(server):
+            return {"state": "stopped", "containers": [], "setup_available": True,
+                    "message": "Set up this profile server once on this computer to launch it."}
         return {"state": "stopped", "containers": [],
                 "message": settings_message(server) or f"Docker Compose can't use {server.get('file') or 'the Compose file'} as set up on this computer: {last}"}
     return {"state": "unreachable", "containers": [], "message": last}

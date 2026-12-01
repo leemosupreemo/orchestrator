@@ -899,7 +899,7 @@ end of the server's output) and, on Home, a link to **App delivery**.
 **Nothing is deleted.** It only starts, restarts and stops containers: never `down`, `-v` or `prune`, so data stays.
 Environment values in compose files, such as passwords, are never read or shown.
 
-**A server started by a script.** Some compose files leave settings blank (`${NAVMESH_DIR}`, a password) for a setup script to fill in, such as `tools/setup-profile-server.py`. On a computer where that script hasn't started the server, Docker can't read the file, so the card says which settings are missing and which script supplies them ("start this server with that script, not from here") instead of Docker's own error. Where the script did start it, the card still finds it through Docker and shows it running, and Restart and Stop work.
+**First-time DAoC profile setup.** On the Servers card, select the computer and choose **Set up profile server**. Confirm **Set up and launch** to create its development database. Orchestrator checks that computer and its configured peers for a baseline snapshot and the profile image, copies missing inputs over SSH, validates the snapshot, and runs the project's setup script. Existing profile data blocks a fresh restore. Once provisioned, use the usual launch, stop and restart controls.
 
 **Starting it for a build.** Tick **Also start it when I send a build** and **Send build** makes sure the server is running
 first: it starts it if needed, waits until it is healthy, and only then builds and sends. If the server won't come up,

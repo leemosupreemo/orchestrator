@@ -448,7 +448,8 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(shell.run("docker compose up -d", "srv/inner", 30), (0, "ok\n", False))
         self.assertEqual(calls[0][:5], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"])
         self.assertEqual(calls[0][5], "me@air.local")
-        self.assertEqual(calls[0][6], "cd /Users/me/game/srv/inner && docker compose up -d")
+        self.assertTrue(calls[0][6].endswith("cd /Users/me/game/srv/inner && docker compose up -d"))
+        self.assertIn("/opt/homebrew/bin", calls[0][6])
 
     def test_this_computer_is_used_for_local_machines_and_incomplete_ssh_machines(self):
         for machine in (None, {"execution_mode": "local"}, {"execution_mode": "ssh", "ssh_target": "x"}, {"execution_mode": "ssh", "repo_path": "/x"}):

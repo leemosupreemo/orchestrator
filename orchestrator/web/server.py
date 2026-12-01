@@ -131,11 +131,11 @@ HOSTED_ORIGINS = account.HOSTED_ORIGINS
 # change who has access, see or change secrets and credentials, add folders from the disk, or run free-form tools.
 OWNER_SOURCES = ("git", "account", "environment")
 OWNER_ONLY_CONFIG = {"keys", "email", "analytics", "webhook", "desktop", "allowed-email", "firebase", "fleet", "role-prompts"}
-OWNER_ONLY_ACTIONS = {"server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment", "signing_import", "signing_secure", "signing_copy", "console", "wizard", "config_menu", "ai_connect", "package_update", "worker_install", "sync_fleet", "fleet_llm_check", "update_local",
+OWNER_ONLY_ACTIONS = {"server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment", "signing_import", "signing_secure", "signing_copy", "console", "wizard", "config_menu", "ai_connect", "package_update", "worker_install", "sync_fleet", "fleet_llm_check", "update_local",
                       "update_fleet", "test_email", "logs_setup", "deliver", "distribute", "ai_review_terminal"}  # it bills the owner's Claude account
 NON_AI_SESSION_ACTIONS = {
     "setup_environment", "install_tool",
-    "server_start", "server_stop", "server_restart", "server_install_docker",
+    "server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker",
     "build", "test", "test_suite", "test_plan",
     "git_pull", "git_push", "git_checkout", "stash_checkout", "git_new_branch",
     "signing_import", "signing_secure", "signing_copy",
@@ -7690,6 +7690,7 @@ ACTIONS: dict[str, Action] = {
     "test_command": Action("Run test command", lambda p, r: orchestrator_argv("run-tests", "--", _name(p, "name")), fields=["name"]),
     "test_probe": Action("Check tests", lambda p, r: orchestrator_argv("script", "job_actions.py", "probe",
                          *(["--group", _name(p, "group")] if p.get("group") and p.get("group") != "all" else [])), fields=["group"]),
+    "server_setup_profile": Action("Set up profile server", lambda p, r: build_server_argv("setup-profile", p), fields=["id", "machine"]),
     "server_start": Action("Start server", lambda p, r: build_server_argv("start", p), fields=["id", "machine"]),
     "server_stop": Action("Stop server", lambda p, r: build_server_argv("stop", p), fields=["id", "machine"]),
     "server_restart": Action("Restart server", lambda p, r: build_server_argv("restart", p), fields=["id", "machine"]),

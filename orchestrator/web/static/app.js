@@ -9945,7 +9945,9 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
       ? `<button type="button" class="btn small primary" data-server-action="install_docker">Install Docker</button>`
       : up
         ? `<button type="button" class="btn small" data-server-action="restart">Restart</button><button type="button" class="btn small icon-only danger" data-server-action="stop" aria-label="Stop server" title="Stop server"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-stop"/></svg></button>`
-        : `<button type="button" class="btn small primary" data-server-action="start">Launch server</button>`)
+        : st.setup_available
+          ? `<button type="button" class="btn small primary" data-server-action="setup_profile">Set up profile server</button>`
+          : `<button type="button" class="btn small primary" data-server-action="start">Launch server</button>`)
     : "";
   return `<div class="server-card-wrap" data-server="${esc(sv.id)}">
     <div class="card-h">
@@ -10220,6 +10222,9 @@ async function confirmServerAction(action, server, whereLabel) {
   if (action === "install_docker") {
     return formDialog("Docker isn't installed", `<p>Docker isn't installed on <strong>${esc(where)}</strong>, so this server can't start yet. Would you like to install it now?</p>
       <p class="muted">Installs <strong>Colima</strong>, <strong>Docker CLI</strong>, and <strong>Docker Compose</strong> via Homebrew (~700 MB download, including the lightweight Linux VM) and starts Docker automatically — no Docker Desktop or password needed.</p>`, "Install Docker", { compact: true });
+  }
+  if (action === "setup_profile") {
+    return formDialog("Set up profile server?", `<p>Create the development database on <strong>${esc(where)}</strong> from a validated baseline and start the server. Missing snapshot and image files are copied from a configured project computer over SSH.</p>`, "Set up and launch", { compact: true });
   }
   const verb = { start: "Start", stop: "Stop", restart: "Restart" }[action];
   const command = { start: "docker compose up -d", stop: "docker compose stop", restart: "docker compose restart" }[action];
@@ -18297,7 +18302,7 @@ function runStatus(r, vc = null) {
     "console", "distribute", "deliver"
   ]);
   const omitModelsActions = new Set([
-    "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment",
+    "server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment",
     "build", "test", "test_suite", "test_plan",
     "git_pull", "git_push", "git_checkout", "stash_checkout", "git_new_branch",
     "logs_pull", "logs_tail", "logs_setup",
@@ -18369,7 +18374,7 @@ function runStatus(r, vc = null) {
     : "";
   const found = !r.running && r.result?.headline ? r.result : null; // what the run found, read from its output
   const showFound = Boolean(found && !guidance?.fromResult && (done || !guidance || found.details?.length)); // failed tests are already in the summary on top // a failure with guidance and nothing more to add would only repeat it
-  const isServerAction = ["server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
+  const isServerAction = ["server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
   const rawHeaderText = showFound && found?.headline ? found.headline : headlineLabel;
   const headerText = isServerAction
     ? String(rawHeaderText)

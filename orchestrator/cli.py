@@ -2327,6 +2327,19 @@ def server_command(args: argparse.Namespace) -> int:
                 print(f"    {c['service']}: {c['state']}{' / ' + c['health'] if c['health'] else ''}")
             if result["message"]:
                 print(f"    {result['message']}")
+        elif args.action == "setup-profile":
+            from orchestrator import profile_server
+            peers = [servers.LocalShell(config.root)] if isinstance(shell, servers.SshShell) else []
+            for name in _known_machine_names(config):
+                peer = servers.shell_for(config.root, _machine_named(config, name))
+                if isinstance(peer, servers.SshShell) and peer != shell and peer not in peers:
+                    peers.append(peer)
+            try:
+                profile_server.provision(server, shell, peers)
+            except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                print(f"Setup stopped: {exc}")
+                return 1
+            print("Profile server is running.")
         elif args.action == "logs":
             print(servers.logs(server, shell))
         else:
@@ -2866,7 +2879,7 @@ def _main(argv: list[str] | None = None) -> int:
     check_config_parser = subparsers.add_parser("check-config")
     check_config_parser.add_argument("--project", help="Recent project name or project root path")
     server_parser = subparsers.add_parser("server", help="Docker servers: status, start, stop, restart, logs or install-docker, here or on another computer")
-    server_parser.add_argument("action", choices=["status", "start", "stop", "restart", "logs", "install-docker"])
+    server_parser.add_argument("action", choices=["status", "start", "stop", "restart", "logs", "install-docker", "setup-profile"])
     server_parser.add_argument("server", nargs="?", help="Server id (see `server status`); optional when the project has one")
     server_parser.add_argument("--machine", help="A computer from machines.json (default: this one)")
     server_parser.add_argument("--project", help="Recent project name or project root path")
