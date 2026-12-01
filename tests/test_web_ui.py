@@ -8630,7 +8630,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         route = server[server.index('parts[2] == "models"'):][:1400]
         self.assertIn("job.pop(role, None)", route)
         self.assertIn("if role not in body:", route)
-        self.assertIn('if "free_only" in body:', route)
+        self.assertIn('if "free_only" in body or project_free_only(root):', route)
 
     def test_delete_job_dialog_flow_defined(self):
         start = self.source.index("async delete_job(params)")
@@ -9322,8 +9322,7 @@ class SetupActionEndpointTests(ServerTestCase):
 
         with patch("orchestrator.project_setup.models_ready_here", return_value=["opencode/big-pickle", "claude-sonnet-4-6"]), \
              patch("orchestrator.scripts.model_registry.get_free_models", return_value=[free_model]), \
-             patch("orchestrator.scripts.model_registry.get_model", side_effect=lambda mid: lookup.get(mid)), \
-             patch("orchestrator.scripts.llm.get_model", side_effect=lambda mid: lookup.get(mid)):
+             patch("orchestrator.scripts.model_registry.get_model", side_effect=lambda mid: lookup.get(mid)):
             res, data = self.request("POST", "/api/jobs/j-free/models",
                                      body={"planner": "claude-sonnet-4-6", "builder": "opencode/big-pickle", "free_only": True},
                                      headers=UI_HEADERS)

@@ -3317,6 +3317,43 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def project_free_only(root: Path) -> bool:
+    """The project-wide Use free AI only (Configuration › AI): every new job is free-only and stays so, Ask AI offers Free
+    only, and project-level model calls (job chat, the alignment check, Continue's reading) use free models."""
+    try:
+        return read_settings(root).get("free_only") is True
+    except Exception:
+        return False
+
+
+def only_free_models(allowed: Any) -> bool:
+    """`allowed` is a non-empty list of models that are all free (cost 0), as llm._is_free_only_allowlist decides; read from
+    the model registry directly, which imports on its own (orchestrator.scripts.llm needs the scripts folder on sys.path)."""
+    from orchestrator.scripts.model_registry import get_model
+    metas = [m for mid in (allowed or []) if (m := get_model(str(mid)))]
+    return bool(metas) and all(m.cost_factor == 0.0 for m in metas)
+
+
+def free_models_allowed(root: Path, job: dict[str, Any] | None = None) -> list[str] | None:
+    """The models a project-level or job-level model call may use when free AI only applies (the project's switch, or a job
+    allowed only free models); None when it doesn't apply. An empty list: it applies and no free model is ready here."""
+    if not (project_free_only(root) or (job and only_free_models(job.get("allowed_models")))):
+        return None
+    from orchestrator import intake
+    from orchestrator.project_setup import models_ready_here
+    from orchestrator.scripts.model_registry import get_free_models
+    ready = set(models_ready_here(root))
+    return intake.prefer_hosted([m.id for m in get_free_models() if m.id in ready])
+
+
+def free_only_tiers(root: Path, tiers: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Ask AI's tiers; in a free-only project, Balanced and Complex aren't offered (and the server refuses them)."""
+    if not project_free_only(root):
+        return tiers
+    return {tid: t if tid == "free" else {**t, "available": False, "reason": "This project uses free AI only (Configuration › AI)."}
+            for tid, t in tiers.items()}
+
+
 def run_outcome_notice(root: Path, run: dict[str, Any]) -> dict[str, str] | None:
     """What a run that finished well means for its job's outcome, for the push notification (notifier.Tracker): a final
     check that passed is the outcome verified; a build that left its job ready for review is "Part 2 built", "Part 1
@@ -5620,7 +5657,7 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         argv.append("--no-dispatch")
     if params.get("yolo"):
         argv.append("--yolo")
-    if params.get("free"):
+    if params.get("free") or project_free_only(root):  # a free-only project makes every new job free-only
         argv.append("--free")
     if params.get("is_orchestrator_improvement") or params.get("tag") == "improve_orchestrator":
         params["_tag"] = "improve_orchestrator"
@@ -6638,6 +6675,7 @@ def config_state(root: Path) -> dict[str, Any]:
         "webhook": {"set": bool(settings.get("notification_webhook")), "host": notifier.host_of(settings.get("notification_webhook", "")),
                     "paused": bool(settings.get("notification_webhook_paused"))},
         "desktop_notifications": settings.get("desktop_notifications", True) is not False,
+        "free_only": settings.get("free_only") is True,  # the project-wide Use free AI only (project_free_only)
         "archived": archived_jobs(root),
         "docs": [{k: v for k, v in d.items() if k != "path"} for d in doc_entries(root)],
         "instructions": [{"cli": cli, "file": f, "exists": (root / f).is_file()} for cli, f in INSTRUCTION_FILES.items()],
@@ -6802,6 +6840,13 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             settings["desktop_notifications"] = False
         else:
             settings.pop("desktop_notifications", None)
+    elif part == "free-only":
+        # Use free AI only, for the whole project: every new job is free-only, a job can't be switched off it, Ask AI offers
+        # Free only, and project-level checks use free models (project_free_only)
+        if body.get("enabled") is True:
+            settings["free_only"] = True
+        else:
+            settings.pop("free_only", None)
     elif part == "allowed-email":
         op = _choice(body, "op", ["add", "remove"])
         address = _text(body, "email", required=True, limit=254).lower()
@@ -9484,7 +9529,7 @@ class UIHandler(BaseHTTPRequestHandler):
             shortcut = str(body.get("shortcut") or "freestyle")
             shown = [str(c) for c in (body.get("shown") or []) if isinstance(c, str)][:20]
             allow: list[str] | None = None
-            if body.get("free"):
+            if body.get("free") or project_free_only(root):
                 from orchestrator.project_setup import models_ready_here
                 from orchestrator.scripts.model_registry import get_free_models
                 ready = set(models_ready_here(root))
@@ -10273,10 +10318,13 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError("There's no architecture to check against yet.")
             prompt = architecture.audit_prompt(record, architecture.evidence(root), recent_job_changes(root))
             version = str(record.get("version") or "")
+            allow = free_models_allowed(root)  # a free-only project checks with free models only
+            if allow == []:
+                raise UIError("This project uses free AI only, and no free model is ready on this computer.")
 
             def audit_work() -> dict[str, Any]:
                 try:
-                    found = architecture.parse_audit(self._model_call(root, prompt, timeout=240), version,
+                    found = architecture.parse_audit(self._model_call(root, prompt, timeout=240, allow=allow), version,
                                                      datetime.now().isoformat(timespec="seconds"))
                 except ValueError as exc:
                     raise UIError(f"The alignment check couldn't be read: {exc}", HTTPStatus.BAD_GATEWAY)
@@ -10522,11 +10570,10 @@ class UIHandler(BaseHTTPRequestHandler):
                     job[role] = choice
                 else:
                     job.pop(role, None)  # sent empty: back to the project's choice
-            if "free_only" in body:
+            if "free_only" in body or project_free_only(root):
                 from orchestrator.project_setup import models_ready_here
-                from orchestrator.scripts import llm
                 from orchestrator.scripts.model_registry import get_free_models, get_model
-                if bool(body.get("free_only")):
+                if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
                     ready_here = set(models_ready_here(root))
                     free_ids = [m.id for m in get_free_models() if m.id in ready_here]
                     if not free_ids:
@@ -10537,16 +10584,15 @@ class UIHandler(BaseHTTPRequestHandler):
                         meta = get_model(picked) if picked else None
                         if picked and (meta is None or meta.cost_factor != 0.0):
                             job.pop(role, None)
-                elif llm._is_free_only_allowlist(job.get("allowed_models")):
+                elif only_free_models(job.get("allowed_models")):
                     job.pop("allowed_models", None)
             write_json_file(job_path, job)
-            from orchestrator.scripts import llm
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
-                        "allowed_models": job.get("allowed_models"), "free_only": llm._is_free_only_allowlist(job.get("allowed_models"))})
+                        "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
         elif method == "GET" and parts == ["chat"]:
             # Ask AI on Home: the conversation, and which model each of Free, Balanced and Complex would use here.
             models = project_chat.ready_models(root)
-            tiers = project_chat.chat_tiers(models)
+            tiers = free_only_tiers(root, project_chat.chat_tiers(models))
             self._json({"messages": project_chat.messages(root), "tiers": tiers, "default": project_chat.default_tier(tiers),
                         "needs_check": project_chat.needs_check(tiers),
                         "problems": project_chat.provider_problems(models)})  # providers left out of every tier, and what to do about each
@@ -10562,7 +10608,7 @@ class UIHandler(BaseHTTPRequestHandler):
             tier = str(body.get("tier") or "")
             try:
                 question = project_chat.check_question(str(body.get("message") or ""))
-                tiers = project_chat.chat_tiers(project_chat.ready_models(root))
+                tiers = free_only_tiers(root, project_chat.chat_tiers(project_chat.ready_models(root)))
                 if tier not in project_chat.TIERS or not tiers[tier]["available"]:
                     raise project_chat.ChatError((tiers.get(tier) or {}).get("reason") or "Choose Free, Balanced or Complex.")
             except project_chat.ChatError as exc:
@@ -10582,8 +10628,13 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "chat":
             job_path = resolve_job_path(root, parts[1])
 
+            chat_job = read_json_file(job_path)
+            allow = free_models_allowed(root, chat_job)  # a free-only job (or project) chats with free models only
+            if allow == []:  # an empty list would mean "any model" to _model_call: refuse instead
+                raise UIError("This job uses free AI only, and no free model is ready on this computer.")
+
             def llm(prompt: str, model: str) -> str:
-                return self._model_call(root, prompt, model)
+                return self._model_call(root, prompt, model, allow=allow)
 
             try:
                 thread = job_chat.ask(job_path, str(self._body().get("message") or ""), llm, root, read_json_file, write_json_file)

@@ -188,8 +188,10 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
                      "behaviour). Judge architectural coherence too: logic duplicated between parts, a contract between parts that "
                      "doesn't hold, and departures from the approved architecture are Blockers.\n\n## Acceptance criteria\n" + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
     review_job = folder / "final_review_job.json"
+    # The job's model limits come along (a free-only job's final review stays free; review_ready reads allowed_models)
     write_json(review_job, {"job_id": f"{job['job_id']}_final", "title": f"Final review: {job.get('title')}",
-                            "plan": {"acceptance_criteria": wanted}})
+                            "plan": {"acceptance_criteria": wanted},
+                            **({"allowed_models": list(job["allowed_models"])} if job.get("allowed_models") else {})})
     reviewer = str(job.get("reviewer") or job.get("planner") or "")
     argv = [sys.executable, str(SCRIPTS_DIR / "review_ready.py"), "--branch", commit, "--base", base, "--brief-file", str(brief),
             "--job-file", str(review_job)] + (["--reviewer", reviewer] if reviewer else [])

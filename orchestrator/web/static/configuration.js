@@ -431,6 +431,7 @@
       sub: ai.any_ready ? "" : "Install and connect an AI tool to plan, build, and review jobs.",
       html: `<div class="configuration-page">
         ${problemCard}
+        ${owner ? freeOnlyCard(state) : ""}
         ${available && owner && !ai.any_ready ? `<section class="card configuration-card ai-free-card"><div class="card-b row between align-center gap-12 wrap">
           <div class="stack gap-4"><strong>Start with a free AI</strong>
             <span class="muted">One click: Orchestrator installs OpenCode and turns on its free models. No account, card or terminal needed.</span></div>
@@ -512,6 +513,20 @@
   }
 
   // A notification on the Mac that runs the worker, when a job finishes.
+  // Use free AI only, for the whole project (server.project_free_only): one switch instead of a box on every job.
+  function freeOnlyCard(state) {
+    const on = state.free_only === true;
+    return `<section class="card configuration-card" id="free-only" data-owner-only>
+          <div class="card-h"><h2>Use free AI only</h2>
+            <button type="button" class="btn small" data-config-action="free-only-toggle" data-enabled="${on ? "1" : "0"}">${on ? "Turn off" : "Turn on"}</button></div>
+          <div class="card-b stack">
+            <strong>${on ? "On for this project" : "Off"}</strong>
+            <span class="muted">${on ? "Every new job uses free models only and can't be switched off it; Ask AI offers Free only; job chat and the architecture check use free models. Jobs made before keep their own choice."
+              : "Turn on to keep the whole project on free models: every new job, Ask AI, job chat and the architecture check. Each job can also be set on its own (Use free AI only)."}</span>
+          </div>
+        </section>`;
+  }
+
   function desktopCard(state) {
     const on = state.desktop_notifications !== false;
     return `<section class="card configuration-card" id="desktop-alerts" data-owner-only>

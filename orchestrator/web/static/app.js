@@ -4139,7 +4139,7 @@ async function openAskAi(opts = {}) {
     return;
   }
   messages = data.messages || [];
-  let saved = ""; try { saved = localStorage.getItem(ASK_AI_TIER_KEY) || ""; } catch { /* no storage: use the default */ }
+  let saved = opts.tier || ""; try { saved = saved || localStorage.getItem(ASK_AI_TIER_KEY) || ""; } catch { /* no storage: use the default */ }
   const checkBox = dlg.querySelector(".ask-ai-check");
   const drawTiers = (checking = false) => {
     const current = tiersBox.querySelector("input:checked")?.value || saved;
@@ -9226,6 +9226,8 @@ pages.new = async (_, query) => {
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
   let contextGroups = [];
   try { contextGroups = (await api("new-job/context-files")).groups || []; } catch { /* older server: uploads only */ }
+  let projectFreeOnly = false;  // Use free AI only for the whole project (Configuration): every new job is free-only
+  try { projectFreeOnly = (await api("config")).free_only === true; } catch { /* older server: the box decides */ }
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
   const skipKey = `orchestrator_skip_discovery:${state.project?.root || ""}`;
@@ -9549,7 +9551,7 @@ pages.new = async (_, query) => {
       ${featureSelect()}
       <div class="autopilot-option stack gap-8">
         <label class="check risky"><input type="checkbox" name="yolo"><span><strong>YOLO (Autopilot)</strong><small>Runs without confirmations or review pauses.</small></span></label>
-        <label class="check"><input type="checkbox" name="free"><span><strong>Use free AI only</strong><small>Only uses free models and never falls back to paid ones.</small></span></label>
+        <label class="check"><input type="checkbox" name="free"${projectFreeOnly ? " checked disabled" : ""}><span><strong>Use free AI only</strong><small>${projectFreeOnly ? "On for this whole project (Configuration › AI)." : "Only uses free models and never falls back to paid ones."}</small></span></label>
       </div>
       <details class="advanced"><summary>Advanced</summary>
         <div class="stack">
@@ -9694,7 +9696,7 @@ pages.new = async (_, query) => {
         try { links = JSON.parse(form().elements.links?.value || "[]"); } catch { /* none */ }
         const f = new FormData(form());
         const v = st.v;
-        const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free"),
+        const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
           feature: f.get("feature") || "", links, files: mine().filter((u) => u.source !== "project").map((u) => u.path),
           project_files: mine().filter((u) => u.source === "project").map((u) => u.path) };
         Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen
@@ -9721,7 +9723,8 @@ pages.new = async (_, query) => {
         }
         dropDraft();  // it's being sent now; a run that doesn't finish is offered again on Home (pending_requests)
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
-          openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000) });
+          openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000),
+                      ...(f.has("free") || projectFreeOnly ? { tier: "free" } : {}) });   // free AI only stays free in Ask AI
           return;
         }
         if (read) { params.intake = read.intake; if (read.title) params.title = read.title; }  // the server routes it (intake.route)
@@ -14925,6 +14928,10 @@ pages.config = async (args = []) => {
           if (action.startsWith("email-")) await handleEmailAction(action, button, email);
           else if (action.startsWith("chat-")) await handleChatAction(action, button);
           else if (action.startsWith("device-")) await handleDeviceAction(action);
+          else if (action === "free-only-toggle") {
+            const turningOff = button.dataset.enabled === "1";
+            await runConfigMutation(button, {part: "free-only", body: {enabled: !turningOff}}, turningOff ? "Free AI only is off for this project." : "This project now uses free AI only.");
+          }
           else if (action === "desktop-toggle") {
             const turningOff = button.dataset.enabled === "1";
             await runConfigMutation(button, {part: "desktop", body: {enabled: !turningOff}}, turningOff ? "Mac notifications are off." : "Mac notifications are on.");
