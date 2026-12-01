@@ -379,7 +379,7 @@ class AutorespondTests(unittest.TestCase):
 
     def test_the_planner_builder_and_page_use_it(self):
         worker = (ROOT_DIR / "orchestrator" / "scripts" / "worker_run.py").read_text(encoding="utf-8")
-        self.assertEqual(worker.count("if can_autorespond(job):  # YOLO"), 2)  # one task, and each task of a plan
+        self.assertEqual(worker.count("answer_without_person("), 3)  # one task, each task of a plan, a parallel wave (routed, then YOLO)
         planner = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
         self.assertIn('auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})', planner)
         app = (ROOT_DIR / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")

@@ -6669,11 +6669,15 @@ function clarificationThread(history) {
       <div class="clarify-msg clarify-ai">${questionHtml}</div>
     </div>${answer ? `
     <div class="clarify-row is-you">
-      <span class="clarify-who">${h.auto ? "🤖 Answered for you (YOLO)" : "You"}</span>
+      <span class="clarify-who">${h.routed ? `↪️ Answered without stopping (${esc(ROUTED_KIND_LABEL[h.routed] || h.routed)})` : h.auto ? "🤖 Answered for you (YOLO)" : "You"}</span>
       <div class="clarify-msg clarify-you${h.auto ? " clarify-auto" : ""}">${paragraphs(answer)}</div>
     </div>` : ""}`;
   }).join("");
 }
+
+// Questions an agent asked that needed no person (common.route_question): what kind they were, as the conversation says.
+const ROUTED_KIND_LABEL = { permission: "it asked whether to carry on", evidence: "it asked for a check Orchestrator runs itself",
+  technical: "a technical choice the code settles" };
 
 // YOLO answered the AI's questions for the person: said in the job's hero, with the count against the limit.
 // Continued here from a computer that left uncommitted work (wip_backup.py backs it up to a hidden ref on origin): offer to
@@ -6719,7 +6723,7 @@ document.addEventListener("click", async (e) => {
 });
 
 function autoresponseNote(job) {
-  const auto = (job.clarification_history || []).filter((h) => h.auto);
+  const auto = (job.clarification_history || []).filter((h) => h.auto && !h.routed);  // routed answers aren't YOLO's
   if (!auto.length) return "";
   return `<span class="pill attention autoresponse-note" title="YOLO auto-answered ${auto.length} question${auto.length === 1 ? "" : "s"} to keep the job going (up to 3 per job before waiting for you)">🤖 ${auto.length} auto-answered</span>`;
 }
@@ -8620,7 +8624,7 @@ pages.job = async ([id]) => {
         const pairs = [...(job.clarification_history || [])];
         if (s.question) pairs.push({ question: s.question, answer: reply?.answer?.value?.trim() || "" });
         const text = `# ${s.title || s.id} — AI Chat\n\n` + pairs.map((h) =>
-          `### AI\n\n${h.question || ""}` + (h.answer ? `\n\n### ${h.auto ? "Answered for you (YOLO)" : "You"}\n\n${h.answer}` : "")
+          `### AI\n\n${h.question || ""}` + (h.answer ? `\n\n### ${h.routed ? "Answered without stopping" : h.auto ? "Answered for you (YOLO)" : "You"}\n\n${h.answer}` : "")
         ).join("\n\n---\n\n") + "\n";
         if (btn.dataset.clarifyExport === "copy") {
           await navigator.clipboard.writeText(text);

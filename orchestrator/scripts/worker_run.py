@@ -48,8 +48,7 @@ from common import (
     print_phase,
     read_json,
     record_clarification,
-    autorespond,
-    can_autorespond,
+    answer_without_person,
     run,
     run_shell,
     slugify,
@@ -1339,8 +1338,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(temp_job_path, resume=False))
                         break
                     except BuilderClarificationNeeded as clarification:
-                        if can_autorespond(job):  # YOLO: nobody is waiting to answer, so answer for them and keep going
-                            answer = autorespond(job, clarification.question, "builder")
+                        # a question that needs no person (route_question), or YOLO's autoresponse: answer it and keep going
+                        if (answer := answer_without_person(job, clarification.question, "builder")) is not None:
                             record_clarification(task_job, clarification.question, answer)
                             task_job["clarification_history"][-1].update(auto=True, asker="builder")
                             job["status"] = task_job["status"] = "executing"
@@ -1514,9 +1513,10 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     build_ok, test_ok, _summary_path, task_output = unpack_builder_result(run_builder(job_path, resume=resume))
                     break
                 except BuilderClarificationNeeded as clarification:
-                    if can_autorespond(job):  # YOLO: nobody is waiting to answer, so answer for them and keep going
-                        job = read_json(job_path)  # the builder marked it as waiting on a question
-                        autorespond(job, clarification.question, "builder")
+                    fresh = read_json(job_path)  # the builder marked it as waiting on a question
+                    # a question that needs no person (route_question), or YOLO's autoresponse: answer it and keep going
+                    if answer_without_person(fresh, clarification.question, "builder") is not None:
+                        job = fresh
                         job["status"] = "executing"
                         write_json(job_path, job)
                         resume = False
@@ -2765,8 +2765,7 @@ def execute_parallel_task_wave(
 
         if err is not None:
             if isinstance(err, BuilderClarificationNeeded):
-                if can_autorespond(job):
-                    answer = autorespond(job, err.question, "builder")
+                if (answer := answer_without_person(job, err.question, "builder")) is not None:
                     record_clarification(t_job, err.question, answer)
                     t_job["clarification_history"][-1].update(auto=True, asker="builder")
                     job["status"] = t_job["status"] = "executing"

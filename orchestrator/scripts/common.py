@@ -240,8 +240,83 @@ def auto_answer(question: str) -> str:
 
 
 def can_autorespond(job: dict[str, Any]) -> bool:
-    """A YOLO job that hasn't used up its autoresponses."""
-    return is_yolo_job(job) and len([e for e in job.get("clarification_history") or [] if isinstance(e, dict) and e.get("auto")]) < MAX_AUTO_RESPONSES
+    """A YOLO job that hasn't used up its autoresponses (answers routed by kind, below, don't count against them)."""
+    return is_yolo_job(job) and len([e for e in job.get("clarification_history") or []
+                                     if isinstance(e, dict) and e.get("auto") and not e.get("routed")]) < MAX_AUTO_RESPONSES
+
+
+# ---- Questions routed by kind (persistent execution, slice 1: docs/superpowers/specs/2026-12-01-persistent-execution-design.md)
+# An agent's question doesn't always need a person. Asking permission to go on, or for someone to test by hand, is answered
+# "carry on" (Orchestrator runs the build and tests itself); a technical choice the code can settle is the agent's to make. A
+# decision that is high-impact or costly to reverse (risk_engine.classify_decision_risk) always goes to the person, in YOLO
+# too. Anything else is as before: the person, or YOLO's autoresponse. Routed answers have their own budget, and a question
+# already answered that way goes to the person rather than being answered again.
+MAX_ROUTED_ANSWERS = 5
+ROUTE_PERMISSION = re.compile(
+    r"\b(?:should|shall|may|can|could)\s+i\s+(?:now\s+|then\s+)?(?:continue|proceed|go\s+ahead|start|begin|implement|apply|make\s+(?:these|the|this)|"
+    r"keep\s+going|carry\s+on|finish|move\s+on|do\s+(?:that|this|it))"
+    r"|\b(?:do|would)\s+you\s+(?:want|like)\s+me\s+to\s+(?:continue|proceed|go\s+ahead|implement|apply|start|finish|carry\s+on|make|do)"
+    r"|\blet\s+me\s+know\s+(?:if|whether)\s+(?:i\s+should|you(?:'d|\s+would)\s+like\s+me\s+to)\s+(?:continue|proceed|go\s+ahead)"
+    r"|\b(?:is\s+it|would\s+it\s+be)\s+(?:ok|okay|alright|fine)\s+(?:if\s+i|to)\s+(?:proceed|continue|go\s+ahead|implement)"
+    r"|\bshall\s+we\s+(?:continue|proceed)|\bready\s+to\s+proceed\b|\bproceed\s+with\s+(?:the\s+)?(?:implementation|changes|plan)\s*\?", re.I)
+ROUTE_EVIDENCE = re.compile(
+    r"\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:test|try|verify|check|confirm|run|validate)\b"
+    r"|\bmanual(?:ly)?\s+(?:test|testing|verification|check|qa)\b|\b(?:test|verify|check)\s+(?:it\s+|this\s+)?manually\b"
+    r"|\bplease\s+(?:test|verify|confirm|try\s+it)\b|\bon\s+(?:a|your|the)\s+(?:real\s+)?(?:device|phone|simulator|emulator)\b", re.I)
+ROUTE_TECHNICAL = re.compile(
+    r"\b(?:which|what)\s+(?:file|files|module|function|method|class|helper|name|naming|library|pattern|approach|test\s+framework|"
+    r"data\s+structure|folder|directory)\b|\bshould\s+i\s+(?:use|reuse|create|add|put|name|extract|refactor|split|write)\b"
+    r"|\b(?:existing|already\s+exist|current\s+implementation|reuse)\b", re.I)
+ROUTED_ANSWERS = {
+    "permission": "Yes: carry on and finish the task. You don't need permission to do what the plan asks; stop only if something "
+                  "outside the plan or a decision only a person can make comes up.",
+    "evidence": "Carry on and finish the task: Orchestrator builds the project and runs its tests when you're done. Write anything "
+                "that only a person can check (on a device, by eye) in your summary instead of waiting for it.",
+    "technical": "Decide this yourself from the existing code, the approved architecture and the plan: prefer the pattern the code "
+                 "already uses and the smallest change that meets the task, note the choice in your summary, and carry on.",
+}
+
+
+def _question_key(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))[:300]
+
+
+def route_question(question: str) -> dict[str, Any]:
+    """{"kind", "action": continue | decide | ask, "answer"} for an agent's question. Material decisions (high impact, or
+    costly to reverse) are always "ask", whatever else the question says."""
+    from orchestrator import risk_engine
+    text = str(question or "")
+    risk = risk_engine.classify_decision_risk({"question": text})
+    if risk.get("impact") == "high" or risk.get("reversibility") == "costly":
+        kind = "architecture" if risk.get("reversibility") == "costly" else "product"
+        return {"kind": kind, "action": "ask", "answer": "", "material": True}
+    if ROUTE_PERMISSION.search(text):
+        return {"kind": "permission", "action": "continue", "answer": ROUTED_ANSWERS["permission"], "material": False}
+    if ROUTE_EVIDENCE.search(text):
+        return {"kind": "evidence", "action": "continue", "answer": ROUTED_ANSWERS["evidence"], "material": False}
+    if ROUTE_TECHNICAL.search(text) or risk.get("resolvable_by") == "repo_inspection":
+        return {"kind": "technical", "action": "decide", "answer": ROUTED_ANSWERS["technical"], "material": False}
+    return {"kind": "question", "action": "ask", "answer": "", "material": False}
+
+
+def answer_without_person(job: dict[str, Any], question: str, asker: str) -> str | None:
+    """The answer to an agent's question that doesn't need the person (route_question, then YOLO's autoresponse), recorded on
+    the job; None when the person must answer. Bounded: MAX_ROUTED_ANSWERS routed answers a job, and never the same question
+    twice; a material decision never gets an automatic answer, in YOLO either."""
+    route = route_question(question)
+    history = [e for e in job.get("clarification_history") or [] if isinstance(e, dict)]
+    routed = [e for e in history if e.get("routed")]
+    seen = {_question_key(e.get("question")) for e in routed}
+    if route["action"] != "ask" and len(routed) < MAX_ROUTED_ANSWERS and _question_key(question) not in seen:
+        record_clarification(job, question, route["answer"])
+        job["clarification_history"][-1].update(auto=True, asker=asker, routed=route["kind"])
+        print(f"\n↪️  The {asker} asked \"{str(question)[:200]}\" ({route['kind']}): answered without stopping. "
+              f"\"{route['answer'][:120]}…\"\n", flush=True)
+        return route["answer"]
+    if route["material"]:
+        print(f"\n⏸️  A {route['kind']} decision that is high-impact or costly to reverse: waiting for you.\n", flush=True)
+        return None
+    return autorespond(job, question, asker) if can_autorespond(job) else None
 
 
 def autorespond(job: dict[str, Any], question: str, asker: str) -> str:
