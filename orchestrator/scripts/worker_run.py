@@ -1967,6 +1967,20 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         job = read_json(job_path)
         review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+        if review_outcome.get("architectural"):
+            # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
+            # back to planning with the reviewer's findings, and the person decides (also in YOLO: a change of approach is theirs).
+            job["architectural_findings"] = list(review_outcome["architectural"])
+            job["status"] = "human-needed"
+            job["last_error"] = ("The review found the approach itself is wrong, so it wasn't patched: "
+                                 + "; ".join(review_outcome["architectural"][:3]) + ". Re-plan it with these findings.")
+            job["worker_pid"] = None
+            job["updated_at"] = now_iso()
+            write_json(job_path, job)
+            update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+            send_notifications(job, "Job Paused: the approach needs re-planning",
+                               f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
+            return
         if review_outcome.get("needs_changes"):
             attempts = int(job.get("review_fix_attempts") or 0)
             if attempts < 1:

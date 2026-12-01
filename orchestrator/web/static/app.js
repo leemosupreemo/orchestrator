@@ -3775,7 +3775,9 @@ function checkpointRowHtml(c, jobId) {
   if (!c.decision) return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="muted">Looking at the finished parts…</span></li>`;
   const findings = (c.findings || []).map((f) => `<li><span class="pill ${f.severity === "blocker" ? "attention" : "neutral"}">${esc(f.severity)}</span> ${esc(f.recommendation)}${
     (f.evidence || []).length ? ` <span class="muted">(${esc(f.evidence.join(", "))})</span>` : ""}</li>`).join("");
-  const actions = c.needs_person && jobId ? `${outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")} <button type="button" class="btn small" ${typeof act === "function" ? act("revise", { job: jobId }) : ""}>Revise remaining parts…</button>` : "";
+  const button = (action, label) => ` <button type="button" class="btn small" ${typeof act === "function" ? act(action, { job: jobId }) : ""}>${esc(label)}</button>`;
+  const actions = c.needs_person && jobId ? `${c.decision === "correct_implementation" ? button("fix_part", "Make a part to fix it") : ""}${
+    outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}` : "";
   const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
     findings ? `<li class="part-row"><details class="fold"><summary class="linklike muted">Findings (${(c.findings || []).length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;

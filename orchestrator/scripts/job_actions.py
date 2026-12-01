@@ -240,6 +240,47 @@ def approve(path: Path) -> int:
     return run_script("schedule_job.py", [str(path)])
 
 
+def fix_part_from_checkpoint(path: Path, job: dict[str, Any], checkpoint: dict[str, Any]) -> int:
+    """The architect's checkpoint said a finished part's code must be fixed first (oversight slice 3/4): its findings become
+    a new part's "done when" (so the fix is judged against the findings, not just a passing build), and the checkpoint is
+    resolved by that part, so the parts it held can go on once it's complete."""
+    from orchestrator import living_spec, oversight
+    runtime = path.parent.parent if path.parent.name == "jobs" else path.parent.parent.parent
+    if kind := living_spec.nonproduction_kind(runtime, job):
+        print(f"Can't make a part to fix it: this is a {kind} job, or part of one. Make a separate job for it.")
+        return 1
+    findings = [f for f in checkpoint.get("findings") or [] if isinstance(f, dict)]
+    criteria = [str(f.get("recommendation")) for f in findings if f.get("severity") in ("blocker", "major") and f.get("recommendation")]
+    problem = (checkpoint.get("summary") or "The architect's checkpoint found a problem in a finished part.") + "\n\n" + "\n".join(
+        f"- {f.get('recommendation')} ({', '.join(f.get('evidence') or [])})" for f in findings)
+    held = oversight.held_parts(job)
+    part_id = living_spec.add_fix_part(runtime, job, "Fix what the architect's checkpoint found", problem, criteria)
+    for pid in held:  # the parts it held now wait for the fix instead of the person
+        held_path = runtime / "jobs" / f"{pid}.json"
+        if held_path.is_file() and (part := read_json(held_path)).get("status") == "backlog":
+            part["depends_on"] = list(dict.fromkeys(list(part.get("depends_on") or []) + [part_id]))
+            write_json(held_path, part)
+    oversight.resolve_checkpoint(job, f"A part was made to fix it ({part_id}).", now_iso())
+    write_json(path, job)
+    print(f"Made part {part_id} to fix what the checkpoint found; its plan is made automatically.")
+    return 0
+
+
+def replan_from_review(path: Path) -> int:
+    """Re-plan a job whose review found the approach itself wrong (worker_run: `architectural_findings`): the planner is told
+    those findings and re-plans, and the new plan goes through the Senior Architect and approval as any plan does."""
+    job = read_json(path)
+    findings = [str(f) for f in job.get("architectural_findings") or [] if str(f).strip()]
+    if not findings:
+        print("The review found no architectural problem to re-plan for.")
+        return 1
+    change = ("The review found the approach itself is wrong; re-plan so it no longer is:\n" + "\n".join(f"- {f}" for f in findings)
+              + "\nKeep the work that is already right; change the approach, not just the code.")
+    job.pop("architectural_findings", None)
+    write_json(path, job)
+    return revise(path, change, "", "")
+
+
 def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None) -> int:
     """The console's Revise Plan (handle_tweak_revise) without the prompts."""
     job = read_json(path)
@@ -656,6 +697,10 @@ def fix_part(path: Path) -> int:
     from orchestrator import living_spec
     job = read_json(path)
     record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
+    from orchestrator import oversight
+    last = oversight.last_checkpoint(job)
+    if record.get("result") != "failed" and last and oversight.needs_person(job) and last.get("decision") == "correct_implementation":
+        return fix_part_from_checkpoint(path, job, last)
     if record.get("result") != "failed":
         print("Final verification hasn't failed: there's nothing to fix.")
         return 1
@@ -690,7 +735,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, help_text in [("merge", "Merge the job's PR, clean up its branch and archive it"),
                             ("approve", "Accept architect suggestions, approve a design, or approve a plan"),
                             ("complete", "Archive a reviewed job that has no PR to merge"),
-                            ("fix-part", "Make a part that fixes what the job's final verification found")]:
+                            ("fix-part", "Make a part that fixes what the job's final verification found"),
+                            ("replan-from-review", "Re-plan a job whose review found the approach itself wrong")]:
         sub.add_parser(name, help=help_text).add_argument("job_file")
     for name, help_text in [("discard", "Revert the job's AI changes, delete its AI branch and archive it"),
                             ("delete", "Delete a job, optionally keeping code changes and branch")]:
@@ -760,6 +806,8 @@ def main(argv: list[str] | None = None) -> int:
         return complete(path)
     if args.action == "fix-part":
         return fix_part(path)
+    if args.action == "replan-from-review":
+        return replan_from_review(path)
     if args.action in ("discard", "delete"):
         return discard(path, keep_changes=bool(getattr(args, "keep_changes", False)))
     if args.action == "revise":

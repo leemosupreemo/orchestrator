@@ -21,6 +21,7 @@ Check:
 How to report:
 - Point to the file and line for each finding, and say what goes wrong and when. Leave out anything you cannot support from the diff.
 - Blockers must be fixed before merge: incorrect or insecure behavior, a missed acceptance criterion, or new behavior without tests.
+- Architectural problems are different: the approach itself is wrong, so patching this code won't fix it (it duplicates an existing subsystem, puts the logic in the wrong layer, departs from the approved architecture or the job above, or can't meet a criterion the way it's built). List each under "## Architectural problems" with the evidence and what approach would work instead, and not under Blockers: these go back to planning instead of to another fix of the same code.
 - Medium-risk concerns are likely to cause trouble later but do not stop the merge.
 - Minor suggestions are optional polish. Keep them few.
 - Write "None" for an empty section. Do not pad.
@@ -28,6 +29,7 @@ How to report:
 
 Return markdown with these sections:
 ## Blockers
+## Architectural problems
 ## Medium-risk concerns
 ## Minor suggestions
 ## Acceptance criteria

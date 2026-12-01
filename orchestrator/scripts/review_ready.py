@@ -118,6 +118,10 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         and re.sub(r"[\s.*`_-]+", "", blockers_body).lower() not in ("", "none", "na", "n/a")
     )
 
+    # Architectural problems: the approach is wrong, so they go back to planning, not to another fix of the same code
+    architectural = [l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
+                     if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")]
+
     unmet_criteria = [
         l.strip()
         for l in sections.get("acceptance criteria", [])
@@ -139,17 +143,20 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
     elif re.search(r"\bapprove\b", verdict_text, re.I):
         verdict = "approve"
 
-    needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria)
+    needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria or architectural)
     parts: list[str] = []
     if has_blockers:
         parts.append("Review blockers:\n" + blockers_body[:800])
     if unmet_criteria:
         parts.append("Unmet acceptance criteria:\n" + "\n".join(unmet_criteria)[:800])
+    if architectural:
+        parts.append("Architectural problems (re-plan, don't patch):\n" + "\n".join(f"- {a}" for a in architectural)[:800])
     if not parts and needs_changes:
         parts.append("Review requested changes:\n" + text[-1000:])
     return {
         "verdict": verdict or "unknown",
         "has_blockers": has_blockers,
+        "architectural": architectural[:8],
         "unmet_criteria": unmet_criteria,
         "met_criteria": met_criteria,
         "needs_changes": needs_changes,

@@ -1,0 +1,126 @@
+"""Architectural oversight, slice 4: corrective work goes where it can succeed (docs/superpowers/specs/2026-12-01-architectural-
+oversight-design.md). The reviewer reports architectural problems apart from implementation defects; a defect goes to the
+existing fix loop, a wrong approach goes back to planning (the person decides, YOLO too); a checkpoint's "fix a finished part"
+becomes a part whose done-when is the architect's findings, and the parts it held wait for it."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from orchestrator import oversight
+from tests import test_worker_run as harness
+from tests.test_parts_integrity import family
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))
+import review_ready  # noqa: E402
+
+worker = harness.worker
+REVIEW = """## Blockers
+None
+## Architectural problems
+- Duplicates LobbyStore in GameState (game.py:40); extend LobbyStore instead.
+## Acceptance criteria
+- Rejoin works: **Met** (game.py:52)
+## Verdict
+Request changes: the approach duplicates the lobby state.
+"""
+
+
+class ReviewTests(unittest.TestCase):
+    def test_architectural_problems_are_reported_apart_from_blockers(self):
+        got = review_ready.parse_review_outcome(REVIEW)
+        self.assertEqual(got["architectural"], ["Duplicates LobbyStore in GameState (game.py:40); extend LobbyStore instead."])
+        self.assertFalse(got["has_blockers"])
+        self.assertTrue(got["needs_changes"])
+        self.assertIn("Architectural problems (re-plan, don't patch)", got["feedback"])
+        self.assertEqual(review_ready.parse_review_outcome(REVIEW.replace("- Duplicates LobbyStore in GameState (game.py:40); extend LobbyStore instead.", "None"))["architectural"], [])
+        prompt = (ROOT / "orchestrator" / "prompts" / "reviewer.md").read_text()
+        self.assertIn("## Architectural problems", prompt)
+        self.assertIn("these go back to planning instead of to another fix of the same code", prompt)
+
+
+class WorkerTests(unittest.TestCase):
+    pipeline = harness.WorkerRunTests.pipeline
+
+    def setUp(self):
+        harness.WorkerRunTests.setUp(self)
+
+    def test_a_wrong_approach_goes_back_to_planning_not_to_another_fix(self):
+        outcome = {**review_ready.parse_review_outcome(REVIEW)}
+        with self.pipeline({"review_outcome": outcome, "yolo": True}) as (path, calls):
+            with patch.object(worker, "trigger_followup_iteration") as follow:
+                worker.execute_job(path)
+            follow.assert_not_called()                                         # no automated patch of the same code, YOLO or not
+            job = worker.read_json(path)
+        self.assertEqual(job["status"], "human-needed")
+        self.assertEqual(job["architectural_findings"], outcome["architectural"])
+        self.assertIn("the approach itself is wrong", job["last_error"])
+        self.assertEqual(calls["send_notifications"].call_args.args[1], "Job Paused: the approach needs re-planning")
+
+    def test_an_implementation_defect_still_goes_to_the_fix_loop(self):
+        outcome = {"verdict": "request_changes", "needs_changes": True, "has_blockers": True, "architectural": [], "feedback": "Fix X"}
+        with self.pipeline({"review_outcome": outcome}) as (path, calls):
+            with patch.object(worker, "trigger_followup_iteration") as follow:
+                worker.execute_job(path)
+            follow.assert_called_once()
+
+
+class ActionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.runtime = Path(tmp.name)
+        (self.runtime / "jobs").mkdir()
+
+    def save(self, job):
+        path = self.runtime / "jobs" / f"{job['job_id']}.json"
+        path.write_text(json.dumps(job))
+        return path
+
+    def test_re_planning_tells_the_planner_the_findings_and_clears_them(self):
+        from orchestrator.scripts import job_actions
+        path = self.save({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
+        with patch.object(job_actions, "revise", return_value=0) as revise:
+            self.assertEqual(job_actions.replan_from_review(path), 0)
+        self.assertIn("- Duplicates LobbyStore", revise.call_args.args[1])
+        self.assertIn("change the approach, not just the code", revise.call_args.args[1])
+        self.assertNotIn("architectural_findings", json.loads(path.read_text()))
+        self.assertEqual(job_actions.replan_from_review(path), 1)               # nothing left to re-plan for
+
+    def test_a_checkpoints_fix_a_finished_part_becomes_a_part_the_held_parts_wait_for(self):
+        from orchestrator.scripts import job_actions
+        jobs = family()
+        found = {"decision": "correct_implementation", "summary": "Part 2 duplicates the lobby state.",
+                 "findings": [{"id": "ARCH-001", "severity": "blocker", "affected_parts": ["p3"], "evidence": ["lobby.py:12"],
+                               "recommendation": "Reuse LobbyStore in Part 2.", "requirement_ids": ["R-2"]}]}
+        jobs["mp"]["checkpoints"] = [{"completed": ["p2", "p4"], **oversight.parse_checkpoint(found, ["p2", "p3", "p4"])}]
+        for job in jobs.values():
+            self.save(job)
+        path = self.runtime / "jobs" / "mp.json"
+        self.assertEqual(job_actions.fix_part(path), 0)
+        parent = json.loads(path.read_text())
+        fix_id = parent["deferred_job_ids"][-1]
+        fix = json.loads((self.runtime / "jobs" / f"{fix_id}.json").read_text())
+        self.assertEqual(fix["story"]["acceptance_criteria"], ["Reuse LobbyStore in Part 2."])   # judged against the finding
+        self.assertIn(fix_id, json.loads((self.runtime / "jobs" / "p3.json").read_text())["depends_on"])
+        self.assertIn(fix_id, parent["checkpoints"][-1]["resolved"]["reason"])
+        self.assertFalse(oversight.needs_person(parent))
+
+    def test_the_job_offers_the_right_next_step(self):
+        from orchestrator.web import server
+        st = server.job_state({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
+        self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
+        st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
+        self.assertEqual((st["label"], st["next"]["label"]), ("Architect still objects", "Go ahead with this plan"))
+        st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
+        self.assertEqual(st["next"]["label"], "Accept suggestions")
+        from orchestrator import job_sync
+        for field in ("checkpoints", "architectural_findings"):
+            self.assertIn(field, job_sync.EXTRA_JOB_FIELDS)
+
+
+if __name__ == "__main__":
+    unittest.main()

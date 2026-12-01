@@ -1071,7 +1071,17 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                      f"Waiting for “{waiting.get('title') or 'another job'}” to finish. One job works in the project folder at a time; "
                      "this one starts on its own after that.")
     verification = job.get("verification") or {}
+    if status == "human-needed" and job.get("architectural_findings"):  # the review found the approach wrong (oversight slice 4)
+        return state("needs_you", "attention", "Approach needs re-planning",
+                     "The review found the approach itself is wrong, so it wasn't patched: "
+                     + "; ".join(str(f) for f in job["architectural_findings"][:3]),
+                     "replan_review", "Re-plan with these findings")
     if status == "human-needed" and verification.get("status") in ("rejected", "concerns"):
+        from orchestrator import oversight
+        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: Approve goes ahead as it is
+            return state("needs_you", "attention", "Architect still objects",
+                         f"After one revision the architect still has {verification['status']}: {verification.get('comments') or 'see details'} "
+                         "Go ahead with this plan as it is, or revise it.", "approve", "Go ahead with this plan")
         return state("needs_you", "attention", "Review suggestions",
                      f"The architect has {verification['status']}: {verification.get('comments') or 'see details'}".strip(),
                      "approve", "Accept suggestions")
@@ -7599,6 +7609,8 @@ ACTIONS: dict[str, Action] = {
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
                           fields=["job"]),
+    "replan_review": Action("Re-plan with the review's findings",
+                            lambda p, r: orchestrator_argv("script", "job_actions.py", "replan-from-review", _job_path(p, r)), fields=["job"]),
     "checkpoint": Action("Architect checkpoint", lambda p, r: orchestrator_argv("script", "checkpoint.py", _any_job_path(p, r)),
                          fields=["job"]),
     "fix_part": Action("Make a part to fix it", lambda p, r: orchestrator_argv("script", "job_actions.py", "fix-part", _any_job_path(p, r)),

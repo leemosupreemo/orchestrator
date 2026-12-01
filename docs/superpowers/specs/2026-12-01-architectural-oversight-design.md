@@ -1,6 +1,6 @@
 # Architectural oversight: closing the Senior Architect loop
 
-Status: **Slices 1–3 built** (2026-12-01); slices 4–5 planned.
+Status: **Slices 1–4 built** (2026-12-01); slice 5 planned.
 
 Source: a review proposal (*Architectural Oversight — Implementation Requirements*, baseline `4c1d86e`) to extend the
 existing Senior Architect verification into a supervisory feedback loop, without a new agent framework, scheduler or
@@ -97,3 +97,16 @@ have (oversight review fixes: none under a mockup or tests job). Tests: `tests/t
 
 Not in this slice: "correct_implementation" doesn't make a fix part by itself (the person decides; a fix part from a checkpoint
 is slice 4's routing); YOLO doesn't resolve a blocker (never overridden automatically). Tests: `tests/test_checkpoints.py`.
+
+## Slice 4 as built
+
+- **Two kinds of problem** (`reviewer.md`, `review_ready.parse_review_outcome` → `architectural`): an approach that's wrong is
+  reported under *Architectural problems*, apart from implementation Blockers.
+- **Routing** (`worker_run`): implementation defects → the existing automated fix (`trigger_followup_iteration`, once);
+  architectural problems → the person, *Approach needs re-planning*, **Re-plan with these findings**
+  (`job_actions.replan_from_review` → `revise`). Never automatic, YOLO included.
+- **Checkpoint fixes** (`job_actions.fix_part_from_checkpoint`): a checkpoint's *fix a finished part first* becomes a part
+  whose done-when is the findings (its review must mark each Met, outcome-first A.2), the held parts wait for it, and the
+  checkpoint is resolved by it.
+
+Tests: `tests/test_corrective_routing.py`.
