@@ -3029,7 +3029,11 @@ def run_local(job_path: Path, resume: bool = False) -> int:
     this computer): in its own worktree when it builds alongside another job (parallel_jobs.py), otherwise in the project
     folder once no other job is using it (folder_lock)."""
     from orchestrator import admission, oversight, parallel_jobs
-    if not resume and (why := oversight.dispatch_block(read_json(Path(job_path)), ROOT)):  # its plan needs a current approval
+    try:
+        approval_job = read_json(Path(job_path))
+    except (OSError, ValueError):  # unreadable here: the worker itself says so
+        approval_job = {}
+    if why := oversight.dispatch_block(approval_job, ROOT, resuming=resume):  # its plan needs a current approval
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     warn_overlaps_elsewhere(Path(job_path))

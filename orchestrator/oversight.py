@@ -37,26 +37,51 @@ def _architecture_version(root: Path | None) -> str:
     return str(record.get("version") or "") if architecture.is_approved(record) else ""
 
 
-def fingerprint(plan: dict[str, Any] | None, spec: dict[str, Any] | None, root: Path | None = None) -> str:
-    """What an approval covers: the plan's tasks (title, description, files, criteria), the requirements and acceptance
-    criteria, and the approved architecture's version. Ordering and wording of anything else don't count."""
+FINGERPRINT_VERSION = 2   # 1: tasks, requirements, criteria, architecture; 2 adds what else was approved (below)
+
+
+def _texts(items: Any) -> list[str]:
+    return [str(i.get("text") if isinstance(i, dict) else i).strip() for i in items or [] if i]
+
+
+def fingerprint(plan: dict[str, Any] | None, spec: dict[str, Any] | None, root: Path | None = None,
+                job: dict[str, Any] | None = None, version: int = FINGERPRINT_VERSION) -> str:
+    """What an approval covers: the plan's tasks (title, description, files, criteria, tests), its test cases (title, type,
+    expected), its constraints, the requirements, acceptance criteria, non-goals and constraints of the spec, the job's
+    output scope and what it depends on, and the approved architecture's version. Ordering and wording of anything else,
+    and progress (which tasks are done, test-case status), don't count. Version 1 (approvals recorded before version 2)
+    covered tasks, requirements, criteria and the architecture only, and is checked that way."""
     plan = plan if isinstance(plan, dict) else {}
     spec = spec if isinstance(spec, dict) else {}
+    job = job if isinstance(job, dict) else {}
     tasks = []
     for t in plan.get("tasks") or []:
         if isinstance(t, dict):
-            tasks.append([str(t.get(k) or "") for k in ("title", "description")]
-                         + [sorted(str(x) for x in t.get("likely_files") or [] if x), [str(x) for x in t.get("acceptance_criteria") or []]])
+            entry = [str(t.get(k) or "") for k in ("title", "description")] + [
+                sorted(str(x) for x in t.get("likely_files") or [] if x), [str(x) for x in t.get("acceptance_criteria") or []]]
+            if version >= 2:
+                entry.append(sorted(str(x) for x in t.get("tests") or [] if x))
+            tasks.append(entry)
         else:
             tasks.append(str(t))
     reqs = sorted(f"{r.get('id')}:{r.get('text')}" for r in spec.get("functional_requirements") or [] if isinstance(r, dict))
     criteria = [str(c.get("text") if isinstance(c, dict) else c) for c in spec.get("acceptance_criteria") or plan.get("acceptance_criteria") or []]
-    payload = json.dumps([tasks, reqs, criteria, _architecture_version(root)], sort_keys=True, ensure_ascii=False)
+    parts: list[Any] = [tasks, reqs, criteria, _architecture_version(root)]
+    if version >= 2:
+        cases = sorted(json.dumps([str(c.get(k) or "") for k in ("title", "type", "expected")]) for c in plan.get("test_cases") or [] if isinstance(c, dict))
+        parts += [cases, sorted(_texts(plan.get("constraints"))), sorted(_texts(spec.get("non_goals"))), sorted(_texts(spec.get("constraints"))),
+                  str(job.get("output_scope") or ""), sorted(str(d) for d in job.get("depends_on") or [])]
+    payload = json.dumps(parts, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def job_fingerprint(job: dict[str, Any], root: Path | None = None) -> str:
-    return fingerprint(job.get("plan"), job.get("spec"), root)
+def job_fingerprint(job: dict[str, Any], root: Path | None = None, version: int = FINGERPRINT_VERSION) -> str:
+    return fingerprint(job.get("plan"), job.get("spec"), root, job, version)
+
+
+def _covers_now(record: dict[str, Any], job: dict[str, Any], root: Path | None) -> bool:
+    """Whether an approval or verification record still covers the job as it is now, by the version it was made with."""
+    return record.get("fingerprint") == job_fingerprint(job, root, int(record.get("fingerprint_version") or 1))
 
 
 def verification_state(job: dict[str, Any], root: Path | None = None) -> str:
@@ -69,30 +94,39 @@ def verification_state(job: dict[str, Any], root: Path | None = None) -> str:
     status = str(v.get("status") or "")
     if status not in ("approved", "concerns", "rejected", "unavailable"):
         return "unavailable"
-    if status == "approved" and v.get("fingerprint") and v["fingerprint"] != job_fingerprint(job, root):
+    if status == "approved" and v.get("fingerprint") and not _covers_now(v, job, root):
         return "stale"
     return status
 
 
 def approve(job: dict[str, Any], by: str, root: Path | None = None, now: str = "") -> dict[str, Any]:
     """Record who approved the plan as it is now (`plan_approval`): architect, gate or person."""
-    job["plan_approval"] = {"by": by, "fingerprint": job_fingerprint(job, root), **({"at": now} if now else {})}
+    job["plan_approval"] = {"by": by, "fingerprint": job_fingerprint(job, root), "fingerprint_version": FINGERPRINT_VERSION,
+                            **({"at": now} if now else {})}
     return job["plan_approval"]
 
 
-def dispatch_block(job: dict[str, Any], root: Path | None = None) -> str:
-    """Why this job can't start yet, or "". Only for a plan that needed the architect and hasn't started: it needs an
-    approval (architect, or the person) of the plan as it is now. Jobs that didn't need the architect, and jobs already
-    under way (a resume), are unaffected."""
-    if not job.get("verification_required") or job.get("completed_tasks") or str(job.get("status") or "") not in ("planned", "approved"):
+TERMINAL = ("completed", "archived", "discarded", "decomposed")
+
+
+def dispatch_block(job: dict[str, Any], root: Path | None = None, *, resuming: bool = False) -> str:
+    """Why this job can't start or carry on yet, or "". Only for a plan that needed the architect: before it starts it
+    needs an approval (architect, or the person) of the plan as it is now; once under way (a resume, `resuming`), a plan
+    changed since its approval (a consequential revision mid-run) needs approving again too. Jobs that didn't need the
+    architect, and a job under way whose approved plan hasn't changed, are unaffected."""
+    status = str(job.get("status") or "")
+    if not job.get("verification_required") or status in TERMINAL:
         return ""
+    started = bool(job.get("completed_tasks") or job.get("completed_task_indices")) or status not in ("planned", "approved")
     approval = job.get("plan_approval") if isinstance(job.get("plan_approval"), dict) else None
     if not approval:
+        if started:
+            return ""  # under way before approvals were recorded: nothing to compare against
         state = verification_state(job, root)
         if state == "unavailable":
             return "Its plan needed the Senior Architect's review, and no architect model was available. Approve it yourself to start it."
         return f"Its plan needed the Senior Architect's approval and has none ({state}). Approve it to start it."
-    if approval.get("fingerprint") != job_fingerprint(job, root):
+    if not _covers_now(approval, job, root):
         return "Its plan, requirements or the approved architecture changed after it was approved. Approve it again to start it."
     return ""
 

@@ -3381,7 +3381,7 @@ def oversight_view(root: Path, job: dict[str, Any]) -> dict[str, Any]:
     approval = job.get("plan_approval") if isinstance(job.get("plan_approval"), dict) else None
     return {"state": oversight.verification_state(job, root), "round": v.get("round"), "verifier": v.get("verifier_model") or "",
             "approved_by": (approval or {}).get("by") or "",
-            "approval_current": bool(approval) and approval.get("fingerprint") == oversight.job_fingerprint(job, root)}
+            "approval_current": bool(approval) and oversight._covers_now(approval, job, root)}
 
 
 def related_work(root: Path, job: dict[str, Any]) -> list[dict[str, Any]]:

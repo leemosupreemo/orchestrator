@@ -114,7 +114,7 @@ class ApprovalBindingTests(unittest.TestCase):
         self.assertEqual(oversight.verification_state({**j, "verification_required": True}), "unavailable")
         for status in ("concerns", "rejected", "approved"):
             self.assertEqual(oversight.verification_state({**j, "verification": {"status": status}}), status)
-        approved = {**j, "verification": {"status": "approved", "fingerprint": oversight.job_fingerprint(j)}}
+        approved = {**j, "verification": {"status": "approved", "fingerprint": oversight.job_fingerprint(j), "fingerprint_version": oversight.FINGERPRINT_VERSION}}
         self.assertEqual(oversight.verification_state(approved), "approved")
         approved["plan"] = {"tasks": ["changed"]}
         self.assertEqual(oversight.verification_state(approved), "stale")
@@ -126,7 +126,7 @@ class ApprovalBindingTests(unittest.TestCase):
         self.assertEqual(oversight.dispatch_block(j), "")
         j["plan"]["tasks"][0]["title"] = "B"                                                # edited after approval
         self.assertIn("changed after it was approved", oversight.dispatch_block(j))
-        self.assertEqual(oversight.dispatch_block({**j, "completed_tasks": [0]}), "")      # already under way: a resume
+        self.assertIn("changed after it was approved", oversight.dispatch_block({**j, "completed_tasks": [0]}, resuming=True))  # under way too (stabilization)
         self.assertEqual(oversight.dispatch_block(self.job()), "")                          # never needed the architect
 
     def test_dispatch_and_run_now_both_check(self):

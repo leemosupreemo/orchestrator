@@ -223,6 +223,11 @@ def approve(path: Path) -> int:
         write_json(path, job)
         return run_script("new_job.py", ["feature", "--no-dispatch", "--update", str(path)])
     if job.get("status") != "planned":
+        if oversight.dispatch_block(job, ROOT, resuming=True):  # under way, and its plan changed since it was approved
+            oversight.approve(job, "person", ROOT, now_iso())
+            write_json(path, job)
+            print("The changed plan is approved. Resume the job to carry on with it.\n")
+            return 0
         print(f"Nothing to approve: the job is '{job.get('status')}'.")
         return 1
     job["approved"] = True

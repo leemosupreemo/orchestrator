@@ -1533,8 +1533,6 @@ def main(args_override: list[str] | None = None) -> None:
             final_gate_state = "Plan gate · needs attention"
         print("[gate] " + json.dumps({"state": final_gate_state}), flush=True)
 
-        if isinstance(verification, dict) and verification.get("status") == "approved":
-            verification["fingerprint"] = oversight.fingerprint(plan, spec, ROOT)   # what it approved: stale after a material change
         job = existing_job or {}
         job.update({
             "job_id": job_id,
@@ -1595,6 +1593,9 @@ def main(args_override: list[str] | None = None) -> None:
         if existing_job and args.job_type == "feature":
             job["type"] = "feature-plan"
         
+        if isinstance(verification, dict) and verification.get("status") == "approved":
+            # what it approved, the job as recorded (plan, spec, scope, dependencies): stale after a material change
+            verification.update(fingerprint=oversight.job_fingerprint(job, ROOT), fingerprint_version=oversight.FINGERPRINT_VERSION)
         if scope_gate:
             job["scope_check"] = {"planner_said": scope_gate, "request": str(args.summary or "")[:20_000], "at": now_iso()}
         if clarification:
