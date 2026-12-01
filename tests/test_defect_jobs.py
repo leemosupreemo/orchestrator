@@ -45,11 +45,12 @@ class DefectJobTests(unittest.TestCase):
         self.assertIn("App/Extensions.swift", params["repro"])
         self.assertIn("func testCRLF() {}", params["spec"])
 
-    def test_the_bug_job_becomes_a_child_and_the_defect_points_at_it(self):
+    def test_the_bug_job_is_linked_as_found_there_not_made_a_part_and_the_defect_points_at_it(self):
         with mock.patch.object(server, "saved_integrations", return_value={}):
             server.link_defect_job(self.root, "p1", 0, self.jobs / "c1.json")
         child, parent = (json.loads((self.jobs / f"{n}.json").read_text()) for n in ("c1", "p1"))
-        self.assertEqual(child["parent_job_id"], "p1")
+        self.assertEqual(child["discovered_in"], "p1")
+        self.assertNotIn("parent_job_id", child)                    # a test-only job never becomes its parent
         self.assertEqual(parent["production_defects"][0]["bug_job"], "c1")
         self.assertEqual(parent["child_jobs"], [{"job_id": "c1", "kind": "defect"}])
         self.assertEqual(server.job_stub(self.root, "p1"), {"id": "p1", "title": "Audit tests"})
@@ -69,7 +70,7 @@ class DefectJobTests(unittest.TestCase):
                 mock.patch.object(integrations, "Jira", side_effect=lambda c: mock.Mock(create_child_bug=mock.Mock(side_effect=integrations.IntegrationError("no Sub-task type")))):
             server.link_defect_job(self.root, "p1", 0, self.jobs / "c1.json")
         child = json.loads((self.jobs / "c1.json").read_text())
-        self.assertEqual((child["parent_job_id"], child["jira_link_error"]), ("p1", "no Sub-task type"))
+        self.assertEqual((child["discovered_in"], child["jira_link_error"]), ("p1", "no Sub-task type"))
         self.assertNotIn("jira", json.loads((self.jobs / "p1.json").read_text())["production_defects"][0])
 
 

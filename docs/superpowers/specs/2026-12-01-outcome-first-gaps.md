@@ -1,6 +1,6 @@
 # Outcome-first: the gaps left after progressive decomposition and adaptive intake
 
-Status: **A.1, A.2 and A.3 built** (2026-12-01). The rest are planned slices. This records the requirements document *Adaptive job intake,
+Status: **A.1, A.2, A.3 and A.4's pages built** (2026-12-01); A.4's follow-up question is next. The rest are planned slices. This records the requirements document *Adaptive job intake,
 decomposition & outcome-first UX* (draft for review, baseline `b6a9652`) against the code as it stands, keeping only what
 isn't built yet. Already built and not repeated here: `2026-11-30-progressive-decomposition-design.md` (parts, waves,
 fulfilment, final verification, split by outcome, parts preview) and `2026-11-30-adaptive-intake-design.md` (all four
@@ -28,9 +28,9 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 
 | # | Gap | Slice |
 |---|---|---|
-| 11 | No "follow-up to", "discovered in" or "supersedes" links, and no Related work section | A.4 |
-| 12 | A parent's own plan, tasks and review show as the whole job's, not as a labelled Part 1 | A.4 |
-| 13 | A part's page has no "Part N of …" breadcrumb and doesn't show what it inherits | A.4 |
+| 11 | No "follow-up to", "discovered in" or "supersedes" links, and no Related work section | A.4 · **Fixed**: `job_lineage.RELATIONS`, Related work |
+| 12 | A parent's own plan, tasks and review show as the whole job's, not as a labelled Part 1 | A.4 · **Fixed**: `ownPartLabel` |
+| 13 | A part's page has no "Part N of …" breadcrumb and doesn't show what it inherits | A.4 · **Fixed**: `job_lineage.inherits` |
 | 14 | Discovered work isn't asked "required for this outcome, or a follow-up?" | A.4 |
 | 15 | Home is a flat list: parts are separate rows with "Part N of …", not grouped under their outcome | A.3 · **Fixed**: `homeGroups`, `homeGroupHtml` |
 
@@ -106,3 +106,25 @@ Not done here: reassigning a requirement to another part has no button; revising
 
 Not changed: Running now and Activity stay per run. Group actions (archive, YOLO) still act on single jobs; nothing
 cascades. Not checked in a real browser (mobile layout, keyboard, dark mode): no headless browser here.
+
+## A.4 (pages) as built
+
+- **Related work** (`job_lineage.RELATIONS`, `related`; `server.related_work`; `tests/test_related_work.py`): `discovered_in`,
+  `follow_up_to` and `supersedes` are job ids on the later job, synced between computers. The page lists them both ways
+  ("Found in" / "Found here", "Follow-up to" / "Follow-up", "Supersedes" / "Superseded by") with each job's state, in a
+  card apart from Parts that says it isn't part of the outcome; links out also show in the page header. A linked job not on
+  this computer is listed without a link.
+- **Found while testing** (gap found while building this): a bug job made from a Tests job's defect was saved as a *part*
+  of the Tests job (`parent_job_id`), so it read "Part of …", grouped under it on Home and inherited its context. It is
+  now `discovered_in`, as the requirements ask ("do not … automatically make the test job its parent"), and `parent_id`
+  ignores a `parent_job_id` equal to `discovered_in`. No earlier defect bug jobs were found on the Pro, so nothing is
+  migrated; one made before this still reads as a part.
+- **A part's page** (`job_lineage.inherits`, `server.part_inherits`): the header names the whole trail ("Part 3 of Lobby ·
+  in Multiplayer", replacement-aware, a missing job unlinked), and **From the job this is part of** lists the
+  requirements it owns with their text and the non-goals and constraints from every job above it. Checked on job 21's
+  nested parts.
+- **Part 1** (`ownPartLabel`): a job with parts (not a preview) titles its Plan, Tasks and Changes cards "Part 1 · …".
+  The title and Parts headline stay the whole outcome's. The storage model is unchanged (the parent still builds Part 1).
+
+Not in this commit: gap 14, asking whether newly found work is required for the outcome or a follow-up, and a way to make
+a follow-up or superseding job from a job's page (until then only defect bug jobs get a link automatically).

@@ -7439,6 +7439,43 @@ function planBriefItems(markdown, plan = {}) {
     });
 }
 
+// Related work (job_lineage.RELATIONS, outcome-first A.4): follow-ups, what a job found and what replaced it, each with its
+// state. It isn't part of the job's outcome, so it's listed apart from Parts and never counted there.
+function relatedWorkHtml(related) {
+  if (!related?.length) return "";
+  const rows = related.map((r) => `<li class="part-row">
+      <span class="part-name"><span class="muted">${esc(r.relation)}</span> · ${r.found ? `<a href="#/jobs/${encodeURIComponent(r.id)}">${esc(r.title)}</a>` : esc(r.title)}</span>
+      <span class="pill ${esc(r.tone || "neutral")}">${esc(r.label)}</span></li>`).join("");
+  return `<section class="card mb-16" id="job-related">
+    <div class="card-h"><h2>Related work</h2><span class="muted">Not part of this job's outcome</span></div>
+    <ul class="part-list card-b">${rows}</ul>
+  </section>`;
+}
+// Where a part sits: "Part 2 of Lobby · in Multiplayer", each a link (the trail is top first; nearest names the part).
+function partTrailHtml(trail) {
+  if (!trail?.length) return "";
+  const link = (t) => (t.missing ? esc(t.title) : `<a href="#/jobs/${encodeURIComponent(t.id)}">${esc(t.title)}</a>`);
+  const near = trail[trail.length - 1], outer = trail.slice(0, -1).reverse();
+  return `<span>${near.number ? `Part ${near.number}` : "Part"} of ${link(near)}${outer.map((t) => ` · in ${link(t)}`).join("")}</span>`;
+}
+// A part's page: what it carries from the jobs above it (job_lineage.inherits), so its scope is checked against them.
+function inheritsHtml(inh) {
+  if (!inh || !(inh.owns?.length || inh.non_goals?.length || inh.constraints?.length)) return "";
+  const list = (title, items) => (items.length ? `<div><div class="label">${esc(title)}</div><ul class="assumptions">${items.join("")}</ul></div>` : "");
+  return `<section class="card mb-16" id="job-inherits"><details class="fold"><summary class="card-h"><h2>From the job this is part of</h2></summary>
+    <div class="card-b stack">
+      ${list("Requirements this part owns", (inh.owns || []).map((r) => `<li>${esc(r.id)}${r.text ? ` · ${esc(r.text)}` : ""}</li>`))}
+      ${list("Not to be built (non-goals)", (inh.non_goals || []).map((t) => `<li>${esc(t)}</li>`))}
+      ${list("Constraints", (inh.constraints || []).map((t) => `<li>${esc(t)}</li>`))}
+    </div></details></section>`;
+}
+// A job with parts builds Part 1 itself: its plan, tasks and changes are that part's, not the whole job's.
+function ownPartLabel(parts) {
+  const own = !parts?.preview && (parts?.parts || []).find((p) => p.own);
+  return own ? `Part ${own.number || 1} · ` : "";
+}
+// ---- end job page links
+
 pages.job = async ([id]) => {
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
@@ -7949,8 +7986,9 @@ pages.job = async ([id]) => {
   const breakdownBadgeHtml = runBreakdown?.label
     ? `<span class="pill ${runBreakdown.parallel ? "working" : "neutral"} task-breakdown-pill" title="${esc(runBreakdown.reason || "")}">${esc(runBreakdown.label)}</span>`
     : "";
+  const ownPart = ownPartLabel(data.parts);  // "Part 1 · ": a job with parts builds its first part itself
   const tasksCardHtml = tasksTotal || (canEditPlan && !quickNoPlan) ? `<section class="card mb-16" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">
-    <div class="card-h"><h2>Tasks</h2><div class="row gap-8">${breakdownBadgeHtml}${tasksTotal ? `<span class="count">${tasksDone}/${tasksTotal} done</span>` : ""}</div></div>
+    <div class="card-h"><h2>${esc(ownPart)}Tasks</h2><div class="row gap-8">${breakdownBadgeHtml}${tasksTotal ? `<span class="count">${tasksDone}/${tasksTotal} done</span>` : ""}</div></div>
     <div class="list">${taskRowsHtml}</div>
     ${addTaskHtml}
   </section>` : "";
@@ -7961,7 +7999,7 @@ pages.job = async ([id]) => {
   const splitInstead = size.too_large && canSplinter;
   const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(splitInstead ? `${next.label} anyway` : next.label)}</button>` : "";
   const planCardHtml = `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="plan-section">
-      <div class="card-h"><h2>${size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : "The plan"}</h2>
+      <div class="card-h"><h2>${size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : `${ownPart}The plan`}</h2>
         <div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
           ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div></div>
       ${planBriefHtml}
@@ -8117,8 +8155,9 @@ pages.job = async ([id]) => {
   const isAutoImprove = Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator" || job.is_orchestrator_improvement || job.tag === "improve_orchestrator");
 
   const subParts = [
-    s.part_of ? `<span>${esc(partOfText(s).replace(/ of .*$/, ""))} of <a href="#/jobs/${encodeURIComponent(s.part_of.id)}">${esc(s.part_of.title)}</a></span>`
-      : data.parent ? `<span>Found by <a href="#/jobs/${encodeURIComponent(data.parent.id)}">${esc(data.parent.title)}</a></span>` : "",
+    data.inherits?.trail?.length ? partTrailHtml(data.inherits.trail)
+      : s.part_of ? `<span>${esc(partOfText(s).replace(/ of .*$/, ""))} of <a href="#/jobs/${encodeURIComponent(s.part_of.id)}">${esc(s.part_of.title)}</a></span>` : "",
+    ...(data.related || []).filter((r) => r.direction === "out").map((r) => `<span>${esc(r.relation)} ${r.found ? `<a href="#/jobs/${encodeURIComponent(r.id)}">${esc(r.title)}</a>` : esc(r.title)}</span>`),
     featureChip(s, featureName),
     ...(data.context?.ticket || []).map((t) => t.url
       ? `<a class="ticket-chip" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(`${t.source}: ${t.title}`)}">${esc(t.ref || t.title)} ↗</a>`
@@ -8319,10 +8358,12 @@ pages.job = async ([id]) => {
 
       <div class="job-body">
       ${partsSectionHtml(data.parts, id)}
+      ${inheritsHtml(data.inherits)}
+      ${relatedWorkHtml(data.related)}
       ${jobRunsCard(jobRuns, runRel, "")}
       ${!reviewingPlan ? tasksCardHtml : ""}
       ${!reviewingPlan ? `<section class="card mb-16" id="plan-section" tabindex="-1">
-        <div class="card-h"><h2>${s.status === "designing" ? "Design" : "Plan"}</h2>
+        <div class="card-h"><h2>${esc(ownPart)}${s.status === "designing" ? "Design" : "Plan"}</h2>
           ${job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : ""}</div>
         ${planBriefHtml}
       </section>` : ""}
@@ -8338,7 +8379,7 @@ pages.job = async ([id]) => {
       ${!reviewingPlan && planNotesHtml ? `<section class="card mb-16">${planNotesHtml}</section>` : ""}
 
       <section class="card mb-16" id="changes-section">
-        <div class="card-h"><h2>Changes</h2>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
+        <div class="card-h"><h2>${esc(ownPart)}Changes</h2>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
           ${(allFiles.length || changes?.diffstat) ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
         ${changeSummaryFull ? (typeof jobChangeSummaryHtml === "function" ? jobChangeSummaryHtml(changeSummaryFull) : `<div class="card-b card-b-split t-secondary"><strong>What changed:</strong> ${esc(changeSummaryFull)}</div>`) : ""}
         <div class="card-b delta-summary-line">

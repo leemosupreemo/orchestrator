@@ -3258,6 +3258,31 @@ def job_parts_view(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def related_work(root: Path, job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The job page's Related work (job_lineage.related): follow-ups, what it found and what replaced it, each with its
+    state. Never part of the job's outcome. A linked job that isn't on this computer is listed without a link."""
+    from orchestrator import job_lineage
+    jobs: dict[str, tuple[dict[str, Any], bool]] = {}
+    for folder, archived in ((jobs_dir(root) / "archive", True), (jobs_dir(root), False)):  # an active copy wins
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            if not re.search(r"_task_\d+$", path.stem) and isinstance(data := read_json_file(path), dict):
+                jobs[path.stem] = ({**data, "job_id": data.get("job_id") or path.stem}, archived)
+    out = []
+    for link in job_lineage.related(job, [j for j, _ in jobs.values()]):
+        other, archived = jobs.get(link["id"], (None, False))
+        st = job_state(other, root, archived=archived) if other else {"label": "Not on this computer", "tone": "neutral"}
+        out.append({**link, "title": (other or {}).get("title") or link["id"], "found": other is not None,
+                    "label": st["label"], "tone": st["tone"]})
+    return out
+
+
+def part_inherits(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
+    from orchestrator import job_lineage
+    if not job_lineage.parent_id(job):
+        return None
+    return job_lineage.inherits(job, job_lineage.finder(runtime_dir(root)))
+
+
 def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     path, job = _load_job_for_read(root, job_id)
     job = dict(job)
@@ -3354,6 +3379,8 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "problem": job_problem_for(job, out_dir),  # what needs fixing, in words, for a job waiting on a fix
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": job_parts_view(root, job),
+        "related": related_work(root, job),
+        "inherits": part_inherits(root, job),
         "parts_scope": living_spec.scope_message(job.get("spec")) if not job.get("parent_job_id") or job.get("status") != "backlog" else "",
         "pipeline": pipeline,
         "blockers": job_blockers(root, job),
@@ -6986,12 +7013,13 @@ def defect_bug_params(job: dict[str, Any], defect: dict[str, Any]) -> dict[str, 
 
 
 def link_defect_job(root: Path, parent_id: str, index: int, child_path: Path) -> None:
-    """Make the bug job a child of the job whose tests found it, and note on that job's defect which bug job came of it."""
+    """Link the bug job to the job whose tests found it (`discovered_in`: found there, not a part of it, so a test-only job
+    never becomes its parent), and note on that job's defect which bug job came of it."""
     parent_path = jobs_dir(root) / f"{parent_id}.json"
     child, parent = read_json_file(child_path), read_json_file(parent_path)
     if not child or not parent:
         return
-    child["parent_job_id"] = parent_id
+    child["discovered_in"] = parent_id
     write_json_file(child_path, child)
     defects = parent.get("production_defects") or []
     if 0 <= index < len(defects) and isinstance(defects[index], dict):

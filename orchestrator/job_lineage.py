@@ -25,7 +25,69 @@ SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,160}")
 
 
 def parent_id(job: dict[str, Any]) -> str:
-    return str(job.get("parent_job_id") or job.get("deferred_from") or "")
+    above = str(job.get("parent_job_id") or job.get("deferred_from") or "")
+    return "" if above and above == job.get("discovered_in") else above  # found by a job isn't part of it
+
+
+# Links that don't make a job part of another (outcome-first A.4): they never count towards its outcome. Each is a job id
+# on the later job: (field, what the later job says, what the earlier job says about it).
+RELATIONS = (
+    ("discovered_in", "Found in", "Found here"),        # a defect a Tests job (or a review, an investigation) found
+    ("follow_up_to", "Follow-up to", "Follow-up"),      # a later change, extension or repair; the earlier job stays done
+    ("supersedes", "Supersedes", "Superseded by"),       # replaces an earlier approach; changes its scope only by a decision
+)
+
+
+def related(job: dict[str, Any], others: Any) -> list[dict[str, str]]:
+    """The job's related work, links out first, then the jobs that name it: {"id", "relation", "field", "direction"}. A
+    link to itself, or to a job it is a part of, isn't related work."""
+    me = str(job.get("job_id") or "")
+    out: list[dict[str, str]] = []
+    for field, says, _ in RELATIONS:
+        target = job.get(field)
+        if isinstance(target, str) and SAFE_ID.fullmatch(target) and target != me:
+            out.append({"id": target, "relation": says, "field": field, "direction": "out"})
+    for other in others:
+        oid = str(other.get("job_id") or "") if isinstance(other, dict) else ""
+        for field, _, said in RELATIONS:
+            if oid and oid != me and other.get(field) == me:
+                out.append({"id": oid, "relation": said, "field": field, "direction": "in"})
+    seen: set[tuple[str, str]] = set()
+    return [r for r in out if (r["id"], r["field"]) not in seen and not seen.add((r["id"], r["field"]))]
+
+
+def inherits(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> dict[str, Any] | None:
+    """What a part's page shows it inherits: the jobs above it, top first, with its number in each ("trail"); the
+    requirements it owns, by id and text; the non-goals and constraints from every job above. None for a job that isn't
+    a part of another."""
+    from orchestrator import job_parts
+    trail: list[dict[str, Any]] = []
+    seen = {str(job.get("job_id") or "")}
+    current = job
+    while len(trail) < job_parts.DEPTH_LIMIT and (above := parent_id(current)) and above not in seen:
+        record = find(above)
+        if record is None:
+            trail.append({"id": above, "title": above, "number": None, "missing": True})
+            break
+        number = job_parts.numbers(record)
+        trail.append({"id": str(record.get("job_id") or above), "title": record.get("title") or above,
+                      "number": number.get(str(current.get("job_id") or "")) or number.get(str(current.get("replaces") or ""))})
+        seen.add(above)
+        current = record
+    if not trail:
+        return None
+    above_jobs = [find(t["id"]) or {} for t in trail]
+    parent_spec = _spec(above_jobs[0])
+    texts = {str(r.get("id")): str(r.get("text") or "") for r in parent_spec.get("functional_requirements") or []
+             if isinstance(r, dict) and r.get("id")}
+    covers = [str(c) for c in ((job.get("story") or {}).get("covers") or [])]
+    return {
+        "trail": list(reversed(trail)),
+        "owns": [{"id": c, "text": texts.get(c, "")} for c in covers],
+        "non_goals": list(dict.fromkeys(t for a in above_jobs for t in _texts(_spec(a).get("non_goals")))),
+        "constraints": list(dict.fromkeys(t for a in above_jobs for t in _texts(_spec(a).get("constraints"))
+                                          + _texts((a.get("plan") or {}).get("constraints")))),
+    }
 
 
 def find(runtime: Path, job_id: str) -> dict[str, Any] | None:
