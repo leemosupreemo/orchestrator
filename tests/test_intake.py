@@ -181,8 +181,85 @@ class InterpretWiringTests(unittest.TestCase):
 
     def test_skipping_questions_never_settles_what_the_job_may_change(self):
         self.assertIn('toast("Say what this job should make first: change the app, a mockup, or tests.", "warning")', self.page)
-        self.assertIn('if (scope === "mockup") params.type = "design";', self.page)
+        self.assertNotIn('params.type = "design"', self.page)                    # the server routes it (slice 4)
         self.assertIn('answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai"', self.page)
+
+
+class RouteTests(unittest.TestCase):
+    """Slice 4: the server picks the planner. A person's choice wins; the reading only sends a plain fix to the bug planner."""
+    FIX = {"classification": {"intent": ["fix"], "deliverable": "code", "disciplines": ["engineering"]}, "execution_scope": "production"}
+
+    def test_a_shortcut_always_wins(self):
+        for shortcut in ("feature", "bug", "design", "coverage", "quick"):
+            r = intake.route(shortcut, self.FIX)
+            self.assertEqual((r["type"], r["chosen_by"]), (shortcut, "person"))
+
+    def test_a_plain_fix_is_planned_as_a_bug_fix_and_says_why(self):
+        r = intake.route("freestyle", self.FIX)
+        self.assertEqual((r["type"], r["chosen_by"]), ("bug", "reading"))
+        self.assertIn("bug fix", r["reason"])
+
+    def test_the_reading_never_grants_a_nonproduction_or_quick_job(self):
+        for seen in ({"execution_scope": "mockup", "classification": {"intent": ["create"], "deliverable": "mockup"}},
+                     {"execution_scope": "tests", "classification": {"intent": ["improve"], "disciplines": ["testing"]}},
+                     {"classification": {"intent": ["fix"], "deliverable": "code", "disciplines": ["engineering", "design"]}, "execution_scope": "production"},
+                     {"classification": {"intent": ["fix", "create"], "deliverable": "code"}, "execution_scope": "production"},
+                     {"classification": {"intent": ["create"], "scope": "atomic change", "complexity": "low"}, "execution_scope": "production"},
+                     {}):
+            self.assertEqual(intake.route("freestyle", seen)["type"], "freestyle", seen)
+
+    def test_the_persons_answer_makes_a_mockup_or_tests_job(self):
+        said = [{"id": "execution_scope", "question": "What should this job make?", "answer": "A mockup only"}]
+        self.assertEqual(intake.route("freestyle", {"execution_scope": "mockup", "answers": said})["type"], "design")
+        self.assertEqual(intake.route("freestyle", {"execution_scope": "tests", "answers": said})["type"], "coverage")
+
+    def test_the_route_is_kept_on_the_job_and_checked(self):
+        kept = intake.clean_intake({"route": {"type": "bug", "chosen_by": "reading", "reason": "Read as a fix."}})
+        self.assertEqual(kept["route"], {"type": "bug", "chosen_by": "reading", "reason": "Read as a fix."})
+        self.assertNotIn("route", intake.clean_intake({"route": {"type": "rm -rf"}}))
+
+    def test_the_server_routes_before_composing_and_the_job_page_says_why(self):
+        import inspect
+        from pathlib import Path
+        from orchestrator.web import server
+        build = inspect.getsource(server.build_new_job)
+        self.assertLess(build.index('intake_seen["route"] = intake_mod.route(job_type, intake_seen)'), build.index("new_job_form.compose(job_type"))
+        js = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        self.assertIn("${intakeRouteHtml(job)}", js)
+        self.assertIn("const r = job?.intake?.route;", js)
+
+
+class RouteBuildTests(unittest.TestCase):
+    """build_new_job with a reading: the route decides the planner the CLI is started with."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".orchestrator").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def argv(self, params):
+        from orchestrator.web import server
+        return server.build_new_job(params, self.root)
+
+    def test_a_fix_read_by_continue_starts_the_bug_planner_and_keeps_the_route(self):
+        import json
+        from pathlib import Path
+        argv = self.argv({"type": "freestyle", "summary": "Fix the login crash", "intake": {**RouteTests.FIX, "answers": []}})
+        self.assertEqual(argv[argv.index("new_job.py") + 1], "bug")
+        self.assertNotIn("--freestyle", argv)
+        seen = json.loads(Path(argv[argv.index("--intake-file") + 1]).read_text())
+        self.assertEqual(seen["route"]["chosen_by"], "reading")
+
+    def test_without_a_reading_nothing_changes(self):
+        argv = self.argv({"type": "freestyle", "summary": "Fix the login crash"})
+        self.assertEqual(argv[argv.index("new_job.py") + 1], "feature")
+        self.assertIn("--freestyle", argv)
+        self.assertNotIn("--intake-file", argv)
 
 
 if __name__ == "__main__":

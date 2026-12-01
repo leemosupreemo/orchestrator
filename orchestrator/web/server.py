@@ -5297,6 +5297,13 @@ def project_context_files(root: Path, chosen: Any) -> list[tuple[str, str]]:
 
 def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     job_type = _choice(params, "type", JOB_TYPES, "freestyle")
+    # What Continue read and what the person answered (intake slices 3 and 4). The route is decided here, not on the page:
+    # a shortcut or the person's answer wins; the reading may only send a plain fix to the bug planner (intake.route).
+    from orchestrator import intake as intake_mod
+    intake_seen = intake_mod.clean_intake(params.get("intake"))
+    if intake_seen:
+        intake_seen["route"] = intake_mod.route(job_type, intake_seen)
+        job_type = intake_seen["route"]["type"]
     # The whole request, whatever the shortcut: the title is its first line (new_job_form.compose)
     summary_in = _text(params, "summary", required=True, limit=20_000)
     fields = {"summary": summary_in, "details": _text(params, "spec", limit=200_000), "repro": _text(params, "repro", limit=20_000),
@@ -5309,10 +5316,8 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     block, linked = context_for_new_job(root, _clean_links(params.get("links")))
     params["_linked"] = linked  # picked up by _start_run to record the links on the created job
     spec += block
-    # What Continue read and what the person answered (intake slice 3): in the spec, and handed to new_job.py so the
-    # answers count as already-asked questions and the reading is kept on the job.
-    from orchestrator import intake as intake_mod
-    intake_seen = intake_mod.clean_intake(params.get("intake"))
+    # The reading and answers go in the spec, and to new_job.py so the answers count as already-asked questions and the
+    # reading (with its route) is kept on the job.
     if intake_seen and (intake_seen["answers"] or intake_seen["classification"]):
         spec += "\n\n" + intake_mod.answers_block(intake_seen)
 

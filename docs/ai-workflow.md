@@ -12,7 +12,37 @@ Recommended flow:
 
 ## Adaptive Specification & Planning Workflow
 
-The default entry point in the web UI and `build_new_job` is **Freestyle ("Say it your way")**, which accepts anything from a short two-sentence request to a full PRD with acceptance criteria and file references.
+### Intake: the New job page
+
+The New job page takes one request and adds structure only when it helps (adaptive intake,
+`docs/superpowers/specs/2026-11-30-adaptive-intake-design.md`). Four parts, each optional for the person:
+
+1. **One request, context for any job** (`pages.new` in `app.js`: `CAPS`, `SHORTCUT_CAPS`). One box (20,000 characters
+   for every type; the title is its first line, `new_job_form.compose`). Shortcuts (Feature, Bug fix, Design, Tests,
+   Quick change) show their usual fields; **Add context** adds any of them to any job, and `new_job_form._other_context`
+   puts repro steps, a look and feel, an area and test cases into the spec of a job whose own spec has no place for
+   them. Only context on screen is sent. One attachment list for the whole request.
+2. **Instant suggestions** (`orchestrator/intake.py` `suggest`, `POST new-job/suggest`). Word rules, no AI, reusing
+   `risk_engine`'s patterns: up to three context chips (logs and repro for a crash, look and design link for a redesign,
+   area and test cases for tests, done-criteria and constraints for rankings, payments, sign-in or privacy), several
+   pasted bugs (offered as **Use Bug fix**), and the define-the-product nudge for new work. Nothing is added by itself.
+3. **One AI reading on Continue** (`intake.interpret_prompt` / `parse_interpretation`, `POST new-job/interpret`, a
+   background task). It returns a provisional classification (intent, disciplines, deliverable, scope, complexity,
+   risk, ambiguity), more context worth adding, the execution scope (production, mockup, tests, unclear) and at most
+   three optional questions; questions `risk_engine.classify_decision_risk` rates low-impact and easy to reverse are
+   dropped. It never plans. Free-only uses OpenCode's hosted free models when any are set up (`prefer_hosted`); an
+   unreadable reply is retried once; a failure creates the job as written. YOLO skips it. The answers reach planning
+   twice: as an ANSWERED BEFORE PLANNING block in the spec (`answers_block`) and, through `new_job.py --intake-file`,
+   as already-asked entries in `clarification_history` (`asker: "intake"`), so the freestyle question rounds start
+   after them. The reading is kept on the job as `job["intake"]`.
+4. **Routing** (`intake.route`, called in `build_new_job` before the spec is composed). A shortcut wins; then the
+   person's answer to *What should this job make?* (mockup → `design`, tests → `coverage`, the enforced non-production
+   types in `job_scope.py`); then the reading may send a plain fix (intent only `fix`, deliverable code, engineering or
+   testing only, production scope) to the `bug` planner; everything else is `freestyle`. The reading never produces a
+   non-production or `quick` job. `job["intake"]["route"]` (`type`, `chosen_by`: person, reading or default, `reason`)
+   is shown on the job page (`intakeRouteHtml`).
+
+With no shortcut and no reading, a request is planned **freestyle**: anything from a short two-sentence request to a full PRD with acceptance criteria and file references.
 
 ### Lifecycle Stages & Live Status Container
 

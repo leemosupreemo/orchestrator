@@ -268,6 +268,38 @@ def clean_intake(raw: Any) -> dict[str, Any]:
                       for k, allowed, many in (("intent", INTENTS, True), ("disciplines", DISCIPLINES, True), ("deliverable", DELIVERABLES, False),
                                                ("scope", SCOPES, False), ("complexity", LEVELS, False), ("risk", LEVELS, False),
                                                ("ambiguity", AMBIGUITY, False))}
-    return {"classification": {k: v for k, v in classification.items() if v}, "answers": answers,
+    kept = {"classification": {k: v for k, v in classification.items() if v}, "answers": answers,
             "execution_scope": _one(raw.get("execution_scope"), EXECUTION_SCOPES, ""),
             "summary": str(raw.get("summary") or "")[:200]}
+    r = raw.get("route")
+    if isinstance(r, dict) and r.get("type") in (*SHORTCUT_LABELS, "freestyle"):  # set by the server (route), kept on the job
+        kept["route"] = {"type": r["type"], "chosen_by": _one(r.get("chosen_by"), ("person", "reading", "default"), "default"),
+                         "reason": str(r.get("reason") or "")[:300]}
+    return kept
+
+
+# ---- Slice 4: routing --------------------------------------------------------------------------------------------------
+# Which planner a request goes to, decided on the server from what the person chose and what Continue read. A shortcut
+# or an answer from the person always wins. The reading only ever moves a request between production planners (a plain
+# fix goes to the bug planner): it never makes a mockup-only or tests-only job (those are permissions, so a person
+# chooses them) and never a quick change (that starts without a plan to approve). Anything else is planned freestyle.
+SHORTCUT_LABELS = {"feature": "Feature", "bug": "Bug fix", "design": "Design", "coverage": "Tests", "quick": "Quick change"}
+
+
+def route(shortcut: str, seen: dict[str, Any] | None) -> dict[str, str]:
+    """{"type", "chosen_by": person|reading|default, "reason"} for a New job request."""
+    seen = seen or {}
+    if shortcut in SHORTCUT_LABELS:
+        return {"type": shortcut, "chosen_by": "person", "reason": f"You chose {SHORTCUT_LABELS[shortcut]}."}
+    said = next((a for a in seen.get("answers") or [] if a.get("id") == "execution_scope"), None)
+    scope = seen.get("execution_scope")
+    if said and scope == "mockup":
+        return {"type": "design", "chosen_by": "person", "reason": "You said a mockup only, so it can't change the app's code."}
+    if said and scope == "tests":
+        return {"type": "coverage", "chosen_by": "person", "reason": "You said tests only, so it can't change the app's code."}
+    c = seen.get("classification") or {}
+    if (c.get("intent") == ["fix"] and c.get("deliverable") in ("code", "working product")
+            and set(c.get("disciplines") or []) <= {"engineering", "testing"} and scope in ("production", "")):
+        return {"type": "bug", "chosen_by": "reading",
+                "reason": "Continue read it as fixing something broken, so it's planned as a bug fix."}
+    return {"type": "freestyle", "chosen_by": "default", "reason": "Planned from your own words: no shortcut was chosen."}

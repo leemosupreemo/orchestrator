@@ -18,6 +18,8 @@ The orchestrator operates as a standalone CLI tool that can be integrated into a
 
 ## Adaptive Specification & Planning Architecture
 
+Before these stages, the New job page's intake (`orchestrator/intake.py`; `docs/ai-workflow.md`, *Intake*) may add context, a provisional reading and the person's answers to the request, and picks the planner (`intake.route`). It never plans.
+
 Every feature or freestyle request passes through four logical stages before implementation begins:
 
 1.  **Input Interpreter & Context Analyzer (`orchestrator/living_spec.py`)**:

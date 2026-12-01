@@ -5693,6 +5693,16 @@ if (typeof document !== "undefined") {
   });
 }
 
+// Why a job was planned the way it was (adaptive intake slice 4, intake.route): a shortcut, an answer, Continue's reading
+// of the request, or none of those. Shown on the job page; nothing for jobs made before intake existed.
+function intakeRouteHtml(job) {
+  const r = job?.intake?.route;
+  if (!r?.reason) return "";
+  const c = job.intake.classification || {};
+  const reading = [c.deliverable, (c.disciplines || []).join(" + "), c.scope].filter(Boolean).join(" · ");
+  return `<p class="muted mb-16 job-route-note">${esc(r.reason)}${reading ? ` <span class="t-secondary">First reading: ${esc(reading)}.</span>` : ""}</p>`;
+}
+
 // New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
 // (pending_requests.py), so it can be started again exactly as asked, YOLO and all.
 function unfinishedPlansHtml(requests) {
@@ -8117,6 +8127,7 @@ pages.job = async ([id]) => {
       ${defectsHtml}
       ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : data.blockers, data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
 
+      ${intakeRouteHtml(job)}
       ${clarifyCardHtml}
 
       ${(job.plan?.slice_warnings || []).length && !reviewingPlan ? `<section class="card mb-16"><div class="card-h"><h2>Plan check</h2></div><div class="card-b stack">
@@ -9228,8 +9239,8 @@ pages.new = async (_, query) => {
             const label = st.refine.scope_question.options.find((o) => o.value === scope)?.label || scope;
             intake.answers.unshift({ id: "execution_scope", question: st.refine.scope_question.question, answer: label, chosen: "option" });
             intake.execution_scope = scope;
-            if (scope === "mockup") params.type = "design";             // the person chose it: a mockup job can't change app code
-            if (scope === "tests") Object.assign(params, { type: "coverage", title: "Coverage expanding" });
+            // The server routes it (intake.route): a mockup or tests answer makes a Design or Tests job, which can't change app code.
+            if (scope === "tests") params.title = "Coverage expanding";
           }
           params.intake = intake;
         }
