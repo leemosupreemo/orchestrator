@@ -9335,13 +9335,19 @@ pages.new = async (_, query) => {
   const capNames = Object.fromEntries(CAPS.filter(([, name]) => name).map(([id, name]) => [id, name]));  // what "Add context" can add
   // The request box's prompt for each shortcut.
   const PROMPTS = {
-    freestyle: "Anything: an idea, a feature, a problem, a design or a change. Say it however you like.",
+    freestyle: "Build an app that helps people plan their day",
     feature: "e.g. Let either player ask for a rematch",
     bug: "e.g. Rejoining a lobby after backgrounding shows an empty seat",
     design: "e.g. A profile screen with stats, recent matches and an edit button",
     coverage: "e.g. Add tests for joining, leaving and reconnecting to a lobby",
     quick: "e.g. Rename Foo to Bar everywhere and update the docs",
   };
+  const examples = [
+    PROMPTS.freestyle,
+    "Make a game where friends solve puzzles together",
+    "Add a feature to save and share favorite items",
+    "Fix a problem with signing in",
+  ];
   const shown = () => njShownCaps(st.type, st.added);
 
   const mine = () => st.attachments; // one list for the request, whatever the shortcut
@@ -9582,7 +9588,26 @@ pages.new = async (_, query) => {
         await render();
         askSuggestions();
       }));
-      $("#nj-request-box")?.addEventListener("input", askSuggestions);
+      const requestBox = $("#nj-request-box");
+      if (requestBox && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        let exampleIndex = 0;
+        const rotateExamples = () => {
+          if (!requestBox.isConnected) return;
+          if (st.type === "freestyle" && !requestBox.value && document.activeElement !== requestBox) {
+            requestBox.classList.add("nj-example-changing");
+            setTimeout(() => {
+              if (st.type === "freestyle" && !requestBox.value) {
+                exampleIndex = (exampleIndex + 1) % examples.length;
+                requestBox.placeholder = examples[exampleIndex];
+              }
+              requestBox.classList.remove("nj-example-changing");
+            }, 250);
+          }
+          setTimeout(rotateExamples, 4000);
+        };
+        setTimeout(rotateExamples, 4000);
+      }
+      requestBox?.addEventListener("input", askSuggestions);
       $("#nj-continue")?.addEventListener("click", readRequest);
       form().addEventListener("input", () => { capture(); saveDraft(); });
       $("#nj-measures")?.addEventListener("toggle", async (e) => {

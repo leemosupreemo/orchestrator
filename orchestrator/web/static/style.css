@@ -6091,3 +6091,10 @@ fieldset.field:has(:is(input, select, textarea):is([required], [aria-required="t
   color: var(--bad);
   font-weight: var(--weight-bold);
 }
+
+/* Rotate example prompts without moving the request field. */
+#nj-request-box::placeholder { transition: opacity 250ms ease; }
+#nj-request-box.nj-example-changing::placeholder { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  #nj-request-box::placeholder { transition: none; }
+}
