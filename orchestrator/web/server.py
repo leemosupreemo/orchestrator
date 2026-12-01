@@ -5309,6 +5309,12 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     block, linked = context_for_new_job(root, _clean_links(params.get("links")))
     params["_linked"] = linked  # picked up by _start_run to record the links on the created job
     spec += block
+    # What Continue read and what the person answered (intake slice 3): in the spec, and handed to new_job.py so the
+    # answers count as already-asked questions and the reading is kept on the job.
+    from orchestrator import intake as intake_mod
+    intake_seen = intake_mod.clean_intake(params.get("intake"))
+    if intake_seen and (intake_seen["answers"] or intake_seen["classification"]):
+        spec += "\n\n" + intake_mod.answers_block(intake_seen)
 
     # Attachments: logs chosen from the recent list, and files uploaded just now (or for an earlier job). Both live in the
     # runtime folder. A log chosen from the recent list is pasted in for any job (logs can be added to any job); an uploaded
@@ -5381,6 +5387,10 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         spec_file = spec_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{job_type}.md"
         spec_file.write_text(spec.strip() + "\n", encoding="utf-8")
         argv += ["--spec-file", str(spec_file)]
+        if intake_seen and (intake_seen["answers"] or intake_seen["classification"]):
+            intake_file = spec_file.with_suffix(".intake.json")
+            intake_file.write_text(json.dumps(intake_seen), encoding="utf-8")
+            argv += ["--intake-file", str(intake_file)]
     branch_mode = _choice(params, "branch_mode", BRANCH_MODES)
     if branch_mode:
         argv += ["--branch-mode", branch_mode]
@@ -7350,7 +7360,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
@@ -8818,12 +8828,14 @@ class UIHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # surface, don't crash the handler thread
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
 
-    def _model_call(self, root: Path, prompt: str, model: str = "", timeout: int = 150) -> str:
-        """One read-only model turn (prompt in, answer out) in a child process, so a slow or failing model can't hang the server."""
+    def _model_call(self, root: Path, prompt: str, model: str = "", timeout: int = 150, allow: list[str] | None = None) -> str:
+        """One read-only model turn (prompt in, answer out) in a child process, so a slow or failing model can't hang the server.
+        `allow` limits it to those models (free-only)."""
         # The model works in an empty scratch folder, not the project: an agentic model (one with file tools) asked for an answer
         # would otherwise be free to write files into the repository. Everything it needs is in the prompt.
         with tempfile.TemporaryDirectory(prefix="orchestrator-model-") as scratch:
-            argv = orchestrator_argv("script", "job_chat_run.py", *(["--model", model] if model else []), "--timeout", str(max(30, timeout - 15)), "--cwd", scratch)
+            argv = orchestrator_argv("script", "job_chat_run.py", *(["--model", model] if model else []), *(["--allow", ",".join(allow)] if allow else []),
+                                     "--timeout", str(max(30, timeout - 15)), "--cwd", scratch)
             try:
                 res = subprocess.run(argv, input=prompt, cwd=root, env=self.server.child_env(), capture_output=True, text=True, timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -9106,6 +9118,33 @@ class UIHandler(BaseHTTPRequestHandler):
             shown = [str(c) for c in (body.get("shown") or []) if isinstance(c, str)][:20]
             self._json(intake.suggest(str(body.get("text") or "")[:20_000], shortcut=str(body.get("shortcut") or "freestyle"),
                                       shown=shown, product_defined=body.get("product_defined") is not False))
+        elif method == "POST" and parts == ["new-job", "interpret"]:
+            # Continue on New job (intake slice 3): one bounded model reading of the request, in the background. Free-only
+            # is kept: with no free model set up, the page is told so and creates the job as typed.
+            from orchestrator import intake
+            body = self._body()
+            text = _text(body, "text", required=True, limit=20_000)
+            shortcut = str(body.get("shortcut") or "freestyle")
+            shown = [str(c) for c in (body.get("shown") or []) if isinstance(c, str)][:20]
+            allow: list[str] | None = None
+            if body.get("free"):
+                from orchestrator.project_setup import models_ready_here
+                from orchestrator.scripts.model_registry import get_free_models
+                ready = set(models_ready_here(root))
+                allow = [m.id for m in get_free_models() if m.id in ready]
+                if not allow:
+                    self._json({"unavailable": "No free AI model is set up, so the request wasn't read first. Create it as written."})
+                    return
+            prompt = intake.interpret_prompt(text, shortcut=shortcut, shown=shown,
+                                             attachments=[str(a) for a in (body.get("attachments") or []) if isinstance(a, str)])
+
+            def work() -> dict[str, Any]:
+                try:
+                    return intake.parse_interpretation(self._model_call(root, prompt, timeout=90, allow=allow), shortcut=shortcut, shown=shown)
+                except intake.IntakeError as exc:
+                    raise UIError(f"Couldn't read the request: {exc}", HTTPStatus.BAD_GATEWAY)
+
+            self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
         elif method == "GET" and parts == ["new-job", "unfinished"]:
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests

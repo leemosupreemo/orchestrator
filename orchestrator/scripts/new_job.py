@@ -528,6 +528,7 @@ def main(args_override: list[str] | None = None) -> None:
     parser.add_argument("--allowed-machines", help="Comma-separated list of allowed machines")
     parser.add_argument("--yolo", action="store_true", help="Automate post-implementation steps (e.g. distribution)")
     parser.add_argument("--spec-file", help="Path to a file containing the feature/bug/coverage spec")
+    parser.add_argument("--intake-file", type=Path, help="What New job's Continue read and the person answered (intake.py), as JSON")
     parser.add_argument("--stitch", action="store_true", help="Enable Google Stitch AI design phase")
     parser.add_argument("--feedback", help="User feedback for design or plan revision")
     parser.add_argument("--revision-brief-file", type=Path, help="Saved job brief for a plan revision")
@@ -577,6 +578,19 @@ def main(args_override: list[str] | None = None) -> None:
 
     planner, builder, reviewer = chosen("planner"), chosen("builder"), chosen("reviewer")
     freestyle = bool(args.freestyle or saved.get("freestyle"))  # kept through re-plans
+    # Intake (New job's Continue): the answers count as questions already asked, so planning starts after them.
+    intake_seen: dict = {}
+    if args.intake_file:
+        try:
+            from orchestrator import intake as intake_mod
+            intake_seen = intake_mod.clean_intake(json.loads(Path(args.intake_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            intake_seen = {}
+    intake_history = []
+    if intake_seen:
+        from datetime import datetime as _datetime
+        from orchestrator import intake as intake_mod
+        intake_history = intake_mod.clarification_entries(intake_seen, _datetime.now().isoformat())
     yolo_enabled = bool(args.yolo or saved.get("yolo") or saved.get("is_yolo"))
     existing_raw_input = existing_job_raw_input(existing_job, args.feedback or "")
 
@@ -1018,7 +1032,7 @@ def main(args_override: list[str] | None = None) -> None:
             if lineage_block:  # a part: what the job it belongs to asks for and rules out
                 prompt_template = f"{prompt_template}\n{lineage_block}"
             # Every question asked and answered so far, so a re-plan (and a follow-up question) builds on all of them.
-            asked_so_far = (existing_job or {}).get("clarification_history") or []
+            asked_so_far = (existing_job or {}).get("clarification_history") or intake_history
             if asked_so_far:
                 revision_context += f"\n\n{format_clarification_history(asked_so_far)}\n"
             if freestyle:
@@ -1134,7 +1148,7 @@ def main(args_override: list[str] | None = None) -> None:
                 intent_state = f"Intent gate · passed ({risk_result.get('behavior', 'proceed')})"
             print("[gate] " + json.dumps({"state": intent_state, "label": "Evaluating intent gate"}), flush=True)
 
-            clarification_history = existing_job.get("clarification_history", []) if existing_job else []
+            clarification_history = existing_job.get("clarification_history", []) if existing_job else list(intake_history)
             if clarification:
                 print("\n" + "!"*60)
                 print(f"\033[1;93mPAUSED: Planner needs clarification\033[0m")
@@ -1557,6 +1571,8 @@ def main(args_override: list[str] | None = None) -> None:
             job["epic"] = args.epic
         if freestyle:
             job["freestyle"] = True
+        if intake_seen:
+            job["intake"] = intake_seen
         if args.revision_brief_file is not None:
             job["approved"] = False
         

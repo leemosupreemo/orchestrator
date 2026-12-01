@@ -80,3 +80,180 @@ def suggest(text: str, *, shortcut: str = "freestyle", shown: list[str] | tuple[
         # Feature and Design already show the nudge; anything else that builds something new gets it here.
         "product_nudge": not product_defined and create and not problem and shortcut not in ("feature", "design", "bug", "coverage"),
     }
+
+
+# ---- Slice 3: one AI reading on Continue -------------------------------------------------------------------------------
+# One bounded call: a provisional classification, context worth adding, the deliverable and what the job may change,
+# and zero to three optional questions. It never plans. Its answers go to the planner as already answered, so planning
+# starts from them and doesn't ask again. If it fails, or no permitted model is available, the request goes on as typed.
+
+INTENTS = ("create", "fix", "improve", "investigate", "maintain", "remove")
+DISCIPLINES = ("design", "engineering", "testing", "research", "infrastructure")
+DELIVERABLES = ("code", "mockup", "prototype", "report", "working product")
+SCOPES = ("atomic change", "feature", "epic", "product")
+LEVELS = ("low", "medium", "high", "unknown")
+AMBIGUITY = ("clear", "assumptions needed", "clarification required")
+# What a job may change. Production is any normal job; mockup and tests are the enforced non-production kinds (job_scope.py).
+EXECUTION_SCOPES = ("production", "mockup", "tests", "unclear")
+CAP_IDS = tuple(REASONS) + ("brief", "details")
+MAX_QUESTIONS = 3
+LET_AI_DECIDE = "Let AI decide"
+SCOPE_QUESTION = {
+    "id": "execution_scope",
+    "question": "What should this job make?",
+    "options": [{"value": "production", "label": "Change the app"},
+                {"value": "mockup", "label": "A mockup only: no app code changed"},
+                {"value": "tests", "label": "Tests only: no app code changed"}],
+}
+
+
+def interpret_prompt(text: str, *, shortcut: str = "freestyle", shown: list[str] | tuple[str, ...] = (),
+                     attachments: list[str] | tuple[str, ...] = ()) -> str:
+    """The one intake prompt. Everything the model needs is in it (it runs in an empty folder)."""
+    names = ", ".join(str(a) for a in attachments[:20]) or "none"
+    return f"""You read a request someone typed into a software project's "New job" form, before any planning happens.
+Do NOT plan, list tasks, choose files or design an architecture: planning comes later and looks at the code.
+Your only job: classify the request, say what extra context would help, and ask at most {MAX_QUESTIONS} OPTIONAL questions.
+
+Ask a question only when the answer changes what gets built in a way that matters (rules, eligibility, data that
+persists, fairness, privacy, payments, who can do what) and the request and its attachments don't already answer it.
+Never ask about styling details, naming, technology, architecture, testing or anything the code can tell. A clear,
+small request gets no questions. Each question has 2 to 4 short options and a recommended one.
+
+Shortcut chosen: {shortcut} ("freestyle" means none). Context already on the form: {", ".join(shown) or "none"}.
+Attached files: {names}.
+
+REQUEST:
+<<<
+{text.strip()[:20000]}
+>>>
+
+Reply with ONE JSON object and nothing else:
+{{
+  "summary": "one short sentence naming the outcome",
+  "classification": {{
+    "intent": [one or more of {list(INTENTS)}],
+    "disciplines": [one or more of {list(DISCIPLINES)}],
+    "deliverable": one of {list(DELIVERABLES)},
+    "scope": one of {list(SCOPES)},
+    "complexity": one of {list(LEVELS)},
+    "risk": one of {list(LEVELS)},
+    "ambiguity": one of {list(AMBIGUITY)}
+  }},
+  "execution_scope": one of {list(EXECUTION_SCOPES)}  (mockup or tests ONLY if the request asks for no app changes; unclear if you can't tell),
+  "suggested_context": [{{"cap": one of {list(CAP_IDS)}, "reason": "why, in a few words"}}],
+  "questions": [{{"id": "short_snake_id", "question": "...", "options": ["...", "..."], "recommended": "one of the options",
+                  "why": "what changes with the answer", "impact": "high or low", "reversibility": "easy or costly"}}]
+}}"""
+
+
+class IntakeError(ValueError):
+    pass
+
+
+def _json_object(reply: str) -> dict[str, Any]:
+    import json
+    text = (reply or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise IntakeError("The model's reply had no JSON in it.")
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError as exc:
+        raise IntakeError(f"The model's reply wasn't valid JSON ({exc}).") from exc
+    if not isinstance(data, dict):
+        raise IntakeError("The model's reply wasn't a JSON object.")
+    return data
+
+
+def _one(value: Any, allowed: tuple[str, ...], default: str) -> str:
+    v = str(value or "").strip().lower()
+    return v if v in allowed else default
+
+
+def _some(value: Any, allowed: tuple[str, ...]) -> list[str]:
+    items = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(v for v in (str(i or "").strip().lower() for i in items) if v in allowed))
+
+
+def parse_interpretation(reply: str, *, shortcut: str = "freestyle", shown: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+    """The model's reply, checked: unknown values dropped, at most three questions that matter (risk_engine's guardrails
+    decide what is cosmetic), and the scope question added when what the job may change is unclear and no shortcut says."""
+    data = _json_object(reply)
+    c = data.get("classification") if isinstance(data.get("classification"), dict) else {}
+    classification = {
+        "intent": _some(c.get("intent"), INTENTS), "disciplines": _some(c.get("disciplines"), DISCIPLINES),
+        "deliverable": _one(c.get("deliverable"), DELIVERABLES, "code"), "scope": _one(c.get("scope"), SCOPES, "feature"),
+        "complexity": _one(c.get("complexity"), LEVELS, "unknown"), "risk": _one(c.get("risk"), LEVELS, "unknown"),
+        "ambiguity": _one(c.get("ambiguity"), AMBIGUITY, "assumptions needed"),
+    }
+    have = set(shown)
+    context = []
+    for item in data.get("suggested_context") or []:
+        if isinstance(item, dict) and item.get("cap") in CAP_IDS and item["cap"] not in have and item["cap"] not in {x["cap"] for x in context}:
+            context.append({"cap": item["cap"], "reason": str(item.get("reason") or REASONS.get(item["cap"], ""))[:200]})
+    questions = []
+    for q in data.get("questions") or []:
+        if not isinstance(q, dict) or len(questions) >= MAX_QUESTIONS:
+            continue
+        text = " ".join(str(q.get("question") or "").split())[:300]
+        options = list(dict.fromkeys(" ".join(str(o).split())[:120] for o in (q.get("options") or []) if str(o).strip()))[:4]
+        if not text or len(options) < 2:
+            continue
+        risk = risk_engine.classify_decision_risk({"question": text, "proposed_default": " ".join(options),
+                                                    "impact": q.get("impact"), "reversibility": q.get("reversibility")})
+        if risk.get("impact") != "high" and risk.get("reversibility") != "costly":
+            continue  # cosmetic or easy to change later: the planner assumes it instead of asking
+        recommended = str(q.get("recommended") or "").strip()
+        questions.append({"id": re.sub(r"[^a-z0-9_]+", "_", str(q.get("id") or f"q{len(questions) + 1}").lower())[:40] or f"q{len(questions) + 1}",
+                          "question": text, "options": options, "recommended": recommended if recommended in options else options[0],
+                          "why": " ".join(str(q.get("why") or "").split())[:200]})
+    scope = _one(data.get("execution_scope"), EXECUTION_SCOPES, "unclear")
+    if shortcut in ("design", "coverage"):
+        scope = "mockup" if shortcut == "design" else "tests"   # the shortcut already settled it
+    elif shortcut in ("feature", "bug", "quick"):
+        scope = "production"
+    return {"summary": " ".join(str(data.get("summary") or "").split())[:200], "classification": classification,
+            "execution_scope": scope, "suggested_context": context[:MAX_SUGGESTIONS], "questions": questions,
+            # Skipping the optional questions never settles this one: a person says whether app code may change.
+            "scope_question": SCOPE_QUESTION if scope != "production" and shortcut == "freestyle" else None}
+
+
+def answers_block(intake: dict[str, Any]) -> str:
+    """The spec section the planner reads: what intake understood and what the person answered."""
+    lines = []
+    answers = [a for a in intake.get("answers") or [] if isinstance(a, dict) and a.get("question") and a.get("answer")]
+    if answers:
+        lines.append("ANSWERED BEFORE PLANNING (don't ask these again):")
+        lines += [f"- {a['question']} → {a['answer']}" for a in answers]
+    c = intake.get("classification") if isinstance(intake.get("classification"), dict) else {}
+    if c:
+        parts = [f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in c.items() if v]
+        lines.append("FIRST READING OF THE REQUEST (provisional; correct it if the code says otherwise): " + "; ".join(parts))
+    return "\n".join(lines)
+
+
+def clarification_entries(intake: dict[str, Any], now: str) -> list[dict[str, Any]]:
+    """The answers as already-asked questions (clarification_history), so the planner's own rounds start after them."""
+    return [{"question": a["question"], "answer": a["answer"], "timestamp": now, "asker": "intake",
+             "auto": a.get("chosen") == "ai"}
+            for a in intake.get("answers") or [] if isinstance(a, dict) and a.get("question") and a.get("answer")]
+
+
+def clean_intake(raw: Any) -> dict[str, Any]:
+    """What the page sends with a new job, kept to known fields and sizes."""
+    if not isinstance(raw, dict):
+        return {}
+    answers = []
+    for a in (raw.get("answers") or [])[:MAX_QUESTIONS + 1]:
+        if isinstance(a, dict) and str(a.get("question") or "").strip() and str(a.get("answer") or "").strip():
+            answers.append({"id": str(a.get("id") or "")[:40], "question": str(a["question"]).strip()[:300],
+                            "answer": str(a["answer"]).strip()[:1000], "chosen": _one(a.get("chosen"), ("option", "ai", "custom"), "option")})
+    c = raw.get("classification") if isinstance(raw.get("classification"), dict) else {}
+    classification = {k: (_some(c.get(k), allowed) if many else _one(c.get(k), allowed, ""))
+                      for k, allowed, many in (("intent", INTENTS, True), ("disciplines", DISCIPLINES, True), ("deliverable", DELIVERABLES, False),
+                                               ("scope", SCOPES, False), ("complexity", LEVELS, False), ("risk", LEVELS, False),
+                                               ("ambiguity", AMBIGUITY, False))}
+    return {"classification": {k: v for k, v in classification.items() if v}, "answers": answers,
+            "execution_scope": _one(raw.get("execution_scope"), EXECUTION_SCOPES, ""),
+            "summary": str(raw.get("summary") or "")[:200]}

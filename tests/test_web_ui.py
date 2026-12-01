@@ -6588,7 +6588,7 @@ class SplitBugsFormTests(unittest.TestCase):
         for needle in ('api("jobs/split-bugs"', "Separating the bugs…", "formDialog(`Found ${bugs.length} bugs`", "Keep it as one job",
                        '"Create the jobs"', 'action: "new_job"', 'location.hash = "#/activity"', "Couldn't separate the bugs"):
             self.assertTrue(needle in flow, needle)
-        submit = app[app.index('form().addEventListener("submit"'):][:2600]
+        submit = app[app.index('form().addEventListener("submit"'):][:6000]
         self.assertTrue('st.type === "bug" && looksLikeSeveralBugs(v.summary)' in submit)
         self.assertTrue('outcome !== "single"' in submit)  # one bug (or "keep as one") carries on as before
 

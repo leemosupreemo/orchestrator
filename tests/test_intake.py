@@ -76,5 +76,102 @@ class PageTests(unittest.TestCase):
         self.assertIn("intake.suggest(str(body.get(\"text\") or \"\")[:20_000]", api)
 
 
+LEADERBOARD = """Sure! {"summary": "A global leaderboard for photo mode", "classification": {"intent": ["create"],
+ "disciplines": ["engineering", "design", "astrology"], "deliverable": "working product", "scope": "feature", "complexity": "medium",
+ "risk": "medium", "ambiguity": "assumptions needed"}, "execution_scope": "production",
+ "suggested_context": [{"cap": "look", "reason": "It should look good"}, {"cap": "teleport", "reason": "?"}, {"cap": "logs", "reason": "x"}],
+ "questions": [
+  {"id": "Ranking Eligibility", "question": "Which attempts count toward the ranking?", "options": ["First attempt", "Best attempt", "All attempts"],
+   "recommended": "First attempt", "why": "Memorised retries would otherwise rank", "impact": "low", "reversibility": "easy"},
+  {"id": "period", "question": "What time period should rankings cover?", "options": ["Weekly", "All time"], "recommended": "Monthly",
+   "impact": "high", "reversibility": "easy"},
+  {"id": "colour", "question": "Which button colour?", "options": ["Blue", "Green"], "recommended": "Blue", "impact": "low", "reversibility": "easy"},
+  {"id": "one", "question": "Only one option?", "options": ["Yes"], "impact": "high"}
+ ]} Hope that helps."""
+
+
+class InterpretTests(unittest.TestCase):
+    def test_the_reading_is_checked_and_only_questions_that_matter_are_kept(self):
+        out = intake.parse_interpretation(LEADERBOARD, shown=["logs"])
+        self.assertEqual(out["classification"]["disciplines"], ["engineering", "design"])      # unknown values dropped
+        self.assertEqual(out["classification"]["deliverable"], "working product")
+        self.assertEqual([c["cap"] for c in out["suggested_context"]], ["look"])                # unknown and already shown dropped
+        self.assertEqual([q["id"] for q in out["questions"]], ["ranking_eligibility", "period"])  # cosmetic and one-option gone
+        self.assertEqual(out["questions"][0]["recommended"], "First attempt")
+        self.assertEqual(out["questions"][1]["recommended"], "Weekly")                          # not an option: the first one
+        self.assertIsNone(out["scope_question"])                                               # production: nothing to settle
+
+    def test_an_unclear_scope_must_be_settled_unless_a_shortcut_did(self):
+        reply = '{"classification": {}, "execution_scope": "mockup", "questions": []}'
+        self.assertEqual(intake.parse_interpretation(reply)["scope_question"]["id"], "execution_scope")
+        self.assertEqual(intake.parse_interpretation('{"execution_scope": "banana"}')["execution_scope"], "unclear")
+        for shortcut, scope in (("design", "mockup"), ("coverage", "tests"), ("feature", "production"), ("bug", "production")):
+            out = intake.parse_interpretation(reply, shortcut=shortcut)
+            self.assertEqual((out["execution_scope"], out["scope_question"]), (scope, None))
+
+    def test_a_reply_without_json_is_an_error_the_page_can_fall_back_from(self):
+        with self.assertRaises(intake.IntakeError):
+            intake.parse_interpretation("I think you want a leaderboard.")
+        with self.assertRaises(intake.IntakeError):
+            intake.parse_interpretation("[1, 2]")
+
+    def test_the_prompt_never_asks_for_a_plan_and_names_the_capabilities(self):
+        prompt = intake.interpret_prompt("Build a leaderboard", shortcut="freestyle", shown=["logs"], attachments=["prd.md"])
+        self.assertIn("Do NOT plan", prompt)
+        self.assertIn("prd.md", prompt)
+        self.assertIn("'design_link'", prompt)
+
+    def test_answers_reach_the_planner_as_already_asked(self):
+        seen = intake.clean_intake({"classification": {"intent": ["create"], "deliverable": "working product", "scope": "galaxy"},
+                                    "answers": [{"id": "elig", "question": "Which attempts count?", "answer": "First attempt", "chosen": "option"},
+                                                {"id": "period", "question": "Which period?", "answer": "Let AI decide (suggested: Weekly)", "chosen": "ai"},
+                                                {"question": "", "answer": "x"}],
+                                    "execution_scope": "production", "evil": "x"})
+        self.assertEqual(seen["classification"], {"intent": ["create"], "deliverable": "working product"})
+        self.assertEqual(len(seen["answers"]), 2)
+        self.assertNotIn("evil", seen)
+        block = intake.answers_block(seen)
+        self.assertIn("ANSWERED BEFORE PLANNING (don't ask these again):\n- Which attempts count? → First attempt", block)
+        self.assertIn("FIRST READING OF THE REQUEST (provisional", block)
+        history = intake.clarification_entries(seen, "2026-11-30T23:00:00")
+        self.assertEqual([(h["asker"], h["auto"]) for h in history], [("intake", False), ("intake", True)])
+
+
+class InterpretWiringTests(unittest.TestCase):
+    def setUp(self):
+        import inspect
+        from pathlib import Path
+        from orchestrator.web import server
+        self.api = inspect.getsource(server.UIHandler._api)
+        self.build = inspect.getsource(server.build_new_job)
+        root = Path(__file__).resolve().parents[1]
+        self.new_job = (root / "orchestrator/scripts/new_job.py").read_text()
+        js = (root / "orchestrator/web/static/app.js").read_text()
+        self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+
+    def test_the_server_reads_in_the_background_and_keeps_free_only(self):
+        self.assertIn('parts == ["new-job", "interpret"]', self.api)
+        self.assertIn("allow = [m.id for m in get_free_models() if m.id in ready]", self.api)
+        self.assertIn('"unavailable": "No free AI model is set up', self.api)
+        self.assertIn("self._model_call(root, prompt, timeout=90, allow=allow)", self.api)
+
+    def test_answers_go_into_the_spec_and_the_job(self):
+        self.assertIn("intake_mod.answers_block(intake_seen)", self.build)
+        self.assertIn('argv += ["--intake-file", str(intake_file)]', self.build)
+        self.assertIn('asked_so_far = (existing_job or {}).get("clarification_history") or intake_history', self.new_job)
+        self.assertIn('job["intake"] = intake_seen', self.new_job)
+
+    def test_the_page_offers_continue_and_skip_and_yolo_skips_refinement(self):
+        self.assertIn('id="nj-create">Skip refinement and create job</button>', self.page)
+        self.assertIn('id="nj-continue">Continue</button>', self.page)
+        self.assertIn("if (go) go.hidden = Boolean(yolo || st.refine);  // YOLO skips optional refinement", self.page)
+        self.assertIn("Create it as written: planning works the same as before.", self.page)   # a failed reading falls back
+
+    def test_skipping_questions_never_settles_what_the_job_may_change(self):
+        self.assertIn('toast("Say what this job should make first: change the app, a mockup, or tests.", "warning")', self.page)
+        self.assertIn('if (scope === "mockup") params.type = "design";', self.page)
+        self.assertIn('answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai"', self.page)
+
+
 if __name__ == "__main__":
     unittest.main()

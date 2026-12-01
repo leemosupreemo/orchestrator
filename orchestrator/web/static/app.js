@@ -8759,7 +8759,7 @@ pages.new = async (_, query) => {
   // it picks how the job is planned and shows the context that kind of work usually needs; "Add context" adds any other
   // context to any job. The request, attachments and links are drawn once, so changing the shortcut never loses them.
   const st = { type: JOB_TYPE_INFO.some(([v]) => v === wanted) ? wanted : "freestyle", attachments: [], uploading: 0, logs: new Set(), recent: null, testCases: null,
-    added: new Set(), suggest: null, dismissed: new Set(),
+    added: new Set(), suggest: null, dismissed: new Set(), refine: null,
     v: { summary: query.get("summary") || query.get("area") || "", details: query.get("spec") || "", audience: "", outcome: "", acceptance: "", constraints: "", repro: "", expected: "", vibe: "existing", customVibe: "", subsystems: "", test_cases: query.get("test_cases") || "", url: "" } };
 
   // "Add tests" on an untested file (Tests page): prefill the job from the file itself (orchestrator/gap_brief.py).
@@ -8901,6 +8901,75 @@ pages.new = async (_, query) => {
     }, 400);
   };
 
+  // Refine your job (adaptive intake slice 3): Continue asks one model to read the request (intake.py). It returns a
+  // first reading, more context worth adding, what the job should make and up to three optional questions. Answers go to
+  // the planner as already answered. "What should this job make?" is the one question skipping never settles.
+  const refineHtml = () => {
+    const r = st.refine;
+    if (!r) return "";
+    if (r.loading) return `<div class="notice" role="status">Reading your request…</div>`;
+    if (r.note) return `<div class="notice warn" role="status">${esc(r.note)}</div>`;
+    const c = r.classification || {};
+    const reading = [c.deliverable, (c.disciplines || []).join(" + "), c.scope, c.complexity && c.complexity !== "unknown" ? `${c.complexity} complexity` : ""].filter(Boolean).join(" · ");
+    const radios = (name, options) => options.map(([value, label]) => `<label class="check"><input type="radio" name="${name}" value="${esc(value)}"><span>${label}</span></label>`).join("");
+    const scopeQ = r.scope_question && st.type === "freestyle" ? `<fieldset class="field nj-refine-q" data-nj-scope>
+        <span>${esc(r.scope_question.question)} <span class="muted">(needed before it's created)</span></span>
+        ${radios("nj-scope", r.scope_question.options.map((o) => [o.value, esc(o.label)]))}</fieldset>` : "";
+    const questions = (r.questions || []).map((q) => `<fieldset class="field nj-refine-q" data-nj-q="${esc(q.id)}">
+        <span>${esc(q.question)} <span class="muted">(optional)</span></span>${q.why ? `<small class="hint-text">${esc(q.why)}</small>` : ""}
+        ${radios(`nj-q-${q.id}`, [...q.options.map((o) => [o, `${esc(o)}${o === q.recommended ? ` <span class="muted">(recommended)</span>` : ""}`]), ["__ai", "Let AI decide"], ["__other", "Something else…"]])}
+        <input type="text" name="nj-q-${esc(q.id)}-other" maxlength="1000" placeholder="Your answer" hidden></fieldset>`).join("");
+    const more = (r.suggested_context || []).filter((x) => !shown().includes(x.cap) && CAPS.some(([id, name]) => id === x.cap && name));
+    const moreHtml = more.length ? `<div class="row gap-8 wrap align-center"><span class="muted">Could help</span>${more.map((x) => {
+      const name = CAPS.find(([id]) => id === x.cap)[1];
+      return `<span class="chip nj-suggest-chip"><button type="button" class="linklike" data-nj-suggest="${esc(x.cap)}" title="${esc(x.reason)}">+ ${esc(name)}</button></span>`;
+    }).join("")}</div>` : "";
+    return `<section class="nj-refine stack" aria-labelledby="nj-refine-h">
+      <h3 id="nj-refine-h">Refine your job</h3>
+      <div>${r.summary ? `<strong>${esc(r.summary)}</strong><br>` : ""}<span class="muted">${esc(reading)}</span></div>
+      ${scopeQ}${questions || (scopeQ ? "" : `<p class="muted">Nothing to ask: it's clear enough to plan.</p>`)}${moreHtml}
+    </section>`;
+  };
+  const updateButtons = () => {
+    const yolo = form()?.elements.yolo?.checked, read = st.refine && !st.refine.loading && !st.refine.note;
+    const go = $("#nj-continue"), create = $("#nj-create");
+    if (go) go.hidden = Boolean(yolo || st.refine);  // YOLO skips optional refinement
+    if (create) {
+      create.textContent = yolo || read || st.refine?.note ? "Create job" : "Skip refinement and create job";
+      create.classList.toggle("primary", Boolean(yolo || st.refine));
+    }
+  };
+  const showRefine = () => { const box = $("#nj-refine"); if (box) box.innerHTML = refineHtml(); updateButtons(); };
+  const readRequest = async () => {
+    capture();
+    if (!String(st.v.summary || "").trim()) { toast("Say what you want first.", "warning"); return; }
+    st.refine = { loading: true }; showRefine();
+    try {
+      const res = await api("new-job/interpret", { method: "POST", body: { text: st.v.summary, shortcut: st.type, shown: shown(),
+        attachments: mine().map((u) => u.name), free: Boolean(form().elements.free?.checked) } });
+      st.refine = res.unavailable ? { note: res.unavailable } : await waitForTask(res);
+    } catch (err) {
+      st.refine = { note: `Couldn't read the request (${err.message}). Create it as written: planning works the same as before.` };
+    }
+    showRefine();
+  };
+  // The answers, as the job will carry them (intake.clean_intake). Unanswered optional questions are left to the planner.
+  const intakeAnswers = () => {
+    const r = st.refine;
+    if (!r?.classification) return null;
+    const f = form(), answers = [];
+    for (const q of r.questions || []) {
+      const picked = f.querySelector(`input[name="nj-q-${CSS.escape(q.id)}"]:checked`)?.value;
+      if (!picked) continue;
+      if (picked === "__ai") answers.push({ id: q.id, question: q.question, answer: `Let AI decide (suggested: ${q.recommended})`, chosen: "ai" });
+      else if (picked === "__other") {
+        const own = f.elements[`nj-q-${q.id}-other`]?.value.trim();
+        if (own) answers.push({ id: q.id, question: q.question, answer: own, chosen: "custom" });
+      } else answers.push({ id: q.id, question: q.question, answer: picked, chosen: "option" });
+    }
+    return { classification: r.classification, summary: r.summary, execution_scope: r.execution_scope, answers };
+  };
+
   let renderSeq = 0;
   const render = async () => {
     const seq = ++renderSeq;
@@ -8923,6 +8992,7 @@ pages.new = async (_, query) => {
       <option value="">Add context…</option>${more.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select>` : "";
     $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
     showSuggestions();
+    showRefine();  // the scope question goes once a shortcut settles it
     $("select[name=vibe]")?.addEventListener("change", (e) => { $("#nj-custom-vibe").hidden = e.target.value !== "other"; });
     $("#nj-import-tc-btn")?.addEventListener("click", async () => {
       const cases = await loadTestCases();
@@ -9008,7 +9078,10 @@ pages.new = async (_, query) => {
           <small class="hint-text" id="nj-mode-note" hidden>With both on, planning runs without stopping, then the job waits for you. Once you start it, it builds in YOLO.</small>
         </div>
       </details>
-      <div class="row"><span class="spacer"></span><button class="btn primary big" type="submit">Create job</button></div>
+      <div id="nj-refine"></div>
+      <div class="row gap-8"><span class="spacer"></span>
+        <button class="btn big" type="submit" id="nj-create">Skip refinement and create job</button>
+        <button class="btn primary big" type="button" id="nj-continue">Continue</button></div>
     </form>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
@@ -9024,6 +9097,12 @@ pages.new = async (_, query) => {
         askSuggestions();
       }));
       $("#nj-request-box")?.addEventListener("input", askSuggestions);
+      $("#nj-continue")?.addEventListener("click", readRequest);
+      form().addEventListener("change", (e) => {
+        if (e.target.name === "yolo") updateButtons();
+        const other = e.target.name?.startsWith("nj-q-") && e.target.type === "radio" ? form().elements[`${e.target.name}-other`] : null;
+        if (other) other.hidden = e.target.value !== "__other";
+      });
       form().addEventListener("change", async (e) => {
         if (e.target.id !== "nj-add-context-select" || !e.target.value) return;
         capture(); st.added.add(e.target.value); await render();
@@ -9141,6 +9220,19 @@ pages.new = async (_, query) => {
         if (on.has("test_area") && String(v.subsystems || "").trim()) params.subsystems = v.subsystems;
         if (on.has("test_cases")) params.test_cases = v.test_cases;
         if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
+        const intake = intakeAnswers();
+        if (intake) {
+          if (st.refine.scope_question && st.type === "freestyle") {
+            const scope = form().querySelector('input[name="nj-scope"]:checked')?.value;
+            if (!scope) { toast("Say what this job should make first: change the app, a mockup, or tests.", "warning"); form().querySelector("[data-nj-scope]")?.scrollIntoView({ block: "center" }); return; }
+            const label = st.refine.scope_question.options.find((o) => o.value === scope)?.label || scope;
+            intake.answers.unshift({ id: "execution_scope", question: st.refine.scope_question.question, answer: label, chosen: "option" });
+            intake.execution_scope = scope;
+            if (scope === "mockup") params.type = "design";             // the person chose it: a mockup job can't change app code
+            if (scope === "tests") Object.assign(params, { type: "coverage", title: "Coverage expanding" });
+          }
+          params.intake = intake;
+        }
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
           if (outcome !== "single") return;
