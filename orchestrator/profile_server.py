@@ -6,6 +6,36 @@ from orchestrator import servers
 
 SCRIPT = "tools/setup-profile-server.py"
 IMAGE = "daoc-profile:task5"
+SNAPSHOT_SEARCH = 'for f in .local/baseline/*/snapshot.json; do test -f "$f" && dirname "$f"; done; true'
+
+
+def sources_for(root, target, machines):
+    peers = [servers.LocalShell(root)] if isinstance(target, servers.SshShell) else []
+    for machine in machines:
+        if isinstance(machine, dict) and machine.get("execution_mode") == "ssh":
+            peer = servers.shell_for(root, machine)
+            if isinstance(peer, servers.SshShell) and peer != target and peer not in peers:
+                peers.append(peer)
+    return peers
+
+
+def readiness(target, sources):
+    """Check availability only; setup validates snapshot contents and existing data again."""
+    snapshot = False
+    image = False
+    unreachable = False
+    for source in [target, *sources]:
+        code, output, timed_out = source.run(SNAPSHOT_SEARCH, ".", 20)
+        if timed_out or code:
+            unreachable = True
+        elif output.strip():
+            snapshot = True
+        code, _, timed_out = source.run(f"docker image inspect {IMAGE} >/dev/null", ".", 20)
+        if timed_out or code == 255:
+            unreachable = True
+        elif code == 0:
+            image = True
+    return {"snapshot": snapshot, "image": image, "unreachable": unreachable}
 
 
 def supported(server):
@@ -52,7 +82,7 @@ def provision(server, target, sources, say=print):
         snapshot = None
         for source in [target, *sources]:
             code, output, _ = source.run(
-                'for f in .local/baseline/*/snapshot.json; do test -f "$f" && dirname "$f"; done', ".", 20)
+                SNAPSHOT_SEARCH, ".", 20)
             if code or not output.strip():
                 continue
             candidate = max(output.strip().splitlines())

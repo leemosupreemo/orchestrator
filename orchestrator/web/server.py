@@ -11153,6 +11153,20 @@ class UIHandler(BaseHTTPRequestHandler):
             task = self.server.tasks.start(lambda: signing_find(root, platform or "ios"))
             self._audit("signing_key_search", platform=platform)
             self._json({"task": task}, HTTPStatus.ACCEPTED)
+        elif method == "GET" and parts == ["servers", "profile-readiness"]:
+            self._require_owner("check profile server setup")
+            from orchestrator import profile_server, servers as server_tools
+            machine = (query.get("machine") or ["local"])[0]
+            server_id = (query.get("id") or [""])[0]
+            found = next((s for s in server_tools.find(root) if s["id"] == server_id), None)
+            if not found or not profile_server.supported(found):
+                raise UIError("That server does not support profile setup.")
+            machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
+            chosen = next((m for m in machines if isinstance(m, dict) and m.get("name") == machine), None) if machine != "local" else None
+            if machine != "local" and chosen is None:
+                raise UIError("That computer isn't set up for servers.")
+            target = server_tools.shell_for(root, chosen)
+            self._json(profile_server.readiness(target, profile_server.sources_for(root, target, machines)))
         elif method == "GET" and parts == ["servers"]:
             self._json(servers_view(root, (query.get("machine") or [None])[0]))
         elif method == "POST" and parts == ["servers", "app"]:

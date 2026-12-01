@@ -27,6 +27,16 @@ class ProfileSetupTests(unittest.TestCase):
         restore = next(c for c in commands if c.startswith("python3") and "--check" not in c)
         self.assertLess(commands.index(restore + " --check"), commands.index(restore))
 
+    def test_readiness_finds_snapshot_and_image_on_peer(self):
+        self.target.run.return_value = (0, "", False)
+        self.source.run.side_effect = lambda cmd, cwd, timeout: (0, "backup" if cmd == profile.SNAPSHOT_SEARCH else "", False)
+        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": True, "image": True, "unreachable": False})
+
+    def test_readiness_reports_missing_inputs_and_unreachable_peer(self):
+        self.target.run.side_effect = lambda cmd, cwd, timeout: (0, "", False) if cmd == profile.SNAPSHOT_SEARCH else (1, "", False)
+        self.source.run.return_value = (255, "unreachable", False)
+        self.assertEqual(profile.readiness(self.target, [self.source]), {"snapshot": False, "image": False, "unreachable": True})
+
     def test_existing_volume_blocks_restore(self):
         self.target.run.side_effect = lambda cmd, cwd, timeout: (0, "daoc-two-faction_db-data" if "volume ls" in cmd else "", False)
         with self.assertRaisesRegex(RuntimeError, "Existing profile"):

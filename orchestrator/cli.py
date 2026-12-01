@@ -2329,11 +2329,11 @@ def server_command(args: argparse.Namespace) -> int:
                 print(f"    {result['message']}")
         elif args.action == "setup-profile":
             from orchestrator import profile_server
-            peers = [servers.LocalShell(config.root)] if isinstance(shell, servers.SshShell) else []
-            for name in _known_machine_names(config):
-                peer = servers.shell_for(config.root, _machine_named(config, name))
-                if isinstance(peer, servers.SshShell) and peer != shell and peer not in peers:
-                    peers.append(peer)
+            try:
+                machines = json.loads((config.config_dir / "machines.json").read_text(encoding="utf-8")).get("machines", [])
+            except (OSError, ValueError):
+                machines = []
+            peers = profile_server.sources_for(config.root, shell, machines)
             try:
                 profile_server.provision(server, shell, peers)
             except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:

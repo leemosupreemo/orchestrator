@@ -10326,6 +10326,22 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
         ? (state.project?.computer?.name || "This computer")
         : (view.machines.find((m) => m.name === view.machine)?.label || view.machine);
       const actName = (btn.dataset.serverAction === "start" && view.docker_installed === false) ? "install_docker" : btn.dataset.serverAction;
+      if (actName === "setup_profile") {
+        let ready;
+        try {
+          btn.disabled = true;
+          ready = await api(`servers/profile-readiness?id=${encodeURIComponent(server.id)}&machine=${encodeURIComponent(view.machine)}`);
+        } catch (error) {
+          await formDialog("Couldn't check setup", `<p>${esc(error.message)}</p>`, "OK", { compact: true });
+          return;
+        } finally { btn.disabled = false; }
+        if (!ready.snapshot || !ready.image) {
+          const missing = [!ready.snapshot && "the game data backup", !ready.image && "the server files"].filter(Boolean).join(" and ");
+          const more = ready.unreachable ? "Some connected computers couldn't be checked. Make sure they are online and connected, then try again." : "Connect a project computer that has them, then try again.";
+          await formDialog("Setup needs files", `<p>Orchestrator couldn't find ${esc(missing)} on ${esc(where)} or its connected project computers.</p><p>${esc(more)}</p>`, "OK", { compact: true });
+          return;
+        }
+      }
       if (await confirmServerAction(actName, server, where)) {
         if (actName === "install_docker") {
           await runAction("server_install_docker", { machine: view.machine }, {
