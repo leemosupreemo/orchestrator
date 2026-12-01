@@ -153,6 +153,49 @@ def parse_compose(text: str) -> tuple[list[str], list[int]]:
     return services, ports
 
 
+# ${NAME} or ${NAME:?…}: a setting the compose file can't do without (${NAME:-default} and ${NAME-default} have defaults)
+_REQUIRED_SETTING = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?\?[^}]*)?\}")
+SETUP_SCRIPT_DIRS = ("tools", "scripts", "bin", ".")
+SETUP_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".rb", ".js", ".ts")
+
+
+def required_settings(text: str) -> list[str]:
+    """The settings (${NAME}) a compose file uses with no default: Docker can't read the file without them."""
+    return list(dict.fromkeys(m.group(1) for m in _REQUIRED_SETTING.finditer(text or "")))
+
+
+def setup_script(root: Path, rel_dir: str, file_name: str) -> str:
+    """A script in the project that starts this compose file (it names it), so the message can say how it's meant to be
+    started: tools/, scripts/, bin/, the project's top folder or the file's own folder. "" when there's none."""
+    places = [root / d for d in SETUP_SCRIPT_DIRS] + [root / rel_dir]
+    for folder in dict.fromkeys(places):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            if not path.is_file() or not (path.suffix in SETUP_SCRIPT_SUFFIXES or path.name == "Makefile"):
+                continue
+            try:
+                if file_name in path.read_text(encoding="utf-8", errors="ignore")[:400_000]:
+                    return path.relative_to(root).as_posix()
+            except OSError:
+                continue
+    return ""
+
+
+def settings_message(server: dict[str, Any]) -> str:
+    """Why Docker can't read this server's compose file here, and what to do, or "" when there's nothing better to say than
+    Docker's own words: it needs settings ${NAME} without defaults, which its setup script supplies (or an .env file)."""
+    needs = server.get("needs") or []
+    if not needs:
+        return ""
+    name = server.get("file") or "the Compose file"
+    shown = ", ".join(needs[:6]) + (f" and {len(needs) - 6} more" if len(needs) > 6 else "")
+    how = (f"They're filled in by {server['setup_script']}, so start this server with that script, not from here."
+           if server.get("setup_script") else
+           f"Set them on this computer (for example in an .env file beside {name}) and try again.")
+    return f"Docker can't read {name} on this computer: it needs settings that aren't set here ({shown}). {how}"
+
+
 def find(root: Path) -> list[dict[str, Any]]:
     """The compose setups in the project, nested repositories included (a server is often a repository cloned inside).
     Each is {id, name, dir, file, files, services, ports}: `file` is None for a default-named file, which docker compose
@@ -170,7 +213,9 @@ def find(root: Path) -> list[dict[str, Any]]:
         entries = [(default, None)] if default else []
         entries += [(n, n) for n in names if n not in DEFAULT_FILES and n not in OVERRIDE_FILES]
         for primary, flag in entries:
-            services, ports = parse_compose((Path(folder) / primary).read_text(encoding="utf-8", errors="ignore")[:200_000])
+            text = (Path(folder) / primary).read_text(encoding="utf-8", errors="ignore")[:200_000]
+            services, ports = parse_compose(text)
+            needs = required_settings(text)
             if default and flag is None:
                 for override in (n for n in OVERRIDE_FILES if n in names):
                     more_services, more_ports = parse_compose((Path(folder) / override).read_text(encoding="utf-8", errors="ignore")[:200_000])
@@ -179,7 +224,9 @@ def find(root: Path) -> list[dict[str, Any]]:
             label = "root" if rel == "." else rel
             name = label if flag is None else f"{label} ({flag})"
             found.append({"id": _slug(f"{label}-{flag or 'default'}"), "name": name, "dir": rel, "file": flag, "files": names,
-                          "services": services, "ports": ports})
+                          "services": services, "ports": ports,
+                          # settings it can't do without, and the script that supplies them (settings_message)
+                          **({"needs": needs, "setup_script": setup_script(root, rel, primary)} if needs else {})})
     return found
 
 
@@ -496,7 +543,7 @@ def status(server: dict[str, Any], shell: Shell, *, docker: bool | None = None) 
     if not timed_out and _COMPOSE_FILE_ERROR.search(output or ""):
         # Docker answered and has nothing of this server's: it is offline, and its settings are why it can't be asked more.
         return {"state": "stopped", "containers": [],
-                "message": f"Docker Compose can't use {server.get('file') or 'the Compose file'} as set up on this computer: {last}"}
+                "message": settings_message(server) or f"Docker Compose can't use {server.get('file') or 'the Compose file'} as set up on this computer: {last}"}
     return {"state": "unreachable", "containers": [], "message": last}
 
 
@@ -793,7 +840,8 @@ def change(server: dict[str, Any], action: str, shell: Shell, say: Callable[[str
     if tail:
         say(tail)
     if timed_out or code != 0:
-        return {"ok": False, "state": "error", "containers": [], "message": _explain_compose_failure(output, code, timed_out, shell)}
+        why = settings_message(server) if not timed_out and _COMPOSE_FILE_ERROR.search(output or "") else ""
+        return {"ok": False, "state": "error", "containers": [], "message": why or _explain_compose_failure(output, code, timed_out, shell)}
     if action == "stop":
         final = status(server, shell, docker=True)
         return {"ok": final["state"] == "stopped", **final}

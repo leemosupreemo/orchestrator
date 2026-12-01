@@ -213,6 +213,40 @@ console.log(JSON.stringify({{ single, several }}));
         dropped = servers.status(SERVER, FakeShell({"ps -a": (255, "ssh: connect to host studio port 22: Operation timed out")}))
         self.assertEqual(dropped["state"], "unreachable")  # nothing says the server is off
 
+    def test_a_file_that_needs_settings_its_setup_script_supplies_says_so_plainly(self):
+        # The DAoC profile server: ${NAVMESH_DIR} etc. come from tools/setup-profile-server.py, so on a computer where it was
+        # never started that way, Docker can't read the file. Say which settings, and which script, not Docker's last line.
+        needs = {**SERVER, "file": "compose.profile.yml", "needs": ["NAVMESH_DIR", "CONFIG_DIR"], "setup_script": "tools/setup-profile-server.py"}
+        broken = servers.status(needs, FakeShell({"ps -a": (1, "invalid spec: :/app/navmesh:ro: empty section between colons")}))
+        self.assertEqual(broken["state"], "stopped")
+        self.assertEqual(broken["message"], "Docker can't read compose.profile.yml on this computer: it needs settings that aren't set here "
+                                            "(NAVMESH_DIR, CONFIG_DIR). They're filled in by tools/setup-profile-server.py, so start this "
+                                            "server with that script, not from here.")
+        no_script = servers.settings_message({**needs, "setup_script": ""})
+        self.assertIn("for example in an .env file beside compose.profile.yml", no_script)
+        self.assertEqual(servers.settings_message(SERVER), "")
+
+    def test_starting_such_a_file_explains_instead_of_repeating_dockers_error(self):
+        needs = {**SERVER, "file": "compose.profile.yml", "needs": ["NAVMESH_DIR"], "setup_script": "tools/setup-profile-server.py"}
+        result = servers.change(needs, "start", FakeShell({"up -d": (1, "invalid spec: :/app/navmesh:ro: empty section between colons")}),
+                                sleep=lambda s: None)
+        self.assertFalse(result["ok"])
+        self.assertIn("start this server with that script", result["message"])
+
+    def test_required_settings_and_the_script_that_supplies_them(self):
+        text = "x: ${NAVMESH_DIR}:/app\ny: ${PORT:-11300}\nz: ${NAME-x}\nw: ${DB_PASSWORD:?set it}\nv: ${NAVMESH_DIR}\nu: ${OPT:+on}"
+        self.assertEqual(servers.required_settings(text), ["NAVMESH_DIR", "DB_PASSWORD"])     # defaults and :+ don't count
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "server/compose.profile.yml", "services:\n  server:\n    image: x\n    volumes:\n      - ${NAVMESH_DIR}:/app/navmesh:ro\n")
+            write(root, "tools/setup-profile-server.py", "COMPOSE_FILE = ROOT / 'server/compose.profile.yml'\n")
+            write(root, "tools/other.py", "print('hello')\n")
+            [found] = [f for f in servers.find(root) if f["dir"] == "server"]
+            self.assertEqual((found["needs"], found["setup_script"]), (["NAVMESH_DIR"], "tools/setup-profile-server.py"))
+            write(root, "plain/docker-compose.yml", "services:\n  a:\n    image: x\n")
+            plain = next(f for f in servers.find(root) if f["dir"] == "plain")
+            self.assertNotIn("needs", plain)
+
     def test_a_named_compose_file_is_passed_with_dash_f_and_quoted(self):
         self.assertEqual(servers._compose({"file": "compose.profile.yml"}, "ps"), "docker compose -f compose.profile.yml ps")
         self.assertEqual(servers._compose({"file": "weird name.yml"}, "ps"), "docker compose -f 'weird name.yml' ps")
