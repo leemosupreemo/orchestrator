@@ -20,7 +20,7 @@ Each gap below was found by reading the code; A.1's were confirmed by tests writ
 | 4 | A part's review counts as fulfilling every criterion if it marks any one Met | A.2 | Open |
 | 5 | Final verification counts a part whose branch is gone as merged | A.2 | Open |
 | 6 | A passed final verification isn't tied to the approved requirements: amending them without a new part leaves it passed | A.2 | Open |
-| 7 | A set-aside part's requirements stay as gaps (right), but there's no reassign, waive or amend action, and the reason says only "isn't complete" | A.2 | Open |
+| 7 | A set-aside part's requirements stay as gaps (right), but there's no reassign, waive or amend action, and the reason says only "isn't complete". The same action is needed for a **missing** part (A.1 shows it, but there's nothing to click to set it aside on purpose; found on job 21, whose list still named 5 deleted duplicates) | A.2 | Open |
 | 8 | At the depth limit, further follow-ups become plan text instead of tracked requirements with a visible decision | A.2 | Open |
 | 10 | Nothing tests that the parts fields (`parent_job_id`, `story`, `depends_on`, `outcome_verification`) survive sync and version differences | A.2 | Open |
 
