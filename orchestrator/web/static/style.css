@@ -6119,6 +6119,7 @@ fieldset.field:has(:is(input, select, textarea):is([required], [aria-required="t
 }
 
 .main:not(:has(.signin-wrap)) { background: radial-gradient(85% 55% at 50% 42%, color-mix(in srgb, var(--accent) 26%, transparent) 0%, transparent 65%), radial-gradient(90% 50% at 50% 82%, color-mix(in srgb, #f97316 24%, color-mix(in srgb, #ec4899 22%, transparent)) 0%, transparent 72%); background-attachment: fixed; }
+body[data-page="new"] #back-link { display: none; }
 body[data-page="new"] #page-title[data-title="Create"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .nj-hero { width: 100%; max-width: 42rem; margin: 0 auto; padding-top: clamp(var(--space-4), 8vh, var(--space-8)); display: grid; gap: var(--space-4); }
 .nj-hero-form { width: 100%; gap: var(--space-2-5); }
