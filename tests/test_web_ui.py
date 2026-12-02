@@ -6687,7 +6687,7 @@ class SplitBugsFormTests(unittest.TestCase):
 
     def test_the_bug_form_tells_people_they_can_paste_several(self):
         app = self.APP.read_text()
-        self.assertIn('<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000"', app)  # room to paste
+        self.assertIn('<textarea name="summary" id="nj-request-box" required rows="2" maxlength="20000"', app)  # auto-grows on paste
         form = app[app.index('["bugs", "", () =>'):][:800]
         self.assertIn("Add a list of bugs…", form)  # or add a file of them
         self.assertIn("Or paste several above. Each becomes its own job.", form)
