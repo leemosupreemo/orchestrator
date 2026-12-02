@@ -548,8 +548,7 @@ def status(server: dict[str, Any], shell: Shell, *, docker: bool | None = None) 
         # Docker answered and has nothing of this server's: it is offline, and its settings are why it can't be asked more.
         from orchestrator.profile_server import supported
         if supported(server):
-            return {"state": "stopped", "containers": [], "setup_available": True,
-                    "message": "Set up this profile server once on this computer to launch it."}
+            return {"state": "stopped", "containers": [], "setup_available": True, "message": ""}
         return {"state": "stopped", "containers": [],
                 "message": settings_message(server) or f"Docker Compose can't use {server.get('file') or 'the Compose file'} as set up on this computer: {last}"}
     return {"state": "unreachable", "containers": [], "message": last}

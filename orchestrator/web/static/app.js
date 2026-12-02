@@ -9635,7 +9635,6 @@ pages.new = async (_, query) => {
       <div class="row gap-8"><span class="spacer"></span>
         <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>
     </form>
-    <details class="fold mt-16 nj-measures-fold" id="nj-measures"><summary class="linklike muted">How New job is doing</summary><div class="card card-b mt-8" id="nj-measures-body"><span class="muted">Loading…</span></div></details>
     </div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
@@ -9653,17 +9652,23 @@ pages.new = async (_, query) => {
       const requestBox = $("#nj-request-box");
       if (requestBox && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         let exampleIndex = 0;
+        requestBox.classList.add("nj-example-reveal");
+        setTimeout(() => requestBox.classList.remove("nj-example-reveal"), 520);
         const rotateExamples = () => {
           if (!requestBox.isConnected) return;
           if (st.type === "freestyle" && !requestBox.value && document.activeElement !== requestBox) {
-            requestBox.classList.add("nj-example-changing");
+            requestBox.classList.remove("nj-example-reveal");
+            requestBox.classList.add("nj-example-conceal");
             setTimeout(() => {
-              if (st.type === "freestyle" && !requestBox.value) {
+              if (!requestBox.isConnected) return;
+              requestBox.classList.remove("nj-example-conceal");
+              if (st.type === "freestyle" && !requestBox.value && document.activeElement !== requestBox) {
                 exampleIndex = (exampleIndex + 1) % examples.length;
                 requestBox.placeholder = examples[exampleIndex];
+                requestBox.classList.add("nj-example-reveal");
+                setTimeout(() => requestBox.classList.remove("nj-example-reveal"), 520);
               }
-              requestBox.classList.remove("nj-example-changing");
-            }, 250);
+            }, 420);
           }
           setTimeout(rotateExamples, 4000);
         };
@@ -9674,12 +9679,6 @@ pages.new = async (_, query) => {
       $("#nj-continue")?.addEventListener("click", readRequest);
       updateButtons();
       form().addEventListener("input", () => { capture(); saveDraft(); });
-      $("#nj-measures")?.addEventListener("toggle", async (e) => {
-        if (!e.target.open || e.target.dataset.loaded) return;
-        e.target.dataset.loaded = "1";
-        try { $("#nj-measures-body").innerHTML = njMeasuresHtml(await api("new-job/measures")); }
-        catch (err) { $("#nj-measures-body").textContent = err.message; }
-      });  // kept until the job is created (njDraftRestore)
       $("#nj-draft-clear")?.addEventListener("click", () => { dropDraft(); route(); });
       form().addEventListener("change", (e) => {
         if (e.target.name === "yolo") updateButtons();
@@ -10100,7 +10099,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const services = (hasContainers ? st.containers : sv.services.map((name) => ({ service: name, state: "not created", health: "" })))
     .map((c) => `<span class="pill ${c.state === "running" ? (c.health === "unhealthy" ? "bad" : "ok") : ""}">${esc(c.service)}</span>`).join(" ");
   const onSend = (view.app || []).some((a) => a.id === sv.id && a.machine === view.machine);
-  const whereLabel = machines.find((m) => m.name === view.machine)?.label || "This computer";
+  const whereLabel = machines.find((m) => m.name === view.machine)?.label || machines[0]?.label || state.project?.computer?.name || "Local";
   const ver = sv.version || {};
   const images = [...new Set(runningContainers.map((c) => c.image).filter(Boolean))];
   const rawUptime = runningContainers.map((c) => c.status).find((s) => /^up\b/i.test(s || "")) || "";
@@ -10116,7 +10115,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
       "Where your app or game connects to this server on its computer."] : null,
     ver.ref ? ["Code", `<code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` on <span class="mono">${esc(ver.branch)}</span>` : ""}`,
       "The version of the server's code that is running (its latest tag, commits since, and branch)."] : null,
-    machines.length > 1 ? ["Computer", esc(whereLabel), "The computer this server runs on. Change it under Details."] : null,
+    machines.length > 1 ? ["Host machine", esc(whereLabel), "The host machine this server runs on. Change it under Details."] : null,
   ].filter(Boolean);
   const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
     `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
@@ -10156,11 +10155,10 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
           ${images.length ? `<div class="muted t-secondary">Running from ${images.map((i) => `<code class="mono">${esc(i)}</code>`).join(", ")} (Docker images).</div>` : ""}
           <div class="muted t-secondary">${sv.file ? `Set up in ${esc(sv.dir === "." ? "" : sv.dir + "/")}${esc(sv.file)}. ` : `Set up in ${esc(sv.dir)}. `}Starting, restarting or stopping it only starts or stops its containers; nothing is deleted.</div>
           ${view.rule ? `<div class="muted t-secondary">Project rule (${esc(view.rule.file)}): “${esc(view.rule.sentence)}”</div>` : ""}
-          ${machines.length > 1 ? `<label class="row gap-8 align-center muted t-secondary">Computer <select id="server-machine" class="inline-select" aria-label="Computer">${machines.map((m) => `<option value="${esc(m.name)}"${m.name === view.machine ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select></label>` : ""}
+          ${machines.length > 1 ? `<label class="row gap-8 align-center muted t-secondary">Host machine <select id="server-machine" class="inline-select" aria-label="Host machine">${machines.map((m) => `<option value="${esc(m.name)}"${m.name === view.machine ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select></label>` : ""}
           ${owner && canSend ? `<label class="server-app"><input type="checkbox" data-server-app${onSend ? " checked" : ""}> <span class="muted t-secondary">Also start it when I send a build</span></label>` : ""}
-          ${(hasContainers || homeMode) ? `<div class="row gap-8 align-center flex-wrap">
-            ${hasContainers ? `<button type="button" class="btn small ghost" data-server-logs>View logs</button>` : ""}
-            ${homeMode ? `<a class="btn small ghost" href="#/delivery">App delivery</a>` : ""}
+          ${hasContainers ? `<div class="row gap-8 align-center flex-wrap">
+            <button type="button" class="btn small ghost" data-server-logs>View logs</button>
           </div>` : ""}
         </div></details>
     </div></div>`;

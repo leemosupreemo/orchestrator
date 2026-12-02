@@ -5920,10 +5920,11 @@ def signing_find(root: Path, platform: str) -> dict[str, Any]:
 def server_machines(root: Path) -> list[dict[str, Any]]:
     """Computers a server can be managed on: this one, and any SSH machine that has an address and a project folder."""
     machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
-    out = [{"name": "local", "label": "This computer"}]
+    local_name = (account.load_machine() or {}).get("name") or socket.gethostname().split(".")[0] or "Local"
+    out = [{"name": "local", "label": f"{local_name} (local)"}]
     for m in machines if isinstance(machines, list) else []:
         if isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("ssh_target") and m.get("repo_path") and m.get("name"):
-            out.append({"name": str(m["name"]), "label": str(m["name"])})
+            out.append({"name": str(m["name"]), "label": f"{m['name']} (remote)"})
     return out
 
 

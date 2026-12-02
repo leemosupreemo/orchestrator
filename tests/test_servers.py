@@ -152,7 +152,7 @@ const running = {{ state: "running", containers: [{{ service: "db", state: "runn
 const one = {{ id: "srv", dir: "server", file: "compose.profile.yml", services: ["db", "server"], ports: [11300, 11400],
   version: {{ ref: "v0.1.3-131-g661a3e4", branch: "codex/two-faction" }}, status: running }};
 const base = {{ docker: true, docker_installed: true, machine: "local", app: [{{ id: "srv", machine: "local" }}],
-  machines: [{{ name: "local", label: "This computer" }}, {{ name: "Mac", label: "Mac" }}] }};
+  machines: [{{ name: "local", label: "Studio (local)" }}, {{ name: "Mac", label: "Mac (remote)" }}] }};
 const single = serverCardHtml({{ ...base, servers: [one] }}, true);
 const several = serverCardHtml({{ ...base, servers: [{{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["db"], ports: [10300],
   status: {{ state: "stopped", containers: [] }} }}, one] }}, true);
@@ -170,7 +170,7 @@ console.log(JSON.stringify({{ single, several }}));
         self.assertIn('<dt title="Where your app or game connects to this server on its computer.">Ports</dt>', several)
         self.assertIn('<dd><code class="mono">v0.1.3-131-g661a3e4</code> on <span class="mono">codex/two-faction</span></dd>', several)
         self.assertIn("<dt", several)
-        self.assertIn(">Computer</dt><dd>This computer</dd>", several)
+        self.assertIn(">Host machine</dt><dd>Studio (local)</dd>", several)
         self.assertIn("Running from <code class=\"mono\">mariadb:10.6</code>, <code class=\"mono\">daoc-profile:1</code> (Docker images).", several)
         self.assertNotIn("App server", several)                                       # jargon gone
         self.assertNotIn("Image ", several.split("<details")[0])                       # images only under Details
