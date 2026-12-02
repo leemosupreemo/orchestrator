@@ -698,7 +698,7 @@ class PageBehaviourTests(unittest.TestCase):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         handler = app[app.index("data-server-app]\").forEach"):][:900]
         self.assertIn('api("servers/app"', handler)
-        self.assertLess(handler.index('api("servers/app"'), handler.index("route();"))
+        self.assertLess(handler.index('api("servers/app"'), handler.index("draw(view, true);"))
         form = app[app.index("const withServers = Boolean(d.servers_for_app?.length);"):][:1300]
         self.assertIn("with_servers: true", form)
         self.assertIn("Start and send", form)

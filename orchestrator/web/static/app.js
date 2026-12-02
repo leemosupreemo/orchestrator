@@ -5508,12 +5508,31 @@ async function yoloAll(input, jobs) {
     } else {
       toast(r.turned_off.length ? `YOLO off for ${plural(r.turned_off.length, "job")}: they stop for review again.` : "YOLO was already off.");
     }
-    input.checked = on; // shown straight away; the page then redraws from the jobs themselves
+    input.checked = on;
     label.textContent = idle;
     input.disabled = false;
     input.removeAttribute("aria-busy");
-    await refreshState();
-    route();
+    const [freshJobs, freshRuns] = await Promise.all([api("jobs").catch(() => null), api("runs").catch(() => null), refreshState()]);
+    if (freshJobs?.jobs) state.jobs = freshJobs.jobs;
+    if (freshRuns?.runs) state.runs = freshRuns.runs;
+    const statusEl = $("#home-project-status");
+    if (statusEl && typeof HomeStatus !== "undefined") {
+      statusEl.outerHTML = HomeStatus.render({
+        git: state.git || null, jobs: state.jobs || [], archived: state.archived_jobs || [],
+        runs: state.runs || [], blockers: state.blockers || [],
+      });
+    }
+    const listEl = $("#job-list");
+    if (listEl && freshJobs?.jobs) {
+      const q = new URLSearchParams(location.hash.split("?")[1] || "");
+      const filter = q.get("filter") || "all";
+      const fn = HOME_FILTERS[filter]?.[1] || HOME_FILTERS.all[1];
+      const sorted = sortJobs(freshJobs.jobs, typeof homeSortKey === "function" ? homeSortKey() : "updated");
+      const active = sorted.filter((j) => !FINISHED_JOB_STATUSES.has(j.status) && !j.archived);
+      const groups = homeGroups(active.filter((j) => !isRunningNow(j) && fn(j)), sorted);
+      const saved = homeGroupsSaved();
+      listEl.innerHTML = groups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, filter, saved) })).join("");
+    }
   } catch (err) {
     toast(err.message, true);
     if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); label.textContent = idle; }
@@ -10528,7 +10547,7 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
         const res = await api("servers/app", { method: "POST", body: { selection: next } });
         view.app = res.app;
         toast(box2.checked ? "It will be started before a build is sent." : "It won't be started for a build.");
-        route(); // the Send build form below says (and does) something different now
+        draw(view, true);
       }
       catch (err) { box2.checked = !box2.checked; toast(err.message, true); }
     }));
