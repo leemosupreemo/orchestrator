@@ -3000,7 +3000,7 @@ function showPreConnectionCreateScreen() {
   const syncGo = () => {
     const hasText = String(box?.value || "").trim().length > 0 || form?.elements.target_mode?.value === "import";
     if (!go) return;
-    go.hidden = !hasText; go.disabled = !hasText; go.setAttribute("aria-hidden", hasText ? "false" : "true");
+    go.hidden = !hasText; go.disabled = !hasText; go.dataset.why = hasText ? "" : "Describe what you want first."; go.setAttribute("aria-hidden", hasText ? "false" : "true");
   };
   const saveLocal = () => {
     const mode = form?.elements.target_mode?.value || "create";

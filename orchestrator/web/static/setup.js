@@ -164,6 +164,7 @@ window.DesktopSetup = {
             if (!go) return;
             go.hidden = !hasText;
             go.disabled = !hasText;
+            go.dataset.why = hasText ? "" : "Describe what you want first.";
             go.setAttribute("aria-hidden", hasText ? "false" : "true");
           };
           const saveLocal = () => {

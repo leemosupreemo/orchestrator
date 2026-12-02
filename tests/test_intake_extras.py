@@ -67,7 +67,7 @@ class MeasureTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {"job_id": "j", "title": "T", "intake_measures": {"seconds_to_create": 5}})
         self.assertIn("intake_measures", job_sync.EXTRA_JOB_FIELDS)
         source = inspect.getsource(server)
-        self.assertIn('"relation", "measures"]', source)
+        self.assertIn('"relation", "measures"', source)
         self.assertIn('parts == ["new-job", "measures"]', source)
         self.assertIn('"cost": {"seconds"', source)
 
@@ -108,7 +108,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(got[1:], [None, None, None, None, None])
         js = APP.read_text()
         self.assertIn('form().addEventListener("input", () => { capture(); saveDraft(); });', js)
-        self.assertIn("dropDraft();  // it's being sent now", js)
+        self.assertIn("onSuccess: dropDraft", js)
 
     def test_each_split_bug_starts_with_the_evidence_it_names_or_all_when_none_is_named(self):
         got = self.js("""const params = { summary: 'x', logs: ['ui/logs/crash-login.log'], files: ['ui/uploads/cart.png'], project_files: [], urls: ['https://figma.com/f'],

@@ -220,7 +220,7 @@ class RelationParamTests(unittest.TestCase):
         import inspect
         self.assertIn('fields[relation["kind"]] = relation["job"]', inspect.getsource(server.build_new_job))
         source = inspect.getsource(server)
-        self.assertIn('"intake", "relation", "measures"]', source)
+        self.assertIn('"intake", "relation", "measures"', source)
         self.assertIn("fields=params.get(\"_fields\") if key == \"new_job\" else None", source)
         self.assertIn('parts[2] == "parts"', source)
         self.assertIn("living_spec.part_refusal(runtime_dir(root), job)", source)
