@@ -140,3 +140,25 @@ class RemoteArchiveWiringTests(unittest.TestCase):
         self.assertIn('await api("jobs/archive-remote", { method: "POST", body: { ids, archived: false } });', handler)
         self.assertIn("else if (remoteArchivePending.has(jid)) continue;", APP)
         self.assertIn("if (rArchived) remoteArchivePending.delete(jid);", APP)
+
+    def test_parent_job_can_be_swiped_confirms_subjobs_and_cascades(self):
+        import tempfile
+        from orchestrator.web import server
+        handler = APP[APP.index("function subjobIdsFor("):APP.index("const remoteArchivePending")]
+        self.assertIn("Archive job and subjobs?", handler)
+        self.assertIn("Archiving this job will also archive", handler)
+        group_fn = APP[APP.index("function homeGroupHtml("):APP.index("function homeGroupHtml(") + 600]
+        self.assertIn("return jobSwipeRow(root", group_fn)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            jobs = root / ".orchestrator" / "jobs"
+            jobs.mkdir(parents=True)
+            (jobs / "parent.json").write_text(json.dumps({"job_id": "parent", "status": "completed", "deferred_job_ids": ["c1"]}))
+            (jobs / "c1.json").write_text(json.dumps({"job_id": "c1", "parent_job_id": "parent", "status": "completed", "subtask_job_ids": ["c2"]}))
+            (jobs / "c2.json").write_text(json.dumps({"job_id": "c2", "parent_job_id": "c1", "status": "completed"}))
+            archived = server.archive_jobs(root, ["parent"], set())
+            self.assertEqual(archived, ["parent", "c1", "c2"])
+            for jid in ("parent", "c1", "c2"):
+                self.assertTrue((jobs / "archive" / f"{jid}.json").is_file())
+                self.assertFalse((jobs / f"{jid}.json").exists())

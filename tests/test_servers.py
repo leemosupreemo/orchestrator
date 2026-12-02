@@ -178,6 +178,21 @@ console.log(JSON.stringify({{ single, several }}));
         self.assertIn("<strong>server (compose.profile)</strong>", single)
         self.assertIn(">Starts with builds</span>", single)                           # one server: the pill says it
         self.assertNotIn("server-list", single)                                       # one server: just its name
+
+    def test_partial_server_explains_testing_impact_and_services(self):
+        script = f"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
+const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }}, pickDefaultServer: (v) => v.servers[0] }};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
+const partial = {{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["db", "server"], ports: [10300],
+  status: {{ state: "partial", containers: [{{ service: "db", state: "exited" }}, {{ service: "server", state: "running", ports: [10300] }}] }} }};
+console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine: "local", machines: [], app: [], servers: [partial] }}, true));
+"""
+        html = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertIn("Ready for some tests, not all — db isn't running (server up). Restart to bring everything up.", html)
+        self.assertIn('class="btn small primary" data-server-action="restart">Restart</button>', html)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertIn("grid-template-columns: minmax(0, 1fr)", css.split(".server-list {")[1].split("}")[0])   # rows fit a narrow card
 

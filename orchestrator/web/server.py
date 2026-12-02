@@ -2527,13 +2527,20 @@ def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | 
     status, so Home's Archived filter can restore it exactly. Completed jobs stay marked `completed` so archiving across
     computers never erases their outcome. Running jobs are left alone. `archived_at` goes to the owner's other computers
     with the snapshot (account.job_archive_events); `at` is when another computer archived it."""
-    archived = []
+    archived, seen, queue = [], set(), list(job_ids)
     folder = jobs_dir(root) / "archive"
-    for job_id in job_ids:
-        if job_id in running:
+    active_dir = jobs_dir(root)
+    while queue:
+        job_id = queue.pop(0)
+        if job_id in seen or job_id in running:
             continue
+        seen.add(job_id)
         job_path = resolve_job_path(root, job_id)
         job = read_json_file(job_path)
+        for child_id in dict.fromkeys(list(job.get("deferred_job_ids") or []) + list(job.get("subtask_job_ids") or [])):
+            cid = str(child_id or "")
+            if cid and cid not in seen and (active_dir / f"{cid}.json").is_file():
+                queue.append(cid)
         prev_status = job.get("status")
         if prev_status == "completed" or completed:
             if prev_status not in ("completed", "archived", None):

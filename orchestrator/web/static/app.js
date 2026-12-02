@@ -5237,12 +5237,48 @@ if (typeof document !== "undefined") document.addEventListener("click", (e) => {
   try { localStorage.setItem(homeGroupKey(), JSON.stringify(saved)); } catch { /* remembered for this page only */ }
 });
 
+function subjobIdsFor(ids) {
+  const roots = new Set(ids);
+  const kids = new Map();
+  for (const j of (state.jobs || [])) {
+    if (!j || j.archived) continue;
+    const pid = typeof homeParentId === "function" ? homeParentId(j) : (j.parent_job_id || j.part_of?.id || "");
+    if (pid) kids.set(pid, [...(kids.get(pid) || []), j.id]);
+  }
+  const out = [], seen = new Set(roots), queue = [...roots];
+  while (queue.length) {
+    const cur = queue.shift();
+    for (const cid of (kids.get(cur) || [])) {
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      out.push(cid);
+      queue.push(cid);
+    }
+  }
+  return out;
+}
+
 // Archive keeps the branch and files; Home's Archived section (or Undo here) brings a job back as it was.
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("[data-archive-jobs]");
   if (!button) return;
-  const ids = JSON.parse(button.dataset.archiveJobs);
+  let ids = JSON.parse(button.dataset.archiveJobs);
   button.disabled = true;
+  const subjobs = subjobIdsFor(ids);
+  if (subjobs.length) {
+    const ok = await formDialog(
+      "Archive job and subjobs?",
+      `<p>Archiving this job will also archive ${plural(subjobs.length, "subjob")}. Their branches and files stay, and you can restore them from Archived.</p>`,
+      "Archive all",
+      { compact: true },
+    );
+    if (!ok) {
+      button.disabled = false;
+      button.closest(".job-swipe-wrap")?.classList.remove("is-open");
+      return;
+    }
+    ids = [...new Set([...ids, ...subjobs])];
+  }
   if ("archiveRemote" in button.dataset) {  // the job lives on another computer
     try {
       await api("jobs/archive-remote", { method: "POST", body: { ids } });
@@ -10122,18 +10158,26 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const buildsPill = onSend ? `<span class="pill" title="Sending a build starts this server first (Details › Also start it when I send a build)">Starts with builds</span>` : "";
   const several = view.servers.length > 1;
   const otherOnline = !dockerOff ? view.servers.filter((x) => x.id !== sv.id && x.status?.state === "running") : [];
+  const runningNames = new Set(runningContainers.map((c) => c.service));
+  const allServices = [...new Set([...(sv.services || []), ...(st.containers || []).map((c) => c.service)].filter(Boolean))];
+  const upServices = allServices.filter((s) => runningNames.has(s));
+  const downServices = allServices.filter((s) => !runningNames.has(s));
+  const partialHint = st.state === "partial" && downServices.length
+    ? `Ready for some tests, not all — ${downServices.join(", ")} ${downServices.length === 1 ? "isn't" : "aren't"} running${upServices.length ? ` (${upServices.join(", ")} up)` : ""}. Restart to bring everything up.`
+    : "";
   const hint = dockerMissing
     ? (view.machine === "local" ? "Docker isn't installed on this computer." : "Docker isn't installed on that computer.")
     : dockerOff
       ? (view.machine === "local" ? "No server is online. Docker is off — Launch server opens it first." : "No server is online. Docker is off on that computer.")
       : (!up
         ? (st.message || (otherOnline.length ? `This server is stopped (${otherOnline.map(serverLabel).join(", ")} is already online).` : "No server is online right now."))
-        : (st.message || ""));
+        : (st.message || partialHint));
+  const needsRestart = st.state === "partial" || st.state === "unhealthy";
   const actionButtons = owner
     ? (dockerMissing
       ? `<button type="button" class="btn small primary" data-server-action="install_docker">Install Docker</button>`
       : up
-        ? `<button type="button" class="btn small" data-server-action="restart">Restart</button><button type="button" class="btn small icon-only danger" data-server-action="stop" aria-label="Stop server" title="Stop server"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-stop"/></svg></button>`
+        ? `<button type="button" class="btn small${needsRestart ? " primary" : ""}" data-server-action="restart">Restart</button><button type="button" class="btn small icon-only danger" data-server-action="stop" aria-label="Stop server" title="Stop server"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-stop"/></svg></button>`
         : st.setup_available
           ? `<button type="button" class="btn small primary" data-server-action="setup_profile">Setup</button>`
           : `<button type="button" class="btn small primary" data-server-action="start">Launch server</button>`)
