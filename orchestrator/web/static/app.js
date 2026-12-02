@@ -2997,11 +2997,18 @@ function showPreConnectionCreateScreen() {
     submitTitle: "Connect a computer to continue",
   });
   const form = $("#new-job"), box = $("#nj-request-box"), go = $("#nj-continue");
+  const syncBoxHeight = () => {
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight}px`;
+  };
   const syncGo = () => {
     const hasText = String(box?.value || "").trim().length > 0 || form?.elements.target_mode?.value === "import";
     if (!go) return;
     go.hidden = !hasText; go.disabled = !hasText; go.dataset.why = hasText ? "" : "Describe what you want first."; go.setAttribute("aria-hidden", hasText ? "false" : "true");
   };
+  box?.addEventListener("input", syncBoxHeight);
+  syncBoxHeight();
   const saveLocal = () => {
     const mode = form?.elements.target_mode?.value || "create";
     const summary = String(box?.value || "");
@@ -9699,14 +9706,20 @@ pages.new = async (_, query) => {
     const b = njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine });
     const go = $("#nj-continue"), create = $("#nj-create");
     const hasText = String($("#nj-request-box")?.value || "").trim().length > 0;
+    const scopeReport = form()?.querySelector('input[name="nj-scope"]:checked')?.value === "report";
+    const mode = b.createPrimary ? "create" : "continue";
+    const label = mode === "create" ? (scopeReport ? "Ask AI" : "Create job") : "Continue";
     if (go) {
-      const show = !b.continueHidden && hasText;
+      const show = hasText;
       go.hidden = !show;
       go.disabled = !show;
+      go.dataset.mode = mode;
       go.dataset.why = show ? "" : "Describe what you want first.";
+      go.setAttribute("aria-label", label);
+      go.title = label;
       go.setAttribute("aria-hidden", show ? "false" : "true");
     }
-    if (create) { create.hidden = b.createHidden; create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
+    if (create) { create.hidden = true; create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
   };
   const showRefine = () => { const box = $("#nj-refine"); if (box) box.innerHTML = refineHtml(); updateButtons(); };
   const readRequest = async () => {
@@ -9873,7 +9886,7 @@ pages.new = async (_, query) => {
       <div class="row gap-8"><span class="spacer"></span>
         <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>`;
   const noticeHtml = draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : "";
-  const requestFieldHtml = field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`);
+  const requestFieldHtml = field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="2" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`);
   return {
     title: pageTitle(),
     sub: "",
@@ -9910,33 +9923,54 @@ pages.new = async (_, query) => {
         askSuggestions();
       }));
       const requestBox = $("#nj-request-box");
+      const autoGrow = () => {
+        if (!requestBox) return;
+        requestBox.style.height = "auto";
+        requestBox.style.height = `${requestBox.scrollHeight}px`;
+      };
+      autoGrow();
       if (requestBox && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         let exampleIndex = 0;
-        requestBox.classList.add("nj-example-reveal");
-        setTimeout(() => requestBox.classList.remove("nj-example-reveal"), 520);
-        const rotateExamples = () => {
+        let charIndex = 0;
+        let erasing = false;
+        const stepExample = () => {
           if (!requestBox.isConnected) return;
-          if (st.type === "freestyle" && !requestBox.value && document.activeElement !== requestBox) {
-            requestBox.classList.remove("nj-example-reveal");
-            requestBox.classList.add("nj-example-conceal");
-            setTimeout(() => {
-              if (!requestBox.isConnected) return;
-              requestBox.classList.remove("nj-example-conceal");
-              if (st.type === "freestyle" && !requestBox.value && document.activeElement !== requestBox) {
-                exampleIndex = (exampleIndex + 1) % examples.length;
-                requestBox.placeholder = examples[exampleIndex];
-                requestBox.classList.add("nj-example-reveal");
-                setTimeout(() => requestBox.classList.remove("nj-example-reveal"), 520);
-              }
-            }, 420);
+          if (st.type !== "freestyle" || requestBox.value || document.activeElement === requestBox) {
+            setTimeout(stepExample, 600);
+            return;
           }
-          setTimeout(rotateExamples, 4000);
+          const target = examples[exampleIndex];
+          if (!erasing) {
+            charIndex = Math.min(target.length, charIndex + 1);
+            requestBox.placeholder = target.slice(0, charIndex);
+            if (charIndex >= target.length) {
+              erasing = true;
+              setTimeout(stepExample, 1800);
+            } else {
+              setTimeout(stepExample, 32);
+            }
+          } else {
+            charIndex = Math.max(0, charIndex - 1);
+            requestBox.placeholder = target.slice(0, charIndex);
+            if (charIndex === 0) {
+              erasing = false;
+              exampleIndex = (exampleIndex + 1) % examples.length;
+              setTimeout(stepExample, 280);
+            } else {
+              setTimeout(stepExample, 18);
+            }
+          }
         };
-        setTimeout(rotateExamples, 4000);
+        requestBox.placeholder = "";
+        setTimeout(stepExample, 250);
       }
+      requestBox?.addEventListener("input", autoGrow);
       requestBox?.addEventListener("input", askSuggestions);
       requestBox?.addEventListener("input", updateButtons);
-      $("#nj-continue")?.addEventListener("click", readRequest);
+      $("#nj-continue")?.addEventListener("click", () => {
+        if ($("#nj-continue")?.dataset.mode === "create") form()?.requestSubmit();
+        else void readRequest();
+      });
       updateButtons();
       form().addEventListener("input", () => { capture(); saveDraft(); });
       $("#nj-draft-clear")?.addEventListener("click", () => { dropDraft(); route(); });

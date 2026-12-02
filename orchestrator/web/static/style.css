@@ -6119,22 +6119,25 @@ fieldset.field:has(:is(input, select, textarea):is([required], [aria-required="t
 }
 
 .main:not(:has(.signin-wrap)) { background: radial-gradient(85% 55% at 50% 42%, color-mix(in srgb, var(--accent) 26%, transparent) 0%, transparent 65%), radial-gradient(90% 50% at 50% 82%, color-mix(in srgb, #f97316 24%, color-mix(in srgb, #ec4899 22%, transparent)) 0%, transparent 72%); background-attachment: fixed; }
+body[data-page="new"] #page-title[data-title="Create"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .nj-hero { width: 100%; max-width: 42rem; margin: 0 auto; padding-top: clamp(var(--space-4), 8vh, var(--space-8)); display: grid; gap: var(--space-4); }
-.nj-hero-form { width: 100%; }
+.nj-hero-form { width: 100%; gap: var(--space-2-5); }
+.nj-hero-form > :empty { display: none; }
 .nj-hero-head { text-align: center; display: grid; justify-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
 .nj-hero-title { margin: 0; font-size: var(--type-display); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
-.nj-entry { position: relative; width: 100%; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); }
+.nj-entry { position: relative; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-2-5); width: 100%; box-sizing: border-box; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); }
 .nj-entry > .field { margin: 0; }
 .nj-entry > .field > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nj-entry textarea { width: 100%; box-sizing: border-box; border: 0; background: transparent; box-shadow: none; padding: var(--space-2-5) var(--space-2-5) var(--space-8); resize: vertical; min-height: 7rem; font-size: var(--type-body); }
+.nj-entry textarea { width: 100%; box-sizing: border-box; border: 0; background: transparent; box-shadow: none; padding: var(--space-3) var(--space-1) var(--space-1); resize: none; overflow-y: hidden; min-height: 3.25rem; font-size: var(--type-body); transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1); }
 .nj-entry textarea:focus { outline: none; box-shadow: none; }
 .nj-entry:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--border)); }
-.nj-entry-actions { position: absolute; bottom: var(--space-2); left: var(--space-2-5); }
-.nj-entry-right { position: absolute; bottom: var(--space-2); right: var(--space-2-5); }
+.nj-entry-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-sm); }
+.nj-entry-actions { display: inline-flex; align-items: center; }
+.nj-entry-right { display: inline-flex; align-items: center; margin-left: auto; }
 @keyframes njArrowIn { from { opacity: 0; transform: translateY(6px) scale(0.85); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .nj-submit-arrow { width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); border-radius: var(--r-pill); animation: njArrowIn var(--motion-fast) ease-out; }
 .nj-submit-arrow[hidden] { display: none; }
-.nj-mode-toggles { position: absolute; top: var(--space-2); right: var(--space-2-5); z-index: var(--z-raised); display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.nj-mode-toggles { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1-5); }
 .nj-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--muted); cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast); }
 .nj-toggle .icon { width: 16px; height: 16px; }
 .nj-toggle:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 24%, var(--border)); }

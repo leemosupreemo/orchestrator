@@ -207,7 +207,7 @@
     submitId = "nj-continue",
   } = {}) {
     const hasText = String(summary || "").trim().length > 0;
-    const fieldHtml = requestFieldHtml || `<label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="5" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>`;
+    const fieldHtml = requestFieldHtml || `<label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="2" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>`;
     return `<div class="nj-hero">
       <form class="nj-hero-form stack" id="${esc(formId)}">
         <div id="nj-disk-warning" hidden></div>
@@ -228,9 +228,11 @@
             </label>
           </div>
           ${fieldHtml}
-          ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : ""}
-          <div class="nj-entry-right row gap-8 align-center">
-            <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+          <div class="nj-entry-footer">
+            ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : `<div></div>`}
+            <div class="nj-entry-right row gap-8 align-center">
+              <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+            </div>
           </div>
         </div>
         ${afterEntryHtml}

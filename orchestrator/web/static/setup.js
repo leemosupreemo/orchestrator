@@ -159,6 +159,11 @@ window.DesktopSetup = {
         if (createForm) {
           const box = createForm.querySelector("#nj-request-box");
           const go = createForm.querySelector("#nj-continue");
+          const syncBoxHeight = () => {
+            if (!box) return;
+            box.style.height = "auto";
+            box.style.height = `${box.scrollHeight}px`;
+          };
           const syncGo = () => {
             const hasText = String(box?.value || "").trim().length > 0;
             if (!go) return;
@@ -167,6 +172,8 @@ window.DesktopSetup = {
             go.dataset.why = hasText ? "" : "Describe what you want first.";
             go.setAttribute("aria-hidden", hasText ? "false" : "true");
           };
+          box?.addEventListener("input", syncBoxHeight);
+          syncBoxHeight();
           const saveLocal = () => {
             const summary = String(box?.value || "");
             const name = String(createForm.elements.project_name?.value || "").trim();
