@@ -1,0 +1,238 @@
+"use strict";
+
+// Shared Create composer state, draft persistence, capability gating, and hero UI.
+// Reused across active-project Create (#/new), no-project setup (setup.js), and pre-connection Create.
+(function (root) {
+  const esc = (v) => (root.Html?.esc ? root.Html.esc(v) : String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])));
+  const CREATE_DRAFT_KEY = "orchestrator_create_draft";
+  const LEGACY_IDEA_KEY = "orchestrator_idea";
+  const DRAFT_MAX_AGE_MS = 7 * 86400000;
+
+  const MODES = new Set(["active", "existing", "create", "import"]);
+  const VALUE_KEYS = ["summary", "details", "audience", "outcome", "acceptance", "constraints", "repro", "expected", "vibe", "customVibe", "subsystems", "test_cases", "url"];
+
+  function newDraftId() {
+    if (root.crypto?.randomUUID) return root.crypto.randomUUID();
+    return `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  function cleanValues(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const out = {};
+    for (const k of VALUE_KEYS) {
+      if (typeof src[k] === "string") out[k] = src[k].slice(0, 200000);
+    }
+    return out;
+  }
+
+  function cleanIntent(raw, fallbackSummary = "") {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const mode = MODES.has(src.mode) ? src.mode : "active";
+    return {
+      mode,
+      targetProjectRoot: String(src.targetProjectRoot || "").trim().slice(0, 500),
+      targetProjectName: String(src.targetProjectName || "").trim().slice(0, 200),
+      originalRequest: String(src.originalRequest || fallbackSummary || "").slice(0, 20000),
+    };
+  }
+
+  function cleanDraft(raw, now = Date.now()) {
+    if (!raw || typeof raw !== "object") return null;
+    if (raw.at && !(now - Number(raw.at) < DRAFT_MAX_AGE_MS)) return null;
+    const v = cleanValues(raw.v);
+    const intent = cleanIntent(raw.intent, v.summary || "");
+    const hasContent = Boolean(
+      Object.entries(v).some(([k, val]) => k !== "vibe" && String(val || "").trim())
+      || intent.originalRequest.trim()
+      || intent.mode === "import"
+    );
+    if (!hasContent) return null;
+    return {
+      draftId: String(raw.draftId || newDraftId()),
+      idempotencyKey: String(raw.idempotencyKey || raw.draftId || newDraftId()),
+      intent,
+      v,
+      type: typeof raw.type === "string" ? raw.type : "freestyle",
+      added: Array.isArray(raw.added) ? raw.added.filter((x) => typeof x === "string") : [],
+      yolo: Boolean(raw.yolo),
+      free: Boolean(raw.free),
+      projectCreatedRoot: String(raw.projectCreatedRoot || "").trim(),
+      jobCreatedId: String(raw.jobCreatedId || "").trim(),
+      at: Number(raw.at || now),
+    };
+  }
+
+  function migrateLegacyIdea(storage = root.localStorage, now = Date.now()) {
+    try {
+      const raw = storage.getItem(LEGACY_IDEA_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      storage.removeItem(LEGACY_IDEA_KEY);
+      if (!parsed || typeof parsed !== "object") return null;
+      const pitch = String(parsed.pitch || "").trim().slice(0, 600);
+      const name = String(parsed.name || "").trim().slice(0, 80);
+      const existing = parsed.existing === true;
+      if (!pitch && !existing) return null;
+      if (!storage.getItem(CREATE_DRAFT_KEY)) {
+        const draft = cleanDraft({
+          draftId: `migrated_${now}`,
+          intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, originalRequest: pitch },
+          v: { summary: pitch },
+          type: "freestyle",
+          added: [],
+          at: now,
+        }, now);
+        if (draft) {
+          storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(draft));
+          return draft;
+        }
+      }
+    } catch { /* storage blocked or invalid */ }
+    return null;
+  }
+
+  function loadPendingDraft(storage = root.localStorage, now = Date.now()) {
+    migrateLegacyIdea(storage, now);
+    try {
+      const raw = storage.getItem(CREATE_DRAFT_KEY);
+      if (!raw) return null;
+      const draft = cleanDraft(JSON.parse(raw), now);
+      if (!draft) {
+        storage.removeItem(CREATE_DRAFT_KEY);
+        return null;
+      }
+      return draft;
+    } catch {
+      return null;
+    }
+  }
+
+  function savePendingDraft(draft, storage = root.localStorage, now = Date.now()) {
+    const cleaned = cleanDraft({ ...(draft || {}), at: now }, now);
+    try {
+      if (cleaned) storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(cleaned));
+      else storage.removeItem(CREATE_DRAFT_KEY);
+    } catch { /* storage blocked */ }
+    return cleaned;
+  }
+
+  function clearPendingDraft(storage = root.localStorage) {
+    try { storage.removeItem(CREATE_DRAFT_KEY); } catch { /* nothing kept */ }
+  }
+
+  // Default target based on current context without forcing an extra project-picker step.
+  function defaultTarget({ connected = false, project = null, projects = [] } = {}) {
+    if (project?.root) {
+      return { mode: "active", targetProjectRoot: project.root, targetProjectName: project.name || "" };
+    }
+    if (!connected) {
+      return { mode: "create", targetProjectRoot: "", targetProjectName: "" };
+    }
+    if (Array.isArray(projects) && projects.length > 0) {
+      return { mode: "existing", targetProjectRoot: projects[0].root || "", targetProjectName: projects[0].name || "" };
+    }
+    return { mode: "create", targetProjectRoot: "", targetProjectName: "" };
+  }
+
+  // Gate individual capabilities by their real backend dependencies (no blanket lock, no dead disabled controls).
+  function capabilities({
+    connected = false,
+    project = null,
+    features = [],
+    contextGroups = [],
+    testCases = [],
+    linksAvailable = false,
+  } = {}) {
+    const hasProject = Boolean(project?.root);
+    return {
+      canSuggest: Boolean(connected && hasProject),
+      canInterpret: Boolean(connected && hasProject),
+      canUploadFiles: Boolean(connected && hasProject),
+      canPickProjectFiles: Boolean(connected && hasProject && Array.isArray(contextGroups) && contextGroups.length > 0),
+      canPickLogs: Boolean(connected && hasProject),
+      canPickFeatures: Boolean(connected && hasProject && Array.isArray(features) && features.length > 0),
+      canImportTestCases: Boolean(connected && hasProject && Array.isArray(testCases) && testCases.length > 0),
+      canLinkApps: Boolean(connected && hasProject && linksAvailable),
+      canCreateProject: Boolean(connected),
+      canImportCodebase: Boolean(connected),
+    };
+  }
+
+  // Derive a clean project name from a freeform request when none was explicitly provided.
+  function deriveProjectName(requestText) {
+    const firstLine = String(requestText || "").trim().split(/\r?\n/)[0] || "";
+    const cleaned = firstLine
+      .replace(/^(?:build|create|make|start|design|write)\s+(?:an?\s+|the\s+)?/i, "")
+      .replace(/[^\w\s-]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 5)
+      .join(" ");
+    return (cleaned || "New Project").slice(0, 80);
+  }
+
+  // Shared hero composer markup (same classes and structure as #/new).
+  function renderHeroShell({
+    heroHeading = "Ready to create?",
+    summary = "",
+    placeholder = "Build an app that helps people plan their day",
+    yolo = false,
+    free = false,
+    projectFreeOnly = false,
+    canAddContext = false,
+    contextMenuHtml = "",
+    noticeHtml = "",
+    targetHtml = "",
+    afterEntryHtml = "",
+    submitLabel = "Continue",
+    submitTitle = "Continue",
+    formId = "new-job",
+    requestBoxId = "nj-request-box",
+    submitId = "nj-continue",
+  } = {}) {
+    const hasText = String(summary || "").trim().length > 0;
+    return `<div class="nj-hero">
+      <form class="nj-hero-form stack" id="${esc(formId)}">
+        <div id="nj-disk-warning" hidden></div>
+        ${noticeHtml}
+        <div class="nj-hero-head">
+          <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+        </div>
+        ${targetHtml}
+        <div class="nj-entry">
+          <div class="nj-mode-toggles" id="nj-mode-toggles">
+            <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
+              <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
+              <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+            </label>
+            <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
+              <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
+              <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
+            </label>
+          </div>
+          <label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="5" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>
+          ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : ""}
+          <div class="nj-entry-right row gap-8 align-center">
+            <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+          </div>
+        </div>
+        ${afterEntryHtml}
+      </form>
+    </div>`;
+  }
+
+  root.CreateComposer = {
+    CREATE_DRAFT_KEY,
+    LEGACY_IDEA_KEY,
+    newDraftId,
+    cleanDraft,
+    migrateLegacyIdea,
+    loadPendingDraft,
+    savePendingDraft,
+    clearPendingDraft,
+    defaultTarget,
+    capabilities,
+    deriveProjectName,
+    renderHeroShell,
+  };
+})(typeof globalThis !== "undefined" ? globalThis : window);

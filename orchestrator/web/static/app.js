@@ -2461,7 +2461,7 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
     accountMachinesAt = Date.now();
   } catch (err) {
     if (err.status === 401) { endSigningIn(); return showSignInGate("Your sign-in expired. Sign in again.", "warning"); }
-    return showAccountScreen([], err.message, troubleshoot);
+    return showAccountScreen(null, err.message || "Could not load your computers.", troubleshoot, { chosen: list, loadError: true });
   }
   let remembered = null;
   try { remembered = localStorage.getItem(Account.MACHINE_KEY); } catch { /* storage blocked */ }
@@ -2504,7 +2504,7 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
 
 // `chosen`: the list was asked for (Manage computers...), so it stays up; otherwise it's here because nothing could be
 // opened, and the first computer that becomes reachable opens on its own.
-function showAccountScreen(machines, message = "", troubleshoot = null, { chosen = false } = {}) {
+function showAccountScreen(machines, message = "", troubleshoot = null, { chosen = false, loadError = false } = {}) {
   stopAccountPoll();
   const generation = ++accountScreenGeneration;
   signingIn = true;
@@ -2521,13 +2521,13 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   let connected = false;
   try { connected = Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
   const backName = state.project?.computer?.name || "your project";
-  const render = (list, msg, tb) => {
+  const render = (list, msg, tb, errState = false) => {
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
-    view.innerHTML = Account.renderMachines(list, { email, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "" });
+    view.innerHTML = Account.renderMachines(list, { email, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
     view.querySelectorAll("details[data-account-expansion]").forEach((el) => { el.open = expanded.has(el.dataset.accountExpansion); });
   };
-  render(machines, message, troubleshoot);
+  render(machines, message, troubleshoot, loadError);
   fetch("/releases/macos.json", {cache: "no-store"})
     .then((response) => response.ok ? response.json() : null)
     .then((release) => {
@@ -2564,12 +2564,6 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   }, 5000);
 
   view.onsubmit = async (event) => {
-    const idea = event.target.closest("[data-account-form=idea]");
-    if (idea) {
-      event.preventDefault();
-      Account.saveIdea({ pitch: idea.pitch.value, name: idea.name.value });
-      return openAccount({ list: true });
-    }
     const enroll = event.target.closest("[data-account-form=enroll]");
     if (enroll) {
       event.preventDefault();
@@ -2650,12 +2644,6 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
         toast(`${button.dataset.name} will update once no work is running on it.`);
         openAccount({ list: true });
       } catch (err) { toast(err.message, true); button.disabled = false; }
-    } else if (action === "idea-existing") {
-      Account.saveIdea({ existing: true });
-      openAccount({ list: true });
-    } else if (action === "idea-change") {
-      Account.clearIdea();
-      openAccount({ list: true });
     } else if (action === "copy-enroll") {
       const command = view.querySelector("[data-enroll-command]")?.textContent || "";
       try { await navigator.clipboard.writeText(command); toast("Copied"); } catch { toast("Select the command and copy it.", "warning"); }
@@ -2912,6 +2900,121 @@ async function showSnapshotScreen(machineId, machine) {
   }
 }
 
+// Create a new project from a CreateComposer draft (idempotent via draft.projectCreatedRoot) and resume in #/new.
+async function createProjectAndResumeComposer({ summary, name, yolo, free, draft } = {}) {
+  const reqText = String(summary || draft?.intent?.originalRequest || draft?.v?.summary || "").trim();
+  if (!reqText) throw new Error("Describe what you want to build or do first.");
+  let currentDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+    ...(draft || {}),
+    intent: {
+      ...(draft?.intent || {}),
+      mode: "create",
+      targetProjectName: String(name || draft?.intent?.targetProjectName || "").trim(),
+      originalRequest: draft?.intent?.originalRequest || reqText,
+    },
+    v: { ...(draft?.v || {}), summary: reqText },
+    yolo: Boolean(yolo),
+    free: Boolean(free),
+  }) || draft;
+
+  let createdRoot = currentDraft?.projectCreatedRoot || "";
+  if (!createdRoot) {
+    let data;
+    try { data = await api("new-project"); } catch (err) {
+      if (err.status === 404) { location.hash = "#/new-project"; return; }
+      throw err;
+    }
+    const projectName = String(name || currentDraft?.intent?.targetProjectName || (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.deriveProjectName?.(reqText) || "New Project").trim();
+    const npDraft = {
+      answers: { name: projectName, platform: "Not sure — recommend one" },
+      step: "where",
+      host: null,
+      visibility: "private",
+      parent: data.default_parent,
+    };
+    await api("new-project/draft", { method: "POST", body: npDraft });
+    const created = await api("new-project/create", { method: "POST", body: {} });
+    createdRoot = created.root || "";
+    if (!createdRoot) throw new Error("Project creation did not return a project path.");
+    currentDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+      ...(currentDraft || {}),
+      projectCreatedRoot: createdRoot,
+      intent: {
+        ...(currentDraft?.intent || {}),
+        mode: "create",
+        targetProjectRoot: createdRoot,
+        targetProjectName: created.name || projectName,
+      },
+    }) || currentDraft;
+  }
+
+  await refreshState();
+  location.hash = "#/new?resume_draft=1";
+  await route();
+}
+
+// Pre-connection Create screen: lets a user write a request before pairing/opening a computer,
+// persisting the draft in localStorage and resuming it automatically once connected.
+function showPreConnectionCreateScreen() {
+  stopAccountPoll();
+  signingIn = true;
+  const draft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+  const firstName = String(window.firebase?.auth?.().currentUser?.displayName || "").trim().split(/\s+/)[0];
+  const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
+  setHeader({ title: "Create", sub: "Your draft is saved here and will resume once a computer is connected.", actions: `<button type="button" class="btn small ghost" id="pre-create-computers">Computers</button>` });
+  document.title = Notifications.tabTitle("Create · Orchestrator", 0);
+  document.body.classList.remove("signin-gate");
+  document.body.dataset.page = "new";
+  const targetMode = draft?.intent?.mode === "import" ? "import" : "create";
+  const targetHtml = `<div class="row gap-8 align-center wrap" id="pre-create-target">
+    <select name="target_mode" class="inline-select" aria-label="Project target">
+      <option value="create"${targetMode === "create" ? " selected" : ""}>New project</option>
+      <option value="import"${targetMode === "import" ? " selected" : ""}>Import existing codebase</option>
+    </select>
+    <input type="text" name="project_name" maxlength="80" autocomplete="off" value="${esc(draft?.intent?.targetProjectName || "")}" placeholder="Project name (optional)"${targetMode === "import" ? " hidden" : ""}>
+  </div>`;
+  view.innerHTML = (typeof CreateComposer !== "undefined" ? CreateComposer : null).renderHeroShell({
+    heroHeading,
+    summary: draft?.v?.summary || "",
+    placeholder: "Build an app that helps people plan their day",
+    yolo: Boolean(draft?.yolo),
+    free: Boolean(draft?.free),
+    canAddContext: false,
+    targetHtml,
+    submitTitle: "Connect a computer to continue",
+  });
+  const form = $("#new-job"), box = $("#nj-request-box"), go = $("#nj-continue");
+  const syncGo = () => {
+    const hasText = String(box?.value || "").trim().length > 0 || form?.elements.target_mode?.value === "import";
+    if (!go) return;
+    go.hidden = !hasText; go.disabled = !hasText; go.setAttribute("aria-hidden", hasText ? "false" : "true");
+  };
+  const saveLocal = () => {
+    const mode = form?.elements.target_mode?.value || "create";
+    const summary = String(box?.value || "");
+    const name = String(form?.elements.project_name?.value || "").trim();
+    if (form?.elements.project_name) form.elements.project_name.hidden = mode === "import";
+    (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+      ...((typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || {}),
+      intent: { mode, targetProjectName: name, originalRequest: summary },
+      v: { summary },
+      yolo: Boolean(form?.elements.yolo?.checked),
+      free: Boolean(form?.elements.free?.checked),
+    });
+    syncGo();
+  };
+  form?.addEventListener("input", saveLocal);
+  form?.addEventListener("change", saveLocal);
+  syncGo();
+  const proceed = () => {
+    saveLocal();
+    openAccount({ list: true });
+  };
+  go?.addEventListener("click", proceed);
+  form?.addEventListener("submit", (e) => { e.preventDefault(); proceed(); });
+  $("#pre-create-computers")?.addEventListener("click", () => openAccount({ list: true }));
+}
+
 async function enterMachine(machine, { failover = [], snapshotFallback = null, hash = "" } = {}) {
   stopAccountPoll();
   signingIn = true;
@@ -2935,15 +3038,15 @@ async function enterMachine(machine, { failover = [], snapshotFallback = null, h
       res = await repairMachineConnection(machine, error);
     }
     if (cancelled) return;
-    // An idea from before this computer was set up: go and start it (or add the code they already have).
-    const idea = Account.pendingIdea();
-    if (idea) {
-      location.hash = Account.ideaRoute(idea);
-      if (idea.existing) Account.clearIdea();
+    // Resume any draft started before this computer was connected (or migrated from legacy orchestrator_idea).
+    const draft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+    if (draft) {
+      if (draft.intent?.mode === "import") location.hash = "#/setup";
+      else if (draft.v?.summary?.trim() || draft.intent?.originalRequest?.trim()) location.hash = "#/new?resume_draft=1";
     } else if (hash) {
       location.hash = hash;
     }
-    await unlockWith(res.token, `Opened ${machine.name}`, { home: !idea && !hash });
+    await unlockWith(res.token, `Opened ${machine.name}`, { home: !draft && !hash });
   } catch (err) {
     if (cancelled) return;
     if (failover.length) {
@@ -9374,15 +9477,34 @@ pages.new = async (_, query) => {
   const draftKey = `orchestrator_new_job_draft:${state.project?.root || ""}`;
   let draft = null;
   try { draft = njDraftRestore(JSON.parse(localStorage.getItem(draftKey) || "null"), query); } catch { /* no draft */ }
+  const pendingCreateDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+  if (!draft && pendingCreateDraft && (query.get("resume_draft") === "1" || pendingCreateDraft.v?.summary)) {
+    draft = pendingCreateDraft;
+  }
   st.openedAt = Date.now();
   st.draftRestored = Boolean(draft);
   if (draft) {
     Object.assign(st.v, draft.v);
     if (!wanted && JOB_TYPE_INFO.some(([v]) => v === draft.type)) st.type = draft.type;
-    draft.added.forEach((c) => st.added.add(c));
+    (draft.added || []).forEach((c) => st.added.add(c));
   }
-  const saveDraft = () => { try { localStorage.setItem(draftKey, JSON.stringify({ v: st.v, type: st.type, added: [...st.added], at: Date.now() })); } catch { /* storage full or off */ } };
-  const dropDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* nothing kept */ } };
+  const saveDraft = () => {
+    try { localStorage.setItem(draftKey, JSON.stringify({ v: st.v, type: st.type, added: [...st.added], at: Date.now() })); } catch { /* storage full or off */ }
+    if (pendingCreateDraft) {
+      (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+        ...pendingCreateDraft,
+        v: st.v,
+        type: st.type,
+        added: [...st.added],
+        yolo: Boolean(form()?.elements.yolo?.checked),
+        free: Boolean(form()?.elements.free?.checked),
+      });
+    }
+  };
+  const dropDraft = () => {
+    try { localStorage.removeItem(draftKey); } catch { /* nothing kept */ }
+    (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.();
+  };
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
   if (query.get("related")) {  // started from a job's page: New related job…
     try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
@@ -9729,6 +9851,10 @@ pages.new = async (_, query) => {
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
+      if (pendingCreateDraft) {
+        if (pendingCreateDraft.yolo && form()?.elements.yolo) form().elements.yolo.checked = true;
+        if (pendingCreateDraft.free && !projectFreeOnly && form()?.elements.free) form().elements.free.checked = true;
+      }
       // A shortcut is a choice of one, or none: tapping the chosen one again clears it (the request is then freestyle).
       form().querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("click", async () => {
         capture();
@@ -9927,6 +10053,9 @@ pages.new = async (_, query) => {
       chips();
       await render();
       askSuggestions();  // a prefilled request gets its suggestions too
+      if (query.get("resume_draft") === "1" && st.v.summary.trim() && !st.refine && !form()?.elements.yolo?.checked) {
+        void readRequest();
+      }
       $("#nj-request-box")?.focus({ preventScroll: true });
       // Several bugs from a file (a list, notes, an exported email or CSV): its text goes in the box and, when it holds more
       // than one bug, straight on to separating them, so the next thing you see is the list to check. A file dropped on the
@@ -9971,8 +10100,10 @@ pages.new = async (_, query) => {
         e.preventDefault();
         takeBugList(e.dataTransfer.files[0]);
       });
+      let submittingJob = false;
       form().addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (submittingJob) return;
         if (st.uploading) { toast("Wait for the upload to finish.", "warning"); return; }
         capture();
         let links = [];
@@ -10004,6 +10135,8 @@ pages.new = async (_, query) => {
           form().querySelector("[data-nj-related]")?.scrollIntoView({ block: "center" });
           return;
         }
+        submittingJob = true;
+        if (draft?.idempotencyKey) params.idempotency_key = draft.idempotencyKey;
         dropDraft();  // it's being sent now; a run that doesn't finish is offered again on Home (pending_requests)
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
           openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000),
@@ -16823,9 +16956,12 @@ pages["new-project"] = async (_, query) => {
   const draft = data.draft || { answers: {}, step: "describe", host: null, visibility: "private", parent: data.default_parent, waiting_on_github: false, created_root: "" };
   // An idea told before setup (Mac app, the hosted app's first screen, the no-project screen) is saved as the draft
   // straight away, so it can't be lost, and never silently swapped for a different draft already in progress.
-  const idea = query.get("pitch") ? { pitch: query.get("pitch"), name: query.get("name") || "" } : Account.pendingIdea();
+  const pendingCreate = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+  const idea = query.get("pitch")
+    ? { pitch: query.get("pitch"), name: query.get("name") || "" }
+    : pendingCreate ? { pitch: pendingCreate.intent?.originalRequest || pendingCreate.v?.summary || "", name: pendingCreate.intent?.targetProjectName || "" } : null;
   const ideaAnswers = idea?.pitch ? { pitch: idea.pitch.trim().slice(0, 600), name: (idea.name || "").trim().slice(0, 200) } : null;
-  const forgetIdea = () => { Account.clearIdea(); if (query.get("pitch")) history.replaceState(null, "", "#/new-project"); };
+  const forgetIdea = () => { (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.(); if (query.get("pitch")) history.replaceState(null, "", "#/new-project"); };
   let ideaChoice = "";
   if (ideaAnswers) {
     const current = (data.draft?.answers?.pitch || "").trim();
@@ -20289,6 +20425,11 @@ async function route() {
   const r = resolveRoute();
   if (state.setup?.needs_project && !["connect", "computers", "new-project"].includes(r.page)) r.page = "setup";
   if (parseHash().parts[0] === "setup") r.page = "setup";
+  if (r.page === "new" && Account.active()) {
+    let hasConn = false;
+    try { hasConn = Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
+    if (!hasConn && (typeof CreateComposer !== "undefined" ? CreateComposer : null)) return showPreConnectionCreateScreen();
+  }
   if (r.page === "connect" || r.page === "computers") { // the hosted app's account screens
     if (!Account.active()) { location.hash = "#/"; return; }
     if (r.page === "connect") Account.pendingCode();
@@ -20322,6 +20463,7 @@ async function route() {
       if (!state.project) return;
     }
     const result = r.page === "setup" ? await DesktopSetup.render({api, esc, root: r.query.get("root"),
+      onCreateRequest: createProjectAndResumeComposer,
       onReady: async () => { await refreshState(); location.hash = "#/checkup"; await route(); }})
       : await pages[r.page](r.args, r.query);
     if (result?.stale) return;

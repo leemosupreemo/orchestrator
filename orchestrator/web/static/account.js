@@ -176,50 +176,35 @@
     try { storage.removeItem(PAIR_KEY); } catch { /* nothing kept */ }
   }
 
-  // What someone wants to build, asked before any setup so they start from their idea, not from chores. Kept in this
-  // browser until a computer turns it into a project: {pitch, name, existing} (existing: they already have code).
+  // Migrate any legacy pre-setup idea into the unified Create draft once, so nothing is lost.
   const IDEA_KEY = "orchestrator_idea";
+  const CREATE_DRAFT_KEY = "orchestrator_create_draft";
 
-  function cleanIdea(value) {
-    if (!value || typeof value !== "object") return null;
-    const idea = {pitch: String(value.pitch || "").trim().slice(0, 600), name: String(value.name || "").trim().slice(0, 80),
-                  existing: value.existing === true};
-    return idea.pitch || idea.existing ? idea : null;
-  }
-
-  function pendingIdea(storage = root.localStorage) {
-    try { return cleanIdea(JSON.parse(storage.getItem(IDEA_KEY) || "null")); } catch { return null; }
-  }
-
-  function saveIdea(value, storage = root.localStorage) {
-    const idea = cleanIdea(value);
-    try { if (idea) storage.setItem(IDEA_KEY, JSON.stringify(idea)); } catch { /* storage blocked: it's asked again */ }
-    return idea;
-  }
-
-  function clearIdea(storage = root.localStorage) {
-    try { storage.removeItem(IDEA_KEY); } catch { /* nothing kept */ }
-  }
-
-  // Where opening a computer goes with an idea waiting: the new-project form, filled in, or adding existing code.
-  function ideaRoute(idea) {
-    if (!idea) return "";
-    if (idea.existing) return "#/projects";
-    const query = new URLSearchParams();
-    if (idea.pitch) query.set("pitch", idea.pitch);
-    if (idea.name) query.set("name", idea.name);
-    return `#/new-project?${query}`;
-  }
-
-  function ideaStep() {
-    return `<form class="stack account-idea-form" data-account-form="idea">
-        <label class="field"><span>What do you want to build?</span>
-          <textarea name="pitch" rows="4" required maxlength="600" placeholder="e.g. A turn-based word game to play with friends"></textarea></label>
-        <label class="field"><span>Name it <span class="muted">(optional, a working name is fine)</span></span>
-          <input name="name" maxlength="80" autocomplete="off"></label>
-        <div class="row gap-12"><button type="submit" class="btn primary">Next: where it runs</button>
-          <button type="button" class="btn ghost" data-account-action="idea-existing">I already have code</button></div>
-      </form>`;
+  function migratePendingIdea(storage = root.localStorage) {
+    try {
+      const raw = storage.getItem(IDEA_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      storage.removeItem(IDEA_KEY);
+      if (!parsed || typeof parsed !== "object") return null;
+      const pitch = String(parsed.pitch || "").trim().slice(0, 600);
+      const name = String(parsed.name || "").trim().slice(0, 80);
+      const existing = parsed.existing === true;
+      if (!pitch && !existing) return null;
+      if (!storage.getItem(CREATE_DRAFT_KEY)) {
+        const migrated = {
+          draftId: `migrated_${Date.now()}`,
+          intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, originalRequest: pitch },
+          v: { summary: pitch },
+          type: "freestyle",
+          added: [],
+          at: Date.now(),
+        };
+        storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+    } catch { /* storage blocked or invalid */ }
+    return null;
   }
 
   // Which computer to open without asking: the one used last, or the only one that can be opened.
@@ -422,13 +407,9 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, idea, release = null, back = ""} = {}) {
-    const list = machines || [];
-    if (idea === undefined) idea = list.length ? null : pendingIdea();
-    const askIdea = !list.length && !idea;
-    const ideaRecap = !list.length && idea ? `<p class="account-idea">${idea.existing ? "You're bringing code you already have." : `Your idea: <strong>${escapeHtml(idea.pitch)}</strong>`}
-        <button type="button" class="linklike" data-account-action="idea-change">Change</button></p>
-        <p class="muted">Next, set up the computer it runs on. Orchestrator runs on your own computer: your code, model subscriptions and connected apps stay there.</p>` : "";
+  function renderMachines(machines, {email = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
+    const failedLoad = loadError || machines === null;
+    const list = Array.isArray(machines) ? machines : [];
     const rows = list.map((m) => {
       const managed = (m.api_version || 0) >= 4;
       const failed = troubleshoot?.machine?.id === m.id;
@@ -485,16 +466,18 @@
       <div>
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
-          <h1 class="account-title">${list.length ? "Your computers" : askIdea ? "What do you want to build?" : "Set up where it runs"}</h1>
+          <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Set up where it runs"}</h1>
         </div>
-        <p class="muted account-sub">${list.length
-          ? "Your code stays on your computer."
-          : askIdea ? "Keep it short, like an elevator pitch. It becomes the start of your product's plan, and you can change it any time."
-          : "Private and secure by design. Orchestrator runs on your own computer: your code, model subscriptions and connected apps stay there. Add it once and use it from anywhere."}</p>
+        <p class="muted account-sub">${failedLoad
+          ? "Your computers couldn't be retrieved right now."
+          : list.length
+            ? "Your code stays on your computer."
+            : "Private and secure by design. Orchestrator runs on your own computer: your code, model subscriptions and connected apps stay there. Add it once and use it from anywhere."}</p>
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
-      ${list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : askIdea ? ideaStep() : ideaRecap + renderMacSetup(release)}
+      ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
+        : list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : renderMacSetup(release)}
       ${macAppReleased ? `<details class="fold account-add"><summary>Add a Mac nobody sits at</summary>${addMacSteps()}</details>` : ""}
       <p class="muted account-foot">Signed in as ${escapeHtml(email)} · <button type="button" class="linklike" data-account-action="sign-out">Sign out</button></p>
     </div></div>`;
@@ -593,6 +576,6 @@
     enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineStatus,
     safeFunnelSetupURL, connectionStatus, renderConnectionProgress,
-    renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, pendingIdea, saveIdea, clearIdea, ideaRoute,
+    renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

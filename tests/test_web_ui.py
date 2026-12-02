@@ -1545,36 +1545,45 @@ process.stdout.write(JSON.stringify([
         self.assertIn('class="sso-buttons" ${providers ? "" : "hidden"}', gate)
         self.assertIn('err.code === "auth/unauthorized-domain"', js)  # explained, not Firebase's raw message
 
-    def test_first_screen_asks_what_to_build_before_any_setup(self):
+    def test_computers_screen_separates_empty_failed_offline_and_migrates_legacy_idea(self):
         result = self.run_account_script("""
 const A = globalThis.Account;
-const store = () => { const m = {}; return {getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }}; };
-const s = store();
-const saved = A.saveIdea({pitch: "  A word game <script>x</script>  ", name: "Word Duel"}, s);
+const store = (init = {}) => {
+  const m = {...init};
+  return {getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }, _dump: () => m};
+};
+const legacyStore = store({orchestrator_idea: JSON.stringify({pitch: "  A word game <script>x</script>  ", name: "Word Duel"})});
+const migrated = A.migratePendingIdea(legacyStore);
+const legacyExisting = store({orchestrator_idea: JSON.stringify({existing: true})});
+const migratedExisting = A.migratePendingIdea(legacyExisting);
 process.stdout.write(JSON.stringify({
-  ask: A.renderMachines([], {email: "a@x.com", now: 1, idea: null}),
-  recap: A.renderMachines([], {email: "a@x.com", now: 1, idea: saved}),
-  existing: A.renderMachines([], {email: "a@x.com", now: 1, idea: {existing: true, pitch: "", name: ""}}),
-  withComputers: A.renderMachines([{id: "m", name: "Mac", online: true, reachable: true, last_seen: 1, api_version: A.REQUIRED_RUNNER_API}], {email: "a@x.com", now: 1}),
-  roundTrip: A.pendingIdea(s),
-  empty: A.saveIdea({pitch: "   "}, store()),
-  route: A.ideaRoute(saved),
-  existingRoute: A.ideaRoute({existing: true}),
-  cleared: (A.clearIdea(s), A.pendingIdea(s)),
+  empty: A.renderMachines([], {email: "a@x.com", now: 1}),
+  failed: A.renderMachines(null, {email: "a@x.com", now: 1, message: "Control plane unreachable", loadError: true}),
+  offline: A.renderMachines([{id: "m1", name: "Studio Mac", online: false, reachable: false, last_seen: 1, api_version: A.REQUIRED_RUNNER_API}], {email: "a@x.com", now: 1}),
+  online: A.renderMachines([{id: "m2", name: "Mac", online: true, reachable: true, last_seen: 1, api_version: A.REQUIRED_RUNNER_API}], {email: "a@x.com", now: 1}),
+  migrated,
+  legacyGone: legacyStore.getItem("orchestrator_idea"),
+  migratedExisting,
+  legacyExistingGone: legacyExisting.getItem("orchestrator_idea"),
 }));""")
-        self.assertIn('data-account-form="idea"', result["ask"])
-        self.assertIn("What do you want to build?", result["ask"])
-        self.assertNotIn("pipx install", result["ask"])  # no setup chores before the idea
-        self.assertIn("A word game &lt;script&gt;", result["recap"])
-        self.assertIn("pipx install", result["recap"])  # then the computer steps
-        self.assertNotIn('data-account-form="idea"', result["recap"])
-        self.assertIn("bringing code you already have", result["existing"])
-        self.assertNotIn('data-account-form="idea"', result["withComputers"])
-        self.assertEqual(result["roundTrip"], {"pitch": "A word game <script>x</script>", "name": "Word Duel", "existing": False})
-        self.assertIsNone(result["empty"])
-        self.assertEqual(result["route"], "#/new-project?pitch=A+word+game+%3Cscript%3Ex%3C%2Fscript%3E&name=Word+Duel")
-        self.assertEqual(result["existingRoute"], "#/projects")
-        self.assertIsNone(result["cleared"])
+        self.assertNotIn('data-account-form="idea"', result["empty"])
+        self.assertNotIn("What do you want to build?", result["empty"])
+        self.assertIn("Set up where it runs", result["empty"])
+        self.assertIn("pipx install", result["empty"])
+        self.assertIn("Couldn't load your computers", result["failed"])
+        self.assertIn("Control plane unreachable", result["failed"])
+        self.assertIn('data-account-action="refresh"', result["failed"])
+        self.assertNotIn("Set up where it runs", result["failed"])
+        self.assertIn("Your computers", result["offline"])
+        self.assertIn("is-offline", result["offline"])
+        self.assertIn("Offline", result["offline"])
+        self.assertIn("Your computers", result["online"])
+        self.assertEqual(result["migrated"]["intent"]["mode"], "create")
+        self.assertEqual(result["migrated"]["intent"]["originalRequest"], "A word game <script>x</script>")
+        self.assertEqual(result["migrated"]["intent"]["targetProjectName"], "Word Duel")
+        self.assertIsNone(result["legacyGone"])
+        self.assertEqual(result["migratedExisting"]["intent"]["mode"], "import")
+        self.assertIsNone(result["legacyExistingGone"])
 
     def test_render_snapshot_and_offline_view_actions(self):
         result = self.run_account_script("""
@@ -1639,11 +1648,11 @@ process.stdout.write(JSON.stringify({
         self.assertIn('Account.renderSnapshot(snapshot)', js)
         self.assertIn('machine.has_snapshot', js)
 
-    def test_new_project_form_starts_from_a_pending_idea_without_overwriting_a_draft(self):
+    def test_new_project_form_starts_from_a_pending_draft_without_overwriting_a_draft(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         page = js[js.index('pages["new-project"]'):][:5000]
         self.assertIn('query.get("pitch")', page)
-        self.assertIn("Account.pendingIdea()", page)
+        self.assertIn("loadPendingDraft", page)
         arrive = page[page.index("if (!data.draft) {"):page.index("} else if (current === ideaAnswers.pitch)")]
         self.assertIn("await npSave(draft)", arrive)  # saved as the draft on arrival, not only on Next
         self.assertIn("forgetIdea()", arrive)
@@ -1652,30 +1661,62 @@ process.stdout.write(JSON.stringify({
         self.assertLess(choice.index("new-project/discard"), choice.index("npSave({ answers: ideaAnswers"))
         self.assertEqual(js.count("wireIdeaChoice();"), 2)  # describe and where steps both show the choice
         enter = js[js.index("async function enterMachine"):][:1500]
-        self.assertLess(enter.index("Account.ideaRoute(idea)"), enter.index("await unlockWith"))  # routed before the page renders
+        self.assertLess(enter.index("loadPendingDraft"), enter.index("await unlockWith"))  # routed before the page renders
 
-    def test_projectless_setup_leads_with_the_idea(self):
+    def test_projectless_setup_uses_unified_create_composer_and_allows_codebase_import(self):
+        composer_script = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "create-composer.js"
         script = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "setup.js"
         source = """
 globalThis.window = globalThis;
 require(process.argv[1]);
+require(process.argv[2]);
 const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const api = async (path) => path === "bootstrap" ? {selected_root: ""} : {stack: "Python", inferred: {project_name: "App"}};
 (async () => {
   const fresh = await window.DesktopSetup.render({api, esc, root: "", onReady: () => {}});
   const folder = await window.DesktopSetup.render({api, esc, root: "/tmp/app", onReady: () => {}});
-  process.stdout.write(JSON.stringify({fresh: fresh.title + fresh.html, folder: folder.title + folder.html}));
+  const C = globalThis.CreateComposer;
+  const capsDisconnected = C.capabilities({connected: false, project: null});
+  const capsConnectedNoProj = C.capabilities({connected: true, project: null});
+  const capsActive = C.capabilities({connected: true, project: {root: "/tmp/app", name: "App"}, features: [{id: "f1"}], contextGroups: [{label: "Docs", files: []}], testCases: [{id: "t1"}], linksAvailable: true});
+  const targetActive = C.defaultTarget({connected: true, project: {root: "/tmp/app", name: "App"}, projects: [{root: "/tmp/a"}, {root: "/tmp/b"}]});
+  const targetMulti = C.defaultTarget({connected: true, project: null, projects: [{root: "/tmp/a", name: "A"}, {root: "/tmp/b", name: "B"}]});
+  const targetFirst = C.defaultTarget({connected: true, project: null, projects: []});
+  process.stdout.write(JSON.stringify({
+    fresh: fresh.title + fresh.html,
+    folder: folder.title + folder.html,
+    capsDisconnected,
+    capsConnectedNoProj,
+    capsActive,
+    targetActive,
+    targetMulti,
+    targetFirst,
+  }));
 })();"""
-        result = subprocess.run(["node", "--require", HTML_JS, "-e", source, str(script)], capture_output=True, text=True)
+        result = subprocess.run(["node", "--require", HTML_JS, "-e", source, str(composer_script), str(script)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         pages = json.loads(result.stdout)
-        self.assertIn('id="desktop-idea"', pages["fresh"])
-        self.assertLess(pages["fresh"].index('id="desktop-idea"'), pages["fresh"].index('id="desktop-folder"'))
-        self.assertNotIn('id="desktop-idea"', pages["folder"])
+        self.assertIn('id="desktop-create-form"', pages["fresh"])
+        self.assertIn('class="nj-hero"', pages["fresh"])
+        self.assertIn('id="nj-request-box"', pages["fresh"])
+        self.assertLess(pages["fresh"].index('id="desktop-create-form"'), pages["fresh"].index('id="desktop-folder"'))
+        self.assertNotIn('id="desktop-create-form"', pages["folder"])
         self.assertIn("Set up your project", pages["folder"])
         self.assertIn('id="desktop-setup-error"', pages["folder"])
         self.assertLess(pages["folder"].index('id="desktop-setup-error"'), pages["folder"].index('id="desktop-apply"'))
         self.assertIn('class="fold advanced-settings"', pages["folder"])
+        self.assertFalse(pages["capsDisconnected"]["canInterpret"])
+        self.assertFalse(pages["capsDisconnected"]["canCreateProject"])
+        self.assertTrue(pages["capsConnectedNoProj"]["canCreateProject"])
+        self.assertTrue(pages["capsConnectedNoProj"]["canImportCodebase"])
+        self.assertFalse(pages["capsConnectedNoProj"]["canPickLogs"])
+        self.assertTrue(pages["capsActive"]["canInterpret"])
+        self.assertTrue(pages["capsActive"]["canPickFeatures"])
+        self.assertTrue(pages["capsActive"]["canPickLogs"])
+        self.assertEqual(pages["targetActive"]["mode"], "active")
+        self.assertEqual(pages["targetActive"]["targetProjectRoot"], "/tmp/app")
+        self.assertEqual(pages["targetMulti"]["mode"], "existing")
+        self.assertEqual(pages["targetFirst"]["mode"], "create")
         script_code = script.read_text()
         self.assertIn('window.scrollTo({ top: 0, behavior: "smooth" })', script_code)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()

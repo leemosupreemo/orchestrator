@@ -2,10 +2,11 @@
 
 // Native onboarding hands a selected folder to this explicit review/apply form.
 window.DesktopSetup = {
-  async render({api, esc, root, onReady}) {
+  async render({api, esc, root, onReady, onCreateRequest}) {
     const status = await api("bootstrap");
     let selected = root || status.selected_root || "";
     let inspection = selected ? await api("setup/inspect", {method: "POST", body: {root: selected}}) : null;
+    const pendingDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
     const fields = [
       ["project_name", "Project name"], ["base_branch", "Base branch"],
       ["build_command", "Build command"], ["test_command", "Test command"],
@@ -16,30 +17,27 @@ window.DesktopSetup = {
     const needsCommands = !values.build_command && !values.xcode_project && !values.xcode_workspace;
     const needsTests = !values.test_command && (!values.xcode_project || !values.test_target);
     const needsAttention = Boolean(needsCommands || needsTests);
+    const createHtml = !inspection && (typeof CreateComposer !== "undefined" ? CreateComposer : null)
+      ? (typeof CreateComposer !== "undefined" ? CreateComposer : null).renderHeroShell({
+          heroHeading: "Ready to create?",
+          summary: pendingDraft?.v?.summary || "",
+          placeholder: "Build an app that helps people plan their day",
+          yolo: Boolean(pendingDraft?.yolo),
+          free: Boolean(pendingDraft?.free),
+          canAddContext: false,
+          formId: "desktop-create-form",
+          requestBoxId: "nj-request-box",
+          submitId: "nj-continue",
+          afterEntryHtml: `<div class="row gap-8 align-center wrap"><label class="field flex-1"><span>Project name <span class="muted">(optional)</span></span><input type="text" name="project_name" maxlength="80" autocomplete="off" value="${esc(pendingDraft?.intent?.targetProjectName || "")}" placeholder="Auto-named from your request"></label></div>`,
+        })
+      : "";
     return {
-      title: inspection ? "Set up your project" : "What do you want to build?",
-      sub: inspection ? "Review your project settings and continue setup." : "Start from an idea, or from code you already have.",
+      title: inspection ? "Set up your project" : "Create",
+      sub: inspection ? "Review your project settings and continue setup." : "Start a new project from a request, or import an existing codebase.",
       actions: "",
       html: `
         <div id="desktop-setup-error" class="notice bad mb-16" role="alert" hidden tabindex="-1"></div>
-        ${inspection ? "" : `
-        <section class="card mb-16 desktop-idea">
-          <div class="card-h">
-            <h2>Start with an idea</h2>
-          </div>
-          <div class="card-b stack">
-            <p class="muted t-secondary">Describe what you want to build. You can change everything later.</p>
-            <form id="desktop-idea" class="stack gap-12">
-              <label class="field">
-                <span>What do you want to build?</span>
-                <input type="text" name="pitch" required maxlength="300" autocomplete="off" placeholder="e.g. A turn-based word game to play with friends">
-              </label>
-              <div>
-                <button class="btn primary" type="submit">Start</button>
-              </div>
-            </form>
-          </div>
-        </section>`}
+        ${createHtml}
         <section class="card mb-16 desktop-setup">
           <div class="card-h">
             <h2>${inspection ? "Project settings" : "Existing project"}</h2>
@@ -142,12 +140,67 @@ window.DesktopSetup = {
           error.textContent = "";
         };
 
-        document.querySelector("#desktop-idea")?.addEventListener("submit", (event) => {
-          event.preventDefault();
-          clearError();
-          const pitch = String(new FormData(event.target).get("pitch") || "").trim();
-          if (pitch) location.hash = Account.ideaRoute({pitch});
-        });
+        const createForm = document.querySelector("#desktop-create-form");
+        if (createForm) {
+          const box = createForm.querySelector("#nj-request-box");
+          const go = createForm.querySelector("#nj-continue");
+          const syncGo = () => {
+            const hasText = String(box?.value || "").trim().length > 0;
+            if (!go) return;
+            go.hidden = !hasText;
+            go.disabled = !hasText;
+            go.setAttribute("aria-hidden", hasText ? "false" : "true");
+          };
+          const saveLocal = () => {
+            const summary = String(box?.value || "");
+            const name = String(createForm.elements.project_name?.value || "").trim();
+            const yolo = Boolean(createForm.elements.yolo?.checked);
+            const free = Boolean(createForm.elements.free?.checked);
+            const prev = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || {};
+            (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+              ...prev,
+              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, originalRequest: summary },
+              v: { ...(prev.v || {}), summary },
+              type: prev.type || "freestyle",
+              yolo,
+              free,
+            });
+          };
+          box?.addEventListener("input", () => { syncGo(); saveLocal(); });
+          createForm.addEventListener("input", saveLocal);
+          createForm.addEventListener("change", saveLocal);
+          syncGo();
+          const submitCreate = async () => {
+            clearError();
+            const summary = String(box?.value || "").trim();
+            if (!summary) return;
+            const name = String(createForm.elements.project_name?.value || "").trim();
+            const yolo = Boolean(createForm.elements.yolo?.checked);
+            const free = Boolean(createForm.elements.free?.checked);
+            const prev = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || {};
+            const saved = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+              ...prev,
+              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, originalRequest: summary },
+              v: { ...(prev.v || {}), summary },
+              type: prev.type || "freestyle",
+              yolo,
+              free,
+            });
+            if (typeof onCreateRequest === "function") {
+              if (go) go.disabled = true;
+              try {
+                await onCreateRequest({ summary, name, yolo, free, draft: saved });
+              } catch (e) {
+                showError(e.message || "Could not start project.");
+                if (go) go.disabled = false;
+              }
+            } else {
+              location.hash = "#/new-project";
+            }
+          };
+          go?.addEventListener("click", submitCreate);
+          createForm.addEventListener("submit", (event) => { event.preventDefault(); void submitCreate(); });
+        }
 
         document.querySelector("#desktop-folder")?.addEventListener("submit", async (event) => {
           event.preventDefault();
