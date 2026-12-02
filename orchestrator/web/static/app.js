@@ -3009,6 +3009,7 @@ function showPreConnectionCreateScreen() {
   };
   box?.addEventListener("input", syncBoxHeight);
   syncBoxHeight();
+  (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.startTypewriterPlaceholder?.(box);
   const saveLocal = () => {
     const mode = form?.elements.target_mode?.value || "create";
     const summary = String(box?.value || "");
@@ -9766,7 +9767,9 @@ pages.new = async (_, query) => {
     const more = CAPS.filter(([id, name]) => name && !ids.includes(id));
     $("#nj-add-context").innerHTML = more.length ? `<select class="inline-select" id="nj-add-context-select" aria-label="Add context">
       <option value="">Add context…</option>${more.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select>` : "";
-    $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
+    if (st.type !== "freestyle" || $("#nj-request-box").value) {
+      $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
+    }
     showSuggestions();
     showRefine();  // the scope question goes once a shortcut settles it
     $("select[name=vibe]")?.addEventListener("change", (e) => { $("#nj-custom-vibe").hidden = e.target.value !== "other"; });
@@ -9929,41 +9932,6 @@ pages.new = async (_, query) => {
         requestBox.style.height = `${requestBox.scrollHeight}px`;
       };
       autoGrow();
-      if (requestBox && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-        let exampleIndex = 0;
-        let charIndex = 0;
-        let erasing = false;
-        const stepExample = () => {
-          if (!requestBox.isConnected) return;
-          if (st.type !== "freestyle" || requestBox.value || document.activeElement === requestBox) {
-            setTimeout(stepExample, 600);
-            return;
-          }
-          const target = examples[exampleIndex];
-          if (!erasing) {
-            charIndex = Math.min(target.length, charIndex + 1);
-            requestBox.placeholder = target.slice(0, charIndex);
-            if (charIndex >= target.length) {
-              erasing = true;
-              setTimeout(stepExample, 1800);
-            } else {
-              setTimeout(stepExample, 32);
-            }
-          } else {
-            charIndex = Math.max(0, charIndex - 1);
-            requestBox.placeholder = target.slice(0, charIndex);
-            if (charIndex === 0) {
-              erasing = false;
-              exampleIndex = (exampleIndex + 1) % examples.length;
-              setTimeout(stepExample, 280);
-            } else {
-              setTimeout(stepExample, 18);
-            }
-          }
-        };
-        requestBox.placeholder = "";
-        setTimeout(stepExample, 250);
-      }
       requestBox?.addEventListener("input", autoGrow);
       requestBox?.addEventListener("input", askSuggestions);
       requestBox?.addEventListener("input", updateButtons);
@@ -10130,6 +10098,7 @@ pages.new = async (_, query) => {
       updateFeatureMeasurement();
       chips();
       await render();
+      cc?.startTypewriterPlaceholder?.(requestBox, { examples, shouldPause: () => st.type !== "freestyle" });
       askSuggestions();  // a prefilled request gets its suggestions too
       if (query.get("resume_draft") === "1" && st.v.summary.trim() && !st.refine && !form()?.elements.yolo?.checked) {
         void readRequest();

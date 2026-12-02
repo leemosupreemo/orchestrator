@@ -174,6 +174,7 @@ window.DesktopSetup = {
           };
           box?.addEventListener("input", syncBoxHeight);
           syncBoxHeight();
+          (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.startTypewriterPlaceholder?.(box);
           const saveLocal = () => {
             const summary = String(box?.value || "");
             const name = String(createForm.elements.project_name?.value || "").trim();

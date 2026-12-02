@@ -240,9 +240,56 @@
     </div>`;
   }
 
+  const DEFAULT_EXAMPLES = [
+    "Build an app that helps people plan their day",
+    "Make a game where friends solve puzzles together",
+    "Add a feature to save and share favorite items",
+    "Fix a problem with signing in",
+  ];
+
+  function startTypewriterPlaceholder(box, { examples = DEFAULT_EXAMPLES, shouldPause = () => false } = {}) {
+    if (!box || root.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    let exampleIndex = 0;
+    let charIndex = 0;
+    let erasing = false;
+    let timer = null;
+    const step = () => {
+      if (!box.isConnected) return;
+      if (box.value || shouldPause()) {
+        timer = setTimeout(step, 400);
+        return;
+      }
+      const target = examples[exampleIndex] || DEFAULT_EXAMPLES[0];
+      if (!erasing) {
+        charIndex = Math.min(target.length, charIndex + 1);
+        box.placeholder = target.slice(0, charIndex);
+        if (charIndex >= target.length) {
+          erasing = true;
+          timer = setTimeout(step, 1800);
+        } else {
+          timer = setTimeout(step, 32);
+        }
+      } else {
+        charIndex = Math.max(0, charIndex - 1);
+        box.placeholder = target.slice(0, charIndex);
+        if (charIndex === 0) {
+          erasing = false;
+          exampleIndex = (exampleIndex + 1) % examples.length;
+          timer = setTimeout(step, 280);
+        } else {
+          timer = setTimeout(step, 18);
+        }
+      }
+    };
+    box.placeholder = "";
+    timer = setTimeout(step, 250);
+    return () => { if (timer) clearTimeout(timer); };
+  }
+
   root.CreateComposer = {
     CREATE_DRAFT_KEY,
     LEGACY_IDEA_KEY,
+    DEFAULT_EXAMPLES,
     newDraftId,
     cleanDraft,
     migrateLegacyIdea,
@@ -254,5 +301,6 @@
     capabilities,
     deriveProjectName,
     renderHeroShell,
+    startTypewriterPlaceholder,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
