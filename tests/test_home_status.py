@@ -219,7 +219,7 @@ class HomeStatusRenderTests(unittest.TestCase):
                             'runs': [], 'now': self.NOW})
         self.assertIn('<strong>Last commit</strong><span><span title="abc123 by Ann">Fix score</span> <span class="muted">· Nov 10', html)
         self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j1">Add controls</a> <span class="muted">· Failed · 2h ago</span>', html)
-        self.assertIn('<strong>Last success</strong><span><a href="#/jobs/j2">Add score</a> <span class="muted">· Ready to merge · 5h ago</span>', html)
+        self.assertNotIn('Last success', html)
         self.assertNotIn('Not started', html)  # a planned job hasn't run
         for gone in ('About', 'Suggestions', 'home-suggestion', 'Changes', 'uncommitted'):
             self.assertNotIn(gone, html)
@@ -286,7 +286,7 @@ class HomeStatusRenderTests(unittest.TestCase):
         self.assertNotIn('Scratch task', html)
         self.assertNotIn('Corrupt', html)
 
-    def test_archived_completed_job_shows_as_last_success_behind_failed_active_job(self):
+    def test_archived_completed_job_is_not_shown_as_last_success_behind_failed_active_job(self):
         html = self.render({
             'jobs': [self.job('j-fail', 'Wind tuning', 'failed', 1, 'Failed')],
             'archived': [{'id': 'j-arch', 'title': 'Denser grass', 'status': 'completed', 'updated': self.NOW - 4 * 3600}],
@@ -294,7 +294,7 @@ class HomeStatusRenderTests(unittest.TestCase):
             'now': self.NOW,
         })
         self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-fail">Wind tuning</a> <span class="muted">· Failed · 1h ago</span></span>', html)
-        self.assertIn('<strong>Last success</strong><span><a href="#/jobs/j-arch">Denser grass</a> <span class="muted">· Completed · 4h ago</span></span>', html)
+        self.assertNotIn('Last success', html)
 
     def test_last_job_run_goes_by_when_work_happened_not_when_the_file_changed(self):
         html = self.render({

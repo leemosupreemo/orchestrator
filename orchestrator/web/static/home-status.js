@@ -109,11 +109,6 @@
       latestRun && (!latestJob || (!ranIds.has(latestRun.job || latestRun.result_job) && runStamp(latestRun) > stamp(latestJob)))
     );
     const lastRunHtml = useRunForLast ? runLine(latestRun, now) : latestJob ? jobLine(latestJob, now) : "No jobs have run yet";
-    const lastGoodJob = ran.find((j) => SUCCEEDED.has(String(j.status || ""))) || null;
-    const lastGoodRun = !lastGoodJob ? (jobRuns.find((r) => !r.running && !r.stopped && r.exit_code === 0) || null) : null;
-    const showLastGood = lastGoodJob ? (useRunForLast || lastGoodJob !== latestJob)
-      : Boolean(lastGoodRun && (!useRunForLast || lastGoodRun !== latestRun));
-    const lastGoodHtml = lastGoodJob ? jobLine(lastGoodJob, now) : lastGoodRun ? runLine(lastGoodRun, now) : "";
     const active = runs.filter((r) => r.running && r.action !== "dev_preview" && r.action !== "ai_connect").length;
     const needsYou = jobs.filter((j) => j.state?.group === "needs_you" && !j.active_run).length;
     const pill = active ? `<span class="pill working">${active} run${active === 1 ? "" : "s"} in progress</span>`
@@ -124,7 +119,6 @@
       <div class="card-b"><ul class="home-status-facts">
         <li><strong>Last commit</strong><span>${commitLine(git?.last_commit, git?.last_commit_at)}</span></li>
         <li><strong>Last job run</strong><span>${lastRunHtml}</span></li>
-        ${showLastGood ? `<li><strong>Last success</strong><span>${lastGoodHtml}</span></li>` : ""}
         ${blockerList.length ? `<li class="home-status-blocked"><strong>Blocked</strong><span class="home-status-blockers">${blockerList.map(blockerRow).join("")}</span></li>` : ""}
       </ul></div>
     </section>`;

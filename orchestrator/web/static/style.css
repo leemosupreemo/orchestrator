@@ -6101,7 +6101,7 @@ body[data-page="new"] .main { background: radial-gradient(85% 55% at 50% 42%, co
 .nj-hero-head { text-align: center; display: grid; justify-items: center; gap: var(--space-3); margin-bottom: var(--space-1); }
 .nj-connect-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-3); border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent); background: color-mix(in srgb, var(--panel) 78%, transparent); backdrop-filter: blur(12px); font-size: var(--type-secondary); color: var(--text); text-decoration: none; box-shadow: var(--shadow); }
 .nj-connect-pill:hover { border-color: var(--accent); }
-.nj-hero-title { margin: 0; font-size: clamp(1.35rem, 3.2vw, 1.75rem); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
+.nj-hero-title { margin: 0; font-size: var(--type-display); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
 .nj-entry { position: relative; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); padding: var(--space-1); }
 .nj-entry > .field { margin: 0; }
 .nj-entry > .field > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -6117,14 +6117,14 @@ body[data-page="new"] .main { background: radial-gradient(85% 55% at 50% 42%, co
 .nj-submit-arrow { width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); opacity: 0; transform: translateY(6px) scale(0.85); pointer-events: none; transition: opacity var(--motion-fast), transform var(--motion-fast), background var(--motion-fast); }
 .nj-submit-arrow.is-visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
 .nj-submit-arrow[hidden] { display: none; }
-.nj-mode-toggles { position: absolute; top: var(--space-2-5); right: var(--space-3); z-index: 2; display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.nj-mode-toggles { position: absolute; top: var(--space-2-5); right: var(--space-3); z-index: var(--z-raised); display: inline-flex; align-items: center; gap: var(--space-1-5); }
 .nj-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--muted); cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast); }
 .nj-toggle .icon { width: 16px; height: 16px; }
-.nj-toggle:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+.nj-toggle:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 24%, var(--border)); }
 .nj-toggle:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .nj-toggle.is-locked { opacity: .85; cursor: default; }
-.nj-toggle-yolo:has(input:checked) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 65%, transparent); background: color-mix(in srgb, var(--warn) 16%, var(--panel)); box-shadow: 0 0 12px color-mix(in srgb, var(--warn) 42%, transparent); transform: scale(1.06); }
-.nj-toggle-free:has(input:checked) { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 65%, transparent); background: color-mix(in srgb, var(--ok) 16%, var(--panel)); box-shadow: 0 0 12px color-mix(in srgb, var(--ok) 42%, transparent); transform: scale(1.06); }
+.nj-toggle-yolo:has(input:checked) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 65%, transparent); background: color-mix(in srgb, var(--warn) 16%, var(--panel)); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--warn) 50%, transparent)); transform: scale(1.06); }
+.nj-toggle-free:has(input:checked) { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 65%, transparent); background: color-mix(in srgb, var(--ok) 16%, var(--panel)); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--ok) 50%, transparent)); transform: scale(1.06); }
 .nj-measures-fold { text-align: center; }
 @media (prefers-reduced-motion: reduce) {
   .nj-toggle, .nj-submit-arrow { transition: none; }

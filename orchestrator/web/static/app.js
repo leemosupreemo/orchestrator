@@ -9465,6 +9465,7 @@ pages.new = async (_, query) => {
       const show = !b.continueHidden && hasText;
       go.classList.toggle("is-visible", show);
       go.disabled = !show;
+      go.dataset.why = show ? "" : "Describe what you want first.";
       go.setAttribute("aria-hidden", show ? "false" : "true");
     }
     if (create) { create.hidden = b.createHidden; create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
@@ -9598,7 +9599,7 @@ pages.new = async (_, query) => {
           <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
         </label>
       </div>
-      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="4" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
+      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
       <div class="nj-entry-actions row gap-8">
         <details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
           <div class="more-menu">

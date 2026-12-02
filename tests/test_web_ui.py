@@ -8984,8 +8984,8 @@ process.stdout.write(JSON.stringify(items));
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         app_js = (static / "app.js").read_text()
         self.assertIn('name="yolo"', app_js)
-        self.assertIn("<strong>YOLO (Autopilot)</strong>", app_js)
-        self.assertIn("<small>Runs without confirmations or review pauses.</small>", app_js)
+        self.assertIn('aria-label="YOLO (Autopilot)"', app_js)
+        self.assertIn("YOLO on — runs without confirmations or review pauses.", app_js)
         self.assertNotIn("Firebase releases to testers", app_js)
 
     def test_coverage_job_form_area_cases_and_logs(self):
