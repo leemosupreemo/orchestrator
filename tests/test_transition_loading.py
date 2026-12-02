@@ -136,7 +136,7 @@ const context = {
   refreshState: async () => {},
   route: () => routes.push('routed'),
   toast: (m, err) => toasts.push({ m, err }),
-  api: () => new Promise((resolve, reject) => { pendingApi = { resolve, reject }; }),
+  api: (path) => path === 'servers/job-test-readiness' ? Promise.resolve({ missing: [] }) : new Promise((resolve, reject) => { pendingApi = { resolve, reject }; }),
 };
 vm.createContext(context);
 const skelStart = source.indexOf('let runTransitioning = false;');
@@ -163,6 +163,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
 
   context.location.hash = '#/jobs/job-1';
   const debugPromise = context.runAction('debug', { job: 'job-1', feedback: 'fix test' }, {});
+  await new Promise(setImmediate);
   const debugImmediate = {
     page: context.document.body.dataset.page,
     skeleton: view.innerHTML.includes('data-kind="run"'),

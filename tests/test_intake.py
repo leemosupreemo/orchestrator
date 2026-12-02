@@ -55,7 +55,7 @@ class PageTests(unittest.TestCase):
         self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
 
     def test_suggestions_are_asked_for_as_the_request_is_typed(self):
-        self.assertIn('$("#nj-request-box")?.addEventListener("input", askSuggestions);', self.page)
+        self.assertIn('requestBox?.addEventListener("input", askSuggestions);', self.page)
         self.assertIn('api("new-job/suggest", { method: "POST", body: { text, shortcut: st.type, shown: shown(), product_defined: !undefinedProduct } })', self.page)
         self.assertIn("catch { return; }  // an older server: no suggestions", self.page)
 
