@@ -257,7 +257,8 @@ class RequirementsSectionColoursTests(unittest.TestCase):
     def test_filled_sections_are_blue_and_ones_to_write_are_yellow(self):
         app = APP.read_text(encoding="utf-8")
         self.assertIn('prd-sec ${s.filled ? "is-filled" : "is-empty"}', app)
-        self.assertIn('${s.filled ? "Filled in" : "To fill in"}', app)
+        self.assertNotIn("prd-sec-state", app)
+        self.assertIn('<p class="field-placeholder">${esc(s.hint)}</p>', app)
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn(".prd-sec.is-filled > .card-h { background: var(--accent-soft); border-left: 4px solid var(--accent); }", css)
         self.assertIn(".prd-sec.is-empty > .card-h { background: var(--warn-soft); border-left: 4px solid var(--warn); }", css)

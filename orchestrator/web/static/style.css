@@ -5763,9 +5763,6 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 /* Product requirements: each section's header says whether it's written yet. Blue: filled in. Yellow: still to fill in. */
 .prd-sec.is-filled > .card-h { background: var(--accent-soft); border-left: 4px solid var(--accent); }
 .prd-sec.is-empty > .card-h { background: var(--warn-soft); border-left: 4px solid var(--warn); }
-.prd-sec > .card-h .prd-sec-state { margin-left: auto; font-size: var(--type-tag); font-weight: var(--weight-bold); letter-spacing: .04em; }
-.prd-sec.is-filled .prd-sec-state { color: var(--accent); }
-.prd-sec.is-empty .prd-sec-state { color: var(--warn); }
 
 /* The sidebar's "which computer am I on": the primary for this session, and how many supporting computers it uses. */
 /* Machines, under Project: its label, the menu or chip, then a rule and a little room before Search */
@@ -6099,9 +6096,39 @@ fieldset.field:has(:is(input, select, textarea):is([required], [aria-required="t
   #nj-request-box::placeholder { transition: none; }
 }
 
-.nj-entry { position: relative; }
-.nj-entry textarea { padding-bottom: 3.5rem; }
-.nj-entry-actions { position: absolute; bottom: 0.65rem; left: 0.65rem; }
-.nj-options { min-width: 18rem; padding: 1rem; display: grid; gap: 0.75rem; }
+body[data-page="new"] .main { background: radial-gradient(85% 55% at 50% 42%, color-mix(in srgb, var(--accent) 26%, transparent) 0%, transparent 65%), radial-gradient(90% 50% at 50% 82%, color-mix(in srgb, #f97316 24%, color-mix(in srgb, #ec4899 22%, transparent)) 0%, transparent 72%); }
+.nj-hero { max-width: 42rem; margin: 0 auto; padding-top: clamp(var(--space-4), 8vh, var(--space-8)); display: grid; gap: var(--space-4); }
+.nj-hero-head { text-align: center; display: grid; justify-items: center; gap: var(--space-3); margin-bottom: var(--space-1); }
+.nj-connect-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-3); border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent); background: color-mix(in srgb, var(--panel) 78%, transparent); backdrop-filter: blur(12px); font-size: var(--type-secondary); color: var(--text); text-decoration: none; box-shadow: var(--shadow); }
+.nj-connect-pill:hover { border-color: var(--accent); }
+.nj-hero-title { margin: 0; font-size: clamp(1.35rem, 3.2vw, 1.75rem); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
+.nj-entry { position: relative; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); padding: var(--space-1); }
+.nj-entry > .field { margin: 0; }
+.nj-entry > .field > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.nj-entry textarea { border: 0; background: transparent; box-shadow: none; padding: var(--space-3) var(--space-4) 3.5rem; resize: vertical; min-height: 7.5rem; font-size: var(--type-body); }
+.nj-entry textarea:focus { outline: none; box-shadow: none; }
+.nj-entry:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--border)); }
+.nj-entry-actions { position: absolute; bottom: var(--space-2-5); left: var(--space-3); }
+.nj-entry-right { position: absolute; bottom: var(--space-2-5); right: var(--space-3); }
+.nj-kind-pill { list-style: none; display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2-5); border-radius: var(--r-pill); font-size: var(--type-secondary); font-weight: var(--weight-medium); color: var(--muted); cursor: pointer; user-select: none; }
+.nj-kind-pill::-webkit-details-marker { display: none; }
+.nj-kind-pill:hover { color: var(--text); background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+.nj-kind-pill .icon { width: 14px; height: 14px; transform: rotate(90deg); }
+.nj-submit-arrow { width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); opacity: 0; transform: translateY(6px) scale(0.85); pointer-events: none; transition: opacity var(--motion-fast), transform var(--motion-fast), background var(--motion-fast); }
+.nj-submit-arrow.is-visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.nj-submit-arrow[hidden] { display: none; }
+.nj-mode-toggles { position: absolute; top: var(--space-2-5); right: var(--space-3); z-index: 2; display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.nj-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--muted); cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast); }
+.nj-toggle .icon { width: 16px; height: 16px; }
+.nj-toggle:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+.nj-toggle:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nj-toggle.is-locked { opacity: .85; cursor: default; }
+.nj-toggle-yolo:has(input:checked) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 65%, transparent); background: color-mix(in srgb, var(--warn) 16%, var(--panel)); box-shadow: 0 0 12px color-mix(in srgb, var(--warn) 42%, transparent); transform: scale(1.06); }
+.nj-toggle-free:has(input:checked) { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 65%, transparent); background: color-mix(in srgb, var(--ok) 16%, var(--panel)); box-shadow: 0 0 12px color-mix(in srgb, var(--ok) 42%, transparent); transform: scale(1.06); }
+.nj-measures-fold { text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+  .nj-toggle, .nj-submit-arrow { transition: none; }
+  .nj-toggle-yolo:has(input:checked), .nj-toggle-free:has(input:checked), .nj-submit-arrow { transform: none; }
+}
 #nj-context-menu .more-menu { min-width: 15rem; }
 #nj-add-context { padding: 0.25rem; }

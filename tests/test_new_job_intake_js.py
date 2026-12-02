@@ -110,11 +110,11 @@ class NewJobIntakeBehaviourTests(unittest.TestCase):
             start: njButtons({ yolo: false, refine: null }), yolo: njButtons({ yolo: true, refine: null }),
             reading: njButtons({ yolo: false, refine: { loading: true } }), read: njButtons({ yolo: false, refine: { classification: {} } }),
             failed: njButtons({ yolo: false, refine: { note: "No free AI model is set up" } }) };''')
-        self.assertEqual(got["start"], {"continueHidden": False, "createLabel": "Skip refinement and create job", "createPrimary": False})
-        self.assertEqual(got["yolo"], {"continueHidden": True, "createLabel": "Create job", "createPrimary": True})
-        self.assertEqual(got["reading"]["createLabel"], "Skip refinement and create job")   # creating while reading skips it
-        self.assertEqual((got["read"]["continueHidden"], got["read"]["createLabel"]), (True, "Create job"))
-        self.assertEqual(got["failed"]["createLabel"], "Create job")                         # a failed reading: create as written
+        self.assertEqual(got["start"], {"continueHidden": False, "createHidden": True, "createLabel": "Create job", "createPrimary": False})
+        self.assertEqual(got["yolo"], {"continueHidden": True, "createHidden": False, "createLabel": "Create job", "createPrimary": True})
+        self.assertEqual((got["reading"]["createHidden"], got["reading"]["createLabel"]), (False, "Create job"))
+        self.assertEqual((got["read"]["continueHidden"], got["read"]["createHidden"], got["read"]["createLabel"]), (True, False, "Create job"))
+        self.assertEqual((got["failed"]["createHidden"], got["failed"]["createLabel"]), (False, "Create job"))   # a failed reading: create as written
 
     def test_answers_become_the_jobs_intake_and_unanswered_ones_are_left_to_the_planner(self):
         got = self.run_js('''

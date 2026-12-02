@@ -174,8 +174,8 @@ class InterpretWiringTests(unittest.TestCase):
         self.assertIn('job["intake"] = intake_seen', self.new_job)
 
     def test_the_page_offers_continue_and_skip_and_yolo_skips_refinement(self):
-        self.assertIn('id="nj-create">Skip refinement and create job</button>', self.page)
-        self.assertIn('id="nj-continue">Continue</button>', self.page)
+        self.assertIn('id="nj-create" hidden>Create job</button>', self.page)
+        self.assertIn('id="nj-continue" aria-label="Continue"', self.page)
         self.assertIn("njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine })", self.page)   # behaviour: test_new_job_intake_js
         self.assertIn("Create it as written: planning works the same as before.", self.page)   # a failed reading falls back
 

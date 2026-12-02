@@ -9096,12 +9096,15 @@ function njOfferedSuggestions(suggestions, shown, dismissed, names) {
   return (suggestions || []).filter((x) => names[x.cap] && !on.has(x.cap) && !gone.has(x.cap)).map((x) => ({ ...x, name: names[x.cap] }));
 }
 
-// Continue is optional: YOLO skips it, and once the request has been read the one button left creates the job.
+// Continue runs refinement first; YOLO skips it, and once refinement runs (or YOLO is on) Create job is the one primary button.
 function njButtons({ yolo, refine }) {
-  const read = Boolean(refine && !refine.loading && !refine.note);
-  return { continueHidden: Boolean(yolo || refine),
-    createLabel: yolo || read || refine?.note ? "Create job" : "Skip refinement and create job",
-    createPrimary: Boolean(yolo || refine) };
+  const showCreate = Boolean(yolo || refine);
+  return {
+    continueHidden: showCreate,
+    createHidden: !showCreate,
+    createLabel: "Create job",
+    createPrimary: showCreate,
+  };
 }
 
 // What the context on screen adds to the request (and nothing else: removed context isn't sent).
@@ -9456,8 +9459,15 @@ pages.new = async (_, query) => {
   const updateButtons = () => {
     const b = njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine });
     const go = $("#nj-continue"), create = $("#nj-create");
-    if (go) go.hidden = b.continueHidden;
-    if (create) { create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
+    const hasText = String($("#nj-request-box")?.value || "").trim().length > 0;
+    if (go) {
+      go.hidden = b.continueHidden;
+      const show = !b.continueHidden && hasText;
+      go.classList.toggle("is-visible", show);
+      go.disabled = !show;
+      go.setAttribute("aria-hidden", show ? "false" : "true");
+    }
+    if (create) { create.hidden = b.createHidden; create.textContent = b.createLabel; create.classList.toggle("primary", b.createPrimary); }
   };
   const showRefine = () => { const box = $("#nj-refine"); if (box) box.innerHTML = refineHtml(); updateButtons(); };
   const readRequest = async () => {
@@ -9559,18 +9569,36 @@ pages.new = async (_, query) => {
     }
   };
 
-  // The heading names the kind of job when it says more than "New job": a Tests job is about test coverage.
-  const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "New job");
+  // The heading names the kind of job when it says more than "Create": a Tests job is about test coverage.
+  const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");
+  const kindLabels = { freestyle: "Build", feature: "Feature", bug: "Bug fix", design: "Design", coverage: "Tests", quick: "Quick" };
+  const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
+  const heroHeading = firstName ? `Ready to build, ${firstName}?` : "Ready to build?";
   const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
   return {
     title: pageTitle(),
     sub: "",
     html: `
-    <form class="card card-b stack" id="new-job">
+    <div class="nj-hero">
+    <form class="nj-hero-form stack" id="new-job">
       <div id="nj-disk-warning" hidden></div>
       ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
+      <div class="nj-hero-head">
+        <a class="nj-connect-pill" href="#/connections">Connect your apps <span aria-hidden="true">→</span></a>
+        <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+      </div>
       <div class="nj-entry">
-      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
+      <div class="nj-mode-toggles" id="nj-mode-toggles">
+        <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
+          <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo">
+          <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+        </label>
+        <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
+          <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${projectFreeOnly ? " checked disabled" : ""}>
+          <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
+        </label>
+      </div>
+      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="4" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
       <div class="nj-entry-actions row gap-8">
         <details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
           <div class="more-menu">
@@ -9582,10 +9610,15 @@ pages.new = async (_, query) => {
             <div id="nj-add-context"></div>
           </div>
         </details>
-        <details class="more left" id="nj-options-menu"><summary class="btn small">Options</summary><div class="more-menu nj-options">
-          <label class="check risky"><input type="checkbox" name="yolo"><span><strong>YOLO (Autopilot)</strong><small>Runs without confirmations or review pauses.</small></span></label>
-          <label class="check"><input type="checkbox" name="free"${projectFreeOnly ? " checked disabled" : ""}><span><strong>Use free AI only</strong><small>${projectFreeOnly ? "On for this whole project (Configuration › AI)." : "Only uses free models and never falls back to paid ones."}</small></span></label>
-        </div></details>
+      </div>
+      <div class="nj-entry-right row gap-8 align-center">
+        <details class="more" id="nj-kind-menu"><summary class="nj-kind-pill" id="nj-kind-label">${esc(kindLabels[st.type] || "Build")} <svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <div class="more-menu">
+            <button class="btn small" type="button" data-nj-kind="freestyle">Build (Auto)</button>
+            ${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t]) => `<button class="btn small" type="button" data-nj-kind="${v}">${esc(t)}</button>`).join("")}
+          </div>
+        </details>
+        <button class="btn primary icon-only nj-submit-arrow" type="button" id="nj-continue" aria-label="Continue" title="Continue" disabled aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
       </div>
       </div>
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
@@ -9608,10 +9641,10 @@ pages.new = async (_, query) => {
       </details>
       <div id="nj-refine"></div>
       <div class="row gap-8"><span class="spacer"></span>
-        <button class="btn big" type="submit" id="nj-create">Skip refinement and create job</button>
-        <button class="btn primary big" type="button" id="nj-continue">Continue</button></div>
+        <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>
     </form>
-    <details class="fold mt-16" id="nj-measures"><summary class="linklike muted">How New job is doing</summary><div class="card card-b mt-8" id="nj-measures-body"><span class="muted">Loading…</span></div></details>`,
+    <details class="fold mt-16 nj-measures-fold" id="nj-measures"><summary class="linklike muted">How New job is doing</summary><div class="card card-b mt-8" id="nj-measures-body"><span class="muted">Loading…</span></div></details>
+    </div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -9622,6 +9655,20 @@ pages.new = async (_, query) => {
         r.checked = st.type === r.value;
         const heading = $("#page-title");
         if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
+        const kindLabel = $("#nj-kind-label");
+        if (kindLabel) kindLabel.firstChild.textContent = `${kindLabels[st.type] || "Build"} `;
+        await render();
+        askSuggestions();
+      }));
+      form().querySelectorAll("[data-nj-kind]").forEach((btn) => btn.addEventListener("click", async () => {
+        capture();
+        st.type = btn.dataset.njKind || "freestyle";
+        $("#nj-kind-menu").open = false;
+        form().querySelectorAll("input[name=type]").forEach((r) => { r.checked = st.type === r.value; });
+        const heading = $("#page-title");
+        if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
+        const kindLabel = $("#nj-kind-label");
+        if (kindLabel) kindLabel.firstChild.textContent = `${kindLabels[st.type] || "Build"} `;
         await render();
         askSuggestions();
       }));
@@ -9645,7 +9692,9 @@ pages.new = async (_, query) => {
         setTimeout(rotateExamples, 4000);
       }
       requestBox?.addEventListener("input", askSuggestions);
+      requestBox?.addEventListener("input", updateButtons);
       $("#nj-continue")?.addEventListener("click", readRequest);
+      updateButtons();
       form().addEventListener("input", () => { capture(); saveDraft(); });
       $("#nj-measures")?.addEventListener("toggle", async (e) => {
         if (!e.target.open || e.target.dataset.loaded) return;
@@ -9695,11 +9744,66 @@ pages.new = async (_, query) => {
         const fields = requirements
           ? [["purpose", "What are you building and why?"], ["audience", "Who is it for?"], ["features", "Requirements and outcomes"], ["constraints", "Constraints and exclusions"]]
           : [["direction", "Visual direction"], ["details", "Design requirements and interactions"], ["references", "References or links"]];
-        const body = `<p>Add details for this job, or import a file.</p>${fields.map(([name, label]) => `<label class="field"><span>${esc(label)}</span><textarea name="${name}" rows="2"></textarea></label>`).join("")}<label class="btn small" for="nj-dialog-file">Import file</label><input type="file" id="nj-dialog-file" class="sr-only" accept="${NJ_CONTEXT_ACCEPT}">`;
+        const pickerTitle = requirements ? "Import a product document" : "Import a design file";
+        const pickerTypes = requirements ? "Markdown, text, Word or PDF" : "Images, PDFs, mockups or specs";
+        const body = `<div class="row gap-8 align-center"><button type="button" class="btn small" id="nj-dialog-ai">Draft with AI</button><span class="muted" id="nj-dialog-ai-status"></span></div>${fields.map(([name, label]) => `<label class="field"><span>${esc(label)}</span><textarea name="${name}" rows="2"></textarea></label>`).join("")}<div class="field"><label class="prd-drop upload-drop file-picker" for="nj-dialog-file" id="nj-dialog-drop">${filePickerContent(pickerTitle, pickerTypes, false)}</label><input type="file" id="nj-dialog-file" class="sr-only" accept="${NJ_CONTEXT_ACCEPT}"></div>`;
         const pending = formDialog(title, body, "Add to job");
-        let file = null;
-        $("#nj-dialog-file")?.addEventListener("change", (event) => { file = event.target.files?.[0] || null; });
+        let file = null, draftAbort = null, draftTask = null;
+        const dialogFile = $("#nj-dialog-file"), dialogDrop = $("#nj-dialog-drop");
+        const pickDialogFile = (picked) => {
+          if (!picked) return;
+          file = picked;
+          const strong = dialogDrop?.querySelector(".file-picker-title");
+          if (strong) strong.textContent = picked.name;
+          const hint = dialogDrop?.querySelector(".drop-hint");
+          if (hint) hint.textContent = "Click or drop to choose another file";
+        };
+        dialogFile?.addEventListener("change", (event) => pickDialogFile(event.target.files?.[0] || null));
+        if (dialogDrop) {
+          ["dragenter", "dragover"].forEach((t) => dialogDrop.addEventListener(t, (e) => { e.preventDefault(); dialogDrop.classList.add("over"); }));
+          ["dragleave", "dragend"].forEach((t) => dialogDrop.addEventListener(t, () => dialogDrop.classList.remove("over")));
+          dialogDrop.addEventListener("drop", (e) => {
+            e.preventDefault(); dialogDrop.classList.remove("over");
+            pickDialogFile(e.dataTransfer?.files?.[0] || null);
+          });
+        }
+        const aiBtn = $("#nj-dialog-ai"), aiStatus = $("#nj-dialog-ai-status");
+        aiBtn?.addEventListener("click", async () => {
+          draftAbort?.abort();
+          draftAbort = new AbortController();
+          aiBtn.disabled = true;
+          if (aiStatus) aiStatus.textContent = "Drafting with AI…";
+          const dlg = $("#dialog");
+          const currentNotes = [$("#nj-request-box")?.value?.trim(), ...fields.map(([name, label]) => {
+            const val = dlg?.querySelector(`textarea[name="${name}"]`)?.value?.trim();
+            return val ? `${label}: ${val}` : "";
+          })].filter(Boolean).join("\n\n").slice(0, 2000);
+          try {
+            const started = await api("product/draft", { method: "POST", body: { ...(currentNotes ? { notes: currentNotes } : {}) }, signal: draftAbort.signal });
+            draftTask = started?.task || null;
+            const res = await waitForTask(started, { signal: draftAbort.signal });
+            draftTask = null;
+            const byId = Object.fromEntries((res?.sections || []).map((s) => [s.id, String(s.body || "").trim()]));
+            const mapped = requirements
+              ? { purpose: byId.pitch, audience: byId.who, features: [byId.features, byId.success].filter(Boolean).join("\n\n"), constraints: byId.not }
+              : { direction: byId.look, details: byId.features };
+            Object.entries(mapped).forEach(([name, text]) => {
+              const el = dlg?.querySelector(`textarea[name="${name}"]`);
+              if (el && text) el.value = text;
+            });
+            if (aiStatus) aiStatus.textContent = "Drafted — review and edit below.";
+          } catch (err) {
+            if (err?.name !== "AbortError") {
+              toast(err?.message || "Could not draft with AI", true);
+              if (aiStatus) aiStatus.textContent = "";
+            }
+          } finally {
+            if (aiBtn.isConnected) aiBtn.disabled = false;
+          }
+        });
         const result = await pending;
+        draftAbort?.abort();
+        if (draftTask) { try { await api(`product/task/${encodeURIComponent(draftTask)}`, { method: "DELETE" }); } catch {} }
         if (!result) return;
         capture();
         const content = fields.map(([name, label]) => result[name]?.trim() ? `${label}\n${result[name].trim()}` : "").filter(Boolean).join("\n\n");
@@ -9772,8 +9876,20 @@ pages.new = async (_, query) => {
         if (looksLikeSeveralBugs(box.value)) form().requestSubmit();
         else toast(`Added ${file.name}. Check it, then create the job.`, "info");
       };
+      const explainToggleOnce = (name, on) => {
+        const key = `orchestrator_nj_toggle_seen:${name}`;
+        try {
+          if (sessionStorage.getItem(key)) return;
+          sessionStorage.setItem(key, "1");
+        } catch { /* private mode */ }
+        const msg = name === "yolo"
+          ? (on ? "YOLO on — runs without confirmations or review pauses." : "YOLO off — pauses for confirmations and plan review.")
+          : (on ? "Free AI only — uses only free models and never falls back to paid ones." : "All AI models — free and paid models can be used.");
+        toast(msg, "info");
+      };
       form().addEventListener("change", (e) => {
         if (e.target.name === "nj-scope" && $("#nj-create")) $("#nj-create").textContent = e.target.value === "report" ? "Ask AI" : "Create job";
+        if (e.target.name === "yolo" || e.target.name === "free") explainToggleOnce(e.target.name, e.target.checked);
         if (e.target.name === "yolo" || e.target.name === "no_dispatch") {
           const note = $("#nj-mode-note");
           if (note) note.hidden = !(form().elements.yolo?.checked && form().elements.no_dispatch?.checked);
@@ -12535,9 +12651,8 @@ pages.product = async (_, query) => {
   };
   const sectionCard = (s) => {
     const designs = s.id === "look" ? [...s.body.matchAll(/\]\((designs\/[^)\s]+)\)/g)].map((m) => m[1]).filter((d) => DESIGN_IMAGE.test(d)) : [];
-    // Filled sections are blue, ones still to write are yellow (with the words too, not only the colour).
+    // Filled sections are blue, ones still to write are yellow (blank sections show a placeholder in the body).
     return `<section class="card mb-16 prd-sec ${s.filled ? "is-filled" : "is-empty"}" id="sec-${s.id}"><div class="card-h"><h2>${esc(s.title)}</h2>
-        <span class="prd-sec-state">${s.filled ? "Filled in" : "To fill in"}</span>
         <button type="button" class="btn small" data-prd-edit="${s.id}">Edit</button></div>
       <div class="card-b stack" data-prd-body="${s.id}">
         ${s.filled ? `<div class="md" data-expandable="280">${Markdown.render(s.body)}</div>` : s.id === "look" ? `<p class="field-placeholder">${renderLookHint(s.hint)}</p>` : `<p class="field-placeholder">${esc(s.hint)}</p>`}

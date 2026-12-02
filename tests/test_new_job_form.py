@@ -144,7 +144,10 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('data-nj-menu="logs"', self.page)
         self.assertIn('await uploadFile(file)', self.page)
         self.assertIn('st.v.details = [st.v.details', self.page)
-        self.assertLess(self.page.index('id="nj-options-menu"'), self.page.index('name="yolo"'))
+        self.assertLess(self.page.index('id="nj-mode-toggles"'), self.page.index('name="yolo"'))
+        self.assertIn('nj-toggle-yolo', self.page)
+        self.assertIn('nj-toggle-free', self.page)
+        self.assertIn('orchestrator_nj_toggle_seen:', self.page)
         self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
     def test_a_shortcut_is_one_or_none_and_any_context_can_be_added(self):
@@ -164,3 +167,18 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('const NJ_VIBES = [["existing", "Match this project\'s existing look"]', js)
         self.assertIn('vibe: "existing"', self.page)
         self.assertIn('v.vibe === "existing" ? NJ_EXISTING_LOOK', self.APP.read_text())   # behaviour: test_new_job_intake_js
+
+    def test_create_labels_and_standard_prd_dropzone(self):
+        index_html = (self.APP.parent / "index.html").read_text()
+        self.assertIn('class="tabbar-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></a>', index_html)
+        self.assertIn('const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");', self.page)
+        self.assertNotIn("Add details for this job, or import a file.", self.page)
+        self.assertIn('id="nj-dialog-ai">Draft with AI</button>', self.page)
+        self.assertIn('api("product/draft"', self.page)
+        self.assertIn('class="prd-drop upload-drop file-picker" for="nj-dialog-file" id="nj-dialog-drop">${filePickerContent(pickerTitle, pickerTypes, false)}', self.page)
+        self.assertIn('dialogDrop.addEventListener("drop"', self.page)
+        self.assertIn('nj-submit-arrow', self.page)
+        self.assertIn('<use href="#i-arrow-up"/>', self.page)
+        self.assertIn('go.classList.toggle("is-visible", show)', self.page)
+        self.assertIn('class="nj-hero"', self.page)
+        self.assertIn('id="nj-kind-menu"', self.page)
