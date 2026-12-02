@@ -10475,7 +10475,7 @@ async function confirmServerAction(action, server, whereLabel) {
       <p class="muted">Installs <strong>Colima</strong>, <strong>Docker CLI</strong>, and <strong>Docker Compose</strong> via Homebrew (~700 MB download, including the lightweight Linux VM) and starts Docker automatically — no Docker Desktop or password needed.</p>`, "Install Docker", { compact: true });
   }
   if (action === "setup_profile") {
-    return formDialog("Set up profile server?", `<p>Orchestrator will prepare the server on <strong>${esc(where)}</strong>. If it needs files, it will copy them from another computer connected to this project. If the server files are unavailable, it will build them from the project and download the parts it needs. Then it will check the files, set up the game data, and start the server.</p>`, "Launch", { compact: true });
+    return formDialog("Set up profile server?", `<p>Sets up and starts the profile server on <strong>${esc(where)}</strong> (copying or building any missing files first).</p>`, "Launch", { compact: true });
   }
   const verb = { start: "Start", stop: "Stop", restart: "Restart" }[action];
   const command = { start: "docker compose up -d", stop: "docker compose stop", restart: "docker compose restart" }[action];
