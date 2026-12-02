@@ -4076,8 +4076,10 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .server-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel); color: var(--text); font: inherit;
   text-align: left; cursor: pointer; }
-.server-row:hover { border-color: var(--accent); }
-.server-row.is-chosen { border-color: var(--accent); background: var(--accent-soft); }
+.server-row:hover { background: var(--panel-2); border-color: var(--border); }
+.server-row.is-chosen { border-color: var(--border); border-left: 3px solid var(--accent); background: var(--panel-2); }
+.server-ports { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.server-ports code { padding: var(--space-0) var(--space-1-5); border-radius: var(--r-xs); background: var(--panel-2); border: 1px solid var(--border); }
 .server-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .server-row .pill { flex: 0 0 auto; }
 .server-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0;

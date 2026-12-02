@@ -10166,7 +10166,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const portsToShow = livePorts.length ? livePorts : (sv.ports || []);
   // The few things worth seeing at a glance, each with a plain label; the technical rest is under Details.
   const facts = [
-    portsToShow.length ? ["Ports", portsToShow.map((p) => `<code class="mono">localhost:${p}</code>`).join(" "),
+    portsToShow.length ? ["Ports", `<span class="server-ports">${portsToShow.map((p) => `<code class="mono">localhost:${p}</code>`).join("")}</span>`,
       "Where your app or game connects to this server on its computer."] : null,
     ver.ref ? ["Code", `<code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` on <span class="mono">${esc(ver.branch)}</span>` : ""}`,
       "The version of the server's code that is running (its latest tag, commits since, and branch)."] : null,
