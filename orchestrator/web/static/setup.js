@@ -28,7 +28,22 @@ window.DesktopSetup = {
           formId: "desktop-create-form",
           requestBoxId: "nj-request-box",
           submitId: "nj-continue",
-          afterEntryHtml: `<div class="row gap-8 align-center wrap"><label class="field flex-1"><span>Project name <span class="muted">(optional)</span></span><input type="text" name="project_name" maxlength="80" autocomplete="off" value="${esc(pendingDraft?.intent?.targetProjectName || "")}" placeholder="Auto-named from your request"></label></div>`,
+          afterEntryHtml: `<details class="fold">
+            <summary>Project options <span class="muted">(optional)</span></summary>
+            <div class="stack gap-12">
+              <label class="field"><span>Project name <span class="muted">(optional)</span></span><input type="text" name="project_name" maxlength="80" autocomplete="off" value="${esc(pendingDraft?.intent?.targetProjectName || "")}" placeholder="Auto-named from your request"></label>
+              <label class="field"><span>Platform</span><select name="platform">
+                <option value="Not sure — recommend one"${!pendingDraft?.intent?.platform || pendingDraft?.intent?.platform === "Not sure — recommend one" ? " selected" : ""}>Not sure — recommend one</option>
+                <option value="Web app"${pendingDraft?.intent?.platform === "Web app" ? " selected" : ""}>Web app</option>
+                <option value="iOS / macOS app"${pendingDraft?.intent?.platform === "iOS / macOS app" ? " selected" : ""}>iOS / macOS app</option>
+                <option value="CLI / Python / Backend"${pendingDraft?.intent?.platform === "CLI / Python / Backend" ? " selected" : ""}>CLI / Python / Backend</option>
+              </select></label>
+              <label class="field"><span>Visibility</span><select name="visibility">
+                <option value="private"${pendingDraft?.intent?.visibility !== "public" ? " selected" : ""}>Private</option>
+                <option value="public"${pendingDraft?.intent?.visibility === "public" ? " selected" : ""}>Public</option>
+              </select></label>
+            </div>
+          </details>`,
         })
       : "";
     return {
@@ -154,12 +169,14 @@ window.DesktopSetup = {
           const saveLocal = () => {
             const summary = String(box?.value || "");
             const name = String(createForm.elements.project_name?.value || "").trim();
+            const platform = String(createForm.elements.platform?.value || "Not sure — recommend one").trim();
+            const visibility = createForm.elements.visibility?.value === "public" ? "public" : "private";
             const yolo = Boolean(createForm.elements.yolo?.checked);
             const free = Boolean(createForm.elements.free?.checked);
             const prev = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || {};
             (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
               ...prev,
-              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, originalRequest: summary },
+              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, platform, visibility, durableContext: prev.intent?.durableContext || summary, originalRequest: summary },
               v: { ...(prev.v || {}), summary },
               type: prev.type || "freestyle",
               yolo,
@@ -175,12 +192,14 @@ window.DesktopSetup = {
             const summary = String(box?.value || "").trim();
             if (!summary) return;
             const name = String(createForm.elements.project_name?.value || "").trim();
+            const platform = String(createForm.elements.platform?.value || "Not sure — recommend one").trim();
+            const visibility = createForm.elements.visibility?.value === "public" ? "public" : "private";
             const yolo = Boolean(createForm.elements.yolo?.checked);
             const free = Boolean(createForm.elements.free?.checked);
             const prev = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || {};
             const saved = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
               ...prev,
-              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, originalRequest: summary },
+              intent: { ...(prev.intent || {}), mode: "create", targetProjectName: name, platform, visibility, durableContext: prev.intent?.durableContext || summary, originalRequest: summary },
               v: { ...(prev.v || {}), summary },
               type: prev.type || "freestyle",
               yolo,
@@ -189,7 +208,7 @@ window.DesktopSetup = {
             if (typeof onCreateRequest === "function") {
               if (go) go.disabled = true;
               try {
-                await onCreateRequest({ summary, name, yolo, free, draft: saved });
+                await onCreateRequest({ summary, name, platform, visibility, yolo, free, draft: saved });
               } catch (e) {
                 showError(e.message || "Could not start project.");
                 if (go) go.disabled = false;
@@ -236,7 +255,18 @@ window.DesktopSetup = {
             const settings = Object.fromEntries(fields.map(([key]) => [key, form.get(key) || null]));
             const result = await api("setup/apply", {method: "POST", body: {root: selected, values: settings}});
             if (!result.ok) { showError(result.errors.join("\n")); return; }
-            await onReady();
+            const cc = typeof CreateComposer !== "undefined" ? CreateComposer : null;
+            const pending = cc?.loadPendingDraft?.() || null;
+            const hasRequest = Boolean(pending && (pending.v?.summary?.trim() || pending.intent?.originalRequest?.trim()) && pending.intent?.mode !== "import");
+            if (pending?.intent?.mode === "import" && !hasRequest) {
+              cc?.clearPendingDraft?.();
+            } else if (hasRequest) {
+              cc?.savePendingDraft?.({
+                ...pending,
+                intent: { ...(pending.intent || {}), mode: "existing", targetProjectRoot: selected, targetProjectName: values.project_name || "" },
+              });
+            }
+            await onReady({ resumeCreate: hasRequest, root: selected });
           } catch (e) { showError(e.message); }
           finally { if (button) button.disabled = false; }
         });

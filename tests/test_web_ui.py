@@ -1660,7 +1660,7 @@ process.stdout.write(JSON.stringify({
         choice = page[page.index("const wireIdeaChoice"):][:600]
         self.assertLess(choice.index("new-project/discard"), choice.index("npSave({ answers: ideaAnswers"))
         self.assertEqual(js.count("wireIdeaChoice();"), 2)  # describe and where steps both show the choice
-        enter = js[js.index("async function enterMachine"):][:1500]
+        enter = js[js.index("async function enterMachine"):][:2200]
         self.assertLess(enter.index("loadPendingDraft"), enter.index("await unlockWith"))  # routed before the page renders
 
     def test_projectless_setup_uses_unified_create_composer_and_allows_codebase_import(self):
@@ -1722,6 +1722,67 @@ const api = async (path) => path === "bootstrap" ? {selected_root: ""} : {stack:
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn('.desktop-setup, .desktop-idea { max-width: 720px; }', css)
         self.assertIn('.setup-detected-summary', css)
+
+    def test_unified_creation_draft_scoping_migration_and_production_wiring(self):
+        composer_script = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "create-composer.js"
+        source = """
+globalThis.window = globalThis;
+require(process.argv[1]);
+const C = globalThis.CreateComposer;
+const store = (init = {}) => {
+  const m = {...init};
+  return {getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }};
+};
+// 1. Non-destructive legacy migration when a unified draft already exists
+const conflictStore = store({
+  orchestrator_idea: JSON.stringify({pitch: "Legacy pitch", name: "Legacy"}),
+  orchestrator_create_draft: JSON.stringify({draftId: "d1", intent: {mode: "create", originalRequest: "Newer"}, v: {summary: "Newer"}, at: Date.now()}),
+});
+const conflictMigrated = C.migrateLegacyIdea(conflictStore);
+const legacyPreserved = JSON.parse(conflictStore.getItem("orchestrator_idea"));
+
+// 2. Target scoping prevents resuming a draft on the wrong computer or wrong project
+const scopedDraft = {intent: {mode: "existing", targetMachineId: "mac-1", targetProjectRoot: "/Users/me/projA", originalRequest: "Add auth"}};
+const rightBoth = C.matchesTarget(scopedDraft, {machineId: "mac-1", projectRoot: "/Users/me/projA"});
+const wrongMachine = C.matchesTarget(scopedDraft, {machineId: "mac-2", projectRoot: "/Users/me/projA"});
+const wrongProject = C.matchesTarget(scopedDraft, {machineId: "mac-1", projectRoot: "/Users/me/projB"});
+const unscopedOk = C.matchesTarget({intent: {mode: "create", originalRequest: "Build app"}}, {machineId: "mac-2", projectRoot: "/Users/me/projB"});
+
+process.stdout.write(JSON.stringify({
+  conflictMigrated,
+  legacyPreserved,
+  rightBoth,
+  wrongMachine,
+  wrongProject,
+  unscopedOk,
+}));"""
+        result = subprocess.run(["node", "--require", HTML_JS, "-e", source, str(composer_script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertIsNone(out["conflictMigrated"])
+        self.assertEqual(out["legacyPreserved"]["pitch"], "Legacy pitch")
+        self.assertTrue(out["rightBoth"])
+        self.assertFalse(out["wrongMachine"])
+        self.assertFalse(out["wrongProject"])
+        self.assertTrue(out["unscopedOk"])
+
+        # 3. Production wiring in app.js, setup.js, and server.py
+        app_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
+        pages_new = app_js[app_js.index("pages.new = async"):app_js.index("const FEATURE_STATUS")]
+        self.assertIn("renderHeroShell(", pages_new)
+        self.assertIn("capabilities?.", pages_new)
+        self.assertIn("defaultTarget?.", pages_new)
+        self.assertIn('query.get("resume_draft") === "1"', pages_new)
+        self.assertIn("onSuccess: dropDraft", pages_new)
+        self.assertNotIn("dropDraft();  // it's being sent now", pages_new)
+        self.assertIn("pitch: durableContext.slice(0, 600)", app_js)
+        setup_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "setup.js").read_text()
+        self.assertIn('<details class="fold">', setup_js)
+        self.assertIn("resumeCreate: hasRequest", setup_js)
+        server_py = (PACKAGE_ROOT / "orchestrator" / "web" / "server.py").read_text()
+        self.assertIn('"idempotency_key"', server_py)
+        self.assertIn("_idempotent_runs", server_py)
+        self.assertIn("_idempotent_projects", server_py)
 
     def test_the_pages_required_version_is_what_this_runner_provides(self):
         # Bump both together: the page asks for exactly what the runner in this repo reports.
@@ -9123,8 +9184,9 @@ process.stdout.write(JSON.stringify(items));
     def test_yolo_autopilot_option_simplified(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         app_js = (static / "app.js").read_text()
-        self.assertIn('name="yolo"', app_js)
-        self.assertIn('aria-label="YOLO (Autopilot)"', app_js)
+        composer_js = (static / "create-composer.js").read_text()
+        self.assertIn('name="yolo"', composer_js + app_js)
+        self.assertIn('aria-label="YOLO (Autopilot)"', composer_js + app_js)
         self.assertIn("YOLO on — runs without confirmations or review pauses.", app_js)
         self.assertNotIn("Firebase releases to testers", app_js)
 

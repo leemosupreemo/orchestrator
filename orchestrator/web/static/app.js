@@ -676,7 +676,7 @@ function showRunTransition(title) {
   view.innerHTML = loadingSkeleton("run");
 }
 
-async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "" } = {}) {
+async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "", onSuccess = null } = {}) {
   const meta = state.actions[action] || {};
   if (action === "test" && !(await projectHasTests())) {
     if (await formDialog("No tests to run", `<p>This project has no tests yet. Add them now: a job writes tests for your code and measures coverage.</p>`, "Add tests", { compact: true })) await dialogs.add_tests();
@@ -719,6 +719,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
   try {
     if (await tryAutoFailoverAction(action, params)) { runTransitioning = false; return; }
     const { run } = await api("runs", { method: "POST", body: { action, params, ...terminalSize() } });
+    if (typeof onSuccess === "function") { try { onSuccess(run); } catch { /* non-fatal */ } }
     trackWebEvent("web_action_triggered", { action });
     if (run && Array.isArray(state.runs) && !state.runs.some((r) => r.id === run.id)) {
       state.runs.unshift(run);
@@ -2900,16 +2901,23 @@ async function showSnapshotScreen(machineId, machine) {
   }
 }
 
-// Create a new project from a CreateComposer draft (idempotent via draft.projectCreatedRoot) and resume in #/new.
-async function createProjectAndResumeComposer({ summary, name, yolo, free, draft } = {}) {
+// Create a new project from a CreateComposer draft (idempotent via draft.projectCreatedRoot + idempotency_key) and resume in #/new.
+async function createProjectAndResumeComposer({ summary, name, platform, visibility, yolo, free, draft } = {}) {
   const reqText = String(summary || draft?.intent?.originalRequest || draft?.v?.summary || "").trim();
   if (!reqText) throw new Error("Describe what you want to build or do first.");
-  let currentDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+  const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const durableContext = String(draft?.intent?.durableContext || reqText).trim();
+  const chosenPlatform = String(platform || draft?.intent?.platform || "Not sure — recommend one").trim();
+  const chosenVisibility = (visibility || draft?.intent?.visibility) === "public" ? "public" : "private";
+  let currentDraft = cc?.savePendingDraft?.({
     ...(draft || {}),
     intent: {
       ...(draft?.intent || {}),
       mode: "create",
       targetProjectName: String(name || draft?.intent?.targetProjectName || "").trim(),
+      platform: chosenPlatform,
+      visibility: chosenVisibility,
+      durableContext,
       originalRequest: draft?.intent?.originalRequest || reqText,
     },
     v: { ...(draft?.v || {}), summary: reqText },
@@ -2924,19 +2932,24 @@ async function createProjectAndResumeComposer({ summary, name, yolo, free, draft
       if (err.status === 404) { location.hash = "#/new-project"; return; }
       throw err;
     }
-    const projectName = String(name || currentDraft?.intent?.targetProjectName || (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.deriveProjectName?.(reqText) || "New Project").trim();
+    const projectName = String(name || currentDraft?.intent?.targetProjectName || cc?.deriveProjectName?.(reqText) || "New Project").trim();
     const npDraft = {
-      answers: { name: projectName, platform: "Not sure — recommend one" },
+      answers: {
+        name: projectName,
+        platform: chosenPlatform,
+        pitch: durableContext.slice(0, 600),
+      },
+      idempotency_key: currentDraft?.idempotencyKey || cc?.newDraftId?.() || "",
       step: "where",
       host: null,
-      visibility: "private",
+      visibility: chosenVisibility,
       parent: data.default_parent,
     };
     await api("new-project/draft", { method: "POST", body: npDraft });
     const created = await api("new-project/create", { method: "POST", body: {} });
     createdRoot = created.root || "";
     if (!createdRoot) throw new Error("Project creation did not return a project path.");
-    currentDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
+    currentDraft = cc?.savePendingDraft?.({
       ...(currentDraft || {}),
       projectCreatedRoot: createdRoot,
       intent: {
@@ -3038,9 +3051,14 @@ async function enterMachine(machine, { failover = [], snapshotFallback = null, h
       res = await repairMachineConnection(machine, error);
     }
     if (cancelled) return;
-    // Resume any draft started before this computer was connected (or migrated from legacy orchestrator_idea).
-    const draft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
+    // Resume any draft started before this computer was connected, only if it matches this computer.
+    const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+    const rawDraft = cc?.loadPendingDraft?.() || null;
+    const draft = rawDraft && cc?.matchesTarget?.(rawDraft, { machineId: machine.id }) ? rawDraft : null;
     if (draft) {
+      if (!draft.intent?.targetMachineId) {
+        cc?.savePendingDraft?.({ ...draft, intent: { ...(draft.intent || {}), targetMachineId: machine.id } });
+      }
       if (draft.intent?.mode === "import") location.hash = "#/setup";
       else if (draft.v?.summary?.trim() || draft.intent?.originalRequest?.trim()) location.hash = "#/new?resume_draft=1";
     } else if (hash) {
@@ -9477,8 +9495,17 @@ pages.new = async (_, query) => {
   const draftKey = `orchestrator_new_job_draft:${state.project?.root || ""}`;
   let draft = null;
   try { draft = njDraftRestore(JSON.parse(localStorage.getItem(draftKey) || "null"), query); } catch { /* no draft */ }
-  const pendingCreateDraft = (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.loadPendingDraft?.() || null;
-  if (!draft && pendingCreateDraft && (query.get("resume_draft") === "1" || pendingCreateDraft.v?.summary)) {
+  const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const rawPendingDraft = cc?.loadPendingDraft?.() || null;
+  const pendingMatchesProject = Boolean(
+    rawPendingDraft
+    && cc?.matchesTarget?.(rawPendingDraft, { projectRoot: state.project?.root || "" })
+    && rawPendingDraft.intent?.mode !== "import"
+  );
+  const pendingCreateDraft = pendingMatchesProject ? rawPendingDraft : null;
+  if (query.get("resume_draft") === "1" && pendingCreateDraft) {
+    draft = pendingCreateDraft;
+  } else if (!draft && pendingCreateDraft && pendingCreateDraft.v?.summary) {
     draft = pendingCreateDraft;
   }
   st.openedAt = Date.now();
@@ -9786,68 +9813,85 @@ pages.new = async (_, query) => {
   const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
   const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
   const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
-  return {
-    title: pageTitle(),
-    sub: "",
-    html: `
-    <div class="nj-hero">
-    <form class="nj-hero-form stack" id="new-job">
-      <div id="nj-disk-warning" hidden></div>
-      ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
-      <div class="nj-hero-head">
-        <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+  const caps = cc?.capabilities?.({ connected: true, project: state.project, features, contextGroups, testCases: st.testCases || [], linksAvailable: Boolean(links.html) })
+    || { canPickLogs: true, canLinkApps: Boolean(links.html), canPickFeatures: features.length > 0 };
+  const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
+    || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
+  const knownProjects = Array.isArray(state.projects) && state.projects.length ? state.projects : (state.project ? [state.project] : []);
+  const targetSelectHtml = `<div class="field"><span>Project</span>
+    <select name="target_choice" id="nj-target-choice" aria-label="Target project">
+      ${knownProjects.map((p) => `<option value="project:${esc(p.root)}"${p.root === targetDefault.targetProjectRoot ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}
+      <option value="create">+ New project…</option>
+      <option value="import">Import existing codebase…</option>
+    </select>
+    <div id="nj-target-create-opts" class="stack gap-8" hidden>
+      <input type="text" name="target_project_name" maxlength="80" autocomplete="off" placeholder="Project name (optional)">
+      <div class="row gap-8 wrap">
+        <select name="target_platform" class="flex-1" aria-label="Platform">
+          <option value="">Auto-pick platform</option>
+          <option value="Web app">Web app</option>
+          <option value="iOS / macOS app">iOS / macOS app</option>
+          <option value="CLI / Python / Backend">CLI / Python / Backend</option>
+        </select>
+        <select name="target_visibility" class="flex-1" aria-label="Visibility">
+          <option value="private">Private</option>
+          <option value="public">Public</option>
+        </select>
       </div>
-      <div class="nj-entry">
-      <div class="nj-mode-toggles" id="nj-mode-toggles">
-        <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
-          <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo">
-          <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
-        </label>
-        <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
-          <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${projectFreeOnly ? " checked disabled" : ""}>
-          <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
-        </label>
+    </div>
+  </div>`;
+  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+      <div class="more-menu">
+        <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
+        <button class="btn small" type="button" data-nj-menu="design">Add design specs</button>
+        ${caps.canPickLogs ? `<button class="btn small" type="button" data-nj-menu="logs">Add logs</button>` : ""}
+        <button class="btn small" type="button" data-nj-menu="files">Add files</button>
+        ${caps.canLinkApps ? `<button class="btn small" type="button" data-nj-menu="links">Link from your apps</button>` : ""}
+        <div id="nj-add-context"></div>
       </div>
-      ${field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`)}
-      <div class="nj-entry-actions row gap-8">
-        <details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-          <div class="more-menu">
-            <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
-            <button class="btn small" type="button" data-nj-menu="design">Add design specs</button>
-            <button class="btn small" type="button" data-nj-menu="logs">Add logs</button>
-            <button class="btn small" type="button" data-nj-menu="files">Add files</button>
-            <button class="btn small" type="button" data-nj-menu="links">Link from your apps</button>
-            <div id="nj-add-context"></div>
-          </div>
-        </details>
-      </div>
-      <div class="nj-entry-right row gap-8 align-center">
-        <button class="btn primary icon-only nj-submit-arrow" type="button" id="nj-continue" aria-label="Continue" title="Continue" hidden disabled aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
-      </div>
-      </div>
-      <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
+    </details>`;
+  const afterEntryHtml = `<div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
       <div id="nj-files-panel" hidden>${contextBox()}</div>
-      <div id="nj-links-panel" hidden><div id="nj-links">${links.html}</div></div>
+      ${caps.canLinkApps ? `<div id="nj-links-panel" hidden><div id="nj-links">${links.html}</div></div>` : ""}
       ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
       <details class="advanced"><summary>Advanced</summary>
         <div class="stack">
+          ${targetSelectHtml}
           <div class="field"><span>Shortcuts${opt("optional")}</span>
             <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
               `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}</div>
           </div>
-          ${featureSelect()}
+          ${caps.canPickFeatures ? featureSelect() : ""}
           <label class="check"><input type="checkbox" name="no_dispatch"><span>Plan only<small>Stop after planning so you can review the plan first.</small></span></label>
           <small class="hint-text" id="nj-mode-note" hidden>With both on, planning runs without stopping, then the job waits for you. Once you start it, it builds in YOLO.</small>
         </div>
       </details>
       <div id="nj-refine"></div>
       <div class="row gap-8"><span class="spacer"></span>
-        <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>
-    </form>
-    </div>`,
+        <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>`;
+  const noticeHtml = draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : "";
+  const requestFieldHtml = field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="5" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`);
+  return {
+    title: pageTitle(),
+    sub: "",
+    html: cc?.renderHeroShell
+      ? cc.renderHeroShell({
+          heroHeading,
+          summary: st.v.summary,
+          placeholder: PROMPTS[st.type] || PROMPTS.freestyle,
+          yolo: Boolean(pendingCreateDraft?.yolo),
+          free: Boolean(pendingCreateDraft?.free),
+          projectFreeOnly,
+          canAddContext: true,
+          contextMenuHtml,
+          noticeHtml,
+          requestFieldHtml,
+          afterEntryHtml,
+        })
+      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}</h2></div><div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -10100,12 +10144,67 @@ pages.new = async (_, query) => {
         e.preventDefault();
         takeBugList(e.dataTransfer.files[0]);
       });
+      $("#nj-target-choice")?.addEventListener("change", async (e) => {
+        const val = String(e.target.value || "");
+        const createOpts = $("#nj-target-create-opts");
+        if (createOpts) createOpts.hidden = val !== "create";
+        if (val === "import") {
+          capture();
+          cc?.savePendingDraft?.({
+            ...(pendingCreateDraft || {}),
+            v: st.v,
+            type: st.type,
+            added: [...st.added],
+            yolo: Boolean(form()?.elements.yolo?.checked),
+            free: Boolean(form()?.elements.free?.checked),
+            intent: { mode: "existing", originalRequest: st.v.summary || "" },
+          });
+          location.hash = "#/setup";
+          return;
+        }
+        if (val.startsWith("project:")) {
+          const targetRoot = val.slice("project:".length);
+          if (targetRoot && targetRoot !== state.project?.root) {
+            capture();
+            cc?.savePendingDraft?.({
+              ...(pendingCreateDraft || {}),
+              v: st.v,
+              type: st.type,
+              added: [...st.added],
+              yolo: Boolean(form()?.elements.yolo?.checked),
+              free: Boolean(form()?.elements.free?.checked),
+              intent: { mode: "existing", targetProjectRoot: targetRoot, originalRequest: st.v.summary || "" },
+            });
+            await switchProject(targetRoot);
+            location.hash = "#/new?resume_draft=1";
+          }
+        }
+      });
       let submittingJob = false;
       form().addEventListener("submit", async (e) => {
         e.preventDefault();
         if (submittingJob) return;
         if (st.uploading) { toast("Wait for the upload to finish.", "warning"); return; }
         capture();
+        const targetChoice = String($("#nj-target-choice")?.value || "");
+        if (targetChoice === "create") {
+          submittingJob = true;
+          try {
+            await createProjectAndResumeComposer({
+              summary: st.v.summary,
+              name: form().elements.target_project_name?.value || "",
+              platform: form().elements.target_platform?.value || "",
+              visibility: form().elements.target_visibility?.value || "private",
+              yolo: Boolean(form().elements.yolo?.checked),
+              free: Boolean(form().elements.free?.checked),
+              draft: pendingCreateDraft || { v: st.v, type: st.type, added: [...st.added] },
+            });
+          } catch (err) {
+            toast(err?.message || "Could not create project.", true);
+            submittingJob = false;
+          }
+          return;
+        }
         let links = [];
         try { links = JSON.parse(form().elements.links?.value || "[]"); } catch { /* none */ }
         const f = new FormData(form());
@@ -10137,8 +10236,8 @@ pages.new = async (_, query) => {
         }
         submittingJob = true;
         if (draft?.idempotencyKey) params.idempotency_key = draft.idempotencyKey;
-        dropDraft();  // it's being sent now; a run that doesn't finish is offered again on Home (pending_requests)
         if (read?.ask) {  // an answer or report only: Ask AI reads the project and changes nothing (no job, no planner, no builder)
+          dropDraft();
           openAskAi({ prompt: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n").slice(0, 4000),
                       ...(f.has("free") || projectFreeOnly ? { tier: "free" } : {}) });   // free AI only stays free in Ask AI
           return;
@@ -10148,17 +10247,26 @@ pages.new = async (_, query) => {
         if (related?.part) {  // a new part of that job, planned like any ready part: no New job run
           try {
             const made = await api(`jobs/${encodeURIComponent(st.related.id)}/parts`, { method: "POST", body: { summary: [v.summary, v.details].filter((x) => String(x || "").trim()).join("\n\n") } });
+            dropDraft();
             toast(made.number ? `Added as Part ${made.number}` : "Added as a part");
             location.hash = `#/jobs/${encodeURIComponent(st.related.id)}`;
-          } catch (err) { toast(err.message, true); }
+          } catch (err) { submittingJob = false; toast(err.message, true); }
           return;
         }
         if (related?.relation) params.relation = related.relation;
         if (st.type === "bug" && looksLikeSeveralBugs(v.summary)) {
           const outcome = await splitBugsAndCreate(params, form().querySelector('button[type="submit"]'));
-          if (outcome !== "single") return;
+          if (outcome !== "single") {
+            if (outcome === "created") dropDraft();
+            else submittingJob = false;
+            return;
+          }
         }
-        runAction("new_job", params);
+        try {
+          await runAction("new_job", params, { onSuccess: dropDraft });
+        } finally {
+          submittingJob = false;
+        }
       });
     },
   };
@@ -20464,7 +20572,7 @@ async function route() {
     }
     const result = r.page === "setup" ? await DesktopSetup.render({api, esc, root: r.query.get("root"),
       onCreateRequest: createProjectAndResumeComposer,
-      onReady: async () => { await refreshState(); location.hash = "#/checkup"; await route(); }})
+      onReady: async ({ resumeCreate } = {}) => { await refreshState(); location.hash = resumeCreate ? "#/new?resume_draft=1" : "#/checkup"; await route(); }})
       : await pages[r.page](r.args, r.query);
     if (result?.stale) return;
     if (token === routeToken && current.page === r.page && current.args.join() === r.args.join()) {

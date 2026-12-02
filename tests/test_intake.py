@@ -158,6 +158,7 @@ class InterpretWiringTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.new_job = (root / "orchestrator/scripts/new_job.py").read_text()
         js = (root / "orchestrator/web/static/app.js").read_text()
+        self.composer = (root / "orchestrator/web/static/create-composer.js").read_text()
         self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
 
     def test_the_server_reads_in_the_background_and_keeps_free_only(self):
@@ -175,7 +176,7 @@ class InterpretWiringTests(unittest.TestCase):
 
     def test_the_page_offers_continue_and_skip_and_yolo_skips_refinement(self):
         self.assertIn('id="nj-create" hidden>Create job</button>', self.page)
-        self.assertIn('id="nj-continue" aria-label="Continue"', self.page)
+        self.assertIn('id="${esc(submitId)}" aria-label="${esc(submitTitle)}"', self.composer)
         self.assertIn("njButtons({ yolo: form()?.elements.yolo?.checked, refine: st.refine })", self.page)   # behaviour: test_new_job_intake_js
         self.assertIn("Create it as written: planning works the same as before.", self.page)   # a failed reading falls back
 

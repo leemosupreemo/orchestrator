@@ -30,8 +30,12 @@
     const mode = MODES.has(src.mode) ? src.mode : "active";
     return {
       mode,
+      targetMachineId: String(src.targetMachineId || "").trim().slice(0, 200),
       targetProjectRoot: String(src.targetProjectRoot || "").trim().slice(0, 500),
       targetProjectName: String(src.targetProjectName || "").trim().slice(0, 200),
+      platform: String(src.platform || "").trim().slice(0, 200),
+      visibility: src.visibility === "public" ? "public" : "private",
+      durableContext: String(src.durableContext || "").slice(0, 20000),
       originalRequest: String(src.originalRequest || fallbackSummary || "").slice(0, 20000),
     };
   }
@@ -67,28 +71,39 @@
       const raw = storage.getItem(LEGACY_IDEA_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      storage.removeItem(LEGACY_IDEA_KEY);
       if (!parsed || typeof parsed !== "object") return null;
       const pitch = String(parsed.pitch || "").trim().slice(0, 600);
       const name = String(parsed.name || "").trim().slice(0, 80);
       const existing = parsed.existing === true;
-      if (!pitch && !existing) return null;
-      if (!storage.getItem(CREATE_DRAFT_KEY)) {
-        const draft = cleanDraft({
-          draftId: `migrated_${now}`,
-          intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, originalRequest: pitch },
-          v: { summary: pitch },
-          type: "freestyle",
-          added: [],
-          at: now,
-        }, now);
-        if (draft) {
-          storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(draft));
-          return draft;
-        }
+      if (!pitch && !existing) {
+        storage.removeItem(LEGACY_IDEA_KEY);
+        return null;
+      }
+      // Non-destructive: keep legacy key if a unified draft already exists.
+      if (storage.getItem(CREATE_DRAFT_KEY)) return null;
+      const draft = cleanDraft({
+        draftId: `migrated_${now}`,
+        idempotencyKey: `migrated_${now}`,
+        intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, durableContext: pitch, originalRequest: pitch },
+        v: { summary: pitch },
+        type: "freestyle",
+        added: [],
+        at: now,
+      }, now);
+      if (draft) {
+        storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(draft));
+        storage.removeItem(LEGACY_IDEA_KEY);
+        return draft;
       }
     } catch { /* storage blocked or invalid */ }
     return null;
+  }
+
+  function matchesTarget(draft, { machineId = "", projectRoot = "" } = {}) {
+    if (!draft?.intent) return false;
+    if (draft.intent.targetMachineId && machineId && draft.intent.targetMachineId !== machineId) return false;
+    if (draft.intent.targetProjectRoot && projectRoot && draft.intent.targetProjectRoot !== projectRoot) return false;
+    return true;
   }
 
   function loadPendingDraft(storage = root.localStorage, now = Date.now()) {
@@ -183,6 +198,7 @@
     contextMenuHtml = "",
     noticeHtml = "",
     targetHtml = "",
+    requestFieldHtml = "",
     afterEntryHtml = "",
     submitLabel = "Continue",
     submitTitle = "Continue",
@@ -191,6 +207,7 @@
     submitId = "nj-continue",
   } = {}) {
     const hasText = String(summary || "").trim().length > 0;
+    const fieldHtml = requestFieldHtml || `<label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="5" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>`;
     return `<div class="nj-hero">
       <form class="nj-hero-form stack" id="${esc(formId)}">
         <div id="nj-disk-warning" hidden></div>
@@ -210,7 +227,7 @@
               <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
             </label>
           </div>
-          <label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="5" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>
+          ${fieldHtml}
           ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : ""}
           <div class="nj-entry-right row gap-8 align-center">
             <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
@@ -230,6 +247,7 @@
     loadPendingDraft,
     savePendingDraft,
     clearPendingDraft,
+    matchesTarget,
     defaultTarget,
     capabilities,
     deriveProjectName,

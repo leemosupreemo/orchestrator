@@ -127,7 +127,9 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
 
     def setUp(self):
         js = self.APP.read_text()
+        self.composer = (self.APP.parent / "create-composer.js").read_text()
         self.page = js[js.index("pages.new = async"):js.index("const FEATURE_STATUS")]
+        self.combined = self.composer + "\n" + self.page
 
     def test_the_request_is_drawn_once_and_shortcuts_only_redraw_context(self):
         self.assertIn('field("What do you want to build or do?"', self.page)
@@ -144,9 +146,9 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('data-nj-menu="logs"', self.page)
         self.assertIn('await uploadFile(file)', self.page)
         self.assertIn('st.v.details = [st.v.details', self.page)
-        self.assertLess(self.page.index('id="nj-mode-toggles"'), self.page.index('name="yolo"'))
-        self.assertIn('nj-toggle-yolo', self.page)
-        self.assertIn('nj-toggle-free', self.page)
+        self.assertLess(self.combined.index('id="nj-mode-toggles"'), self.combined.index('name="yolo"'))
+        self.assertIn('nj-toggle-yolo', self.combined)
+        self.assertIn('nj-toggle-free', self.combined)
         self.assertIn('orchestrator_nj_toggle_seen:', self.page)
         self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
@@ -177,8 +179,8 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('api("product/draft"', self.page)
         self.assertIn('class="prd-drop upload-drop file-picker" for="nj-dialog-file" id="nj-dialog-drop">${filePickerContent(pickerTitle, pickerTypes, false)}', self.page)
         self.assertIn('dialogDrop.addEventListener("drop"', self.page)
-        self.assertIn('nj-submit-arrow', self.page)
-        self.assertIn('<use href="#i-arrow-up"/>', self.page)
+        self.assertIn('nj-submit-arrow', self.combined)
+        self.assertIn('<use href="#i-arrow-up"/>', self.combined)
         self.assertIn('go.hidden = !show;', self.page)
         self.assertIn('class="nj-hero"', self.page)
         self.assertIn('Ready to create', self.page)

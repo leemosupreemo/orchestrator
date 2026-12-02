@@ -7592,12 +7592,28 @@ def create_new_project(server: "UIServer") -> dict[str, Any]:
     draft = new_project.load_draft()
     if not draft:
         raise UIError("There's no project in progress. Start by describing it.")
+    idem = str(draft.get("idempotency_key") or "").strip()
+    if idem and idem in server._idempotent_projects:
+        return server._idempotent_projects[idem]
     if draft.get("created_root"):
+        if idem:
+            result = {
+                "root": draft["created_root"],
+                "name": (draft.get("answers") or {}).get("name") or Path(draft["created_root"]).name,
+                "steps": [{"name": "Created the folder and product requirements", "ok": True, "detail": draft["created_root"]}],
+                "github": draft.get("host") == "github",
+                "github_ok": not draft.get("waiting_on_github"),
+                "idempotent_reuse": True,
+            }
+            server._idempotent_projects[idem] = result
+            return result
         raise UIError("This project is already created. Finish the GitHub step to publish it.")
     try:
         result = new_project.create_project(draft)
     except new_project.NewProjectError as exc:
         raise UIError(str(exc))
+    if idem:
+        server._idempotent_projects[idem] = result
     if server.bootstrap_enabled:
         server.selected_root = Path(result["root"])
     else:
@@ -7697,7 +7713,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures", "idempotency_key"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
@@ -7955,6 +7971,8 @@ class UIServer(ThreadingHTTPServer):
         self._publishing_jobs: set[tuple[str, str]] = set()
         self._plan_lock = threading.Lock()   # one plan-run decision at a time (background loop and page requests)
         self._plan_sessions: dict[str, Any] = {}  # feature id -> the planning run started for it
+        self._idempotent_runs: dict[tuple[str, str], str] = {}
+        self._idempotent_projects: dict[str, dict[str, Any]] = {}
         self.connection_manager: Any = None
         self.on_reset_tunnel: Callable[[], bool] | None = None
         self.trigger_heartbeat: Callable[[], None] | None = None
@@ -7963,7 +7981,7 @@ class UIServer(ThreadingHTTPServer):
         self.browser_grants = BrowserGrantStore()
         if shared:
             for name in ("token", "sign_ins", "audit", "requests_log", "client_log", "gate", "sessions", "tasks", "_used_tickets",
-                         "_ticket_lock", "_repository_lock", "_repository_check_tasks", "_home_status_tasks", "_publishing_jobs", "_stopping", "browser_grants", "bootstrap_enabled", "_plan_lock", "_plan_sessions", "on_reset_tunnel", "trigger_heartbeat", "connection_manager", "_state_sync_wake", "wake_state_sync", "_boot_commit"):
+                         "_ticket_lock", "_repository_lock", "_repository_check_tasks", "_home_status_tasks", "_publishing_jobs", "_stopping", "browser_grants", "bootstrap_enabled", "_plan_lock", "_plan_sessions", "_idempotent_runs", "_idempotent_projects", "on_reset_tunnel", "trigger_heartbeat", "connection_manager", "_state_sync_wake", "wake_state_sync", "_boot_commit"):
                 setattr(self, name, getattr(shared, name))
 
     @property
@@ -11535,7 +11553,17 @@ class UIHandler(BaseHTTPRequestHandler):
             cols, rows = int(body.get("cols") or 110), int(body.get("rows") or 32)
         except (TypeError, ValueError):
             raise UIError("cols/rows must be numbers")
+        idem = str(params.get("idempotency_key") or "").strip() if key == "new_job" else ""
+        if idem:
+            existing_id = self.server._idempotent_runs.get((str(root), idem))
+            if existing_id:
+                existing_session = self.server.sessions.get(existing_id)
+                if existing_session:
+                    self._json({"run": existing_session.summary()}, HTTPStatus.OK)
+                    return
         session = self._launch_run(key, params, root, cols, rows, ask_about_duplicates=True)  # a person asked: they can answer
+        if idem:
+            self.server._idempotent_runs[(str(root), idem)] = session.id
         if key in ("new_job", "fix", "plan_epic"):
             self._watch_for_created_job(session, root, params.get("_linked") if key == "new_job" else None,
                                         params.get("_attachments") if key == "new_job" else None,

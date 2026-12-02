@@ -185,24 +185,28 @@
       const raw = storage.getItem(IDEA_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      storage.removeItem(IDEA_KEY);
       if (!parsed || typeof parsed !== "object") return null;
       const pitch = String(parsed.pitch || "").trim().slice(0, 600);
       const name = String(parsed.name || "").trim().slice(0, 80);
       const existing = parsed.existing === true;
-      if (!pitch && !existing) return null;
-      if (!storage.getItem(CREATE_DRAFT_KEY)) {
-        const migrated = {
-          draftId: `migrated_${Date.now()}`,
-          intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, originalRequest: pitch },
-          v: { summary: pitch },
-          type: "freestyle",
-          added: [],
-          at: Date.now(),
-        };
-        storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(migrated));
-        return migrated;
+      if (!pitch && !existing) {
+        storage.removeItem(IDEA_KEY);
+        return null;
       }
+      // Non-destructive: only migrate and remove legacy key when no unified draft exists yet.
+      if (storage.getItem(CREATE_DRAFT_KEY)) return null;
+      const migrated = {
+        draftId: `migrated_${Date.now()}`,
+        idempotencyKey: `migrated_${Date.now()}`,
+        intent: existing ? { mode: "import" } : { mode: "create", targetProjectName: name, originalRequest: pitch, durableContext: pitch },
+        v: { summary: pitch },
+        type: "freestyle",
+        added: [],
+        at: Date.now(),
+      };
+      storage.setItem(CREATE_DRAFT_KEY, JSON.stringify(migrated));
+      storage.removeItem(IDEA_KEY);
+      return migrated;
     } catch { /* storage blocked or invalid */ }
     return null;
   }
