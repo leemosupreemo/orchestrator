@@ -355,7 +355,9 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     gaps = [r for r in reqs if r["state"] not in DONE_REQUIREMENT]
     check = verification(job, now)
     complete = parts_complete and not gaps and check["state"] == "passed"
-    if not parts_complete:
+    if not required:
+        headline = "All parts set aside"
+    elif not parts_complete:
         headline = f"In progress · {done} of {len(required)} parts complete"
     elif decide := [g for g in gaps if g["state"] == "set_aside"]:   # nothing to build: the person waives or reassigns
         headline = f"All parts complete · {len(decide)} requirement{'s' if len(decide) != 1 else ''} need{'' if len(decide) != 1 else 's'} a decision"

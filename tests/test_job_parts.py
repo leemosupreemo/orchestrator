@@ -527,6 +527,13 @@ class FulfilmentTests(unittest.TestCase):
         self.assertFalse(job_parts.needs_final_check(waiting, jobs.get, now=NOW + 60))
         self.assertTrue(job_parts.needs_final_check(waiting, jobs.get, now=NOW + job_parts.WAIT_RETRY))
 
+    def test_all_parts_set_aside_never_says_in_progress_0_of_0(self):
+        jobs = family()
+        jobs["mp"]["parts_set_aside"] = {pid: {"reason": "Not needed"} for pid in ("mp", "p2", "p3", "p4")}
+        out = job_parts.outcome(jobs["mp"], jobs.get, now=NOW)
+        self.assertEqual(out["required"], 0)
+        self.assertEqual(out["headline"], "All parts set aside")
+
 
 class FinalCheckTests(unittest.TestCase):
     """scripts/final_check.py over a real repository, with the checks and the reviewer stood in."""

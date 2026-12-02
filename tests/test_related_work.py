@@ -140,7 +140,7 @@ class PageTests(unittest.TestCase):
         js = APP.read_text()
         page = js[js.index("pages.job = async"):]
         for bit in ("${inheritsHtml(data.inherits)}", "${relatedWorkHtml(data.related)}", "partTrailHtml(data.inherits.trail)",
-                    "<h2>${esc(ownPart)}Tasks</h2>", "<h2>${esc(ownPart)}Changes</h2>", "`${ownPart}The plan`"):
+                    "part-own-tasks", "decomposedListHtml", "id=\"results-section\""):
             self.assertIn(bit, page)
 
 

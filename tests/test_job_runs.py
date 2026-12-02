@@ -229,7 +229,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("const JOB_RUNS_SHOWN = 5;", self.app)
         self.assertIn("const JOB_RUNS_MAX = 25;", self.app)
         self.assertIn("Show more (${visibleRuns.length})", self.app)
-        self.assertLess(self.app.index("${jobRunsCard(jobRuns, runRel,"), self.app.index('id="verify-section"'))
+        self.assertIn('id="job-history"', self.app)
+        self.assertGreater(self.app.index("${jobRunsCard(jobRuns, runRel,"), self.app.index('id="verify-section"'))
 
 
 class BreakdownTests(unittest.TestCase):

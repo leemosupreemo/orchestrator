@@ -5415,8 +5415,8 @@ function restoreJobRows(removed) {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     if (!drag.swiping) {
-      // Commit early and forgive a diagonal: sideways by 6 px, and more sideways than up or down.
-      if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy) * 0.75) return;
+      // Commit early and forgive a diagonal: sideways by 4 px, and more sideways than up or down.
+      if (Math.abs(dx) < 4 || Math.abs(dx) < Math.abs(dy) * 0.75) return;
       drag.swiping = true;
       drag.wrap.classList.add("is-swiping");
       try { drag.row.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
@@ -5439,6 +5439,7 @@ function restoreJobRows(removed) {
   };
   document.addEventListener("pointerup", endDrag);
   document.addEventListener("pointercancel", endDrag);
+  document.addEventListener("touchmove", (e) => { if (drag?.swiping) e.preventDefault(); }, { passive: false });
   // A mouse drag on a row would start dragging the link instead of the row.
   document.addEventListener("dragstart", (e) => { if (e.target.closest?.(".job-swipe-wrap")) e.preventDefault(); });
 
@@ -8131,30 +8132,60 @@ pages.job = async ([id]) => {
   const breakdownBadgeHtml = runBreakdown?.label
     ? `<span class="pill ${runBreakdown.parallel ? "working" : "neutral"} task-breakdown-pill" title="${esc(runBreakdown.reason || "")}">${esc(runBreakdown.label)}</span>`
     : "";
-  const ownPart = ownPartLabel(data.parts);  // "Part 1 · ": a job with parts builds its first part itself
-  const tasksCardHtml = tasksTotal || (canEditPlan && !quickNoPlan) ? `<section class="card mb-16" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">
-    <div class="card-h"><h2>${esc(ownPart)}Tasks</h2><div class="row gap-8">${breakdownBadgeHtml}${tasksTotal ? `<span class="count">${tasksDone}/${tasksTotal} done</span>` : ""}</div></div>
-    <div class="list">${taskRowsHtml}</div>
-    ${addTaskHtml}
-  </section>` : "";
+  const hasTasksBlock = Boolean(tasksTotal || (canEditPlan && !quickNoPlan));
+  const tasksSectionHtml = hasTasksBlock
+    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">${breakdownBadgeHtml ? `<div class="card-b">${breakdownBadgeHtml}</div>` : ""}<div class="list">${taskRowsHtml}</div>${addTaskHtml}</div>`
+    : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
   const sliceWarnings = job.plan?.slice_warnings || [];
   const sizeLine = [plural(tasks.length, "task"), size.files ? plural(size.files, "file") : "", size.too_large ? "" : size.label].filter(Boolean).join(" · ");
   const splitInstead = size.too_large && canSplinter;
   const approveBtn = (primary) => next ? `<button class="btn small${primary ? " primary" : ""}" ${act(next.action, { job: s.id })}>${esc(splitInstead ? `${next.label} anyway` : next.label)}</button>` : "";
-  const planCardHtml = `<section class="card mb-16 plan-review${size.too_large ? " too-large" : nextAction === "approve" ? " needs-approval" : ""}" id="plan-section">
-      <div class="card-h"><h2>${size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : `${ownPart}The plan`}</h2>
-        <div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
-          ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div></div>
-      ${planBriefHtml}
-      <div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
+  const decomposedParts = data.parts?.parts?.length ? data.parts : null;
+  const partTone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
+  const decomposedListHtml = decomposedParts ? (() => {
+    const pRows = decomposedParts.parts.map((p) => {
+      const row = `<div class="part-row">
+        <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || decomposedParts.preview || p.state === "missing" ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}${(p.contract || []).length ? ` <span class="muted" title="What this part's contract is missing: its planner fills it in, or revise the plan">· ${esc(p.contract.join(", "))}</span>` : ""}</span>
+        <span class="pill ${partTone[p.state] || "neutral"}">${esc(p.label)}</span>${id && p.state === "missing" ? outcomeButton(id, "set_aside", p.id, "Set aside on purpose…")
+          : id && p.decided ? outcomeButton(id, "set_aside", p.id, "Undo", { undo: true }) : ""}</div>`;
+      const nested = p.own && tasksSectionHtml ? `<div class="part-own-tasks">${tasksSectionHtml}</div>` : "";
+      return `<li class="part-item">${row}${nested}</li>`;
+    }).join("");
+    const reqs = decomposedParts.requirements || [];
+    const reqLabel = { fulfilled: "Fulfilled", pending: decomposedParts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it",
+      set_aside: "Its part was set aside", waived: "Waived" };
+    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${decomposedParts.preview ? "Requirements: which part does each" : `Requirements: ${reqs.length - decomposedParts.gaps} of ${reqs.length} fulfilled`}</summary>
+        <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
+          <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span>${
+            decomposedParts.preview || !id ? "" : r.state === "set_aside" || r.state === "unowned" ? outcomeButton(id, "waive", r.id, "Waive…")
+              : r.state === "waived" ? outcomeButton(id, "waive", r.id, "Undo waiver", { undo: true }) : ""}</li>`).join("")}</ul></details>` : "";
+    return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
+  })() : "";
+  const planTitle = reviewingPlan
+    ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : (s.status === "designing" ? "Design" : "Plan"))
+    : (s.status === "designing" ? "Design" : "Plan");
+  const planHeaderRight = reviewingPlan
+    ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
+        ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div>`
+    : decomposedParts
+      ? `<span class="muted">${esc(decomposedParts.headline)}</span>`
+      : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "");
+  const planVerdictHtml = reviewingPlan
+    ? `<div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
         ${size.too_large ? `<span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
         ${data.parts_scope ? `<span class="plan-scope">${esc(data.parts_scope)}</span>` : ""}
         ${architectLineHtml(data.oversight)}
         ${sliceWarnings.length ? `<span class="plan-flag" title="${esc(sliceWarnings.join(" "))}">Tasks look layered, not working slices</span>` : ""}</div>
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
-        <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}
+        <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
+    : "";
+  const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" tabindex="-1">
+      <div class="card-h"><h2>${esc(planTitle)}</h2>${planHeaderRight}</div>
+      ${planBriefHtml}
+      ${planVerdictHtml}
+      ${decomposedParts ? decomposedListHtml : tasksSectionHtml}
       ${planNotesHtml}
     </section>`;
   const rawHeroReason = String(problem?.summary || s.state.reason || "").trim();
@@ -8497,64 +8528,66 @@ pages.job = async ([id]) => {
         <div>This plan looks like a stack of layers, not working slices. Mistakes in an early layer won't show until the last task.</div>
         <ul class="assumptions">${job.plan.slice_warnings.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
         <div class="muted">It was already sent back once. Use Revise plan in the More menu and ask for working slices.</div></div></section>` : ""}
-      ${reviewingPlan ? tasksCardHtml + planCardHtml : ""}
+      ${reviewingPlan ? planCardHtml : ""}
       </div>
 
       ${jobContextRail(s, data.context)}
 
       <div class="job-body">
-      ${partsSectionHtml(data.parts, id)}
       ${inheritsHtml(data.inherits)}
       ${relatedWorkHtml(data.related)}
-      ${jobRunsCard(jobRuns, runRel, "")}
-      ${!reviewingPlan ? tasksCardHtml : ""}
-      ${!reviewingPlan ? `<section class="card mb-16" id="plan-section" tabindex="-1">
-        <div class="card-h"><h2>${esc(ownPart)}${s.status === "designing" ? "Design" : "Plan"}</h2>
-          ${job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : ""}</div>
-        ${planBriefHtml}
-      </section>` : ""}
+      ${!reviewingPlan ? planCardHtml : ""}
 
-      <section class="card mb-16" id="verify-section" tabindex="-1"><div class="card-h"><h2>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h2>
-        ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" data-job-tc-op="add" aria-label="Add a test case" title="Add a test case"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : ""}</div>
-        ${testCases.cases.length ? `<div class="card-b">${testCaseSummaryHtml(testCases.summary)}${missingTests ? `<div class="notice bad mt-8">${missingTests} automated case${missingTests === 1 ? "" : "s"} due now ${missingTests === 1 ? "has" : "have"} no test yet.</div>` : ""}${unwrittenCases ? `<div class="notice mt-8">${plural(unwrittenCases, "case")} could not be written as automated ${unwrittenCases === 1 ? "test" : "tests"}. Open ${unwrittenCases === 1 ? "it" : "each"} below for the reason.</div>` : ""}</div>
-        <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
-          : quickNoPlan ? `<div class="empty">Quick changes skip planning, so no test cases were listed. Use a Feature or Bug job when you want them.</div>`
-          : `<div class="empty">No test cases yet. Plans list them for every feature, bug fix and coverage job.</div>`}
-</section>
-
-      ${!reviewingPlan && planNotesHtml ? `<section class="card mb-16">${planNotesHtml}</section>` : ""}
-
-      <section class="card mb-16" id="changes-section">
-        <div class="card-h"><h2>${esc(ownPart)}Changes</h2>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
-          ${(allFiles.length || changes?.diffstat) ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
-        ${changeSummaryFull ? (typeof jobChangeSummaryHtml === "function" ? jobChangeSummaryHtml(changeSummaryFull) : `<div class="card-b card-b-split t-secondary"><strong>What changed:</strong> ${esc(changeSummaryFull)}</div>`) : ""}
-        <div class="card-b delta-summary-line">
-          ${deltaUnsaved ? `<div class="delta-line unsaved">${esc(deltaUnsaved)}</div>` : ""}
-          ${state.project?.dirty_files ? `<div class="row wrap gap-8 muted t-secondary"><span>${plural(state.project.dirty_files, "uncommitted file")} in workspace.</span><a href="#/git?show=changes">Open Git setup</a></div>` : ""}
-          <div class="diff-files">${allFiles.slice(0, 12).map((f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`).join("") || `<span class="muted">No modified files</span>`}${allFiles.length > 12 ? `<div class="muted">+${allFiles.length - 12} more: download the full diff (the download button above) for every file</div>` : ""}</div>
-        </div>
-        ${builderSummaryDoc ? `<details class="raw diffstat-details"><summary>View builder summary</summary><div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div></details>` : ""}
-        ${changes?.diffstat ? `<details class="raw diffstat-details"><summary>View diff summary (${allFiles.length} files)</summary><pre class="file">${esc(changes.diffstat)}</pre></details>` : ""}
-      </section>
-
-      ${uxReviewCard(s, data.ux_review, visualChecks)}
+      ${(() => {
+        const hasChanges = Boolean(changeSummaryFull || deltaUnsaved || state.project?.dirty_files || allFiles.length || builderSummaryDoc || changes?.diffstat);
+        const hasTests = Boolean(testCases.cases.length || canEditPlan);
+        const fvCheck = decomposedParts && !decomposedParts.preview ? (decomposedParts.verification || { state: "none" }) : null;
+        const fvButton = (action, label) => (id && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: id })}>${esc(label)}</button>` : "");
+        const fvUnconfirmed = fvCheck?.state === "waiting" && /^Can't confirm Part (\d+)/.exec(fvCheck.reason || "");
+        const fvUnconfirmedPart = fvUnconfirmed && decomposedParts.parts.find((p) => String(p.number) === fvUnconfirmed[1]);
+        const fvBtn = !fvCheck ? "" : decomposedParts.blocked ? fvButton("fix_part", "Make a part to fix it")
+          : fvUnconfirmedPart && id ? outcomeButton(id, "confirm_merged", fvUnconfirmedPart.id, `Part ${fvUnconfirmed[1]} was merged`)
+          : fvCheck.state === "none" && decomposedParts.parts_complete && !decomposedParts.gaps ? fvButton("final_check", "Run now") : "";
+        const fvFailed = fvCheck?.state === "failed" ? [
+          fvCheck.build_ok === false ? "the combined code doesn't build" : fvCheck.test_ok === false ? "the tests fail on the combined code" : "",
+          ...(fvCheck.review?.failures?.length ? fvCheck.review.failures
+            : [fvCheck.review?.needs_changes ? "the review found criteria not met" : "", fvCheck.review?.error ? "the review didn't finish" : ""]),
+        ].filter(Boolean).join("; ") : "";
+        const fvText = !fvCheck ? "" : ({
+          stale: "The requirements changed since it last ran, so it runs again.",
+          none: !decomposedParts.parts_complete ? "Runs when all required parts are complete."
+            : decomposedParts.gaps ? "Runs once every requirement is evidenced." : "Next.",
+          running: "Running: building and testing the combined code, then reviewing it as a whole.",
+          waiting: fvCheck.reason || "Waiting.",
+          passed: `Passed${fvCheck.reused ? " (the build and tests already passed on exactly this code)" : ""}${fvCheck.legacy ? " (recorded before checks kept which requirements they checked)" : ""}.${fvCheck.review?.skipped ? ` ${fvCheck.review.skipped}` : ""}`,
+          failed: `Failed: ${fvFailed || "see the run log"}.`,
+        }[fvCheck.state] || "");
+        const uxHtml = uxReviewCard(s, data.ux_review, visualChecks);
+        if (!hasChanges && !hasTests && !fvCheck && !uxHtml) return "";
+        const changesBlock = hasChanges ? `<div class="results-sub" id="changes-section">
+          <div class="card-h"><h3>Changes</h3>${changes?.base ? `<span class="count">vs ${esc(changes.base)}</span>` : ""}
+            ${(allFiles.length || changes?.diffstat) ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" id="download-job-diff" aria-label="Download full diff (.patch)" title="Download full diff (.patch)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></button></div>` : ""}</div>
+          ${changeSummaryFull ? (typeof jobChangeSummaryHtml === "function" ? jobChangeSummaryHtml(changeSummaryFull) : `<div class="card-b card-b-split t-secondary"><strong>What changed:</strong> ${esc(changeSummaryFull)}</div>`) : ""}
+          <div class="card-b delta-summary-line">
+            ${deltaUnsaved ? `<div class="delta-line unsaved">${esc(deltaUnsaved)}</div>` : ""}
+            ${state.project?.dirty_files ? `<div class="row wrap gap-8 muted t-secondary"><span>${plural(state.project.dirty_files, "uncommitted file")} in workspace.</span><a href="#/git?show=changes">Open Git setup</a></div>` : ""}
+            <div class="diff-files">${allFiles.slice(0, 12).map((f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`).join("") || `<span class="muted">No modified files</span>`}${allFiles.length > 12 ? `<div class="muted">+${allFiles.length - 12} more: download the full diff (the download button above) for every file</div>` : ""}</div>
+          </div>
+          ${builderSummaryDoc ? `<details class="raw diffstat-details"><summary>View builder summary</summary><div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div></details>` : ""}
+          ${changes?.diffstat ? `<details class="raw diffstat-details"><summary>View diff summary (${allFiles.length} files)</summary><pre class="file">${esc(changes.diffstat)}</pre></details>` : ""}
+        </div>` : "";
+        const testsBlock = hasTests ? `<div class="results-sub" id="verify-section" tabindex="-1">
+          <div class="card-h"><h3>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h3>
+            ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" data-job-tc-op="add" aria-label="Add a test case" title="Add a test case"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : ""}</div>
+          ${testCases.cases.length ? `<div class="card-b">${testCaseSummaryHtml(testCases.summary)}${missingTests ? `<div class="notice bad mt-8">${missingTests} automated case${missingTests === 1 ? "" : "s"} due now ${missingTests === 1 ? "has" : "have"} no test yet.</div>` : ""}${unwrittenCases ? `<div class="notice mt-8">${plural(unwrittenCases, "case")} could not be written as automated ${unwrittenCases === 1 ? "test" : "tests"}. Open ${unwrittenCases === 1 ? "it" : "each"} below for the reason.</div>` : ""}</div>
+          <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
+            : `<div class="empty">No test cases yet.</div>`}
+        </div>` : "";
+        const fvBlock = fvCheck ? `<div class="results-sub card-b part-row"><span class="part-name">Final verification</span><span class="muted">${esc(fvText)}${fvBtn}</span></div>` : "";
+        return `<section class="card mb-16" id="results-section"><div class="card-h"><h2>Results</h2></div>${changesBlock}${testsBlock}${fvBlock}</section>${uxHtml}`;
+      })()}
 
       ${jobDocsOutlineHtml({ s, featureName, docFilesChanged, otherDocs, docsIndex, relatedDocs: data.related_docs || [] })}
-
-      <!-- Jobs this one was split into (if any) -->
-      ${(job.subtask_job_ids && job.subtask_job_ids.length) ? `
-        <section class="card mb-16">
-          <div class="card-h"><h2>Split into jobs</h2><span class="count">${job.subtask_job_ids.length}</span></div>
-          <div class="list">
-            ${job.subtask_job_ids.map((subId) => `
-              <a class="item" href="#/jobs/${encodeURIComponent(subId)}">
-                <div class="main-col"><div class="title mono">${esc(subId)}</div><div class="meta">Runs alongside the others</div></div>
-                <span class="arrow">→</span>
-              </a>
-            `).join("")}
-          </div>
-        </section>
-      ` : ""}
 
       ${outputs.length ? fold("Output files", outputs.length, `<div class="list">${outputs.map((o) => `<a class="item" href="#/file?path=${encodeURIComponent(o.path)}">
           <div class="main-col"><div class="title mono">${esc(o.path.split("/").slice(2).join("/") || o.path)}</div>
@@ -8562,6 +8595,8 @@ pages.job = async ([id]) => {
 
       ${(data.context?.updates || []).length ? fold("Updates sent to linked apps", data.context.updates.length, `<div class="list">${data.context.updates.map((e) => `<div class="item"><span aria-label="${e.ok ? "sent" : "failed"}">${e.ok ? "✅" : "⚠️"}</span><div class="main-col">
           <div class="title">${esc(e.message)}</div><div class="meta">${esc([PROVIDER_LABEL[e.provider] || e.provider, e.ref, String(e.event || "").replace(":", " · ").replace("_", " "), e.t].filter(Boolean).join(" · "))}</div></div></div>`).join("")}</div>`) : ""}
+
+      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history"><summary class="card-h"><h2>Job history</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, "")}</details>` : ""}
 
       <!-- Raw Job Data -->
       <section class="card"><details class="raw"><summary><span>Raw job data (JSON)</span><span class="mono muted">${esc(s.id)}</span></summary><pre>${esc(JSON.stringify(job, null, 2))}</pre></details></section>

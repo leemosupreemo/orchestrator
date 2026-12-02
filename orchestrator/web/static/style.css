@@ -2108,6 +2108,7 @@ dialog h2 {
 @media (prefers-reduced-motion: reduce) { .job-group-toggle svg { transition: none; } }
 .job-swipe-wrap .job-table-row {
   position: relative;
+  touch-action: pan-y;
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background var(--motion-fast) ease, box-shadow var(--motion-medium) ease, border-color var(--motion-medium) ease;
 }
 .job-swipe-wrap.is-swiping .job-table-row {
@@ -4081,13 +4082,24 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .server-ports { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .server-ports code { padding: var(--space-0) var(--space-1-5); border-radius: var(--r-xs); background: var(--panel-2); border: 1px solid var(--border); }
 .server-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.server-row .pill { flex: 0 0 auto; }
+.server-row .pill { flex: 0 0 auto; background: transparent; border: 0; padding: 0; font-weight: var(--weight-medium); }
+.server-row .pill.ok { color: var(--ok); }
+.server-row .pill.warn { color: var(--warn); }
+.server-row .pill.bad { color: var(--bad); }
 .server-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0;
   font-size: var(--type-secondary); }
 .server-facts dt { color: var(--muted); cursor: help; }
 .server-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.part-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.part-list { list-style: none; margin: 0; display: grid; gap: var(--space-2); }
+.part-list:not(.card-b) { padding: 0; }
+.part-item { display: grid; gap: var(--space-2); }
+.part-own-tasks { margin-left: var(--space-3); border-left: 2px solid var(--border); padding-left: var(--space-2); }
 .part-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+.results-sub { border-top: 1px solid var(--border); }
+.results-sub > .card-h { background: transparent; }
+.results-sub > .card-h h3 { margin: 0; font-size: var(--type-body); font-weight: var(--weight-semibold); }
+#job-history > #job-runs { margin: 0; border: 0; box-shadow: none; }
+#job-history > #job-runs > .card-h { display: none; }
 .helper-settings { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--type-secondary); }
 .account-role { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); margin: 0; }
 .account-role small { flex-basis: 100%; }
