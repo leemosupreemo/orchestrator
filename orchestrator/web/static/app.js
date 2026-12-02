@@ -5329,7 +5329,15 @@ function homeGroupHtml(group, { open = false, hidden = false, number = null } = 
       <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">Archived${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
       <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div>
       <div class="col-date"><span class="date-relative">${esc(ago(job.updated))}</span></div></a>`;
-  const head = root.archived ? archivedRow(root) : root.placeholder
+  const archivableMembers = members.filter(({ job }) => !job.archived && !job.active_run).map(({ job }) => job.id);
+  const swipeArchivedHead = (rowHtml) => archivableMembers.length
+    ? `<div class="job-swipe-wrap" data-swipe-job="${esc(archivableMembers[0])}">
+        <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON(archivableMembers)}' aria-label="Archive remaining parts of ${esc(root.title)}" tabindex="-1">Archive</button>
+        ${rowHtml}
+        <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON(archivableMembers)}' aria-label="Archive remaining parts of ${esc(root.title)}" title="Archive remaining parts (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
+      </div>`
+    : rowHtml;
+  const head = root.archived ? swipeArchivedHead(archivedRow(root)) : root.placeholder
     ? `<a class="job-table-row job-group-standin" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(root.title)}</div><div class="job-meta">Its job isn't on this computer (archived, or not synced yet)</div></div></div>
         <div class="col-type"></div><div class="col-status"></div><div class="col-date"></div></a>`
@@ -10378,9 +10386,20 @@ document.addEventListener("click", (e) => {
 
 // The project's Docker servers: whether each is up, and Start / Stop / Restart here or on another computer.
 const SERVER_STATE = {
-  running: ["Online", "ok"], stopped: ["Offline", ""], starting: ["Starting", "warn"], partial: ["Partly online", "warn"],
+  running: ["Online", "ok"], stopped: ["Offline", ""], starting: ["Starting", "warn"], partial: ["Some services up", "warn"],
   unhealthy: ["Unhealthy", "bad"], "docker-off": ["Offline", ""], unreachable: ["Can't reach it", "bad"],
 };
+
+function serverStatusPill(sv, dockerOff) {
+  if (dockerOff) return ["Offline", ""];
+  const st = sv?.status || { state: "unreachable", containers: [] };
+  if (st.state === "partial") {
+    const running = (st.containers || []).filter((c) => c.state === "running").length;
+    const total = Math.max((sv.services || []).length, (st.containers || []).length);
+    return [total > 0 ? `${running} of ${total} services` : "Some services up", "warn"];
+  }
+  return SERVER_STATE[st.state] || [st.state || "Unknown", ""];
+}
 
 let serverPick = ""; // which server the card is showing, when a project has more than one
 
@@ -10408,7 +10427,7 @@ function pickDefaultServer(view) {
 // and buttons are for. Rows, not a menu: the names are long and the card is narrow.
 function serverListHtml(view, chosenId) {
   return `<ul class="server-list" role="radiogroup" aria-label="Servers">${view.servers.map((x) => {
-    const [label, tone] = view.docker === false ? ["Offline", ""] : (SERVER_STATE[x.status?.state] || [x.status?.state || "Unknown", ""]);
+    const [label, tone] = serverStatusPill(x, view.docker === false);
     const chosen = x.id === chosenId;
     const builds = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
     return `<li><button type="button" class="server-row${chosen ? " is-chosen" : ""}" role="radio" aria-checked="${chosen}" data-server-pick="${esc(x.id)}">
@@ -10426,7 +10445,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const dockerOff = view.docker === false;
   const dockerMissing = view.docker_installed === false;
   const st = sv.status || { state: "unreachable", containers: [] };
-  const [label, tone] = dockerOff ? ["Offline", ""] : (SERVER_STATE[st.state] || [st.state, ""]);
+  const [label, tone] = serverStatusPill(sv, dockerOff);
   const up = !dockerOff && ["running", "starting", "partial", "unhealthy"].includes(st.state);
   const runningContainers = !dockerOff ? (st.containers || []).filter((c) => c.state === "running") : [];
   const hasContainers = !dockerOff && (st.containers || []).length > 0;
