@@ -9461,9 +9461,8 @@ pages.new = async (_, query) => {
     const go = $("#nj-continue"), create = $("#nj-create");
     const hasText = String($("#nj-request-box")?.value || "").trim().length > 0;
     if (go) {
-      go.hidden = b.continueHidden;
       const show = !b.continueHidden && hasText;
-      go.classList.toggle("is-visible", show);
+      go.hidden = !show;
       go.disabled = !show;
       go.dataset.why = show ? "" : "Describe what you want first.";
       go.setAttribute("aria-hidden", show ? "false" : "true");
@@ -9572,9 +9571,8 @@ pages.new = async (_, query) => {
 
   // The heading names the kind of job when it says more than "Create": a Tests job is about test coverage.
   const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");
-  const kindLabels = { freestyle: "Build", feature: "Feature", bug: "Bug fix", design: "Design", coverage: "Tests", quick: "Quick" };
   const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
-  const heroHeading = firstName ? `Ready to build, ${firstName}?` : "Ready to build?";
+  const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
   const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
   return {
     title: pageTitle(),
@@ -9585,7 +9583,6 @@ pages.new = async (_, query) => {
       <div id="nj-disk-warning" hidden></div>
       ${draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : ""}
       <div class="nj-hero-head">
-        <a class="nj-connect-pill" href="#/connections">Connect your apps <span aria-hidden="true">→</span></a>
         <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
       </div>
       <div class="nj-entry">
@@ -9613,13 +9610,7 @@ pages.new = async (_, query) => {
         </details>
       </div>
       <div class="nj-entry-right row gap-8 align-center">
-        <details class="more" id="nj-kind-menu"><summary class="nj-kind-pill" id="nj-kind-label">${esc(kindLabels[st.type] || "Build")} <svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-          <div class="more-menu">
-            <button class="btn small" type="button" data-nj-kind="freestyle">Build (Auto)</button>
-            ${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t]) => `<button class="btn small" type="button" data-nj-kind="${v}">${esc(t)}</button>`).join("")}
-          </div>
-        </details>
-        <button class="btn primary icon-only nj-submit-arrow" type="button" id="nj-continue" aria-label="Continue" title="Continue" disabled aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+        <button class="btn primary icon-only nj-submit-arrow" type="button" id="nj-continue" aria-label="Continue" title="Continue" hidden disabled aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
       </div>
       </div>
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
@@ -9656,20 +9647,6 @@ pages.new = async (_, query) => {
         r.checked = st.type === r.value;
         const heading = $("#page-title");
         if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
-        const kindLabel = $("#nj-kind-label");
-        if (kindLabel) kindLabel.firstChild.textContent = `${kindLabels[st.type] || "Build"} `;
-        await render();
-        askSuggestions();
-      }));
-      form().querySelectorAll("[data-nj-kind]").forEach((btn) => btn.addEventListener("click", async () => {
-        capture();
-        st.type = btn.dataset.njKind || "freestyle";
-        $("#nj-kind-menu").open = false;
-        form().querySelectorAll("input[name=type]").forEach((r) => { r.checked = st.type === r.value; });
-        const heading = $("#page-title");
-        if (heading) { heading.textContent = pageTitle(); heading.dataset.title = pageTitle(); }
-        const kindLabel = $("#nj-kind-label");
-        if (kindLabel) kindLabel.firstChild.textContent = `${kindLabels[st.type] || "Build"} `;
         await render();
         askSuggestions();
       }));
