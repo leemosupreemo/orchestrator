@@ -10506,13 +10506,12 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const images = [...new Set(runningContainers.map((c) => c.image).filter(Boolean))];
   const rawUptime = runningContainers.map((c) => c.status).find((s) => /^up\b/i.test(s || "")) || "";
   const uptimeText = rawUptime.replace(/^up\s+/i, "").replace(/\s*\([^)]*\)\s*$/g, "").trim();
-  const uptimeHtml = up && uptimeText
-    ? `<span class="count server-uptime" data-server-uptime>Uptime ${esc(uptimeText)}</span>`
-    : "";
   const livePorts = [...new Set(runningContainers.flatMap((c) => c.ports || []))];
   const portsToShow = livePorts.length ? livePorts : (sv.ports || []);
   // The few things worth seeing at a glance, each with a plain label; the technical rest is under Details.
   const facts = [
+    up && uptimeText ? ["Uptime", `<span data-server-uptime>${esc(uptimeText)}</span>`,
+      "How long the server has been running."] : null,
     portsToShow.length ? ["Ports", `<span class="server-ports">${portsToShow.map((p) => `<code class="mono">localhost:${p}</code>`).join("")}</span>`,
       "Where your app or game connects to this server on its computer."] : null,
     ver.ref ? ["Code", `<code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` on <span class="mono">${esc(ver.branch)}</span>` : ""}`,
@@ -10550,7 +10549,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     : "";
   return `<div class="server-card-wrap" data-server="${esc(sv.id)}">
     <div class="card-h">
-      <div class="row gap-8 align-center"><h2>Server</h2><span class="pill ${tone}">${esc(label)}</span>${uptimeHtml}</div>
+      <div class="row gap-8 align-center"><h2>Server</h2><span class="pill ${tone}">${esc(label)}</span></div>
       ${actionButtons ? `<div class="card-actions">${actionButtons}</div>` : ""}
     </div>
     <div class="card-b stack gap-12">
