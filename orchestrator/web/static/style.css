@@ -5715,6 +5715,12 @@ body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; righ
 .skeleton-stat { width: 50%; height: var(--space-6, 32px); }
 .skeleton-bar { height: var(--space-1); width: 100%; border-radius: var(--r-pill); }
 .skeleton-terminal { height: 280px; border-radius: var(--r-md); }
+.skeleton-create { width: 100%; max-width: 42rem; margin: 0 auto; padding-top: clamp(var(--space-4), 8vh, var(--space-8)); display: grid; gap: var(--space-4); }
+.skeleton-create-title { width: min(14rem, 60%); height: var(--space-7); margin: 0 auto; border-radius: var(--r-md); }
+.skeleton-composer { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); }
+.skeleton-composer-top { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
+.skeleton-composer-bottom { display: flex; justify-content: space-between; align-items: center; }
+.skeleton-circle { width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); flex: none; }
 @media (max-width: 760px) {
   .skeleton-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .skeleton-chips { display: none; }

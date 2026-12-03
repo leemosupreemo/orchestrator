@@ -20564,7 +20564,7 @@ function apply(result) {
 // What a page looks like while it loads: its own shape, not a spinner, so tapping something feels like it did something.
 const SKELETON_KINDS = {
   home: "home", job: "job", tests: "tests", run: "run", config: "config",
-  new: "form", "new-project": "form", "auto-improve": "form", setup: "form",
+  new: "create", "new-project": "form", "auto-improve": "form", setup: "form",
 };
 function loadingSkeleton(page = "") {
   const bone = (width, extra = "") => `<span class="skeleton skeleton-line skeleton-w-${width} ${extra}"></span>`;
@@ -20573,9 +20573,20 @@ function loadingSkeleton(page = "") {
   const head = `<div class="skeleton-card-head">${bone(30)}<span class="skeleton skeleton-pill"></span></div>`;
   const listCard = (n = 5) => `<div class="skeleton-card skeleton-flush">${head}${rows(n)}</div>`;
   const textCard = `<div class="skeleton-card">${bone(30)}${bone(90)}${bone(70)}</div>`;
-  const kind = SKELETON_KINDS[page] || (["activity", "projects", "packages", "devlogs", "delivery", "features", "checkup", "connections", "test-cases", "git", "measure", "ux-review", "project-docs", "docs", "help", "product"].includes(page) ? "list" : "generic");
+  const kind = SKELETON_KINDS[page] || (["activity", "projects", "packages", "devlogs", "delivery", "features", "checkup", "connections", "test-cases", "git", "measure", "ux-review", "project-docs", "docs", "help"].includes(page) ? "list" : "generic");
   const body = {
-    home: `<div class="skeleton-card skeleton-flush"><div class="skeleton-card-head">${bone(30)}<span class="skeleton-chips"><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-pill"></span></span></div>${rows(6)}</div>`,
+    home: `<div class="skeleton-card">${head}${bone(90)}${bone(70)}</div>
+      <div class="skeleton-card skeleton-flush"><div class="skeleton-card-head">${bone(30)}<span class="skeleton-chips"><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-pill"></span></span></div>${rows(4)}</div>
+      ${listCard(2)}`,
+    create: `<div class="skeleton-create">
+      <span class="skeleton skeleton-create-title"></span>
+      <div class="skeleton-composer">
+        <div class="skeleton-composer-top"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-circle"></span></div>
+        ${bone(70)}${bone(30)}
+        <div class="skeleton-composer-bottom"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-circle"></span></div>
+      </div>
+      ${bone(30)}
+    </div>`,
     job: `<div class="skeleton-stepper">${"<span class=\"skeleton skeleton-step\"></span>".repeat(4)}</div>
       <div class="skeleton-card skeleton-hero">${bone(30)}${bone(70)}<span class="skeleton skeleton-button"></span></div>${textCard}${listCard(3)}`,
     tests: `<div class="skeleton-tiles">${"<div class=\"skeleton-card\"><span class=\"skeleton skeleton-line skeleton-w-30\"></span><span class=\"skeleton skeleton-stat\"></span></div>".repeat(3)}</div>${listCard(5)}`,
