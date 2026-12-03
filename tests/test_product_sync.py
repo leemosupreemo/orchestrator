@@ -268,6 +268,17 @@ class RepositoryTests(TwoComputers):
         self.assertEqual(subprocess.run(["git", "rev-parse", "--verify", "-q", state_ref.REF], cwd=clone).returncode, 1)
         self.assertEqual(git(self.remote, "for-each-ref", "--format=%(refname)"), state_ref.REF)  # no branch was created
 
+    def test_push_only_retries_actual_concurrent_update_rejections(self):
+        from unittest.mock import patch
+        import subprocess
+        for reason in (b"! [remote rejected] (pre-receive hook declined)", b"fatal: cannot lock ref: permission denied"):
+            with self.subTest(reason=reason), patch.object(state_ref, "_git", return_value=subprocess.CompletedProcess([], 1, b"", reason)):
+                with self.assertRaises(state_ref.StateRefError):
+                    state_ref.push(self.root["studio"], "deadbeef")
+        rejection = subprocess.CompletedProcess([], 1, b"! [rejected] (fetch first)", b"")
+        with patch.object(state_ref, "_git", return_value=rejection):
+            self.assertFalse(state_ref.push(self.root["studio"], "deadbeef"))
+
     def test_an_unreachable_remote_raises_and_changes_nothing_here(self):
         self.write("studio", doc(pitch="x"))
         git(self.root["studio"], "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))

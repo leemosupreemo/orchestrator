@@ -40,6 +40,32 @@ class SyncHealthTests(unittest.TestCase):
         sync_health.record("branches", False, "fatal: unable to access 'https://user:ghp_secret@github.com/x/y.git/'", now=1)
         self.assertNotIn("ghp_secret", json.dumps(sync_health.overview(now=10_000)))
 
+    def test_repository_failures_keep_project_and_complete_sanitized_error(self):
+        error = "fetch: remote refused https://user:secret@example.com/x\nfatal: unable to map index file: Resource deadlock avoided"
+        sync_health.record_projects("product", {"/projects/one": "error: " + error, "/projects/two": "idle"}, now=1000)
+        sync_health.record_projects("product", {"/projects/one": "error: " + error, "/projects/two": "idle"}, now=1600)
+        [problem] = sync_health.problems(now=1600)
+        self.assertEqual(problem["project"], "/projects/one")
+        self.assertIn("remote refused", problem["error"])
+        self.assertIn("Git index", problem["advice"])
+        self.assertNotIn("secret", problem["error"])
+        sync_health.record_projects("product", {"/projects/one": "idle"}, now=1601)
+        self.assertEqual(sync_health.problems(now=1601), [])
+
+    def test_project_failure_is_cleared_on_restart(self):
+        sync_health.record_projects("shared_jobs", {"/projects/one": "error: offline"}, now=1000)
+        sync_health.clear_failures()
+        self.assertEqual(sync_health.problems(now=1600), [])
+
+    def test_diagnosis_reports_local_checkout_timeout_without_claiming_network_failure(self):
+        from orchestrator.web import server
+        failure = subprocess.CompletedProcess([], 124, b"", b"git status timed out")
+        with patch.object(server.state_ref, "_git", return_value=failure):
+            result = server.diagnose_project_sync(Path("/tmp/project"))
+        self.assertFalse(result["ok"])
+        self.assertIn("local repository", result["advice"])
+        self.assertNotIn("offline", result["advice"])
+
     def test_unknown_channels_are_ignored(self):
         sync_health.record("nope", False, "x", now=1)
         self.assertEqual(sync_health.overview(now=10_000)["problems"], [])

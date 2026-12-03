@@ -71,12 +71,44 @@ def record(channel: str, ok: bool, error: str = "", now: float | None = None) ->
             pass
 
 
+def record_projects(channel: str, results: dict[str, str], now: float | None = None) -> None:
+    """Keep each repository's result independently so one healthy project cannot hide another's error."""
+    if channel not in ("product", "shared_jobs"):
+        return
+    now = time.time() if now is None else now
+    with _lock:
+        data = _load()
+        projects = data.setdefault("project_failures", {}).setdefault(channel, {})
+        for project, result in results.items():
+            if result in ("off", "no remote"):
+                projects.pop(project, None)
+                continue
+            entry = projects.setdefault(project, {})
+            if result.startswith("error: "):
+                if now - float(entry.get("failed_at") or 0) > STALE_FAILURE_SECONDS:
+                    entry["failing_since"] = now
+                else:
+                    entry.setdefault("failing_since", now)
+                entry.update(failed_at=now, error=_clean(result.removeprefix("error: ")))
+            else:
+                entry.update(ok_at=now)
+                for key in ("failing_since", "failed_at", "error"):
+                    entry.pop(key, None)
+        try:
+            _file().parent.mkdir(parents=True, exist_ok=True)
+            _file().write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            pass
+
+
 def clear_failures() -> None:
     """Drop prior-session failure markers on launch so stale errors don't show before the fresh round runs."""
     with _lock:
         data = _load()
         changed = False
-        for entry in data.values():
+        entries = [entry for key, entry in data.items() if key in CHANNELS]
+        entries += [entry for group in (data.get("project_failures") or {}).values() for entry in group.values()]
+        for entry in entries:
             if isinstance(entry, dict) and any(k in entry for k in ("failing_since", "failed_at", "error")):
                 entry.pop("failing_since", None)
                 entry.pop("failed_at", None)
@@ -91,8 +123,8 @@ def clear_failures() -> None:
 
 
 def _clean(error: str) -> str:
-    text = re.sub(r"(https?://)[^/@\s]+@", r"\1", str(error or "")).strip()  # never a token from a remote URL
-    return text.splitlines()[-1][:300] if text else "Unknown error"
+    text = re.sub(r"((?:https?|ssh)://)[^/@\s]+@", r"\1", str(error or "")).strip()  # never a token from a remote URL
+    return text[:4000] if text else "Unknown error"
 
 
 def advice(error: str) -> str:
@@ -105,7 +137,15 @@ def advice(error: str) -> str:
         return "This computer isn't signed in to your account any more. Add it again under Your computers (`orchestrator connect`)."
     if any(w in e for w in ("403", "permission", "denied", "authentication failed", "could not read username")):
         return "GitHub refused the push. Check this computer's GitHub sign-in (Git setup) and that it may push to this repository."
-    if "rejected" in e or "non-fast-forward" in e:
+    if "resource deadlock avoided" in e or "unable to map index" in e:
+        return "This computer can't read the repository's Git index. Check that the project folder is available locally and try again."
+    if "no space left on device" in e:
+        return "This computer is out of storage. Free some space and retry."
+    if "repository not found" in e:
+        return "The repository could not be found. Check its address and this computer's access."
+    if "remote rejected" in e:
+        return "The Git host rejected the shared state update. Check whether it permits custom references."
+    if "non-fast-forward" in e or "fetch first" in e:
         return "GitHub has newer commits on that branch. Continue the job here or pull the branch, then it backs up again."
     return "It keeps retrying. If this lasts, check this computer's connection and Git setup."
 
@@ -114,7 +154,19 @@ def problems(now: float | None = None) -> list[dict[str, Any]]:
     """Channels failing for longer than the grace period, each with since when, the error and what to do."""
     now = time.time() if now is None else now
     out = []
-    for channel, entry in _load().items():
+    data = _load()
+    for channel, projects in (data.get("project_failures") or {}).items():
+        if channel not in CHANNELS or not isinstance(projects, dict):
+            continue
+        for project, entry in projects.items():
+            since, failed_at = entry.get("failing_since"), entry.get("failed_at")
+            if since and failed_at and now - float(failed_at) <= STALE_FAILURE_SECONDS and now - float(since) >= GRACE_SECONDS:
+                error = str(entry.get("error") or "")
+                out.append({"channel": channel, "label": CHANNELS[channel], "project": project,
+                            "since": float(since), "last_ok": entry.get("ok_at"), "error": error, "advice": advice(error)})
+    for channel, entry in data.items():
+        if channel not in CHANNELS or (channel in ("product", "shared_jobs") and channel in (data.get("project_failures") or {})):
+            continue
         since = (entry or {}).get("failing_since")
         failed_at = (entry or {}).get("failed_at")
         if failed_at and now - float(failed_at) > STALE_FAILURE_SECONDS:

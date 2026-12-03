@@ -2021,6 +2021,16 @@ const projectDownloads = ProjectPicker.createDownloads({
 function projectDownloadPage(op) {
   return {title:op.name, titleHtml:homeProjectTitle(op), sub:esc(op.repo), actions:"", status:"",
     html:ProjectPicker.downloadMarkup(op), after:() => {
+      view.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-sync-diagnose]");
+        if (!button) return;
+        button.disabled = true;
+        try {
+          const result = await waitForTask(await api("sync-health/diagnose", { method: "POST", body: { project: button.dataset.syncDiagnose } }));
+          await formDialog("Sync diagnosis", `<p>${esc(result.advice)}</p>${result.error ? `<pre>${esc(result.error)}</pre>` : ""}`, "OK", { compact: true });
+        } catch (error) { toast(`Couldn't diagnose sync: ${error.message}`, true); }
+        finally { if (button.isConnected) button.disabled = false; }
+      });
       renderProjectSelect($(".home-project-select"));
       view.querySelector("[data-retry-project-download]")?.addEventListener("click", () => projectDownloads.download(op.repo, op));
     }};
@@ -5728,9 +5738,18 @@ pages.home = async (_, query) => {
     const problems = health?.problems || [];
     if (!problems.length) return "";
     const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const failures = problems.map((p) => {
+    const grouped = [];
+    for (const p of problems) {
+      const prior = p.project && grouped.find((x) => x.project === p.project && x.error === p.error);
+      if (prior) prior.labels.push(p.label);
+      else grouped.push({ ...p, labels: [p.label] });
+    }
+    const failures = grouped.map((p) => {
       const last = p.last_ok ? `Last successful check ${esc(when(p.last_ok))}.` : "Waiting for the first successful check.";
-      return `<li><strong>${esc(p.label)}</strong> has been failing since ${esc(when(p.since))}. ${last}</li>`;
+      const project = p.project ? `<strong>${esc(p.project.split("/").pop())}</strong> · ` : "";
+      const diagnostic = p.project ? ` <button type="button" class="btn small" data-sync-diagnose="${esc(p.project)}">Diagnose &amp; retry</button>` : "";
+      const error = p.error ? `<details><summary>View error</summary><pre>${esc(p.error)}</pre></details>` : "";
+      return `<li>${project}<strong>${esc(p.labels.join(" and "))}</strong> has been failing since ${esc(when(p.since))}. ${last}${diagnostic}${error}</li>`;
     }).join("");
     const advice = [...new Set(problems.map(p => p.advice).filter(Boolean))].map(line => `<p>${esc(line)}</p>`).join("");
     const displayed = new Set(problems.map(p => p.channel));

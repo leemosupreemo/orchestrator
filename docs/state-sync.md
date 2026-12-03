@@ -138,3 +138,11 @@ Sync problems show on Home under the `product` and `shared_jobs` channels, namin
 - **Full job context, brief, and run history via state ref:** `job_sync.py` shares rich job context (`raw_input`, `spec`, `risk_assessment`, full `verification` including `suggested_additions`, `clarification_*` metadata, `blocker`, `brief.md`) and compact finished-run sidecars (`runs`, merged by run ID across computers, without log bytes) strictly in `refs/orchestrator/state` (never Firestore). `import_remote_job()` restores them, `run_history()` and the Run page display synced remote runs cleanly, `pages["remote-job"]` and `findJobElsewhere()` prefer `GET /api/shared-jobs` over snapshots, multi-hop moves (`A -> B -> C`) update `moved_to`, and job/run mutations wake `start_state_sync()` immediately.
 - **Unbuilt tasks travel:** a finished job is shared with task counts only, unless it was marked complete before every task was built. Then its plan and history are shared too (state ref only, not the account's snapshot), so taking it over or reopening it elsewhere doesn't leave an empty plan.
 - **Stale pre-sleep failures suppressed:** `sync_health.problems()` ignores failures whose `failed_at` is older than 15 minutes (`STALE_FAILURE_SECONDS = 900`, e.g. from before a Mac slept), `sync_health.record()` starts a fresh grace window if a failure arrives after a >15-minute gap (instead of reviving the pre-sleep `failing_since`), `start_state_sync()` clears pre-sleep failures on wake (including mid-round sleep) and shares its `wake_state_sync` signal across `local`/`remote` `UIServer` instances, and Home auto-rechecks `GET /api/sync-health` after nudging a fresh round so cleared banners disappear without a reload.
+
+## Diagnosing sync failures
+
+Each repository's product and job sync results are recorded separately. Home groups failures for the same project and error,
+shows the last successful check and sanitized Git output, and offers **Diagnose & retry**. Diagnosis checks the local Git
+checkout and access to the state ref without changing either. The next background sync retries normally. A Git index or
+FETCH_HEAD resource deadlock points to local repository or filesystem access. A remote rejection needs a configuration
+check, while a non-fast-forward or fetch-first response permits the existing fetch-and-merge retry.
