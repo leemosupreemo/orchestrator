@@ -132,7 +132,7 @@ class StatusTests(unittest.TestCase):
         card = app[app.index("const SERVER_STATE ="):app.index("// ---------------------------------------------------------------- signing keys")]
         for token in (
             "Online", "Offline", "Launch server", "sv.version", "c.image",
-            '<div class="card-actions">', '<div class="card-b stack gap-12">',
+            '<div class="stack gap-8 server-more">', '<div class="card-b stack gap-8">',
             'class="btn small icon-only danger" data-server-action="stop"', '#i-stop',
             '<span data-server-uptime>${esc(uptimeText)}</span>',
         ):
@@ -161,10 +161,13 @@ console.log(JSON.stringify({{ single, several }}));
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         several = out["several"]
         # Every server listed with its own status; the picked one is the one the card's facts and buttons are for.
-        self.assertIn('<ul class="server-list" role="radiogroup" aria-label="Servers">', several)
-        self.assertIn('role="radio" aria-checked="false" data-server-pick="core">\n      <span class="server-row-name" title="OpenDAoC-Core">OpenDAoC-Core</span>\n      \n      <span class="pill ">Offline</span>', several)
-        self.assertIn('class="server-row is-chosen" role="radio" aria-checked="true" data-server-pick="srv">', several)
-        self.assertIn('<span class="server-row-name" title="server (compose.profile)">server (compose.profile)</span>\n      <span class="pill" title="Starts automatically before a build or test run">Auto-starts for builds</span>\n      <span class="pill ok">Online</span>', several)
+        self.assertIn('<div class="server-list" role="list" aria-label="Servers">', several)
+        self.assertIn('<span class="count">1 of 2 online</span>', several)
+        self.assertIn('<span class="server-row-name" title="OpenDAoC-Core">OpenDAoC-Core</span>', several)
+        self.assertIn('<span class="pill ">Offline</span>', several)
+        self.assertIn('<span class="server-row-name" title="server (compose.profile)">server (compose.profile)</span>', several)
+        self.assertIn('<span class="server-row-note muted t-secondary">Auto-starts for builds</span>', several)
+        self.assertIn('<span class="pill ok">Online</span>', several)
         self.assertNotIn("servers.", several.split("server-list")[0].split("card-b")[-1])  # no "This project has 2 servers" sentence
         self.assertNotIn("<select id=\"server-pick\"", several)
         self.assertIn('<dt title="Where your app or game connects to this server on its computer.">Ports</dt>', several)
@@ -175,32 +178,56 @@ console.log(JSON.stringify({{ single, several }}));
         self.assertNotIn("App server", several)                                       # jargon gone
         self.assertNotIn("Image ", several.split("<details")[0])                       # images only under Details
         single = out["single"]
-        self.assertIn("<strong>server (compose.profile)</strong>", single)
-        self.assertIn(">Auto-starts for builds</span>", single)                           # one server: the pill says it
-        self.assertNotIn("server-list", single)                                       # one server: just its name
+        self.assertIn('<span class="count">1 of 1 online</span>', single)
+        self.assertIn('<details class="fold server-item" data-server="srv"', single)
+        self.assertIn("Auto-starts for builds", single)
 
     def test_partial_server_explains_testing_impact_and_services(self):
         script = f"""
 const fs = require("fs"), vm = require("vm");
 const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
-const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }}, pickDefaultServer: (v) => v.servers[0] }};
+const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
 vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
 const partial = {{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["db", "server"], ports: [10300],
   status: {{ state: "partial", containers: [{{ service: "db", state: "exited" }}, {{ service: "server", state: "running", ports: [10300] }}] }} }};
-console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine: "local", machines: [], app: [], servers: [partial] }}, true));
+const unreachable = {{ id: "remote", dir: "Remote", file: null, services: ["web"], ports: [],
+  status: {{ state: "unreachable", message: "SSH timeout", containers: [] }} }};
+const starting = {{ id: "boot", dir: "Boot", file: null, services: ["api"], ports: [],
+  status: {{ state: "starting", containers: [] }} }};
+const unknown = {{ id: "weird", dir: "Weird", file: null, services: [], ports: [],
+  status: {{ state: "something_new", containers: [] }} }};
+console.log(JSON.stringify({{
+  partialHtml: ctx.serverCardHtml({{ docker: true, docker_installed: true, machine: "local", machines: [], app: [], servers: [partial] }}, true),
+  unreachableWhenDockerOff: ctx.serverStatusPill(unreachable, true),
+  partialPill: ctx.serverStatusPill(partial, false),
+  startingPill: ctx.serverStatusPill(starting, false),
+  unknownPill: ctx.serverStatusPill(unknown, false),
+}}));
 """
-        html = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
-        self.assertIn("Ready for some tests, not all — db isn't running (server up). Restart to bring everything up.", html)
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        html = out["partialHtml"]
+        self.assertEqual(out["unreachableWhenDockerOff"], ["Error", "bad"])
+        self.assertEqual(out["partialPill"], ["Partial", "warn"])
+        self.assertEqual(out["startingPill"], ["Starting", "warn"])
+        self.assertEqual(out["unknownPill"], ["Unknown", ""])
+        self.assertIn('<span class="pill warn">Partial</span>', html)
+        self.assertIn("Db stopped", html)
         self.assertIn('class="btn small primary" data-server-action="restart">Restart</button>', html)
         self.assertIn('<td class="server-service-name">db</td>', html)
         self.assertIn('<td class="server-service-status"><span class="pill ">Offline</span></td>', html)
         self.assertIn('<td class="server-service-name">server</td>', html)
         self.assertIn('<td class="server-service-status"><span class="pill ok">Online</span></td>', html)
-        many_script = script.replace(
-            'services: ["db", "server"]',
-            'services: ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]',
-        )
+        many_script = f"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
+const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
+const many = {{ id: "core", dir: "OpenDAoC-Core", file: null, services: ["s1", "s2", "s3", "s4", "s5", "s6", "s7"], ports: [10300],
+  status: {{ state: "partial", containers: [{{ service: "db", state: "exited" }}, {{ service: "server", state: "running", ports: [10300] }}] }} }};
+console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine: "local", machines: [], app: [], servers: [many] }}, true));
+"""
         many_html = subprocess.run(["node", "-e", many_script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(many_html.count("<tr hidden>"), 4)
         self.assertIn('data-show-all="server-services-core">More (4)</button>', many_html)
@@ -850,10 +877,11 @@ console.log(JSON.stringify({{ defaultHtml, switchedHtml }}));
 """
         rendered = json.loads(subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True).stdout)
         self.assertIn('data-server="server-compose-profile-yml"', rendered["defaultHtml"])
+        self.assertIn("1 of 2 online", rendered["defaultHtml"])
         self.assertIn("Online", rendered["defaultHtml"])
-        self.assertNotIn("Launch server", rendered["defaultHtml"])
-        self.assertIn("server (compose.profile) is already online", rendered["switchedHtml"])
-        self.assertNotIn("No server is online right now.", rendered["switchedHtml"])
+        self.assertIn("Offline", rendered["defaultHtml"])
+        self.assertIn("Launch server", rendered["defaultHtml"])
+        self.assertIn('data-server="opendaoc-core-default"', rendered["switchedHtml"])
 
 
 class JobServerReadinessTests(unittest.TestCase):

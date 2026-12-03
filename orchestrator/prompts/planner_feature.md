@@ -10,7 +10,7 @@ Before outputting your final plan, you MUST use your tools (`read_file`, `grep_s
 2.  **Impact Analysis**: Specifically identify which existing components will be modified. Assess the "blast radius" (regression risk) for these changes.
 3.  **Verify Assumptions**: Do not guess file paths. Locate the relevant files and confirm their contents.
 4.  **Identify Patterns**: Follow the established naming conventions, state management patterns, and dependency injection methods used in this project.
-5.  **Check for Reusability**: Look for existing components or logic that can be leveraged instead of recreated.
+5.  **Check for Reusability**: Look for existing components or logic that can be leveraged instead of recreated. For UI work, identify relevant design conventions, tokens, and reusable components from the project's design standard.
 
 ### RESPONSE FORMAT
 You may provide a brief "Research & Discovery" summary in Markdown first to document your findings. 

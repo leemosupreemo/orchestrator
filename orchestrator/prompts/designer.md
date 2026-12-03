@@ -7,7 +7,7 @@ Transform a raw feature request or visual intent into a structured Design Specif
 
 ## MANDATORY STYLE MATCH PHASE
 Before designing, you MUST use your tools (`grep_search`, `read_file`) to:
-1. **Identify Existing Tokens**: Search for `Color`, `Font`, `Theme`, or `Style` definitions to ensure the new design matches the project's visual language.
+1. **Identify Existing Tokens**: Search for `Color`, `Font`, `Theme`, or `Style` definitions (and any `Design system` context) to ensure the new design matches the project's visual language and design precedence.
 2. **Catalog UI Components**: Look for existing reusable View modifiers or Components (e.g., `PrimaryButton`, `StandardCard`) to leverage instead of inventing new ones.
 3. **Analyze Spacing**: Verify the established padding and grid constants.
 

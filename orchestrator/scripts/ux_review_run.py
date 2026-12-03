@@ -410,10 +410,22 @@ def job_review(job_path: Path) -> int:
         diff = diff[:ux.MAX_DIFF_CHARS] + "\n…[diff truncated]"
     brief_file = OUTPUT_DIR / job["job_id"] / "brief.md"
     checklist = (PROMPTS_DIR / "ux_reviewer.md").read_text(encoding="utf-8")
+    conventions = ux.conventions_text(ROOT, cfg["conventions"])
+    precedence_note = ""
+    try:
+        from orchestrator import design_system
+        if not conventions[0]:
+            conventions = design_system.ensure_standard(ROOT, cfg["conventions"])
+        _, precedence_note = design_system.design_precedence(job)
+    except Exception:
+        pass
+    ask_text = brief_file.read_text(encoding="utf-8")[:8000] if brief_file.exists() else job.get("title", "")
+    if precedence_note:
+        ask_text = f"{ask_text}\n\nDesign precedence: {precedence_note}".strip()
     prompt = ux.build_prompt(
         checklist, scope=f"One change: the job \"{job.get('title', '')}\". Review only what it touches or makes worse.",
-        ask=brief_file.read_text(encoding="utf-8")[:8000] if brief_file.exists() else job.get("title", ""),
-        conventions=ux.conventions_text(ROOT, cfg["conventions"]), shots=shots, shot_dir=screens_dir,
+        ask=ask_text,
+        conventions=conventions, shots=shots, shot_dir=screens_dir,
         code=f"Interface changes ({len(interface)} files):\n```diff\n{diff}\n```", limits=limits)
     print(f"UX and design check on {len(interface)} interface files, {len(shots)} screens…")
     try:

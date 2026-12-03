@@ -206,8 +206,14 @@ def main() -> None:
     except Exception:
         delegation = ""
     from orchestrator import architecture
+    try:
+        from orchestrator import design_system
+        diff_files = re.findall(r"^\+\+\+ b/(.+)$", diff_text, re.M)
+        design_context = design_system.context_block(ROOT, "reviewer", job=job or None, changed_files=diff_files)
+    except Exception:
+        design_context = ""
     prompt = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{delegation}
+{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}
 Brief:
 {brief}
 {acceptance.block(job)}{warnings_block}

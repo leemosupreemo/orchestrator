@@ -10408,22 +10408,23 @@ document.addEventListener("click", (e) => {
 
 // The project's Docker servers: whether each is up, and Start / Stop / Restart here or on another computer.
 const SERVER_STATE = {
-  running: ["Online", "ok"], stopped: ["Offline", ""], starting: ["Starting", "warn"], partial: ["Some services up", "warn"],
-  unhealthy: ["Unhealthy", "bad"], "docker-off": ["Offline", ""], unreachable: ["Can't reach it", "bad"],
+  running: ["Online", "ok"],
+  stopped: ["Offline", ""],
+  "docker-off": ["Offline", ""],
+  starting: ["Starting", "warn"],
+  partial: ["Partial", "warn"],
+  unhealthy: ["Error", "bad"],
+  unreachable: ["Error", "bad"],
 };
 
 function serverStatusPill(sv, dockerOff) {
-  if (dockerOff) return ["Offline", ""];
   const st = sv?.status || { state: "unreachable", containers: [] };
-  if (st.state === "partial") {
-    const running = (st.containers || []).filter((c) => c.state === "running").length;
-    const total = Math.max((sv.services || []).length, (st.containers || []).length);
-    return [total > 0 ? `${running} of ${total} up` : "Some services up", "warn"];
-  }
-  return SERVER_STATE[st.state] || [st.state || "Unknown", ""];
+  if (st.state === "unreachable") return SERVER_STATE.unreachable;
+  if (dockerOff) return SERVER_STATE["docker-off"];
+  return SERVER_STATE[st.state] || ["Unknown", ""];
 }
 
-let serverPick = ""; // which server the card is showing, when a project has more than one
+let serverPick = ""; // legacy selection state kept for pickDefaultServer callers
 
 function serverLabel(sv) {
   const name = sv.dir === "." ? "This project" : sv.dir.split("/").pop();
@@ -10445,18 +10446,27 @@ function pickDefaultServer(view) {
     || list[0];
 }
 
-// A project with more than one server lists them all, each with its status; the row picked is the one the card's facts
-// and buttons are for. Rows, not a menu: the names are long and the card is narrow.
-function serverListHtml(view, chosenId, dockerOff = false) {
-  return `<ul class="server-list" role="radiogroup" aria-label="Servers">${view.servers.map((x) => {
-    const [label, tone] = serverStatusPill(x, dockerOff);
-    const chosen = x.id === chosenId;
-    const builds = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
-    return `<li><button type="button" class="server-row${chosen ? " is-chosen" : ""}" role="radio" aria-checked="${chosen}" data-server-pick="${esc(x.id)}">
-      <span class="server-row-name" title="${esc(serverLabel(x))}">${esc(serverLabel(x))}</span>
-      ${builds ? `<span class="pill" title="Starts automatically before a build or test run">Auto-starts for builds</span>` : ""}
-      <span class="pill ${tone}">${esc(label)}</span></button>${serverServicesTableHtml(x, x.status || {}, dockerOff)}</li>`;
-  }).join("")}</ul>`;
+function serverRowNote(sv, st, { dockerOff, dockerMissing, onSend }) {
+  if (dockerMissing) return "Docker isn't installed";
+  if (st.state === "unreachable") return st.message || "Host unreachable";
+  if (dockerOff) return "Docker is off";
+  if (st.state === "partial") {
+    const containers = st.containers || [];
+    const runningNames = new Set(containers.filter((c) => c.state === "running").map((c) => c.service));
+    const allServices = [...new Set([...(sv.services || []), ...containers.map((c) => c.service)].filter(Boolean))];
+    const down = allServices.filter((s) => !runningNames.has(s));
+    if (down.length === 1) return `${down[0].charAt(0).toUpperCase()}${down[0].slice(1)} stopped`;
+    if (down.length > 1) return `${down.slice(0, 2).join(", ")}${down.length > 2 ? ` +${down.length - 2}` : ""} stopped`;
+    return "Some services stopped";
+  }
+  if (st.state === "unhealthy") {
+    const bad = (st.containers || []).filter((c) => c.health === "unhealthy").map((c) => c.service);
+    if (bad.length) return `${bad.join(", ")} unhealthy`;
+    return st.message || "Healthcheck failing";
+  }
+  if (st.state === "starting") return st.message || "Starting services";
+  if (onSend) return "Auto-starts for builds";
+  return "";
 }
 
 function serverServiceDesc(c, dockerOff) {
@@ -10490,7 +10500,7 @@ function serverServicesTableHtml(sv, st, dockerOff) {
   const rows = items.map((c, i) => {
     const running = !dockerOff && c.state === "running";
     const [label, tone] = running
-      ? (c.health === "unhealthy" ? ["Unhealthy", "bad"] : ["Online", "ok"])
+      ? (c.health === "unhealthy" ? ["Error", "bad"] : ["Online", "ok"])
       : ["Offline", ""];
     const desc = serverServiceDesc(c, dockerOff);
     return `<tr${i >= 5 ? " hidden" : ""}>
@@ -10505,10 +10515,8 @@ function serverServicesTableHtml(sv, st, dockerOff) {
   </div>`;
 }
 
-function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) {
-  if (!view?.servers?.length) return "";
+function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false } = {}) {
   const owner = state.you?.role !== "member";
-  const sv = pickDefaultServer(view);
   const machines = view.machines || [];
   const dockerOff = view.docker === false;
   const dockerMissing = view.docker_installed === false;
@@ -10517,8 +10525,6 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const up = !dockerOff && ["running", "starting", "partial", "unhealthy"].includes(st.state);
   const runningContainers = !dockerOff ? (st.containers || []).filter((c) => c.state === "running") : [];
   const hasContainers = !dockerOff && (st.containers || []).length > 0;
-  const services = (hasContainers ? st.containers : sv.services.map((name) => ({ service: name, state: "not created", health: "" })))
-    .map((c) => `<span class="pill ${c.state === "running" ? (c.health === "unhealthy" ? "bad" : "ok") : ""}">${esc(c.service)}</span>`).join(" ");
   const onSend = (view.app || []).some((a) => a.id === sv.id && a.machine === view.machine);
   const whereLabel = machines.find((m) => m.name === view.machine)?.label || machines[0]?.label || state.project?.computer?.name || "Local";
   const ver = sv.version || {};
@@ -10527,7 +10533,6 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   const uptimeText = rawUptime.replace(/^up\s+/i, "").replace(/\s*\([^)]*\)\s*$/g, "").trim();
   const livePorts = [...new Set(runningContainers.flatMap((c) => c.ports || []))];
   const portsToShow = livePorts.length ? livePorts : (sv.ports || []);
-  // The few things worth seeing at a glance, each with a plain label; the technical rest is under Details.
   const facts = [
     up && uptimeText ? ["Uptime", `<span data-server-uptime>${esc(uptimeText)}</span>`,
       "How long the server has been running."] : null,
@@ -10539,23 +10544,6 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   ].filter(Boolean);
   const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
     `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const buildsPill = onSend ? `<span class="pill" title="Starts automatically before a build or test run (Details › Also start it when I send a build)">Auto-starts for builds</span>` : "";
-  const several = view.servers.length > 1;
-  const otherOnline = !dockerOff ? view.servers.filter((x) => x.id !== sv.id && x.status?.state === "running") : [];
-  const runningNames = new Set(runningContainers.map((c) => c.service));
-  const allServices = [...new Set([...(sv.services || []), ...(st.containers || []).map((c) => c.service)].filter(Boolean))];
-  const upServices = allServices.filter((s) => runningNames.has(s));
-  const downServices = allServices.filter((s) => !runningNames.has(s));
-  const partialHint = st.state === "partial" && downServices.length
-    ? `Ready for some tests, not all — ${downServices.join(", ")} ${downServices.length === 1 ? "isn't" : "aren't"} running${upServices.length ? ` (${upServices.join(", ")} up)` : ""}. Restart to bring everything up.`
-    : "";
-  const hint = dockerMissing
-    ? (view.machine === "local" ? "Docker isn't installed on this computer." : "Docker isn't installed on that computer.")
-    : dockerOff
-      ? (view.machine === "local" ? "No server is online. Docker is off — Launch server opens it first." : "No server is online. Docker is off on that computer.")
-      : (!up
-        ? (st.message || (otherOnline.length ? `This server is stopped (${otherOnline.map(serverLabel).join(", ")} is already online).` : "No server is online right now."))
-        : (st.message || partialHint));
   const needsRestart = st.state === "partial" || st.state === "unhealthy";
   const actionButtons = owner
     ? (dockerMissing
@@ -10566,20 +10554,23 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
           ? `<button type="button" class="btn small primary" data-server-action="setup_profile">Setup</button>`
           : `<button type="button" class="btn small primary" data-server-action="start">Launch server</button>`)
     : "";
-  return `<div class="server-card-wrap" data-server="${esc(sv.id)}">
-    <div class="card-h">
-      <div class="row gap-8 align-center"><h2>Servers</h2><span class="pill ${tone}">${esc(label)}</span></div>
-      ${actionButtons ? `<div class="card-actions">${actionButtons}</div>` : ""}
-    </div>
-    <div class="card-b stack gap-12">
-      <div class="stack gap-4 server-summary">
-        ${several ? serverListHtml(view, sv.id, dockerOff) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>${serverServicesTableHtml(sv, st, dockerOff)}`}
-        ${factsHtml}
-        ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
+  const name = serverLabel(sv);
+  const note = serverRowNote(sv, st, { dockerOff, dockerMissing, onSend });
+  return `<details class="fold server-item" data-server="${esc(sv.id)}"${open ? " open" : ""}>
+    <summary class="server-row">
+      <div class="server-row-main">
+        <span class="server-row-name" title="${esc(name)}">${esc(name)}</span>
+        ${note ? `<span class="server-row-note muted t-secondary">${esc(note)}</span>` : ""}
       </div>
-      <details class="server-details"${open ? " open" : ""}><summary class="muted t-secondary">Details</summary>
+      <span class="pill ${tone}">${esc(label)}</span>
+      <svg class="icon icon-sm server-row-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+    </summary>
+    <div class="server-item-body stack gap-12">
+      ${serverServicesTableHtml(sv, st, dockerOff)}
+      ${actionButtons ? `<div class="row gap-8 align-center wrap">${actionButtons}</div>` : ""}
+      <details class="server-details"${detailsOpen ? " open" : ""}><summary class="muted t-secondary">Details</summary>
         <div class="stack gap-8 server-more">
-          <div>${services || `<span class="muted">No services listed.</span>`}</div>
+          ${factsHtml}
           ${images.length ? `<div class="muted t-secondary">Running from ${images.map((i) => `<code class="mono">${esc(i)}</code>`).join(", ")} (Docker images).</div>` : ""}
           <div class="muted t-secondary">${sv.file ? `Set up in ${esc(sv.dir === "." ? "" : sv.dir + "/")}${esc(sv.file)}. ` : `Set up in ${esc(sv.dir)}. `}Starting, restarting or stopping it only starts or stops its containers; nothing is deleted.</div>
           ${view.rule ? `<div class="muted t-secondary">Project rule (${esc(view.rule.file)}): “${esc(view.rule.sentence)}”</div>` : ""}
@@ -10589,6 +10580,30 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
             <button type="button" class="btn small ghost" data-server-logs>View logs</button>
           </div>` : ""}
         </div></details>
+    </div>
+  </details>`;
+}
+
+function serverListHtml(view, { openIds = null, detailsOpenIds = null, detailsOpen = false } = {}) {
+  return `<div class="server-list" role="list" aria-label="Servers">${view.servers.map((sv) =>
+    serverItemHtml(view, sv, view._canSend !== false, {
+      open: openIds ? openIds.has(sv.id) : false,
+      detailsOpen: detailsOpenIds ? detailsOpenIds.has(sv.id) : detailsOpen,
+    })
+  ).join("")}</div>`;
+}
+
+function serverCardHtml(view, canSend, open = false, { openIds = null, detailsOpenIds = null } = {}) {
+  if (!view?.servers?.length) return "";
+  const dockerOff = view.docker === false;
+  const onlineCount = dockerOff ? 0 : view.servers.filter((x) => x.status?.state === "running").length;
+  const renderedView = { ...view, _canSend: canSend };
+  return `<div class="server-card-wrap">
+    <div class="card-h">
+      <div class="row gap-8 align-center"><h2>Servers</h2><span class="count">${onlineCount} of ${view.servers.length} online</span></div>
+    </div>
+    <div class="card-b stack gap-8">
+      ${serverListHtml(renderedView, { openIds, detailsOpenIds, detailsOpen: open })}
     </div></div>`;
 }
 
@@ -10854,17 +10869,32 @@ async function confirmServerAction(action, server, whereLabel) {
 // `onState({required, ready})`: required when builds are set to start it first, ready when it is running; null when there is no server.
 async function loadServerCard(box, canSend = false, onState = () => {}, { homeMode = false } = {}) {
   if (!box) return;
-  let detailsOpen = false; // survives Refresh and switching server, which both redraw the card
+  let detailsOpen = false; // survives Refresh, which redraws the card
+  const openIds = new Set();
+  const detailsOpenIds = new Set();
   const draw = (view) => {
-    detailsOpen = Boolean(box.querySelector(".server-details")?.open) || detailsOpen;
-    box.innerHTML = serverCardHtml(view, canSend, detailsOpen, { homeMode });
-    box.querySelector(".server-details")?.addEventListener("toggle", (e) => { detailsOpen = e.target.open; });
+    box.querySelectorAll(".server-item").forEach((el) => {
+      if (el.open) openIds.add(el.dataset.server);
+    });
+    box.querySelectorAll(".server-details").forEach((el) => {
+      const id = el.closest("[data-server]")?.dataset.server;
+      if (id && el.open) detailsOpenIds.add(id);
+    });
+    box.innerHTML = serverCardHtml(view, canSend, detailsOpen, { homeMode, openIds, detailsOpenIds });
+    box.querySelectorAll(".server-item").forEach((el) => el.addEventListener("toggle", () => {
+      const id = el.dataset.server;
+      if (el.open) openIds.add(id); else openIds.delete(id);
+    }));
+    box.querySelectorAll(".server-details").forEach((el) => el.addEventListener("toggle", () => {
+      const id = el.closest("[data-server]")?.dataset.server;
+      if (id) { if (el.open) detailsOpenIds.add(id); else detailsOpenIds.delete(id); }
+      detailsOpen = el.open;
+    }));
     box.hidden = !view?.servers?.length;
     const picked = pickDefaultServer(view);
     onState(picked ? { required: (view.app || []).some((a) => a.id === picked.id && a.machine === view.machine),
       ready: view.docker !== false && picked.status?.state === "running" } : null);
     box.querySelector("#server-machine")?.addEventListener("change", (e) => load(e.target.value));
-    box.querySelectorAll("[data-server-pick]").forEach((row) => row.addEventListener("click", () => { serverPick = row.dataset.serverPick; draw(view); }));
     box.querySelectorAll("[data-server-action]").forEach((btn) => btn.addEventListener("click", async () => {
       const server = view.servers.find((x) => x.id === btn.closest("[data-server]").dataset.server);
       const where = view.machine === "local"

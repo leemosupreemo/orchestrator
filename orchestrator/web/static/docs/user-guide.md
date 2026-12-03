@@ -528,6 +528,8 @@ section headers that read as titles, one header layout, consistent field labels,
 overlap, responsiveness, contrast, dark mode, focus). The checklist is
 `orchestrator/prompts/ux_reviewer.md`; your own UI conventions file, if you have one, takes precedence over it.
 
+- **Project design standard (`docs/design-system.md`).** UI jobs automatically inherit the project's design standard. If you already maintain a conventions doc (such as `docs/web-ui-conventions.md`, `docs/design-system.md`, or `DESIGN.md`), orchestrator reuses it instead of creating a duplicate. Otherwise, the first meaningful UI job establishes a concise `docs/design-system.md` from existing codebase tokens and components (or a starter standard for new projects) without extra approval steps. Design precedence follows the job's ask: follow the standard when no design is supplied, adapt inspiration to existing conventions, follow explicit designs within their requested scope while reusing compatible components, and allow intentional deviations (updating the standard when project-wide) only when a redesign is requested.
+
 - **Product pass.** Web UI > UX review > Run a pass, or `orchestrator script ux_review_run.py pass`. It captures every
   configured screen, runs a UX pass and a design pass (two model calls), and writes one report with findings ranked by
   severity, the checklist, and the screenshots, under `.orchestrator/output/ux-pass/<when>/`. "Create a job to fix"

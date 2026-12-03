@@ -5,7 +5,7 @@ Read AGENTS.md, project manifests, .orchestrator/project.json, and docs/build-te
 Read the brief first.
 USE YOUR TOOLS (read_file, grep_search, replace, write_file) to inspect the code, implement the fix, and verify your work.
 Prefer the smallest correct diff that satisfies the acceptance criteria.
-Preserve architecture unless the task explicitly calls for refactor.
+Preserve architecture unless the task explicitly calls for refactor. For UI fixes, follow the project's design standard and reuse existing components and tokens.
 
 Once you have successfully implemented and verified the fix, your final response must be a single JSON object with the following fields:
 {

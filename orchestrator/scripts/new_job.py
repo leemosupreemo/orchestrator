@@ -1017,6 +1017,21 @@ def main(args_override: list[str] | None = None) -> None:
             if docs_context:
                 prompt_template = f"{prompt_template}\n{docs_context}"
             try:
+                from orchestrator import design_system
+                design_role = "designer" if (args.stitch or args.job_type == "design") else "planner"
+                design_job = existing_job or {
+                    "type": args.job_type,
+                    "summary": raw_input_text,
+                    "vibe": getattr(args, "vibe", "") or "",
+                    "urls": getattr(args, "urls", None) or [],
+                    "files": getattr(args, "files", None) or [],
+                }
+                design_context = design_system.context_block(ROOT, design_role, job=design_job)
+                if design_context:
+                    prompt_template = f"{prompt_template}\n{design_context}"
+            except Exception:
+                pass
+            try:
                 from orchestrator import parallel_mece
                 peer_lanes = parallel_mece.lane_context(
                     parallel_mece.load_active_peers(

@@ -282,6 +282,11 @@ If you are unsure between two valid approaches, pick the safest, most convention
         test_case_block = prompt_block(job.get("plan", {}).get("test_cases") or [])
         from orchestrator import architecture, prd
         product_context = prd.context_block(ROOT, "builder") + architecture.context_block(ROOT, "builder")
+        try:
+            from orchestrator import design_system
+            product_context += design_system.context_block(ROOT, "builder", job=job)
+        except Exception:
+            pass
 
         # What the project already has that matches this task, so the builder reuses it instead of writing a second copy.
         # Bug fixes edit existing code by nature. A failed search just means no suggestions, never a failed build.
