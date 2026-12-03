@@ -10435,7 +10435,7 @@ function serverListHtml(view, chosenId) {
     const builds = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
     return `<li><button type="button" class="server-row${chosen ? " is-chosen" : ""}" role="radio" aria-checked="${chosen}" data-server-pick="${esc(x.id)}">
       <span class="server-row-name" title="${esc(serverLabel(x))}">${esc(serverLabel(x))}</span>
-      ${builds ? `<span class="pill" title="Sending a build starts this server first">Starts with builds</span>` : ""}
+      ${builds ? `<span class="pill" title="Starts automatically before a build or test run">Auto-starts for builds</span>` : ""}
       <span class="pill ${tone}">${esc(label)}</span></button></li>`;
   }).join("")}</ul>`;
 }
@@ -10521,7 +10521,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
   ].filter(Boolean);
   const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
     `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const buildsPill = onSend ? `<span class="pill" title="Sending a build starts this server first (Details › Also start it when I send a build)">Starts with builds</span>` : "";
+  const buildsPill = onSend ? `<span class="pill" title="Starts automatically before a build or test run (Details › Also start it when I send a build)">Auto-starts for builds</span>` : "";
   const several = view.servers.length > 1;
   const otherOnline = !dockerOff ? view.servers.filter((x) => x.id !== sv.id && x.status?.state === "running") : [];
   const runningNames = new Set(runningContainers.map((c) => c.service));
