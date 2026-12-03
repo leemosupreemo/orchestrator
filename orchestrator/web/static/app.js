@@ -5329,12 +5329,15 @@ function homeGroupHtml(group, { open = false, hidden = false, number = null } = 
       <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">Archived${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
       <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div>
       <div class="col-date"><span class="date-relative">${esc(ago(job.updated))}</span></div></a>`;
-  const archivableMembers = members.filter(({ job }) => !job.archived && !job.active_run).map(({ job }) => job.id);
+  const archivable = members.filter(({ job }) => !job.archived && !job.active_run);
+  const archivableMembers = archivable.map(({ job }) => job.id);
+  const remoteMachine = archivable.find(({ job }) => job.remote_machine)?.job.remote_machine;
+  const remoteAttr = remoteMachine ? ` data-archive-remote="${esc(remoteMachine.name || "another computer")}"` : "";
   const swipeArchivedHead = (rowHtml) => archivableMembers.length
     ? `<div class="job-swipe-wrap" data-swipe-job="${esc(archivableMembers[0])}">
-        <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON(archivableMembers)}' aria-label="Archive remaining parts of ${esc(root.title)}" tabindex="-1">Archive</button>
+        <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr} aria-label="Archive remaining parts of ${esc(root.title)}" tabindex="-1">Archive</button>
         ${rowHtml}
-        <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON(archivableMembers)}' aria-label="Archive remaining parts of ${esc(root.title)}" title="Archive remaining parts (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
+        <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON(archivableMembers)}'${remoteAttr} aria-label="Archive remaining parts of ${esc(root.title)}" title="Archive remaining parts (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
       </div>`
     : rowHtml;
   const head = root.archived ? swipeArchivedHead(archivedRow(root)) : root.placeholder
@@ -10437,6 +10440,52 @@ function serverListHtml(view, chosenId) {
   }).join("")}</ul>`;
 }
 
+function serverServiceDesc(c, dockerOff) {
+  const parts = [];
+  const rawImg = String(c.image || "").split("/").pop().split(":")[0];
+  if (rawImg && rawImg.toLowerCase() !== String(c.service || "").toLowerCase()) parts.push(rawImg);
+  if (!dockerOff && Array.isArray(c.ports) && c.ports.length) parts.push(`port ${c.ports.join(", ")}`);
+  if (dockerOff) parts.push("Docker off");
+  else if (c.state === "running") {
+    if (c.health === "unhealthy") parts.push("healthcheck failing");
+    else if (c.health === "starting") parts.push("starting");
+  } else if (c.state === "exited") parts.push("stopped");
+  else if (!c.state || c.state === "not created") parts.push("not started");
+  else parts.push(c.state);
+  return parts.join(" · ") || "Docker service";
+}
+
+function serverServicesTableHtml(sv, st, dockerOff) {
+  const byName = new Map();
+  for (const name of (sv.services || [])) {
+    if (name && !byName.has(name)) byName.set(name, { service: name, state: "not created", health: "", ports: [], image: "" });
+  }
+  if (!dockerOff) {
+    for (const c of (st.containers || [])) {
+      if (c?.service) byName.set(c.service, { ...(byName.get(c.service) || {}), ...c });
+    }
+  }
+  const items = [...byName.values()];
+  if (!items.length) return "";
+  const tableId = `server-services-${String(sv.id || "sv").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const rows = items.map((c, i) => {
+    const running = !dockerOff && c.state === "running";
+    const [label, tone] = running
+      ? (c.health === "unhealthy" ? ["Unhealthy", "bad"] : ["Online", "ok"])
+      : ["Offline", ""];
+    const desc = serverServiceDesc(c, dockerOff);
+    return `<tr${i >= 5 ? " hidden" : ""}>
+      <td class="server-service-name">${esc(c.service)}</td>
+      <td class="server-service-desc muted t-secondary">${esc(desc)}</td>
+      <td class="server-service-status"><span class="pill ${tone}">${esc(label)}</span></td>
+    </tr>`;
+  }).join("");
+  return `<div class="server-services-wrap">
+    <table class="server-services-table" id="${tableId}" aria-label="Services"><tbody>${rows}</tbody></table>
+    ${items.length > 5 ? `<button type="button" class="btn small ghost server-services-more" data-show-all="${tableId}">More (${items.length - 5})</button>` : ""}
+  </div>`;
+}
+
 function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) {
   if (!view?.servers?.length) return "";
   const owner = state.you?.role !== "member";
@@ -10507,6 +10556,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     <div class="card-b stack gap-12">
       <div class="stack gap-4 server-summary">
         ${several ? serverListHtml(view, sv.id) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>`}
+        ${serverServicesTableHtml(sv, st, dockerOff)}
         ${factsHtml}
         ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
       </div>

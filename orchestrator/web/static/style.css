@@ -4090,6 +4090,14 @@ body[data-page="product"] .topbar-actions .btn:hover {
   font-size: var(--type-secondary); }
 .server-facts dt { color: var(--muted); cursor: help; }
 .server-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.server-services-wrap { display: grid; gap: var(--space-1); min-width: 0; }
+.server-services-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--type-secondary); }
+.server-services-table td { padding: var(--space-1) 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.server-services-table tr:last-child td { border-bottom: 0; }
+.server-service-name { width: 32%; font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-2); }
+.server-service-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-2); }
+.server-service-status { width: 1%; white-space: nowrap; text-align: right; }
+.server-services-more { justify-self: start; }
 .part-list { list-style: none; margin: 0; display: grid; gap: var(--space-2); }
 .part-list:not(.card-b) { padding: 0; }
 .part-item { display: grid; gap: var(--space-2); }

@@ -193,6 +193,17 @@ console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine:
         html = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertIn("Ready for some tests, not all — db isn't running (server up). Restart to bring everything up.", html)
         self.assertIn('class="btn small primary" data-server-action="restart">Restart</button>', html)
+        self.assertIn('<td class="server-service-name">db</td>', html)
+        self.assertIn('<td class="server-service-status"><span class="pill ">Offline</span></td>', html)
+        self.assertIn('<td class="server-service-name">server</td>', html)
+        self.assertIn('<td class="server-service-status"><span class="pill ok">Online</span></td>', html)
+        many_script = script.replace(
+            'services: ["db", "server"]',
+            'services: ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]',
+        )
+        many_html = subprocess.run(["node", "-e", many_script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(many_html.count("<tr hidden>"), 4)
+        self.assertIn('data-show-all="server-services-core">More (4)</button>', many_html)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertIn("grid-template-columns: minmax(0, 1fr)", css.split(".server-list {")[1].split("}")[0])   # rows fit a narrow card
 
