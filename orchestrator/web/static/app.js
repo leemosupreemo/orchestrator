@@ -4247,6 +4247,7 @@ async function openAskAi(opts = {}) {
     <div class="ask-ai-problems" aria-live="polite" hidden></div>
     <div class="ask-ai-check muted" aria-live="polite"></div>
     <div class="ask-ai-thread" role="log" aria-live="polite"></div>
+    <div class="ask-ai-error notice bad" role="alert" aria-live="assertive" hidden></div>
     <form class="ask-ai-form">
       <div class="ask-ai-compose">
         <textarea name="message" rows="1" maxlength="4000" placeholder="Ask about the product, the code, its history…" aria-label="Your question"></textarea>
@@ -4277,6 +4278,7 @@ async function openAskAi(opts = {}) {
     send.querySelector("use").setAttribute("href", stopping ? "#i-stop" : "#i-arrow-up");
   };
   const status = dlg.querySelector(".ask-ai-status");
+  const errorBox = dlg.querySelector(".ask-ai-error");
   const tiersBox = dlg.querySelector(".ask-ai-tiers");
   const exportMenu = dlg.querySelector("[data-ask-ai-export-menu]");
   let messages = [];
@@ -4341,6 +4343,7 @@ async function openAskAi(opts = {}) {
   const ask = async (question) => {
     const tier = tiersBox.querySelector("input:checked")?.value;
     if (!question || !tier || askAiRun) return;
+    if (errorBox) { errorBox.hidden = true; errorBox.textContent = ""; }
     const controller = new AbortController();
     askAiRun = { controller };
     messages = [...messages, { role: "user", text: question }];
@@ -4377,13 +4380,27 @@ async function openAskAi(opts = {}) {
           if (!streamText) {
             const stage = dlg.querySelector(".ask-ai-stage");
             if (stage && r.stage) stage.textContent = `${r.detail || r.stage}${r.elapsed ? ` · ${clockTime(r.elapsed)}` : ""}`;
+            if (r.stage === "Waiting for an answer" && r.detail?.endsWith(" is researching")) {
+              const nextModel = r.detail.replace(/\s+is researching$/, "").trim();
+              if (nextModel && data.tiers[tier] && data.tiers[tier].model !== nextModel) {
+                data.tiers[tier].model = nextModel;
+                drawTiers();
+              }
+            } else if (r.stage === "Trying another model") {
+              status.textContent = r.detail ? `Trying another model (${r.detail})…` : "Trying another model…";
+            }
           }
         }
       });
       messages = result.messages || messages;
     } catch (e) {
       messages = messages.slice(0, -1);
-      if (e.name !== "AbortError") { input.value = question; toast(e.message, true); }
+      if (e.name !== "AbortError") {
+        input.value = question;
+        const msg = Errors.explain(e.message || "That AI model couldn't answer.");
+        if (errorBox) { errorBox.textContent = msg; errorBox.hidden = false; }
+        else toast(msg, true);
+      }
       else if (askAiRun?.task) api(`product/task/${encodeURIComponent(askAiRun.task)}/cancel`, { method: "POST", body: {} }).catch(() => {});
     } finally {
       askAiRun = null;
