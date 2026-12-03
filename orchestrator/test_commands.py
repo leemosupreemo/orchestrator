@@ -268,19 +268,71 @@ def execute(command: str, cwd: Path, timeout: int, *, env: dict[str, str] | None
         return TIMEOUT_EXIT_CODE, output or "", True
 
 
+def remote_machine_for_requirements(requires: tuple[str, ...] | list[str], root: Path, *,
+                                    machines: list[dict[str, Any]] | None = None,
+                                    shell_factory: Callable[[Path, dict[str, Any]], Any] | None = None) -> tuple[str, Any] | None:
+    """Find an available SSH machine where container/docker requirements are met when they are missing locally."""
+    import shlex
+    if not any(r.startswith(("container:", "docker")) for r in requires):
+        return None
+    from orchestrator import project_config, servers
+    if machines is None:
+        try:
+            raw = json.loads((project_config.runtime_dir(root) / "config" / "machines.json").read_text(encoding="utf-8"))
+            machines = raw.get("machines", []) if isinstance(raw, dict) else []
+        except (OSError, ValueError):
+            return None
+    factory = shell_factory or servers.shell_for
+    for m in machines:
+        if not (isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("ssh_target") and m.get("repo_path") and m.get("name")):
+            continue
+        shell = factory(root, m)
+        if not servers.docker_ready(shell):
+            continue
+        ok = True
+        for req in requires:
+            kind, _, value = req.partition(":")
+            if kind == "container":
+                code, out, timed_out = shell.run(f"docker inspect --format '{{{{.State.Running}}}}' {shlex.quote(value)}", ".", 10)
+                if timed_out or code != 0 or out.strip() != "true":
+                    ok = False
+                    break
+            elif kind == "command":
+                code, _, timed_out = shell.run(f"command -v {shlex.quote(value)} >/dev/null 2>&1", ".", 10)
+                if timed_out or code != 0:
+                    ok = False
+                    break
+        if ok:
+            return str(m["name"]), shell
+    return None
+
+
 def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, int], tuple[int, str, bool]] = execute,
             requirements: Callable[[tuple[str, ...], Path], list[str]] | None = None,
-            clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+            clock: Callable[[], float] = time.monotonic,
+            remote_finder: Callable[[tuple[str, ...], Path], tuple[str, Any] | None] | None = None) -> dict[str, Any]:
     """One command's result: status "passed", "failed", "timeout" or "blocked", with its output (the last attempt's)."""
     result: dict[str, Any] = {"name": extra.name, "command": extra.command, "tier": extra.tier, "attempts": 0,
                               "flaky": False, "seconds": 0.0, "output": ""}
     missing = (requirements or (lambda r, p: unmet_requirements(r, p)))(extra.requires, root)
+    remote: tuple[str, Any] | None = None
+    if missing and all(r.startswith(("container:", "docker")) for r in extra.requires):
+        if remote_finder is not None or (run is execute and requirements is None):
+            finder = remote_finder or remote_machine_for_requirements
+            remote = finder(extra.requires, root)
+            if remote is not None:
+                missing = []
+                result["machine"] = remote[0]
     if missing:
         return {**result, "status": "blocked", "reason": "; ".join(missing)}
     started = clock()
     status, failed_before = "failed", False
     for attempt in range(1, extra.retries + 2):
-        code, output, timed_out = run(extra.command, root / extra.cwd, extra.timeout)
+        if remote is not None:
+            code, output, timed_out = remote[1].run(extra.command, str(extra.cwd), extra.timeout)
+            output = f"[ran on {remote[0]}]\n{output}" if output else f"[ran on {remote[0]}]"
+        else:
+            code, output, timed_out = run(extra.command, root / extra.cwd, extra.timeout)
         result.update(attempts=attempt, output=output, exit_code=code)
         if timed_out:
             status = "timeout"

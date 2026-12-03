@@ -5939,26 +5939,45 @@ def servers_view(root: Path, machine: str | None) -> dict[str, Any]:
     """The project's Docker servers and whether each is up, on this computer or a named one. Read-only."""
     from orchestrator import servers
     raw = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
-    chosen = next((m for m in raw if isinstance(m, dict) and m.get("name") == machine), None) if machine and machine != "local" else None
-    if machine and machine != "local" and chosen is None:
+    selected = machine or "local"
+    chosen = next((m for m in raw if isinstance(m, dict) and m.get("name") == selected), None) if selected != "local" else None
+    if selected != "local" and chosen is None:
         raise UIError("That computer isn't set up for servers.")
+    all_machines = server_machines(root)
     shell = servers.shell_for(root, chosen)
     found = servers.find(root)[:8]
     docker = servers.docker_ready(shell) if found else True
     docker_installed = servers.docker_installed(shell, docker=docker) if found else True
     rows = [{**s, "status": servers.status(s, shell, docker=docker), "version": servers.version_info(root, s)} for s in found]
-    online_count = sum(1 for r in rows if docker and r["status"].get("state") == "running")
+    online_by_id: dict[str, set[str]] = {r["id"]: set() for r in rows}
+    for r in rows:
+        if docker and r["status"].get("state") == "running":
+            online_by_id[r["id"]].add(selected)
+    if found and len(all_machines) > 1:
+        for m in all_machines:
+            if m["name"] == selected:
+                continue
+            m_dict = next((x for x in raw if isinstance(x, dict) and x.get("name") == m["name"]), None) if m["name"] != "local" else None
+            m_shell = servers.shell_for(root, m_dict)
+            if not servers.docker_ready(m_shell):
+                continue
+            for s in found:
+                if servers.status(s, m_shell, docker=True).get("state") == "running":
+                    online_by_id[s["id"]].add(m["name"])
+    for r in rows:
+        r["online_machines"] = [m for m in all_machines if m["name"] in online_by_id[r["id"]]]
+    online_count = sum(1 for r in rows if (docker and r["status"].get("state") == "running") or bool(r.get("online_machines")))
     selection = servers.parse_selection(read_json_file(runtime_dir(root) / "project.json").get("servers_for_app"), found,
-                                        [m["name"] for m in server_machines(root)])[0]
-    return {"servers": rows, "machines": server_machines(root), "machine": machine or "local", "docker": docker,
+                                        [m["name"] for m in all_machines])[0]
+    return {"servers": rows, "machines": all_machines, "machine": selected, "docker": docker,
             "docker_installed": docker_installed,
             "any_online": online_count > 0, "online_count": online_count,
             "rule": servers.protected_rule(root), "app": selection}
 
 
-
 def job_test_servers(root: Path) -> dict[str, Any]:
-    """Find stopped, explicitly required containers for per-job tests on this computer."""
+    """Find stopped, explicitly required containers for per-job tests on this computer, and note any running elsewhere."""
+    import shlex
     from orchestrator import servers, test_commands
     config = read_json_file(runtime_dir(root) / "project.json")
     commands, _ = test_commands.parse(config.get("test_commands"), root)
@@ -5966,7 +5985,7 @@ def job_test_servers(root: Path) -> dict[str, Any]:
                        for item in command.requires if item.startswith("container:")})
     missing = [name for name in required if not test_commands.container_running(name)]
     if not missing:
-        return {"missing": [], "servers": [], "unmatched": []}
+        return {"missing": [], "servers": [], "unmatched": [], "available_elsewhere": [], "all_covered_elsewhere": False}
     found = servers.find(root)
     shell = servers.LocalShell(root)
     matches = []
@@ -5977,7 +5996,26 @@ def job_test_servers(root: Path) -> dict[str, Any]:
         if names.intersection(missing):
             covered.update(names.intersection(missing))
             matches.append({"id": server["id"], "name": server["name"], "machine": "local"})
-    return {"missing": missing, "servers": matches, "unmatched": [name for name in missing if name not in covered]}
+    raw_machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
+    available_elsewhere: list[dict[str, str]] = []
+    for m in raw_machines if isinstance(raw_machines, list) else []:
+        if not (isinstance(m, dict) and m.get("execution_mode") == "ssh" and m.get("ssh_target") and m.get("repo_path") and m.get("name")):
+            continue
+        m_shell = servers.shell_for(root, m)
+        if not servers.docker_ready(m_shell):
+            continue
+        for name in missing:
+            code, out, timed_out = m_shell.run(f"docker inspect --format '{{{{.State.Running}}}}' {shlex.quote(name)}", ".", 10)
+            if not timed_out and code == 0 and out.strip() == "true":
+                available_elsewhere.append({"container": name, "machine": str(m["name"]), "label": f"{m['name']} (remote)"})
+    covered_elsewhere = {item["container"] for item in available_elsewhere}
+    return {
+        "missing": missing,
+        "servers": matches,
+        "unmatched": [name for name in missing if name not in covered],
+        "available_elsewhere": available_elsewhere,
+        "all_covered_elsewhere": all(name in covered_elsewhere for name in missing),
+    }
 
 def save_servers_for_app(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     """Which servers are started before a build is sent."""

@@ -214,9 +214,9 @@ console.log(JSON.stringify({{
         self.assertIn('<span class="pill warn">Partial</span>', html)
         self.assertIn("Db stopped", html)
         self.assertIn('class="btn small primary" data-server-action="restart">Restart</button>', html)
-        self.assertIn('<td class="server-service-name">db</td>', html)
+        self.assertIn('<td class="server-service-name" title="db">db</td>', html)
         self.assertIn('<td class="server-service-status"><span class="pill ">Offline</span></td>', html)
-        self.assertIn('<td class="server-service-name">server</td>', html)
+        self.assertIn('<td class="server-service-name" title="server">server</td>', html)
         self.assertIn('<td class="server-service-status"><span class="pill ok">Online</span></td>', html)
         many_script = f"""
 const fs = require("fs"), vm = require("vm");
@@ -233,6 +233,45 @@ console.log(ctx.serverCardHtml({{ docker: true, docker_installed: true, machine:
         self.assertIn('data-show-all="server-services-core">More (4)</button>', many_html)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text(encoding="utf-8")
         self.assertIn("grid-template-columns: minmax(0, 1fr)", css.split(".server-list {")[1].split("}")[0])   # rows fit a narrow card
+
+        other_script = f"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync({str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")!r}, "utf8");
+const ctx = {{ esc: (s) => String(s ?? ""), state: {{ you: {{ role: "owner" }} }} }};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf("const SERVER_STATE ="), src.indexOf("// ---------------------------------------------------------------- signing keys")), ctx);
+const sv = {{ id: "core", dir: "OpenDAoC-Core", file: "compose.profile.yml", services: ["db", "server"], ports: [10300],
+  status: {{ state: "stopped", containers: [] }},
+  online_machines: [{{ name: "mac-mini", label: "mac-mini (remote)" }}] }};
+console.log(ctx.serverCardHtml({{
+  docker: true, docker_installed: true, machine: "local",
+  machines: [{{ name: "local", label: "MacBook (local)" }}, {{ name: "mac-mini", label: "mac-mini (remote)" }}],
+  app: [], servers: [sv], online_count: 1
+}}, true));
+"""
+        other_html = subprocess.run(["node", "-e", other_script], capture_output=True, text=True, check=True).stdout
+        self.assertIn("1 of 1 online", other_html)
+        self.assertIn('<span class="pill ok">Online</span>', other_html)
+        self.assertIn("on mac-mini", other_html)
+        self.assertIn("<dt title=", other_html)
+        self.assertIn("Online on", other_html)
+
+    def test_remote_machine_used_for_testing_when_container_running_elsewhere(self):
+        from orchestrator import test_commands
+        cmd = test_commands.ExtraTestCommand(
+            name="server-smoke", command="pytest tests/smoke.py", tier="per-job",
+            requires=("container:daoc-server",),
+        )
+        fake_shell = FakeShell({"pytest tests/smoke.py": (0, "1 passed")})
+        result = test_commands.run_one(
+            cmd,
+            PACKAGE_ROOT,
+            requirements=lambda reqs, root: ["the daoc-server container isn't running"],
+            remote_finder=lambda reqs, root: ("mac-mini", fake_shell),
+        )
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["machine"], "mac-mini")
+        self.assertIn("[ran on mac-mini]", result["output"])
 
     def test_the_overall_state(self):
         def state(*rows):
@@ -897,7 +936,16 @@ class JobServerReadinessTests(unittest.TestCase):
              patch.object(servers, "find", return_value=found), \
              patch.object(servers, "_labeled_containers", return_value=[{"container_name": "game-server"}]):
             result = server.job_test_servers(Path(tmp))
-        self.assertEqual(result, {"missing": ["game-server"], "servers": [{"id": "game", "name": "Game", "machine": "local"}], "unmatched": []})
+        self.assertEqual(
+            result,
+            {
+                "missing": ["game-server"],
+                "servers": [{"id": "game", "name": "Game", "machine": "local"}],
+                "unmatched": [],
+                "available_elsewhere": [],
+                "all_covered_elsewhere": False,
+            },
+        )
 
     def test_unmatched_container_is_not_presented_as_startable(self):
         from orchestrator.web import server

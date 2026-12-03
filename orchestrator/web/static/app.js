@@ -691,18 +691,33 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
     if (readiness.missing?.length) {
       const names = readiness.missing.map(esc).join(", ");
       const canStart = readiness.servers?.length > 0 && !readiness.unmatched?.length;
-      const message = canStart
-        ? `<p>Some tests need a server that isn't running (${names}). Start it before this job, or continue without it. Tests that need it will be blocked until it is running.</p>`
-        : `<p>Some tests need a server that isn't running (${names}). Orchestrator couldn't match it to a server it can start. You can continue, and those tests will be blocked until it is running.</p>`;
-      const start = await formDialog("Start the server for testing?", message + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Skip and start job</button>` : ""), canStart ? "Start server" : "Continue", { compact: true, allowSkip: canStart });
-      if (!start) return;
-      if (canStart && !start.skip) {
-        if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
-        try {
-          const result = await waitForTask(await api("servers/start-for-job", { method: "POST", body: {} }), { timeoutMs: 20 * 60 * 1000 });
-          if (!result.ok) { toast(result.message || "The server couldn't start.", true); return; }
-        } catch (error) { toast(`Couldn't start the server: ${error.message}`, true); return; }
-        finally { if (button) { button.disabled = false; button.removeAttribute("aria-busy"); } }
+      if (readiness.all_covered_elsewhere && readiness.available_elsewhere?.length) {
+        const elsewhere = [...new Set(readiness.available_elsewhere.map((a) => (a.label || a.machine).replace(/\s*\((?:local|remote)\)$/, "")))].join(", ");
+        const msg = `<p>Required test server (${names}) is offline here, but <strong>Online on ${esc(elsewhere)}</strong>. Tests can run using ${esc(elsewhere)}, or you can start it locally first.</p>`;
+        const choice = await formDialog("Server is online on another machine", msg + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Start locally</button>` : ""), `Use ${elsewhere}`, { compact: true, allowSkip: canStart });
+        if (!choice) return;
+        if (canStart && choice.skip) {
+          if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+          try {
+            const result = await waitForTask(await api("servers/start-for-job", { method: "POST", body: {} }), { timeoutMs: 20 * 60 * 1000 });
+            if (!result.ok) { toast(result.message || "The server couldn't start.", true); return; }
+          } catch (error) { toast(`Couldn't start the server: ${error.message}`, true); return; }
+          finally { if (button) { button.disabled = false; button.removeAttribute("aria-busy"); } }
+        }
+      } else {
+        const message = canStart
+          ? `<p>Some tests need a server that isn't running (${names}). Start it before this job, or continue without it. Tests that need it will be blocked until it is running.</p>`
+          : `<p>Some tests need a server that isn't running (${names}). Orchestrator couldn't match it to a server it can start. You can continue, and those tests will be blocked until it is running.</p>`;
+        const start = await formDialog("Start the server for testing?", message + (canStart ? `<button type="button" class="btn small" data-dialog-skip>Skip and start job</button>` : ""), canStart ? "Start server" : "Continue", { compact: true, allowSkip: canStart });
+        if (!start) return;
+        if (canStart && !start.skip) {
+          if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+          try {
+            const result = await waitForTask(await api("servers/start-for-job", { method: "POST", body: {} }), { timeoutMs: 20 * 60 * 1000 });
+            if (!result.ok) { toast(result.message || "The server couldn't start.", true); return; }
+          } catch (error) { toast(`Couldn't start the server: ${error.message}`, true); return; }
+          finally { if (button) { button.disabled = false; button.removeAttribute("aria-busy"); } }
+        }
       }
     }
   }
@@ -10417,8 +10432,13 @@ const SERVER_STATE = {
   unreachable: ["Error", "bad"],
 };
 
+function serverMachineShortLabel(m) {
+  return String(m?.label || m?.name || "").replace(/\s*\((?:local|remote)\)$/i, "").trim();
+}
+
 function serverStatusPill(sv, dockerOff) {
   const st = sv?.status || { state: "unreachable", containers: [] };
+  if ((!dockerOff && st.state === "running") || (sv?.online_machines || []).length > 0) return SERVER_STATE.running;
   if (st.state === "unreachable") return SERVER_STATE.unreachable;
   if (dockerOff) return SERVER_STATE["docker-off"];
   return SERVER_STATE[st.state] || ["Unknown", ""];
@@ -10446,7 +10466,12 @@ function pickDefaultServer(view) {
     || list[0];
 }
 
-function serverRowNote(sv, st, { dockerOff, dockerMissing, onSend }) {
+function serverRowNote(sv, st, { dockerOff, dockerMissing, onSend, machine = "local", machineCount = 1 }) {
+  const onlineMachines = sv?.online_machines || [];
+  const onlineNames = onlineMachines.map(serverMachineShortLabel).filter(Boolean);
+  const showMachines = onlineNames.length > 0 && (machineCount > 1 || !onlineMachines.some((m) => m.name === machine));
+  const onText = showMachines ? `on ${onlineNames.join(", ")}` : "";
+  if (onText) return onSend ? `${onText} · Auto-starts for builds` : onText;
   if (dockerMissing) return "Docker isn't installed";
   if (st.state === "unreachable") return st.message || "Host unreachable";
   if (dockerOff) return "Docker is off";
@@ -10504,8 +10529,8 @@ function serverServicesTableHtml(sv, st, dockerOff) {
       : ["Offline", ""];
     const desc = serverServiceDesc(c, dockerOff);
     return `<tr${i >= 5 ? " hidden" : ""}>
-      <td class="server-service-name">${esc(c.service)}</td>
-      <td class="server-service-desc muted t-secondary">${esc(desc)}</td>
+      <td class="server-service-name" title="${esc(c.service)}">${esc(c.service)}</td>
+      <td class="server-service-desc muted t-secondary" title="${esc(desc)}">${esc(desc)}</td>
       <td class="server-service-status"><span class="pill ${tone}">${esc(label)}</span></td>
     </tr>`;
   }).join("");
@@ -10541,6 +10566,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
     ver.ref ? ["Code", `<code class="mono">${esc(ver.ref)}</code>${ver.branch ? ` on <span class="mono">${esc(ver.branch)}</span>` : ""}`,
       "The version of the server's code that is running (its latest tag, commits since, and branch)."] : null,
     machines.length > 1 ? ["Host machine", esc(whereLabel), "The host machine this server runs on. Change it under Details."] : null,
+    (sv.online_machines || []).length ? ["Online on", sv.online_machines.map((m) => esc(m.label || m.name)).join(", "), "Available computers where this server is currently running."] : null,
   ].filter(Boolean);
   const factsHtml = facts.length ? `<dl class="server-facts">${facts.map(([k, v, why]) =>
     `<dt title="${esc(why)}">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
@@ -10555,7 +10581,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
           : `<button type="button" class="btn small primary" data-server-action="start">Launch server</button>`)
     : "";
   const name = serverLabel(sv);
-  const note = serverRowNote(sv, st, { dockerOff, dockerMissing, onSend });
+  const note = serverRowNote(sv, st, { dockerOff, dockerMissing, onSend, machine: view.machine || "local", machineCount: machines.length });
   return `<details class="fold server-item" data-server="${esc(sv.id)}"${open ? " open" : ""}>
     <summary class="server-row">
       <div class="server-row-main">
@@ -10596,7 +10622,7 @@ function serverListHtml(view, { openIds = null, detailsOpenIds = null, detailsOp
 function serverCardHtml(view, canSend, open = false, { openIds = null, detailsOpenIds = null } = {}) {
   if (!view?.servers?.length) return "";
   const dockerOff = view.docker === false;
-  const onlineCount = dockerOff ? 0 : view.servers.filter((x) => x.status?.state === "running").length;
+  const onlineCount = view.online_count ?? view.servers.filter((x) => (!dockerOff && x.status?.state === "running") || (x.online_machines || []).length > 0).length;
   const renderedView = { ...view, _canSend: canSend };
   return `<div class="server-card-wrap">
     <div class="card-h">

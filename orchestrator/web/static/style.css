@@ -4085,13 +4085,13 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .server-row-chevron { flex: 0 0 auto; color: var(--muted); transition: transform var(--motion-fast) ease; }
 .server-item[open] > .server-row { border-bottom: 1px solid var(--border); background: var(--panel-2); }
 .server-item[open] > .server-row .server-row-chevron { transform: rotate(90deg); }
-.server-item-body { padding: var(--space-3); min-width: 0; }
+.server-item-body { padding: var(--space-3); min-width: 0; overflow: hidden; }
 .server-ports { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .server-ports code { padding: var(--space-0) var(--space-1-5); border-radius: var(--r-xs); background: var(--panel-2); border: 1px solid var(--border); }
-.server-row .pill { flex: 0 0 auto; background: transparent; border: 0; padding: 0; font-weight: var(--weight-medium); }
-.server-row .pill.ok { color: var(--ok); }
-.server-row .pill.warn { color: var(--warn); }
-.server-row .pill.bad { color: var(--bad); }
+.server-row .pill, .server-service-status .pill { flex: 0 0 auto; background: transparent; border: 0; padding: 0; font-weight: var(--weight-medium); }
+.server-row .pill.ok, .server-service-status .pill.ok { color: var(--ok); }
+.server-row .pill.warn, .server-service-status .pill.warn { color: var(--warn); }
+.server-row .pill.bad, .server-service-status .pill.bad { color: var(--bad); }
 .server-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0;
   font-size: var(--type-secondary); }
 .server-facts dt { color: var(--muted); cursor: help; }
@@ -4101,9 +4101,9 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .server-services-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--type-secondary); }
 .server-services-table td { padding: var(--space-1) 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .server-services-table tr:last-child td { border-bottom: 0; }
-.server-service-name { width: 32%; font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-2); }
+.server-service-name { width: 26%; font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-2); }
 .server-service-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-2); }
-.server-service-status { width: 1%; white-space: nowrap; text-align: right; }
+.server-service-status { width: 3.75rem; white-space: nowrap; text-align: right; }
 .server-services-more { justify-self: start; }
 .part-list { list-style: none; margin: 0; display: grid; gap: var(--space-2); }
 .part-list:not(.card-b) { padding: 0; }
