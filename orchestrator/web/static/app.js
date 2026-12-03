@@ -13001,15 +13001,15 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
   if (collapsed) {
     return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2>${prdStatusPill(sections)}<a class="btn small ghost icon-only product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-external"/></svg></a></summary>
       <div class="card-b stack gap-8">
-        <p class="product-pitch" data-expandable="${PRD_PITCH_LINES_PX}" data-expandable-slack="0">${esc(prdSnippet(lead.body, Infinity))}</p>
-        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}</div>
+        <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
+        <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span><a class="btn small" href="#/product">View PRD</a></div>
       </div></details></section>`;
   }
   return `<section class="card mb-16" id="product-strip"><div class="card-h"><h2><a class="card-title-link" href="#/product">Product</a></h2>${prdStatusPill(sections)}</div>
     <div class="card-b stack gap-8">
-      <p class="product-pitch" data-expandable="${PRD_PITCH_LINES_PX}" data-expandable-slack="0">${esc(prdSnippet(lead.body, Infinity))}</p>
+      <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
       ${still ? `<p class="muted t-secondary m-0">${esc(still)}</p>` : ""}
-      <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}${missing.length ? `<span class="spacer"></span><a class="btn small" href="#/product">Finish it</a>` : ""}</div>
+      <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span><a class="btn small" href="#/product">${missing.length ? "Finish it" : "View PRD"}</a></div>
     </div></section>`;
 }
 

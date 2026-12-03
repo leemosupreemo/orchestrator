@@ -19,9 +19,10 @@ class ProductCardTests(unittest.TestCase):
         self.assertIn('id="i-external"', SPRITE)
         self.assertIn(".fold > summary.card-h .product-open, .fold > summary.card-h > .more { margin-left: auto; }", CSS)
 
-    def test_the_pitch_is_whole_and_folds_behind_show_more_in_both_states(self):
-        self.assertEqual(STRIP.count('data-expandable="${PRD_PITCH_LINES_PX}" data-expandable-slack="0"'), 2)
+    def test_the_pitch_is_whole_and_shows_view_prd_button_in_both_states(self):
+        self.assertNotIn("data-expandable=", STRIP)
         self.assertEqual(STRIP.count("prdSnippet(lead.body, Infinity)"), 2)
+        self.assertIn(">View PRD</a>", STRIP)
         self.assertNotIn("prdSnippet(lead.body))", STRIP)  # no more cut at 180 characters
 
     def test_short_blocks_can_skip_the_expandable_tolerance_and_a_closed_fold_wires_when_opened(self):
