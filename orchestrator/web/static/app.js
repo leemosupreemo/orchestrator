@@ -10457,7 +10457,8 @@ function serverMachineShortLabel(m) {
 
 function serverStatusPill(sv, dockerOff) {
   const st = sv?.status || { state: "unreachable", containers: [] };
-  if ((!dockerOff && st.state === "running") || (sv?.online_machines || []).length > 0) return SERVER_STATE.running;
+  if (!dockerOff && st.state === "running") return SERVER_STATE.running;
+  if ((sv?.online_machines || []).length > 0) return ["Online elsewhere", "ok"];
   if (st.state === "unreachable") return SERVER_STATE.unreachable;
   if (dockerOff) return SERVER_STATE["docker-off"];
   return SERVER_STATE[st.state] || ["Unknown", ""];
@@ -10611,6 +10612,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
       <svg class="icon icon-sm server-row-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
     </summary>
     <div class="server-item-body stack gap-12">
+      ${machines.length > 1 ? `<p class="muted t-secondary m-0">Services on ${esc(serverMachineShortLabel(machines.find((m) => m.name === view.machine)) || whereLabel)}</p>` : ""}
       ${serverServicesTableHtml(sv, st, dockerOff)}
       ${actionButtons ? `<div class="row gap-8 align-center wrap">${actionButtons}</div>` : ""}
       <details class="server-details"${detailsOpen ? " open" : ""}><summary class="muted t-secondary">Details</summary>

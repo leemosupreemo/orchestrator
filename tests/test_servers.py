@@ -251,7 +251,9 @@ console.log(ctx.serverCardHtml({{
 """
         other_html = subprocess.run(["node", "-e", other_script], capture_output=True, text=True, check=True).stdout
         self.assertIn("1 of 1 online", other_html)
-        self.assertIn('<span class="pill ok">Online</span>', other_html)
+        self.assertIn('<span class="pill ok">Online elsewhere</span>', other_html)
+        self.assertIn("Services on MacBook", other_html)
+        self.assertIn("not started", other_html)
         self.assertIn("on mac-mini", other_html)
         self.assertIn("<dt title=", other_html)
         self.assertIn("Online on", other_html)
