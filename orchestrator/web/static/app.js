@@ -1947,7 +1947,7 @@ function renderMachinePicker(select, machines, current) {
   const active = machines.find((m) => m.id === current) || machines[0];
   const trigger = picker.querySelector(".machine-picker-trigger");
   const menu = picker.querySelector(".machine-picker-menu");
-  const triggerHtml = `<span class="machine-dot ${active?.reachable ? "ok" : "bad"}" aria-hidden="true"></span><span class="machine-picker-name">${esc(active?.name || "")}${active && !active.reachable ? " (offline)" : ""}</span><span class="machine-picker-caret" aria-hidden="true">▾</span>`;
+  const triggerHtml = `<span class="machine-dot ${active?.reachable ? "ok" : "bad"}" aria-hidden="true"></span><span class="machine-picker-name">${esc(active?.name || "")}${active && !active.reachable ? " (offline)" : ""}</span><span class="machine-picker-caret" aria-hidden="true"></span>`;
   if (trigger.dataset.html !== triggerHtml) { trigger.innerHTML = triggerHtml; trigger.dataset.html = triggerHtml; }
   const menuHtml = machines.map((m) => `<button type="button" role="option" class="machine-picker-item${m.id === current ? " is-selected" : ""}" aria-selected="${m.id === current ? "true" : "false"}" data-machine-value="${esc(m.id)}"><span class="machine-dot ${m.reachable ? "ok" : "bad"}" aria-hidden="true"></span><span class="machine-picker-name">${esc(m.name)}${m.reachable ? "" : " (offline)"}</span></button>`).join("")
     + `<div class="machine-picker-divider"></div><button type="button" role="option" class="machine-picker-item machine-picker-manage" data-machine-value="__manage__">💻 Manage computers...</button>`;
