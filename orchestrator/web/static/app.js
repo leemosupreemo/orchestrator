@@ -5188,7 +5188,7 @@ const HOME_JOBS_SHOWN = 10;
 
 function homeHealthIndicator(s) {
   const icon = (ready, optional = false) => `<span class="home-health-icon${optional ? " home-health-icon-optional" : ""}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path${optional ? ` stroke="url(#home-health-half)"` : ""} d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="${ready ? "m9 12 2 2 4-4" : "M12 8v5m0 4h.01"}"/></svg></span>`;
-  if (!s?.items) return `<details class="home-health-inline home-health-yellow"><summary class="home-health-trigger" title="System health: status unavailable. Tap for details." aria-label="System health: status unavailable">${icon(false)}</summary><div class="home-health-popover"><strong>System health</strong><p>Setup checks could not be loaded. Reload Home to try again.</p></div></details>`;
+  if (!s?.items) return `<details class="home-health-inline home-health-yellow"><summary class="home-health-trigger" title="System health: status unavailable. Tap for details." aria-label="System health: status unavailable">${icon(false)}</summary><div class="home-health-popover"><div class="home-health-popover-head"><strong>Setup</strong><span>System health</span></div><p>Setup checks could not be loaded. Reload Home to try again.</p></div></details>`;
   const required = s.items.filter(item => item.required);
   const missing = required.filter(item => !item.done);
   const optional = s.items.filter(item => !item.required);
@@ -5199,7 +5199,7 @@ function homeHealthIndicator(s) {
     : optionalMissing.length ? `All ${s.required_total} required items are ready · ${optionalMissing.length} optional to review` : "All required setup is ready";
   return `<details class="home-health-inline home-health-${tone}">
     <summary class="home-health-trigger" title="System health: ${esc(status)}${optionalMissing.length ? `; ${optionalMissing.length} optional items available` : ""}. Tap for details." aria-label="System health: ${esc(status)}">${icon(!missing.length, !missing.length && optionalMissing.length > 0)}</summary>
-    <div class="home-health-popover"><div class="home-health-popover-head"><strong>System health</strong><span>${esc(summary)}</span></div>
+    <div class="home-health-popover"><div class="home-health-popover-head"><strong>Setup</strong><span>System health · ${esc(summary)}</span></div>
       <div data-copy-slot>${setupCopyCardHtml()}</div>
       <div class="home-health-section"><h3>Required · ${required.length - missing.length}/${required.length} ready</h3>${required.length ? required.map(setupItem).join("") : `<p class="home-health-ready">No required setup items.</p>`}</div>
       ${optional.length ? `<div class="home-health-section home-health-optional"><h3>Optional · ${optional.length - optionalMissing.length}/${optional.length} ready</h3>${optional.map(setupItem).join("")}</div>` : ""}
