@@ -45,7 +45,10 @@ def _job_text(job: dict[str, Any] | None) -> str:
         str(job.get("spec") or ""),
         str(job.get("vibe") or ""),
     ]
-    return "\n".join(p for p in parts if p)
+    raw = "\n".join(p for p in parts if p)
+    # Strip orchestrator's own "Anything left open" boilerplate (which mentions "UX details")
+    # so non-UI requests are not misclassified as UI jobs.
+    return re.sub(r"\n*##\s+Anything left open\b.*?(?=\n+###\s|\Z)", "", raw, flags=re.DOTALL)
 
 
 def is_ui_job(
@@ -168,19 +171,22 @@ def _render_standard(root: Path) -> str:
     )
 
 
-def ensure_standard(root: Path, configured: str = "") -> tuple[str, str]:
+def ensure_standard(root: Path, configured: str = "", *, write: bool = True) -> tuple[str, str]:
     """Return existing design standard or atomically create ``docs/design-system.md`` if missing.
 
     Uses ``O_CREAT | O_EXCL`` so parallel jobs never overwrite or produce conflicting standards.
+    When ``write`` is False, renders the standard in-memory without modifying the working tree.
     """
     rel, text = discover(root, configured)
     if rel:
         return rel, text
+    content = _render_standard(root)
+    if not write:
+        return CANONICAL_PATH, content[:MAX_CONTEXT_CHARS]
     target = (root / CANONICAL_PATH).resolve()
     if not target.is_relative_to(root.resolve()):
         return "", ""
     target.parent.mkdir(parents=True, exist_ok=True)
-    content = _render_standard(root)
     try:
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -216,7 +222,7 @@ def context_block(
     if job is not None or changed_files is not None:
         if not is_ui_job(root, job=job, changed_files=changed_files):
             return ""
-    rel, text = ensure_standard(root, configured)
+    rel, text = ensure_standard(root, configured, write=(audience == "builder"))
     if not rel or not text:
         return ""
     trimmed = text[:MAX_CONTEXT_CHARS].rstrip()

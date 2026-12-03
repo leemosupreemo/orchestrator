@@ -50,18 +50,28 @@ class TestDesignSystem(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             job = {"title": "Create initial settings page", "summary": "Build UI settings screen"}
-            block = design_system.context_block(root, "planner", job=job)
+            planner_block = design_system.context_block(root, "planner", job=job)
+            self.assertIn("Identify relevant design conventions and reusable components", planner_block)
+            self.assertFalse((root / "docs" / "design-system.md").exists())
 
+            builder_block = design_system.context_block(root, "builder", job=job)
             generated = root / "docs" / "design-system.md"
             self.assertTrue(generated.exists())
             content = generated.read_text(encoding="utf-8")
             self.assertIn("New project:", content)
-            self.assertIn("Identify relevant design conventions and reusable components", block)
+            self.assertIn("Reuse existing components, tokens, and patterns.", builder_block)
 
     def test_non_ui_job_is_unaffected_and_does_not_create_standard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            job = {"title": "Fix database retry backoff", "summary": "Exponential backoff in sync worker"}
+            job = {
+                "title": "Fix database retry backoff",
+                "summary": (
+                    "Exponential backoff in sync worker\n\n"
+                    "## Anything left open\n"
+                    "Where the request doesn't say (approach, UX details, naming, libraries), pick the most conventional option."
+                ),
+            }
             block = design_system.context_block(root, "builder", job=job)
 
             self.assertEqual(block, "")

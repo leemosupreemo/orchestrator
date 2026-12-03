@@ -415,7 +415,7 @@ def job_review(job_path: Path) -> int:
     try:
         from orchestrator import design_system
         if not conventions[0]:
-            conventions = design_system.ensure_standard(ROOT, cfg["conventions"])
+            conventions = design_system.ensure_standard(ROOT, cfg["conventions"], write=False)
         _, precedence_note = design_system.design_precedence(job)
     except Exception:
         pass
