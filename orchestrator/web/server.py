@@ -5924,6 +5924,35 @@ def signing_find(root: Path, platform: str) -> dict[str, Any]:
     return {"platform": platform, "computers": computers}
 
 
+def diagnose_project_sync(root: Path) -> dict[str, Any]:
+    """Inspect Git connectivity without modifying project files or remote references."""
+    local = state_ref._git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no", timeout=20)
+    if local.returncode:
+        error = state_ref._words(local) or "Local repository check failed."
+        return {"ok": False, "error": error,
+                "advice": "The local repository check timed out. Check that its folder is available on this computer." if local.returncode == 124 else sync_health.advice(error)}
+    git_path = state_ref._git(root, "rev-parse", "--git-path", "FETCH_HEAD", timeout=10)
+    if git_path.returncode == 0:
+        path = git_path.stdout.decode("utf-8", "replace").strip()
+        try:
+            check = subprocess.run([sys.executable, "-c", "import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.read_bytes() if p.exists() else None", path],
+                                   cwd=str(root), capture_output=True, timeout=10)
+            if check.returncode:
+                error = sync_health._clean(check.stderr.decode("utf-8", "replace"))
+                return {"ok": False, "error": error, "advice": sync_health.advice(error)}
+        except (OSError, subprocess.TimeoutExpired):
+            return {"ok": False, "error": "Could not read the repository's FETCH_HEAD.",
+                    "advice": "Check that the project folder is available on this computer, then retry."}
+    remote = state_ref.remote_url(root)
+    if not remote:
+        return {"ok": False, "error": "This project has no origin repository configured.",
+                "advice": "Check Git setup for this project."}
+    result = state_ref._git(root, "ls-remote", "origin", state_ref.REF, timeout=30)
+    error = state_ref._words(result) if result.returncode else ""
+    return {"ok": result.returncode == 0, "error": error,
+            "advice": sync_health.advice(error) if error else "The repository can be reached. Sync will retry automatically."}
+
+
 def server_machines(root: Path) -> list[dict[str, Any]]:
     """Computers a server can be managed on: this one, and any SSH machine that has an address and a project folder."""
     machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", [])
@@ -10528,6 +10557,18 @@ class UIHandler(BaseHTTPRequestHandler):
                 self._json(result)
                 if result.get("ok") and result.get("restart"):
                     _trigger_ui_restart(self.server)
+        elif method == "POST" and parts == ["sync-health", "diagnose"]:
+            self._require_owner("diagnose project sync")
+            requested = _text(self._body(), "project", required=True, limit=4096)
+            roots = {str(path): path for path in product_sync.project_roots(root)}
+            if requested not in roots:
+                raise UIError("That project is not available on this computer.")
+            project = roots[requested]
+            def check_sync():
+                result = diagnose_project_sync(project)
+                self.server.wake_state_sync()
+                return result
+            self._json({"task": self.server.tasks.start(check_sync)}, HTTPStatus.ACCEPTED)
         elif method == "GET" and parts == ["sync-health"]:
             # Is this computer keeping the others up to date? Failures past the grace period, with what to do (Home banner)
             ov = sync_health.overview() if account.load_machine() else {"problems": [], "channels": []}

@@ -419,15 +419,19 @@ def run_round(root: Path | None, running: set[str] | None = None) -> int:
     from orchestrator import product_sync
     name = product_sync.computer_name()
     results = []
+    project_results = {}
     for path in product_sync.project_roots(root):
         try:
             result = sync_project(path, name=name, running=running)
             results.append(result["outcome"])
+            project_results[str(path)] = result["outcome"]
             if result["moved"] or result["archived"]:
                 print(f"  From another computer: moved {', '.join(result['moved']) or 'none'}; archived or restored "
                       f"{', '.join(result['archived']) or 'none'}", flush=True)
         except Exception as exc:  # offline, no rights: that project waits, the others go on
             results.append(f"error: {exc}")
+            project_results[str(path)] = results[-1]
+    sync_health.record_projects("shared_jobs", project_results)
     failed = [r.removeprefix("error: ") for r in results if r.startswith("error:")]
     if any(r not in ("off", "no remote") for r in results):
         sync_health.record("shared_jobs", not failed, failed[0] if failed else "")

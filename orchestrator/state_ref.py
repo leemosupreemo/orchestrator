@@ -32,7 +32,7 @@ _ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
         "GIT_AUTHOR_NAME": "Orchestrator", "GIT_AUTHOR_EMAIL": "orchestrator@localhost",
         "GIT_COMMITTER_NAME": "Orchestrator", "GIT_COMMITTER_EMAIL": "orchestrator@localhost"}
 COMPUTER_TRAILER = "Orchestrator-Computer"
-_REJECTED = ("[rejected]", "non-fast-forward", "fetch first", "stale info", "cannot lock ref", "[remote rejected]")
+_CONCURRENT = ("non-fast-forward", "fetch first", "stale info", "(rejected - fetch first)", "(rejected - non-fast-forward)")
 
 
 class StateRefError(RuntimeError):
@@ -53,7 +53,7 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None, timeout: int
 
 def _words(res: subprocess.CompletedProcess) -> str:
     text = (res.stderr or res.stdout or b"").decode("utf-8", "replace").strip()
-    return re.sub(r"(https?://)[^/@\s]+@", r"\1", text)[-300:]  # never a token from a remote URL
+    return re.sub(r"((?:https?|ssh)://)[^/@\s]+@", r"\1", text)[:4000]  # never a token from a remote URL
 
 
 def remote_url(repo: Path) -> str:
@@ -69,7 +69,7 @@ def fetch(repo: Path) -> str | None:
         if "couldn't find remote ref" in words.lower():
             _git(repo, "update-ref", "-d", TRACKING_REF)
             return None
-        raise StateRefError(words or "git fetch failed")
+        raise StateRefError("fetch: " + (words or "git fetch failed"))
     sha = _git(repo, "rev-parse", "--verify", "--quiet", TRACKING_REF).stdout.decode().strip()
     return sha or None
 
@@ -117,26 +117,26 @@ def commit(repo: Path, parent: str | None, changes: dict[str, bytes | None], mes
         if parent:
             res = _git(repo, "read-tree", parent, env=env)
             if res.returncode != 0:
-                raise StateRefError(_words(res))
+                raise StateRefError("commit: " + (_words(res) or "git index operation failed"))
         for path, content in changes.items():
             if content is None:
                 _git(repo, "update-index", "--force-remove", "--", path, env=env)
                 continue
             blob = _git(repo, "hash-object", "-w", "--stdin", data=content)
             if blob.returncode != 0:
-                raise StateRefError(_words(blob))
+                raise StateRefError("commit: " + (_words(blob) or "git could not write a blob"))
             res = _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob.stdout.decode().strip()},{path}", env=env)
             if res.returncode != 0:
-                raise StateRefError(_words(res))
+                raise StateRefError("commit: " + (_words(res) or "git index operation failed"))
         tree = _git(repo, "write-tree", env=env)
         if tree.returncode != 0:
-            raise StateRefError(_words(tree))
+            raise StateRefError("commit: " + (_words(tree) or "git could not write the tree"))
     args = ["commit-tree", tree.stdout.decode().strip(), "-m", f"{message}\n\n{COMPUTER_TRAILER}: {computer_name}"]
     if parent:
         args[2:2] = ["-p", parent]
     made = _git(repo, *args)
     if made.returncode != 0:
-        raise StateRefError(_words(made))
+        raise StateRefError("commit: " + (_words(made) or "git could not create the commit"))
     return made.stdout.decode().strip()
 
 
@@ -149,9 +149,9 @@ def push(repo: Path, sha: str) -> bool:
         _record_push(repo, sha)
         return True
     words = _words(res) + (res.stdout or b"").decode("utf-8", "replace")
-    if any(marker in words for marker in _REJECTED):
+    if "[remote rejected]" not in words.lower() and any(marker in words.lower() for marker in _CONCURRENT):
         return False
-    raise StateRefError(_words(res) or "git push failed")
+    raise StateRefError("push: " + (_words(res) or "git push failed"))
 
 
 # ---- consent: on by default; the person can stop each kind per project (see SHARE_BY_DEFAULT)

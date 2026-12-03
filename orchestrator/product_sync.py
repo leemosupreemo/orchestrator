@@ -260,6 +260,7 @@ def sync_all(root: Path | None = None) -> dict[str, str]:
 def run_round(root: Path | None) -> int:
     """One scheduled round for the server's thread; records how it went for the sync-problems notice on Home."""
     results = sync_all(root)
+    sync_health.record_projects("product", results)
     failed = [text.removeprefix("error: ") for text in results.values() if text.startswith("error:")]
     if any(text not in ("off", "no remote") for text in results.values()):
         sync_health.record("product", not failed, failed[0] if failed else "")
