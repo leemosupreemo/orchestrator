@@ -53,7 +53,7 @@ const sections = (filledCount, bodies = {}) => JSON.parse(process.argv[2]).map((
         self.assertIn("Partially completed", html)
         self.assertIn('class="pill partial"', html)
         self.assertIn("3 of 6 sections filled in. Still to fill in: Look and feel, What to exclude, Success measures.", html)
-        self.assertIn('class="product-pitch" href="#/product"', html)
+        self.assertIn('<p class="product-pitch"', html)
         self.assertIn("A word game for two friends.", html)
         self.assertIn(">Finish it</a>", html)
         self.assertIn("Last updated", html)

@@ -1101,7 +1101,7 @@ class ProductStripTests(unittest.TestCase):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         strip = js[js.index("function productStripHtml"):js.index("pages.product =")]  # every state of the card
         self.assertIn('<h2><a class="card-title-link" href="#/product">Product</a></h2>', strip)
-        self.assertIn('<a class="product-pitch" href="#/product"', strip)
+        self.assertIn('<p class="product-pitch"', strip)
         self.assertNotIn(">Open</a>", strip)  # no separate Open link
 
     def test_model_choices_are_inside_ai_steps_and_automatic_ai_settings(self):
@@ -5581,7 +5581,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertLess(home.index("productStripHtml(product"), home.index('class="job-table"'))  # toward the top of the main screen
         self.assertIn('"#/product"', self.js)
         self.assertIn('<script src="markdown.js">', self.html)
-        self.assertIn('class="product-pitch" href="#/product"', self.js)  # the home strip opens the document
+        self.assertIn('class="product-pitch"', self.js)
         self.assertNotIn("Product requirements ready", self.js)  # the new-project result goes straight to setup instead
         self.assertIn('href="#/checkup">Set up this project', self.js)
         self.assertIn("How do I get better plans?", self.js)
