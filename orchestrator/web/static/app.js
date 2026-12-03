@@ -5322,11 +5322,13 @@ function homeGroupHtml(group, { open = false, hidden = false, number = null } = 
   const { root, members, attention } = group;
   if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, number });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const note = [root.outcome ? `${root.outcome.done} of ${root.outcome.required} required parts complete` : "",
-    attention ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");
+  const partsNote = root.outcome?.required > 0
+    ? `${root.outcome.done} of ${root.outcome.required} required parts complete`
+    : (members.length ? `${members.length} sub-job${members.length === 1 ? "" : "s"}` : "");
+  const note = [partsNote, attention ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
   const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
-      <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">Archived${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
+      <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${job === root ? "Parent archived" : "Archived"}${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
       <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div>
       <div class="col-date"><span class="date-relative">${esc(ago(job.updated))}</span></div></a>`;
   const archivable = members.filter(({ job }) => !job.archived && !job.active_run);
