@@ -10447,15 +10447,15 @@ function pickDefaultServer(view) {
 
 // A project with more than one server lists them all, each with its status; the row picked is the one the card's facts
 // and buttons are for. Rows, not a menu: the names are long and the card is narrow.
-function serverListHtml(view, chosenId) {
+function serverListHtml(view, chosenId, dockerOff = false) {
   return `<ul class="server-list" role="radiogroup" aria-label="Servers">${view.servers.map((x) => {
-    const [label, tone] = serverStatusPill(x, view.docker === false);
+    const [label, tone] = serverStatusPill(x, dockerOff);
     const chosen = x.id === chosenId;
     const builds = (view.app || []).some((a) => a.id === x.id && a.machine === view.machine);
     return `<li><button type="button" class="server-row${chosen ? " is-chosen" : ""}" role="radio" aria-checked="${chosen}" data-server-pick="${esc(x.id)}">
       <span class="server-row-name" title="${esc(serverLabel(x))}">${esc(serverLabel(x))}</span>
       ${builds ? `<span class="pill" title="Starts automatically before a build or test run">Auto-starts for builds</span>` : ""}
-      <span class="pill ${tone}">${esc(label)}</span></button></li>`;
+      <span class="pill ${tone}">${esc(label)}</span></button>${serverServicesTableHtml(x, x.status || {}, dockerOff)}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -10474,7 +10474,7 @@ function serverServiceDesc(c, dockerOff) {
   return parts.join(" · ") || "Docker service";
 }
 
-function serverServicesTableHtml(sv, st, dockerOff, several = false) {
+function serverServicesTableHtml(sv, st, dockerOff) {
   const byName = new Map();
   for (const name of (sv.services || [])) {
     if (name && !byName.has(name)) byName.set(name, { service: name, state: "not created", health: "", ports: [], image: "" });
@@ -10500,7 +10500,6 @@ function serverServicesTableHtml(sv, st, dockerOff, several = false) {
     </tr>`;
   }).join("");
   return `<div class="server-services-wrap">
-    ${several ? `<div class="muted t-secondary">Services in <strong>${esc(serverLabel(sv))}</strong></div>` : ""}
     <table class="server-services-table" id="${tableId}" aria-label="Services"><tbody>${rows}</tbody></table>
     ${items.length > 5 ? `<button type="button" class="btn small ghost server-services-more" data-show-all="${tableId}">More (${items.length - 5})</button>` : ""}
   </div>`;
@@ -10574,8 +10573,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     </div>
     <div class="card-b stack gap-12">
       <div class="stack gap-4 server-summary">
-        ${several ? serverListHtml(view, sv.id) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>`}
-        ${serverServicesTableHtml(sv, st, dockerOff, several)}
+        ${several ? serverListHtml(view, sv.id, dockerOff) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>${serverServicesTableHtml(sv, st, dockerOff)}`}
         ${factsHtml}
         ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
       </div>
