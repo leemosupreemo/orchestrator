@@ -10418,7 +10418,7 @@ function serverStatusPill(sv, dockerOff) {
   if (st.state === "partial") {
     const running = (st.containers || []).filter((c) => c.state === "running").length;
     const total = Math.max((sv.services || []).length, (st.containers || []).length);
-    return [total > 0 ? `${running} of ${total} services` : "Some services up", "warn"];
+    return [total > 0 ? `${running} of ${total} up` : "Some services up", "warn"];
   }
   return SERVER_STATE[st.state] || [st.state || "Unknown", ""];
 }
@@ -10474,7 +10474,7 @@ function serverServiceDesc(c, dockerOff) {
   return parts.join(" · ") || "Docker service";
 }
 
-function serverServicesTableHtml(sv, st, dockerOff) {
+function serverServicesTableHtml(sv, st, dockerOff, several = false) {
   const byName = new Map();
   for (const name of (sv.services || [])) {
     if (name && !byName.has(name)) byName.set(name, { service: name, state: "not created", health: "", ports: [], image: "" });
@@ -10500,6 +10500,7 @@ function serverServicesTableHtml(sv, st, dockerOff) {
     </tr>`;
   }).join("");
   return `<div class="server-services-wrap">
+    ${several ? `<div class="muted t-secondary">Services in <strong>${esc(serverLabel(sv))}</strong></div>` : ""}
     <table class="server-services-table" id="${tableId}" aria-label="Services"><tbody>${rows}</tbody></table>
     ${items.length > 5 ? `<button type="button" class="btn small ghost server-services-more" data-show-all="${tableId}">More (${items.length - 5})</button>` : ""}
   </div>`;
@@ -10574,7 +10575,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     <div class="card-b stack gap-12">
       <div class="stack gap-4 server-summary">
         ${several ? serverListHtml(view, sv.id) : `<div class="row gap-8 align-center flex-wrap"><strong>${esc(serverLabel(sv))}</strong>${buildsPill}</div>`}
-        ${serverServicesTableHtml(sv, st, dockerOff)}
+        ${serverServicesTableHtml(sv, st, dockerOff, several)}
         ${factsHtml}
         ${hint ? `<p class="muted t-secondary m-0">${esc(hint)}</p>` : ""}
       </div>
