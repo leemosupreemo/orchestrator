@@ -210,6 +210,13 @@ _ROLE_RULES = {
 }
 
 
+_CONCISE_COPY_RULES = (
+    "Concise copy: use the fewest words that communicate the meaning; don't explain what placement, "
+    "icons, or surrounding UI already communicate; use established product terminology; default to "
+    "progressive disclosure; remove unnecessary headings, descriptions, badges, and helper text."
+)
+
+
 def context_block(
     root: Path,
     audience: str = "planner",
@@ -233,6 +240,7 @@ def context_block(
     return (
         f"\n\n## Design system (source of truth, `{rel}`)\n"
         f"{role_rule}\n"
+        f"{_CONCISE_COPY_RULES}\n"
         f"Precedence: {precedence_rule}\n\n"
         f"{trimmed}\n"
     )

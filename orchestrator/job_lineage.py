@@ -191,14 +191,20 @@ def context(runtime: Path, job: dict[str, Any]) -> tuple[str, dict[str, Any] | N
         return f"{title}\n" + "".join(f"- {line}\n" for line in lines) if lines else ""
 
     spec = _spec(parent)
+    purpose_lines = []
+    for label, value in (("Parent intent", spec.get("intent")), ("Expected outcome", spec.get("expected_outcome"))):
+        text = str(value or "").strip()
+        if text:
+            purpose_lines.append(f"{label}: {text[:240]}")
+    purpose = "".join(f"{line}\n" for line in purpose_lines)
     head = (f"### FROM THE JOB THIS IS PART OF ###\n"
             f"This job is one part of \"{parent.get('title') or parent_id(job)}\". Plan and build only this part; the "
-            f"job's other parts are planned separately.\n")
+            f"job's other parts are planned separately.\n"
+            f"{purpose}")
     required = (section("Must not be built (non-goals, from every job above this one):", non_goals)
                 + section("Constraints:", constraints)
                 + section("This part owns these requirements (plan it so each is met):", owned))
     optional = [
-        "".join(f"{label}: {value}\n" for label, value in (("Intent", spec.get("intent")), ("Expected outcome", spec.get("expected_outcome"))) if value),
         section("Success criteria of the whole job:", _texts(spec.get("success_criteria"))),
         section("Already delivered by other parts (build on these, don't redo them):",
                 delivered_siblings(runtime, parent, str(job.get("job_id") or ""))),

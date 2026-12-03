@@ -7,12 +7,73 @@ from its diff at review; this judges one task, with a wider margin, because a ta
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from orchestrator import scope_check
 
 GROWTH_FACTOR = 2   # lines added, as a multiple of what is typical for one task
 MAX_UNPLANNED = 3   # files the task's plan never mentioned
+
+
+def _norm(text: str) -> str:
+    cleaned = re.sub(r"\b\d+\b", "#", (text or "").lower())
+    return re.sub(r"\s+", " ", cleaned).strip()[:240]
+
+
+def check_stagnation(
+    job: dict[str, Any],
+    *,
+    failure_signature: str = "",
+    build_ok: bool | None = None,
+    test_ok: bool | None = None,
+    continuation_reason: str = "",
+) -> dict[str, Any] | None:
+    """Detect lack of progress at retry/continuation boundaries.
+
+    Triggers when:
+    - the same substantive failure occurs twice,
+    - a fix attempt produces no improvement in verification results, or
+    - the builder repeats an unsuccessful approach or continuation reason.
+    """
+    reasons: list[str] = []
+    sig = _norm(failure_signature)
+    prev_sig = str(job.get("_last_failure_signature") or "")
+    if sig and prev_sig and sig == prev_sig:
+        reasons.append("the same failure occurred twice")
+
+    history = [h for h in (job.get("debug_history") or []) if isinstance(h, dict) and isinstance(h.get("result"), dict)]
+    if build_ok is not None and test_ok is not None and len(history) >= 2:
+        prev_res = history[-2]["result"]
+        curr_res = history[-1]["result"]
+        if (
+            prev_res.get("build_ok") == curr_res.get("build_ok")
+            and prev_res.get("tests_ok") == curr_res.get("tests_ok")
+            and not (curr_res.get("build_ok") and curr_res.get("tests_ok"))
+        ):
+            reasons.append("the latest fix attempt produced no improvement in verification results")
+
+    approach = _norm(str(job.get("builder_hypothesis") or job.get("builder_summary") or ""))
+    prev_approach = str(job.get("_last_approach_signature") or "")
+    if approach and prev_approach and approach == prev_approach and (sig or continuation_reason):
+        reasons.append("the builder repeated the same unsuccessful approach")
+
+    cont = _norm(continuation_reason)
+    prev_cont = str(job.get("_last_continuation_reason") or "")
+    if cont and prev_cont and cont == prev_cont:
+        reasons.append("the builder stopped for the same unfinished reason twice")
+
+    if sig:
+        job["_last_failure_signature"] = sig
+    if approach:
+        job["_last_approach_signature"] = approach
+    if cont:
+        job["_last_continuation_reason"] = cont
+
+    if not reasons:
+        return None
+    unique = list(dict.fromkeys(reasons))
+    return {"reasons": unique, "signature": sig or cont or approach}
 
 
 def check(task: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any] | None:

@@ -1375,7 +1375,8 @@ def main(args_override: list[str] | None = None) -> None:
                     verifier_prompt = f"{verifier_prompt}\n{tc.VERIFIER_INSTRUCTIONS}"
                 verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
                 # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome
-                verifier_input = (f"{verifier_prompt}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n{lineage_block}"
+                intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
+                verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
                 v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type)
                 llm_sessions.append({"id": sid, "model": actual_verifier})

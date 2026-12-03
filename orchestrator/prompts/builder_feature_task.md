@@ -4,7 +4,15 @@ Read AGENTS.md, project manifests, .orchestrator/project.json, and docs/build-te
 
 Read the brief first.
 USE YOUR TOOLS (read_file, grep_search, replace, write_file) to inspect the code, implement the changes, and verify your work.
-Follow existing patterns and naming conventions. For UI work, follow the project's design standard and precedence: reuse existing components, tokens, and patterns, and introduce new ones only when justified (updating `docs/design-system.md` only if establishing or intentionally revising project-wide conventions).
+Follow existing patterns and naming conventions. For UI work: examine the containing screen, comparable screens, and the user's journey before adding or modifying UI (e.g. check whether placement makes a button's purpose self-evident, whether a similar action already exists, and whether it belongs in an existing section); follow the project's design standard and precedence; reuse existing components, tokens, and patterns; and keep copy concise (fewest words, no redundant helper text, progressive disclosure). Update `docs/design-system.md` only if establishing or intentionally revising project-wide conventions.
+
+### Code Simplification (before handing off to review)
+- **KISS:** Prefer the simplest implementation that satisfies the requirements.
+- **DRY:** Reuse existing functionality rather than duplicating it.
+- **YAGNI:** Don't build for hypothetical future requirements.
+- **Single responsibility:** Keep functions and modules focused.
+- **Replace rather than accumulate:** Remove superseded implementations instead of layering new conditionals, fallbacks, wrappers, or helpers over them.
+- Before finishing, inspect your own `git diff` and remove unnecessary additions.
 
 When the brief names KPI events, implement them through the project's existing analytics layer. Add or update an automated test for each required event, then report each event, its verifying test, and whether that test passed in your completion summary. A test result only confirms the tested instrumentation path; do not claim it proves product adoption or that a KPI target was reached.
 

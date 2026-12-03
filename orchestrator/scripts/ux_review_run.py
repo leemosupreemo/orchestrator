@@ -412,16 +412,32 @@ def job_review(job_path: Path) -> int:
     checklist = (PROMPTS_DIR / "ux_reviewer.md").read_text(encoding="utf-8")
     conventions = ux.conventions_text(ROOT, cfg["conventions"])
     precedence_note = ""
+    prd_note = ""
+    surrounding_note = ""
     try:
-        from orchestrator import design_system
+        from orchestrator import design_system, prd
         if not conventions[0]:
             conventions = design_system.ensure_standard(ROOT, cfg["conventions"], write=False)
         _, precedence_note = design_system.design_precedence(job)
+        prd_note = prd.context_block(ROOT, "ux_reviewer").strip()
+        sibling_ui: list[str] = []
+        changed_set = set(interface)
+        for rel in interface[:6]:
+            parent_dir = (ROOT / rel).parent
+            if parent_dir.is_dir():
+                for p in sorted(parent_dir.iterdir()):
+                    if p.is_file():
+                        srel = str(p.relative_to(ROOT))
+                        if srel not in changed_set and ux.frontend_files([srel]):
+                            sibling_ui.append(srel)
+        if sibling_ui:
+            surrounding_note = "Surrounding UI components/screens: " + ", ".join(list(dict.fromkeys(sibling_ui))[:12])
     except Exception:
         pass
     ask_text = brief_file.read_text(encoding="utf-8")[:8000] if brief_file.exists() else job.get("title", "")
-    if precedence_note:
-        ask_text = f"{ask_text}\n\nDesign precedence: {precedence_note}".strip()
+    extras = [p for p in (f"Design precedence: {precedence_note}" if precedence_note else "", surrounding_note, prd_note) if p]
+    if extras:
+        ask_text = (ask_text + "\n\n" + "\n\n".join(extras)).strip()
     prompt = ux.build_prompt(
         checklist, scope=f"One change: the job \"{job.get('title', '')}\". Review only what it touches or makes worse.",
         ask=ask_text,

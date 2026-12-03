@@ -15,8 +15,10 @@ anything) and proposes:
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,7 @@ KINDS = {
     "script": ("Script check", "A script from your project that checks something. Run it to see what it reports."),
     "unity": ("Unity batch check", "Runs a check inside the Unity Editor without opening it. It is slow to start, it can change project "
               "files, and the project can't be open in the editor at the same time."),
+    "quality": ("Code quality check", "Runs an established syntax, type, or lint tool. Only newly introduced violations in changed files block a job."),
 }
 TALKS_TO_DOCKER = re.compile(r"\bdocker\b", re.I)
 RUNNERS = {".py": "python3", ".sh": "bash", ".js": "node", ".mjs": "node"}
@@ -282,6 +285,67 @@ def _mentioned(config: dict[str, Any]) -> set[str]:
     return {m for m in re.findall(r"[\w./-]+\.(?:py|sh|js|mjs)", text)}
 
 
+def quality_candidates(root: Path, configured_text: str, taken: set[str], *,
+                       which=shutil.which) -> list[dict[str, Any]]:
+    """Detect established syntax, type, and lint tools already configured or installed for this project."""
+    out: list[dict[str, Any]] = []
+    lower_cfg = configured_text.lower()
+
+    def add(cid: str, title: str, command: str, requires: list[str], why: str) -> None:
+        if cid in taken or command.lower() in lower_cfg:
+            return
+        taken.add(cid)
+        out.append({
+            "id": cid, "title": title, "command": command, "source": "project tooling",
+            "tier": "per-job", "requires": requires, "risky": False, "new_violations_only": True,
+            "kind": "quality", "kind_label": KINDS["quality"][0], "what": KINDS["quality"][1],
+            "description": title, "why": why, "warning": "",
+        })
+
+    pyproject = ""
+    if (root / "pyproject.toml").is_file():
+        try:
+            pyproject = (root / "pyproject.toml").read_text(encoding="utf-8", errors="ignore")[:50_000]
+        except OSError:
+            pyproject = ""
+    setup_cfg = ""
+    if (root / "setup.cfg").is_file():
+        try:
+            setup_cfg = (root / "setup.cfg").read_text(encoding="utf-8", errors="ignore")[:50_000]
+        except OSError:
+            setup_cfg = ""
+    if ((root / "ruff.toml").is_file() or (root / ".ruff.toml").is_file() or "[tool.ruff]" in pyproject) and "ruff" not in lower_cfg:
+        add("ruff-check", "Python lint (Ruff)", "ruff check .", ["command:ruff"], "Python project with Ruff configured")
+    elif ((root / ".flake8").is_file() or "[flake8]" in setup_cfg) and "flake8" not in lower_cfg:
+        add("flake8", "Python lint (Flake8)", "flake8", ["command:flake8"], "Python project with Flake8 configured")
+    elif pyproject and "compileall" not in lower_cfg:
+        add("python-syntax", "Python syntax check", "python3 -m compileall -q .", [], "pyproject.toml present; checks Python syntax deterministically")
+
+    pkg_path = root / "package.json"
+    if pkg_path.is_file():
+        try:
+            pkg = json.loads(pkg_path.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            pkg = {}
+        scripts = pkg.get("scripts") if isinstance(pkg, dict) and isinstance(pkg.get("scripts"), dict) else {}
+        if scripts.get("lint") and "npm run lint" not in lower_cfg:
+            add("npm-lint", "JavaScript/TypeScript lint", "npm run lint", ["command:npm"], "package.json defines a lint script")
+        elif any((root / name).is_file() for name in ("eslint.config.js", "eslint.config.mjs", ".eslintrc.json", ".eslintrc.js", ".eslintrc.yml")) and "eslint" not in lower_cfg:
+            add("eslint", "ESLint check", "npx eslint .", ["command:npx"], "ESLint config found in project")
+        if (root / "tsconfig.json").is_file() and "tsc" not in lower_cfg:
+            add("typecheck", "TypeScript typecheck", "npx tsc --noEmit", ["command:npx"], "tsconfig.json found in project")
+        if ((root / "biome.json").is_file() or (root / "biome.jsonc").is_file()) and "biome" not in lower_cfg:
+            add("biome-check", "Biome check", "npx biome check .", ["command:npx"], "Biome config found in project")
+
+    if (root / ".swiftlint.yml").is_file() and "swiftlint" not in lower_cfg:
+        add("swiftlint", "SwiftLint", "swiftlint lint --quiet", ["command:swiftlint"], ".swiftlint.yml found in project")
+    if (root / "Cargo.toml").is_file() and "clippy" not in lower_cfg:
+        add("cargo-clippy", "Rust Clippy", "cargo clippy --no-deps", ["command:cargo"], "Cargo.toml found in project")
+    if (root / "go.mod").is_file() and "go vet" not in lower_cfg:
+        add("go-vet", "Go vet", "go vet ./...", ["command:go"], "go.mod found in project")
+    return out
+
+
 def suggest(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     """What to offer for this project given its current project.json (as a dict). Read-only."""
     configured = _mentioned(config)
@@ -302,6 +366,7 @@ def suggest(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     commands = [c for c in script_candidates(root, configured) if c["id"] not in have]
     configured_text = " ".join([str(config.get("test_command") or ""), *[str(c.get("command", "")) for c in config.get("test_commands") or [] if isinstance(c, dict)]])
     commands += [c for c in _unity_candidates(root, configured_text, {c["id"] for c in commands} | have) if c["id"] not in have]
+    commands += [c for c in quality_candidates(root, configured_text, {c["id"] for c in commands} | have) if c["id"] not in have]
     notes = []
     compose = compose_files(root)
     if compose and not any("docker" in c["requires"] for c in commands) and not any(
@@ -335,9 +400,11 @@ def apply(root: Path, config: dict[str, Any], accept: list[str]) -> tuple[dict[s
     items = [dict(c) for c in config.get("test_commands") or [] if isinstance(c, dict)]
     for c in found["commands"]:
         if c["id"] in wanted or ("all" in wanted and not c["risky"]):
-            entry = {"name": c["id"], "command": c["command"], "tier": "manual"}
+            entry: dict[str, Any] = {"name": c["id"], "command": c["command"], "tier": c.get("tier") or "manual"}
             if c["requires"]:
                 entry["requires"] = c["requires"]
+            if c.get("new_violations_only"):
+                entry["new_violations_only"] = True
             items.append(entry)
     if len(items) != len(config.get("test_commands") or []):
         errors = test_commands.parse(items, root)[1]

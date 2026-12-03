@@ -5,7 +5,9 @@ Read AGENTS.md, project manifests, .orchestrator/project.json, and docs/build-te
 Read the brief first.
 USE YOUR TOOLS (read_file, grep_search, replace, write_file) to inspect the code, implement the fix, and verify your work.
 Prefer the smallest correct diff that satisfies the acceptance criteria.
-Preserve architecture unless the task explicitly calls for refactor. For UI fixes, follow the project's design standard and reuse existing components and tokens.
+Preserve architecture unless the task explicitly calls for refactor. For UI fixes, examine the containing screen and comparable screens, follow the project's design standard, reuse existing components and tokens, and keep copy concise (fewest words, no redundant helper text).
+
+Apply KISS, DRY, YAGNI, single responsibility, and replace-rather-than-accumulate (remove superseded logic instead of layering conditionals, fallbacks, or wrappers). Before finishing, inspect your own `git diff` and remove unnecessary additions.
 
 Once you have successfully implemented and verified the fix, your final response must be a single JSON object with the following fields:
 {

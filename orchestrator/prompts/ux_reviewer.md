@@ -76,7 +76,7 @@ Return only JSON, no prose before or after:
       "screen": "Home, phone",
       "element": "the floating + button",
       "problem": "What is wrong, in one sentence under 30 words. Name the file and line only when it helps find it.",
-      "fix": "What to change, in one sentence under 25 words."
+      "fix": "Exact replacement text/deletion for copy findings (`ux.words`, `ux.say-once`, `ux.action-labels`, `ux.disclosure`), or what to change, under 25 words."
     }
   ],
   "limits": "What you could not check, in one short sentence (no screenshots, could not open images, pages behind sign-in)."

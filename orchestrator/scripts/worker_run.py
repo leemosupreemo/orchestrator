@@ -1735,6 +1735,23 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             while ((not changed_now or remaining_work(task_output)) and build_ok and test_ok and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
                    and not any(w in str((task_output or {}).get("summary") or "").lower() for w in BLOCKED_EDIT_WORDS)):
                 reason = continuation_reason(task_output)
+                stagnation = task_growth.check_stagnation(job, continuation_reason=reason)
+                if stagnation:
+                    question = (
+                        f"Execution appears stagnant ({'; '.join(stagnation['reasons'])}). "
+                        "Should the builder continue, change approach (state how), or stop for a person?"
+                    )
+                    try:
+                        decision = architect_for(job)(question) or {}
+                    except Exception:
+                        decision = {}
+                    if decision and not decision.get("decide"):
+                        why = str(decision.get("why") or decision.get("answer") or "; ".join(stagnation["reasons"])).strip()
+                        mark_human_needed(job_path, job, f"Stopped after stagnant continuation: {why}")
+                        update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                        return
+                    if decision.get("answer"):
+                        job["debug_feedback"] = f"Senior Architect guidance (change approach): {decision['answer']}"
                 job["continuations"] = int(job.get("continuations") or 0) + 1
                 job["continuation"] = {"reason": reason, "attempt": job["continuations"]}
                 write_json(job_path, job)
@@ -1892,6 +1909,34 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 print("\n⚠️ The tests still fail after this fix attempt. The job stays open on its branch and nothing is lost. "
                       "It does not retry by itself: press Run another fix (or open the job and describe what you saw) to try again.")
                 return
+
+            failure_sig = str(job.get("last_error") or "")
+            if not failure_sig:
+                for log_name in ("test.log", "build.log"):
+                    lp = job_output_dir(job) / log_name
+                    if lp.exists():
+                        failure_sig = "\n".join(lp.read_text(encoding="utf-8", errors="replace").splitlines()[-8:])
+                        break
+            stagnation = task_growth.check_stagnation(
+                job, failure_signature=failure_sig, build_ok=build_ok, test_ok=test_ok
+            )
+            if stagnation:
+                question = (
+                    f"Verification appears stagnant ({'; '.join(stagnation['reasons'])}). "
+                    "Should the builder continue, change approach (state how), or stop for a person?"
+                )
+                try:
+                    decision = architect_for(job)(question) or {}
+                except Exception:
+                    decision = {}
+                if decision and not decision.get("decide"):
+                    why = str(decision.get("why") or decision.get("answer") or "; ".join(stagnation["reasons"])).strip()
+                    mark_human_needed(job_path, job, f"Stopped after stagnant retries: {why}")
+                    update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                    return
+                if decision.get("answer"):
+                    job["debug_feedback"] = f"Senior Architect guidance (change approach): {decision['answer']}"
+                    write_json(job_path, job)
 
             # Trigger debug_job.py automatically
             print("\n⚠️ Tests failed. Triggering automated debug iteration...")

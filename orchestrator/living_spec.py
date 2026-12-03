@@ -994,6 +994,44 @@ def pass_a_prompt(
     )
 
 
+def intent_comparison_block(
+    raw_input: str = "",
+    spec: dict[str, Any] | None = None,
+    job: dict[str, Any] | None = None,
+) -> str:
+    """Present Original request (verbatim), Interpreted outcome, and Implementation assumptions side by side."""
+    raw = (raw_input or str((job or {}).get("raw_input") or (job or {}).get("summary") or (job or {}).get("title") or "")).strip()
+    raw = re.sub(r"\n*##\s+Anything left open\b.*?(?=\n+###\s|\Z)", "", raw, flags=re.DOTALL).strip()
+    sp = spec if isinstance(spec, dict) else ((job or {}).get("spec") if isinstance((job or {}).get("spec"), dict) else {})
+    intent = str(sp.get("intent") or "").strip()
+    outcome = str(sp.get("expected_outcome") or "").strip()
+    assumptions: list[str] = []
+    for item in sp.get("assumptions") or []:
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            reason = str(item.get("reason") or "").strip()
+            if text:
+                assumptions.append(f"{text} ({reason})" if reason else text)
+        elif isinstance(item, str) and item.strip():
+            assumptions.append(item.strip())
+    if not raw and not intent and not outcome and not assumptions:
+        return ""
+    lines = ["### INTENT & ASSUMPTIONS CHECK ###"]
+    if raw:
+        lines.append(f"Original request (verbatim):\n{raw[:1500]}")
+    if intent or outcome:
+        lines.append("Interpreted outcome:")
+        if intent:
+            lines.append(f"- Intent: {intent}")
+        if outcome:
+            lines.append(f"- Expected outcome: {outcome}")
+    if assumptions:
+        lines.append("Implementation assumptions:")
+        for a in assumptions[:6]:
+            lines.append(f"- {a}")
+    return "\n".join(lines) + "\n\n"
+
+
 def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any]) -> str:
     """Format the synthesized Living Feature Spec and ready story for Pass B repository-aware task planning."""
     ready = spec.get("ready_story") or {"title": spec.get("title", ""), "summary": spec.get("intent", ""), "acceptance_criteria": []}

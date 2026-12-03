@@ -56,6 +56,7 @@ class ExtraTestCommand:
     requires: tuple[str, ...] = ()
     results: str = ""
     parallel_verify: bool = False
+    new_violations_only: bool = False
 
 
 def _requirement_error(requirement: str) -> str | None:
@@ -123,6 +124,9 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
             problems.append("parallel_verify must be true or false")
         elif parallel_verify and tier != "per-job":
             problems.append("parallel_verify requires the per-job tier")
+        new_violations_only = entry.get("new_violations_only", False)
+        if not isinstance(new_violations_only, bool):
+            problems.append("new_violations_only must be true or false")
         requires = entry.get("requires") or []
         if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
             problems.append("requires must be a list of strings")
@@ -138,7 +142,7 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
             errors += [f"{label}: {problem}." for problem in problems]
             continue
         names.add(name)
-        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify))
+        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify, new_violations_only))
     return commands, errors
 
 
@@ -307,10 +311,45 @@ def remote_machine_for_requirements(requires: tuple[str, ...] | list[str], root:
     return None
 
 
+_DIAG_FILE_RE = re.compile(
+    r"(?:^|[\s'\"(])([A-Za-z0-9_./-]+\.(?:py|js|jsx|mjs|cjs|ts|tsx|swift|cs|go|rs|java|kt|css|scss|html))(?::\d+|\(\d+,\d+\)|\b)",
+    re.MULTILINE,
+)
+
+
+def _changed_files(root: Path) -> set[str]:
+    changed: set[str] = set()
+    for args in (["git", "diff", "--name-only", "HEAD"], ["git", "ls-files", "--others", "--exclude-standard"]):
+        try:
+            done = subprocess.run(args, cwd=str(root), capture_output=True, text=True, timeout=10, check=False)
+            if done.returncode == 0:
+                changed.update(line.strip().lstrip("./") for line in done.stdout.splitlines() if line.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return changed
+
+
+def has_new_violations(output: str, changed_files: set[str], root: Path | None = None) -> bool:
+    """True if output mentions violations in any changed file (or has no file-scoped diagnostics)."""
+    if not changed_files:
+        return True
+    normalized_changed = {p.lstrip("./") for p in changed_files}
+    found_paths: set[str] = set()
+    for match in _DIAG_FILE_RE.finditer(output or ""):
+        candidate = match.group(1).lstrip("./")
+        if root is not None and not (root / candidate).exists() and candidate not in normalized_changed:
+            continue
+        found_paths.add(candidate)
+    if not found_paths:
+        return True
+    return bool(found_paths & normalized_changed)
+
+
 def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, int], tuple[int, str, bool]] = execute,
             requirements: Callable[[tuple[str, ...], Path], list[str]] | None = None,
             clock: Callable[[], float] = time.monotonic,
-            remote_finder: Callable[[tuple[str, ...], Path], tuple[str, Any] | None] | None = None) -> dict[str, Any]:
+            remote_finder: Callable[[tuple[str, ...], Path], tuple[str, Any] | None] | None = None,
+            changed_files: set[str] | None = None) -> dict[str, Any]:
     """One command's result: status "passed", "failed", "timeout" or "blocked", with its output (the last attempt's)."""
     result: dict[str, Any] = {"name": extra.name, "command": extra.command, "tier": extra.tier, "attempts": 0,
                               "flaky": False, "seconds": 0.0, "output": ""}
@@ -340,6 +379,12 @@ def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, in
             status, result["flaky"] = "passed", failed_before
             break
         else:
+            if extra.new_violations_only and not timed_out:
+                touched = _changed_files(root) if changed_files is None else changed_files
+                if touched and not has_new_violations(output, touched, root):
+                    status = "passed"
+                    result["output"] = "[no newly introduced violations; existing debt in untouched files ignored]\n" + output
+                    break
             status = "failed"
         failed_before = True
     result.update(status=status, seconds=round(clock() - started, 1))

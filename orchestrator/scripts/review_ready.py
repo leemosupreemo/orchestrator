@@ -205,7 +205,8 @@ def main() -> None:
         delegation = job_lineage.delegation_block(PROJECT_CONFIG.runtime_dir, job, "reviewer") if job else ""
     except Exception:
         delegation = ""
-    from orchestrator import architecture
+    from orchestrator import architecture, living_spec
+    intent_block = living_spec.intent_comparison_block(job=job) if job else ""
     try:
         from orchestrator import design_system
         diff_files = re.findall(r"^\+\+\+ b/(.+)$", diff_text, re.M)
@@ -213,8 +214,7 @@ def main() -> None:
     except Exception:
         design_context = ""
     prompt = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}
-Brief:
+{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
 {acceptance.block(job)}{warnings_block}
 PR metadata:
