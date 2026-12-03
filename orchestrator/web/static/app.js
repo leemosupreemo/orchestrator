@@ -10549,7 +10549,7 @@ function serverCardHtml(view, canSend, open = false, { homeMode = false } = {}) 
     : "";
   return `<div class="server-card-wrap" data-server="${esc(sv.id)}">
     <div class="card-h">
-      <div class="row gap-8 align-center"><h2>Server</h2><span class="pill ${tone}">${esc(label)}</span></div>
+      <div class="row gap-8 align-center"><h2>Servers</h2><span class="pill ${tone}">${esc(label)}</span></div>
       ${actionButtons ? `<div class="card-actions">${actionButtons}</div>` : ""}
     </div>
     <div class="card-b stack gap-12">
@@ -10910,12 +10910,12 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
   const load = async (machine) => {
     if (!homeMode) {
       box.hidden = false;
-      box.innerHTML = `<div class="card-h"><h2>Server</h2></div><div class="card-b"><p class="muted m-0">Checking Docker…</p></div>`;
+      box.innerHTML = `<div class="card-h"><h2>Servers</h2></div><div class="card-b"><p class="muted m-0">Checking Docker…</p></div>`;
     }
     try { draw(await api(`servers${machine && machine !== "local" ? `?machine=${encodeURIComponent(machine)}` : ""}`)); }
     catch (err) {
       if (homeMode) { box.hidden = true; }
-      else { box.innerHTML = `<div class="card-h"><h2>Server</h2></div><div class="card-b"><p class="notice bad m-0">${esc(err.message)}</p></div>`; }
+      else { box.innerHTML = `<div class="card-h"><h2>Servers</h2></div><div class="card-b"><p class="notice bad m-0">${esc(err.message)}</p></div>`; }
       onState(null);
     }
   };
