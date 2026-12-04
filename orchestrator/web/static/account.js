@@ -390,7 +390,7 @@
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
   function renderMachines(machines, {email = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
-    const failedLoad = loadError || machines === null;
+    const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
     const rows = list.map((m) => {
       const managed = (m.api_version || 0) >= 4;

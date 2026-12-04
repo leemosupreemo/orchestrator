@@ -2221,6 +2221,9 @@ async function cpApi(path, { method = "GET", body, signal } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `${res.status} ${res.statusText}`), { status: res.status });
+  if (path === "machines" && !Array.isArray(data?.machines)) {
+    throw new Error("The account service sent an unreadable computer list. Please try again.");
+  }
   return data;
 }
 

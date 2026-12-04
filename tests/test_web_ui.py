@@ -1379,6 +1379,8 @@ const machines = [
 ];
 process.stdout.write(JSON.stringify({
   list: A.renderMachines(machines, {email: "a@x.com", now: 160}),
+  missing: A.renderMachines(undefined),
+  malformed: A.renderMachines({}),
   empty: A.renderMachines([], {email: "a@x.com", message: "Run `orchestrator connect`", idea: {pitch: "A word game", name: "", existing: false}}),
   pair: A.renderPair({name: "<Mac>", os: "macOS", version: "1"}, "ABCD2345", {email: "a@x.com"}),
 }));""")
@@ -1389,6 +1391,10 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Orchestrator is installed on these connected computers.", result["list"])
         self.assertIn("Connecting", result["list"])
         self.assertIn("<code>orchestrator ui --tunnel</code>", result["list"])
+        for key in ("missing", "malformed"):
+            self.assertIn("Couldn't load your computers", result[key])
+            self.assertIn('data-account-action="refresh"', result[key])
+            self.assertNotIn("Connect a computer", result[key])
         self.assertIn("Connect a computer", result["empty"])  # once they've said what they're building
         self.assertIn("No computers connected yet", result["empty"])
         self.assertIn("Copy install command", result["empty"])
