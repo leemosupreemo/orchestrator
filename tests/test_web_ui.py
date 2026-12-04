@@ -1315,7 +1315,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn('https://example.com/intel.dmg', result['ready'])
         self.assertIn('Applications', result['ready'])
         self.assertNotIn('download href=', result['missing'])
-        self.assertIn('not available yet', result['missing'])
+        self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
         self.assertIn('<details', result['missing'])
 
@@ -1386,10 +1386,13 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(result["list"].count('data-account-action="remove"'), 3)
         self.assertIn("&lt;Studio&gt;", result["list"])
         self.assertNotIn("<Studio>", result["list"])
+        self.assertIn("Orchestrator is installed on these connected computers.", result["list"])
         self.assertIn("Connecting", result["list"])
         self.assertIn("<code>orchestrator ui --tunnel</code>", result["list"])
-        self.assertIn("Set up where it runs", result["empty"])  # once they've said what they're building
-        self.assertIn("pipx install", result["empty"])
+        self.assertIn("Connect a computer", result["empty"])  # once they've said what they're building
+        self.assertIn("No computers connected yet", result["empty"])
+        self.assertIn("Copy install command", result["empty"])
+        self.assertNotIn("Advanced: command-line installation", result["empty"])
         self.assertIn("web.app/install.sh | sh</pre>", result["empty"])  # the one-command install is offered first
         self.assertIn('data-account-form="code"', result["empty"])
         self.assertIn("<code>orchestrator connect</code>", result["empty"])  # the message's `code` is shown as code
@@ -1568,8 +1571,8 @@ process.stdout.write(JSON.stringify({
 }));""")
         self.assertNotIn('data-account-form="idea"', result["empty"])
         self.assertNotIn("What do you want to build?", result["empty"])
-        self.assertIn("Set up where it runs", result["empty"])
-        self.assertIn("pipx install", result["empty"])
+        self.assertIn("Connect a computer", result["empty"])
+        self.assertNotIn("Advanced: command-line installation", result["empty"])
         self.assertIn("Couldn't load your computers", result["failed"])
         self.assertIn("Control plane unreachable", result["failed"])
         self.assertIn('data-account-action="refresh"', result["failed"])

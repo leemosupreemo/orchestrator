@@ -289,37 +289,15 @@
   function renderMacSetup(value) {
     const release = macRelease(value);
     return `<div class="stack mac-setup">
-      <h3>Set up your Mac</h3>
-      <p>Install the Orchestrator app on your Mac, then use this website from your computer or phone.</p>
-      <p class="muted">On a phone or tablet? Complete installation on your Mac first. Windows and Linux app setup is not available yet.</p>
-      <div class="stack" data-quick-install>
-        <strong>Quickest: one command</strong>
-        <p>Open Terminal on that computer and paste this. It installs what's missing, shows a code to confirm here, and keeps Orchestrator running.</p>
+      <div data-mac-downloads>${release ? `<div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Install on Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Install on Intel</a></div><p class="muted">Open the download, move Orchestrator to Applications, and connect this Mac.</p>` : `
+        <p>On the Mac you want to use, copy this command into Terminal. Follow the prompts to connect it.</p>
         <pre class="mono" data-cli-quick>${escapeHtml(QUICK_INSTALL_COMMAND)}</pre>
-        <div class="row gap-12"><button type="button" class="btn small ghost" data-account-action="copy-cmd" data-cmd="${escapeHtml(QUICK_INSTALL_COMMAND)}">Copy command</button></div>
-      </div>
-      <ol class="account-steps">
-        <li><strong>Download Orchestrator</strong>
-          <div data-mac-downloads>${release ? `<p>Requires macOS ${escapeHtml(release.minimum_macos)} or later. Version ${escapeHtml(release.version)}.</p>
-            <div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a>
-            <a class="btn" href="${escapeHtml(release.x86_64.url)}">Download for Intel</a></div>
-            <p class="muted">Not sure which? Open Apple menu → About This Mac. “Chip” means Apple Silicon; “Processor: Intel” means Intel.</p>`
-            : `<p class="notice">The Mac app download is not available yet. You can connect an app you already have, or use the advanced setup below.</p>`}</div>
-        </li>
-        <li><strong>Open the download</strong><p>Drag Orchestrator to Applications, then open it from Applications. The app includes its own Python and connection software.</p></li>
-        <li><strong>Connect this Mac</strong><p>Choose <strong>Connect this Mac</strong> in the app. Your browser opens so you can confirm the connection. Keep the app running while you use Orchestrator.</p></li>
-      </ol>
-      <details class="account-add"><summary>Already have the app? Enter a connection code</summary>
-        <p>Choose Connect this Mac in the app, then enter the code it shows.</p>
+        <button type="button" class="btn primary" data-account-action="copy-cmd" data-cmd="${escapeHtml(QUICK_INSTALL_COMMAND)}">Copy install command</button>`}</div>
+      <details class="account-add"><summary>Already installed? Enter a connection code</summary>
         <form class="row gap-12 account-code-form" data-account-form="code">
-          <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"
-            placeholder="ABCD-2345" aria-label="Connection code" class="mono">
+          <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
           <button type="submit" class="btn primary">Connect Mac</button>
         </form>
-      </details>
-      <details class="account-add"><summary>Advanced: command-line installation</summary>
-        <p>This path requires Python 3.11 or later, Git, pipx, and cloudflared for remote access. Install and configure those tools first.</p>
-        ${addSteps("", release ? `pipx install "git+https://github.com/leemosupreemo/orchestrator.git@v${release.version}"` : INSTALL_COMMAND)}
       </details>
     </div>`;
   }
@@ -470,18 +448,18 @@
       <div>
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
-          <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Set up where it runs"}</h1>
+          <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Connect a computer"}</h1>
         </div>
         <p class="muted account-sub">${failedLoad
           ? "Your computers couldn't be retrieved right now."
           : list.length
-            ? "Your code stays on your computer."
-            : "Private and secure by design. Orchestrator runs on your own computer: your code, model subscriptions and connected apps stay there. Add it once and use it from anywhere."}</p>
+            ? "Orchestrator is installed on these connected computers."
+            : "Orchestrator needs to run on a computer you own. It uses that computer’s resources to help build and test your projects."}</p>
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
         : list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : renderMacSetup(release)}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : `<p class="muted">No computers connected yet.</p>${renderMacSetup(release)}`}
       ${macAppReleased ? `<details class="fold account-add"><summary>Add a Mac nobody sits at</summary>${addMacSteps()}</details>` : ""}
       <p class="muted account-foot">Signed in as ${escapeHtml(email)} · <button type="button" class="linklike" data-account-action="sign-out">Sign out</button></p>
     </div></div>`;

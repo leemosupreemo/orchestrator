@@ -1117,6 +1117,8 @@ Every action runs the same CLI command you would type, inside a real terminal th
 
 Use it from anywhere:
 
+The hosted app lists computers already connected to your account. To add the first Mac, choose **Copy install command**, paste it into Terminal on that Mac, and follow the connection prompts. A browser cannot discover or install software on unconnected computers. When a Mac app release is available, the screen offers its download instead.
+
 Quickest on your Mac: run `curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh`. It installs what's missing (Python 3.11+, Git, pipx, cloudflared), installs Orchestrator, shows the code to confirm, and starts Orchestrator at login. Add `--no-service` to skip the login start, or `--dry-run` to only print what it would do. The steps below do the same by hand.
 
 1. On the computer with your projects, run `orchestrator connect`. It shows a code and a link.
