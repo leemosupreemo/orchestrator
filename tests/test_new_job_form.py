@@ -152,6 +152,13 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('orchestrator_nj_toggle_seen:', self.page)
         self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
+    def test_context_menu_is_not_inside_a_fixed_position_containing_block(self):
+        css = (self.APP.parent / "style.css").read_text()
+        entry = css.split(".nj-entry {")[1].split("}")[0]
+        self.assertNotIn("backdrop-filter", entry)
+        self.assertIn(".nj-entry::before", css)
+        self.assertIn("backdrop-filter: blur(18px)", css.split(".nj-entry::before {")[1].split("}")[0])
+
     def test_a_shortcut_is_one_or_none_and_any_context_can_be_added(self):
         # What a tap does and what each shortcut shows: tests/test_new_job_intake_js.py. Here: the page uses them.
         self.assertIn("st.type = njTapShortcut(st.type, r.value);", self.page)

@@ -6149,7 +6149,9 @@ body[data-page="new"] #page-title[data-title="Create"] { position: absolute; wid
 .nj-hero-form > :empty { display: none; }
 .nj-hero-head { text-align: center; display: grid; justify-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
 .nj-hero-title { margin: 0; font-size: var(--type-display); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
-.nj-entry { position: relative; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-2-5); width: 100%; box-sizing: border-box; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); }
+.nj-entry { position: relative; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-2-5); width: 100%; box-sizing: border-box; border-radius: 22px; background: color-mix(in srgb, var(--panel) 84%, transparent); border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); box-shadow: var(--shadow-2); z-index: 0; }
+.nj-entry::before { content: ""; position: absolute; inset: 0; border-radius: inherit; backdrop-filter: blur(18px); pointer-events: none; z-index: -1; }
+.nj-entry:has(.more[open]) { z-index: var(--z-menu); }
 .nj-entry > .field { margin: 0; }
 .nj-entry > .field > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .nj-entry textarea { width: 100%; box-sizing: border-box; border: 0; background: transparent; box-shadow: none; padding: var(--space-3) var(--space-1) var(--space-1); resize: none; overflow-y: hidden; min-height: 3.25rem; font-size: var(--type-body); transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1); }
