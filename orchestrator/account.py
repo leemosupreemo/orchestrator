@@ -152,9 +152,11 @@ def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: 
     started = start_pairing(name)
     code = started["code"]
     out("")
-    out(f"  Your code: {format_code(code)}")
-    out(f"  Open {HOSTED_APP_URL}/#/connect?code={code} and sign in to add this computer to your account.")
-    out(f"  (Or sign in at {HOSTED_APP_URL} and enter the code.) It expires in {started['expires_in'] // 60} minutes.")
+    out(f"  Connect this Mac: {started['name']}")
+    out(f"  Open {HOSTED_APP_URL}/#/connect?code={code} and confirm the Mac and your account.")
+    out(f"  Your code: {format_code(code)} (enter this on the website if needed)")
+    out(f"  The code expires in {started['expires_in'] // 60} minutes.")
+    out("  Waiting for confirmation…")
     out("")
     deadline = time.time() + started["expires_in"] + 30
     while time.time() < deadline:

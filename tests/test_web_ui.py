@@ -900,7 +900,8 @@ class SignOutTests(unittest.TestCase):
         self.assertNotIn("Session locked", js)
         self.assertIn('act_("Sign out", "Sign out of this browser"', js)  # also in the command palette
         sign_out = js[js.index("async function signOut"):][:900]
-        self.assertIn('toast("Signed out"', sign_out)
+        self.assertIn("showSignInGate()", sign_out)
+        self.assertNotIn('toast("Signed out"', sign_out)
         self.assertIn('auth/logout', sign_out)  # the server ends the sign-in, not just the browser
 
 
@@ -1399,12 +1400,15 @@ process.stdout.write(JSON.stringify({
         self.assertIn("No computers connected yet", result["empty"])
         self.assertIn("Copy install command", result["empty"])
         self.assertNotIn("Advanced: command-line installation", result["empty"])
-        self.assertIn("web.app/install.sh | sh</pre>", result["empty"])  # the one-command install is offered first
+        self.assertIn("web.app/install.sh | sh</code>", result["empty"])  # the one-command install is offered first
         self.assertIn('data-account-form="code"', result["empty"])
         self.assertIn("<code>orchestrator connect</code>", result["empty"])  # the message's `code` is shown as code
         self.assertIn("ABCD-2345", result["pair"])
         self.assertIn("&lt;Mac&gt;", result["pair"])
-        self.assertIn('data-account-action="claim"', result["pair"])
+        self.assertIn('data-account-action="claim">Connect Mac', result["pair"])
+        self.assertIn("a@x.com", result["pair"])
+        self.assertIn("Connect this Mac?", result["pair"])
+        self.assertIn("Connect with a code", result["empty"])
 
     def test_an_unreachable_computer_names_its_host_in_a_wrapping_address(self):
         endpoint = "https://very-long-generated-name-for-a-quick-tunnel.trycloudflare.com/x?token=secret"
@@ -1445,7 +1449,7 @@ process.stdout.write(JSON.stringify({ids: entries.map((e) => e.id), menu}));"""
         self.assertLess(worker.index('addEventListener("notificationclick"'), worker.index("importScripts("))
         js = (static / "app.js").read_text()
         self.assertIn('serviceWorker.register("firebase-messaging-sw.js")', js)
-        self.assertIn("await disablePush()", js[js.index("async function signOut"):][:300])  # signing out stops alerts
+        self.assertIn("disablePush()", js[js.index("async function signOut"):][:400])  # signing out stops alerts
         follow = js[js.index("function followAlertLink"):][:900]
         self.assertIn('params.get("machine")', follow)
         self.assertLess(js.index("function followAlertLink"), js.index("refreshState().then(() => { if (!signingIn) route(); });"))

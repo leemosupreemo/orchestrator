@@ -53,6 +53,17 @@ if (typeof window !== "undefined" && window.firebase && !window.firebase.apps?.l
 
 // True from the moment someone starts signing in until they are in (or told why not). While it is set, background
 // refreshes leave the page alone, so the sign-in screen is replaced by a loading screen instead of being redrawn.
+const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+function themePreference() {
+  try { return localStorage.getItem("orchestrator_theme") || "system"; } catch { return "system"; }
+}
+function applyTheme() {
+  const preference = themePreference();
+  document.documentElement.dataset.theme = preference === "system" ? (themeMedia.matches ? "dark" : "light") : preference;
+}
+applyTheme();
+themeMedia.addEventListener("change", applyTheme);
+
 let signingIn = false;
 let projectSwitch = null;
 let blockedProvider = null; // set when the browser blocks the sign-in window, so full-page sign-in can be offered (it fails in some browsers)
@@ -2545,18 +2556,40 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   if (mobileTitle) mobileTitle.innerHTML = `<span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></span>`;
   document.querySelector(".app")?.classList.add("session-locked");
   const email = window.firebase?.auth?.().currentUser?.email || "";
+  const displayName = window.firebase?.auth?.().currentUser?.displayName || "";
   let macRelease = null;
   // Opened from inside the app (Manage computers...) while still connected to a computer: a way back to it.
   let connected = false;
   try { connected = Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
   const backName = state.project?.computer?.name || "your project";
+  const avatarKey = `orchestrator_avatar:${email.toLowerCase()}`;
+  const updateProfileControls = () => {
+    const trigger = view.querySelector(".account-profile-trigger");
+    let avatar = "";
+    try { avatar = localStorage.getItem(avatarKey) || ""; } catch { /* storage blocked */ }
+    if (trigger && avatar.startsWith("data:image/")) {
+      const image = document.createElement("img");
+      image.src = avatar;
+      image.alt = "";
+      trigger.replaceChildren(image);
+    } else if (trigger && avatar) {
+      trigger.textContent = avatar;
+    }
+    const notifications = view.querySelector("[data-profile-notifications]");
+    if (notifications) notifications.textContent = `Notifications: ${Notifications.enabled() ? "On" : "Off"}`;
+  };
   const render = (list, msg, tb, errState = false) => {
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
-    view.innerHTML = Account.renderMachines(list, { email, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
+    view.innerHTML = Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
+    const themeSelect = view.querySelector("[data-account-theme]");
+    if (themeSelect) themeSelect.value = themePreference();
+    updateProfileControls();
     view.querySelectorAll("details[data-account-expansion]").forEach((el) => { el.open = expanded.has(el.dataset.accountExpansion); });
   };
   render(machines, message, troubleshoot, loadError);
+  const nearby = view.querySelector("[data-nearby-computers]");
+  if (nearby && connected) nearby.hidden = false;
   fetch("/releases/macos.json", {cache: "no-store"})
     .then((response) => response.ok ? response.json() : null)
     .then((release) => {
@@ -2607,6 +2640,30 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   };
   // How much a computer helps your other computers (compute placement roles).
   view.onchange = async (event) => {
+    const upload = event.target.closest("[data-avatar-upload]");
+    if (upload && upload.files[0]) {
+      const file = upload.files[0];
+      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 1024 * 1024) {
+        toast("Choose a PNG, JPEG or WebP image under 1 MB.", "warning");
+        upload.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          localStorage.setItem(avatarKey, reader.result);
+          updateProfileControls();
+        } catch { toast("Couldn't save the image on this device.", "warning"); }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    const themeSelect = event.target.closest("[data-account-theme]");
+    if (themeSelect) {
+      try { localStorage.setItem("orchestrator_theme", themeSelect.value); } catch { /* storage blocked */ }
+      document.documentElement.dataset.theme = themeSelect.value === "system" ? (themeMedia.matches ? "dark" : "light") : themeSelect.value;
+      return;
+    }
     const select = event.target.closest("[data-account-role]");
     if (!select) return;
     const previous = select.dataset.current;
@@ -2623,7 +2680,70 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     const button = event.target.closest("[data-account-action]");
     if (!button || button.disabled) return;
     const action = button.dataset.accountAction;
-    if (action === "back-to-app") {
+    if (action === "support") {
+      if (connected) {
+        Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
+      } else {
+        const values = await formDialog("Contact support", `<p>Tell us how we can help. Your email app will open with your message to support@thejauntcompany.com.</p>
+          <label class="field">Email <input type="email" name="email" value="${esc(email)}" required></label>
+          <label class="field">How can we help? <textarea name="message" required rows="5"></textarea></label>`, "Open email");
+        if (values?.message?.trim()) {
+          const subject = encodeURIComponent("Orchestrator support");
+          const body = encodeURIComponent(`${values.message.trim()}\n\nContact email: ${values.email || email}`);
+          window.location.href = `mailto:support@thejauntcompany.com?subject=${subject}&body=${body}`;
+        }
+      }
+    } else if (action === "avatar") {
+      try {
+        if (button.dataset.avatar) localStorage.setItem(avatarKey, button.dataset.avatar);
+        else localStorage.removeItem(avatarKey);
+        const trigger = view.querySelector(".account-profile-trigger");
+        if (!button.dataset.avatar && trigger) trigger.textContent = (displayName || email || "?").trim().charAt(0).toUpperCase();
+        updateProfileControls();
+      } catch { toast("Couldn't save your avatar on this device.", "warning"); }
+    } else if (action === "notifications") {
+      if (needsHomeScreen()) return showHomeScreenGuide();
+      if (!Notifications.supported()) return toast("Notifications aren't available in this browser.", "warning");
+      button.disabled = true;
+      try {
+        if (Notifications.enabled()) {
+          Notifications.disable();
+          await disablePush();
+        } else {
+          const result = await Notifications.enable();
+          if (result !== "granted") toast("Allow notifications in your browser to turn this on.", "warning");
+          else if (Account.active()) {
+            try { await enablePush(); }
+            catch (err) { toast(`Alerts work while Orchestrator is open, but not when it's closed: ${err.message}`, "warning"); }
+          }
+        }
+        renderNotifyBtn();
+        updateProfileControls();
+      } finally { button.disabled = false; }
+    } else if (action === "find-nearby") {
+      const results = view.querySelector("[data-nearby-results]");
+      button.disabled = true;
+      results.textContent = "Looking for computers…";
+      try {
+        const response = await api("computers/nearby");
+        results.replaceChildren();
+        if (!response.hosts.length) {
+          results.textContent = "No nearby computers advertising SSH were found.";
+        } else {
+          const list = document.createElement("ul");
+          for (const host of response.hosts) {
+            const item = document.createElement("li");
+            item.textContent = host;
+            list.appendChild(item);
+          }
+          results.appendChild(list);
+        }
+      } catch (err) {
+        results.textContent = err.message || "Couldn't find nearby computers.";
+      } finally {
+        button.disabled = false;
+      }
+    } else if (action === "back-to-app") {
       returnToApp();
     } else if (action === "open") {
       const machine = machines.find((m) => m.id === button.dataset.id);
@@ -2680,8 +2800,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       openAccount({ list: true });
     } else if (action === "sign-out") {
       stopAccountPoll();
-      endSigningIn();
-      signOut();
+      await signOut();
     }
   };
 }
@@ -2736,10 +2855,10 @@ async function showPairScreen(code) {
     if (button.dataset.accountAction === "cancel-pair") return done("");
     if (button.dataset.accountAction !== "claim") return;
     button.disabled = true;
+    button.textContent = "Connecting…";
     try {
       const { machine } = await cpApi("pair/claim", { method: "POST", body: { code } });
-      toast(`Added ${machine.name}`);
-      done(`${machine.name} is connected to your account. Keep Orchestrator open on that Mac and turn on Remote access in its menu. It will appear online here shortly. For a command-line installation, start \`orchestrator ui --tunnel\`.`);
+      done(`${machine.name} is connected to your account. Finish setup on that Mac. It will appear online when its remote connection is ready.`);
     } catch (err) { done(err.message); }
   };
 }
@@ -3873,10 +3992,13 @@ function showLocked(message) {
 }
 
 async function signOut() {
+  stopAccountPoll();
+  signingIn = true;
+  showSignInGate();
   try {
-    await api("auth/logout", { method: "POST", body: {} });
+    await api("auth/logout", { method: "POST", body: {}, signal: AbortSignal.timeout(4000) });
   } catch {}
-  await disablePush(); // a signed-out device stops getting this account's alerts
+  await Promise.race([disablePush(), new Promise(resolve => setTimeout(resolve, 4000))]); // Stop this device's alerts.
   if (window.firebase?.auth) {
     try {
       await firebase.auth().signOut();
@@ -3890,8 +4012,8 @@ async function signOut() {
   }
   state = { project: null, runs: [], actions: {} };
   for (const badge of document.querySelectorAll("#running-badge, .tabbar .badge")) badge.hidden = true;
-  toast("Signed out", "info");
-  showSignInGate("You're signed out. Sign in again to continue.", "info");
+  endSigningIn();
+  showSignInGate();
 }
 
 // `titleHtml` replaces the plain title with markup (Home's project switcher); `title` stays the page's name for the

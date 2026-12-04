@@ -299,13 +299,14 @@
       } else {
         // One form for feedback, feature requests and Orchestrator improvements (an option, not a separate mode).
         const isFeature = currentCategory === "feature_request";
+        const isSupport = currentCategory === "support";
         const hasEmail = contactEmail.trim().length > 0 && contactEmail.includes("@");
         const ready = hasText && (!improve || hasEmail) && !submitting;
         contentHtml = `
           <button type="button" class="feedback-close-btn" id="feedback-modal-close" aria-label="Close">✕</button>
-          <h2 class="feedback-title" style="text-align: center;">${isFeature ? "What feature is missing?" : "How can we improve?"}</h2>
+          <h2 class="feedback-title" style="text-align: center;">${isSupport ? "Contact support" : isFeature ? "What feature is missing?" : "How can we improve?"}</h2>
           <p class="feedback-subtitle" style="text-align: left;">
-            ${isFeature ? "Tell us what feature you would want in Orchestrator. We prioritize our roadmap from your requests." : "Tell us what felt off or share any ideas. Your feedback gets sent directly to our team at"} <span class="feedback-email">${SUPPORT_EMAIL}</span>.
+            ${isSupport ? "Tell us how we can help. Your message goes to" : isFeature ? "Tell us what feature you would want in Orchestrator. We prioritize our roadmap from your requests." : "Tell us what felt off or share any ideas. Your feedback gets sent directly to our team at"} <span class="feedback-email">${SUPPORT_EMAIL}</span>.
           </p>
           <div class="feedback-fields-stack">
             <label class="feedback-field">
@@ -341,7 +342,7 @@
               ${ready ? "" : `title="${hasText ? "Enter a valid contact email to be eligible for the prize." : "Write something in the field above before sending."}"`}
             >
               ${submitting ? '<span class="feedback-btn-spinner" aria-hidden="true"></span>' : '<svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>'}
-              <span>${submitting ? "Sending…" : "Send feedback"}</span>
+              <span>${submitting ? "Sending…" : isSupport ? "Send message" : "Send feedback"}</span>
             </button>
             <button type="button" class="btn ghost" id="feedback-modal-cancel">Cancel</button>
           </div>
@@ -507,7 +508,7 @@
     function open({ initialStep = "feedback", category = "general", userName = "", contactEmail: initEmail = "", title: initTitle = "", jobId: initJobId = "", attemptNumber = 1 } = {}) {
       improve = category === "improve_orchestrator" || initialStep === "improve_orchestrator";
       currentStep = initialStep === "prompt" ? "prompt" : "feedback";
-      currentCategory = category === "feature_request" ? "feature_request" : "general";
+      currentCategory = ["feature_request", "support"].includes(category) ? category : "general";
       text = "";
       title = initTitle || "";
       contactEmail = initEmail || (userName.includes("@") ? userName : "") || (root.state?.you?.email || "");

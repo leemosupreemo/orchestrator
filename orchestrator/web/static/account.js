@@ -289,11 +289,18 @@
   function renderMacSetup(value) {
     const release = macRelease(value);
     return `<div class="stack mac-setup">
+      <div data-nearby-computers hidden>
+        <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
+        <div data-nearby-results aria-live="polite"></div>
+      </div>
       <div data-mac-downloads>${release ? `<div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Install on Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Install on Intel</a></div><p class="muted">Open the download, move Orchestrator to Applications, and connect this Mac.</p>` : `
-        <p>On the Mac you want to use, copy this command into Terminal. Follow the prompts to connect it.</p>
-        <pre class="mono" data-cli-quick>${escapeHtml(QUICK_INSTALL_COMMAND)}</pre>
-        <button type="button" class="btn primary" data-account-action="copy-cmd" data-cmd="${escapeHtml(QUICK_INSTALL_COMMAND)}">Copy install command</button>`}</div>
-      <details class="account-add"><summary>Already installed? Enter a connection code</summary>
+        <p>Copy this command into Terminal for every Mac you want to use.</p>
+        <div class="account-install-command">
+          <code class="mono" data-cli-quick>${escapeHtml(QUICK_INSTALL_COMMAND)}</code>
+          <button type="button" class="btn ghost icon-only" data-account-action="copy-cmd" data-cmd="${escapeHtml(QUICK_INSTALL_COMMAND)}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        </div>`}</div>
+      <details class="account-add"><summary>Connect with a code</summary>
+        <p class="muted">Enter the code shown in Terminal on the Mac you want to connect. To get a code, run <code>orchestrator connect</code> on that Mac.</p>
         <form class="row gap-12 account-code-form" data-account-form="code">
           <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
           <button type="submit" class="btn primary">Connect Mac</button>
@@ -389,7 +396,7 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
     const rows = list.map((m) => {
@@ -449,19 +456,46 @@
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
           <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Connect a computer"}</h1>
+          <details class="account-profile" data-account-expansion="profile">
+            <summary class="btn ghost icon-only account-profile-trigger" aria-label="Profile" title="Profile">${escapeHtml((displayName || email || "?").trim().charAt(0).toUpperCase())}</summary>
+            <div class="account-profile-menu">
+              ${displayName ? `<strong>${escapeHtml(displayName)}</strong>` : ""}
+              <span class="muted">${escapeHtml(email)}</span>
+              <button type="button" class="btn ghost" data-account-action="support">Contact support</button>
+              <a class="btn ghost" href="/guide.html" target="_blank" rel="noopener noreferrer">Documentation</a>
+              <details>
+                <summary>Avatar</summary>
+                <div class="profile-avatars" aria-label="Choose an avatar">
+                  <button type="button" data-account-action="avatar" data-avatar="🌟" aria-label="Star">🌟</button>
+                  <button type="button" data-account-action="avatar" data-avatar="🌱" aria-label="Sprout">🌱</button>
+                  <button type="button" data-account-action="avatar" data-avatar="🐱" aria-label="Cat">🐱</button>
+                  <button type="button" data-account-action="avatar" data-avatar="🚀" aria-label="Rocket">🚀</button>
+                  <button type="button" data-account-action="avatar" data-avatar="" aria-label="Use initial">Initial</button>
+                </div>
+                <label class="btn ghost">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-upload hidden></label>
+              </details>
+              <button type="button" class="btn ghost" data-account-action="notifications" data-profile-notifications>Notifications</button>
+              <label for="account-theme">Appearance</label>
+              <select id="account-theme" data-account-theme>
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+              <button type="button" class="btn ghost" data-account-action="sign-out">Sign out</button>
+            </div>
+          </details>
         </div>
         <p class="muted account-sub">${failedLoad
           ? "Your computers couldn't be retrieved right now."
           : list.length
             ? "Orchestrator is installed on these connected computers."
-            : "Orchestrator needs to run on a computer you own. It uses that computer’s resources to help build and test your projects."}</p>
+            : "Orchestrator runs on your machines for optimal efficiency. Connect your computers to add available resources."}</p>
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
         : list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
         <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : `<p class="muted">No computers connected yet.</p>${renderMacSetup(release)}`}
       ${macAppReleased ? `<details class="fold account-add"><summary>Add a Mac nobody sits at</summary>${addMacSteps()}</details>` : ""}
-      <p class="muted account-foot">Signed in as ${escapeHtml(email)} · <button type="button" class="linklike" data-account-action="sign-out">Sign out</button></p>
     </div></div>`;
   }
 
@@ -537,17 +571,17 @@
   function renderPair(preview, codeValue, {email = ""} = {}) {
     return `<div class="signin-wrap"><div class="signin-card account-card">
       <div>
-        <h2 class="account-title">Add this computer?</h2>
+        <h2 class="account-title">Connect this Mac?</h2>
         <p class="muted account-sub">Code <span class="mono">${escapeHtml(formatCode(codeValue))}</span></p>
       </div>
       <div class="account-machine"><div class="account-machine-main">
         <strong>${escapeHtml(preview.name)}</strong>
         <span class="muted">${escapeHtml([preview.os, preview.version && `Orchestrator ${preview.version}`].filter(Boolean).join(" · "))}</span>
       </div></div>
-      <p class="muted">It will be added to <strong>${escapeHtml(email)}</strong>, and you'll be able to open it from anywhere you sign in.
+      <p class="muted">Connect this Mac to <strong>${escapeHtml(email)}</strong>.
         Only connect a computer where you just chose <strong>Connect this Mac</strong> in Orchestrator or started command-line pairing yourself.</p>
       <div class="row gap-12">
-        <button type="button" class="btn primary" data-account-action="claim">Add computer</button>
+        <button type="button" class="btn primary" data-account-action="claim">Connect Mac</button>
         <button type="button" class="btn ghost" data-account-action="cancel-pair">Cancel</button>
       </div>
     </div></div>`;

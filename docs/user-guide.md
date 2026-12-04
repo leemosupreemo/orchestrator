@@ -12,7 +12,7 @@ Quickest, on your Mac: one command installs what's missing, installs Orchestrato
 curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh
 ```
 
-It needs Python 3.11+, Git, pipx and cloudflared, and installs the ones that are missing (on a Mac through Homebrew). Add `--no-service` to skip the start at login, or `--dry-run` to only print what it would do. On Windows, run it from a WSL terminal.
+It needs Python 3.11+, Git, pipx and cloudflared, and installs the ones that are missing (on a Mac through Homebrew). Add `--no-service` to skip the start at login, or `--dry-run` to only print what it would do. The installer runs on macOS.
 
 To install by hand instead, the CLI install is:
 
@@ -1117,13 +1117,21 @@ Every action runs the same CLI command you would type, inside a real terminal th
 
 Use it from anywhere:
 
-The hosted app lists computers already connected to your account. To add the first Mac, choose **Copy install command**, paste it into Terminal on that Mac, and follow the connection prompts. A browser cannot discover or install software on unconnected computers. When a Mac app release is available, the screen offers its download instead.
+The hosted app lists computers connected to your account, including computers in other locations. To add your first Mac or another remote Mac, follow these steps:
 
-Quickest on your Mac: run `curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh`. It installs what's missing (Python 3.11+, Git, pipx, cloudflared), installs Orchestrator, shows the code to confirm, and starts Orchestrator at login. Add `--no-service` to skip the login start, or `--dry-run` to only print what it would do. The steps below do the same by hand.
+1. Sign in to [Orchestrator](https://swift-orch-web-20260923.web.app). If computers are already listed, open **Add computer**.
+2. On the Mac you want to add, open Terminal and run:
 
-1. On the computer with your projects, run `orchestrator connect`. It shows a code and a link.
-2. Open the link (or go to https://swift-orch-web-20260923.web.app and enter the code), sign in with Google, and confirm. The computer is now on your account.
-3. Start `orchestrator ui --tunnel` on it. Signing in to the hosted app from any browser opens it; with more than one computer you choose which. **Configuration → Your computers** switches between them.
+   ```bash
+   curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh
+   ```
+
+3. Follow the installer prompts. It displays a connection code and a link. Open the link and confirm the Mac while signed in to the account you want to use. Alternatively, expand **Connect with a code** on the website, enter the code and select **Connect Mac**.
+4. Let the installer finish. It starts Orchestrator at login. The Mac appears in your computer list when its connection is ready. You can then open the hosted app on your computer or phone.
+
+The same process works for your first Mac. Each remote Mac connects over the internet, so neither SSH access nor Tailscale is required for account pairing and hosted access. Other machine-to-machine tasks may require their own network access.
+
+The installer checks for Python 3.11+, Git, pipx and cloudflared, and installs missing dependencies where supported. To skip the login service, append `-s -- --no-service` to the `sh` command. Use `-s -- --dry-run` to see the planned steps. If Orchestrator is already installed, run `orchestrator connect` on that Mac to see its account status or start pairing.
 
 `orchestrator connect --status` shows which account the computer is on, and `orchestrator disconnect` removes it. See [Control plane](control-plane.md) for how it works.
 

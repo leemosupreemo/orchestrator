@@ -311,6 +311,22 @@ class RateLimitTests(PlaneCase):
 
 
 class ControlPlaneTests(PlaneCase):
+    def test_first_and_remote_computers_join_the_same_account(self):
+        status, empty = self.call("GET", "/cp/machines", user="alice-token")
+        self.assertEqual(status, 200)
+        self.assertEqual(empty["machines"], [])
+
+        first = self.pair(name="First Mac")
+        remote = self.pair(name="Remote Mac")
+        self.assertEqual(self.beat(*first, endpoint="https://first.example.com")[0], 200)
+        self.assertEqual(self.beat(*remote, endpoint="https://remote.example.com")[0], 200)
+
+        status, listing = self.call("GET", "/cp/machines", user="alice-token")
+        self.assertEqual(status, 200)
+        self.assertEqual({machine["name"] for machine in listing["machines"]}, {"First Mac", "Remote Mac"})
+        self.assertTrue(all(machine["online"] and machine["reachable"] for machine in listing["machines"]))
+        self.assertEqual(self.call("GET", "/cp/machines", user="bob-token")[1]["machines"], [])
+
     def test_pairing_hands_over_the_secret_once(self):
         status, started = self.call("POST", "/cp/pair/start", {"name": "Studio Mac"})
         self.assertEqual(len(started["code"]), 8)
@@ -723,7 +739,7 @@ class EndToEndTests(unittest.TestCase):
         printed: list[str] = []
 
         def sleep(_):  # the person confirms the code while the computer waits
-            code = next(line.split(": ")[1].replace("-", "") for line in printed if "Your code" in line)
+            code = next(line.split(": ")[1].split()[0].replace("-", "") for line in printed if "Your code" in line)
             if self.plane.store.get("pairings", code)["status"] == "waiting":
                 self.plane.handle("POST", "/cp/pair/claim", {"authorization": f"Bearer {user_token}"}, {"code": code}, verify_user)
 

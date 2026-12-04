@@ -9352,7 +9352,13 @@ class UIHandler(BaseHTTPRequestHandler):
             return
         root = self.server.root
 
-        if method == "POST" and parts == ["client-log"]:
+        if method == "GET" and parts == ["computers", "nearby"]:
+            self._require_owner("find nearby computers")
+            from orchestrator.scripts.discover_machines import get_local_hostnames, get_local_ssh_hosts
+            local_names = get_local_hostnames()
+            hosts = [host for host in get_local_ssh_hosts() if host.lower() not in local_names]
+            self._json({"hosts": hosts})
+        elif method == "POST" and parts == ["client-log"]:
             # What the page saw go wrong while it couldn't reach this computer, sent once it can (see connection_log).
             body = self._body()
             kept = connection_log.record_client_events(self.server.client_log, body.get("events"),

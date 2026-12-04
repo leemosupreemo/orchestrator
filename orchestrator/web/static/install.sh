@@ -86,8 +86,8 @@ run $PIPX ensurepath
 PATH="$HOME/.local/bin:$PATH"
 export PATH
 
-say "Adding this computer to your account"
-echo "    A code appears below. Open the link it shows, sign in, and confirm."
+say "Connect this Mac to your Orchestrator account"
+echo "    Open the link below, sign in, and confirm this Mac and your account."
 run orchestrator connect
 
 if [ "$SERVICE" = 1 ]; then
