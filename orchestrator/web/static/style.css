@@ -6159,11 +6159,11 @@ body[data-page="new"] #page-title[data-title="Create"] { position: absolute; wid
 .nj-entry:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--border)); }
 .nj-entry-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-sm); }
 .nj-entry-actions { display: inline-flex; align-items: center; }
-.nj-entry-right { display: inline-flex; align-items: center; margin-left: auto; }
+.nj-entry-right { display: inline-flex; align-items: center; margin-left: auto; gap: var(--space-3); }
 @keyframes njArrowIn { from { opacity: 0; transform: translateY(6px) scale(0.85); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .nj-submit-arrow { width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); border-radius: var(--r-pill); animation: njArrowIn var(--motion-fast) ease-out; }
 .nj-submit-arrow[hidden] { display: none; }
-.nj-mode-toggles { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1-5); }
+.nj-mode-toggles { display: flex; align-items: center; gap: var(--space-1-5); padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--r-pill); background: color-mix(in srgb, var(--panel-2) 65%, transparent); }
 .nj-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--control-sm); height: var(--control-sm); border-radius: var(--r-pill); border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--muted); cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast); }
 .nj-toggle .icon { width: 16px; height: 16px; }
 .nj-toggle:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 24%, var(--border)); }

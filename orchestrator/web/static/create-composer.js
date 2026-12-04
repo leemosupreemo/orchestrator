@@ -217,20 +217,20 @@
         </div>
         ${targetHtml}
         <div class="nj-entry">
-          <div class="nj-mode-toggles" id="nj-mode-toggles">
-            <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
-              <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
-              <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
-            </label>
-            <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
-              <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
-              <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
-            </label>
-          </div>
           ${fieldHtml}
           <div class="nj-entry-footer">
             ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : `<div></div>`}
             <div class="nj-entry-right row gap-8 align-center">
+              <div class="nj-mode-toggles" id="nj-mode-toggles">
+                <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
+                  <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
+                  <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+                </label>
+                <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
+                  <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
+                  <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
+                </label>
+              </div>
               <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
             </div>
           </div>

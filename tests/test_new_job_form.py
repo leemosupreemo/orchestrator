@@ -152,6 +152,13 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('orchestrator_nj_toggle_seen:', self.page)
         self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
+    def test_mode_toggles_share_the_bottom_row_with_submit(self):
+        composer = (self.APP.parent / "create-composer.js").read_text()
+        footer = composer[composer.index('<div class="nj-entry-footer">'):composer.index('${afterEntryHtml}')]
+        self.assertIn('id="nj-mode-toggles"', footer)
+        self.assertLess(footer.index('id="nj-mode-toggles"'), footer.index('nj-submit-arrow'))
+        self.assertIn('nj-entry-right', footer)
+
     def test_context_menu_is_not_inside_a_fixed_position_containing_block(self):
         css = (self.APP.parent / "style.css").read_text()
         entry = css.split(".nj-entry {")[1].split("}")[0]
