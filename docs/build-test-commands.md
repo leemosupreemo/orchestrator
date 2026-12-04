@@ -14,8 +14,126 @@ python3 -m compileall -q orchestrator tests
 python3 -m unittest discover -s tests
 ```
 
+For model outcome recording, fallback and shadow comparisons, Git sync, and the offline job pipeline, run:
+
+```bash
+python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.e2e.test_pipeline_offline
+```
+
+For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
+
+```bash
+python3 -m unittest tests.test_home_swipe
+```
+
+For files attached to a new job (uploads and the project's own documents), run:
+
+```bash
+python3 -m unittest tests.test_job_context_files tests.test_new_job_form
+```
+
+For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
+
+```bash
+python3 -m unittest tests.test_adaptive_planning tests.test_job_parts
+```
+
+For local observation, assisted verification, Git candidate handoff, placement, and helper recovery, run:
+
+```bash
+python3 -m unittest tests.test_verification tests.test_verification_candidate tests.test_verification_placement tests.test_verification_attempts tests.test_verification_worker tests.test_verification_coordinator tests.test_test_commands
+```
+
+The suite uses throwaway Git clones, a local worker subprocess, and mocked SSH transport. It covers overlapping checks, helper loss and local fallback, and rejection of stale or missing evidence. The live Pro-to-Air trial and what it fixed are in the [implementation plan](superpowers/plans/2026-11-21-two-mac-verification.md).
+
+For compute placement (the [design](superpowers/specs/2026-11-29-compute-placement-design.md)): the inventory and usage pools, workspace readiness, step timings, task profiles, Speed vs AI usage, admission and roles, explain-mode placement and the fleet, leases over SSH, kept copies, remote tasks, AI calls at once, final-verification evidence, overlaps across computers, the Computers page, the heartbeat fields end to end through the real control plane, learning from history (model track records, calibration), the Analytics card and the settings, run:
+
+```bash
+python3 -m unittest tests.test_inventory tests.test_usage_pools tests.test_workspace_readiness tests.test_step_timings tests.test_task_profile tests.test_compute_strategy tests.test_admission tests.test_placement tests.test_fleet tests.test_remote_leases tests.test_workspaces tests.test_remote_tasks tests.test_ai_slots tests.test_verified_evidence tests.test_job_overlap tests.test_computer_offer tests.test_placement_heartbeat tests.test_verification_placement tests.test_model_stats tests.test_calibration tests.test_placement_report tests.test_placement_settings tests.test_private_files
+```
+
+Remote tasks and leases are tested against real throwaway Git repositories with the helper's worker as a real subprocess (a stand-in replaces the AI, `ORCHESTRATOR_REMOTE_TASK_COMMAND`); only SSH itself is replaced.
+
+## End-to-end tests (a whole project, start to finish)
+
+`tests/e2e/` builds a throwaway project (git repo with a local remote, passing tests, the product documents, orchestrator config) and drives the real scripts through plan, architect check, approval, build, test, commit, push, draft pull request and review. `gh` is replaced by `tests/e2e/fake_gh.py`, so nothing reaches GitHub.
+
+- **Offline** (`tests/e2e/test_pipeline_offline.py`, part of the normal suite, about 5 s): a scripted `opencode` CLI (`tests/e2e/fake_opencode.py`) stands in for the model. It records every prompt, so the tests can check what each role was told, and it misbehaves on purpose (prose instead of JSON, concerns on the first verification).
+- **Fresh install, through the web app** (`tests/e2e/test_fresh_install.py`, part of the normal suite, about 20 s): a computer that has never run Orchestrator, from first open to its first jobs finished. It starts the web server the way the Mac app does (no project yet) in an empty home folder, sets up existing code with the payload the setup page sends, connects OpenCode afterwards (the order the setup page asks for), then creates, runs and merges a feature job and a quick job from the New job form's payload. Every other AI tool is a stub that looks installed but signed out and records any call: the test fails if a job uses a tool that isn't ready, reaches a real model, or a step waits for input nobody in the web app can give.
+- **Live, free models only** (`tests/e2e/test_live_free_models.py`, about 10 minutes, skipped unless asked for):
+
+  ```bash
+  ORCHESTRATOR_E2E_LIVE=1 python3 -m unittest tests.e2e.test_live_free_models -v
+  ```
+
+  Needs the `opencode` CLI signed in. `ORCHESTRATOR_E2E_MODEL` picks another free model; `ORCHESTRATOR_E2E_KEEP=1` keeps the project folder for inspection. The test fails if any model other than the one allowed is called.
+
+## Republishing the hosted web app
+
+The hosted app (Firebase Hosting) serves `orchestrator/web/static` exactly as it is on disk, separate from the local service.
+Republish it with the gate, never with a bare `firebase deploy --only hosting`:
+
+```bash
+python3 scripts/republish.py --dry-run                  # the checks only
+python3 scripts/republish.py                            # checks, then deploys hosting
+python3 scripts/republish.py --verify isBackgroundRun   # ...then confirms the live app.js contains this text
+```
+
+It refuses to deploy when:
+
+- `orchestrator/web/static` has uncommitted changes (they would be uploaded though no branch has them, including another
+  session's unfinished edits). `--allow-dirty` deploys them on purpose.
+- the whole suite (`python3 -m unittest discover -s tests`, several minutes) has a failure that is not listed in
+  `tests/known_failures.txt`, or did not run properly (no tests, or a crash). The full output of each run is kept under
+  `.orchestrator/output/republish/`.
+
+`tests/known_failures.txt` lists failures that already exist, one test id and a reason per line, so existing debt does not block
+every deploy while any new failure does. The script reports listed tests that pass again: delete their lines. Add a line only for a
+failure that is understood and acceptable, with the reason. `--only tests.test_web_ui ...` runs just those modules for a
+quick check, and `--skip-tests` skips the suite (it says so) for when the suite itself is what you are fixing. Exit codes: 0
+deployed or checks passed, 1 blocked, 2 the deploy or the verification failed. This deploys hosting only; the control
+plane's functions and rules are deployed as described in `control-plane.md`.
+
+## Authentication integration
+
+```bash
+ORCHESTRATOR_E2E_AUTH_EMULATOR=1 python3 -m unittest tests.e2e.test_auth_emulator -v
+```
+
+Uses the frontend's pinned Firebase SDK and a temporary loopback Auth emulator with a demo project. Verifies reset request, issued code, password change, sign-in and single-use enforcement. Requires Node, npm and Firebase CLI; downloads the SDK to a temporary directory. Never sends real email or changes production users. Physical-device provider sign-in and real inbox delivery need separate live verification.
+
+## Native package manager integration
+
+```bash
+ORCHESTRATOR_E2E_NATIVE_PACKAGES=1 python3 -m unittest tests.e2e.test_native_package_updates -v
+```
+
+Downloads Bun and provisions Poetry into temporary tool directories. Exercises selected-package updates and configured checks in throwaway workspace/Python projects, verifies unrelated dependencies and manifests stay unchanged, and compares host/external environments. Requires network access; normal discovery skips these tests.
+
 ## Orchestrator config check
 
 ```bash
 orchestrator check-config
 ```
+
+## macOS app
+
+```bash
+swift test --package-path desktop/macos
+python3 packaging/macos/build.py --arch arm64 --output dist/macos --build-number 1 --development
+python3 packaging/macos/smoke.py --bundle dist/macos/arm64/Orchestrator.app --state-dir "$(mktemp -d)" --control-dir "$(mktemp -d)"
+```
+
+Building, development images and releases are covered in `docs/macos-desktop.md`.
+
+## Coverage measurement module
+
+The coverage runner's unit tests must cover 100% of its lines and branches.
+This focused gate does not represent whole-project coverage; run the full suite above as well.
+
+```bash
+python3 -m coverage run --branch --source=orchestrator.coverage --data-file=.orchestrator/state/coverage-unit -m unittest discover -s tests -p 'test_coverage*.py'
+python3 -m coverage report --data-file=.orchestrator/state/coverage-unit --fail-under=100
+```
+
+The commands require coverage.py (`python3 -m pip install coverage`).
