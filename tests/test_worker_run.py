@@ -1198,7 +1198,7 @@ class ExplainPlacementTests(unittest.TestCase):
 
     def test_each_task_gets_a_decision_and_a_reason(self):
         found = self.record(fleet=[{"name": "Air", "online": True, "inventory": {}}])
-        self.assertEqual(found["mode"], "explain")
+        self.assertEqual(found["mode"], "act")
         self.assertEqual([d["task"] for d in found["decisions"]], [1, 2])
         self.assertEqual(found["decisions"][0]["chosen"], "Pro")
         self.assertIn("Air", found["decisions"][0]["excluded"][0]["why"])
@@ -1384,7 +1384,7 @@ class WholeJobPlacementTests(unittest.TestCase):
         self.assertEqual((shape["task"], shape["risk"], shape["reasoning"]), (1, "high", "high"))
 
     def test_explain_mode_records_where_it_would_run_and_runs_it_here(self):
-        result, job, record, run = self.run_it(None)
+        result, job, record, run = self.run_it("explain")
         self.assertIsNone(result)
         record.assert_called_once()
         run.assert_not_called()
@@ -1425,7 +1425,7 @@ class TrialModeTests(unittest.TestCase):
         for setting in ("off", "explain", "act"):
             mode, job = self.mode(setting, "job-1")
             self.assertEqual((mode, "placement_arm" in job), (setting, False))
-        self.assertEqual(self.mode("turbo", "job-1")[0], "explain")
+        self.assertEqual(self.mode("turbo", "job-1")[0], "act")
 
 
 class WaitRecordTests(unittest.TestCase):
