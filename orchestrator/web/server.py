@@ -2096,7 +2096,7 @@ def list_jobs(root: Path) -> list[dict[str, Any]]:
 def archived_parent_ids(root: Path) -> list[str]:
     """Archived jobs that have parts and whose outcome isn't complete (job_parts.outcome): still in progress, so Home lists
     them and the parts loop keeps planning their parts and runs their final verification, even once every part is archived
-    too. A job that only skimmed as having parts is read in full."""
+    too. Explicitly shelved jobs stay archived. A job that only skimmed as having parts is read in full."""
     from orchestrator import job_lineage, job_parts
     folder = jobs_dir(root) / "archive"
     candidates = []
@@ -2116,7 +2116,7 @@ def archived_parent_ids(root: Path) -> list[str]:
         return []
     find = job_lineage.finder(runtime_dir(root))
     return [jid for jid, job in candidates
-            if str(job.get("status") or "") not in ("discarded",) and not ((out := job_parts.outcome(job, find)) or {}).get("complete", True)]
+            if str(job.get("status") or "") not in ("archived", "discarded") and not ((out := job_parts.outcome(job, find)) or {}).get("complete", True)]
 
 
 def open_parent_jobs(root: Path, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -9693,8 +9693,12 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["new-job", "unfinished"]:
             # New job requests whose planning ended without making the job (pending_requests): Home offers them again
             from orchestrator import pending_requests
-            running = {r["id"] for r in self.server.sessions.list() if r.get("running")}
-            self._json({"requests": pending_requests.unfinished(runtime_dir(root), running)})
+            runs = {r["id"]: r for r in self.server.sessions.list()}
+            running = {sid for sid, run in runs.items() if run.get("running")}
+            requests = pending_requests.unfinished(runtime_dir(root), running)
+            for request in requests:
+                request["error"] = runs.get(request["id"], {}).get("error_summary", "")
+            self._json({"requests": requests})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["new-job", "unfinished"] and parts[3] in ("restart", "dismiss"):
             from orchestrator import pending_requests
             record = pending_requests.get(runtime_dir(root), parts[2])

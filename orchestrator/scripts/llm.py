@@ -18,8 +18,37 @@ from pathlib import Path
 from common import CONFIG_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
 from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files
 from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
-from orchestrator import usage_limits
+from orchestrator import usage_limits, ai_tool_updates
 from orchestrator.model_attempts import AttemptAudit
+
+OPENCODE_VERSION_ERROR = re.compile(r"OpenCode\s+[\d.]+\s+or newer is required", re.IGNORECASE)
+
+
+def upgrade_opencode() -> bool:
+    """Ask the installed OpenCode CLI to upgrade itself once."""
+    ok, message = ai_tool_updates.update_tool("opencode")
+    print(message, flush=True)
+    return ok
+
+
+def model_cli(model: str) -> str:
+    """Identify the CLI that actually runs the model, including Gemini's configured provider."""
+    if model.startswith("opencode/") or model == "opencode":
+        return "opencode"
+    if model == "deepseek" or model.startswith("ollama/"):
+        return "ollama"
+    meta = get_model(model)
+    if meta and meta.family == "gemini":
+        return preferred_cli("gemini")
+    if meta and (meta.family in ("ollama", "qwen") or "ollama" in meta.required_clis):
+        return "ollama"
+    if model.startswith(("gpt-5", "gpt-6")) or model == "codex":
+        return "codex"
+    if model.startswith("claude"):
+        return "claude"
+    if meta and meta.family in ("pool", "hermes"):
+        return meta.family
+    return "gh" if model == "copilot" else ""
 
 class LLMTimeoutError(RuntimeError):
     """Raised when an LLM call exceeds its timeout."""
@@ -277,7 +306,8 @@ def _auth_fallback_models(
     failed_clis: set[str],
     already_tried: set[str],
     primary_id: str,
-    max_fallbacks: int = 5,
+    max_fallbacks: int = 20,
+    free_only: bool = False,
 ) -> list[str]:
     """Ready, signed-in models on this computer from OTHER providers when every allowed model's tool rejected auth."""
     try:
@@ -295,6 +325,8 @@ def _auth_fallback_models(
         m = get_model(mid)
         if not m or not model_usable(m):
             continue
+        if free_only and m.cost_factor != 0.0:
+            continue
         if role in (ModelRole.BUILDER, ModelRole.DEBUGGER) and not can_edit_files(m):
             continue  # text-only local CLIs have no file-editing tools and cannot modify the repository
         if set(m.required_clis) & failed_clis:
@@ -311,9 +343,10 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None) -> tuple[str, str, str]:
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer."""
     from orchestrator.project_chat import PROBE
+    requested_allowlist = allowed_models
     if free_only_testing() and prompt != PROBE:  # "does this model answer?" is only worth asking of that model
         model, allowed_models = _free_only_choice(model, allowed_models, role)
 
@@ -348,6 +381,19 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     elif not allowed_models or substituted:
         attempts.insert(0, primary_id)
 
+    if response_problem:
+        permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
+        attempts = [mid for mid in dict.fromkeys(attempts)
+                    if (not requested_allowlist or mid in permitted)
+                    and (meta := get_model(mid)) and runnable_here(meta) and not _out_of_usage(mid)][:2]
+        if not attempts:
+            raise RuntimeError(f"No eligible {role} model is available for this job.")
+
+    def validate_reply(reply: str) -> None:
+        payload = json.loads(extract_json_block(reply), strict=False)
+        if response_problem and (reason := response_problem(payload)):
+            raise ValueError(reason)
+
     audit = None
     if job_type and role:
         try:
@@ -371,22 +417,24 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     handoff = ""  # set when a model ran out of usage partway: the next one is told the work is already started
     failed_auth_clis: set[str] = set()
     retested_sign_ins: set[str] = set()
+    attempted_updates: set[str] = set()
+    unavailable_clis: set[str] = set()
+    opencode_update_attempted = False
     attempted_models: list[str] = []
     attempt_errors: list[tuple[str, str]] = []
     auth_failed_count = 0
-    provider_blocked_count = 0
     expanded_auth_fallback = False
     idx = 0
     while True:
         if idx >= len(attempts):
             if (
-                not expanded_auth_fallback
-                and provider_blocked_count > 0
-                and (provider_blocked_count == len(attempted_models) or (quota_error and (job_type or edits_files)))
-                and not _is_free_only_allowlist(allowed_models)
+                not expanded_auth_fallback and not response_problem
+                and any(reason != "invalid JSON" for _, reason in attempt_errors)
+                and prompt != PROBE
             ):
                 expanded_auth_fallback = True
-                extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id)
+                extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id,
+                                               free_only=free_only_testing() or _is_free_only_allowlist(allowed_models))
                 if extras:
                     if auth_failed_count > 0:
                         print(f"ℹ️  Primary tool sign-in expired or rejected; switching to ready signed-in AI model(s) on this computer: {', '.join(extras[:3])}...")
@@ -397,6 +445,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             break
         current_model = attempts[idx]
         idx += 1
+        cli = model_cli(current_model)
+        if cli in unavailable_clis:
+            continue
         current_meta = get_model(current_model)
         if current_meta and failed_auth_clis and (set(current_meta.required_clis) & failed_auth_clis):
             print(f"⏭️  Skipping {current_model}: its tool's sign-in was rejected.")
@@ -415,24 +466,31 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
             if role in [ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER]:
                 try:
-                    json.loads(extract_json_block(raw_output), strict=False)
-                except json.JSONDecodeError as exc:
+                    validate_reply(raw_output)
+                except ValueError as exc:
+                    if response_problem and len(attempted_models) > 1:
+                        report("invalid_json")
+                        last_error = RuntimeError(f"{current_model}: {exc}")
+                        attempt_errors.append((current_model, str(exc)[:160]))
+                        continue
                     format_retry = True
                     # Agentic models often do the work, then write the answer to a file or describe it in prose.
                     # Ask the SAME model once to restate it as plain JSON before moving on to another model;
                     # with only one model allowed (a free-only setup) there is no other to move on to.
-                    print(f"⚠️  {current_model} produced invalid JSON. Asking it to restate the answer as plain JSON...")
+                    problem = f"returned an unusable {role} response: {exc}" if response_problem else "produced invalid JSON"
+                    print(f"⚠️  {current_model} {problem.rstrip('.')}. Asking for a corrected response...")
                     if on_chunk:
                         on_chunk(None)
                     try:
-                        raw_output = _run_llm_single(current_model, attempt_prompt + JSON_REMINDER, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
-                        json.loads(extract_json_block(raw_output), strict=False)
-                    except json.JSONDecodeError as exc2:
-                        print(f"⚠️  {current_model} still produced invalid JSON. {fallback_note}")
+                        raw_output = _run_llm_single(current_model, attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""), cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
+                        validate_reply(raw_output)
+                    except ValueError as exc2:
+                        reason = f"returned an unusable {role} response" if response_problem else "produced invalid JSON"
+                        print(f"⚠️  {current_model} {reason}: {exc2} {fallback_note}")
                         # The headline comes first and starts with "Error:", which is the line summarize_cli_error picks. Otherwise
                         # the person is told only "Expecting value: line 1 column 1", with no model and no hint it was the answer's format.
-                        last_error = RuntimeError(f"Error: {current_model} produced invalid JSON ({exc2.msg}).\n{raw_output}")
-                        attempt_errors.append((current_model, "invalid JSON"))
+                        last_error = RuntimeError(f"Error: {current_model} {reason} ({exc2}).")
+                        attempt_errors.append((current_model, str(exc2)[:160] if response_problem else "invalid JSON"))
                         report("invalid_json")
                         if on_chunk:
                             on_chunk(None)
@@ -463,10 +521,31 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if on_chunk:
                 on_chunk(None)
             err_str = str(exc)
+            if cli and ai_tool_updates.version_error(err_str):
+                update_detail = ""
+                if cli not in attempted_updates:
+                    attempted_updates.add(cli)
+                    opencode_update_attempted = cli == "opencode" or opencode_update_attempted
+                    print(f"{cli} needs an update. Updating it and retrying this model...", flush=True)
+                    if cli == "opencode":
+                        updated = upgrade_opencode()
+                    else:
+                        updated, detail = ai_tool_updates.update_tool(cli)
+                        update_detail = detail if not updated else ""
+                        print(detail, flush=True)
+                    if updated:
+                        attempted_models.pop()
+                        idx -= 1
+                        continue
+                unavailable_clis.add(cli)
+                report("unavailable")
+                attempt_errors.append((current_model, summarize_cli_error(err_str)))
+                last_error = RuntimeError(f"{err_str}\n{update_detail}") if update_detail else exc
+                print(f"{cli} is still unavailable. Trying other allowed models.", flush=True)
+                continue
             summary = summarize_cli_error(err_str) or "provider returned no output"
             if usage_limits.detect(err_str):
                 report("quota")
-                provider_blocked_count += 1
                 # Its allowance is used up: left out (every job, this tool's whole family) until it resets, then back by itself.
                 quota_reason = "out of usage"
                 try:
@@ -483,7 +562,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 continue
             unusable, key_rejected = is_unusable_model_error(err_str)
             expired = key_rejected and is_expired_sign_in(err_str)
-            if expired and current_model not in retested_sign_ins:
+            if expired and not response_problem and current_model not in retested_sign_ins:
                 retested_sign_ins.add(current_model)
                 print(f"🔁 {current_model}'s sign-in had expired. Trying it once more...", flush=True)
                 time.sleep(SIGN_IN_RETRY_AFTER)
@@ -491,7 +570,6 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 idx -= 1
                 continue
             if unusable:
-                provider_blocked_count += 1
                 try:
                     from orchestrator.project_chat import record_model_failure
                     record_model_failure(current_model, summary, key_rejected=key_rejected, expired=expired)
@@ -517,6 +595,28 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     if audit:
         audit.finish(None)
+    if opencode_update_attempted and attempt_errors:
+        causes = []
+        for model_id, reason in attempt_errors:
+            if model_id.startswith("opencode/") and OPENCODE_VERSION_ERROR.search(reason):
+                cause = "OpenCode needs an update"
+            elif model_id.startswith("deepseek") and reason == "invalid JSON":
+                cause = "DeepSeek returned invalid JSON"
+            elif model_id == "pool" and "deactivated" in reason.lower():
+                cause = "Poolside's model is deactivated"
+            else:
+                break  # Preserve other errors, including quota reset times, for recovery.
+            if cause not in causes:
+                causes.append(cause)
+        else:
+            raise RuntimeError(f"No model could answer. {'; '.join(causes)}. See the run log for details.")
+    if (len(attempt_errors) > 1 and len({reason for _, reason in attempt_errors}) == 1
+            and (quota_error is None or quota_error is last_error)):
+        reason = summarize_cli_error(str(last_error))
+        raise RuntimeError(
+            f"{len(attempt_errors)} AI models were tried, but each returned an error. "
+            f"{reason} See the run output for individual attempts."
+        )
     if len(attempt_errors) > 1:
         tried = ", ".join(f"{model_id} ({reason})" for model_id, reason in attempt_errors)
     else:
@@ -978,7 +1078,10 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     )
     append_log(f"llm-{model}", full_log)
 
-    if process.returncode != 0:
+    version_failure = (not full_stdout.strip() and ai_tool_updates.version_error(full_stderr)) or (
+        full_stdout.lstrip().lower().startswith("error:") and ai_tool_updates.version_error(full_stdout)
+    )
+    if process.returncode != 0 or version_failure:
         combined_output = f"{full_stdout}\n{full_stderr}".strip()
         raise RuntimeError(f"{model} failed (code {process.returncode}):\n{combined_output}")
 

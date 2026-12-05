@@ -50,7 +50,7 @@ def detect(text: str) -> dict[str, Any] | None:
         return _make("tool", "machine", name, f"{name} isn't installed", f"The build needs {name}, which this Mac can't find.")
     if _READ_ONLY.search(text):
         return _make("write_access", "project", "folder", "The project folder is read-only", "Files in the project can't be written.")
-    if ("no model could answer" in text.lower() or _AI_USAGE_LIMIT.search(text)) and (limit_kind := usage_limits.detect(text)):
+    if ("no model could answer" in text.lower() or "ai models were tried" in text.lower() or _AI_USAGE_LIMIT.search(text)) and (limit_kind := usage_limits.detect(text)):
         until = usage_limits.until(text)
         when = usage_limits.when(until)
         title = "AI usage limit reached" if limit_kind == "usage" else "AI rate limit reached"

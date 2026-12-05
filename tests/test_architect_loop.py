@@ -32,6 +32,11 @@ EXTREME, HIGH, FREE = SimpleNamespace(tier=1, cost_factor=10.0), SimpleNamespace
 
 
 class WhenTheArchitectRunsTests(unittest.TestCase):
+    def test_every_feature_plan_requires_review_even_when_small_and_grounded(self):
+        risk = risk_engine.evaluate(SPEC)
+        for meta in (EXTREME, HIGH, FREE, None):
+            self.assertTrue(risk_engine.should_run_architect_verifier(SPEC, risk, GROUNDED, meta, require_intent_review=True))
+
     def test_a_consequential_plan_is_verified_whatever_the_planners_tier(self):
         risk = risk_engine.evaluate(SPEC)
         for meta in (EXTREME, HIGH, FREE, None):                           # None: a planner the registry doesn't know

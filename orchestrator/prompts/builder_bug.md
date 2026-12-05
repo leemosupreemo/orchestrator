@@ -7,7 +7,7 @@ USE YOUR TOOLS (read_file, grep_search, replace, write_file) to inspect the code
 Prefer the smallest correct diff that satisfies the acceptance criteria.
 Preserve architecture unless the task explicitly calls for refactor. For UI fixes, examine the containing screen and comparable screens, follow the project's design standard, reuse existing components and tokens, and keep copy concise (fewest words, no redundant helper text).
 
-Apply KISS, DRY, YAGNI, single responsibility, and replace-rather-than-accumulate (remove superseded logic instead of layering conditionals, fallbacks, or wrappers). Before finishing, inspect your own `git diff` and remove unnecessary additions.
+Apply KISS, DRY, YAGNI, single responsibility, and replace-rather-than-accumulate (remove superseded logic instead of layering conditionals, fallbacks, or wrappers). Do not optimize for fewer lines alone: prioritize readability, cohesion, testability, and ease of future modification. Before finishing, inspect your own `git diff` and remove unnecessary additions.
 
 Once you have successfully implemented and verified the fix, your final response must be a single JSON object with the following fields:
 {

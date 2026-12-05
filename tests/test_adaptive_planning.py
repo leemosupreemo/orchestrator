@@ -1111,6 +1111,8 @@ class PipelineDebloatingTests(unittest.TestCase):
 
                 def fake_single_pass(model, prompt, *a, **k):
                     single_pass_calls.append(prompt)
+                    if k.get("role") == "verifier":
+                        return (json.dumps({"status": "approved", "comments": "The plan matches the request."}), "mock-verifier", "sid-v")
                     return (json.dumps({
                         "pass": "combined",
                         "title": "[Scoring] Long-word bonus",
@@ -1140,7 +1142,8 @@ class PipelineDebloatingTests(unittest.TestCase):
                      patch("sys.stdin", io.StringIO("")):
                     new_job.main(["feature", "--summary", "Add 10-point bonus", "--branch-mode", "manual",
                                   "--no-dispatch", "--allowed-models", "gemini", "--allowed-machines", "local"])
-                self.assertEqual(len(single_pass_calls), 1, "Single-pass combined response must skip Pass B")
+                self.assertEqual(len(single_pass_calls), 2, "A combined plan skips Pass B and receives an intent review")
+                self.assertIn("Add 10-point bonus", single_pass_calls[1])
                 for jf in (root / ".orchestrator" / "jobs").glob("*.json"):
                     jf.unlink()
 
@@ -1181,6 +1184,8 @@ class PipelineDebloatingTests(unittest.TestCase):
 
                 def fake_combined_retry(model, prompt, *a, **k):
                     combined_retry_calls.append(prompt)
+                    if k.get("role") == "verifier":
+                        return (json.dumps({"status": "approved", "comments": "The plan matches the request."}), "mock-verifier", "sid-v")
                     return (bad_then_good[min(len(combined_retry_calls) - 1, 1)], "mock-model", f"sid-{len(combined_retry_calls)}")
 
                 with patch.object(new_job, "ROOT", root), \
@@ -1190,7 +1195,7 @@ class PipelineDebloatingTests(unittest.TestCase):
                     new_job.main(["feature", "--summary", "Show top scores", "--branch-mode", "manual",
                                   "--no-dispatch", "--allowed-models", "gemini", "--allowed-machines", "local"])
 
-                self.assertEqual(len(combined_retry_calls), 2, "Must consolidate test-case and slice retries into 1 retry call")
+                self.assertEqual(len(combined_retry_calls), 3, "Combine quality retries and review the resulting plan")
                 self.assertIn("TEST CASES", combined_retry_calls[1])
                 self.assertIn("PLAN SHAPE (re-plan requested)", combined_retry_calls[1])
             finally:

@@ -30,7 +30,7 @@ if (process.argv[2] === 'render') {
   }));
 } else {
   const calls = [], renders = [], timers = [], opened = [];
-  const view = {contains: () => false, querySelectorAll: () => [],
+  const view = {contains: () => false, querySelector: () => null, querySelectorAll: () => [],
     set innerHTML(value) {renders.push(value);}, get innerHTML() {return renders.at(-1);}};
   const context = {Account: A, view, accountScreenGeneration: 0, state: {project: {name: 'Keep me'}, inbox_count: 0},
     stopAccountPoll() {}, signingIn: false, setHeader() {}, Notifications: {tabTitle: x => x},

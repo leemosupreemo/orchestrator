@@ -153,6 +153,18 @@ class LLMRunSingleTests(unittest.TestCase):
         self.assertIn("gemini failed (code 1)", str(ctx.exception))
         self.assertIn("API key rejected", str(ctx.exception))
 
+    def test_identical_model_errors_are_reported_once(self):
+        models = ["claude-sonnet-4-6", "gemini"]
+        with patch.object(llm, "get_prioritized_models", return_value=models), \
+             patch.object(llm, "model_usable", return_value=True), \
+             patch.object(llm, "_run_llm_single", side_effect=RuntimeError("Unexpected server error. Check server logs for details.")):
+            with self.assertRaises(RuntimeError) as caught:
+                llm.run_llm(models[0], "hi", allowed_models=models)
+        message = str(caught.exception)
+        self.assertEqual(message.count("Unexpected server error"), 1)
+        self.assertIn("2 AI models were tried, but each returned an error", message)
+        self.assertIn("See the run output", message)
+
     def test_run_llm_only_says_attempting_fallback_when_more_models_exist(self):
         import io
         from contextlib import redirect_stdout

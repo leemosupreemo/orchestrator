@@ -5583,7 +5583,7 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
-                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", "Add context…"):
+                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add context"'):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
@@ -7312,7 +7312,8 @@ class ErrorHintTests(unittest.TestCase):
         self.assertNotIn("signin-error", js)  # no second, inline place for sign-in errors
         helper = js[js.index("function signInMessage"):js.index("function showSignInGate")]
         self.assertIn('notify(kind, kind === "error" ? Errors.explain(message) : message, { id: "signin" })', helper)
-        self.assertIn('showSignInGate("You\'re signed out. Sign in again to continue.", "info")', js)  # prompts are notes, not errors
+        signout = js[js.index("async function signOut()"):js.index("// `titleHtml`", js.index("async function signOut()"))]
+        self.assertIn("showSignInGate();", signout)
 
 
 class VisualCheckTests(ServerTestCase):

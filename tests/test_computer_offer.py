@@ -91,7 +91,7 @@ if (process.argv[2] === 'render') {
   }));
 } else {
   const calls = [], opened = [], toasts = [], renders = [];
-  const view = {contains: () => false, querySelectorAll: () => [],
+  const view = {contains: () => false, querySelector: () => null, querySelectorAll: () => [],
     set innerHTML(value) {renders.push(value);}, get innerHTML() {return renders.at(-1);}};
   const context = {Account: A, view, accountScreenGeneration: 0, state: {project: {name: 'x'}, inbox_count: 0},
     stopAccountPoll() {}, signingIn: false, setHeader() {}, Notifications: {tabTitle: x => x},
@@ -160,7 +160,7 @@ if (process.argv[2] === 'render') {
     card: A.renderMachines([air], {now: 1})}));
 } else {
   const calls = [], toasts = [], renders = [];
-  const view = {contains: () => false, querySelectorAll: () => [], set innerHTML(v) { renders.push(v); }, get innerHTML() { return renders.at(-1); }};
+  const view = {contains: () => false, querySelector: () => null, querySelectorAll: () => [], set innerHTML(v) { renders.push(v); }, get innerHTML() { return renders.at(-1); }};
   const context = {Account: A, view, accountScreenGeneration: 0, state: {project: {name: 'x'}, inbox_count: 0},
     stopAccountPoll() {}, signingIn: false, setHeader() {}, Notifications: {tabTitle: x => x},
     document: {title: '', activeElement: null, body: {classList: {add() {}}, removeAttribute() {}}, querySelector: q => q === '.account-card' ? {} : {classList: {add() {}}}},
@@ -175,7 +175,7 @@ if (process.argv[2] === 'render') {
   (async () => {
     context.showAccountScreen([air], '', null, {chosen: true});
     const select = {value: 'dedicated', disabled: false, dataset: {id: 'a', name: 'Air', current: 'personal'},
-      selectedIndex: 0, options: [{text: 'Dedicated helper'}], closest: () => select};
+      selectedIndex: 0, options: [{text: 'Dedicated helper'}], closest: (selector) => selector === "[data-account-role]" ? select : null};
     await view.onchange({target: select});
     console.log(JSON.stringify({calls, toasts, value: select.value, current: select.dataset.current, disabled: select.disabled}));
   })().catch(error => { console.error(error); process.exitCode = 1; });

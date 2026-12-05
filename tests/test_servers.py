@@ -168,6 +168,7 @@ console.log(JSON.stringify({{ single, several }}));
         self.assertIn('<span class="server-row-name" title="server (compose.profile)">server (compose.profile)</span>', several)
         self.assertIn('<span class="server-row-note muted t-secondary">Auto-starts for builds</span>', several)
         self.assertIn('<span class="pill ok">Online</span>', several)
+        self.assertNotIn('server-row-chevron', several)
         self.assertNotIn("servers.", several.split("server-list")[0].split("card-b")[-1])  # no "This project has 2 servers" sentence
         self.assertNotIn("<select id=\"server-pick\"", several)
         self.assertIn('<dt title="Where your app or game connects to this server on its computer.">Ports</dt>', several)

@@ -73,6 +73,14 @@ class E2EWorkflowTests(unittest.TestCase):
         self.state_dir.cleanup()
         self.test_dir.cleanup()
 
+    @staticmethod
+    def answer_architect(mock_llm):
+        planner_reply = mock_llm.return_value
+        mock_llm.side_effect = lambda *a, **k: (
+            (json.dumps({"status": "approved", "comments": "The plan matches the request."}), "mock-verifier", "verifier-session")
+            if k.get("role") == "verifier" else planner_reply
+        )
+
     def make_job_paths(self, job_id):
         from orchestrator.scripts import common
 
@@ -106,6 +114,7 @@ class E2EWorkflowTests(unittest.TestCase):
         args = ["feature", "--branch-mode", "manual", "--no-dispatch", "--yolo"]
         input_data = "E2E Test Job\nAC1\n\nConstraints\n\n"
         
+        self.answer_architect(mock_llm)
         from orchestrator.scripts import new_job
 
         with patch("orchestrator.scripts.new_job.ROOT", self.root):
@@ -129,6 +138,7 @@ class E2EWorkflowTests(unittest.TestCase):
             "tasks": [{"title": "T", "description": "D", "acceptance_criteria": ["AC"], "likely_files": [], "tests": [], "complexity": "low"}]}),
             "mock-model", "mock-session-id")
         picks = {"architect": "gpt-6.1-sol", "planner": "gpt-6.1-sol", "builder": "gpt-6.1-sol", "reviewer": "claude-sonnet-4-6"}
+        self.answer_architect(mock_llm)
         from orchestrator.scripts import new_job
         with patch("orchestrator.scripts.new_job.ROOT", self.root), \
              patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths), \
@@ -424,6 +434,7 @@ class E2EWorkflowTests(unittest.TestCase):
         args = ["feature", "--branch-mode", "new", "--no-dispatch", "--yolo"]
         input_data = "Flush Test Job\nAC1\n\n\n"
         
+        self.answer_architect(mock_llm)
         from orchestrator.scripts import new_job
         with patch("orchestrator.scripts.new_job.ROOT", self.root):
             with patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
@@ -436,7 +447,7 @@ class E2EWorkflowTests(unittest.TestCase):
 
     @patch("orchestrator.scripts.new_job.run_llm")
     @patch("orchestrator.scripts.new_job.create_issue")
-    def test_malformed_verifier_output_is_ignored(self, mock_create_issue, mock_llm):
+    def test_malformed_verifier_output_stops_planning(self, mock_create_issue, mock_llm):
         mock_create_issue.return_value = 125
         mock_llm.side_effect = [
             (json.dumps({
@@ -464,15 +475,12 @@ class E2EWorkflowTests(unittest.TestCase):
         with patch("orchestrator.scripts.new_job.ROOT", self.root):
             with patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
                 with patch("sys.stdin", io.StringIO(input_data)):
-                    new_job.main(args)
+                    with self.assertRaisesRegex(RuntimeError, "Architect review failed"):
+                        new_job.main(args)
 
         jobs_dir = self.root / ".orchestrator" / "jobs"
-        job_files = list(jobs_dir.glob("*.json"))
-        self.assertEqual(len(job_files), 1)
-        job_data = json.loads(job_files[0].read_text())
-        self.assertEqual(job_data["verification"]["status"], "unavailable")   # recorded, not dropped (oversight)
-        self.assertEqual(job_data["status"], "human-needed")
-        mock_create_issue.assert_called_once()
+        self.assertEqual(list(jobs_dir.glob("*.json")), [])
+        mock_create_issue.assert_not_called()
 
     @patch("orchestrator.scripts.dev_console.prompt_radio")
     @patch("orchestrator.scripts.dev_console.prompt_confirm")
@@ -536,6 +544,7 @@ class E2EWorkflowTests(unittest.TestCase):
             "tasks": [{"title": "Write AuthViewModel tests", "description": "Desc", "acceptance_criteria": ["100% coverage"], "likely_files": [], "tests": [], "complexity": "low"}]
         }), "mock-model", "mock-session-id")
 
+        self.answer_architect(mock_llm)
         from orchestrator.scripts import new_job
         args = ["coverage", "--summary", "Expand Unit Test Coverage: AuthViewModel", "--branch-mode", "manual", "--no-dispatch", "--allowed-models", "gemini", "--allowed-machines", "local"]
         with patch("orchestrator.scripts.new_job.ROOT", self.root):
@@ -585,6 +594,7 @@ class E2EWorkflowTests(unittest.TestCase):
                     f.unlink()
                 mock_create_issue.return_value = 140 + idx
                 mock_llm.return_value = (llm_response, "mock-model", f"sid-{idx}")
+                self.answer_architect(mock_llm)
                 args = [
                     "coverage",
                     "--summary", f"Expand Coverage Case {idx}",

@@ -456,6 +456,8 @@ def should_run_architect_verifier(
     risk_result: dict[str, Any],
     plan: dict[str, Any],
     planner_meta: Any = None,
+    *,
+    require_intent_review: bool = False,
 ) -> bool:
     """Return True when the Senior Architect's independent review is needed: every consequential plan, whatever the
     planner's tier (a strong planner isn't an independent judge of its own plan).
@@ -467,6 +469,8 @@ def should_run_architect_verifier(
     the registry doesn't know (`planner_meta` None) is judged by its plan alone, like a capable one: a consequential plan
     is verified, a small grounded one isn't.
     """
+    if require_intent_review:
+        return True
     tier_val = int(getattr(planner_meta, "tier", 2)) if planner_meta is not None else 2
     cost_factor = float(getattr(planner_meta, "cost_factor", 1.0) or 0.0) if planner_meta is not None else 1.0
     if cost_factor <= 0.0 or tier_val >= 3:

@@ -100,7 +100,7 @@ const context={window:{firebase:{auth:()=>auth},location:{hostname:'demo.firebas
 vm.createContext(context);
 const providerStart=source.indexOf('async function afterProviderSignIn(');
 vm.runInContext(source.slice(providerStart,source.indexOf('// Back from the computers',providerStart)),context);
-const start=source.indexOf('// True from the moment');
+const start=source.indexOf('let signingIn = false;');
 vm.runInContext(source.slice(start,source.indexOf('// ---------------------------------------------------------------- helpers',start)),context);
 setImmediate(()=>console.log(JSON.stringify({calls,errors,unlockOptions,signingIn:vm.runInContext('signingIn',context)})));
 '''

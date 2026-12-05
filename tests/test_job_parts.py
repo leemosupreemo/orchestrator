@@ -155,7 +155,7 @@ class InheritedContextTests(unittest.TestCase):
         block, inherited = job_lineage.context(self.runtime, part)
         self.assertIn('one part of "Multiplayer"', block)
         for text in ("No offline play", "No real-money wagering", "Must run on iPhone SE", "R-2: Rejoin after a dropped connection",
-                     "Intent: Play cards with a friend", "Matches complete without desync",
+                     "Parent intent: Play cards with a friend", "Matches complete without desync",
                      "Play a complete match (built by the job itself)", "Invite a friend: Invite links"):
             self.assertIn(text, block)
         self.assertNotIn("R-1", block)                                       # another part's requirement
@@ -238,6 +238,8 @@ class PlanningAPartTests(unittest.TestCase):
 
                 def planner(model, prompt, *a, **k):
                     prompts.append(prompt)
+                    if k.get("role") == "verifier":
+                        return (json.dumps({"status": "approved", "comments": "The plan was reviewed."}), "mock-model", "sid-v")
                     return (json.dumps({
                         "pass": "combined", "title": "Rejoin a dropped match", "summary": "Rejoin, with offline play while disconnected",
                         "tasks": [{"title": "A dropped player rejoins end to end", "description": "Reconnect", "acceptance_criteria": ["Rejoins"],

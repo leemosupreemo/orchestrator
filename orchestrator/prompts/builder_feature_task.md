@@ -12,6 +12,7 @@ Follow existing patterns and naming conventions. For UI work: examine the contai
 - **YAGNI:** Don't build for hypothetical future requirements.
 - **Single responsibility:** Keep functions and modules focused.
 - **Replace rather than accumulate:** Remove superseded implementations instead of layering new conditionals, fallbacks, wrappers, or helpers over them.
+- **Clarity over line count:** Do not optimize for fewer lines alone — prioritize readability, cohesion, testability, and ease of future modification over terse or overly compressed code.
 - Before finishing, inspect your own `git diff` and remove unnecessary additions.
 
 When the brief names KPI events, implement them through the project's existing analytics layer. Add or update an automated test for each required event, then report each event, its verifying test, and whether that test passed in your completion summary. A test result only confirms the tested instrumentation path; do not claim it proves product adoption or that a KPI target was reached.

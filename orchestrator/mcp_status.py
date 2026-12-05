@@ -25,6 +25,7 @@ SERVERS: dict[str, dict[str, Any]] = {
     "swiftlens": {"names": ["swiftlens"], "launch": ["npx", "-y", "swiftlens-mcp"]},
     "mcp-ssh-manager": {"names": ["ssh-manager"], "launch": ["npx", "-y", "mcp-ssh-manager"]},
     "rea": {"names": ["rea-agents", "rea"], "launch": ["npx", "-y", "rea-agents", "--mcp"]},  # `rea --mcp` serves REA over MCP
+    "serena": {"names": ["serena"], "launch": ["uvx", "--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server"]},
 }
 
 TOOLS = [
@@ -68,6 +69,7 @@ def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, 
         if project is not None:
             found.update(_json(project / ".gemini" / "settings.json").get("mcpServers") or {})
     elif tool == "agy":
+        found.update(_json(home / ".gemini" / "config" / "mcp_config.json").get("mcpServers") or {})
         folder = home / ".gemini" / "antigravity-cli" / "mcp"
         for entry in folder.iterdir() if folder.is_dir() else []:
             text = ""

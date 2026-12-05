@@ -23,6 +23,7 @@ Check:
   - Multiple sources of truth: Is the same state maintained in multiple places?
   - Obsolete code: Did this change make existing code unnecessary?
   - Excessive coupling: Will a small future change require editing many files?
+  - Over-compression: Do not push for fewer lines at the expense of readability, cohesion, testability, or ease of future modification.
 - scope: nothing unrelated slipped into the diff
 - delegation: when a "FROM THE JOB THIS IS PART OF" section is given, the change stays within this part (nothing it rules out is built) and meets the requirements this part owns; when "THE SENIOR ARCHITECT'S OPEN CONCERNS" are given, say whether the change makes any of them worse
 

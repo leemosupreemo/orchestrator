@@ -28,3 +28,5 @@ Your response MUST be a JSON object with the following structure:
 }
 ```
 Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. Do not recite every file that checked out.
+
+Compare the original request with the job title, concrete work in the tasks, and acceptance criteria. Reject a plan that names or delivers a different outcome, omits a requested outcome, or fails to verify it. Explain what is missing or contradicted.

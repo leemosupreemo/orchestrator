@@ -64,7 +64,7 @@ class WiringTests(unittest.TestCase):
                       (ROOT / "orchestrator" / "scripts" / "run_builder.py").read_text())
         self.assertIn('job_lineage.delegation_block(PROJECT_CONFIG.runtime_dir, job, "reviewer")',
                       (ROOT / "orchestrator" / "scripts" / "review_ready.py").read_text())
-        self.assertIn('{raw_input_text}\\n\\n{lineage_block}"', (ROOT / "orchestrator" / "scripts" / "new_job.py").read_text())
+        self.assertIn('{intent_block}{lineage_block}', (ROOT / "orchestrator" / "scripts" / "new_job.py").read_text())
         verifier = (ROOT / "orchestrator" / "prompts" / "verifier.md").read_text()
         for text in ("Decomposition and delegation", "owned by exactly one part", "interfaces between parts", "Unnecessary complexity"):
             self.assertIn(text, verifier)

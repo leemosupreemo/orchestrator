@@ -51,7 +51,7 @@ class SingleRunTests(unittest.TestCase):
 
     def test_it_carries_on_at_most_twice_then_the_person_is_told_its_reason(self):
         with self.pipeline({"type": "quick-fix", "builder_stopped_because": "Needs the API key"}, states=[NOTHING] * 10,
-                           results=[STOPPED] * 3) as (path, calls):
+                           results=[STOPPED] * 3) as (path, calls), patch.object(worker, "architect_for", return_value=lambda _: {}):
             worker.execute_job(path)
             job = worker.read_json(path)
         self.assertEqual(calls["run_builder"].call_count, 1 + worker.MAX_CONTINUATIONS)

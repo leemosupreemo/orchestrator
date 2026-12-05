@@ -54,7 +54,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("pending_requests.done(runtime_dir(root), session.id)", inspect.getsource(server.UIHandler._watch_for_created_job))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
-    def test_home_lists_unfinished_planning_with_start_again(self):
+    def test_home_offers_one_resume_action_for_each_unfinished_plan(self):
         script = r"""
 const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
@@ -64,13 +64,16 @@ vm.runInContext(src.slice(src.indexOf('function unfinishedPlansHtml('), src.inde
 console.log(JSON.stringify([ctx.unfinishedPlansHtml(JSON.parse(process.argv[2])), ctx.unfinishedPlansHtml([])]));
 """
         reqs = [{"id": "r1", "summary": "Complete Albion zones", "type": "feature", "yolo": True, "start": True}]
+        reqs.append({"id": "r2", "summary": "Check NPC placement", "error": "Architect review failed: invalid status"})
         html, empty = json.loads(subprocess.run(["node", "-e", script, str(STATIC / "app.js"), json.dumps(reqs)], capture_output=True,
                                                 text=True, check=True).stdout)
-        self.assertIn("A new job's planning didn't finish", html)
+        self.assertIn("2 new jobs' planning didn't finish", html)
         self.assertIn("“Complete Albion zones”", html)
         self.assertIn("feature · YOLO · starts by itself", html)
-        self.assertIn('data-unfinished-plan="r1" data-op="restart">Start again</button>', html)
-        self.assertIn('data-op="dismiss">Dismiss</button>', html)
+        self.assertIn('data-unfinished-plan="r1" data-op="restart">Resume</button>', html)
+        self.assertNotIn('data-op="dismiss"', html)
+        self.assertIn("Architect review failed: invalid status", html)
+        self.assertIn('data-unfinished-plan="r2" data-op="restart">Resume</button>', html)
         self.assertEqual(empty, "")
 
 

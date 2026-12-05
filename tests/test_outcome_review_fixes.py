@@ -66,6 +66,13 @@ class Folder(unittest.TestCase):
 
 
 class ArchivedParentTests(Folder):
+    def test_explicitly_archived_family_stays_in_the_archive(self):
+        self.save({"job_id": "mp", "title": "Multiplayer", "status": "archived", "deferred_job_ids": ["p2"]}, archived=True)
+        self.save({"job_id": "p2", "title": "Rejoin", "parent_job_id": "mp", "status": "archived"}, archived=True)
+        self.assertEqual(server.archived_parent_ids(self.root), [])
+        self.assertEqual(server.open_parent_jobs(self.root, []), [])
+        self.assertEqual({j["id"] for j in server.archived_jobs(self.root)}, {"mp", "p2"})
+
     def test_an_unfinished_job_whose_parts_are_all_archived_is_still_found(self):
         self.save({"job_id": "mp", "title": "Multiplayer", "status": "completed", "story": {"id": "s"}, "deferred_job_ids": ["p2"]}, archived=True)
         self.save({"job_id": "p2", "title": "Rejoin", "parent_job_id": "mp", "status": "completed", "story": {"slice": "Next"}}, archived=True)

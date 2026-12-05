@@ -4352,7 +4352,12 @@ function askAiCheckLine(data, checking) {
 }
 
 function askAiMessage(m) {
-  if (m.role === "user") return `<div class="chat-msg user"><span class="chat-who">You</span><div class="chat-text">${esc(m.text)}</div></div>`;
+  if (m.role === "user") {
+    const isErrorRequest = /^This (?:job|run) failed with the following error\. Explain why it happened and recommend how to fix it:\s*/.test(m.text || "");
+    return `<div class="chat-msg user"><span class="chat-who">You</span>${isErrorRequest
+      ? `<details class="ask-ai-error-details"><summary>Error details</summary><div class="chat-text">${esc(m.text)}</div></details>`
+      : `<div class="chat-text">${esc(m.text)}</div>`}</div>`;
+  }
   const tier = { free: "Free", balanced: "Balanced", complex: "Complex" }[m.tier] || "";
   return `<div class="chat-msg assistant"><span class="chat-who">AI${m.model ? ` · ${esc(m.model)}` : ""}${tier ? ` · ${tier}` : ""}</span><div class="md chat-md">${Markdown.render(m.text)}</div></div>`;
 }
@@ -6308,9 +6313,9 @@ function unfinishedPlansHtml(requests) {
   return `<section class="notice warn mb-16" id="unfinished-plans" role="status">
     <p><strong>${requests.length === 1 ? "A new job's planning didn't finish" : `${requests.length} new jobs' planning didn't finish`}</strong></p>
     <ul class="part-list">${requests.map((r) => `<li class="part-row"><span>“${esc(r.summary)}”
+      ${r.error ? `<span class="muted">Planning failed · ${esc(r.error)}</span>` : ""}
       <span class="muted">${esc([r.type, r.yolo ? "YOLO" : "", r.start ? "starts by itself" : ""].filter(Boolean).join(" · "))}</span></span>
-      <span class="row gap-8"><button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart">Start again</button>
-      <button type="button" class="btn small ghost" data-unfinished-plan="${esc(r.id)}" data-op="dismiss">Dismiss</button></span></li>`).join("")}</ul>
+      <button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart">Resume</button></li>`).join("")}</ul>
   </section>`;
 }
 
@@ -9953,9 +9958,9 @@ pages.new = async (_, query) => {
       const remove = fromShortcut.has(id) ? "" : `<button type="button" class="btn small ghost nj-cap-remove" data-nj-drop-cap="${id}" aria-label="Remove ${esc(name)}">Remove</button>`;
       return `<div class="nj-cap stack" data-cap="${id}">${html()}${remove}</div>`;
     }).join("");
-    const more = CAPS.filter(([id, name]) => name && !ids.includes(id));
-    $("#nj-add-context").innerHTML = more.length ? `<select class="inline-select" id="nj-add-context-select" aria-label="Add context">
-      <option value="">Add context…</option>${more.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("")}</select>` : "";
+    const more = CAPS.filter(([id, name]) => name && id !== "logs" && !ids.includes(id));
+    $("#nj-add-context").innerHTML = more.map(([id, name]) =>
+      `<button class="btn small" type="button" data-nj-add-cap="${esc(id)}">${esc(name)}</button>`).join("");
     if (st.type !== "freestyle" || $("#nj-request-box").value) {
       $("#nj-request-box").placeholder = PROMPTS[st.type] || PROMPTS.freestyle;
     }
@@ -10018,8 +10023,8 @@ pages.new = async (_, query) => {
   const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
   const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
   const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
-  const caps = cc?.capabilities?.({ connected: true, project: state.project, features, contextGroups, testCases: st.testCases || [], linksAvailable: Boolean(links.html) })
-    || { canPickLogs: true, canLinkApps: Boolean(links.html), canPickFeatures: features.length > 0 };
+  const caps = cc?.capabilities?.({ connected: true, project: state.project, features, contextGroups, testCases: st.testCases || [], linksAvailable: links.connected })
+    || { canPickLogs: true, canLinkApps: links.connected, canPickFeatures: features.length > 0 };
   const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
     || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
   const knownProjects = Array.isArray(state.projects) && state.projects.length ? state.projects : (state.project ? [state.project] : []);
@@ -10065,6 +10070,7 @@ pages.new = async (_, query) => {
       <details class="advanced"><summary>Advanced</summary>
         <div class="stack">
           ${targetSelectHtml}
+          <div class="field"><span>Connections</span><a href="#/connections">Manage connected apps</a></div>
           <div class="field"><span>Shortcuts${opt("optional")}</span>
             <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
               `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}</div>
@@ -10136,12 +10142,15 @@ pages.new = async (_, query) => {
         const other = e.target.name?.startsWith("nj-q-") && e.target.type === "radio" ? form().elements[`${e.target.name}-other`] : null;
         if (other) other.hidden = e.target.value !== "__other";
       });
-      form().addEventListener("change", async (e) => {
-        if (e.target.id !== "nj-add-context-select" || !e.target.value) return;
-        capture(); st.added.add(e.target.value); await render();
-        form().querySelector(`[data-cap="${e.target.value}"] input, [data-cap="${e.target.value}"] textarea, [data-cap="${e.target.value}"] select`)?.focus();
-      });
       form().addEventListener("click", async (e) => {
+        const add = e.target.closest("[data-nj-add-cap]");
+        if (add) {
+          const id = add.dataset.njAddCap;
+          $("#nj-context-menu").open = false;
+          capture(); st.added.add(id); await render();
+          form().querySelector(`[data-cap="${id}"] input, [data-cap="${id}"] textarea, [data-cap="${id}"] select`)?.focus();
+          return;
+        }
         const drop = e.target.closest("[data-nj-drop-cap]"), take = e.target.closest("[data-nj-suggest]");
         const dismiss = e.target.closest("[data-nj-dismiss]"), useBug = e.target.closest("[data-nj-use-bug]");
         if (drop) { capture(); st.added.delete(drop.dataset.njDropCap); await render(); }
@@ -10734,7 +10743,6 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
         ${note ? `<span class="server-row-note muted t-secondary">${esc(note)}</span>` : ""}
       </div>
       <span class="pill ${tone}">${esc(label)}</span>
-      <svg class="icon icon-sm server-row-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
     </summary>
     <div class="server-item-body stack gap-12">
       ${machines.length > 1 ? `<p class="muted t-secondary m-0">Services on ${esc(serverMachineShortLabel(machines.find((m) => m.name === view.machine)) || whereLabel)}</p>` : ""}
@@ -14571,22 +14579,24 @@ function testSetupHtml(found) {
   const mainHtml = main ? `<div class="setup-group"><h3>Runs automatically after every job</h3>
       <p class="muted t-secondary">This is how Orchestrator knows a change didn't break something. If it fails, the job is sent back to be fixed before you review it.</p>
       ${item("test_command", true, "Your project's automated tests",
-        `<span class="pill ok">Recommended</span> <span class="pill">${esc(main.framework)}</span>${main.tests ? ` <span class="pill">${main.tests}+ tests</span>` : ""}`,
+        `<span class="pill">After every job</span> <span class="pill">${esc(main.framework)}</span>${main.tests ? ` <span class="pill">${main.tests}+ tests</span>` : ""}`,
         `<span class="muted">${esc(main.what)}</span>`, main.command)}</div>` : "";
-  const safeHtml = safe.length ? `<div class="setup-group"><h3>Checks you can run yourself</h3>
-      <p class="muted t-secondary">Nothing here runs on its own. When you want one, press <strong>Run</strong> next to it on this page. Ticked ones are safe to add.</p>
-      ${safe.map((c) => item(c.id, true, c.title,
-        `<span class="pill ok">Recommended</span> <span class="pill" title="${esc(c.what)}">${esc(c.kind_label)}</span>${c.requires.length ? ` <span class="pill" title="Needs Docker Desktop running. Until it is, this shows as blocked, which is harmless.">needs Docker</span>` : ""}`,
-        `<span class="muted">${c.description ? `Its own description: “${esc(c.description)}”` : esc(c.what)}</span>`, c.command)).join("")}</div>` : "";
-  const carefulHtml = careful.length ? `<div class="setup-group"><h3>Needs care <span class="muted">(left off)</span></h3>
-      <p class="muted t-secondary">These connect to a game server that may already be running. Running one can change data on that server. If you're not sure, leave them off.</p>
+  const schedule = (c) => c.tier === "per-job" ? "After every job" : "Run manually";
+  const requirements = (c) => (c.requires || []).includes("docker") ? ` <span class="pill">Needs Docker</span>` : "";
+  const safeHtml = safe.length ? `<div class="setup-group">
+      <p class="muted t-secondary">Choose the checks you want on the Tests page. You can change when they run after adding them.</p>
+      ${safe.map((c) => item(c.id, false, c.title,
+        `<span class="pill">${schedule(c)}</span>${requirements(c)}`,
+        `<span class="muted">${esc(c.description || c.what)}</span>`, c.command)).join("")}</div>` : "";
+  const carefulHtml = careful.length ? `<div class="setup-group"><h3>Requires review</h3>
+      <p class="muted t-secondary">These checks may connect to a running server and change its data. Review each command and its target before adding it.</p>
       ${careful.map((c) => item(c.id, false, c.title,
-        `<span class="pill warn">Leave off unless sure</span> <span class="pill" title="${esc(c.what)}">${esc(c.kind_label)}</span>`,
-        `<span class="muted">${c.description ? `Its own description: “${esc(c.description)}” ` : ""}Only add it if you know it points at a practice server, not your real one.</span>`, c.command)).join("")}</div>` : "";
+        `<span class="pill">${schedule(c)}</span>${requirements(c)}`,
+        `<span class="muted">${esc(c.description || c.what)}</span>`, c.command)).join("")}</div>` : "";
   const notes = (found.notes || []).map((n) => `<p class="muted t-secondary">${esc(n)}</p>`).join("");
   return `<section class="card mb-16" id="test-setup"><div class="card-h"><h2>Set up testing for this project</h2></div>
     <form id="test-setup-form" class="card-b stack gap-12">
-      <p>Select the checks to run automatically. Recommended options are pre-selected and safe to change anytime.</p>
+      <p>Choose the tests and checks to add. Each one shows when it runs.</p>
       <details class="setup-legend"><summary>What do these words mean?</summary>
         <dl class="stack gap-8 muted">
           <div><dt><strong>Unit test</strong></dt><dd>A small check that one piece of your code gives the right answer. Quick, and needs nothing else running.</dd></div>
@@ -14594,7 +14604,11 @@ function testSetupHtml(found) {
           <div><dt><strong>Data check</strong></dt><dd>A script that looks over your files and data for mistakes. It isn't a test of the code itself.</dd></div>
           <div><dt><strong>Docker</strong></dt><dd>A program that runs a private copy of a server on your computer, so tests can try things without touching the real one.</dd></div>
         </dl></details>
-      ${mainHtml}${safeHtml}${carefulHtml}${notes}
+      ${mainHtml}
+      ${safe.length || careful.length ? `<details class="advanced setup-additional"><summary>Additional checks (${safe.length + careful.length})</summary>
+        <div class="stack gap-12">${safeHtml}${carefulHtml}</div>
+      </details>` : ""}
+      ${notes}
       <div class="row gap-8"><button type="submit" class="btn primary">Add what's ticked</button><button type="button" class="btn ghost" id="test-setup-hide">Not now</button></div>
     </form></section>`;
 }
@@ -16663,6 +16677,13 @@ const RECOMMENDED_MCPS = [
     badge: "Cleanup skill",
     blurb: "A Claude Code skill (not an MCP server) that sweeps the whole codebase for dead code, deprecated logic and leftovers, checks git history and dependencies before calling anything safe to remove, and writes a report rating each find Safe, Likely safe, Risky or Keep. It complements the AI bloat check Orchestrator runs on each job's changes. MIT, by sean-sunagaku: review github.com/sean-sunagaku/claude-code-plugin before installing.",
     cmd: "npx skillfish add sean-sunagaku/claude-code-plugin cruft-code-sweep",
+  },
+  {
+    id: "serena",
+    name: "serena",
+    badge: "Semantic refactor",
+    blurb: "LSP-backed symbol lookup, find-references, and safe cross-file refactoring across Python, TypeScript, Swift, C#, Go, and Rust (github.com/oraios/serena).",
+    cmd: "uvx --from git+https://github.com/oraios/serena serena start-mcp-server",
   },
   {
     id: "context7",

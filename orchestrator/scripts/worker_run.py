@@ -1913,7 +1913,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             failure_sig = str(job.get("last_error") or "")
             if not failure_sig:
                 for log_name in ("test.log", "build.log"):
-                    lp = job_output_dir(job) / log_name
+                    lp = OUTPUT_DIR / str(job.get("job_id") or "") / log_name
                     if lp.exists():
                         failure_sig = "\n".join(lp.read_text(encoding="utf-8", errors="replace").splitlines()[-8:])
                         break

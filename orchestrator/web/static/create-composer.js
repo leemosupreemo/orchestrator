@@ -250,40 +250,36 @@
   function startTypewriterPlaceholder(box, { examples = DEFAULT_EXAMPLES, shouldPause = () => false } = {}) {
     if (!box || root.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     let exampleIndex = 0;
-    let charIndex = 0;
-    let erasing = false;
     let timer = null;
-    const step = () => {
+    const showNext = () => {
       if (!box.isConnected) return;
       if (box.value || shouldPause()) {
-        timer = setTimeout(step, 400);
+        timer = setTimeout(showNext, 400);
         return;
       }
-      const target = examples[exampleIndex] || DEFAULT_EXAMPLES[0];
-      if (!erasing) {
-        charIndex = Math.min(target.length, charIndex + 1);
-        box.placeholder = target.slice(0, charIndex);
-        if (charIndex >= target.length) {
-          erasing = true;
-          timer = setTimeout(step, 1800);
-        } else {
-          timer = setTimeout(step, 32);
+      box.classList.remove("nj-example-reveal");
+      box.classList.add("nj-example-conceal");
+      timer = setTimeout(() => {
+        if (!box.isConnected) return;
+        if (box.value || shouldPause()) {
+          box.classList.remove("nj-example-conceal");
+          timer = setTimeout(showNext, 400);
+          return;
         }
-      } else {
-        charIndex = Math.max(0, charIndex - 1);
-        box.placeholder = target.slice(0, charIndex);
-        if (charIndex === 0) {
-          erasing = false;
-          exampleIndex = (exampleIndex + 1) % examples.length;
-          timer = setTimeout(step, 280);
-        } else {
-          timer = setTimeout(step, 18);
-        }
-      }
+        exampleIndex = (exampleIndex + 1) % examples.length;
+        box.placeholder = examples[exampleIndex];
+        box.classList.remove("nj-example-conceal");
+        box.classList.add("nj-example-reveal");
+        timer = setTimeout(showNext, 3600);
+      }, 700);
     };
-    box.placeholder = "";
-    timer = setTimeout(step, 250);
-    return () => { if (timer) clearTimeout(timer); };
+    box.placeholder = examples[exampleIndex] || DEFAULT_EXAMPLES[0];
+    box.classList.add("nj-example-reveal");
+    timer = setTimeout(showNext, 3600);
+    return () => {
+      if (timer) clearTimeout(timer);
+      box.classList.remove("nj-example-conceal", "nj-example-reveal");
+    };
   }
 
   root.CreateComposer = {

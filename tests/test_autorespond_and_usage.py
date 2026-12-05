@@ -300,7 +300,7 @@ class SignInFallbackTests(StateDirCase):
 
         self.assertEqual(tried, [free_model, free_model])
 
-    def test_non_auth_error_never_escapes_allowlist(self):
+    def test_timeout_continues_to_ready_models(self):
         from orchestrator import project_setup
 
         tried = []
@@ -314,7 +314,7 @@ class SignInFallbackTests(StateDirCase):
             with self.assertRaises(RuntimeError):
                 llm.run_llm(OTHER_CLAUDE, "BUILD IT", allowed_models=[OTHER_CLAUDE], role=ModelRole.BUILDER)
 
-        self.assertEqual(tried, [OTHER_CLAUDE])
+        self.assertEqual(tried, [OTHER_CLAUDE, OPENAI])
 
     def test_is_unusable_model_error_handles_deactivated_and_python_forbidden(self):
         self.assertEqual(llm.is_unusable_model_error("400 Bad Request: Model version qvml0p9 is deactivated"), (True, False))

@@ -170,7 +170,8 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         # What a tap does and what each shortcut shows: tests/test_new_job_intake_js.py. Here: the page uses them.
         self.assertIn("st.type = njTapShortcut(st.type, r.value);", self.page)
         self.assertIn("const shown = () => njShownCaps(st.type, st.added);", self.page)
-        self.assertIn("const more = CAPS.filter(([id, name]) => name && !ids.includes(id));", self.page)   # Add context offers the rest
+        self.assertIn('const more = CAPS.filter(([id, name]) => name && id !== "logs" && !ids.includes(id));', self.page)   # Add context offers the rest
+        self.assertIn('data-nj-add-cap="${esc(id)}"', self.page)
         self.assertIn('data-nj-drop-cap="${id}"', self.page)                    # and added context can be removed
 
     def test_only_context_on_screen_is_sent_and_logs_are_never_ticked_for_you(self):

@@ -21,6 +21,61 @@ PLAN = '```json\n{"title": "Add bonus", "tasks": []}\n```'
 
 
 class JsonRetryTests(unittest.TestCase):
+    def test_outdated_codex_updates_once_and_retries_same_model(self):
+        model = "gpt-5.5"
+        error = RuntimeError("Please update your CLI to version 2.0 or newer")
+        with patch.object(llm, "get_prioritized_models", return_value=[model]), \
+             patch.object(llm, "_run_llm_single", side_effect=[error, PLAN]) as run, \
+             patch.object(llm.ai_tool_updates, "update_tool", return_value=(True, "Updated codex.")) as update:
+            _, used, _ = llm.run_llm(model, "PLAN IT", allowed_models=[model], role=ModelRole.PLANNER)
+        self.assertEqual(used, model)
+        self.assertEqual(run.call_count, 2)
+        update.assert_called_once_with("codex")
+
+    def test_deactivated_pool_model_does_not_trigger_tool_update(self):
+        with patch.object(llm, "get_prioritized_models", return_value=["pool"]), \
+             patch.object(llm, "_run_llm_single", side_effect=RuntimeError("Model version qvml0p9 is deactivated")), \
+             patch.object(llm.ai_tool_updates, "update_tool") as update, \
+             patch.object(llm, "_auth_fallback_models", return_value=[]):
+            with self.assertRaises(RuntimeError):
+                llm.run_llm("pool", "PLAN IT", allowed_models=["pool"], role=ModelRole.PLANNER)
+        update.assert_not_called()
+
+    def test_outdated_opencode_is_upgraded_once_and_same_model_retried(self):
+        error = RuntimeError("Error: OpenCode 1.18.0 or newer is required to use the free tier")
+        with patch.object(llm, "get_prioritized_models", return_value=[MODEL]), \
+             patch.object(llm, "_run_llm_single", side_effect=[error, PLAN]) as run, \
+             patch.object(llm, "upgrade_opencode", return_value=True) as upgrade:
+            out, used, _ = llm.run_llm(MODEL, "PLAN IT", allowed_models=[MODEL], role=ModelRole.PLANNER)
+        self.assertEqual((out, used), (PLAN, MODEL))
+        self.assertEqual(run.call_count, 2)
+        upgrade.assert_called_once()
+
+    def test_failed_upgrade_skips_other_opencode_models_and_uses_allowed_fallback(self):
+        other = "opencode/beam-free"
+        fallback = "gpt-5.5"
+        error = RuntimeError("Error: OpenCode 1.18.0 or newer is required to use the free tier")
+        with patch.object(llm, "get_prioritized_models", return_value=[MODEL, other, fallback]), \
+             patch.object(llm, "_run_llm_single", side_effect=[error, PLAN]) as run, \
+             patch.object(llm, "upgrade_opencode", return_value=False) as upgrade:
+            _, used, _ = llm.run_llm(MODEL, "PLAN IT", allowed_models=[MODEL, other, fallback], role=ModelRole.PLANNER)
+        self.assertEqual(used, fallback)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [MODEL, fallback])
+        upgrade.assert_called_once()
+
+    def test_failed_free_models_report_distinct_causes_concisely(self):
+        models = [MODEL, "deepseek", "pool"]
+        errors = [RuntimeError("Error: OpenCode 1.18.0 or newer is required to use the free tier"),
+                  "not JSON", "still not JSON",
+                  RuntimeError("400 Bad Request: Model version qvml0p9 is deactivated")]
+        with patch.object(llm, "get_prioritized_models", return_value=models), \
+             patch.object(llm, "_run_llm_single", side_effect=errors), \
+             patch.object(llm, "upgrade_opencode", return_value=False), \
+             patch.object(llm, "_auth_fallback_models", return_value=[]):
+            with self.assertRaises(RuntimeError) as ctx:
+                llm.run_llm(MODEL, "PLAN IT", allowed_models=models, role=ModelRole.PLANNER)
+        self.assertEqual(str(ctx.exception), "No model could answer. OpenCode needs an update; DeepSeek returned invalid JSON; Poolside's model is deactivated. See the run log for details.")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": self.tmp.name})
@@ -52,6 +107,31 @@ class JsonRetryTests(unittest.TestCase):
     def test_valid_json_costs_no_extra_call(self):
         (_, _, _), prompts = self.run_llm([PLAN])
         self.assertEqual(len(prompts), 1)
+
+    def test_login_fragment_is_retried_then_one_allowed_fallback_plans_the_request(self):
+        from new_job import execution_plan_problem
+        fragment = '{"title":"Checking Login Functionality","area":"Lobby"}'
+        valid = '{"tasks":[{"description":"Check Camelot Hills NPC placements","tests":["Compare zone spawns"]}]}'
+        fallback = "gpt-5.5"
+        with patch.object(llm, "get_prioritized_models", return_value=[MODEL, fallback, "deepseek"]), \
+             patch.object(llm, "model_usable", return_value=True), patch.object(llm, "runnable_here", return_value=True), \
+             patch.object(llm, "_run_llm_single", side_effect=[fragment, fragment, valid]) as call:
+            reply, used, _ = llm.run_llm(MODEL, "Check Camelot Hills NPC placements", role=ModelRole.PLANNER,
+                                         allowed_models=[MODEL, fallback], response_problem=execution_plan_problem)
+        self.assertEqual((reply, used), (valid, fallback))
+        self.assertEqual([c.args[0] for c in call.call_args_list], [MODEL, MODEL, fallback])
+        self.assertIn("actionable implementation task", call.call_args_list[1].args[1])
+
+    def test_invalid_reviews_exhaust_three_attempts_without_acceptance(self):
+        from new_job import review_problem
+        fallback = "gpt-5.5"
+        with patch.object(llm, "get_prioritized_models", return_value=[MODEL, fallback]), \
+             patch.object(llm, "model_usable", return_value=True), patch.object(llm, "runnable_here", return_value=True), \
+             patch.object(llm, "_run_llm_single", return_value='{"comments":"Looks good"}') as call:
+            with self.assertRaisesRegex(RuntimeError, "comments"):
+                llm.run_llm(MODEL, "Review this existing plan", role=ModelRole.VERIFIER,
+                            allowed_models=[MODEL, fallback], response_problem=review_problem)
+        self.assertEqual([c.args[0] for c in call.call_args_list], [MODEL, MODEL, fallback])
 
     def test_a_job_logs_format_failure_and_the_actual_fallback(self):
         fallback = "gpt-5.5"  # shipped with the app, so the test doesn't depend on this computer's sign-ins

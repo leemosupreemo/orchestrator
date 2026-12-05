@@ -236,6 +236,35 @@ def normalize_plan_dict(
     return plan
 
 
+def execution_plan_problem(payload: object, *, allow_question: bool = True) -> str:
+    from common import classify_clarification
+    plan = normalize_plan_dict(payload)
+    if allow_question and classify_clarification(plan.get("clarification_needed"))[0] != "ignore":
+        return ""
+    tasks = plan.get("tasks")
+    if not isinstance(tasks, list) or not any(isinstance(t, dict) and
+            any(isinstance(t.get(k), str) and t[k].strip() for k in ("description", "title")) for t in tasks):
+        return "Include an actionable implementation task addressing the original request."
+    if not (plan.get("test_cases") or plan.get("success_criteria") or any(
+            isinstance(t, dict) and (t.get("tests") or t.get("acceptance_criteria")) for t in tasks)):
+        return "Include a test or acceptance criterion that verifies the requested outcome."
+    return ""
+
+
+def spec_or_plan_problem(payload: object) -> str:
+    if isinstance(payload, dict) and not payload.get("tasks") and payload.get("pass") != "combined":
+        if payload.get("intent") and (payload.get("stories") or payload.get("functional_requirements")):
+            return ""
+    return execution_plan_problem(payload)
+
+
+def review_problem(payload: object) -> str:
+    review = normalize_verification(payload, "")
+    if review and review["comments"].strip():
+        return ""
+    return "Return a status of approved, rejected, or concerns and a nonempty comments string."
+
+
 def issue_payload_for_job(
     requested_job_type: str,
     plan: dict,
@@ -1088,7 +1117,11 @@ def main(args_override: list[str] | None = None) -> None:
                 print("[spec] " + json.dumps({"stage": "Pass B · Execution planning", "depth": spec.get("planning_depth", ""), "label": "Planning execution tasks"}), flush=True)
             elif use_two_pass:
                 print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
-            llm_raw_output, actual_planner, sid = run_llm(planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type)
+            initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
+            llm_raw_output, actual_planner, sid = run_llm(
+                planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=args.job_type, response_problem=initial_check if use_two_pass else None,
+            )
             llm_sessions.append({"id": sid, "model": actual_planner})
 
             llm_output = extract_json_block(llm_raw_output)
@@ -1198,7 +1231,7 @@ def main(args_override: list[str] | None = None) -> None:
                         active_template = spec_prompt_template if is_pass_a_only else prompt_template
                         recursive_input = f"{active_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
                         try:
-                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type)
+                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=spec_or_plan_problem if use_two_pass else None)
                             llm_sessions.append({"id": sid, "model": actual_planner})
                             llm_output = extract_json_block(new_llm_raw_output)
                             raw_parsed = json.loads(llm_output, strict=False)
@@ -1248,7 +1281,7 @@ def main(args_override: list[str] | None = None) -> None:
                 if clarification_history and not asked_so_far:
                     pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
                 pass_b_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
-                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type)
+                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=execution_plan_problem if use_two_pass else None)
                 llm_sessions.append({"id": sid, "model": actual_planner})
                 llm_output = extract_json_block(llm_raw_output)
                 try:
@@ -1273,6 +1306,11 @@ def main(args_override: list[str] | None = None) -> None:
             plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
 
             slices_matter = args.job_type == "feature" and not args.stitch
+
+            def revised_plan_problem(payload: object) -> str:
+                return execution_plan_problem(payload, allow_question=False)
+
+            strict_plan_check = revised_plan_problem if use_two_pass else None
 
             def enforce_plan_quality(
                 plan: dict,
@@ -1313,7 +1351,7 @@ def main(args_override: list[str] | None = None) -> None:
                     try:
                         retry_raw, actual_planner, retry_sid = run_llm(
                             planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
-                            job_type=args.job_type,
+                            job_type=args.job_type, response_problem=strict_plan_check,
                         )
                         llm_sessions.append({"id": retry_sid, "model": actual_planner})
                         llm_output = extract_json_block(retry_raw)
@@ -1354,7 +1392,9 @@ def main(args_override: list[str] | None = None) -> None:
             # Approve starts round 2, job_actions.approve); still not approved after that, the person decides, even in YOLO.
             verification = None
             planner_meta = get_model(actual_planner)
-            verification_required = risk_engine.should_run_architect_verifier(spec, risk_result, plan, planner_meta)
+            verification_required = risk_engine.should_run_architect_verifier(
+                spec, risk_result, plan, planner_meta, require_intent_review=args.job_type == "feature"
+            )
             architect_round = max(1, int(args.architect_round or 1))
             if not verification_required:
                 print("      - Small, grounded plan: the deterministic Plan Gate covers it, so no Senior Architect call.", flush=True)
@@ -1378,7 +1418,7 @@ def main(args_override: list[str] | None = None) -> None:
                 intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
-                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type)
+                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, response_problem=review_problem)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
                 v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_raw_output.replace(v_output, "").strip()).strip()
@@ -1399,7 +1439,7 @@ def main(args_override: list[str] | None = None) -> None:
                 recursive_input = (f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{llm_output}\n\n{feedback}\n\n"
                                    "Please update the plan JSON to address the architect's feedback while fulfilling the original request.")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
-                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type)
+                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=strict_plan_check)
                 llm_sessions.append({"id": sid, "model": used})
                 try:
                     output = extract_json_block(raw)
@@ -1423,15 +1463,11 @@ def main(args_override: list[str] | None = None) -> None:
                             architect_round += 1
                             verification = verify_plan(llm_output, architect_round)
                 except Exception as e:
-                    print(f"⚠️  Verification failed: {e}. The plan needs your review before work continues.")
+                    print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
                                     "verifier_model": "verification failed", "suggested_additions": [], "risks_identified": []}
                 if verification["status"] == "unavailable":
-                    print("⚠️  No Senior Architect verification. The plan needs your review before work continues.")
-                    clarification = clarification or (
-                        "The Senior Architect couldn't review this plan (no eligible verifier, or its review failed), so it needs "
-                        "your review before implementation. Review the plan and approve it or revise it before continuing."
-                    )
+                    raise RuntimeError(f"Architect review failed: {verification['comments']}")
                 elif verification["status"] in ("rejected", "concerns"):
                     status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
                     print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")
