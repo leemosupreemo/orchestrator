@@ -1467,7 +1467,7 @@ def main(args_override: list[str] | None = None) -> None:
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
                                     "verifier_model": "verification failed", "suggested_additions": [], "risks_identified": []}
                 if verification["status"] == "unavailable":
-                    raise RuntimeError(f"Architect review failed: {verification['comments']}")
+                    clarification = clarification or f"Plan ready · AI review couldn’t finish: {verification['comments']}"
                 elif verification["status"] in ("rejected", "concerns"):
                     status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
                     print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")

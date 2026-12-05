@@ -683,3 +683,88 @@ class ModelAbilityTests(unittest.TestCase):
         plain = model_registry.ModelMetadata(id="y", family="claude", tier=model_registry.ModelTier.HIGH)
         self.assertFalse({"vision", "long_context"} & model_registry.abilities(plain))
         self.assertTrue(model_registry.abilities(plain) <= set(model_registry.ABILITIES))
+
+    def test_verifier_prefers_high_tier_over_low_tier_free_local_model(self):
+        low_local = model_registry.ModelMetadata(
+            id="deepseek-coder:latest",
+            family="ollama",
+            tier=model_registry.ModelTier.LOW,
+            capabilities=[model_registry.ModelCapability.CODING, model_registry.ModelCapability.REASONING],
+            cost_factor=0.0,
+        )
+        high_cloud = model_registry.ModelMetadata(
+            id="claude-opus-4-8",
+            family="claude",
+            tier=model_registry.ModelTier.HIGH,
+            capabilities=[model_registry.ModelCapability.CODING, model_registry.ModelCapability.REASONING],
+            cost_factor=1.0,
+        )
+        from model_router import get_prioritized_models
+        with unittest.mock.patch.object(model_registry, "MODELS", [low_local, high_cloud]):
+            ranked = get_prioritized_models(
+                role="verifier",
+                allowed_models=["deepseek-coder:latest", "claude-opus-4-8"],
+            )
+        self.assertEqual(ranked[0], "claude-opus-4-8")
+
+    def test_free_only_never_falls_back_to_paid(self):
+        paid = model_registry.ModelMetadata(
+            id="claude-opus-4-8",
+            family="claude",
+            tier=model_registry.ModelTier.EXTREME,
+            capabilities=[model_registry.ModelCapability.CODING, model_registry.ModelCapability.REASONING],
+            cost_factor=10.0,
+        )
+        from model_router import get_prioritized_models
+        with unittest.mock.patch.object(model_registry, "MODELS", [paid]):
+            ranked = get_prioritized_models(role="verifier", allowed_models=["claude-opus-4-8"], free_only=True)
+        self.assertEqual(ranked, [])
+
+    def test_text_only_ollama_excluded_from_tool_dependent_roles(self):
+        text_only = model_registry.ModelMetadata(
+            id="deepseek-coder:latest",
+            family="ollama",
+            tier=model_registry.ModelTier.LOW,
+            capabilities=[model_registry.ModelCapability.CODING],
+            cost_factor=0.0,
+        )
+        opencode_agent = model_registry.ModelMetadata(
+            id="opencode/qwen-3.7-max",
+            family="opencode",
+            tier=model_registry.ModelTier.MEDIUM,
+            capabilities=[model_registry.ModelCapability.CODING],
+            cost_factor=0.0,
+            required_clis=["opencode"],
+        )
+        from model_router import get_prioritized_models
+        with unittest.mock.patch.object(model_registry, "MODELS", [text_only, opencode_agent]):
+            ranked = get_prioritized_models(role="builder", allowed_models=["deepseek-coder:latest", "opencode/qwen-3.7-max"])
+        self.assertEqual(ranked, ["opencode/qwen-3.7-max"])
+
+    def test_capability_checks_cache_roundtrip(self):
+        import tempfile
+        from pathlib import Path
+        from orchestrator import capability_checks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "cap_cache.json"
+            def fake_runner(model_id, prompt, ws):
+                if "valid JSON" in prompt:
+                    return '{"ok": true, "status": "approved"}'
+                if "probe.txt" in prompt and "exact contents" in prompt:
+                    return "probe_secret_42"
+                if "Edit probe.txt" in prompt:
+                    (ws / "probe.txt").write_text("verified", encoding="utf-8")
+                    return "done"
+                if "echo probe_ok" in prompt:
+                    return "probe_ok"
+                return ""
+
+            res = capability_checks.verify_model_capabilities(
+                "opencode/qwen-3.7-max", "opencode", fake_runner, cache_path=cache_path, machine="test-host"
+            )
+            self.assertTrue(all(res.values()))
+            verified = capability_checks.get_verified_capabilities(
+                "opencode/qwen-3.7-max", "opencode", cache_path=cache_path, machine="test-host"
+            )
+            self.assertEqual(verified, frozenset({"structured_output", "repo_read", "file_edit", "shell"}))

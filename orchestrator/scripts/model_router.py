@@ -3,41 +3,59 @@ from __future__ import annotations
 from typing import Any
 import re
 from dataclasses import dataclass, field
-from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here
+from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
 
 class ModelRole:
+    INTAKE = "intake"
     PLANNER = "planner"
     BUILDER = "builder"
     REVIEWER = "reviewer"
     DEBUGGER = "debugger"
     VERIFIER = "verifier"
     ARCHITECT = "architect"
+    VISUAL = "visual"
 
 ROLE_REQUIREMENTS = {
+    ModelRole.INTAKE: {
+        "min_tier": ModelTier.MEDIUM,
+        "preferred_capabilities": [ModelCapability.SPEED],
+        "required_abilities": frozenset({"structured_output"}),
+    },
     ModelRole.PLANNER: {
         "min_tier": ModelTier.HIGH,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.BUILDER: {
         "min_tier": ModelTier.MEDIUM,
-        "preferred_capabilities": [ModelCapability.CODING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.CODING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "file_edit", "shell"}),
     },
     ModelRole.REVIEWER: {
         "min_tier": ModelTier.LOW,
-        "preferred_capabilities": [ModelCapability.SPEED]
+        "preferred_capabilities": [ModelCapability.SPEED],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.DEBUGGER: {
         "min_tier": ModelTier.HIGH,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CODING]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CODING],
+        "required_abilities": frozenset({"repo_read", "shell"}),
     },
     ModelRole.VERIFIER: {
         "min_tier": ModelTier.EXTREME,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.ARCHITECT: {
         "min_tier": ModelTier.EXTREME,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT, ModelCapability.CODING]
-    }
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT, ModelCapability.CODING],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
+    },
+    ModelRole.VISUAL: {
+        "min_tier": ModelTier.MEDIUM,
+        "preferred_capabilities": [ModelCapability.VISION],
+        "required_abilities": frozenset({"vision"}),
+    },
 }
 
 def score_model(model: ModelMetadata, role: str) -> float:
@@ -63,7 +81,8 @@ def score_model(model: ModelMetadata, role: str) -> float:
     return score
 
 def get_prioritized_models(role: str | None = None, allowed_models: list[str] | None = None, preferred_family: str | None = None,
-                           avoid_family: str | None = None) -> list[str]:
+                           avoid_family: str | None = None, required_abilities: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
+                           free_only: bool = False) -> list[str]:
     """
     Returns a list of model IDs prioritized by suitability for the role.
     - role: The role to prioritize for (planner, builder, etc.)
@@ -85,6 +104,17 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         models_to_score = filtered
     else:
         models_to_score = all_models
+
+    # Filter by free_only if requested (never silently fall back to paid in free-only mode).
+    if free_only:
+        models_to_score = [m for m in models_to_score if m.cost_factor == 0.0]
+
+    # Filter by required capabilities for the role (or explicit override).
+    needed = set(required_abilities) if required_abilities is not None else set((ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+    if needed:
+        capable = [m for m in models_to_score if needed <= abilities(m)]
+        if capable or free_only:
+            models_to_score = capable
 
     # Leave out models their provider can't run now, unless that would leave nothing to try.
     models_to_score = [m for m in models_to_score if model_usable(m)] or models_to_score

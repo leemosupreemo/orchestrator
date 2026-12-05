@@ -19000,7 +19000,7 @@ function runStatus(r, vc = null) {
         ? `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
         : "";
     const actions = resume ? `<div class="row gap-8">${resume}</div>` : "";
-    return `<div class="banner failed attention run-status"><div class="row align-center justify-between gap-12 wrap"><p>Run was stopped.</p>${actions}</div></div>`;
+    return `<div class="banner failed attention run-status"><div class="stack gap-8"><p>Run was stopped.</p>${actions}</div></div>`;
   }
   const p = r.progress || {};
   const stopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
@@ -19821,7 +19821,7 @@ function nextStep(r) {
         ? `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
         : "";
     const actions = resume ? `<div class="row gap-8">${resume}</div>` : "";
-    return `<div class="banner"><div class="row align-center justify-between gap-12 wrap"><p>Run was stopped.</p>${actions}</div></div>`;
+    return `<div class="banner"><div class="stack gap-8"><p>Run was stopped.</p>${actions}</div></div>`;
   }
   const failed = r.exit_code !== 0;
   if (!failed && (r.action === "visual_check" || /visual check/i.test(r.title)) && (vc?.screenshots?.length || vc?.video)) {

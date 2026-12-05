@@ -57,6 +57,25 @@ def can_edit_files(model: ModelMetadata) -> bool:
     return "file_edit" in abilities(model)
 
 
+def runtime_of(model: ModelMetadata) -> str:
+    """Return the execution runtime name for `model` (e.g. 'opencode', 'ollama', 'claude', 'codex')."""
+    if model.required_clis:
+        return str(model.required_clis[0])
+    return str(model.family)
+
+
+def capability_status(model: ModelMetadata, verified: set[str] | frozenset[str] | None = None) -> dict[str, set[str]]:
+    """Return supported, available, and verified capability sets for `model`."""
+    supported = set(abilities(model))
+    available = set(supported) if model_usable(model) else set()
+    verified_set = (set(verified) & supported) if verified else set()
+    return {
+        "supported": supported,
+        "available": available,
+        "verified": verified_set,
+    }
+
+
 @dataclass
 class DiscoveryResult:
     models: list[ModelMetadata]
