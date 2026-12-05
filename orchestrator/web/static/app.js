@@ -4761,9 +4761,10 @@ async function openOllamaModelsModal() {
   }
 }
 
-async function openDiskSpace(jobId = "") {
+async function openDiskSpace(jobId = "", machineName = "") {
   const query = new URLSearchParams();
   if (jobId) query.set("job", jobId);
+  if (machineName) query.set("machine", machineName);
   if (state.you?.role !== "member") query.set("caches", "1");
   let outcome = "";
   let outcomeTone = "ok";
@@ -4820,7 +4821,10 @@ async function openDiskSpace(jobId = "") {
       }
       if (dlg && !dlg.open) return;
       if (report.remote_machine) {
-        await formDialog("Free up disk space", `<p>This job ran on <strong>${esc(report.remote_machine)}</strong>. Open Orchestrator on that computer or clear space in its system storage settings.</p>`, "Done", { compact: true, cancelLabel: "Close" });
+        const msg = jobId
+          ? `This job ran on <strong>${esc(report.remote_machine)}</strong>.`
+          : `<strong>${esc(report.remote_machine)}</strong> is a remote computer.`;
+        await formDialog("Free up disk space", `<p>${msg} Open Orchestrator on that computer or clear space in its system storage settings.</p>`, "Done", { compact: true, cancelLabel: "Close" });
         return;
       }
       syncDiskState(report);
@@ -4893,7 +4897,7 @@ document.addEventListener("click", (e) => {
   if (diskButton) {
     e.preventDefault();
     diskButton.disabled = true;
-    void openDiskSpace(diskButton.dataset.job).finally(() => { diskButton.disabled = false; });
+    void openDiskSpace(diskButton.dataset.job, diskButton.dataset.machine).finally(() => { diskButton.disabled = false; });
     return;
   }
   const attemptFix = e.target.closest?.("[data-attempt-fix]");

@@ -2462,7 +2462,7 @@ def placement_mode_for(job: dict) -> str:
     times to a result (placement_report.py)."""
     import hashlib
     settings = project_settings()
-    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain"
+    mode = settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "act"
     if mode == "trial":
         digest = hashlib.sha256(str(job.get("job_id") or "").encode()).digest()
         mode = "act" if digest[0] % 2 == 0 else "explain"

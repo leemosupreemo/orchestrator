@@ -680,21 +680,28 @@
   }
 
   const PLACEMENT_MODES = [
-    {id: "off", label: "Off", desc: "Every task runs here; nothing is worked out."},
-    {id: "explain", label: "Explain", desc: "Each task says where it would run best; everything still runs here."},
-    {id: "act", label: "Act", desc: "A task goes to a computer set to run AI tasks when it would clearly finish sooner there."},
-    {id: "trial", label: "Trial", desc: "Half the jobs act and half only explain, so Analytics can compare their times to a result."},
+    {id: "act", label: "Auto (use faster computers)", desc: "Tasks run on any available computer when it would finish sooner."},
+    {id: "explain", label: "This computer only (preview)", desc: "Run everything here, and show which computer would be faster."},
+    {id: "off", label: "This computer only", desc: "Run all tasks on this computer."},
+    {id: "trial", label: "Compare speed (50/50)", desc: "Send half of jobs to other computers so Analytics can compare speed."},
   ];
   const VERIFICATION_MODES = [
-    {id: "off", label: "Off", desc: "Extra checks run here as usual."},
-    {id: "observe", label: "Measure", desc: "Checks that can run elsewhere are timed here, to see whether splitting them would help."},
-    {id: "assist", label: "Use helpers", desc: "Those checks are split between this computer and computers set to run checks."},
+    {id: "assist", label: "Auto (split across computers)", desc: "Share eligible checks across available computers."},
+    {id: "observe", label: "This computer only (measure)", desc: "Run everything here, and measure if splitting checks would save time."},
+    {id: "off", label: "This computer only", desc: "Run all checks on this computer."},
   ];
-  function placementCard(placement = {}) {
+  function placementCard(placement = {}, machines = []) {
+    const hasRemote = Array.isArray(machines) && machines.some((m) => m.mode !== "local");
+    if (!hasRemote) {
+      return `<section class="card configuration-card" id="placement-settings">
+        <div class="card-h"><h2>Where work runs</h2></div>
+        <div class="card-b"><p class="muted">Auto mode is on, and everything runs on this computer until you add another computer below.</p></div>
+      </section>`;
+    }
     const select = (name, modes, current) => `<select data-${name}-mode aria-label="${name === "placement" ? "Where tasks run" : "Splitting checks"}">${modes.map((m) =>
       `<option value="${m.id}"${m.id === current ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>`;
-    const mode = PLACEMENT_MODES.some((m) => m.id === placement.mode) ? placement.mode : "explain";
-    const verify = VERIFICATION_MODES.some((m) => m.id === placement.verification_mode) ? placement.verification_mode : "off";
+    const mode = PLACEMENT_MODES.some((m) => m.id === placement.mode) ? placement.mode : "act";
+    const verify = VERIFICATION_MODES.some((m) => m.id === placement.verification_mode) ? placement.verification_mode : "assist";
     return `<section class="card configuration-card" id="placement-settings">
       <div class="card-h"><h2>Where work runs</h2></div>
       <div class="configuration-setting-list">
@@ -716,29 +723,31 @@
         ${m.mode !== "local" ? helperControls(m) : ""}
         <div class="row">
           ${m.mode !== "local" ? `<button type="button" class="btn small go" data-config-action="machine-install" data-name="${escapeHtml(m.name)}">Install</button>` : ""}
+          <button type="button" class="btn small" data-disk-space${m.mode !== "local" ? ` data-machine="${escapeHtml(m.name)}"` : ""}>Free up space</button>
           <button type="button" class="btn small" data-config-action="machine-toggle" data-name="${escapeHtml(m.name)}">${m.enabled ? "Disable" : "Enable"}</button>
           <button type="button" class="btn small" data-config-action="machine-slow" data-name="${escapeHtml(m.name)}" title="Say so when this computer is sluggish for you; Analytics shows whether it happens while it works on jobs.">Felt slow just now</button>
           ${m.mode !== "local" ? `<button type="button" class="btn small danger" data-config-action="machine-remove" data-name="${escapeHtml(m.name)}">Remove</button>` : ""}
         </div>
       </div>
     `).join("");
+    const hasRemote = machines.some((m) => m.mode !== "local");
     return {
       title: "Machines",
-      sub: "Manage local and remote SSH machines for distributed builds, tests, and code generation.",
+      sub: "",
       html: `<div class="configuration-page">
-        ${placementCard(state.placement)}
+        ${placementCard(state.placement, machines)}
         <section class="card configuration-card">
           <div class="card-h">
-            <h2>Build & Test Machines</h2>
+            <h2>Connected computers</h2>
             <div class="row">
               ${root.Account?.active?.() ? `<a class="btn small" href="#/computers">Your computers</a>` : ""}
-              <button type="button" class="btn small go" data-config-action="fleet-add">Add worker</button>
+              <button type="button" class="btn small go" data-config-action="fleet-add">Add computer</button>
               <button type="button" class="btn small" data-config-action="fleet-check">Check health</button>
-              <button type="button" class="btn small" data-config-action="fleet-sync">Sync code</button>
+              ${hasRemote ? `<button type="button" class="btn small" data-config-action="fleet-sync">Sync code</button>` : ""}
               <button type="button" class="btn small primary" data-config-action="fleet-llm">Test LLMs</button>
             </div>
           </div>
-          <div class="configuration-setting-list">${rows || `<div class="empty">No worker machines configured yet.</div>`}</div>
+          <div class="configuration-setting-list">${rows || `<div class="empty">No computers configured yet.</div>`}</div>
         </section>
         <section class="card configuration-card">
           <div class="card-h"><h2>Job failover</h2></div>

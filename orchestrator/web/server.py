@@ -6795,8 +6795,8 @@ def config_state(root: Path) -> dict[str, Any]:
             **model_assignments,
         },
         "placement": {
-            "mode": settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "explain",
-            "verification_mode": str(read_json_file(runtime_dir(root) / "project.json").get("verification_mode") or "off"),
+            "mode": settings.get("placement_mode") if settings.get("placement_mode") in PLACEMENT_MODES else "act",
+            "verification_mode": str(read_json_file(runtime_dir(root) / "project.json").get("verification_mode") or "assist"),
         },
         "firebase": {
             "app_id": settings.get("firebase_app_id", ""),
@@ -11416,7 +11416,8 @@ class UIHandler(BaseHTTPRequestHandler):
             from orchestrator import disk_space
 
             job_id = (query.get("job") or [""])[0]
-            if remote := self._disk_recovery_remote(root, job_id):
+            machine = (query.get("machine") or [""])[0]
+            if remote := machine or self._disk_recovery_remote(root, job_id):
                 self._json({"remote_machine": remote, "caches": []})
                 return
             report = disk_space.status(root, runtime_dir(root))

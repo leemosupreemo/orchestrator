@@ -44,7 +44,7 @@ class SettingsTests(unittest.TestCase):
                 server.config_update(self.root, "fleet", body)
 
     def test_where_tasks_run_is_saved_and_defaults_to_explain(self):
-        self.assertEqual(server.config_state(self.root)["placement"]["mode"], "explain")
+        self.assertEqual(server.config_state(self.root)["placement"]["mode"], "act")
         server.config_update(self.root, "placement", {"mode": "act"})
         self.assertEqual(server.config_state(self.root)["placement"]["mode"], "act")
         server.config_update(self.root, "placement", {"mode": "trial"})
@@ -55,7 +55,7 @@ class SettingsTests(unittest.TestCase):
     def test_split_checks_need_marked_checks_and_a_refusal_changes_nothing(self):
         with self.assertRaisesRegex(server.UIError, "parallel_verify"):
             server.config_update(self.root, "verification", {"mode": "observe"})
-        self.assertEqual(server.config_state(self.root)["placement"]["verification_mode"], "off")
+        self.assertEqual(server.config_state(self.root)["placement"]["verification_mode"], "assist")
         for name in ("a", "b"):
             server.save_test_command(self.root, {"name": name, "command": f"run {name}", "parallel_verify": "on"})
         server.config_update(self.root, "verification", {"mode": "assist"})
@@ -96,13 +96,19 @@ console.log(JSON.stringify(ConfigurationPages.render('fleet', JSON.parse(process
                             "machines": [{"name": "local", "mode": "local", "enabled": True},
                                          {"name": "Mac", "mode": "ssh", "enabled": True, "task_helper": True, "takes_jobs": False}]})
         self.assertIn('<h2>Where work runs</h2>', html)
-        self.assertIn('<option value="act" selected>Act</option>', html)
-        self.assertIn('<option value="observe" selected>Measure</option>', html)
+        self.assertIn('<option value="act" selected>Auto (use faster computers)</option>', html)
+        self.assertIn('<option value="observe" selected>This computer only (measure)</option>', html)
         self.assertIn('data-helper-setting="task_helper" data-name="Mac" checked', html)
         self.assertIn('data-helper-setting="takes_jobs" data-name="Mac">', html)        # unticked
         self.assertNotIn('data-name="local" ', html.split("data-helper-setting")[0][-40:])
         self.assertEqual(html.count("data-helper-setting="), 3)                         # only the SSH worker has them
         self.assertEqual(html.count('data-config-action="machine-slow"'), 2)             # every computer, this one too
+        self.assertEqual(html.count('data-disk-space'), 2)
+        self.assertIn('data-disk-space data-machine="Mac"', html)
+
+        local_only = self.render({"placement": {}, "machines": [{"name": "local", "mode": "local", "enabled": True}]})
+        self.assertIn("Auto mode is on, and everything runs on this computer", local_only)
+        self.assertNotIn("data-placement-mode", local_only)
 
     def test_the_check_editor_has_the_can_run_elsewhere_box(self):
         app = (STATIC / "app.js").read_text()
