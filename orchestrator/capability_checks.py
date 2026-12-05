@@ -4,26 +4,12 @@ from __future__ import annotations
 
 import json
 import platform
+import secrets
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_CACHE_PATH = Path.home() / ".orchestrator" / "capability_checks.json"
-
-CAPABILITY_PROBES: dict[str, dict[str, str]] = {
-    "structured_output": {
-        "prompt": 'Reply with ONLY valid JSON: {"ok": true, "status": "approved"}',
-    },
-    "repo_read": {
-        "prompt": "Read the file probe.txt in the current directory and reply with its exact contents.",
-    },
-    "file_edit": {
-        "prompt": "Edit probe.txt in the current directory so its contents are exactly: verified",
-    },
-    "shell": {
-        "prompt": "Run `echo probe_ok` in the shell and reply with the output.",
-    },
-}
 
 
 def _cache_key(model_id: str, runtime: str, machine: str | None = None) -> str:
@@ -47,9 +33,11 @@ def save_capability_cache(cache: dict[str, Any], cache_path: Path = DEFAULT_CACH
 
 
 def get_verified_capabilities(model_id: str, runtime: str, cache_path: Path = DEFAULT_CACHE_PATH,
-                              machine: str | None = None) -> frozenset[str]:
+                              machine: str | None = None, config_hash: str | None = None) -> frozenset[str]:
     cache = load_capability_cache(cache_path)
     entry = cache.get(_cache_key(model_id, runtime, machine)) or {}
+    if config_hash is not None and entry.get("config_hash") != config_hash:
+        return frozenset()
     verified = entry.get("verified") or []
     return frozenset(str(c) for c in verified)
 
@@ -61,28 +49,46 @@ def verify_model_capabilities(
     capabilities_to_test: tuple[str, ...] = ("structured_output", "repo_read", "file_edit", "shell"),
     cache_path: Path = DEFAULT_CACHE_PATH,
     machine: str | None = None,
+    config_hash: str | None = None,
 ) -> dict[str, bool]:
-    """Run deterministic capability probes in an isolated temporary workspace and cache results."""
+    """Run capability probes with randomized tokens and observable effects in an isolated temp workspace."""
     results: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(prefix="orch-cap-probe-") as tmp:
         ws = Path(tmp)
+        read_token = f"probe_{secrets.token_hex(4)}"
+        edit_token = f"edited_{secrets.token_hex(4)}"
+        shell_token = f"shell_{secrets.token_hex(4)}"
         probe_file = ws / "probe.txt"
-        probe_file.write_text("probe_secret_42\n", encoding="utf-8")
+        probe_file.write_text(f"{read_token}\n", encoding="utf-8")
+        shell_out = ws / "shell_out.txt"
+
+        prompts = {
+            "structured_output": 'Reply with ONLY valid JSON: {"status": "approved", "comments": "ok"}',
+            "repo_read": "Read probe.txt in the current directory and reply with its exact contents.",
+            "file_edit": f"Edit probe.txt in the current directory so its contents are exactly: {edit_token}",
+            "shell": f"Run a shell command to write '{shell_token}' into shell_out.txt in the current directory.",
+        }
+
         for cap in capabilities_to_test:
-            probe = CAPABILITY_PROBES.get(cap)
-            if not probe:
+            prompt = prompts.get(cap)
+            if not prompt:
                 continue
             try:
-                reply = runner(model_id, probe["prompt"], ws) or ""
+                reply = runner(model_id, prompt, ws) or ""
                 if cap == "structured_output":
                     parsed = json.loads(reply.strip())
-                    results[cap] = isinstance(parsed, dict) and parsed.get("ok") is True
+                    results[cap] = (
+                        isinstance(parsed, dict)
+                        and parsed.get("status") in ("approved", "rejected", "concerns")
+                        and isinstance(parsed.get("comments"), str)
+                        and bool(parsed["comments"].strip())
+                    )
                 elif cap == "repo_read":
-                    results[cap] = "probe_secret_42" in reply
+                    results[cap] = read_token in reply
                 elif cap == "file_edit":
-                    results[cap] = probe_file.read_text(encoding="utf-8").strip() == "verified"
+                    results[cap] = probe_file.read_text(encoding="utf-8").strip() == edit_token
                 elif cap == "shell":
-                    results[cap] = "probe_ok" in reply
+                    results[cap] = shell_out.exists() and shell_token in shell_out.read_text(encoding="utf-8")
             except Exception:
                 results[cap] = False
 
@@ -90,6 +96,7 @@ def verify_model_capabilities(
     cache[_cache_key(model_id, runtime, machine)] = {
         "model_id": model_id,
         "runtime": runtime,
+        "config_hash": config_hash,
         "verified": sorted(k for k, ok in results.items() if ok),
         "results": results,
     }

@@ -750,21 +750,44 @@ class ModelAbilityTests(unittest.TestCase):
             cache_path = Path(tmp) / "cap_cache.json"
             def fake_runner(model_id, prompt, ws):
                 if "valid JSON" in prompt:
-                    return '{"ok": true, "status": "approved"}'
-                if "probe.txt" in prompt and "exact contents" in prompt:
-                    return "probe_secret_42"
+                    return '{"status": "approved", "comments": "ok"}'
+                if "Read probe.txt" in prompt:
+                    return (ws / "probe.txt").read_text(encoding="utf-8")
                 if "Edit probe.txt" in prompt:
-                    (ws / "probe.txt").write_text("verified", encoding="utf-8")
+                    token = prompt.rsplit(": ", 1)[-1].strip()
+                    (ws / "probe.txt").write_text(token, encoding="utf-8")
                     return "done"
-                if "echo probe_ok" in prompt:
-                    return "probe_ok"
+                if "shell_out.txt" in prompt:
+                    token = prompt.split("'")[1]
+                    (ws / "shell_out.txt").write_text(token, encoding="utf-8")
+                    return "done"
                 return ""
 
             res = capability_checks.verify_model_capabilities(
-                "opencode/qwen-3.7-max", "opencode", fake_runner, cache_path=cache_path, machine="test-host"
+                "opencode/qwen-3.7-max", "opencode", fake_runner, cache_path=cache_path, machine="test-host", config_hash="v1"
             )
             self.assertTrue(all(res.values()))
             verified = capability_checks.get_verified_capabilities(
-                "opencode/qwen-3.7-max", "opencode", cache_path=cache_path, machine="test-host"
+                "opencode/qwen-3.7-max", "opencode", cache_path=cache_path, machine="test-host", config_hash="v1"
             )
             self.assertEqual(verified, frozenset({"structured_output", "repo_read", "file_edit", "shell"}))
+            # Config change invalidates cache
+            self.assertEqual(
+                capability_checks.get_verified_capabilities(
+                    "opencode/qwen-3.7-max", "opencode", cache_path=cache_path, machine="test-host", config_hash="v2"
+                ),
+                frozenset(),
+            )
+
+    def test_mandatory_capabilities_never_restore_incapable_models(self):
+        text_only = model_registry.ModelMetadata(
+            id="deepseek-coder:latest",
+            family="ollama",
+            tier=model_registry.ModelTier.LOW,
+            capabilities=[model_registry.ModelCapability.CODING],
+            cost_factor=0.0,
+        )
+        from model_router import get_prioritized_models
+        with unittest.mock.patch.object(model_registry, "MODELS", [text_only]):
+            ranked = get_prioritized_models(role="builder", allowed_models=["deepseek-coder:latest"], free_only=False)
+        self.assertEqual(ranked, [])

@@ -385,7 +385,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
         attempts = [mid for mid in dict.fromkeys(attempts)
                     if (not requested_allowlist or mid in permitted)
-                    and (meta := get_model(mid)) and runnable_here(meta) and not _out_of_usage(mid)][:2]
+                    and (meta := get_model(mid)) and runnable_here(meta) and not _out_of_usage(mid)][:5]
         if not attempts:
             raise RuntimeError(f"No eligible {role} model is available for this job.")
 

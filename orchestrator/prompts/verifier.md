@@ -18,10 +18,10 @@ Do not trust the planner's assumptions. You MUST use your tools (`read_file`, `g
 3.  **Provide** a concise "Verifier's Comment" with specific file-level or logic-level corrections.
 
 ## Output Format
-Your response MUST be a JSON object with the following structure:
+Your response MUST be a valid JSON object (`status` must be one of `"approved"`, `"concerns"`, or `"rejected"`):
 ```json
 {
-  "status": "approved" | "concerns" | "rejected",
+  "status": "approved",
   "comments": "1-2 short, plain-English sentences summarizing the verdict and what needs to change (no file-by-file verification log).",
   "suggested_additions": ["One short, concrete fix or step (at most 3 items)"],
   "risks_identified": ["One short risk grounded in existing code (at most 3 items)"]

@@ -110,11 +110,10 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         models_to_score = [m for m in models_to_score if m.cost_factor == 0.0]
 
     # Filter by required capabilities for the role (or explicit override).
+    # Never restore incapable candidates when the eligible set is empty.
     needed = set(required_abilities) if required_abilities is not None else set((ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
     if needed:
-        capable = [m for m in models_to_score if needed <= abilities(m)]
-        if capable or free_only:
-            models_to_score = capable
+        models_to_score = [m for m in models_to_score if needed <= abilities(m)]
 
     # Leave out models their provider can't run now, unless that would leave nothing to try.
     models_to_score = [m for m in models_to_score if model_usable(m)] or models_to_score
