@@ -3,6 +3,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -83,6 +84,7 @@ class CandidateTests(unittest.TestCase):
         self.assertFalse(worktree.exists())
         self.assertEqual(git(self.helper, "for-each-ref", candidate.REF_PREFIX), "")
 
+    @unittest.skipUnless(shutil.which("git-lfs"), "git-lfs not installed")
     def test_unmaterialized_lfs_input_rejects_checkout_and_cleans_up(self):
         (self.owner / ".gitattributes").write_text("asset filter=lfs\n")
         (self.owner / "asset").write_text("version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 10\n")

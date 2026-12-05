@@ -232,7 +232,7 @@ enabled = true
             check_setup.check()
             
         output = mock_stdout.getvalue()
-        self.assertIn("ASC API KEYS (INSECURE LOCATION)", output)
+        self.assertIn("ASC API KEYS (HEADLESS)", output)
         self.assertIn("TOO OPEN", output)
         self.assertIn("REMEDIATION: Run 'chmod 600", output)
 
