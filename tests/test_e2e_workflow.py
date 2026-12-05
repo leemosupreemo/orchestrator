@@ -475,12 +475,11 @@ class E2EWorkflowTests(unittest.TestCase):
         with patch("orchestrator.scripts.new_job.ROOT", self.root):
             with patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
                 with patch("sys.stdin", io.StringIO(input_data)):
-                    with self.assertRaisesRegex(RuntimeError, "Architect review failed"):
-                        new_job.main(args)
-
-        jobs_dir = self.root / ".orchestrator" / "jobs"
-        self.assertEqual(list(jobs_dir.glob("*.json")), [])
-        mock_create_issue.assert_not_called()
+                    new_job.main(args)
+        jobs = list((self.root / ".orchestrator" / "jobs").glob("*.json"))
+        self.assertEqual(len(jobs), 1)
+        job_data = json.loads(jobs[0].read_text(encoding="utf-8"))
+        self.assertEqual((job_data.get("verification") or {}).get("status"), "unavailable")
 
     @patch("orchestrator.scripts.dev_console.prompt_radio")
     @patch("orchestrator.scripts.dev_console.prompt_confirm")

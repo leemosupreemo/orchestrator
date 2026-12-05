@@ -170,7 +170,7 @@ class FreeOnlyTestingTests(StateDirCase):
         self.assertEqual(self.ask(ModelRole.BUILDER, [CLAUDE, OPENAI, self.FREE]), [self.FREE])
 
     def test_text_only_local_models_plan_but_do_not_edit_files(self):
-        self.assertEqual(self.ask(ModelRole.PLANNER, [CLAUDE, self.LOCAL]), [self.LOCAL])
+        self.assertEqual(self.ask("intake", [CLAUDE, self.LOCAL]), [self.LOCAL])
         with self.assertRaisesRegex(RuntimeError, "no free model is ready"):
             self.ask(ModelRole.BUILDER, [CLAUDE, self.LOCAL])
 
