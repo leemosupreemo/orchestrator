@@ -8838,7 +8838,7 @@ pages.job = async ([id]) => {
           ${copyFailureBtnHtml ? "" : heroTitleHtml}
           <p class="job-hero-reason">${heroReason}</p>
           ${heroReasonDetails}
-          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues) : ""}
+          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -18564,28 +18564,24 @@ function runDuration(started, ended) {
     : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
 }
 
-function renderStructuredIssues(issues) {
+function renderStructuredIssues(issues, primaryTitle = "") {
   if (!Array.isArray(issues) || !issues.length) return "";
-  const relLabel = {
-    primary_failure: "Primary failure",
-    additional_blocker: "Blocker",
-    recovery_constraint: "Constraint",
-    unresolved_decision: "Decision needed",
-    advisory: "Advisory",
-  };
-  const relTone = {
-    primary_failure: "bad",
-    additional_blocker: "bad",
-    recovery_constraint: "warn",
-    unresolved_decision: "warn",
-    advisory: "neutral",
-  };
-  return `<ul class="hero-issues stack gap-4 mt-8">${issues.map((issue) => {
-    const rel = relLabel[issue.relationship] || "Issue";
-    const tone = relTone[issue.relationship] || "neutral";
-    const dep = issue.independent === false ? "Affects recovery" : issue.relationship !== "primary_failure" ? "Independent" : "";
-    return `<li class="hero-issue-row"><span class="pill ${tone}">${esc(rel)}</span> <strong>${esc(issue.title)}</strong>${dep ? ` <span class="muted">(${esc(dep)})</span>` : ""}: <span class="muted">${esc(issue.explanation)}</span></li>`;
-  }).join("")}</ul>`;
+  const primaryNorm = String(primaryTitle || "").trim().toLowerCase();
+  const visible = issues.filter((i) => String(i.title || "").trim().toLowerCase() !== primaryNorm);
+  if (!visible.length) return "";
+  const groups = [
+    { key: "why", heading: "Why work stopped", rels: new Set(["primary_failure", "additional_blocker"]) },
+    { key: "recovery", heading: "What affects recovery", rels: new Set(["recovery_constraint"]) },
+    { key: "separate", heading: "Separate unresolved issues", rels: new Set(["unresolved_decision", "advisory"]) },
+  ];
+  const sections = groups.map((g) => {
+    const items = visible.filter((i) => g.rels.has(i.relationship));
+    if (!items.length) return "";
+    return `<div class="hero-issue-group"><strong class="t-secondary">${esc(g.heading)}:</strong> <ul class="hero-issues stack gap-4 mt-4">${items.map((issue) =>
+      `<li class="hero-issue-row"><strong>${esc(issue.title)}</strong>: <span class="muted">${esc(issue.explanation)}</span></li>`
+    ).join("")}</ul></div>`;
+  }).filter(Boolean).join("");
+  return sections ? `<div class="hero-issues-wrap stack gap-8 mt-8">${sections}</div>` : "";
 }
 
 function runFailureGuidance(r) {
@@ -19270,8 +19266,8 @@ function runStatus(r, vc = null) {
   const flagged = Boolean(done && r.result?.tone && r.result.tone !== "ok"); // the process exited cleanly, but what it did needs a look
   const doneNext = done && r.result?.next?.action && r.result.next.label ? r.result.next : null; // the one thing to press next (a fix attempt that ended with the tests still failing)
   const planReviewWaiting = Boolean(done && r.result?.tone === "warn" && /nothing built yet|ready for approval|waiting on your answer|architect raised concerns/i.test(r.result?.headline || ""));
-  const status = stopping ? "Stopping…" : r.waiting ? "Waiting for you" : r.running ? "Running" : failed ? "Failed" : done && r.action === "update_local" ? "Restarting UI" : partial ? "Partially complete" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : caveat || flagged ? "Completed with notes" : "Completed";
-  const tone = stopping || r.waiting || caveat || flagged ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? "failed" : "done";
+  const status = stopping ? "Stopping…" : r.waiting ? "Waiting for you" : r.running ? "Running" : failed ? "Failed" : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : "Completed";
+  const tone = stopping || r.waiting || caveat || flagged || partial ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? "failed" : "done";
   const numbered = !planReviewWaiting && ((Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total) || (done && r.action === "coverage"));
   const workCompleted = done && !partial && !flagged && !doneNext && !planReviewWaiting;
   const currentStep = workCompleted && numbered ? (p.total || 5) : (p.step || 1);
@@ -19455,7 +19451,7 @@ function runStatus(r, vc = null) {
     ${(() => {
       const targetId = r.job || r.result_job;
       const linked = targetId && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === targetId) : null;
-      return renderStructuredIssues(r.issues || linked?.state?.issues);
+      return renderStructuredIssues(r.issues || linked?.state?.issues, status);
     })()}
     <dl class="run-status-details">
       ${summaryItem}

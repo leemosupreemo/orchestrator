@@ -1066,14 +1066,17 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
     res = _job_state_core(job, root=root, active_run=active_run, archived=archived, find=find)
     if res.get("group") == "needs_you" or res.get("tone") == "failed" or job.get("blocker") or job.get("architectural_findings"):
-        issues = _interpret_job_issues(job, res)
+        issues = _interpret_job_issues(job, res, root=root)
         if issues:
             res = {**res, "issues": issues}
+            has_primary_failure = any(i["relationship"] in ("primary_failure", "additional_blocker") for i in issues)
+            if has_primary_failure and res.get("tone") != "failed":
+                res["tone"] = "failed"
     return res
 
 
-def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any]) -> list[dict[str, Any]]:
-    """Collect, deduplicate, and classify all materially relevant issues by relationship and dependency."""
+def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
+    """Collect, deduplicate, and classify all materially relevant issues using authoritative model/machine eligibility."""
     issues: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
     blocker = job.get("blocker")
@@ -1095,31 +1098,51 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any]) ->
         })
 
     if primary_state.get("tone") == "failed":
+        plain = "The AI provider hit its usage limit. Previous work is saved." if is_quota else str(primary_state.get("reason") or "")
         add_issue("primary_failure", str(primary_state.get("label") or "Failed"),
-                  str(primary_state.get("reason") or ""), confirmed=bool(err_text or blocker))
+                  plain, confirmed=bool(err_text or blocker))
     elif is_quota:
         add_issue("primary_failure", "AI usage limit reached",
-                  f"The AI provider hit its usage limit: {err_text}", confirmed=True)
+                  "The AI provider hit its usage limit. Previous work is saved.", confirmed=True)
 
     if isinstance(blocker, dict) and blocker.get("kind"):
         add_issue("additional_blocker", str(blocker.get("title") or "Blocked"),
                   str(blocker.get("detail") or ""), confirmed=True, independent=True)
 
     has_ai_or_resource_failure = is_quota or primary_state.get("label") == "AI usage limit reached" or primary_state.get("tone") == "failed"
-    if job.get("free_only"):
-        add_issue("recovery_constraint", "Free AI only",
-                  "Paid models are excluded by project settings." + (" Constrains which models can retry this." if has_ai_or_resource_failure else ""),
-                  confirmed=True, independent=not has_ai_or_resource_failure)
+    if has_ai_or_resource_failure and job.get("free_only"):
+        # Only flag free_only as a recovery constraint if it genuinely restricts eligible models or an AI failure occurred.
+        no_free_left = False
+        try:
+            from orchestrator.scripts import model_router
+            eligible = model_router.get_prioritized_models(
+                role="builder",
+                allowed_models=job.get("allowed_models") or None,
+                free_only=True,
+            )
+            no_free_left = len(eligible) == 0
+        except Exception:
+            no_free_left = False
+        if no_free_left or is_quota:
+            add_issue(
+                "recovery_constraint",
+                "No free AI models available" if no_free_left else "Free AI only",
+                "All eligible free models are currently unavailable or out of usage." if no_free_left
+                else "Paid models are excluded by project settings, limiting which models can retry this.",
+                confirmed=True,
+                independent=False,
+            )
+
     allowed_machines = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
-    if allowed_machines and "all" not in {m.lower() for m in allowed_machines}:
+    if has_ai_or_resource_failure and allowed_machines and "all" not in {m.lower() for m in allowed_machines}:
         add_issue("recovery_constraint", "Machine eligibility restricted",
-                  f"Limited to: {', '.join(allowed_machines)}." + (" Other machines cannot be used to recover this run." if has_ai_or_resource_failure else ""),
-                  confirmed=True, independent=not has_ai_or_resource_failure)
+                  f"Limited to: {', '.join(allowed_machines)}. Other machines cannot be used to recover this run.",
+                  confirmed=True, independent=False)
 
     if job.get("architectural_findings") or verification.get("status") in ("rejected", "concerns"):
         note = str(verification.get("comments") or "Review concerns remain unresolved.").strip()
         if has_ai_or_resource_failure:
-            note = f"{note} Resolving the execution/resource failure will not resolve these concerns."
+            note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
         add_issue("unresolved_decision", "Architect review concerns", note, confirmed=True, independent=True)
     elif str(job.get("human_clarification_question") or "").strip():
         add_issue("unresolved_decision", "Clarification needed",
