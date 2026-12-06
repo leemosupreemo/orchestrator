@@ -117,6 +117,21 @@ class ActionTests(unittest.TestCase):
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
         self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Fix plan"))
         self.assertIn("No.", (st["next"].get("params") or {}).get("change", ""))
+
+        # Complete findings (>600 chars) are preserved without truncation in params.change
+        long_comment = "A" * 700 + " end_marker"
+        st_long = server.job_state({"job_id": "j2", "status": "human-needed", "verification": {"status": "rejected", "comments": long_comment, "round": 2}})
+        self.assertIn("end_marker", st_long["next"]["params"]["change"])
+
+        # When no eligible AI models remain, Fix plan is not recommended into a guaranteed usage error
+        with unittest.mock.patch("orchestrator.scripts.model_router.get_prioritized_models", return_value=[]):
+            st_no_ai = server.job_state({
+                "job_id": "j3", "status": "human-needed", "free_only": True,
+                "last_error": "opencode/qwen is out of usage",
+                "verification": {"status": "rejected", "comments": "Fix it.", "round": 2},
+            })
+        self.assertEqual(st_no_ai["label"], "AI usage limit reached")
+        self.assertNotEqual(st_no_ai["next"]["action"], "revise")
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync

@@ -1052,7 +1052,7 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
                     "tone": "attention",
                     "label": "Incomplete plan",
                     "reason": f"The plan does not account for {plural_count(len(unowned_reqs), 'of your requirements', 'of your requirements')}.",
-                    "next": {"action": "revise", "label": "Fix plan", "params": {"change": change[:600]}},
+                    "next": {"action": "revise", "label": "Fix plan", "params": {"change": change}},
                 }
     if summary.get("part_of") and summary["state"].get("label") in ("Ready for review", "Ready to merge"):
         # reviewing a part finishes that part, not the job it belongs to (persistent execution slice 3)
@@ -1075,6 +1075,14 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
             has_primary_failure = any(i["relationship"] in ("primary_failure", "additional_blocker") for i in issues)
             if has_primary_failure and res.get("tone") != "failed":
                 res["tone"] = "failed"
+            if (res.get("next") or {}).get("action") == "revise" and any(i.get("title") == "No free AI models available" for i in issues):
+                res = {
+                    **res,
+                    "tone": "failed",
+                    "label": "AI usage limit reached",
+                    "reason": "No eligible free AI models are currently available to fix this plan. Wait for usage to reset or configure another AI tool.",
+                    "next": {"action": "resume", "label": "Retry with available AI"},
+                }
     return res
 
 
@@ -1199,9 +1207,15 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 parts.append(f"{prefix}: {'; '.join(items)}")
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
         if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: default to guided recovery
+            full_detail_parts = [str(verification.get("comments") or "").strip()]
+            for key, prefix in (("risks_identified", "Risks"), ("suggested_additions", "Suggestions")):
+                items = [str(x).strip() for x in (verification.get(key) or []) if str(x).strip()]
+                if items:
+                    full_detail_parts.append(f"{prefix}: {'; '.join(items)}")
+            full_detail = " · ".join(p for p in full_detail_parts if p) or detail
             return state("needs_you", "attention", "Decision needed",
                          detail, "revise", "Fix plan",
-                         params={"change": f"Address the Senior Architect's review findings while preserving original requirements: {detail}"[:600]})
+                         params={"change": f"Address the Senior Architect's review findings while preserving original requirements: {full_detail}"})
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")
@@ -1319,7 +1333,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             why = unresolved_err or f"The last run exited with code {active_run.get('exit_code')}."
             return state("needs_you", "failed", "Failed before starting",
                          f"Previous work is saved. {why}", "revise", "Fix plan",
-                         params={"change": f"Fix the planning/startup failure while preserving existing requirements and completed work: {why}"[:600]})
+                         params={"change": f"Fix the planning/startup failure while preserving existing requirements and completed work: {why}"})
         if verification.get("status") == "unavailable" and job.get("verification_required") and not job.get("plan_approval"):
             return state("needs_you", "attention", "Review unavailable",
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",
