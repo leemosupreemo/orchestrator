@@ -145,7 +145,7 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
     if updated.get("status") != "planned" or updated.get("human_clarification_question"):
         return 0
     updated["approved"] = True
-    if not oversight.is_approved(updated, ROOT):
+    if oversight.dispatch_block(updated, ROOT):
         oversight.approve(updated, "architect", ROOT, now_iso())
     try:
         from orchestrator import living_spec

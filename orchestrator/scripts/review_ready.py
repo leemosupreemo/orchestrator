@@ -141,13 +141,22 @@ def parse_review_outcome(review: str, expected_criteria: list[str] | None = None
     ]
 
     if expected_criteria:
+        def _norm(s: str) -> str:
+            return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
         def _tokens(s: str) -> set[str]:
             return {w for w in re.findall(r"[a-z0-9]{3,}", s.lower())}
 
         def _matches(crit: str, line: str) -> bool:
+            cn = _norm(crit)
+            ln = _norm(line)
+            if not cn or not ln:
+                return False
+            if cn in ln:
+                return True
             ct = _tokens(crit)
             lt = _tokens(line)
-            return bool(ct and lt and (crit.lower() in line.lower() or len(ct & lt) >= max(1, min(2, len(ct)))))
+            return bool(ct and lt and (len(ct & lt) / len(ct)) >= 0.8)
 
         dedup_met: list[str] = []
         mapped_unmet = list(unmet_criteria)
@@ -304,12 +313,7 @@ Diff:
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    expected: list[str] = []
-    if args.job_file and isinstance(job, dict):
-        expected.extend(str(c) for c in (job.get("acceptance_criteria") or []) if str(c).strip())
-        for t in ((job.get("plan") or {}).get("tasks") or []):
-            if isinstance(t, dict):
-                expected.extend(str(c) for c in (t.get("acceptance_criteria") or []) if str(c).strip())
+    expected = [c["text"] for c in acceptance.criteria(job)] if (args.job_file and isinstance(job, dict)) else []
     outcome = parse_review_outcome(review, expected_criteria=expected or None)
     if ux_findings and not outcome.get("needs_changes"):
         outcome["needs_changes"] = [

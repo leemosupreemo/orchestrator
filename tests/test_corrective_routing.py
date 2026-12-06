@@ -342,6 +342,40 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertFalse(ok)
         self.assertIn("lacked verification evidence", why)
 
+        # Similar-but-distinct criteria must not false-match each other
+        similar = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- NPC spawns are within zone bounds: MET (checked manifest)\n"
+            "## Verdict\nAPPROVE\n",
+            expected_criteria=[
+                "NPC spawns are within zone bounds.",
+                "NPC spawns are within the valid height range.",
+            ],
+        )
+        self.assertEqual(len(similar["criteria_evidence"]["met"]), 1)
+        self.assertTrue(similar["missing_evidence"])
+        self.assertTrue(any("valid height range" in u for u in similar["criteria_evidence"]["unverified"]))
+
+        from orchestrator.scripts import final_check
+        fc_reasons = final_check.review_failures({"verdict": "approve", "met_criteria": ["A"], "missing_evidence": True}, ["A"])
+        self.assertTrue(any("lacked verification evidence" in r for r in fc_reasons))
+
+        # _maybe_auto_schedule_yolo records valid approval without calling nonexistent oversight.is_approved
+        from orchestrator.scripts import job_actions
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-yolo.json"
+            jpath.write_text(json.dumps({
+                "job_id": "j-yolo", "status": "planned", "yolo": True, "verification_required": True,
+                "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}]},
+            }), encoding="utf-8")
+            with unittest.mock.patch.object(job_actions, "ROOT", Path(tmp)), \
+                 unittest.mock.patch.object(job_actions, "run_script", return_value=0):
+                rc = job_actions._maybe_auto_schedule_yolo(jpath)
+            self.assertEqual(rc, 0)
+            saved = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertTrue(saved["approved"])
+            self.assertEqual(oversight.dispatch_block(saved, Path(tmp)), "")
+
 
 if __name__ == "__main__":
     unittest.main()

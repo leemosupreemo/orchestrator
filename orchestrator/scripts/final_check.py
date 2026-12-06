@@ -199,7 +199,7 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     outcome = read_json(review_job).get("review_outcome") if review_job.is_file() else None
     if not isinstance(outcome, dict):
         return {"error": ((getattr(done, "stderr", "") or "The review didn't finish.")[-600:])}
-    return {k: outcome.get(k) for k in ("verdict", "needs_changes", "has_blockers", "unmet_criteria", "met_criteria", "feedback", "review_file")}
+    return {k: outcome.get(k) for k in ("verdict", "unreadable_review", "missing_evidence", "needs_changes", "has_blockers", "unmet_criteria", "unverified_criteria", "met_criteria", "criteria_evidence", "feedback", "review_file")}
 
 
 def review_failures(verdict: dict[str, Any], wanted: list[str]) -> list[str]:
