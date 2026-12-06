@@ -226,6 +226,44 @@ console.log(JSON.stringify(g));
         self.assertEqual(guidance["recoveryAction"], "quota")
         self.assertIn("Retry with available AI", guidance["action"])
 
+    def test_simultaneous_quota_machine_and_architect_issues_on_job_and_run_pages(self):
+        import subprocess
+        from orchestrator.web import server
+
+        st = server.job_state({
+            "job_id": "j-multi",
+            "status": "human-needed",
+            "free_only": True,
+            "allowed_machines": ["mac-mini"],
+            "last_error": "opencode/qwen is out of usage for now.",
+            "verification": {"status": "concerns", "comments": "Split into smaller slices.", "round": 1},
+        })
+        issues = st.get("issues") or []
+        titles = {i["title"]: i for i in issues}
+        self.assertIn("AI usage limit reached", titles)
+        self.assertIn("Free AI only", titles)
+        self.assertIn("Machine eligibility restricted", titles)
+        self.assertIn("Architect review concerns", titles)
+        self.assertFalse(titles["Free AI only"]["independent"])
+        self.assertFalse(titles["Machine eligibility restricted"]["independent"])
+        self.assertTrue(titles["Architect review concerns"]["independent"])
+
+        app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
+        app_src = app_path.read_text(encoding="utf-8")
+        self.assertIn("const pct = workCompleted ? 100 :", app_src)
+        start = app_src.index("function renderStructuredIssues(issues)")
+        end = app_src.index("\nfunction ", start + 10)
+        fn_src = app_src[start:end]
+        script = f"""
+const esc = (s) => String(s || '');
+{fn_src}
+console.log(renderStructuredIssues({json.dumps(issues)}));
+"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        html = out.stdout
+        for expected in ("AI usage limit reached", "Free AI only", "Machine eligibility restricted", "Architect review concerns", "Affects recovery", "Independent"):
+            self.assertIn(expected, html)
+
 
 if __name__ == "__main__":
     unittest.main()

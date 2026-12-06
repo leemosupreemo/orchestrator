@@ -8838,6 +8838,7 @@ pages.job = async ([id]) => {
           ${copyFailureBtnHtml ? "" : heroTitleHtml}
           <p class="job-hero-reason">${heroReason}</p>
           ${heroReasonDetails}
+          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -18563,6 +18564,30 @@ function runDuration(started, ended) {
     : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
 }
 
+function renderStructuredIssues(issues) {
+  if (!Array.isArray(issues) || !issues.length) return "";
+  const relLabel = {
+    primary_failure: "Primary failure",
+    additional_blocker: "Blocker",
+    recovery_constraint: "Constraint",
+    unresolved_decision: "Decision needed",
+    advisory: "Advisory",
+  };
+  const relTone = {
+    primary_failure: "bad",
+    additional_blocker: "bad",
+    recovery_constraint: "warn",
+    unresolved_decision: "warn",
+    advisory: "neutral",
+  };
+  return `<ul class="hero-issues stack gap-4 mt-8">${issues.map((issue) => {
+    const rel = relLabel[issue.relationship] || "Issue";
+    const tone = relTone[issue.relationship] || "neutral";
+    const dep = issue.independent === false ? "Affects recovery" : issue.relationship !== "primary_failure" ? "Independent" : "";
+    return `<li class="hero-issue-row"><span class="pill ${tone}">${esc(rel)}</span> <strong>${esc(issue.title)}</strong>${dep ? ` <span class="muted">(${esc(dep)})</span>` : ""}: <span class="muted">${esc(issue.explanation)}</span></li>`;
+  }).join("")}</ul>`;
+}
+
 function runFailureGuidance(r) {
   let err = (r.error_summary || r.last_line || "").trim();
   if (/^\[exited(?: with code \d+)?\]$/i.test(err)) err = "";
@@ -19349,7 +19374,7 @@ function runStatus(r, vc = null) {
   const fraction = Number.isFinite(p.step_fraction) ? Math.max(0, Math.min(1, p.step_fraction)) : 0;
   const reported = Number.isFinite(p.pct) ? p.pct : Number.isFinite(p.percent) ? p.percent : null;
   const estimated = numbered ? (currentStep - 1 + fraction) / totalSteps * 100 : 0;
-  const pct = done ? 100 : Math.max(0, Math.min(99, Math.round(reported ?? estimated)));
+  const pct = workCompleted ? 100 : Math.max(0, Math.min(99, Math.round(reported ?? estimated)));
   const duration = runDuration(r.started, r.ended);
   const actionBtn = done ? (r.action === "update_local"
     ? `<button type="button" class="btn small primary" data-update-reconnect>${pendingUpdate ? "Reconnect & continue" : "Reconnect"}</button>`
@@ -19427,6 +19452,11 @@ function runStatus(r, vc = null) {
     </div>
     ${stageList}
     ${foundBlock}
+    ${(() => {
+      const targetId = r.job || r.result_job;
+      const linked = targetId && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === targetId) : null;
+      return renderStructuredIssues(r.issues || linked?.state?.issues);
+    })()}
     <dl class="run-status-details">
       ${summaryItem}
       ${expVerItem}
