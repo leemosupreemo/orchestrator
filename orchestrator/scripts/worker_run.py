@@ -2080,46 +2080,47 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         job = read_json(job_path)
         review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
-        if review_outcome.get("architectural"):
-            replan_attempts = int(job.get("architectural_replan_attempts") or 0)
-            if job.get("yolo") and replan_attempts < 1:
+        for _review_pass in range(2):
+            if review_outcome.get("architectural"):
+                replan_attempts = int(job.get("architectural_replan_attempts") or 0)
+                if job.get("yolo") and replan_attempts < 1:
+                    job["architectural_findings"] = list(review_outcome["architectural"])
+                    job["architectural_replan_attempts"] = replan_attempts + 1
+                    job["updated_at"] = now_iso()
+                    write_json(job_path, job)
+                    print("🤖 YOLO MODE: auto-replanning to address architectural review findings...", flush=True)
+                    from orchestrator.scripts import job_actions
+                    if job_actions.replan_from_review(job_path) == 0:
+                        job_actions._maybe_auto_schedule_yolo(job_path)
+                        return
+                    job = read_json(job_path)
+                # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
+                # back to planning with the reviewer's findings, and the person decides.
                 job["architectural_findings"] = list(review_outcome["architectural"])
-                job["architectural_replan_attempts"] = replan_attempts + 1
+                job["status"] = "human-needed"
+                job["last_error"] = ("The review found the approach itself is wrong, so it wasn't patched: "
+                                     + "; ".join(review_outcome["architectural"][:3]) + ". Re-plan it with these findings.")
+                job["worker_pid"] = None
                 job["updated_at"] = now_iso()
                 write_json(job_path, job)
-                print("🤖 YOLO MODE: auto-replanning to address architectural review findings...", flush=True)
-                from orchestrator.scripts import job_actions
-                if job_actions.replan_from_review(job_path) == 0:
-                    job_actions._maybe_auto_schedule_yolo(job_path)
-                    return
-                job = read_json(job_path)
-            # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
-            # back to planning with the reviewer's findings, and the person decides.
-            job["architectural_findings"] = list(review_outcome["architectural"])
-            job["status"] = "human-needed"
-            job["last_error"] = ("The review found the approach itself is wrong, so it wasn't patched: "
-                                 + "; ".join(review_outcome["architectural"][:3]) + ". Re-plan it with these findings.")
-            job["worker_pid"] = None
-            job["updated_at"] = now_iso()
-            write_json(job_path, job)
-            update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
-            send_notifications(job, "Job Paused: the approach needs re-planning",
-                               f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
-            return
-        if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
-            retry_attempts = int(job.get("review_retry_attempts") or 0)
-            if retry_attempts < 1:
-                job["review_retry_attempts"] = retry_attempts + 1
-                write_json(job_path, job)
-                why_retry = "missing acceptance criteria evidence" if review_outcome.get("missing_evidence") else "verdict was unreadable"
-                print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
-                run_shell(
-                    f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
-                    cwd=ROOT, check=True, capture=False,
-                )
-                job = read_json(job_path)
-                review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+                update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                send_notifications(job, "Job Paused: the approach needs re-planning",
+                                   f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
+                return
             if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
+                retry_attempts = int(job.get("review_retry_attempts") or 0)
+                if retry_attempts < 1:
+                    job["review_retry_attempts"] = retry_attempts + 1
+                    write_json(job_path, job)
+                    why_retry = "missing acceptance criteria evidence" if review_outcome.get("missing_evidence") else "verdict was unreadable"
+                    print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
+                    run_shell(
+                        f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
+                        cwd=ROOT, check=True, capture=False,
+                    )
+                    job = read_json(job_path)
+                    review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+                    continue
                 job["status"] = "human-needed"
                 job["last_error"] = (
                     "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
@@ -2133,6 +2134,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 send_notifications(job, "Job Paused: verification incomplete",
                                    f"Verification for {job_label} could not be completed.\nTitle: {job['title']}")
                 return
+            break
         if review_outcome.get("needs_changes"):
             attempts = int(job.get("review_fix_attempts") or 0)
             if attempts < 1:

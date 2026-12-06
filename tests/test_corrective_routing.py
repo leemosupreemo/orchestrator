@@ -314,6 +314,26 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertTrue(missing_only["missing_evidence"])
         self.assertFalse(missing_only["needs_changes"])
 
+        # Duplicate met + omitted expected criterion -> deduplicated met, omitted flagged as unverified
+        dup_and_omitted = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- Login works: MET (test 1)\n"
+            "- Login works: MET (test 2)\n"
+            "- Login works: MET (test 3)\n"
+            "## Verdict\nAPPROVE\n",
+            expected_criteria=["Login works", "Password reset works"],
+        )
+        self.assertEqual(len(dup_and_omitted["criteria_evidence"]["met"]), 1)
+        self.assertTrue(any("Password reset works" in u for u in dup_and_omitted["criteria_evidence"]["unverified"]))
+        self.assertTrue(dup_and_omitted["missing_evidence"])
+
+        from orchestrator import oversight
+        blocked = oversight.dispatch_block({
+            "job_id": "j-uncov", "status": "planned", "verification_required": True,
+            "plan": {"uncovered_requirements": ["R2"]},
+        })
+        self.assertIn("uncovered requirements", blocked)
+
 
 if __name__ == "__main__":
     unittest.main()

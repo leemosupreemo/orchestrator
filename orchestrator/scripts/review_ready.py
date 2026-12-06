@@ -98,7 +98,7 @@ def verification_warnings(job: dict, root: Path) -> list[str]:
     return warnings
 
 
-def parse_review_outcome(review: str) -> dict[str, Any]:
+def parse_review_outcome(review: str, expected_criteria: list[str] | None = None) -> dict[str, Any]:
     """Parse structured reviewer markdown (`## Blockers`, `## Acceptance criteria`, `## Verdict`) for gating."""
     text = str(review or "")
     sections: dict[str, list[str]] = {}
@@ -139,6 +139,36 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         for l in sections.get("acceptance criteria", [])
         if re.search(r"\bmet\b", l, re.I) and not re.search(r"\bnot\s+met\b|can'?t\s+tell|\bunverified\b", l, re.I)
     ]
+
+    if expected_criteria:
+        def _tokens(s: str) -> set[str]:
+            return {w for w in re.findall(r"[a-z0-9]{3,}", s.lower())}
+
+        def _matches(crit: str, line: str) -> bool:
+            ct = _tokens(crit)
+            lt = _tokens(line)
+            return bool(ct and lt and (crit.lower() in line.lower() or len(ct & lt) >= max(1, min(2, len(ct)))))
+
+        dedup_met: list[str] = []
+        mapped_unmet = list(unmet_criteria)
+        mapped_unverified = list(unverified_criteria)
+        for crit in expected_criteria:
+            c_str = str(crit or "").strip()
+            if not c_str:
+                continue
+            in_met = [l for l in met_criteria if _matches(c_str, l)]
+            in_unmet = [l for l in unmet_criteria if _matches(c_str, l)]
+            in_unverified = [l for l in unverified_criteria if _matches(c_str, l)]
+            if in_met and in_unmet:
+                # Contradictory evidence counts as unmet, never met.
+                continue
+            if in_met:
+                dedup_met.append(in_met[0])
+            elif not in_unmet and not in_unverified:
+                mapped_unverified.append(f"Omitted criterion: {c_str}")
+        met_criteria = dedup_met
+        unmet_criteria = mapped_unmet
+        unverified_criteria = mapped_unverified
 
     verdict_text = "\n".join(sections.get("verdict", [])) or text
     verdict = ""
@@ -274,7 +304,13 @@ Diff:
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    outcome = parse_review_outcome(review)
+    expected: list[str] = []
+    if args.job_file and isinstance(job, dict):
+        expected.extend(str(c) for c in (job.get("acceptance_criteria") or []) if str(c).strip())
+        for t in ((job.get("plan") or {}).get("tasks") or []):
+            if isinstance(t, dict):
+                expected.extend(str(c) for c in (t.get("acceptance_criteria") or []) if str(c).strip())
+    outcome = parse_review_outcome(review, expected_criteria=expected or None)
     if ux_findings and not outcome.get("needs_changes"):
         outcome["needs_changes"] = [
             f"[{f.get('item')}] {f.get('screen')}: {f.get('fix')}" for f in ux_findings[:5]
