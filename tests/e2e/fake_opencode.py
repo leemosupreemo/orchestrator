@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -226,7 +227,18 @@ def main() -> int:
     elif role == "prd":
         print(prd_reply(prompt))
     elif role == "reviewer":
-        print("## Review\n\nThe change matches the brief: the bonus applies at seven letters and tests cover both sides of the boundary. No blocking issues.\n\n**Verdict: approve**")
+        seen_acs: dict[str, str] = {}
+        for cid, txt in re.findall(r"-\s+\[(AC-\d+)\]\s+([^\n]+)", prompt):
+            seen_acs.setdefault(cid, txt.strip())
+        ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in diff and tests)\n" for cid, txt in seen_acs.items())
+        if not ac_lines:
+            ac_lines = "- Brief requirement: MET (verified in diff and tests)\n"
+        print(
+            "## Blockers\nNone\n\n"
+            f"## Acceptance criteria\n{ac_lines}\n"
+            "## Review\n\nThe change matches the brief: the bonus applies at seven letters and tests cover both sides of the boundary. No blocking issues.\n\n"
+            "## Verdict\nApprove"
+        )
     else:
         print("ok")
     return 0

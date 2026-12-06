@@ -1338,7 +1338,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 summary_path.parent.mkdir(parents=True, exist_ok=True)
                 build_ok, test_ok = run_build_and_tests(job, summary_path)
 
-        if committing_only or verifying_only:
+        if committing_only:
             pass
         elif job.get("type") == "feature-plan" and job.get("approved"):
             tasks = job.get("plan", {}).get("tasks", [])
@@ -1656,9 +1656,9 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 job.pop("retry_tasks_individually", None)
             build_ok = all_ok
             test_ok = all_ok
-            if all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
+            if not verifying_only and all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
                 build_ok, test_ok = final_verification(job_path, job)
-        else:
+        elif not verifying_only:
             # Original single-task execution
             builder_session_count = len(job.get("llm_sessions") or [])
             if job.get("type") == "quick-fix":

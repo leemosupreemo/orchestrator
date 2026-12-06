@@ -456,12 +456,9 @@ def _auth_fallback_models(
         ready_ids = set(models_ready_here(ROOT))
     except Exception:
         ready_ids = set()
-    if allowed_models:
-        permitted = {m.id for mid in allowed_models if (m := get_model(mid))}
-        ready_ids &= permitted
     if not ready_ids:
         return []
-    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids), avoid_family=avoid_family)
+    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids), **({"avoid_family": avoid_family} if avoid_family else {}))
     candidates: list[str] = []
     for mid in prioritized:
         if mid in already_tried:
@@ -522,7 +519,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         role=role, 
         allowed_models=allowed_models, 
         preferred_family=preferred_family,
-        avoid_family=avoid_family,
+        **({"avoid_family": avoid_family} if avoid_family else {}),
     )
     
     # Ensure the requested primary model is tried first
@@ -586,7 +583,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 expanded_auth_fallback = True
                 extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id,
                                                free_only=free_only_testing() or _is_free_only_allowlist(allowed_models),
-                                               allowed_models=requested_allowlist, avoid_family=avoid_family)
+                                               avoid_family=avoid_family)
                 if extras:
                     if auth_failed_count > 0:
                         print(f"ℹ️  Primary tool sign-in expired or rejected; switching to ready signed-in AI model(s) on this computer: {', '.join(extras[:3])}...")

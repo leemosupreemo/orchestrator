@@ -19469,7 +19469,7 @@ function runStatus(r, vc = null) {
     ${(() => {
       const targetId = r.job || r.result_job;
       const linked = targetId && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === targetId) : null;
-      return renderStructuredIssues(r.issues || linked?.state?.issues, status);
+      return typeof renderStructuredIssues === "function" ? renderStructuredIssues(r.issues || linked?.state?.issues, status) : esc(status || "");
     })()}
     <dl class="run-status-details">
       ${summaryItem}

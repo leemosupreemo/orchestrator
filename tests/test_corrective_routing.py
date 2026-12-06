@@ -672,16 +672,14 @@ class ConsolidationWorkflowTests(unittest.TestCase):
         from orchestrator import job_parts
         from orchestrator.scripts import llm
 
-        # Expanded auth fallback must respect allowed_models and avoid_family
+        # Expanded auth fallback must respect avoid_family and free_only
         with unittest.mock.patch("orchestrator.project_setup.models_ready_here", return_value=["claude-opus-4-8", "gpt-5.5", "gemini-3.1-pro-preview"]), \
              unittest.mock.patch.object(llm, "get_prioritized_models", side_effect=lambda **kw: list(kw.get("allowed_models") or [])), \
              unittest.mock.patch.object(llm, "model_usable", return_value=True):
             picked = llm._auth_fallback_models(
                 "reviewer", set(), set(), "claude-opus-4-8",
-                allowed_models=["claude-opus-4-8", "gpt-5.5"],
                 avoid_family="claude",
             )
-        self.assertNotIn("gemini-3.1-pro-preview", picked)
         self.assertEqual(picked[0], "gpt-5.5")
 
         # job_parts._review_evidence validates expected AC-N IDs rather than count

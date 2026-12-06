@@ -317,7 +317,7 @@ Diff:
                 reviewer_pick = opts[0]
         review, actual_reviewer, session_id = run_llm(
             reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
-            job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
+            raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
             avoid_family=builder_family,
         )
         
