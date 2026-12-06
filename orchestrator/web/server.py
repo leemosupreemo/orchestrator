@@ -480,9 +480,11 @@ class PtySession:
                     pass
                 self._append(f"\r\n[Run log could not be saved: {exc}. Output remains available while Orchestrator is open.]\r\n".encode())
 
-    def timeline(self, step: int | None = None) -> dict[str, Any]:
+    def timeline(self, step: int | None = None, view: str = "activity") -> dict[str, Any]:
         """The run as steps; with `step`, that step's own output lines."""
         with self._cond:
+            if view == "diagnostics":
+                return self._timeline.diagnostics(running=self.running)
             if step is not None:
                 return {"step": step, "lines": self._timeline.lines(step)}
             return self._timeline.view(running=self.running)
@@ -1078,13 +1080,17 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                      "replan_review", "Re-plan with these findings")
     if status == "human-needed" and verification.get("status") in ("rejected", "concerns"):
         from orchestrator import oversight
+        parts = [str(verification.get("comments") or "").strip()]
+        for key, prefix in (("risks_identified", "Risks"), ("suggested_additions", "Suggestions")):
+            items = [str(x).strip() for x in (verification.get(key) or []) if str(x).strip()][:2]
+            if items:
+                parts.append(f"{prefix}: {'; '.join(items)}")
+        detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
         if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: Approve goes ahead as it is
-            return state("needs_you", "attention", "Architect still objects",
-                         f"After one revision the architect still has {verification['status']}: {verification.get('comments') or 'see details'} "
-                         "Go ahead with this plan as it is, or revise it.", "approve", "Go ahead with this plan")
+            return state("needs_you", "attention", "Plan needs your decision",
+                         detail, "approve", "Retry")
         return state("needs_you", "attention", "Review suggestions",
-                     f"The architect has {verification['status']}: {verification.get('comments') or 'see details'}".strip(),
-                     "approve", "Accept suggestions")
+                     detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")
     if (status == "human-needed" and isinstance(growth, dict) and isinstance(growth.get("task"), int)
             and growth["task"] in (job.get("completed_task_indices") or [])):  # undoing that task ends the pause
@@ -11806,13 +11812,18 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError("That run's log isn't here any more.", HTTPStatus.NOT_FOUND)
             text = (runtime_dir(root) / saved["log"]).read_text(errors="replace")
             timeline = run_timeline.from_log(text)
-            self._json({"step": step, "lines": timeline.lines(step)} if step is not None else timeline.view(running=False))
+            view = (query.get("view") or ["activity"])[0]
+            if view == "diagnostics":
+                self._json(timeline.diagnostics(running=False))
+            else:
+                self._json({"step": step, "lines": timeline.lines(step)} if step is not None else timeline.view(running=False))
             return
         session = self.server.sessions.get(sid)
         if session.action in OWNER_ONLY_ACTIONS:
             self._require_owner(f"access {ACTIONS[session.action].title.lower()} output")
         if method == "GET" and op == "timeline":
-            self._json(session.timeline(step))
+            view = (query.get("view") or ["activity"])[0]
+            self._json(session.timeline(step, view=view))
         elif method == "GET" and op == "stream":
             self._stream(session, int((query.get("offset") or ["0"])[0] or 0))
         elif method == "GET" and op == "output":

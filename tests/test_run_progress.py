@@ -837,3 +837,50 @@ class StoppingRunsTests(unittest.TestCase):
                       "print('done', flush=True)\n")
             session = PtySession("exit-test", "execute", "Build", [sys.executable, "-c", script], Path(root), {})
             self.assertTrue(self.wait_until(lambda: not session.running, 5), "the run looked busy after it ended")
+
+    def test_working_with_ai_slices_into_subphases(self):
+        p = RunProgress()
+        p.feed(b"=== AI THINKING ===\n")
+        self.assertEqual(p.snapshot()["label"], "Working with AI")
+
+        p.feed(b"/bin/zsh -c \"rg -n foo bar\"\n")
+        self.assertEqual(p.snapshot()["label"], "Reading codebase")
+
+        p.feed(b"Updated src/app.py\n")
+        self.assertEqual(p.snapshot()["label"], "Editing files")
+
+        p.feed(b"mcp: github/get_issue started\n")
+        self.assertEqual(p.snapshot()["label"], "Running tools")
+
+        p.feed(b"/bin/zsh -c \"pytest tests/test_app.py\"\n")
+        self.assertEqual(p.snapshot()["label"], "Running tests & build")
+
+    def test_timeline_strips_noise_redacts_secrets_and_emits_diagnostics(self):
+        from orchestrator.web.run_timeline import RunTimeline
+
+        tl = RunTimeline()
+        tl.feed(
+            b"===== IMPLEMENTATION =====\n"
+            b"Thinking (Active stderr)... (Ctrl-C to abort | dir: app)\n"
+            b"Ctrl-C to abort | dir: app | branch: main\n"
+            b"----------------------------------------\n"
+            b"Running LLM (opencode/qwen-3.7-max, timeout=600s, role=builder)\n"
+            b"Updated src/auth.py\n"
+            b"Error: failed with token ghp_1234567890abcdef1234567890abcdef1234\n"
+            b"[output] Received 120 chars in 2.5s\n"
+        )
+        tl.finish(0)
+        diag = tl.diagnostics(running=False)
+        step_lines = tl.lines(tl.steps[-1]["id"])
+        joined = "\n".join(step_lines)
+        self.assertNotIn("Thinking (Active stderr)", joined)
+        self.assertNotIn("Ctrl-C to abort", joined)
+        self.assertNotIn("ghp_1234567890", joined)
+        actions = [e["action"] for e in diag["events"]]
+        self.assertIn("llm_start", actions)
+        self.assertIn("file_change", actions)
+        self.assertIn("error", actions)
+        self.assertIn("llm_end", actions)
+        llm_start = next(e for e in diag["events"] if e["action"] == "llm_start")
+        self.assertEqual(llm_start["provider"], "opencode")
+        self.assertEqual(llm_start["role"], "builder")

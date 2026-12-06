@@ -468,3 +468,10 @@ class DetectedDeviceTests(unittest.TestCase):
         cfg, note = self.detect({}, xcrun=None)
         self.assertFalse(cfg["simulator"])
         self.assertEqual(note, "")
+
+    def test_control_semantics_checklist_item_exists_across_registry_prompt_and_ui(self):
+        from orchestrator import ux_review
+        self.assertIn("ux.control-semantics", ux_review.CHECKLIST["ux"])
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn("ux.control-semantics", (root / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8"))
+        self.assertIn('"ux.control-semantics"', (root / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8"))

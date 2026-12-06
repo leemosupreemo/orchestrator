@@ -1655,6 +1655,7 @@ let consecutiveAuthFailures = 0;
 
 let connectionLost = false;
 let connectionLostAt = 0;
+let activeLogTransfers = 0;
 let pollFailures = 0; // consecutive failed background polls
 let lastInbox = null; // previous inbox items, to spot new things waiting on you
 let lastRuns = null; // previous poll, to spot runs that finished or started waiting
@@ -1813,6 +1814,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
   } catch (e) {
     if (opening) throw e; // an opening succeeds only when live state has actually loaded
     if (previewRecovery?.active) return; // the update modal owns reconnection to this exact computer
+    if (activeLogTransfers > 0) return; // large log download in flight: don't treat poll timeouts as a disconnect
     if (e.status === 401) {
       consecutiveAuthFailures += 1;
       // Only lock the session if we don't have an active project loaded,
@@ -10536,6 +10538,18 @@ document.addEventListener("click", (e) => {
     logAction.closest("details")?.removeAttribute("open");
     const { runLog: action, path, name } = logAction.dataset;
     logAction.disabled = true;
+    activeLogTransfers += 1;
+    if (action === "diagnostics") {
+      const runId = logAction.dataset.runId || "";
+      api(`runs/${encodeURIComponent(runId)}/timeline?view=diagnostics`)
+        .then((diag) => {
+          const file = `${(name || "run").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "run"}-diagnostics.json`;
+          downloadText(file, JSON.stringify(diag, null, 2), "application/json");
+        })
+        .catch((err) => toast(err.message, true))
+        .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
+      return;
+    }
     const fetched = api(`file?path=${encodeURIComponent(path)}`).then(({ text }) => plainLog(text));
     if (action === "copy") {
       // Safari only lets a page copy during the tap itself, so the clipboard write starts now and waits for the log.
@@ -10545,7 +10559,7 @@ document.addEventListener("click", (e) => {
       Promise.all([fetched, copied])
         .then(([log]) => toast(log.trim() ? "Log copied" : "This log is empty so far."))
         .catch((err) => toast(err?.status === 404 ? "No saved log for this run yet." : "Couldn't copy here. Use Export instead.", true))
-        .finally(() => { logAction.disabled = false; });
+        .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
       return;
     }
     fetched
@@ -10557,7 +10571,7 @@ document.addEventListener("click", (e) => {
         }
       })
       .catch((err) => toast(err?.status === 404 ? "No saved log for this run yet." : err.message, true))
-      .finally(() => { logAction.disabled = false; });
+      .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
     return;
   }
   const clearLock = e.target.closest("[data-clear-git-lock]");
@@ -12158,6 +12172,10 @@ const UX_CHECKS = {
   "ux.counts": {
     "name": "Accurate counts",
     "criterion": "Counts use correct singular and plural words, and numbers agree between screens."
+  },
+  "ux.control-semantics": {
+    "name": "Right control for the behavior",
+    "criterion": "Immediately applied binary settings use a single labeled switch (not opposing Enable/Disable buttons), mutually exclusive choices use a selection control, and discrete or confirmation-gated actions use buttons."
   },
   "design.hierarchy": {
     "name": "Visual hierarchy",
@@ -15632,9 +15650,23 @@ async function handleEmailAction(action, button, email) {
 // Slack alert actions, on the Alerts page.
 async function handleChatAction(action, button) {
   if (action === "chat-set") {
+    const slackManifest = encodeURIComponent(
+      "display_information:\n  name: Orchestrator\noauth_config:\n  scopes:\n    bot:\n      - incoming-webhook\nsettings:\n  incoming_webhooks:\n    incoming_webhooks_enabled: true\n"
+    );
+    const slackCreateUrl = `https://api.slack.com/apps?new_app=1&manifest_yaml=${slackManifest}`;
     showConfigMutationDialog(
       "Slack webhook",
-      `<label class="field"><span>Webhook URL</span><input type="url" name="url" required autocomplete="off" placeholder="https://hooks.slack.com/services/…"></label>`,
+      `<div class="stack gap-8">
+        <div class="row wrap gap-8 align-center">
+          <a class="btn small" href="${slackCreateUrl}" target="_blank" rel="noopener noreferrer">Create Slack App ↗</a>
+        </div>
+        <ol class="muted t-secondary" style="margin:0;padding-left:18px;">
+          <li>Click <strong>Create Slack App ↗</strong>, pick your workspace, and click <strong>Create</strong>.</li>
+          <li>Open <strong>Incoming Webhooks</strong> → <strong>Add New Webhook to Workspace</strong>, and pick a channel.</li>
+          <li>Paste the webhook URL below (auto-tested when saved).</li>
+        </ol>
+        <label class="field"><span>Webhook URL</span><input type="url" name="url" required autocomplete="off" placeholder="https://hooks.slack.com/services/…"></label>
+      </div>`,
       "Save",
       (values) => ({part: "webhook", body: {op: "set", url: values.url}}),
       "Webhook saved. Sending a test message…",
@@ -15661,8 +15693,9 @@ function renderDeviceAlerts() {
   const body = $("#device-alerts-body"), actions = $("#device-alerts-actions");
   if (!body || !actions) return;
   if (needsHomeScreen()) {
-    body.innerHTML = `<strong>Add to Home Screen</strong><span class="muted">Add this app to your Home Screen and open it from there to turn on alerts.</span>`;
-    actions.innerHTML = "";
+    body.innerHTML = `<strong>Add to Home Screen</strong><span class="muted">Tap Share → Add to Home Screen, then open Orchestrator from your Home Screen to turn on alerts.</span>`;
+    actions.innerHTML = `<button type="button" class="btn small primary" id="device-homescreen-guide">Show steps</button>`;
+    $("#device-homescreen-guide")?.addEventListener("click", () => showHomeScreenGuide());
     return;
   }
   if (!Notifications.supported()) {
@@ -15771,8 +15804,18 @@ pages.config = async (args = []) => {
           if (!button || button.disabled) return;
           await handleEmailAction(button.dataset.configAction, button, email);
         };
+        const onChange = async (event) => {
+          const toggle = event.target.closest("[data-desktop-toggle]");
+          if (!toggle || toggle.disabled) return;
+          const enabled = Boolean(toggle.checked);
+          await runConfigMutation(toggle, {part: "desktop", body: {enabled}}, enabled ? "Desktop notifications are on." : "Desktop notifications are off.");
+        };
         view.addEventListener("click", onClick);
-        cleanup.push(() => view.removeEventListener("click", onClick));
+        view.addEventListener("change", onChange);
+        cleanup.push(() => {
+          view.removeEventListener("click", onClick);
+          view.removeEventListener("change", onChange);
+        });
       },
     };
   }
@@ -15799,8 +15842,18 @@ pages.config = async (args = []) => {
             await runConfigMutation(button, {part: "desktop", body: {enabled: !turningOff}}, turningOff ? "Mac notifications are off." : "Mac notifications are on.");
           }
         };
+        const onChange = async (event) => {
+          const toggle = event.target.closest("[data-desktop-toggle]");
+          if (!toggle || toggle.disabled) return;
+          const enabled = Boolean(toggle.checked);
+          await runConfigMutation(toggle, {part: "desktop", body: {enabled}}, enabled ? "Desktop notifications are on." : "Desktop notifications are off.");
+        };
         view.addEventListener("click", onClick);
-        cleanup.push(() => view.removeEventListener("click", onClick));
+        view.addEventListener("change", onChange);
+        cleanup.push(() => {
+          view.removeEventListener("click", onClick);
+          view.removeEventListener("change", onChange);
+        });
       },
     };
   }
@@ -15827,8 +15880,18 @@ pages.config = async (args = []) => {
             await signOut();
           }
         };
+        const onChange = async (event) => {
+          const toggle = event.target.closest("[data-desktop-toggle]");
+          if (!toggle || toggle.disabled) return;
+          const enabled = Boolean(toggle.checked);
+          await runConfigMutation(toggle, {part: "desktop", body: {enabled}}, enabled ? "Desktop notifications are on." : "Desktop notifications are off.");
+        };
         view.addEventListener("click", onClick);
-        cleanup.push(() => view.removeEventListener("click", onClick));
+        view.addEventListener("change", onChange);
+        cleanup.push(() => {
+          view.removeEventListener("click", onClick);
+          view.removeEventListener("change", onChange);
+        });
 
 
       },
@@ -15921,8 +15984,18 @@ pages.config = async (args = []) => {
             if (confirmed) await runConfigMutation(button, {part: "keys", body: {id, clear: true}}, "Key cleared");
           }
         };
+        const onChange = async (event) => {
+          const toggle = event.target.closest("[data-desktop-toggle]");
+          if (!toggle || toggle.disabled) return;
+          const enabled = Boolean(toggle.checked);
+          await runConfigMutation(toggle, {part: "desktop", body: {enabled}}, enabled ? "Desktop notifications are on." : "Desktop notifications are off.");
+        };
         view.addEventListener("click", onClick);
-        cleanup.push(() => view.removeEventListener("click", onClick));
+        view.addEventListener("change", onChange);
+        cleanup.push(() => {
+          view.removeEventListener("click", onClick);
+          view.removeEventListener("change", onChange);
+        });
         if (section === "ai") {
           $("#ai-free-setup")?.addEventListener("click", () => setUpFreeAi()); // the card with id="ai-free-setup" (configuration.js)
           // Connect: install if needed, then the tool's own sign-in, in a run's terminal (scripts/ai_connect.py)
@@ -16133,8 +16206,18 @@ pages.config = async (args = []) => {
             }
           }
         };
+        const onChange = async (event) => {
+          const toggle = event.target.closest("[data-desktop-toggle]");
+          if (!toggle || toggle.disabled) return;
+          const enabled = Boolean(toggle.checked);
+          await runConfigMutation(toggle, {part: "desktop", body: {enabled}}, enabled ? "Desktop notifications are on." : "Desktop notifications are off.");
+        };
         view.addEventListener("click", onClick);
-        cleanup.push(() => view.removeEventListener("click", onClick));
+        view.addEventListener("change", onChange);
+        cleanup.push(() => {
+          view.removeEventListener("click", onClick);
+          view.removeEventListener("change", onChange);
+        });
       },
     };
   }
@@ -16896,9 +16979,24 @@ pages.connections = async (_, query) => {
         <h2 class="connections-section-title" id="connections-alerts-title">Alerts / notifications</h2>
         <div class="conn-grid">
           <section class="card conn-card"><div class="card-b stack">
-            <div class="row"><strong class="conn-name">${providerIcon("slack")}Slack and more</strong>${alertsPill}</div>
-            <p class="muted">${hook?.set ? `Slack is connected${hook.paused ? " but paused" : ""}. ` : ""}${config?.email?.recipients?.length ? `Email goes to ${plural(config.email.recipients.length, "address", "addresses")}. ` : ""}Where updates reach you is set in one place.</p>
-            <div><a class="btn small primary" href="#/config/alerts">Open Alerts settings</a></div>
+            <div class="row"><strong class="conn-name">${providerIcon("slack")}Slack &amp; chat webhooks</strong><span class="badge ${hook?.set ? (hook.paused ? "" : "good") : ""}">${hook?.set ? (hook.paused ? "Paused" : "Connected") : "Not connected"}</span></div>
+            <p class="muted">Send job updates and completion alerts to a Slack or chat webhook.</p>
+            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
+          </div></section>
+          <section class="card conn-card"><div class="card-b stack">
+            <div class="row"><strong class="conn-name">Email alerts</strong><span class="badge ${config?.email?.recipients?.length ? "good" : ""}">${config?.email?.recipients?.length ? `${plural(config.email.recipients.length, "recipient", "recipients")}` : "Not configured"}</span></div>
+            <p class="muted">Deliver status updates and summaries to email recipients.</p>
+            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
+          </div></section>
+          <section class="card conn-card"><div class="card-b stack">
+            <div class="row"><strong class="conn-name">Browser &amp; phone push</strong></div>
+            <p class="muted">Get push notifications on this browser or phone when jobs need you or finish.</p>
+            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
+          </div></section>
+          <section class="card conn-card"><div class="card-b stack">
+            <div class="row"><strong class="conn-name">Desktop notifications</strong><span class="badge ${config?.desktop_notifications !== false ? "good" : ""}">${config?.desktop_notifications !== false ? "On" : "Off"}</span></div>
+            <p class="muted">Show a desktop banner on the computer running Orchestrator when a job finishes.</p>
+            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
           </div></section>
         </div>
       </section>
@@ -16908,7 +17006,7 @@ pages.connections = async (_, query) => {
           <div class="row"><strong class="conn-name">Repository &amp; branches</strong>${gitPill}</div>
           <p class="muted">Switch branches, sync commits, and review uncommitted changes.</p>
           ${state.project?.branch ? `<div class="mono conn-summary">Current branch: ${esc(state.project.branch)}</div>` : ""}
-          <div><a class="btn small primary" href="#/git">Open Git setup</a></div>
+          <div><a class="btn small primary" href="#/git">Configure</a></div>
         </div></section></div>
       </section>
       <section class="connections-section" id="connections-analytics" aria-labelledby="connections-analytics-title">
@@ -18349,6 +18447,7 @@ function runHeader(r, family = null) {
         : `<details class="more"><summary class="btn icon-only" aria-label="Share log" title="Copy or export log"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></summary><div class="more-menu">`
           + `<button class="btn small" data-run-log="copy" data-path="${esc(log)}">Copy log</button>`
           + `<button class="btn small" data-run-log="export" data-path="${esc(log)}" data-name="${esc(r.title)}">Export log</button>`
+          + `<button class="btn small" data-run-log="diagnostics" data-run-id="${esc(r.id)}" data-name="${esc(r.title)}">Export diagnostics (JSON)</button>`
           + `</div></details>`)
       + (r.running
         ? `<button class="btn icon-only danger" data-stop="${esc(r.id)}" aria-label="${isStopping ? "Stopping" : "Stop"}" title="${isStopping ? "Stopping…" : "Stop"}" ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? '<span class="spinner inline-spinner" aria-hidden="true"></span>' : '<svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>'}</button>`

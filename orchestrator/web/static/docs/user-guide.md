@@ -838,6 +838,7 @@ orchestrator ui --project Thirteen --port 9000 --no-open
 - **Git** shows branch controls (Pull, Push with confirmation, Switch branch, New branch, Fetch updates) and uncommitted changes directly on the Git setup page (alongside connection, Source control, and workflow integration). Home's branch name links here.
 - **Home → More** also has Setup check, Config check, Worker check and the Setup wizard.
 - **Activity** lists every command started from the UI. Runs started from a job are named after it and appear on that job's page. When a run finishes, it offers the next step, such as **Open job** after creating one.
+- **Connections & Alerts** lists plugins, Git, and all four notification channels (**Slack & chat webhooks**, **Email alerts**, **Browser & phone push**, **Desktop notifications**) with **Configure** buttons. On **Alerts**, **This browser or phone** offers a **Show steps** guide on iOS Safari before adding to the Home Screen; **Slack & chat alerts** includes a pre-filled **Create Slack App ↗** manifest link (`incoming-webhook` scope); **Email** groups sender settings and recipients in one card; and **Desktop notifications** uses a single on/off switch.
 
 Pages refresh themselves every few seconds, but never while you're typing, have a menu open, or have a dialog up. Leaving a page closes any dialog that was open on it.
 

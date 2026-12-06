@@ -19,11 +19,29 @@ from collections import deque
 from typing import Any
 
 from orchestrator import job_runs
-from orchestrator.web.run_progress import MODEL_QUOTA, RunProgress, summarize_activity_line
+from orchestrator.project_scan import redact
+from orchestrator.web.run_progress import MODEL_QUOTA, RunProgress, _ACTIVITY_NOISE_RE, summarize_activity_line
 
 MAX_STEPS = 200
 MAX_LINES_PER_STEP = 400
 MAX_LINE_CHARS = 400
+MAX_STRUCTURED_EVENTS = 500
+_NOISE_LINE_RE = re.compile(r"^(?:Ctrl-C to abort\s*\||[-─]{8,}|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+\s*$)", re.I)
+
+
+def _provider_for(model: str) -> str:
+    low = (model or "").lower()
+    if low.startswith("opencode/") or "opencode" in low:
+        return "opencode"
+    if low.startswith("claude"):
+        return "claude"
+    if low.startswith("gpt-") or "codex" in low:
+        return "codex"
+    if low.startswith("gemini"):
+        return "gemini"
+    if ":" in low or any(k in low for k in ("deepseek", "qwen", "llama", "nemotron", "ollama")):
+        return "ollama"
+    return "unknown"
 
 ANSI = RunProgress.ANSI
 # What kind of work a step is, for its icon: the first that matches its title wins.
@@ -64,7 +82,34 @@ class RunTimeline:
         self._worker = (0, 0)                    # the worker's own [n/total] count, which still counts inside a runner
         self.task_refs: dict[str, set[str]] = {}
         self.task_attempts: dict[str, dict[str, dict]] = {}
+        self.structured_events: deque[dict[str, Any]] = deque(maxlen=MAX_STRUCTURED_EVENTS)
         self._open("Starting", timed=True)
+
+    def _record_event(self, action: str, *, timed: bool = True, duration: float | None = None,
+                      model: str = "", role: str = "", outcome: str = "", summary: str = "",
+                      error: str = "", job_id: str = "", task_id: str = "") -> None:
+        ev: dict[str, Any] = {
+            "timestamp": round(self._clock(), 3) if timed else None,
+            "action": action,
+        }
+        if duration is not None:
+            ev["duration"] = duration
+        if job_id:
+            ev["job_id"] = job_id
+        if task_id:
+            ev["task_id"] = task_id
+        if role:
+            ev["role"] = role
+        if model:
+            ev["model"] = model
+            ev["provider"] = _provider_for(model)
+        if outcome:
+            ev["outcome"] = outcome
+        if summary:
+            ev["summary"] = redact(summary)[:240]
+        if error:
+            ev["error"] = redact(error)[:300]
+        self.structured_events.append(ev)
 
     # ------------------------------------------------------------------ steps
 
@@ -168,17 +213,30 @@ class RunTimeline:
             return
         self._model_event(line, timed)
         step = self.current
-        self._lines[step["id"]].append(text[:MAX_LINE_CHARS])
-        step["lines"] += 1
-        if FAILURE.search(line):
+        safe_text = redact(text[:MAX_LINE_CHARS])
+        is_failure = bool(FAILURE.search(line))
+        if not is_failure and (_ACTIVITY_NOISE_RE.search(line) or _NOISE_LINE_RE.match(line)):
+            return
+        lines_buf = self._lines[step["id"]]
+        if not lines_buf or lines_buf[-1] != safe_text:
+            lines_buf.append(safe_text)
+            step["lines"] += 1
+        if is_failure:
             step["errors"] += 1
+            self._record_event("error", timed=timed, summary=step["title"], error=safe_text, outcome="failed")
         if summary := summarize_activity_line(line):
-            step["last"] = summary
+            step["last"] = redact(summary)
             recent = step["recent"]
-            if not recent or recent[-1] != summary:
-                recent.append(summary)
+            if not recent or recent[-1] != step["last"]:
+                recent.append(step["last"])
                 if len(recent) > 3:
                     del recent[:-3]
+            if re.search(r"^(?:Updated|Created|Edited)\s+|\b(?:edit_file|write_file|apply_patch)\b", summary, re.I):
+                self._record_event("file_change", timed=timed, summary=summary)
+            elif re.search(r"^(?:Running:|MCP:)\s*", summary, re.I):
+                self._record_event("tool_call", timed=timed, summary=summary)
+            elif "Attempting fallback" in line or "retry" in line.lower():
+                self._record_event("retry", timed=timed, summary=summary)
 
     def _cli_step(self, line: str, raw_text: str, timed: bool) -> bool:
         """Recognize milestone lines printed by direct CLI commands (e.g. `orchestrator server start|stop|restart`)."""
@@ -225,16 +283,22 @@ class RunTimeline:
 
     def _model_event(self, line: str, timed: bool) -> None:
         now = self._clock() if timed else None
-        start = re.search(r"Running LLM \(([^,)]+)", line)
+        start = re.search(r"Running LLM \(([^,)]+)(?:.*?\brole=([a-zA-Z_]+))?", line)
         if start:
-            event = {"model": start[1].strip(), "status": "running", "started": now, "seconds": None, "reason": ""}
+            model = start[1].strip()
+            role = (start[2] or "").strip()
+            event = {"model": model, "status": "running", "started": now, "seconds": None, "reason": ""}
             self.current["events"].append(event)
             self._calls.append(event)
+            self._record_event("llm_start", timed=timed, model=model, role=role, summary=self.current["title"])
             return
         done = re.search(r"\[output\] Received (\d+) chars in ([\d.]+)s", line)
         if done and self._calls:
             event = self._calls.pop(0)
-            event.update(status="done", seconds=round(float(done[2])))
+            dur = round(float(done[2]))
+            event.update(status="done", seconds=dur)
+            self._record_event("llm_end", timed=timed, duration=float(done[2]), model=event["model"], outcome="done",
+                               summary=f"Received {done[1]} chars")
             return
         failed = re.match(r"⚠️\s+(\S+) (?:failed \((.*)|timed out)", line)
         quota = MODEL_QUOTA.match(line)
@@ -243,14 +307,16 @@ class RunTimeline:
             event = next((e for e in self._calls if e["model"] == model), None)
             status = "quota" if quota else "failed"
             reason = (quota[2] or "out of usage") if quota else RunProgress._reason(failed[2] or "", line)
+            dur = round(now - event["started"]) if (event and now and event["started"]) else None
             if event:
                 self._calls.remove(event)
-                event.update(status=status, reason=reason, seconds=round(now - event["started"]) if now and event["started"] else None)
+                event.update(status=status, reason=reason, seconds=dur)
             elif quota and self.current["events"] and self.current["events"][-1]["model"] == model and self.current["events"][-1]["status"] == "done":
                 # The CLI may report the size of its output before reporting that the output was a quota error.
                 self.current["events"][-1].update(status=status, reason=reason)
             else:
                 self.current["events"].append({"model": model, "status": status, "started": now, "seconds": None, "reason": reason})
+            self._record_event("llm_error", timed=timed, duration=dur, model=model, outcome=status, error=reason)
 
     def finish(self, exit_code: int | None, timed: bool = True) -> None:
         """The run ended: the last step is done, or failed when the run did."""
@@ -289,6 +355,15 @@ class RunTimeline:
 
     def lines(self, step_id: int) -> list[str]:
         return list(self._lines.get(step_id, []))
+
+    def diagnostics(self, running: bool = True) -> dict[str, Any]:
+        """Machine-readable structured execution history for diagnostics downloads and supervising agents."""
+        return {
+            "running": running,
+            "steps": self.view(running=running)["steps"],
+            "events": list(self.structured_events),
+            "task_refs": {k: sorted(v) for k, v in self.task_refs.items()},
+        }
 
 
 def from_log(text: str, exit_code: int | None = None) -> RunTimeline:

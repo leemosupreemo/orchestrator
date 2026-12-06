@@ -478,21 +478,23 @@
       <span class="mono">${escapeHtml(recipient)}</span>
       <button type="button" class="btn small danger" data-config-action="email-remove" data-email="${escapeHtml(recipient)}">Remove</button>
     </div>`).join("");
-    return `<section class="card configuration-card">
-          <div class="card-h"><h2>Email sender</h2><button type="button" class="btn small go" data-config-action="email-sender">Configure</button></div>
-          <div class="card-b stack">
-            <strong>${escapeHtml(readiness)}</strong>
-            <span class="configuration-status">${isResend
-              ? `${escapeHtml(email.resend_from_email || "No from address")} · ${email.resend_api_key_set ? "API key saved" : "API key not set"}`
-              : `${escapeHtml(email.smtp_email || "No Gmail address")} · ${email.smtp_password_set ? "App password saved" : "App password not set"}`}</span>
-          </div>
-        </section>
-        <section class="card configuration-card">
-          <div class="card-h"><h2>Email recipients</h2><div class="row">
+    return `<section class="card configuration-card" id="email-alerts">
+          <div class="card-h"><h2>Email</h2><div class="row">
+            <button type="button" class="btn small go" data-config-action="email-sender">Configure sender</button>
             <button type="button" class="btn small go" data-config-action="email-add">Add recipient</button>
             ${recipients.length ? `<button type="button" class="btn small primary" data-config-action="email-test">Send test email</button>` : ""}
           </div></div>
-          <div class="configuration-setting-list">${recipientRows || `<div class="empty">No recipients yet</div>`}</div>
+          <div class="configuration-setting-list">
+            <div class="configuration-setting-row">
+              <div class="main-col">
+                <strong>Sender · ${escapeHtml(readiness)}</strong>
+                <span class="configuration-status">${isResend
+                  ? `${escapeHtml(email.resend_from_email || "No from address")} · ${email.resend_api_key_set ? "API key saved" : "API key not set"}`
+                  : `${escapeHtml(email.smtp_email || "No Gmail address")} · ${email.smtp_password_set ? "App password saved" : "App password not set"}`}</span>
+              </div>
+            </div>
+            ${recipientRows || `<div class="empty">No recipients yet</div>`}
+          </div>
         </section>`;
   }
 
@@ -531,9 +533,8 @@
     const on = state.desktop_notifications !== false;
     return `<section class="card configuration-card" id="desktop-alerts" data-owner-only>
           <div class="card-h"><h2>Desktop notifications</h2>
-            <button type="button" class="btn small" data-config-action="desktop-toggle" data-enabled="${on ? "1" : "0"}">${on ? "Turn off" : "Turn on"}</button></div>
+            <label class="yolo-switch"><input type="checkbox" role="switch" data-desktop-toggle${on ? " checked" : ""}><span>${on ? "On" : "Off"}</span></label></div>
           <div class="card-b stack">
-            <strong>${on ? "On" : "Off"}</strong>
             <span class="muted">Shows a desktop banner on the computer running Orchestrator when a job finishes.</span>
           </div>
         </section>`;

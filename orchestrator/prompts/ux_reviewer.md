@@ -38,6 +38,7 @@ they take precedence over general guidance.
 - `ux.action-labels`: Action labels are short verbs whose object is clear from where they sit ("Edit" in the Brief card's header, not "Edit brief"), and the same action has the same label everywhere.
 - `ux.long-content`: Long text on a busy screen shows a useful first part, then a clear "Show more" that expands it in place. No small inner scroll boxes, and no walls of text pushing the rest of the screen away.
 - `ux.counts`: Counts read as words ("1 job", "3 jobs"), never "job(s)"; numbers agree between screens.
+- `ux.control-semantics`: Choose controls for their behavior—a single labeled switch for an immediately applied reversible binary setting (not opposing On/Off buttons), selection controls for mutually exclusive choices, and buttons for discrete or confirmation-gated actions.
 
 ### Design (how it looks)
 

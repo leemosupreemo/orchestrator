@@ -1045,6 +1045,7 @@ def main(args_override: list[str] | None = None) -> None:
             docs_context = project_docs.context_block(ROOT)
             if docs_context:
                 prompt_template = f"{prompt_template}\n{docs_context}"
+            design_context = ""
             try:
                 from orchestrator import design_system
                 design_role = "designer" if (args.stitch or args.job_type == "design") else "planner"
@@ -1059,7 +1060,7 @@ def main(args_override: list[str] | None = None) -> None:
                 if design_context:
                     prompt_template = f"{prompt_template}\n{design_context}"
             except Exception:
-                pass
+                design_context = ""
             try:
                 from orchestrator import parallel_mece
                 peer_lanes = parallel_mece.lane_context(
@@ -1088,12 +1089,12 @@ def main(args_override: list[str] | None = None) -> None:
             pass_b_prompt_template = prompt_template
             if use_two_pass:
                 spec_prompt_template = (PROMPTS_DIR / "planner_spec.md").read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, docs_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, docs_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         spec_prompt_template = f"{spec_prompt_template}\n{ctx_block}"
                 # Pass B already receives the distilled LivingFeatureSpec in pass_b_block; avoid re-sending full project_docs.
                 pass_b_base = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base
@@ -1414,6 +1415,8 @@ def main(args_override: list[str] | None = None) -> None:
                 if needs_test_cases:
                     verifier_prompt = f"{verifier_prompt}\n{tc.VERIFIER_INSTRUCTIONS}"
                 verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
+                if design_context:
+                    verifier_prompt = f"{verifier_prompt}\n{design_context}"
                 # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome
                 intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"

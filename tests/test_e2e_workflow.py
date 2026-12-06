@@ -659,6 +659,38 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertEqual(job_data["status"], "planned")
         self.assertIn("Rename the Save button to Done", json.dumps(job_data["plan"]))
 
+    @patch("orchestrator.scripts.new_job.run_llm")
+    @patch("orchestrator.scripts.new_job.create_issue")
+    @patch("orchestrator.design_system.context_block", return_value="### DESIGN SYSTEM CONTEXT ###\nUse existing switch tokens.")
+    def test_design_context_reaches_two_pass_planning_and_verifier(self, mock_ds, mock_create_issue, mock_llm):
+        mock_create_issue.return_value = 132
+        prompts_seen = []
+
+        def fake_llm(model, prompt, **kwargs):
+            prompts_seen.append(prompt)
+            if len(prompts_seen) == 1:
+                return (json.dumps({
+                    "title": "Settings UI",
+                    "summary": "Summary",
+                    "assumptions": [],
+                    "constraints": [],
+                    "risks": [],
+                    "tasks": [{"title": "Update toggle", "description": "Use switch", "acceptance_criteria": ["Single switch"], "likely_files": [], "tests": [], "complexity": "low"}],
+                    "test_cases": [{"title": "Toggle works", "type": "unit", "expected": "Switch works", "covers": ["Single switch"], "tests": ["test_toggle"]}]
+                }), "gemini-3.1-pro-preview", "sid-1")
+            return (json.dumps({"status": "approved", "comments": "Looks good", "suggested_additions": [], "risks_identified": []}), "claude-opus-4-8", "sid-2")
+
+        mock_llm.side_effect = fake_llm
+        args = ["feature", "--branch-mode", "manual", "--no-dispatch", "--allowed-models", "gemini,claude", "--allowed-machines", "local"]
+        from orchestrator.scripts import new_job
+        with patch("orchestrator.scripts.new_job.ROOT", self.root):
+            with patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
+                with patch("sys.stdin", io.StringIO("Add a settings toggle UI\n\n")):
+                    new_job.main(args)
+        self.assertGreaterEqual(len(prompts_seen), 2)
+        for p in prompts_seen:
+            self.assertIn("Use existing switch tokens.", p)
+
 if __name__ == "__main__":
     unittest.main()
 

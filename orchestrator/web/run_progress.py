@@ -67,6 +67,21 @@ def summarize_activity_line(raw_line: str) -> str | None:
     return re.sub(r"\s+", " ", line)[:160]
 
 
+_SUBPHASE_RULES = (
+    (re.compile(r"\b(?:pytest|xcodebuild|swift\s+test|npm\s+test|dotnet\s+test|gradle|unity)\b", re.I), "Running tests & build"),
+    (re.compile(r"\b(?:edit_file|write_file|apply_patch|patch)\b|^(?:Updated|Created|Edited)\s+", re.I), "Editing files"),
+    (re.compile(r"\b(?:read_file|rg|grep|cat|head|tail|find|ls|git\s+(?:status|diff|log))\b", re.I), "Reading codebase"),
+    (re.compile(r"^(?:Running:|MCP:)\s*", re.I), "Running tools"),
+)
+
+
+def _ai_subphase(summary: str) -> str | None:
+    for pattern, label in _SUBPHASE_RULES:
+        if pattern.search(summary):
+            return label
+    return None
+
+
 class RunProgress:
     # These are the headers emitted by common.print_phase, not arbitrary model prose.
     LABELS = {
@@ -94,7 +109,8 @@ class RunProgress:
         "PLAN GATE", "REPLANNING", "PREVIEWING", "ANALYZING FEEDBACK",
         "REFINING", "REFACTORING", "REVERTING",
     }
-    SUITE_PHASES = {"Investigating issue", "Implementing changes", "Working with AI", "Running tests", "Verifying changes"}
+    AI_SUBPHASES = frozenset({"Working with AI", "Reading codebase", "Editing files", "Running tools", "Running tests & build"})
+    SUITE_PHASES = {"Investigating issue", "Implementing changes", "Working with AI", "Running tests", "Verifying changes"} | AI_SUBPHASES
     # A later milestone signals that the work before it finished. These fractions estimate work within a numbered step.
     PLANNING_MILESTONES = {
         "Assessing ambiguity & risk": 0.2,
@@ -372,6 +388,9 @@ class RunProgress:
                         if summary != self.activity:
                             self.activity = summary
                             self._advance_activity()
+                        if self.label in self.AI_SUBPHASES or self.label.startswith("Waiting for "):
+                            if subphase := _ai_subphase(summary):
+                                self.label = subphase
 
     @staticmethod
     def _reason(detail: str, line: str) -> str:
