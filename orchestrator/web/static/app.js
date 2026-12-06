@@ -15660,7 +15660,7 @@ async function handleChatAction(action, button) {
         <div class="row wrap gap-8 align-center">
           <a class="btn small" href="${slackCreateUrl}" target="_blank" rel="noopener noreferrer">Create Slack App ↗</a>
         </div>
-        <ol class="muted t-secondary" style="margin:0;padding-left:18px;">
+        <ol class="muted t-secondary">
           <li>Click <strong>Create Slack App ↗</strong>, pick your workspace, and click <strong>Create</strong>.</li>
           <li>Open <strong>Incoming Webhooks</strong> → <strong>Add New Webhook to Workspace</strong>, and pick a channel.</li>
           <li>Paste the webhook URL below (auto-tested when saved).</li>

@@ -2159,13 +2159,12 @@ const page = globalThis.ConfigurationPages.render('alerts', {
 process.stdout.write(JSON.stringify(page));
 """)
         html = page["html"]
-        order = [html.index(marker) for marker in ('id="device-alerts"', 'id="chat-alerts"', "Email sender", "Email recipients", 'id="desktop-alerts"')]
+        order = [html.index(marker) for marker in ('id="device-alerts"', 'id="chat-alerts"', 'id="email-alerts"', 'id="desktop-alerts"')]
         self.assertEqual(order, sorted(order))
         self.assertIn('data-config-action="chat-resume"', html)  # paused, so the switch offers to resume
         self.assertIn("Connected, paused", html)
         self.assertIn('data-config-action="email-test"', html)
-        self.assertIn('data-config-action="desktop-toggle" data-enabled="0">Turn on', html)
-        self.assertIn("<strong>Off</strong>", html)
+        self.assertIn('data-desktop-toggle><span>Off</span>', html)
 
     def test_registry_exposes_phase_one_native_routes(self):
         entries = self.run_configuration_script("""

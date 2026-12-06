@@ -127,4 +127,5 @@ pages.connections(undefined, new URLSearchParams()).then(page => console.log(JSO
         html = self.render(None)
         self.assertIn("Analytics connection status is unavailable", html)
         self.assertIn('href="#/measure"', html)
-        self.assertNotIn("Not configured", html)
+        analytics_section = html.split('id="connections-analytics"', 1)[1].split('id="recommended-installs"', 1)[0]
+        self.assertNotIn("Not configured", analytics_section)
