@@ -356,17 +356,25 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertTrue(similar["missing_evidence"])
         self.assertTrue(any("AC-2" in u for u in similar["criteria_evidence"]["unverified"]))
 
-        # >12 criteria are preserved when limit=None for authoritative verification
+        # >12 criteria and >300-character criteria are preserved when limit=None
         from orchestrator import acceptance
-        many = acceptance.criteria({"plan": {"acceptance_criteria": [f"Criterion {i}" for i in range(15)]}}, limit=None)
+        many_job = {"plan": {"acceptance_criteria": [f"Criterion {i}" for i in range(15)]}}
+        many = acceptance.criteria(many_job, limit=None)
         self.assertEqual(len(many), 15)
         self.assertEqual(many[14]["id"], "AC-15")
+        self.assertIn("[AC-15] Criterion 14", acceptance.block(many_job, limit=None))
+
+        long_criterion = "Must satisfy condition " + ("X" * 350) + " at the end."
+        long_job = {"plan": {"acceptance_criteria": [long_criterion]}}
+        long_items = acceptance.criteria(long_job, limit=None)
+        self.assertEqual(long_items[0]["text"], long_criterion)
+        self.assertIn(long_criterion, acceptance.block(long_job, limit=None))
 
         from orchestrator.scripts import final_check
         fc_reasons = final_check.review_failures({"verdict": "approve", "met_criteria": ["A"], "missing_evidence": True}, ["A"])
         self.assertTrue(any("lacked verification evidence" in r for r in fc_reasons))
 
-        # _maybe_auto_schedule_yolo must NOT fabricate architect approval when verification is absent
+        # _maybe_auto_schedule_yolo must NOT fabricate architect approval or set approved=True when verification is absent
         from orchestrator.scripts import job_actions
         with tempfile.TemporaryDirectory() as tmp:
             jpath = Path(tmp) / "j-yolo-unverified.json"
@@ -378,6 +386,7 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
                  unittest.mock.patch.object(job_actions, "run_script", return_value=0):
                 job_actions._maybe_auto_schedule_yolo(jpath)
             saved_unverified = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertFalse(saved_unverified.get("approved"))
             self.assertNotEqual(oversight.dispatch_block(saved_unverified, Path(tmp)), "")
 
             jpath_ok = Path(tmp) / "j-yolo-verified.json"

@@ -26,17 +26,19 @@ GENERIC = {"implementation matches provided instructions."}
 PERSON_SOURCES = {"user_experience_feedback", "user_prompt", "human_feedback"}
 
 
-def _text(value: Any) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()[:MAX_TEXT]
+def _text(value: Any, max_chars: int | None = MAX_TEXT) -> str:
+    clean = re.sub(r"\s+", " ", str(value or "")).strip()
+    return clean if max_chars is None else clean[:max_chars]
 
 
 def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[dict[str, Any]]:
     """[{"id", "text", "person"}] for the job: spec criteria, requirements that came from the person's feedback, and the plan's list.
     `person` is true when the person asked for it. Distinct by wording, the person's own first."""
     found: dict[str, dict[str, Any]] = {}
+    max_chars = None if limit is None else MAX_TEXT
 
     def add(text: Any, person: bool, cid: Any = None) -> None:
-        clean = _text(text)
+        clean = _text(text, max_chars=max_chars)
         key = clean.lower()
         if not clean or key in GENERIC:
             return
@@ -64,15 +66,19 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
         else:
             add(item, False)
     ordered = sorted(found.values(), key=lambda c: not c["person"])  # stable: the person's own first
+    seen_ids: set[str] = set()
     for idx, item in enumerate(ordered, 1):
-        if not item.get("id"):
-            item["id"] = f"AC-{idx}"
+        cid = item.get("id") or f"AC-{idx}"
+        if cid in seen_ids:
+            cid = f"AC-{idx}"
+        item["id"] = cid
+        seen_ids.add(cid)
     return ordered if limit is None else ordered[:limit]
 
 
-def block(job: dict[str, Any]) -> str:
+def block(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> str:
     """The criteria as a section for a model's prompt, or "" when the job has none."""
-    items = criteria(job)
+    items = criteria(job, limit=limit)
     if not items:
         return ""
     lines = [f"- [{c['id']}] {'[asked for by the person] ' if c['person'] else ''}{c['text']}" for c in items]

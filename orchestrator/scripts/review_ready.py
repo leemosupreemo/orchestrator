@@ -272,7 +272,7 @@ def main() -> None:
     prompt = f"""{reviewer_prompt}
 {prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
-{acceptance.block(job)}{warnings_block}{ux_block}
+{acceptance.block(job, limit=None)}{warnings_block}{ux_block}
 PR metadata:
 {pr_json}
 
