@@ -18620,6 +18620,17 @@ function runFailureGuidance(r) {
     };
   }
 
+  const isQuotaExhausted = /out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage/i.test(fullText);
+  if (isQuotaExhausted) {
+    return {
+      recoveryAction: "quota",
+      title: "AI usage limit reached",
+      detail: "The AI provider hit its usage or quota limit (this is a resource limit, not a code or planning failure). Try another eligible model or configure AI tools.",
+      action: targetJob ? `<button type="button" class="btn small primary" ${act("resume", { job: targetJob })}>Retry with available AI</button>` : "",
+      secondary: `<a class="btn small" href="#/config/ai">Configure AI tools</a>`,
+    };
+  }
+
   const isMissingApiKey = (fullText.includes("no model is available")
     || fullText.includes("no ai provider")
     || fullText.includes("missing api key")
@@ -19237,7 +19248,8 @@ function runStatus(r, vc = null) {
   const status = stopping ? "Stopping…" : r.waiting ? "Waiting for you" : r.running ? "Running" : failed ? "Failed" : done && r.action === "update_local" ? "Restarting UI" : partial ? "Partially complete" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : caveat || flagged ? "Completed with notes" : "Completed";
   const tone = stopping || r.waiting || caveat || flagged ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? "failed" : "done";
   const numbered = !planReviewWaiting && ((Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total) || (done && r.action === "coverage"));
-  const currentStep = done && numbered ? (p.total || 5) : (p.step || 1);
+  const workCompleted = done && !partial && !flagged && !doneNext && !planReviewWaiting;
+  const currentStep = workCompleted && numbered ? (p.total || 5) : (p.step || 1);
   const totalSteps = numbered ? (p.total || 5) : 1;
   // A job's plan tasks are counted as tasks, with the stage of the current one; other numbered runs have steps.
   const inTask = numbered && p.step_kind === "task";

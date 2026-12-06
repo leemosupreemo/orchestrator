@@ -185,6 +185,47 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(st_run["tone"], "failed")
         self.assertEqual(st_run["next"]["action"], "revise")
 
+    def test_quota_exhaustion_is_resource_blocker_on_both_job_and_run_pages(self):
+        import subprocess
+        from orchestrator.web import server
+
+        st = server.job_state({
+            "job_id": "j",
+            "status": "human-needed",
+            "free_only": True,
+            "last_error": "claude-opus-4-8 is out of usage for now.",
+        })
+        self.assertEqual(st["label"], "AI usage limit reached")
+        self.assertEqual(st["tone"], "failed")
+        self.assertEqual(st["next"]["action"], "resume")
+        relationships = {i["relationship"] for i in st.get("issues") or []}
+        self.assertIn("primary_failure", relationships)
+        self.assertIn("recovery_constraint", relationships)
+
+        app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
+        app_src = app_path.read_text(encoding="utf-8")
+        # Extract runFailureGuidance and run it in node
+        start = app_src.index("function runFailureGuidance(r)")
+        end = app_src.index("\nfunction ", start + 10)
+        fn_src = app_src[start:end]
+        script = f"""
+const esc = (s) => String(s || '');
+const act = (a, p) => `data-action="${{a}}"`;
+{fn_src}
+const g = runFailureGuidance({{
+  job: 'j',
+  running: false,
+  exit_code: 1,
+  error_summary: 'claude-opus-4-8 is out of usage for now.'
+}});
+console.log(JSON.stringify(g));
+"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        guidance = json.loads(out.stdout)
+        self.assertEqual(guidance["title"], "AI usage limit reached")
+        self.assertEqual(guidance["recoveryAction"], "quota")
+        self.assertIn("Retry with available AI", guidance["action"])
+
 
 if __name__ == "__main__":
     unittest.main()

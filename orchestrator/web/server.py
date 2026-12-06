@@ -1074,6 +1074,42 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         return {"group": group, "tone": tone, "label": label, "reason": reason,
                 "next": {"action": action, "label": action_label} if action else None}
 
+    def interpret_issues(primary_state: dict[str, Any]) -> list[dict[str, Any]]:
+        """Classify and deduplicate all materially relevant issues by relationship to the current job."""
+        issues: list[dict[str, Any]] = []
+        seen_titles: set[str] = set()
+
+        def add_issue(relationship: str, title: str, explanation: str, *, confirmed: bool = True, independent: bool = True) -> None:
+            key = title.strip().lower()
+            if not key or key in seen_titles:
+                return
+            seen_titles.add(key)
+            issues.append({
+                "relationship": relationship,
+                "title": title,
+                "explanation": explanation,
+                "confirmed": confirmed,
+                "independent": independent,
+            })
+
+        if primary_state.get("tone") == "failed":
+            err_text = str(job.get("last_error") or "").strip()
+            add_issue("primary_failure", str(primary_state.get("label") or "Failed"),
+                      str(primary_state.get("reason") or ""), confirmed=bool(err_text or blocker))
+        if isinstance(blocker, dict) and blocker.get("kind"):
+            add_issue("additional_blocker", str(blocker.get("title") or "Blocked"),
+                      str(blocker.get("detail") or ""), confirmed=True, independent=True)
+        if job.get("free_only"):
+            add_issue("recovery_constraint", "Free AI only",
+                      "Paid models are excluded by project settings.", confirmed=True, independent=True)
+        if job.get("architectural_findings") or verification.get("status") in ("rejected", "concerns"):
+            add_issue("unresolved_decision", "Architect review concerns",
+                      str(verification.get("comments") or "Review concerns remain unresolved."), confirmed=True, independent=True)
+        elif str(job.get("human_clarification_question") or "").strip():
+            add_issue("unresolved_decision", "Clarification needed",
+                      str(job.get("human_clarification_question") or "").strip(), confirmed=True, independent=True)
+        return issues
+
     if archived or status == "archived":
         if status == "completed":
             return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")
@@ -1169,6 +1205,12 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
             return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")
         error = str(job.get("last_error") or "").strip()
         if error:
+            if re.search(r"out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage", error, re.I):
+                res = state("needs_you", "failed", "AI usage limit reached",
+                            f"Previous work is saved. The AI provider hit its usage limit (not a code or planning failure): {error}.",
+                            "resume", "Retry with available AI")
+                res["issues"] = interpret_issues(res)
+                return res
             from orchestrator import blockers, disk_space as _disk_space
             if _disk_space.is_disk_error(error):
                 disk_blocker = {"kind": "disk_full", "title": "Low disk space", "detail": error}
