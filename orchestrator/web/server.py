@@ -1042,14 +1042,17 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
               and not job.get("blocker")
               and not job.get("architectural_findings")
               and not job.get("human_clarification_question")):
-            unowned = sum(1 for r in (out.get("requirements") or []) if r.get("state") == "unowned")
-            if unowned:
+            unowned_reqs = [r for r in (out.get("requirements") or []) if r.get("state") == "unowned"]
+            if unowned_reqs:
+                change = "Assign all uncovered requirements to parts or tasks while preserving existing requirements: " + "; ".join(
+                    f"{r.get('id')}: {r.get('text')}" for r in unowned_reqs[:5]
+                )
                 summary["state"] = {
                     "group": "needs_you",
                     "tone": "attention",
                     "label": "Incomplete plan",
-                    "reason": f"The plan does not account for {plural_count(unowned, 'of your requirements', 'of your requirements')}.",
-                    "next": {"action": "revise", "label": "Fix plan"},
+                    "reason": f"The plan does not account for {plural_count(len(unowned_reqs), 'of your requirements', 'of your requirements')}.",
+                    "next": {"action": "revise", "label": "Fix plan", "params": {"change": change[:600]}},
                 }
     if summary.get("part_of") and summary["state"].get("label") in ("Ready for review", "Ready to merge"):
         # reviewing a part finishes that part, not the job it belongs to (persistent execution slice 3)
@@ -1161,9 +1164,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     tasks = job_task_list(job)
     remaining = len(tasks) - len(job.get("completed_tasks") or []) if tasks else 0
 
-    def state(group, tone, label, reason, action=None, action_label=None):
-        return {"group": group, "tone": tone, "label": label, "reason": reason,
-                "next": {"action": action, "label": action_label} if action else None}
+    def state(group, tone, label, reason, action=None, action_label=None, params=None):
+        nxt = {"action": action, "label": action_label} if action else None
+        if nxt and params:
+            nxt["params"] = params
+        return {"group": group, "tone": tone, "label": label, "reason": reason, "next": nxt}
 
     if archived or status == "archived":
         if status == "completed":
@@ -1195,7 +1200,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
         if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: default to guided recovery
             return state("needs_you", "attention", "Decision needed",
-                         detail, "revise", "Fix plan")
+                         detail, "revise", "Fix plan",
+                         params={"change": f"Address the Senior Architect's review findings while preserving original requirements: {detail}"[:600]})
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")
@@ -1312,7 +1318,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         if unresolved_err or run_failed:
             why = unresolved_err or f"The last run exited with code {active_run.get('exit_code')}."
             return state("needs_you", "failed", "Failed before starting",
-                         f"Previous work is saved. {why}", "revise", "Fix plan")
+                         f"Previous work is saved. {why}", "revise", "Fix plan",
+                         params={"change": f"Fix the planning/startup failure while preserving existing requirements and completed work: {why}"[:600]})
         if verification.get("status") == "unavailable" and job.get("verification_required") and not job.get("plan_approval"):
             return state("needs_you", "attention", "Review unavailable",
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",

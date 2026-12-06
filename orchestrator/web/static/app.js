@@ -6244,8 +6244,20 @@ pages.home = async (_, query) => {
       if (jumpToFinished) ((requested === "archived" && $("#home-archived-section")) || $("#home-finished") || $("#home-archived-section"))?.scrollIntoView({ block: "start" });
       // "2 jobs need you" on the Project status card: down to the job list, filtered to them. The marker is dropped from the
       // address once used, so Home refreshing itself doesn't scroll again (and tapping it again still works).
+      const flashAttentionJobs = () => {
+        requestAnimationFrame(() => {
+          $("#home-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          const rows = [...view.querySelectorAll("#job-list > *:not([hidden])")];
+          rows.forEach((el) => {
+            el.classList.remove("highlight-flash");
+            void el.offsetWidth;
+            el.classList.add("highlight-flash");
+          });
+          setTimeout(() => rows.forEach((el) => el.classList.remove("highlight-flash")), 1900);
+        });
+      };
       if (query?.get("jump") === "jobs") {
-        requestAnimationFrame(() => $("#home-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        flashAttentionJobs();
         const kept = new URLSearchParams(query);
         kept.delete("jump");
         history.replaceState(null, "", `#/${kept.toString() ? `?${kept}` : ""}`);
@@ -6253,8 +6265,7 @@ pages.home = async (_, query) => {
       // Tapped on Home itself: filter in place and glide down, instead of a hash change that reloads the whole page first.
       $("#home-project-status a.pill.attention")?.addEventListener("click", async (e) => {
         e.preventDefault();
-        const glide = () => requestAnimationFrame(() => $("#home-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-        if (filter === "needs_you") return glide();
+        if (filter === "needs_you") return flashAttentionJobs();
         const token = routeToken;
         history.replaceState(null, "", "#/?filter=needs_you");
         current.query = new URLSearchParams("filter=needs_you");
@@ -6263,7 +6274,7 @@ pages.home = async (_, query) => {
           if (token !== routeToken || current.page !== "home" || result?.stale) return;
           apply(result);
         } catch { /* the next refresh redraws it */ }
-        glide();
+        flashAttentionJobs();
       });
       $("#home-ollama-browse")?.addEventListener("click", () => openOllamaModelsModal());
       $("#home-ollama-dismiss")?.addEventListener("click", () => {

@@ -116,6 +116,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
         self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Fix plan"))
+        self.assertIn("No.", (st["next"].get("params") or {}).get("change", ""))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync

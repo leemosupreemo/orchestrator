@@ -311,7 +311,7 @@ pre.doc { margin: 0; padding: var(--container-pad-y) var(--container-pad-x); whi
 .topbar-text:has(.back-link:not([hidden])) .sub { padding-left: calc(var(--back-w) - var(--space-1) + var(--space-2)); } /* beside the title, not under the arrow */
 .topbar h1 { font-size: var(--type-title); font-weight: var(--weight-bold); }
 body.signin-gate .topbar { display: none !important; }
-body.signin-gate .mobile-header-start .nav-toggle { visibility: hidden; pointer-events: none; }
+body.signin-gate .mobile-header { display: none !important; }
 body.signin-gate .sidebar > .brand { visibility: hidden; }
 .sub { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--type-secondary); }
 .lang-bar {
