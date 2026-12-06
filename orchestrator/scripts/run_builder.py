@@ -66,7 +66,13 @@ def make_brief(job: dict) -> str:
     head = f"**Issue:** {issue}  \n**Title:** {job.get('title') or '_Untitled_'}\n"
     extras = "\n".join(x.strip() for x in (clarification_text, investigation_text) if x and x.strip())
     files = part("Likely files", items(plan.get("likely_files"), "None listed yet: the builder works out which files to change."))
-    criteria = part("Acceptance criteria", items(plan.get("acceptance_criteria"), "None listed: done when the summary above is met and the tests pass."))
+    from orchestrator import acceptance
+    ac_items = acceptance.criteria(job, limit=None)
+    if ac_items:
+        ac_lines = [f"[{c['id']}] {'[asked for by the person] ' if c['person'] else ''}{c['text']}" for c in ac_items]
+        criteria = part("Acceptance criteria", items(ac_lines, "None listed: done when the summary above is met and the tests pass."))
+    else:
+        criteria = part("Acceptance criteria", items(plan.get("acceptance_criteria"), "None listed: done when the summary above is met and the tests pass."))
 
     if job["type"] in {"bug-fix", "bug-investigate"}:
         sections = [

@@ -1068,7 +1068,7 @@ def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
         prompt = ARCHITECT_QUESTION.format(architecture=architecture.context_block(ROOT, "verifier"), title=job.get("title") or "",
                                            summary=str(plan.get("summary") or "")[:1500], question=question)
         output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
-                                       role=ModelRole.VERIFIER, job_type=job.get("type") or "feature")
+                                       role=ModelRole.VERIFIER, job_type=job.get("type") or "feature", avoid_family=builder_family)
         data = json.loads(extract_json_block(output), strict=False)
         return {"decide": data.get("decide") is True, "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
     return ask
@@ -1292,11 +1292,16 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         # Done and tested last time, only the commit failed (a git lock): commit it now instead of building again, whether
         # the job is one task or a plan of several.
         committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))
+        ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+        verifying_only = bool(resume and not committing_only and (ro.get("unreadable_review") or ro.get("missing_evidence")))
         if committing_only:
             print("      - The work was done and its tests passed last time; only saving it to git failed. Committing it now...")
             build_ok, test_ok = True, True
+        elif verifying_only:
+            print("      - Build and tests already passed; retrying verification without rebuilding or changing code...")
+            build_ok, test_ok = True, True
 
-        if committing_only:
+        if committing_only or verifying_only:
             pass
         elif job.get("type") == "feature-plan" and job.get("approved"):
             tasks = job.get("plan", {}).get("tasks", [])
@@ -1713,7 +1718,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             changed_now = sorted({*changed_now, PROJECT_CONFIG_FILE})
         # The task loop may already have stopped the job with a more specific reason (phantom completion, unrelated tests).
         already_stopped = job.get("type") == "feature-plan" and job.get("status") == "human-needed"
-        if not already_stopped and not changed_now and job.get("type") not in NO_CHANGE_EXEMPT_TYPES:
+        if not already_stopped and not verifying_only and not changed_now and job.get("type") not in NO_CHANGE_EXEMPT_TYPES:
             overlap_q = overlapping_completed_job_question(job, job_path)
             if overlap_q:
                 print(f"\n⏸️  {overlap_q}")
@@ -1729,7 +1734,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         # repeating work another job did, asked above) is told why it isn't done and carries on, at most MAX_CONTINUATIONS times,
         # before no_change_stop asks the person. Not when it said its edits were blocked (a retry can't help), in a fix attempt,
         # or when a helper machine ran it.
-        single_run = not committing_only and not (job.get("type") == "feature-plan" and job.get("approved"))
+        single_run = not committing_only and not verifying_only and not (job.get("type") == "feature-plan" and job.get("approved"))
         if (not already_stopped and (not changed_now or remaining_work(task_output)) and single_run and remote_result is None and not is_debug
                 and os.environ.get("AI_DEBUG_CHILD") != "1" and job.get("type") not in NO_CHANGE_EXEMPT_TYPES):
             while ((not changed_now or remaining_work(task_output)) and build_ok and test_ok and int(job.get("continuations") or 0) < MAX_CONTINUATIONS
@@ -1786,7 +1791,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     changed_now = sorted({*changed_now, PROJECT_CONFIG_FILE})
             if job.pop("continuation", None) is not None:  # only for the run that asked it to carry on
                 write_json(job_path, job)
-        stop = "" if already_stopped else no_change_stop(job, changed_now, debug_attempt=os.environ.get("AI_DEBUG_CHILD") == "1")
+        stop = "" if (already_stopped or verifying_only) else no_change_stop(job, changed_now, debug_attempt=os.environ.get("AI_DEBUG_CHILD") == "1")
         partial = remaining_work(task_output) if single_run and changed_now and build_ok and test_ok and not already_stopped else ""
         if partial:
             stop = f"The builder left approved work unfinished: {partial}"

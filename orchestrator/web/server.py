@@ -1295,6 +1295,12 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 return {**blocked, "steps": blockers.steps(disk_blocker, root or Path(".")), "blocker_kind": "disk_full"}
         if job.get("build_no_changes"):  # the builder changed no files (worker_run.no_change_stop): the build isn't done
             return state("needs_you", "failed", "Nothing was built", error or "The build finished without changing any files.", "resume", "Run the build again")
+        ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+        if ro.get("unreadable_review") or ro.get("missing_evidence"):
+            label = "Verification incomplete" if ro.get("missing_evidence") else "Review unavailable"
+            return state("needs_you", "attention", label,
+                         error or "Acceptance criteria lack verification evidence; retry verification without changing code.",
+                         "resume", "Retry verification")
         check = job.get("test_validation") or {}
         added = len(job.get("output_digests") or {})
         files = f"{added} test file{'' if added == 1 else 's'}"
@@ -1334,6 +1340,10 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             return state("needs_you", "failed", "Failed before starting",
                          f"Previous work is saved. {why}", "revise", "Fix plan",
                          params={"change": f"Fix the planning/startup failure while preserving existing requirements and completed work: {why}"})
+        if uncov := (job.get("plan") or {}).get("uncovered_requirements"):
+            return state("needs_you", "attention", "Uncovered requirements",
+                         "Plan has uncovered requirements; fix the plan before starting.", "revise", "Fix plan",
+                         params={"change": "Cover all functional requirements in the plan tasks: " + ", ".join(str(r) for r in uncov)})
         if verification.get("status") == "unavailable" and job.get("verification_required") and not job.get("plan_approval"):
             return state("needs_you", "attention", "Review unavailable",
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",

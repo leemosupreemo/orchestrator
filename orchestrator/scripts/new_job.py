@@ -1456,7 +1456,7 @@ def main(args_override: list[str] | None = None) -> None:
                 intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
-                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, response_problem=review_problem)
+                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, response_problem=review_problem, avoid_family=planner_family)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
                 v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_raw_output.replace(v_output, "").strip()).strip()

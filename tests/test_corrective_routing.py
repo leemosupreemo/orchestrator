@@ -467,5 +467,174 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
             self.assertNotEqual(oversight.dispatch_block(saved_uncov, Path(tmp)), "")
 
 
+class ConsolidationWorkflowTests(unittest.TestCase):
+    def test_acceptance_criteria_lifecycle_and_independence(self):
+        from orchestrator import living_spec, oversight
+        from orchestrator.scripts import final_check, llm, run_builder
+
+        spec = living_spec.normalize(
+            {"title": "Spawn Gate", "acceptance_criteria": ["Spawns stay inside zone bounds", "Spawns stay inside height bounds"]},
+            raw_input="Spawn Gate",
+        )
+        job = {
+            "job_id": "j-lifecycle",
+            "title": "Spawn Gate",
+            "type": "feature-plan",
+            "status": "planned",
+            "verification_required": True,
+            "outcome_base": "main",
+            "spec": spec,
+            "plan": {
+                "summary": "Add spawn bounds",
+                "tasks": [{"title": "T1", "description": "Implement bounds", "acceptance_criteria": ["Spawns stay inside zone bounds"]}],
+                "acceptance_criteria": ["Spawns stay inside zone bounds", "Spawns stay inside height bounds"],
+            },
+        }
+
+        # 1. Builder brief receives persistent [AC-N] IDs from acceptance.criteria()
+        brief = run_builder.make_brief(job)
+        self.assertIn("[AC-1] Spawns stay inside zone bounds", brief)
+        self.assertIn("[AC-2] Spawns stay inside height bounds", brief)
+
+        # 2. Model handoff preserves [AC-N] criteria across quota/model fallback
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp) / ".orchestrator"
+            jobs_dir = rt / "jobs"
+            jobs_dir.mkdir(parents=True)
+            (jobs_dir / "j-lifecycle.json").write_text(json.dumps(job), encoding="utf-8")
+            handoff = llm.build_handoff([("claude-opus-4-8", "quota exhausted")], cwd=tmp, job_id="j-lifecycle")
+            self.assertIn("[AC-1] Spawns stay inside zone bounds", handoff)
+            self.assertIn("[AC-2] Spawns stay inside height bounds", handoff)
+
+        # 3. Approved plan change invalidates previous approval
+        oversight.approve(job, "architect")
+        self.assertEqual(oversight.dispatch_block(job), "")
+        job["plan"]["tasks"][0]["description"] = "Changed approach"
+        self.assertIn("changed after it was approved", oversight.dispatch_block(job))
+
+        # 4. final_check.review preserves AC-N IDs in final_review_job.json
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "output"
+            captured_cmds = []
+
+            def fake_run(argv, **kwargs):
+                captured_cmds.append(argv)
+                rjob = out_dir / "j-lifecycle" / "final_review_job.json"
+                saved = json.loads(rjob.read_text(encoding="utf-8"))
+                saved["review_outcome"] = {"verdict": "approve", "met_criteria": ["[AC-1] ok", "[AC-2] ok"]}
+                rjob.write_text(json.dumps(saved), encoding="utf-8")
+                return unittest.mock.MagicMock(returncode=0, stderr="")
+
+            with unittest.mock.patch.object(final_check, "OUTPUT_DIR", out_dir):
+                verdict = final_check.review(job, "HEAD", run=fake_run)
+            self.assertEqual(verdict["verdict"], "approve")
+            rjob_data = json.loads((out_dir / "j-lifecycle" / "final_review_job.json").read_text(encoding="utf-8"))
+            self.assertEqual([c["id"] for c in rjob_data["spec"]["acceptance_criteria"]], ["AC-1", "AC-2", "R-1"])
+
+        # 5. run_llm forwards avoid_family to get_prioritized_models for fallback independence
+        seen_avoid = []
+
+        def fake_prioritized(**kwargs):
+            seen_avoid.append(kwargs.get("avoid_family"))
+            return ["gpt-5.5"]
+
+        with unittest.mock.patch.object(llm, "get_prioritized_models", side_effect=fake_prioritized), \
+             unittest.mock.patch.object(llm, "model_usable", return_value=True), \
+             unittest.mock.patch.object(llm, "_run_llm_single", return_value="## Verdict\nAPPROVE\n"):
+            out, actual, _sid = llm.run_llm("gpt-5.5", "Review", role="reviewer", avoid_family="claude")
+        self.assertEqual(seen_avoid, ["claude"])
+        self.assertEqual(actual, "gpt-5.5")
+
+    def test_job_state_core_surfaces_verification_and_coverage_recovery(self):
+        from orchestrator.web import server
+
+        st_missing = server._job_state_core({
+            "job_id": "j-ver", "status": "human-needed",
+            "completed_task_indices": [0], "plan": {"tasks": [{"title": "T1"}]},
+            "review_outcome": {"verdict": "approve", "missing_evidence": True},
+            "last_error": "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code.",
+        })
+        self.assertEqual(st_missing["label"], "Verification incomplete")
+        self.assertEqual(st_missing["next"]["action"], "resume")
+        self.assertEqual(st_missing["next"]["label"], "Retry verification")
+
+        st_uncov = server._job_state_core({
+            "job_id": "j-uncov", "status": "planned", "type": "feature-plan",
+            "plan": {"tasks": [{"title": "T1"}], "uncovered_requirements": ["R-2"]},
+        })
+        self.assertEqual(st_uncov["label"], "Uncovered requirements")
+        self.assertEqual(st_uncov["next"]["action"], "revise")
+        self.assertEqual(st_uncov["next"]["label"], "Fix plan")
+
+        # Verify Fix plan passes uncovered requirements directly into build_revise without manual input
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs_dir = Path(tmp) / ".orchestrator" / "jobs"
+            jobs_dir.mkdir(parents=True)
+            (jobs_dir / "j-uncov.json").write_text(json.dumps({"job_id": "j-uncov", "status": "planned"}), encoding="utf-8")
+            argv = server.build_revise({"job": "j-uncov", **st_uncov["next"]["params"]}, Path(tmp))
+            self.assertIn("--change", argv)
+            self.assertIn("R-2", argv[argv.index("--change") + 1])
+
+    def test_retry_verification_resumes_at_review_without_rebuilding(self):
+        from orchestrator.scripts import worker_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / ".orchestrator" / "output"
+            job_dir = root / ".orchestrator" / "jobs"
+            job_dir.mkdir(parents=True)
+            (out_dir / "j-ver").mkdir(parents=True)
+            (out_dir / "j-ver" / "brief.md").write_text("# Brief\n", encoding="utf-8")
+            jpath = job_dir / "j-ver.json"
+            jpath.write_text(json.dumps({
+                "job_id": "j-ver",
+                "title": "Quick fix",
+                "type": "quick-fix",
+                "status": "human-needed",
+                "branch": "job/j-ver",
+                "base_branch": "main",
+                "reviewer": "gpt-5.5",
+                "completed_task_indices": [0],
+                "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}]},
+                "review_outcome": {"verdict": "approve", "missing_evidence": True, "unverified_criteria": ["Omitted criterion: AC-1: AC1"]},
+                "review_retry_attempts": 1,
+                "last_error": "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code.",
+            }), encoding="utf-8")
+
+            shell_cmds = []
+
+            def fake_run_shell(cmd, **kwargs):
+                shell_cmds.append(cmd)
+                if "review_ready.py" in cmd:
+                    saved = json.loads(jpath.read_text(encoding="utf-8"))
+                    saved["review_outcome"] = {"verdict": "approve", "met_criteria": ["[AC-1] AC1: MET (verified)"], "needs_changes": False}
+                    jpath.write_text(json.dumps(saved), encoding="utf-8")
+                return unittest.mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with unittest.mock.patch.object(worker_run, "ROOT", root), \
+                 unittest.mock.patch.object(worker_run, "OUTPUT_DIR", out_dir), \
+                 unittest.mock.patch.object(worker_run, "StatusBar", return_value=unittest.mock.MagicMock()), \
+                 unittest.mock.patch.object(worker_run, "require_build_space"), \
+                 unittest.mock.patch.object(worker_run, "missing_build_tool_blocker", return_value=None), \
+                 unittest.mock.patch.object(worker_run, "other_job_in_folder", return_value=None), \
+                 unittest.mock.patch.object(worker_run, "prepare_git_branch", return_value=("job/j-ver", "main")), \
+                 unittest.mock.patch.object(worker_run, "get_repo_state", return_value={"modified": [], "untracked": []}), \
+                 unittest.mock.patch.object(worker_run, "dirty_file_hashes", return_value={}), \
+                 unittest.mock.patch.object(worker_run, "project_config_hash", return_value="h"), \
+                 unittest.mock.patch.object(worker_run, "run_builder") as mock_builder, \
+                 unittest.mock.patch.object(worker_run, "run_shell", side_effect=fake_run_shell), \
+                 unittest.mock.patch.object(worker_run, "send_notifications"), \
+                 unittest.mock.patch.object(worker_run, "update_issue_status"), \
+                 unittest.mock.patch.object(worker_run, "gh_comment"), \
+                 unittest.mock.patch.object(worker_run, "backup_push"):
+                worker_run.execute_job(jpath, resume=True)
+
+            mock_builder.assert_not_called()
+            self.assertTrue(any("review_ready.py" in c for c in shell_cmds))
+            final_job = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertEqual(final_job["status"], "review-needed")
+            self.assertEqual(final_job["review_outcome"]["verdict"], "approve")
+
+
 if __name__ == "__main__":
     unittest.main()

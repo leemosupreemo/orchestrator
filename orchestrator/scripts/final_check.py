@@ -162,15 +162,25 @@ def in_worktree(job_id: str) -> int:
     return 0
 
 
+def _structured_criteria(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """Authoritative criteria from `acceptance.criteria(job, limit=None)` plus any `functional_requirements` with IDs."""
+    from orchestrator import acceptance
+    items = acceptance.criteria(job, limit=None)
+    seen = {c["text"].strip().lower() for c in items if c.get("text")}
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    for r in spec.get("functional_requirements") or []:
+        if isinstance(r, dict) and r.get("id"):
+            text = str(r.get("text") or "").strip()
+            label = f"{r['id']}: {text}"
+            if label.strip().lower() not in seen and text.lower() not in seen:
+                items.append({"id": str(r["id"]).strip(), "text": text, "display": label, "person": False})
+                seen.add(label.strip().lower())
+    return items
+
+
 def criteria(job: dict[str, Any]) -> list[str]:
     """What the whole job must do: its acceptance criteria and its requirements."""
-    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
-    found = [str(a.get("text") if isinstance(a, dict) else a) for a in spec.get("acceptance_criteria") or []]
-    found += [f"{r['id']}: {r.get('text')}" for r in spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")]
-    if not found:
-        plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-        found = [str(a.get("text") if isinstance(a, dict) else a) for a in plan.get("acceptance_criteria") or []]
-    return [c for c in dict.fromkeys(c.strip() for c in found) if c]
+    return [c.get("display") or c["text"] for c in _structured_criteria(job) if c.get("text")]
 
 
 def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
@@ -181,16 +191,19 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
                            "can't be reviewed in one diff."}
     folder = OUTPUT_DIR / str(job["job_id"])
     folder.mkdir(parents=True, exist_ok=True)
-    wanted = criteria(job)
+    structured = _structured_criteria(job)
+    wanted = [c.get("display") or c["text"] for c in structured if c.get("text")]
     brief = folder / "final_review_brief.md"
     brief.write_text(f"# Final review: {job.get('title')}\n\nEvery part of this job is complete. Review the whole change together: "
                      "parts that each passed can still fail together (stale data between them, a broken contract, a lost "
                      "behaviour). Judge architectural coherence too: logic duplicated between parts, a contract between parts that "
-                     "doesn't hold, and departures from the approved architecture are Blockers.\n\n## Acceptance criteria\n" + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
+                     "doesn't hold, and departures from the approved architecture are Blockers.\n\n## Acceptance criteria\n"
+                     + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
     review_job = folder / "final_review_job.json"
     # The job's model limits come along (a free-only job's final review stays free; review_ready reads allowed_models)
     write_json(review_job, {"job_id": f"{job['job_id']}_final", "title": f"Final review: {job.get('title')}",
-                            "plan": {"acceptance_criteria": wanted},
+                            "spec": {"acceptance_criteria": [{"id": c["id"], "text": c["text"]} for c in structured]},
+                            "plan": {"acceptance_criteria": [c["text"] for c in structured]},
                             **({"allowed_models": list(job["allowed_models"])} if job.get("allowed_models") else {})})
     reviewer = str(job.get("reviewer") or job.get("planner") or "")
     argv = [sys.executable, str(SCRIPTS_DIR / "review_ready.py"), "--branch", commit, "--base", base, "--brief-file", str(brief),

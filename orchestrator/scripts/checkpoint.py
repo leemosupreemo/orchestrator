@@ -99,7 +99,7 @@ def run(path: Path, llm: Callable[..., Any] | None = None) -> dict[str, Any] | N
     if llm is None:
         from llm import extract_json_block, run_llm
         llm = lambda prompt: (lambda out: (extract_json_block(out[0]), out[1]))(  # noqa: E731
-            run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"), role=ModelRole.VERIFIER, job_type="feature-plan"))
+            run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"), role=ModelRole.VERIFIER, job_type="feature-plan", avoid_family=planner_family))
     prompt = ((PROMPTS_DIR / "checkpoint.md").read_text(encoding="utf-8") + "\n" + architecture.context_block(ROOT, "verifier")
               + "\n" + evidence(job, find))
     reply = None

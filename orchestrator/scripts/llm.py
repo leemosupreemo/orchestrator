@@ -335,6 +335,13 @@ def build_handoff(
         cp_findings = [str(f) for f in (cp.get("findings") or []) if str(f).strip()][:5]
         if cp_findings:
             lines.append("Observed activity before stopping:\n- " + "\n- ".join(cp_findings))
+        try:
+            from orchestrator import acceptance
+            ac_items = acceptance.criteria(job_data, limit=None)
+            if ac_items:
+                lines.append("Acceptance criteria to satisfy:\n" + "\n".join(f"- [{c['id']}] {c['text']}" for c in ac_items))
+        except Exception:
+            pass
 
     if edits_files and cwd:
         try:
@@ -475,7 +482,7 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None) -> tuple[str, str, str]:
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer."""
     from orchestrator.project_chat import PROBE
     requested_allowlist = allowed_models
@@ -503,7 +510,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     attempts = get_prioritized_models(
         role=role, 
         allowed_models=allowed_models, 
-        preferred_family=preferred_family
+        preferred_family=preferred_family,
+        avoid_family=avoid_family,
     )
     
     # Ensure the requested primary model is tried first
