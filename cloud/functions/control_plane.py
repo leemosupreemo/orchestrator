@@ -1046,11 +1046,16 @@ class ControlPlane:
         after the primary was removed from the account."""
         machine_id, machine = self._machine_from_header(auth_header)
         doc_id, project = self._primary_doc(machine["owner_uid"], body)
-        record = self.store.get("primaries", doc_id)
-        if record is None or self.store.get("machines", record["machine_id"]) is None:
-            record = {"owner_uid": machine["owner_uid"], "project": project, "label": _clean(body.get("label"), 120),
-                      "machine_id": machine_id, "since": self.now()}
-            self.store.set("primaries", doc_id, record)
+
+        def assign(existing: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+            if existing is not None and self.store.get("machines", existing["machine_id"]) is not None:
+                return None, existing
+            epoch = int((existing or {}).get("epoch") or 0) + 1
+            created = {"owner_uid": machine["owner_uid"], "project": project, "label": _clean(body.get("label"), 120),
+                       "machine_id": machine_id, "since": self.now(), "epoch": epoch}
+            return created, created
+
+        record = self.store.mutate("primaries", doc_id, assign)
         return self._primary_view(record, machine_id)
 
     def claim_primary(self, auth_header: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1058,15 +1063,20 @@ class ControlPlane:
         started is left half done."""
         machine_id, machine = self._machine_from_header(auth_header)
         doc_id, project = self._primary_doc(machine["owner_uid"], body)
-        record = self.store.get("primaries", doc_id)
-        if record and record["machine_id"] != machine_id:
-            holder = self.store.get("machines", record["machine_id"])
-            if holder and self.now() - (holder.get("last_seen") or 0) < ONLINE_WINDOW and holder.get("running", 0) > 0:
-                raise ControlError(f"{holder['name']} is still running {holder['running']} job{'s' if holder['running'] != 1 else ''}. "
-                                   "Let them finish or stop them there, then make this computer primary.", 409)
-        record = {"owner_uid": machine["owner_uid"], "project": project, "label": _clean(body.get("label"), 120) or (record or {}).get("label", ""),
-                  "machine_id": machine_id, "since": self.now()}
-        self.store.set("primaries", doc_id, record)
+
+        def claim(existing: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+            if existing and existing["machine_id"] != machine_id:
+                holder = self.store.get("machines", existing["machine_id"])
+                if holder and self.now() - (holder.get("last_seen") or 0) < ONLINE_WINDOW and holder.get("running", 0) > 0:
+                    raise ControlError(f"{holder['name']} is still running {holder['running']} job{'s' if holder['running'] != 1 else ''}. "
+                                       "Let them finish or stop them there, then make this computer primary.", 409)
+            epoch = int((existing or {}).get("epoch") or 0) + 1
+            updated = {"owner_uid": machine["owner_uid"], "project": project,
+                       "label": _clean(body.get("label"), 120) or (existing or {}).get("label", ""),
+                       "machine_id": machine_id, "since": self.now(), "epoch": epoch}
+            return updated, updated
+
+        record = self.store.mutate("primaries", doc_id, claim)
         return self._primary_view(record, machine_id)
 
     def _view(self, machine_id: str, machine: dict[str, Any]) -> dict[str, Any]:

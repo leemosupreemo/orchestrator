@@ -91,17 +91,8 @@ def inherits(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) 
 
 
 def find(runtime: Path, job_id: str) -> dict[str, Any] | None:
-    """A job by id, in the jobs folder or its archive (a finished part may have been archived)."""
-    if not SAFE_ID.fullmatch(job_id or ""):
-        return None
-    for folder in (runtime / "jobs", runtime / "jobs" / "archive"):
-        try:
-            data = json.loads((folder / f"{job_id}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict):
-            return data
-    return None
+    """A job by id, replacement id, or synced shared record."""
+    return finder(runtime)(job_id)
 
 
 def finder(runtime: Path) -> Callable[[str], dict[str, Any] | None]:
@@ -122,29 +113,38 @@ def finder(runtime: Path) -> Callable[[str], dict[str, Any] | None]:
         replaced.update({str(j["replaces"]): j for j in loaded.values() if j.get("replaces")})
         loaded.setdefault("", {})  # marks it loaded
 
+    synced_scanned = False
+
     def _from_synced(job_id: str) -> dict[str, Any] | None:
+        nonlocal synced_scanned
         if not SAFE_ID.fullmatch(job_id or ""):
             return None
         repo = Path(runtime).parent
         if not (repo / ".git").exists():
             return None
         try:
-            from orchestrator import state_ref
-            if not state_ref.sharing(repo, "jobs"):
-                return None
-            head = state_ref.fetched(repo)
-            if not head:
-                return None
-            raw = state_ref.read(repo, head, f"jobs/{job_id}.json")
-            if not raw:
-                return None
-            data = json.loads(raw.decode("utf-8"))
-            if isinstance(data, dict):
-                loaded[job_id] = data
-                if data.get("replaces"):
-                    replaced[str(data["replaces"])] = data
-                return data
-        except Exception:
+            from orchestrator import job_sync, state_ref
+            doc = job_sync.shared_job_record(repo, job_id)
+            if isinstance(doc, dict):
+                loaded[job_id] = doc
+                if doc.get("replaces"):
+                    replaced[str(doc["replaces"])] = doc
+                return doc
+            if not synced_scanned and state_ref.sharing(repo, "jobs"):
+                synced_scanned = True
+                head = state_ref.fetched(repo)
+                if head:
+                    for rel in state_ref.files(repo, head, job_sync.JOBS_DIR):
+                        cand_id = Path(rel).stem
+                        if cand_id in loaded:
+                            continue
+                        cand = job_sync.shared_job_record(repo, cand_id)
+                        if isinstance(cand, dict):
+                            loaded.setdefault(cand_id, cand)
+                            if cand.get("replaces"):
+                                replaced.setdefault(str(cand["replaces"]), cand)
+                return replaced.get(job_id)
+        except (OSError, ValueError):
             return None
         return None
 
@@ -153,7 +153,9 @@ def finder(runtime: Path) -> Callable[[str], dict[str, Any] | None]:
             load()
         if not job_id:
             return None
-        return loaded.get(job_id) or replaced.get(job_id) or _from_synced(job_id)
+        if job_id in replaced:
+            return replaced[job_id]
+        return loaded.get(job_id) or _from_synced(job_id)
     return find_job
 
 
@@ -161,9 +163,10 @@ def ancestors(runtime: Path, job: dict[str, Any], max_depth: int = MAX_DEPTH) ->
     """The jobs above `job`, nearest first, at most `max_depth`; a loop or a missing job ends the walk."""
     found: list[dict[str, Any]] = []
     seen = {str(job.get("job_id") or "")}
+    lookup = finder(runtime)
     current = job
     while len(found) < max_depth and (above := parent_id(current)) and above not in seen:
-        record = find(runtime, above)
+        record = lookup(above)
         if record is None:
             break
         found.append(record)
@@ -191,10 +194,11 @@ def delivered_siblings(runtime: Path, parent: dict[str, Any], job_id: str) -> li
     done = []
     if parent.get("story") and str(parent.get("status") or "") == "completed":
         done.append(f"{parent['story'].get('title') or parent.get('title')} (built by the job itself)")
+    lookup = finder(runtime)
     for sibling_id in dict.fromkeys(list(parent.get("deferred_job_ids") or []) + list(parent.get("subtask_job_ids") or [])):
         if sibling_id == job_id:
             continue
-        sibling = find(runtime, str(sibling_id))
+        sibling = lookup(str(sibling_id))
         if sibling and str(sibling.get("status") or "") == "completed":
             outcome = (sibling.get("plan") or {}).get("summary") or sibling.get("summary") or ""
             done.append(f"{sibling.get('title')}: {str(outcome)[:160]}" if outcome else str(sibling.get("title")))

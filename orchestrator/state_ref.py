@@ -189,13 +189,20 @@ SHARE_PUBLIC_BY_DEFAULT = False  # a public repository's shared state is readabl
 
 
 def sharing(root: Path, scope: str = "product") -> bool:
-    """Whether this project shares this kind of state now: the person's answer, else the default."""
+    """Whether this project shares this kind of state now: the person's answer, else fail-closed unless confirmed private."""
     answer = consent(root, scope)
     if answer is not None:
         return answer
     if not SHARE_BY_DEFAULT:
         return False
-    return SHARE_PUBLIC_BY_DEFAULT or is_public(root) is not True
+    if SHARE_PUBLIC_BY_DEFAULT:
+        return True
+    public = is_public(root)
+    if public is False:
+        return True
+    if public is True:
+        return False
+    return _is_local_remote(remote_url(Path(root)))
 
 
 def set_consent(root: Path, enabled: bool, scope: str = "product") -> None:
@@ -204,16 +211,24 @@ def set_consent(root: Path, enabled: bool, scope: str = "product") -> None:
     data = {k: v for k, v in _consents(root).items() if k in SCOPES}
     data[scope] = bool(enabled)
     data["at"] = time.time()
-    path = _consent_file(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    from orchestrator import private_files
+    private_files.write_json(_consent_file(root), data)
 
 
 _visibility_cache: dict[str, tuple[float, bool | None]] = {}
 
 
+def _is_local_remote(url: str) -> bool:
+    clean = str(url or "").strip()
+    if not clean:
+        return False
+    if clean.startswith(("file://", "/", "./", "../")):
+        return True
+    return not bool(re.match(r"^(?:[a-z][a-z0-9+.-]*://|[^/\\]+@[^/\\]+:)", clean, re.I))
+
+
 def is_public(root: Path, url: str | None = None, run=subprocess.run) -> bool | None:
-    """Whether the remote is a public repository: True/False where the host can say (GitHub, through `gh`), else None."""
+    """Whether the remote is a public repository: True/False where visibility is known, else None."""
     from orchestrator.code_host import parse_remote
     url = remote_url(root) if url is None else url
     parsed = parse_remote(url) if url else None
@@ -245,7 +260,9 @@ def status(root: Path) -> dict[str, Any]:
         answer = consent(root, scope)
         if answer is not None:
             return "on" if answer else "off"
-        if not SHARE_BY_DEFAULT or (public is True and not SHARE_PUBLIC_BY_DEFAULT):
+        if not SHARE_BY_DEFAULT:
+            return "ask"
+        if not SHARE_PUBLIC_BY_DEFAULT and public is not False and not _is_local_remote(url):
             return "ask"
         return "on"
 

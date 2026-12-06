@@ -46,7 +46,7 @@ EXTRA_JOB_FIELDS = (
     "is_orchestrator_improvement", "tag", "scope_accepted", "cruft_accepted",
     "linked_issues", "jira", "linked_logs", "context_files",
     # what a job's outcome is worked out from (job_parts): parts, their evidence, and the person's decisions about them
-    "subtask_job_ids", "replaces", "outcome_base", "outcome_verification", "review_outcome", "completed_at",
+    "subtask_job_ids", "replaces", "part_key", "outcome_base", "outcome_verification", "review_outcome", "completed_at",
     "waived", "parts_set_aside", "unplaced_parts", "merge_confirmed", "intake",
     # related work that isn't part of the job (job_lineage.RELATIONS)
     "discovered_in", "follow_up_to", "supersedes",
@@ -58,14 +58,24 @@ EXTRA_JOB_FIELDS = (
 )
 
 
-def _trim_extra(value: Any, depth: int = 0) -> Any:
+PRESENTATION_ONLY_FIELDS = frozenset({
+    "raw_input", "description", "prompt", "experience_versions", "linked_logs", "intake_measures",
+})
+
+
+def _trim_presentation(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
         return value[:16_000]
     if isinstance(value, list):
-        return [_trim_extra(v, depth + 1) for v in value[:50]] if depth < 6 else []
+        return [_trim_presentation(v, depth + 1) for v in value[:50]] if depth < 6 else []
     if isinstance(value, dict):
-        return {str(k)[:120]: _trim_extra(v, depth + 1) for k, v in list(value.items())[:80]} if depth < 6 else {}
+        return {str(k)[:120]: _trim_presentation(v, depth + 1) for k, v in list(value.items())[:80]} if depth < 6 else {}
     return value if isinstance(value, (int, float, bool)) or value is None else str(value)[:400]
+
+
+def _trim_extra(value: Any) -> Any:
+    """Preserve authoritative execution data without silent truncation; normalize to JSON-safe values."""
+    return json.loads(json.dumps(value, default=str))
 
 
 def _canonical(entry: dict[str, Any]) -> str:
@@ -103,7 +113,11 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
             entry.update(tasks=unfinished["tasks"], record=unfinished["record"])
         if isinstance(job.get("verification"), dict) and job["verification"]:
             entry["verification"] = _trim_extra(job["verification"])
-        extra = {k: _trim_extra(job[k]) for k in EXTRA_JOB_FIELDS if job.get(k) not in (None, [], {}, "")}
+        extra = {
+            k: (_trim_presentation(job[k]) if k in PRESENTATION_ONLY_FIELDS else _trim_extra(job[k]))
+            for k in EXTRA_JOB_FIELDS
+            if job.get(k) not in (None, [], {}, "")
+        }
         if extra:
             entry["extra"] = extra
         brief_path = runtime / "output" / path.stem / "brief.md"

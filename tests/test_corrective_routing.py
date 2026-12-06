@@ -756,7 +756,7 @@ class ConsolidationWorkflowTests(unittest.TestCase):
             self.assertTrue((jdir / "archive" / "story-3.json").is_file())
 
     def test_missing_parts_resolution_replacement_and_reconciliation(self):
-        from orchestrator import job_lineage, job_parts, living_spec
+        from orchestrator import job_lineage, job_parts, job_sync, living_spec, private_files
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -764,65 +764,239 @@ class ConsolidationWorkflowTests(unittest.TestCase):
             jdir = rt / "jobs"
             jdir.mkdir(parents=True)
 
-            # 1. Crash-safe replacement persists planned job before deleting waiting record
+            # 1. Simulated crashes during replacement preserve lineage, requirements, and idempotency
             waiting_id = "20261206-120000-slice-spawn-gate"
             (jdir / f"{waiting_id}.json").write_text(json.dumps({
                 "job_id": waiting_id, "status": "backlog", "parent_job_id": "parent-1",
+                "part_key": "parent-1:story-2", "depends_on": ["parent-1"],
                 "story": {"id": "story-2", "title": "Spawn gate", "covers": ["R-2"]},
             }), encoding="utf-8")
-            planned = {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}
-            self.assertTrue(living_spec.replace_waiting_job(rt, waiting_id, planned))
-            self.assertFalse((jdir / f"{waiting_id}.json").exists())
-            saved_planned = json.loads((jdir / "20261206-120100-feature-2.json").read_text(encoding="utf-8"))
-            self.assertEqual(saved_planned["replaces"], waiting_id)
-            self.assertEqual(saved_planned["parent_job_id"], "parent-1")
-            self.assertEqual(job_lineage.finder(rt)(waiting_id)["job_id"], "20261206-120100-feature-2")
 
-            # 2. Automatic reconciliation recreates missing waiting part from spec without duplicates
+            # 1a. Crash while writing replacement: waiting record stays intact on disk
+            planned_fail = {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}
+            with unittest.mock.patch.object(private_files, "write_json", side_effect=OSError("disk crash before unlink")):
+                with self.assertRaises(OSError):
+                    living_spec.replace_waiting_job(rt, waiting_id, planned_fail)
+            self.assertTrue((jdir / f"{waiting_id}.json").is_file())
+            self.assertEqual(job_lineage.finder(rt)(waiting_id)["status"], "backlog")
+
+            # 1b. Crash after persisting replacement but before unlinking waiting record: replacement wins & retry converges
+            planned = {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}
+            orig_unlink = Path.unlink
+
+            def crash_unlink(self_path, *a, **kw):
+                if self_path.name == f"{waiting_id}.json":
+                    raise OSError("crash during unlink")
+                return orig_unlink(self_path, *a, **kw)
+
+            with unittest.mock.patch.object(Path, "unlink", crash_unlink):
+                with self.assertRaises(OSError):
+                    living_spec.replace_waiting_job(rt, waiting_id, planned)
+            # Both files exist after crash, yet finder resolves waiting_id to the new planned job with full lineage
+            self.assertTrue((jdir / f"{waiting_id}.json").is_file())
+            self.assertTrue((jdir / "20261206-120100-feature-2.json").is_file())
+            mid_crash_resolved = job_lineage.finder(rt)(waiting_id)
+            self.assertEqual(mid_crash_resolved["job_id"], "20261206-120100-feature-2")
+            self.assertEqual(mid_crash_resolved["depends_on"], ["parent-1"])
+            self.assertEqual(mid_crash_resolved["story"]["covers"], ["R-2"])
+            # Retry finishes cleanup and a subsequent retry remains idempotent
+            self.assertTrue(living_spec.replace_waiting_job(rt, waiting_id, {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}))
+            self.assertFalse((jdir / f"{waiting_id}.json").exists())
+            self.assertTrue(living_spec.replace_waiting_job(rt, waiting_id, {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}))
+            self.assertEqual(job_lineage.finder(rt)(waiting_id)["part_key"], "parent-1:story-2")
+
+            # 2. Multi-part recovery preserves dependency chains, execution order, and requirement ownership
             parent = {
-                "job_id": "parent-2", "title": "World update", "status": "completed",
-                "deferred_job_ids": ["20261206-120500-slice-npc-spawns"],
+                "job_id": "parent-2", "title": "World update", "status": "executing",
                 "spec": {
-                    "functional_requirements": [{"id": "R-1", "text": "Textures"}, {"id": "R-2", "text": "NPC spawns"}],
+                    "functional_requirements": [
+                        {"id": "R-1", "text": "Textures"},
+                        {"id": "R-2", "text": "NPC spawns"},
+                        {"id": "R-3", "text": "Patrol routes"},
+                    ],
                     "ready_story": {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
                     "stories": [
                         {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
-                        {"id": "story-2", "title": "NPC spawns", "summary": "Add NPC spawns", "covers": ["R-2"]},
+                        {"id": "story-2", "title": "NPC spawns", "summary": "Add NPC spawns", "covers": ["R-2"], "depends_on": ["story-1"]},
+                        {"id": "story-3", "title": "Patrol routes", "summary": "Add patrols", "covers": ["R-3"], "depends_on": ["story-2"]},
                     ],
                 },
             }
+            created_chain = living_spec.create_deferred_backlog_jobs(rt, parent)
+            (jdir / "parent-2.json").write_text(json.dumps(parent), encoding="utf-8")
+            self.assertEqual(len(created_chain), 2)
+            p2_id, p3_id = created_chain
+            # Delete both deferred child files to simulate lost local records, then recover
+            (jdir / f"{p2_id}.json").unlink()
+            (jdir / f"{p3_id}.json").unlink()
             reconciled = living_spec.reconcile_missing_parts(rt, parent)
-            self.assertEqual(reconciled, ["20261206-120500-slice-npc-spawns"])
-            self.assertTrue((jdir / "20261206-120500-slice-npc-spawns.json").is_file())
-            # Running again does not duplicate
-            self.assertEqual(living_spec.reconcile_missing_parts(rt, parent), ["20261206-120500-slice-npc-spawns"])
+            self.assertEqual(reconciled, [p2_id, p3_id])
+            rec_p2 = json.loads((jdir / f"{p2_id}.json").read_text(encoding="utf-8"))
+            rec_p3 = json.loads((jdir / f"{p3_id}.json").read_text(encoding="utf-8"))
+            self.assertEqual(rec_p2["depends_on"], ["parent-2"])
+            self.assertEqual(rec_p3["depends_on"], [p2_id])
+            out_rec = job_parts.outcome(parent, job_lineage.finder(rt))
+            self.assertEqual([r["state"] for r in out_rec["parts"]], ["building", "waiting", "waiting"])
+            self.assertEqual({f["id"]: f["owner"] for f in job_parts.fulfilment(parent, job_lineage.finder(rt))}, {"R-1": 1, "R-2": 2, "R-3": 3})
 
-            # 3. Unified finder resolves synced parts from state_ref when absent locally
+            # 3. Unified finder reconstructs real job_sync.local_entries payload (nested extra + record + replaces)
             (repo / ".git").mkdir()
-            synced_payload = json.dumps({"job_id": "synced-part-1", "title": "Synced Part", "status": "completed"}).encode("utf-8")
+            real_entries = job_sync.local_entries(repo, "remote-mac")
+            synced_bytes = {f"jobs/{jid}.json": json.dumps(ent).encode("utf-8") for jid, ent in real_entries.items()}
+            # Remove local replacement file so finder must reconstruct it from the real synced entry
+            (jdir / "20261206-120100-feature-2.json").unlink()
             with unittest.mock.patch("orchestrator.state_ref.sharing", return_value=True), \
                  unittest.mock.patch("orchestrator.state_ref.fetched", return_value="deadbeef"), \
-                 unittest.mock.patch("orchestrator.state_ref.read", return_value=synced_payload):
-                found_synced = job_lineage.finder(rt)("synced-part-1")
+                 unittest.mock.patch("orchestrator.state_ref.files", return_value=list(synced_bytes.keys())), \
+                 unittest.mock.patch("orchestrator.state_ref.read", side_effect=lambda _r, _h, p: synced_bytes.get(p)):
+                lookup = job_lineage.finder(rt)
+                found_synced = lookup(waiting_id)
             self.assertIsNotNone(found_synced)
-            self.assertEqual(found_synced["title"], "Synced Part")
+            self.assertEqual(found_synced["job_id"], "20261206-120100-feature-2")
+            self.assertEqual(found_synced["parent_job_id"], "parent-1")
+            self.assertEqual(found_synced["depends_on"], ["parent-1"])
+            self.assertEqual(found_synced["story"]["covers"], ["R-2"])
+            self.assertEqual(found_synced["part_key"], "parent-1:story-2")
 
-            # 4. Unrecoverable missing part keeps human-readable title and blocks completion
+            # 4. Unrecoverable missing part keeps human-readable title (without substring slug collision) and blocks completion
             parent_unrec = {
                 "job_id": "parent-3", "title": "World update", "status": "completed",
-                "deferred_job_ids": ["20261206-120500-slice-npc-spawns"],
+                "deferred_job_ids": ["20261206-120500-slice-npc-spawns-validation"],
                 "spec": {
                     "ready_story": {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
                     "stories": [
                         {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
                         {"id": "story-2", "title": "NPC spawns", "summary": "Add NPC spawns", "covers": ["R-2"]},
+                        {"id": "story-3", "title": "NPC spawns validation", "summary": "Validate spawns", "covers": ["R-2"]},
                     ],
                 },
             }
             out = job_parts.outcome(parent_unrec, lambda _id: None)
             self.assertFalse(out["complete"])
             self.assertEqual(out["parts"][0]["state"], "missing")
-            self.assertEqual(out["parts"][0]["title"], "NPC spawns")
+            self.assertEqual(out["parts"][0]["title"], "NPC spawns validation")
+
+            # 5. Unrelated parent's backlog job does not suppress part creation; missing dependency blocks execution
+            (jdir / "unrelated-backlog.json").write_text(json.dumps({
+                "job_id": "unrelated-backlog", "title": "Shared slice title", "status": "backlog", "parent_job_id": "other-parent",
+            }), encoding="utf-8")
+            parent_dep = {
+                "job_id": "parent-4", "title": "Main", "status": "planned",
+                "spec": {
+                    "ready_story": {"id": "s-1", "title": "Base"},
+                    "stories": [
+                        {"id": "s-1", "title": "Base"},
+                        {"id": "s-2", "title": "Shared slice title", "depends_on": ["nonexistent-story"]},
+                    ],
+                },
+            }
+            made_ids = living_spec.create_deferred_backlog_jobs(rt, parent_dep)
+            self.assertEqual(len(made_ids), 1)
+            made_doc = json.loads((jdir / f"{made_ids[0]}.json").read_text(encoding="utf-8"))
+            self.assertEqual(made_doc["depends_on"], ["unresolved-nonexistent-story"])
+            out_dep = job_parts.outcome(parent_dep, job_lineage.finder(rt))
+            self.assertEqual(out_dep["parts"][1]["state"], "blocked")
+
+    def test_p0_persistence_sync_truncation_freshness_sharing_and_ownership(self):
+        import subprocess
+        import sys
+        import threading
+        from orchestrator import job_parts, job_sync, private_files, state_ref
+        from orchestrator.scripts import final_check
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Concurrent update_json preserves every mutation atomically
+            target = root / "concurrent.json"
+            private_files.write_json(target, {"count": 0, "tags": []})
+            threads = [
+                threading.Thread(target=lambda idx=i: private_files.update_json(
+                    target, lambda d: {**d, "count": int(d.get("count", 0)) + 1, "tags": [*(d.get("tags") or []), f"t-{idx}"]}
+                ))
+                for i in range(12)
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            saved = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(saved["count"], 12)
+            self.assertEqual(len(saved["tags"]), 12)
+
+            # 2. job_sync preserves >50 authoritative acceptance criteria without silent truncation
+            jdir = root / ".orchestrator" / "jobs"
+            jdir.mkdir(parents=True)
+            criteria_65 = [{"id": f"AC-{i}", "text": f"Criterion {i}"} for i in range(1, 66)]
+            (jdir / "j-large.json").write_text(json.dumps({
+                "job_id": "j-large", "title": "Large Spec", "status": "planned",
+                "spec": {"acceptance_criteria": criteria_65},
+            }), encoding="utf-8")
+            entries = job_sync.local_entries(root, "mac-1")
+            self.assertEqual(len(entries["j-large"]["extra"]["spec"]["acceptance_criteria"]), 65)
+
+            # 3. Newer part completion invalidates prior final verification in outcome()
+            p_job = {
+                "job_id": "p-main", "status": "completed", "completed_at": 100.0,
+                "story": {"id": "s1", "title": "Part 1", "covers": ["R-1"]},
+                "review_outcome": {"verdict": "approve", "met_criteria": ["[AC-1] ok"]},
+                "deferred_job_ids": ["p-2"],
+                "spec": {"functional_requirements": [{"id": "R-1", "text": "One"}]},
+            }
+            p_job["outcome_verification"] = {"result": "passed", "at": 150.0, "requirements": job_parts.fingerprint(p_job)}
+            child_newer = {"job_id": "p-2", "title": "Part 2", "status": "completed", "completed_at": 200.0, "review_outcome": {"verdict": "approve"}}
+            out_stale = job_parts.outcome(p_job, lambda jid: child_newer if jid == "p-2" else None, now=250.0)
+            self.assertEqual(out_stale["verification"]["state"], "stale")
+            self.assertFalse(out_stale["complete"])
+
+            # 4. final_check.review_failures checks distinct expected IDs rather than count alone
+            failures = final_check.review_failures(
+                {"verdict": "approve", "met_criteria": ["[AC-1] met once", "[AC-1] met twice"]},
+                ["First", "Second"],
+                expected_ids=["AC-1", "AC-2"],
+            )
+            self.assertTrue(any("AC-2" in f for f in failures))
+
+            # 5. state_ref fails closed when repo visibility is unknown (unsupported host or unauthenticated gh)
+            repo = root / "net-repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "remote", "add", "origin", "https://gitlab.com/example/private-or-public.git"], cwd=repo, check=True)
+            self.assertIsNone(state_ref.is_public(repo))
+            self.assertFalse(state_ref.sharing(repo))
+            self.assertEqual(state_ref.status(repo)["state"], "ask")
+
+            # 6. ControlPlane primary acquisition is transactional so concurrent callers agree on one winner
+            cp_dir = str(Path(__file__).resolve().parents[1] / "cloud" / "functions")
+            if cp_dir not in sys.path:
+                sys.path.insert(0, cp_dir)
+            import control_plane as cp
+            store = cp.MemoryStore()
+            plane = cp.ControlPlane(store, now=lambda: 1_000_000.0)
+            verify = lambda _t: {"uid": "u-1", "email": "alice@example.com", "email_verified": True}
+            auths = {}
+            for name in ("Mac 1", "Mac 2"):
+                _, started = plane.handle("POST", "/cp/pair/start", {}, {"name": name, "os": "macOS 26", "version": "0.1.0"}, verify)
+                plane.handle("POST", "/cp/pair/claim", {"authorization": "Bearer tok"}, {"code": started["code"]}, verify)
+                _, polled = plane.handle("POST", "/cp/pair/poll", {}, {"code": started["code"], "poll_secret": started["poll_secret"]}, verify)
+                auths[polled["machine_id"]] = f"Machine {polled['machine_id']}:{polled['machine_secret']}"
+            results = []
+            lock = threading.Lock()
+
+            def ask_primary(mid: str) -> None:
+                res = plane.primary(auths[mid], {"project": "github.com/alice/app"})
+                with lock:
+                    results.append((mid, res["you"], res["primary"]["machine_id"]))
+
+            mids = list(auths.keys())
+            t1 = threading.Thread(target=ask_primary, args=(mids[0],))
+            t2 = threading.Thread(target=ask_primary, args=(mids[1],))
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+            winners = [mid for mid, you, _ in results if you]
+            self.assertEqual(len(winners), 1)
+            self.assertEqual({p for _, _, p in results}, {winners[0]})
 
 
 if __name__ == "__main__":

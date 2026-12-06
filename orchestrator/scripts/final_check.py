@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import time
@@ -212,14 +213,14 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     outcome = read_json(review_job).get("review_outcome") if review_job.is_file() else None
     if not isinstance(outcome, dict):
         return {"error": ((getattr(done, "stderr", "") or "The review didn't finish.")[-600:])}
-    return {k: outcome.get(k) for k in ("verdict", "unreadable_review", "missing_evidence", "needs_changes", "has_blockers", "unmet_criteria", "unverified_criteria", "met_criteria", "criteria_evidence", "feedback", "review_file")}
+    return {
+        **{k: outcome.get(k) for k in ("verdict", "unreadable_review", "missing_evidence", "needs_changes", "has_blockers", "unmet_criteria", "unverified_criteria", "met_criteria", "criteria_evidence", "feedback", "review_file")},
+        "expected_ids": [c["id"] for c in structured if c.get("id")],
+    }
 
 
-def review_failures(verdict: dict[str, Any], wanted: list[str]) -> list[str]:
-    """Why the whole-change review doesn't pass, or [] when it does. It passes only on an approving verdict with no blockers,
-    no criterion Not Met, and as many criteria Met as the job has (counted, as for a part's evidence: reviewers word them
-    their own way), so an unreadable verdict, a "can't tell" or a criterion left out fails closed. A review skipped
-    because the job predates `outcome_base` isn't a verdict: it says so on the page."""
+def review_failures(verdict: dict[str, Any], wanted: list[str], expected_ids: list[str] | None = None) -> list[str]:
+    """Why the whole-change review doesn't pass, or [] when it does."""
     if verdict.get("skipped"):
         return []
     if verdict.get("error"):
@@ -233,9 +234,19 @@ def review_failures(verdict: dict[str, Any], wanted: list[str]) -> list[str]:
         why.append(f"{len(verdict['unmet_criteria'])} criteria not met")
     if verdict.get("missing_evidence") or verdict.get("unverified_criteria"):
         why.append("some criteria lacked verification evidence")
-    met = len(verdict.get("met_criteria") or [])
-    if wanted and met < len(wanted):
-        why.append(f"the review marked {met} of {len(wanted)} criteria Met")
+    met_lines = [str(m) for m in (verdict.get("met_criteria") or [])]
+    ids = expected_ids if expected_ids is not None else (verdict.get("expected_ids") if isinstance(verdict.get("expected_ids"), list) else None)
+    if ids and any(re.search(r"\b(?:AC|R)-\d+\b", line, re.I) for line in met_lines):
+        missing_ids = [
+            cid for cid in ids
+            if cid and not any(re.search(rf"\b{re.escape(str(cid))}\b", line, re.I) for line in met_lines)
+        ]
+        if missing_ids:
+            why.append(f"the review did not verify expected criteria ({', '.join(str(x) for x in missing_ids)})")
+    else:
+        met = len(met_lines)
+        if wanted and met < len(wanted):
+            why.append(f"the review marked {met} of {len(wanted)} criteria Met")
     return why
 
 

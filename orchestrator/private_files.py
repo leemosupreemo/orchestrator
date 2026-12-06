@@ -2,14 +2,16 @@
 tempfile.mkstemp makes it) in the same folder, then an atomic rename over the old one."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 def write_text(path: Path, text: str) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     try:
@@ -21,5 +23,35 @@ def write_text(path: Path, text: str) -> None:
         raise
 
 
-def write_json(path: Path, data: Any, indent: int | None = None) -> None:
-    write_text(path, json.dumps(data, indent=indent))
+def write_json(path: Path, data: Any, indent: int | None = None, *, ensure_ascii: bool = True, trailing_newline: bool = False) -> None:
+    payload = json.dumps(data, indent=indent, ensure_ascii=ensure_ascii)
+    if trailing_newline:
+        payload += "\n"
+    write_text(path, payload)
+
+
+def update_json(
+    path: Path,
+    mutate: Callable[[dict[str, Any]], dict[str, Any] | None],
+    *,
+    indent: int | None = 2,
+    ensure_ascii: bool = False,
+) -> dict[str, Any]:
+    """Atomically read, mutate, and write a JSON dict under an exclusive advisory file lock."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.parent / f".{path.name}.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            current: dict[str, Any] = {}
+            if path.is_file():
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    current = parsed
+            result = mutate(current)
+            updated = result if isinstance(result, dict) else current
+            write_json(path, updated, indent=indent, ensure_ascii=ensure_ascii, trailing_newline=True)
+            return updated
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)

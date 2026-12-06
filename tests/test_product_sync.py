@@ -346,7 +346,7 @@ class ProductPageSharingTests(ServerTestCase):
         subprocess.run(["git", "init", "-q"], cwd=self.root, capture_output=True)
         subprocess.run(["git", "remote", "add", "origin", "https://gitlab.example.com/team/shop.git"], cwd=self.root, capture_output=True)
         _, data = self.request("GET", "/api/product")
-        self.assertEqual(data["sharing"], {"state": "on", "jobs": "on", "remote": "gitlab.example.com/team/shop", "public": None, "default": True})  # on by default
+        self.assertEqual(data["sharing"], {"state": "ask", "jobs": "ask", "remote": "gitlab.example.com/team/shop", "public": None, "default": True})  # unknown host asks first
         res, status = self.request("POST", "/api/product/sharing", body={"enabled": True}, headers=UI_HEADERS)
         self.assertEqual((res.status, status["state"]), (200, "on"))
         self.assertTrue(state_ref.consent(self.root))

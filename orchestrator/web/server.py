@@ -1494,11 +1494,8 @@ def blocker_groups(root: Path) -> list[dict[str, Any]]:
 
 
 def write_json_file(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-    os.replace(tmp, path)
+    from orchestrator import private_files
+    private_files.write_json(path, data, indent=2)
 
 
 def _feature_names(root: Path) -> dict[str, str]:

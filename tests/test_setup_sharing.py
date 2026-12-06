@@ -31,8 +31,9 @@ class PolicyTests(unittest.TestCase):
             with patch.object(state_ref, "is_public", return_value=False):
                 self.assertTrue(state_ref.sharing(root))
                 self.assertEqual(state_ref.status(root)["state"], "on")
-            with patch.object(state_ref, "is_public", return_value=None):  # a host that can't say: treated as private
-                self.assertTrue(state_ref.sharing(root))
+            with patch.object(state_ref, "is_public", return_value=None):  # unknown visibility fails closed and asks first
+                self.assertFalse(state_ref.sharing(root))
+                self.assertEqual(state_ref.status(root)["state"], "ask")
             state_ref.set_consent(root, True)
             with patch.object(state_ref, "is_public", return_value=True):
                 self.assertTrue(state_ref.sharing(root))  # an explicit yes on a public repository is a yes
@@ -82,7 +83,7 @@ class ImportTests(ServerTestCase):
     def test_setup_shows_whether_it_will_share_and_records_the_answer(self):
         path = self.folder()
         res, info = self.request("GET", f"/api/projects/import-info?path={path}")
-        self.assertEqual((res.status, info["sharing"]["state"], info["sharing"]["remote"]), (200, "on", "gitlab.example.com/team/shop"))
+        self.assertEqual((res.status, info["sharing"]["state"], info["sharing"]["remote"]), (200, "ask", "gitlab.example.com/team/shop"))
         res, _ = self.request("POST", "/api/projects/import", body={"root": str(path), "share": False}, headers=UI_HEADERS)
         self.assertEqual(res.status, 200)
         self.assertEqual([state_ref.consent(path, s) for s in state_ref.SCOPES], [False, False])

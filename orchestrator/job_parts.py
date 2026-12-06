@@ -287,9 +287,9 @@ VERIFY_STALE = 3 * 3600   # a final verification "running" longer than this died
 WAIT_RETRY = 10 * 60      # a check waiting for a part to be merged looks again this often
 
 
-def verification(job: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+def verification(job: dict[str, Any], now: float | None = None, *, latest_part_at: float = 0.0) -> dict[str, Any]:
     """The job's final verification as recorded (`outcome_verification`), with `state`: none, running, waiting (for a
-    part to be merged), passed or failed."""
+    part to be merged), passed, failed, or stale."""
     now = time.time() if now is None else now
     record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
     result = record.get("result")
@@ -298,6 +298,8 @@ def verification(job: dict[str, Any], now: float | None = None) -> dict[str, Any
     if result in ("passed", "failed"):
         if record.get("requirements") and record["requirements"] != fingerprint(job):
             return {**record, "state": "stale"}   # the scope changed since: it checked something else
+        if latest_part_at > 0 and float(record.get("at") or 0) < latest_part_at:
+            return {**record, "state": "stale"}   # a part completed after this check ran
         if result == "passed" and not record.get("requirements"):
             return {**record, "state": "passed", "legacy": True}   # from before checks recorded what they checked
     return {**record, "state": result if result in ("running", "waiting", "passed", "failed") else "none"}
@@ -374,7 +376,7 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     parts_complete = bool(required) and done == len(required)
     reqs = fulfilment(job, find, _seen)
     gaps = [r for r in reqs if r["state"] not in DONE_REQUIREMENT]
-    check = verification(job, now)
+    check = verification(job, now, latest_part_at=last_completed_at(job, find))
     complete = parts_complete and not gaps and check["state"] == "passed"
     if not required:
         headline = "All parts set aside"
