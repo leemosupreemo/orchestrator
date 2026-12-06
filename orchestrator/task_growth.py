@@ -14,6 +14,8 @@ from orchestrator import scope_check
 
 GROWTH_FACTOR = 2   # lines added, as a multiple of what is typical for one task
 MAX_UNPLANNED = 3   # files the task's plan never mentioned
+PROLONGED_SECONDS = 900
+MAX_NO_PROGRESS_ITERATIONS = 3
 
 
 def _norm(text: str) -> str:
@@ -28,13 +30,15 @@ def check_stagnation(
     build_ok: bool | None = None,
     test_ok: bool | None = None,
     continuation_reason: str = "",
+    elapsed_seconds: float | None = None,
 ) -> dict[str, Any] | None:
-    """Detect lack of progress at retry/continuation boundaries.
+    """Detect lack of progress or prolonged work at retry/continuation boundaries.
 
     Triggers when:
     - the same substantive failure occurs twice,
-    - a fix attempt produces no improvement in verification results, or
-    - the builder repeats an unsuccessful approach or continuation reason.
+    - a fix attempt produces no improvement in verification results,
+    - the builder repeats an unsuccessful approach or continuation reason, or
+    - work continues for prolonged duration or repeated iterations without progress.
     """
     reasons: list[str] = []
     sig = _norm(failure_signature)
@@ -63,6 +67,11 @@ def check_stagnation(
     if cont and prev_cont and cont == prev_cont:
         reasons.append("the builder stopped for the same unfinished reason twice")
 
+    if elapsed_seconds is not None and elapsed_seconds >= PROLONGED_SECONDS:
+        reasons.append(f"prolonged work ({int(elapsed_seconds // 60)}m) without completing verification")
+    if int(job.get("iteration") or 0) >= MAX_NO_PROGRESS_ITERATIONS and not (build_ok and test_ok):
+        reasons.append(f"{int(job.get('iteration') or 0)} fix iterations without passing verification")
+
     if sig:
         job["_last_failure_signature"] = sig
     if approach:
@@ -73,7 +82,53 @@ def check_stagnation(
     if not reasons:
         return None
     unique = list(dict.fromkeys(reasons))
-    return {"reasons": unique, "signature": sig or cont or approach}
+    return {"reasons": unique, "signature": sig or cont or approach or "prolonged"}
+
+
+def check_scope_expansion(job: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Detect unnecessary scope expansion across a run when the plan names expected files."""
+    if not isinstance(job, dict) or not changed:
+        return None
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
+    plan_files = [str(f) for f in (plan.get("likely_files") or []) if str(f).strip()]
+    for t in tasks:
+        plan_files.extend(str(f) for f in (t.get("likely_files") or []) if str(f).strip())
+    plan_files = list(dict.fromkeys(plan_files))
+    if not plan_files:
+        return None
+    task_count = max(1, len(tasks))
+    result = scope_check.evaluate(plan_files, task_count, changed)
+    unplanned = sorted({p for f in result["findings"] if f["kind"] in ("manifest", "new_files", "outside_plan") for p in f["files"]})
+    manifests = sorted({p for f in result["findings"] if f["kind"] == "manifest" for p in f["files"]})
+    reasons = []
+    if result["added"] > GROWTH_FACTOR * scope_check.LINES_PER_TASK * task_count:
+        reasons.append(f"added {result['added']} lines (about {scope_check.LINES_PER_TASK * task_count} is typical)")
+    if len(unplanned) > MAX_UNPLANNED:
+        reasons.append(f"touched {len(unplanned)} files the plan didn't mention")
+    if manifests:
+        reasons.append(f"changed dependencies or build settings ({', '.join(manifests[:2])})")
+    return {"reasons": reasons, "added": result["added"], "files": unplanned} if reasons else None
+
+
+def record_supervision_event(
+    job: dict[str, Any],
+    trigger: str,
+    reasons: list[str],
+    decision: str,
+    guidance: str = "",
+) -> dict[str, Any]:
+    """Persist a bounded supervision audit entry on the job."""
+    events = list(job.get("supervision_events") or [])
+    entry = {
+        "trigger": str(trigger),
+        "reasons": [str(r) for r in reasons if str(r).strip()][:5],
+        "decision": str(decision),
+        **({"guidance": str(guidance).strip()[:400]} if str(guidance or "").strip() else {}),
+    }
+    events.append(entry)
+    job["supervision_events"] = events[-20:]
+    return entry
 
 
 def check(task: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any] | None:

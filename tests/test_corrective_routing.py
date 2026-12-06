@@ -692,6 +692,53 @@ class ConsolidationWorkflowTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("AC-2", why)
 
+    def test_event_triggered_supervision_prolonged_scope_and_objective(self):
+        from orchestrator import task_growth
+        from orchestrator.scripts import worker_run
+
+        # 1. Prolonged work without progress & repeated unsuccessful iterations trigger stagnation
+        stagnant_job = {"job_id": "j-stag", "iteration": 3}
+        res = task_growth.check_stagnation(stagnant_job, build_ok=False, test_ok=False, elapsed_seconds=950)
+        self.assertIsNotNone(res)
+        self.assertTrue(any("prolonged work" in r for r in res["reasons"]))
+        self.assertTrue(any("fix iterations" in r for r in res["reasons"]))
+
+        # 2. Scope expansion across unplanned files/lines is detected
+        exp = task_growth.check_scope_expansion(
+            {"plan": {"likely_files": ["src/app.py"]}},
+            [
+                {"path": "src/a.py", "added": 500, "deleted": 0, "status": "M"},
+                {"path": "src/b.py", "added": 500, "deleted": 0, "status": "A"},
+                {"path": "src/c.py", "added": 100, "deleted": 0, "status": "A"},
+                {"path": "src/d.py", "added": 100, "deleted": 0, "status": "A"},
+            ],
+        )
+        self.assertIsNotNone(exp)
+        self.assertTrue(any("files the plan didn't mention" in r for r in exp["reasons"]))
+
+        # 3. architect_for includes original objective (spec.intent) and [AC-N] criteria
+        captured_prompts = []
+
+        def fake_run_llm(model, prompt, **kwargs):
+            captured_prompts.append(prompt)
+            return ('{"decide": false, "answer": "", "why": "Changes drifted from original objective."}', model, "s-1")
+
+        obj_job = {
+            "job_id": "j-obj",
+            "title": "Add spawn bounds",
+            "builder": "claude-opus-4-8",
+            "spec": {"intent": "Clamp NPC spawns to zone bounds", "acceptance_criteria": [{"id": "AC-1", "text": "Spawns stay in zone"}]},
+            "plan": {"summary": "Clamp spawns"},
+        }
+        with unittest.mock.patch("model_router.get_prioritized_models", return_value=["gpt-5.5"]), \
+             unittest.mock.patch("llm.run_llm", side_effect=fake_run_llm):
+            decision = worker_run.supervise_event(obj_job, "scope_expansion", exp["reasons"], "Is this in scope?")
+        self.assertFalse(decision["decide"])
+        self.assertIn("Clamp NPC spawns to zone bounds", captured_prompts[0])
+        self.assertIn("[AC-1] Spawns stay in zone", captured_prompts[0])
+        self.assertEqual(obj_job["supervision_events"][-1]["trigger"], "scope_expansion")
+        self.assertEqual(obj_job["supervision_events"][-1]["decision"], "stop")
+
 
 if __name__ == "__main__":
     unittest.main()

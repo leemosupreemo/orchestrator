@@ -1044,7 +1044,7 @@ what the product promises, or a trade-off only the owner can make. Use your tool
 {architecture}
 Job: {title}
 Plan: {summary}
-
+{objective_block}
 Question: {question}
 
 Reply with ONE JSON object and nothing else:
@@ -1065,13 +1065,44 @@ def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
         if not options:
             return None
         plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+        spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+        from orchestrator import acceptance
+        intent = str(spec.get("intent") or "").strip()
+        ac_block = acceptance.block(job, limit=None)
+        objective_parts = ([f"Original objective: {intent[:600]}"] if intent else []) + ([ac_block.strip()] if ac_block else [])
+        objective_block = ("\n" + "\n".join(objective_parts) + "\n") if objective_parts else ""
         prompt = ARCHITECT_QUESTION.format(architecture=architecture.context_block(ROOT, "verifier"), title=job.get("title") or "",
-                                           summary=str(plan.get("summary") or "")[:1500], question=question)
+                                           summary=str(plan.get("summary") or "")[:1500], objective_block=objective_block, question=question)
         output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
                                        role=ModelRole.VERIFIER, job_type=job.get("type") or "feature", avoid_family=builder_family)
         data = json.loads(extract_json_block(output), strict=False)
         return {"decide": data.get("decide") is True, "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
     return ask
+
+
+def supervise_event(job: dict, trigger: str, reasons: list[str], question: str) -> dict:
+    """Consult the Senior Architect on a supervision event, record the outcome on `job`, and return the decision."""
+    try:
+        decision = architect_for(job)(question) or {}
+    except Exception as error:
+        print(f"      - Architect unavailable: {error}", flush=True)
+        decision = {}
+    outcome = "continue" if decision.get("decide") is True else ("stop" if decision else "unavailable")
+    guidance = str(decision.get("answer") or decision.get("why") or "").strip()
+    task_growth.record_supervision_event(job, trigger, reasons, outcome, guidance)
+    return decision
+
+
+def _diff_scope_expansion(job: dict, base_branch: str) -> Optional[dict]:
+    """Check whether the branch diff against `base_branch` expanded past `job`'s planned files."""
+    if not base_branch or not (ROOT / ".git").exists():
+        return None
+    try:
+        numstat = run_shell(["git", "diff", "--numstat", f"{base_branch}..HEAD"], cwd=ROOT, capture=True, check=False).stdout or ""
+        names = run_shell(["git", "diff", "--name-status", f"{base_branch}..HEAD"], cwd=ROOT, capture=True, check=False).stdout or ""
+    except Exception:
+        return None
+    return task_growth.check_scope_expansion(job, scope_check.parse_numstat(numstat, names))
 
 
 # A builder that ends a task without writing it is told why it isn't done and carries on, this many times, before the person
@@ -1572,11 +1603,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         commit = (job.get("task_commits") or {}).get(str(i), "")
                         question = (f"{said} Inspect task commit {commit} and approved task {i+1}: {task}. "
                                     "Return decide=true only if continuing the existing plan is safe and in scope.")
-                        try:
-                            decision = architect_for(job)(question) or {}
-                        except Exception as error:
-                            print(f"      - Architect unavailable: {error}", flush=True)
-                            decision = {}
+                        decision = supervise_event(job, "task_growth", growth["reasons"], question)
                         if decision.get("decide") is True and decision.get("answer"):
                             record_clarification(job, question, decision["answer"])
                             job["clarification_history"][-1].update(auto=True, routed=True, asker="architect")
@@ -1752,10 +1779,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         f"Execution appears stagnant ({'; '.join(stagnation['reasons'])}). "
                         "Should the builder continue, change approach (state how), or stop for a person?"
                     )
-                    try:
-                        decision = architect_for(job)(question) or {}
-                    except Exception:
-                        decision = {}
+                    decision = supervise_event(job, "continuation_stagnation", stagnation["reasons"], question)
                     if decision and not decision.get("decide"):
                         why = str(decision.get("why") or decision.get("answer") or "; ".join(stagnation["reasons"])).strip()
                         mark_human_needed(job_path, job, f"Stopped after stagnant continuation: {why}")
@@ -1936,10 +1960,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     f"Verification appears stagnant ({'; '.join(stagnation['reasons'])}). "
                     "Should the builder continue, change approach (state how), or stop for a person?"
                 )
-                try:
-                    decision = architect_for(job)(question) or {}
-                except Exception:
-                    decision = {}
+                decision = supervise_event(job, "debug_stagnation", stagnation["reasons"], question)
                 if decision and not decision.get("decide"):
                     why = str(decision.get("why") or decision.get("answer") or "; ".join(stagnation["reasons"])).strip()
                     mark_human_needed(job_path, job, f"Stopped after stagnant retries: {why}")
@@ -2069,6 +2090,20 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             # Post success comment
             success_msg = f"✅ **Implementation Complete**\n\n- **PR**: #{pr_number}\n- **Status**: Ready for review/merge."
             gh_comment(issue_number, success_msg)
+
+        if not verifying_only and not committing_only:
+            if expansion := _diff_scope_expansion(job, base_branch):
+                said = "; ".join(expansion["reasons"])
+                question = (
+                    f"Changes expanded beyond the planned files ({said}). "
+                    "Return decide=true only if this scope expansion is necessary and aligned with the original objective."
+                )
+                decision = supervise_event(job, "scope_expansion", expansion["reasons"], question)
+                if decision.get("decide") is not True:
+                    why = str(decision.get("why") or decision.get("answer") or said).strip()
+                    mark_human_needed(job_path, job, f"Paused for unnecessary scope expansion: {why}")
+                    update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                    return
 
         print_phase("review")
         status_bar.render()
