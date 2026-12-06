@@ -334,6 +334,14 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         })
         self.assertIn("uncovered requirements", blocked)
 
+        from orchestrator import job_parts
+        ok, why = job_parts._review_evidence({
+            "story": {"acceptance_criteria": ["A"]},
+            "review_outcome": {"verdict": "approve", "met_criteria": ["A"], "missing_evidence": True},
+        })
+        self.assertFalse(ok)
+        self.assertIn("lacked verification evidence", why)
+
 
 if __name__ == "__main__":
     unittest.main()

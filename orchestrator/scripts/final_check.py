@@ -218,6 +218,8 @@ def review_failures(verdict: dict[str, Any], wanted: list[str]) -> list[str]:
         why.append("the review found blockers")
     if verdict.get("unmet_criteria"):
         why.append(f"{len(verdict['unmet_criteria'])} criteria not met")
+    if verdict.get("missing_evidence") or verdict.get("unverified_criteria"):
+        why.append("some criteria lacked verification evidence")
     met = len(verdict.get("met_criteria") or [])
     if wanted and met < len(wanted):
         why.append(f"the review marked {met} of {len(wanted)} criteria Met")

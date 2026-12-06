@@ -156,6 +156,8 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
         return False, "finished without a review"
     if review.get("needs_changes") or review.get("unmet_criteria") or review.get("has_blockers"):
         return False, "its review found criteria not met or a blocker"
+    if review.get("unreadable_review") or review.get("missing_evidence") or review.get("unverified_criteria"):
+        return False, "its review lacked verification evidence for all criteria"
     criteria = (part.get("story") or {}).get("acceptance_criteria") or []
     met = len(review.get("met_criteria") or [])
     if criteria and met < len(criteria):  # every criterion, not any one (the review lists each it judged Met)
