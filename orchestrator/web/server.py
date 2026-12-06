@@ -94,7 +94,7 @@ from orchestrator import project_docs
 from orchestrator import project_health
 from orchestrator import repository_health
 from orchestrator import plan_size
-from orchestrator import cruft_check, scope_check
+from orchestrator import cruft_check, quality_gate, scope_check
 from orchestrator.stack_detection import detect_project_stack
 from orchestrator.scripts import test_cases as test_case_lib
 from orchestrator import job_chat
@@ -2866,22 +2866,7 @@ def job_cruft(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     key = (str(root), tip, git(root, "rev-parse", "--verify", "--quiet", base), accepted, len(suggested))
     if key not in _CRUFT_CACHE:
         added = cruft_check.parse_added(git(root, "diff", "-U0", "--no-renames", f"{base}...{branch}", timeout=15.0))
-
-        def defined_elsewhere(name: str) -> list[str]:  # in the project's source as it was before the change, tests not counted
-            out = git(root, "grep", "-l", "-w", "-E", cruft_check.definition_pattern(name), base, "--", *cruft_check.SOURCE_GLOBS)
-            paths = [line.split(":", 1)[1] for line in out.splitlines() if ":" in line]
-            return [p for p in paths if cruft_check.existing_source(p)]
-
-        def mentions(name: str) -> int:  # in the project with the change; what matters is whether it is more than one
-            def count(*paths: str) -> int:
-                out = git(root, "grep", "-c", "-w", "-F", name, tip, "--", *paths)
-                return sum(int(line.rsplit(":", 1)[1]) for line in out.splitlines() if line.rsplit(":", 1)[-1].isdigit())
-
-            # Searching every file takes seconds a name in a large project: only one that looks unused in the source needs it.
-            found = count(*cruft_check.SOURCE_GLOBS)
-            return found if found > 1 else count()
-
-        result = cruft_check.evaluate(added, defined_elsewhere, mentions, list(accepted))
+        result = quality_gate.cruft_result(quality_gate.Repo(root), base, tip, list(accepted), added=added)
         if suggested:  # the builder was told what already exists: did the change use any of it?
             lines = [t for rows in added.values() for _, t in rows]  # a second definition of the name is not using the first
             result["reuse"] = {"suggested": len(suggested), "used": [
@@ -3752,6 +3737,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "test_summary": test_summary,
         "scope": job_scope(root, job, job_id=path.stem, all_jobs=all_jobs),
         "cruft": job_cruft(root, job),
+        "quality": job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else None,  # the worker's quality_gate verdict
         "plan_size": plan_size.measure(job.get("plan")),
         "plan_notes": living_spec.plan_notes(job),
         "spec": job.get("spec"),
@@ -10341,6 +10327,21 @@ class UIHandler(BaseHTTPRequestHandler):
                 job.pop("cruft_accepted", None)
             write_json_file(job_path, job)
             self._json({"ok": True, "cruft": job_cruft(root, job)})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "quality":
+            # Accept quality-gate findings (quality_gate.py): the job's next run no longer counts them, a block included
+            job_path = resolve_job_path(root, parts[1])
+            job = read_json_file(job_path)
+            body = self._body()
+            if _choice(body, "op", ["accept", "reset"]) == "accept":
+                raw = body.get("ids")
+                if not isinstance(raw, list) or not raw or len(raw) > 200:
+                    raise UIError("Choose the findings to accept")
+                quality_gate.accept(job, _text(body, "reason", limit=2000) or "Accepted on the job page",
+                                    datetime.now().isoformat(timespec="seconds"), [str(i) for i in raw])
+            else:
+                job.pop("quality_accepted", None)
+            write_json_file(job_path, job)
+            self._json({"ok": True, "quality_accepted": job.get("quality_accepted") or []})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "restore-wip":
             # Continued here from a computer that left unfinished work (wip_backup): bring those files back
             self._require_owner("bring back a job's unfinished work")

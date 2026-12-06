@@ -688,9 +688,90 @@ What it deliberately does not do:
 - **It does not remove or refactor anything itself.** Fixing a finding is a normal job you choose to create.
 
 Lookups cost a Git call each (at most 40 per job), so the answer is kept until the job's branch moves. The code is
-`orchestrator/cruft_check.py` (pure over the diff, with tests in `tests/test_cruft_check.py`), `job_cruft` in
-`orchestrator/web/server.py`, and `orchestrator/reuse_brief.py` for the builder prompt (tests in
-`tests/test_reuse_brief.py`).
+`orchestrator/cruft_check.py` (pure over the diff, with tests in `tests/test_cruft_check.py`), its repository lookups in
+`quality_gate.cruft_result` (shared with the quality gate below), `job_cruft` in `orchestrator/web/server.py`, and
+`orchestrator/reuse_brief.py` for the builder prompt (tests in `tests/test_reuse_brief.py`).
+
+## Engineering Quality Gate
+
+Every job that builds and passes its tests is checked once more, before anything is delivered, pushed or reviewed: did
+it leave the code harder to maintain than it found it? The gate compares the job's starting commit (the baseline,
+recorded as `quality_base` when the job starts; for older jobs, where its branch left the base branch) with what it
+committed, using the same rules for both, and reports only what the job made worse. Debt that was already there never
+blocks a job. It runs in the worker (`worker_run.hold_for_quality`), so jobs started from the command line, the web app
+and jobs run on another computer all pass through the same gate, YOLO included.
+
+What it looks at, each reported as **checked**, **partial**, **unchecked** (with the reason) or **error**. A dimension
+it could not check is never reported as passed:
+
+| Dimension | How |
+| --- | --- |
+| Complexity | Decision points and length of each function the change touched. Python, with the standard library; other languages are unchecked for now |
+| Dependencies | Import cycles between the project's own Python modules (module level; a lazy import inside a function breaks no cycle) |
+| Growth | A file already over 1,500 lines that grew by 100 or more. Advisory only: a smaller file is not better architecture |
+| Duplication, dead code | The Unneeded Code Check above |
+| Lint | Whether the project has lint or static-analysis commands (Tests page, "new violations only"); they run and gate in the build-and-test step |
+| Integrity | Whether the change weakens the checks themselves (see below) |
+
+Each finding says **new** (in code the job added), **worsened** (an existing function or module the job made worse,
+matched by name rather than line) or **pre-existing** (touched but not made worse; listed, never counted against the
+job), with its severity, file and line, the measurements as evidence, and a suggested remedy. Findings are identified by
+file and name, not line number, so accepting one survives unrelated edits. The same commits always give the same answer.
+
+**Protecting the checks.** The gate's settings come from `.quality-gate.json` as it is at the baseline, never from the
+change, and so do the generated and vendored marks in `.gitattributes`. A job cannot loosen the rules it is judged by.
+These count as a change to the checks:
+
+- editing `.quality-gate.json`, `tests/known_failures.txt`, a lint or analyzer configuration file (Ruff, Flake8,
+  Pylint, mypy, SwiftLint, ESLint, Biome, golangci-lint and others), or a path listed under `protected`
+- changing which paths `.gitattributes` marks generated or vendored (other edits, such as `git lfs track`, are fine)
+- editing a quality tool's section of `pyproject.toml`, `setup.cfg` or `tox.ini`
+- adding suppression comments (`# noqa`, `# type: ignore`, `eslint-disable`, `swiftlint:disable`, `@ts-ignore` and
+  similar). These are reported but don't block
+
+**What blocks.** A change to the quality configuration, or the gate being unable to tell whether the change weakens the
+checks (it fails closed: a crash in the integrity check, or missing commits). Every other finding is advisory: recorded
+on the job as `quality_gate`, printed in the job's log, and returned as `quality` by the job API. A blocked job stops
+before delivery, the pull request and review, and waits for a person even in YOLO. Its question is answered like any
+other:
+
+- **Answer with the reason** the change is needed: the findings are accepted, the answer is kept with them
+  (`quality_justifications`), and the job carries on from the gate, without building again, to delivery and review.
+- **Answer starting with "revert"**: the job is re-planned to undo what the gate stopped.
+
+Findings can also be accepted directly, with an optional `reason`: `POST /api/jobs/<id>/quality` with
+`{"op": "accept", "ids": [...]}`, or `python3 orchestrator/scripts/job_actions.py quality-accept <job file> [ids]`
+(the blocking ones by default). Then run the job again; it carries on from the gate.
+
+**Settings.** `.quality-gate.json` at the root of the repository, all optional:
+
+```json
+{
+  "complexity_max": 15, "complexity_worsened_by": 5, "complexity_warn": 10,
+  "function_lines_max": 100, "function_grew_by": 40,
+  "oversized_file_lines": 1500, "oversized_file_grew_by": 100,
+  "exclude": ["generated/*"], "protected": ["src/policy/*"]
+}
+```
+
+The thresholds are starting points, not standards. They are to be calibrated against how jobs actually turn out.
+Generated and vendored code is always skipped: lock files, `vendor/`, `node_modules/`, `third_party/`, `dist/`,
+`build/`, minified files, protobuf output, files marked `@generated` or `DO NOT EDIT` in their first lines, and paths
+`.gitattributes` marks `linguist-generated` or `linguist-vendored`.
+
+Limits:
+
+- **Python only for complexity and dependency cycles.** Other languages are reported as unchecked until their own tools
+  (SwiftLint, ESLint and so on) are wired in.
+- **The lint dimension doesn't re-run the project's linters.** It relies on the build-and-test step, which counts any
+  violation in a changed file, existing or not, as new.
+- **Acceptances live in the job file.** A person accepts through the API or the command line, but the job file is not
+  protected from a builder that writes to it directly.
+- **The job page doesn't show the verdict yet.** The data is in the job API's `quality` field, and a blocked job's
+  question names what stopped it.
+- **Design and Tests jobs don't pass through the gate.** They run without the production git pipeline.
+
+The code is `orchestrator/quality_gate.py`, with tests in `tests/test_quality_gate.py`.
 
 ## UX And Design Review
 

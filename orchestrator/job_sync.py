@@ -44,6 +44,8 @@ EXTRA_JOB_FIELDS = (
     "experience_versions", "experience_iteration", "product_hypotheses",
     "build_no_changes", "test_validation", "production_defects", "task_growth", "output_digests",
     "is_orchestrator_improvement", "tag", "scope_accepted", "cruft_accepted",
+    # the engineering-quality gate (quality_gate): its baseline, verdict and hold, and the person's acceptances and reasons
+    "quality_base", "quality_gate", "quality_hold", "quality_accepted", "quality_justifications",
     "linked_issues", "jira", "linked_logs", "context_files",
     # what a job's outcome is worked out from (job_parts): parts, their evidence, and the person's decisions about them
     "subtask_job_ids", "replaces", "part_key", "outcome_base", "outcome_verification", "review_outcome", "completed_at",

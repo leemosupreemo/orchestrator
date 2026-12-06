@@ -216,10 +216,11 @@ class JobCruftTests(unittest.TestCase):
 
     def test_every_file_is_searched_only_for_a_name_that_looks_unused_in_the_source(self):
         from unittest import mock
+        from orchestrator import quality_gate
         from orchestrator.web import server
-        with mock.patch.object(server, "git", side_effect=server.git) as spy:
+        with mock.patch.object(quality_gate, "_run_git", side_effect=quality_gate._run_git) as spy:  # the lookups live there
             server.job_cruft(self.root, self.job)
-        counts = [c.args for c in spy.call_args_list if c.args[1:3] == ("grep", "-c")]
+        counts = [c.args[1] for c in spy.call_args_list if c.args[1][:2] == ["grep", "-c"]]
         every_file = [a[a.index("-F") + 1] for a in counts if a[-1] == "--"]
         self.assertEqual(every_file, ["never_called_fn"])  # rank_everyone is used in the source: no slow search for it
 
