@@ -314,7 +314,7 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertTrue(missing_only["missing_evidence"])
         self.assertFalse(missing_only["needs_changes"])
 
-        # Duplicate met + omitted expected criterion -> deduplicated met, omitted flagged as unverified
+        # Duplicate met + omitted expected criterion -> duplicate rejected, omitted flagged as unverified
         dup_and_omitted = review_ready.parse_review_outcome(
             "## Acceptance criteria\n"
             "- Login works: MET (test 1)\n"
@@ -323,9 +323,34 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
             "## Verdict\nAPPROVE\n",
             expected_criteria=["Login works", "Password reset works"],
         )
-        self.assertEqual(len(dup_and_omitted["criteria_evidence"]["met"]), 1)
+        self.assertEqual(len(dup_and_omitted["criteria_evidence"]["met"]), 0)
+        self.assertTrue(any("Duplicate result" in u for u in dup_and_omitted["criteria_evidence"]["unverified"]))
         self.assertTrue(any("Password reset works" in u for u in dup_and_omitted["criteria_evidence"]["unverified"]))
         self.assertTrue(dup_and_omitted["missing_evidence"])
+
+        # Unsupported MET assertion (no evidence), unknown criterion, and contradictory result are rejected
+        unsupported_met = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- [AC-1] Login works: MET\n"
+            "- [AC-99] Extra check: MET (saw something)\n"
+            "## Verdict\nAPPROVE\n",
+            expected_criteria=[{"id": "AC-1", "text": "Login works"}],
+        )
+        self.assertEqual(len(unsupported_met["criteria_evidence"]["met"]), 0)
+        self.assertTrue(any("Unsupported MET assertion" in u for u in unsupported_met["criteria_evidence"]["unverified"]))
+        self.assertTrue(any("Unknown criterion result" in u for u in unsupported_met["criteria_evidence"]["unverified"]))
+        self.assertTrue(unsupported_met["missing_evidence"])
+
+        contradictory = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- [AC-1] Login works: MET (test_login passed)\n"
+            "- [AC-1] Login works: Can't tell (logs missing)\n"
+            "## Verdict\nAPPROVE\n",
+            expected_criteria=[{"id": "AC-1", "text": "Login works"}],
+        )
+        self.assertEqual(len(contradictory["criteria_evidence"]["met"]), 0)
+        self.assertTrue(any("Contradictory result" in u for u in contradictory["criteria_evidence"]["unverified"]))
+        self.assertTrue(contradictory["missing_evidence"])
 
         from orchestrator import oversight
         blocked = oversight.dispatch_block({
@@ -370,6 +395,28 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertEqual(long_items[0]["text"], long_criterion)
         self.assertIn(long_criterion, acceptance.block(long_job, limit=None))
 
+        # Collision-free IDs even when AC-2 precedes an unnumbered criterion or duplicates exist
+        colliding = acceptance.criteria({
+            "spec": {"acceptance_criteria": [{"id": "AC-2", "text": "First"}, {"text": "Second"}, {"id": "AC-2", "text": "Third"}]},
+        }, limit=None)
+        colliding_ids = [c["id"] for c in colliding]
+        self.assertEqual(len(colliding_ids), len(set(colliding_ids)))
+        self.assertEqual(colliding_ids[0], "AC-2")
+
+        # Persistent IDs across revisions even when criteria are reordered or inserted
+        from orchestrator import living_spec
+        spec_v1 = living_spec.normalize({"title": "Feature", "acceptance_criteria": ["First criterion", "Second criterion"]}, raw_input="Feature")
+        id_map_v1 = {c["text"]: c["id"] for c in spec_v1["acceptance_criteria"]}
+        spec_v2 = living_spec.normalize(
+            {"title": "Feature", "acceptance_criteria": ["Inserted criterion", "Second criterion", "First criterion"]},
+            raw_input="Feature",
+            previous_spec=spec_v1,
+        )
+        id_map_v2 = {c["text"]: c["id"] for c in spec_v2["acceptance_criteria"]}
+        self.assertEqual(id_map_v2["First criterion"], id_map_v1["First criterion"])
+        self.assertEqual(id_map_v2["Second criterion"], id_map_v1["Second criterion"])
+        self.assertNotIn(id_map_v2["Inserted criterion"], set(id_map_v1.values()))
+
         from orchestrator.scripts import final_check
         fc_reasons = final_check.review_failures({"verdict": "approve", "met_criteria": ["A"], "missing_evidence": True}, ["A"])
         self.assertTrue(any("lacked verification evidence" in r for r in fc_reasons))
@@ -402,6 +449,22 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
             self.assertEqual(rc, 0)
             saved_ok = json.loads(jpath_ok.read_text(encoding="utf-8"))
             self.assertEqual(oversight.dispatch_block(saved_ok, Path(tmp)), "")
+
+            # _maybe_auto_schedule_yolo must NOT approve or schedule when uncovered_requirements remain
+            jpath_uncov = Path(tmp) / "j-yolo-uncov.json"
+            job_uncov = {
+                "job_id": "j-yolo-uncov", "status": "planned", "yolo": True, "verification_required": True,
+                "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}], "uncovered_requirements": ["R-2"]},
+            }
+            job_uncov["verification"] = {"status": "approved", "round": 1, "fingerprint": oversight.job_fingerprint(job_uncov, Path(tmp)), "fingerprint_version": oversight.FINGERPRINT_VERSION}
+            jpath_uncov.write_text(json.dumps(job_uncov), encoding="utf-8")
+            with unittest.mock.patch.object(job_actions, "ROOT", Path(tmp)), \
+                 unittest.mock.patch.object(job_actions, "run_script", return_value=0) as mock_run:
+                job_actions._maybe_auto_schedule_yolo(jpath_uncov)
+            mock_run.assert_not_called()
+            saved_uncov = json.loads(jpath_uncov.read_text(encoding="utf-8"))
+            self.assertFalse(saved_uncov.get("approved"))
+            self.assertNotEqual(oversight.dispatch_block(saved_uncov, Path(tmp)), "")
 
 
 if __name__ == "__main__":

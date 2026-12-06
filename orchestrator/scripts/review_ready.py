@@ -145,15 +145,29 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
             return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
         def _matches(cid: str, crit: str, line: str) -> bool:
-            if cid and re.search(rf"\b{re.escape(cid)}\b", line, re.I):
-                return True
+            if cid:
+                return bool(re.search(rf"\b{re.escape(cid)}\b", line, re.I))
             cn = _norm(crit)
             ln = _norm(line)
             return bool(cn and ln and cn in ln)
 
+        def _has_evidence(cid: str, crit: str, line: str) -> bool:
+            rest = _norm(line)
+            if cid:
+                rest = re.sub(rf"\b{re.escape(_norm(cid))}\b", " ", rest)
+            cn = _norm(crit)
+            if cn:
+                rest = rest.replace(cn, " ")
+            rest = re.sub(r"\bmet\b", " ", rest)
+            rest = re.sub(r"\s+", " ", rest).strip()
+            if not rest or rest in {"ok", "yes", "done", "pass", "passed", "true", "verified"}:
+                return False
+            return len(rest.replace(" ", "")) >= 3
+
         dedup_met: list[str] = []
         mapped_unmet = list(unmet_criteria)
         mapped_unverified = list(unverified_criteria)
+        matched_lines: set[str] = set()
         for item in expected_criteria:
             cid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
             c_str = str(item.get("text") if isinstance(item, dict) else item or "").strip()
@@ -162,14 +176,26 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
             in_met = [l for l in met_criteria if _matches(cid, c_str, l)]
             in_unmet = [l for l in unmet_criteria if _matches(cid, c_str, l)]
             in_unverified = [l for l in unverified_criteria if _matches(cid, c_str, l)]
-            if in_met and in_unmet:
-                # Contradictory evidence counts as unmet, never met.
-                continue
-            if in_met:
-                dedup_met.append(in_met[0])
-            elif not in_unmet and not in_unverified:
-                label = f"{cid}: {c_str}" if cid else c_str
+            matched_lines.update(in_met + in_unmet + in_unverified)
+            total = len(in_met) + len(in_unmet) + len(in_unverified)
+            label = f"{cid}: {c_str}" if cid else c_str
+            if total == 0:
                 mapped_unverified.append(f"Omitted criterion: {label}")
+            elif (in_met and in_unmet) or (in_met and in_unverified) or (in_unmet and in_unverified):
+                if not in_unmet:
+                    mapped_unverified.append(f"Contradictory result for {label}")
+            elif total > 1:
+                mapped_unverified.append(f"Duplicate result for {label}")
+            elif len(in_met) == 1:
+                if _has_evidence(cid, c_str, in_met[0]):
+                    dedup_met.append(in_met[0])
+                else:
+                    mapped_unverified.append(f"Unsupported MET assertion (missing evidence) for {label}")
+
+        for line in met_criteria + unverified_criteria:
+            if line not in matched_lines:
+                mapped_unverified.append(f"Unknown criterion result: {line}")
+
         met_criteria = dedup_met
         unmet_criteria = mapped_unmet
         unverified_criteria = mapped_unverified

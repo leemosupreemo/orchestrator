@@ -351,6 +351,8 @@ def apply_feedback_to_spec(
                     func_reqs.append(entry)
                 updated["functional_requirements"] = func_reqs
 
+    from orchestrator import acceptance
+    acceptance.assign_ids(kept_ac, spec.get("acceptance_criteria") if isinstance(spec, dict) else None)
     updated["acceptance_criteria"] = kept_ac
     updated["locked_behaviors"] = locked
     history = list(updated.get("feedback_history") or [])

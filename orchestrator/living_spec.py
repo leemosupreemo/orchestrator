@@ -819,6 +819,11 @@ def normalize(
         default_provenance="explicit" if depth_info["dimensions"]["acceptance_criteria"] else "inferred",
         default_source="user_prompt" if depth_info["dimensions"]["acceptance_criteria"] else "agent_inference",
     )
+    from orchestrator import acceptance
+    acceptance.assign_ids(
+        ac_items,
+        previous_spec.get("acceptance_criteria") if isinstance(previous_spec, dict) else None,
+    )
 
     constraints = _normalize_items(
         data.get("constraints"),

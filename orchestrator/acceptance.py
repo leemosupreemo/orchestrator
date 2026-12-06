@@ -20,6 +20,7 @@ from orchestrator.job_scope import TEST_TYPES, is_test_file
 
 MAX_CRITERIA = 12
 MAX_TEXT = 300
+CRITERION_ID = re.compile(r"^AC-(\d{1,3})$")
 # Said by every plan; it asks for nothing a reviewer could check.
 GENERIC = {"implementation matches provided instructions."}
 # Where a requirement came from the person themselves, not from the planner's inference.
@@ -29,6 +30,47 @@ PERSON_SOURCES = {"user_experience_feedback", "user_prompt", "human_feedback"}
 def _text(value: Any, max_chars: int | None = MAX_TEXT) -> str:
     clean = re.sub(r"\s+", " ", str(value or "")).strip()
     return clean if max_chars is None else clean[:max_chars]
+
+
+def _next_ac_id(used: set[str], *, start_after_max: bool = False) -> str:
+    if start_after_max:
+        nums = [int(m.group(1)) for x in used if (m := CRITERION_ID.match(x))]
+        return f"AC-{1 + max(nums or [0])}"
+    n = 1
+    while f"AC-{n}" in used:
+        n += 1
+    return f"AC-{n}"
+
+
+def assign_ids(items: list[dict[str, Any]], previous: list[dict[str, Any]] | None = None) -> None:
+    """Assign persistent, collision-free AC-N IDs in place, preserving IDs from `previous` and existing unique IDs."""
+    prior: dict[str, str] = {}
+    for item in previous or []:
+        if isinstance(item, dict) and item.get("id") and item.get("text"):
+            prior[_text(item["text"], max_chars=None).lower()] = str(item["id"]).strip()
+    own = [str(item.get("id")).strip() if isinstance(item, dict) and item.get("id") else None for item in items]
+    final: list[str | None] = [None] * len(items)
+    taken: set[str] = set()
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        keep = prior.get(_text(item.get("text"), max_chars=None).lower())
+        if keep and keep not in taken:
+            final[i] = keep
+            taken.add(keep)
+    reserved = taken | set(prior.values())  # dropped criterion IDs are never reused for new criteria
+    for i in range(len(items)):
+        if final[i] is None and own[i] and own[i] not in reserved:
+            final[i] = own[i]
+            reserved.add(own[i])
+    for i in range(len(items)):
+        if final[i] is None and isinstance(items[i], dict):
+            cid = _next_ac_id(reserved, start_after_max=True)
+            final[i] = cid
+            reserved.add(cid)
+    for item, cid in zip(items, final):
+        if isinstance(item, dict) and cid:
+            item["id"] = cid
 
 
 def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[dict[str, Any]]:
@@ -66,13 +108,18 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
         else:
             add(item, False)
     ordered = sorted(found.values(), key=lambda c: not c["person"])  # stable: the person's own first
-    seen_ids: set[str] = set()
-    for idx, item in enumerate(ordered, 1):
-        cid = item.get("id") or f"AC-{idx}"
-        if cid in seen_ids:
-            cid = f"AC-{idx}"
-        item["id"] = cid
-        seen_ids.add(cid)
+    used_ids: set[str] = set()
+    for item in ordered:
+        cid = item.get("id") or ""
+        if cid and cid not in used_ids:
+            used_ids.add(cid)
+        else:
+            item["id"] = ""
+    for item in ordered:
+        if not item.get("id"):
+            cid = _next_ac_id(used_ids)
+            item["id"] = cid
+            used_ids.add(cid)
     return ordered if limit is None else ordered[:limit]
 
 

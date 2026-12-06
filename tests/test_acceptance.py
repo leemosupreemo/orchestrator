@@ -33,7 +33,7 @@ VEGETATION_JOB = {
 
 class CriteriaTests(unittest.TestCase):
     def test_the_persons_feedback_is_found_once_and_the_boilerplate_is_dropped(self):
-        self.assertEqual(acceptance.criteria(VEGETATION_JOB), [{"text": "Increase foliage density 2x", "person": True}])
+        self.assertEqual(acceptance.criteria(VEGETATION_JOB), [{"id": "AC-1", "text": "Increase foliage density 2x", "person": True}])
 
     def test_the_persons_own_criteria_come_first_and_plain_plan_items_count(self):
         job = {"plan": {"acceptance_criteria": ["Shows a spinner", "Retries twice"]},
