@@ -447,6 +447,8 @@ def _auth_fallback_models(
     primary_id: str,
     max_fallbacks: int = 20,
     free_only: bool = False,
+    allowed_models: list[str] | None = None,
+    avoid_family: str | None = None,
 ) -> list[str]:
     """Ready, signed-in models on this computer from OTHER providers when every allowed model's tool rejected auth."""
     try:
@@ -454,9 +456,12 @@ def _auth_fallback_models(
         ready_ids = set(models_ready_here(ROOT))
     except Exception:
         ready_ids = set()
+    if allowed_models:
+        permitted = {m.id for mid in allowed_models if (m := get_model(mid))}
+        ready_ids &= permitted
     if not ready_ids:
         return []
-    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids))
+    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids), avoid_family=avoid_family)
     candidates: list[str] = []
     for mid in prioritized:
         if mid in already_tried:
@@ -474,8 +479,14 @@ def _auth_fallback_models(
     if not candidates:
         return []
     candidates = _cheapest_adequate_first(candidates, role, primary_id)
-    # If Claude CLI's sign-in expired, try Antigravity-hosted Claude models first before other providers.
-    if "claude" in failed_clis or primary_id.startswith("claude-"):
+    if avoid_family:
+        independent = [mid for mid in candidates if getattr(get_model(mid), "family", None) != avoid_family]
+        same_family = [mid for mid in candidates if getattr(get_model(mid), "family", None) == avoid_family]
+        if independent:
+            candidates = independent + same_family
+    # If Claude CLI's sign-in expired, try Antigravity-hosted Claude models first before other providers,
+    # unless avoid_family == "claude" requires an independent provider.
+    if avoid_family != "claude" and ("claude" in failed_clis or primary_id.startswith("claude-")):
         hosted_claude = [mid for mid in candidates if mid.startswith("claude-")]
         others = [mid for mid in candidates if not mid.startswith("claude-")]
         candidates = hosted_claude + others
@@ -574,7 +585,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             ):
                 expanded_auth_fallback = True
                 extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id,
-                                               free_only=free_only_testing() or _is_free_only_allowlist(allowed_models))
+                                               free_only=free_only_testing() or _is_free_only_allowlist(allowed_models),
+                                               allowed_models=requested_allowlist, avoid_family=avoid_family)
                 if extras:
                     if auth_failed_count > 0:
                         print(f"ℹ️  Primary tool sign-in expired or rejected; switching to ready signed-in AI model(s) on this computer: {', '.join(extras[:3])}...")

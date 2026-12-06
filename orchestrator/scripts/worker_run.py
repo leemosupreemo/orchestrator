@@ -1298,8 +1298,14 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             print("      - The work was done and its tests passed last time; only saving it to git failed. Committing it now...")
             build_ok, test_ok = True, True
         elif verifying_only:
-            print("      - Build and tests already passed; retrying verification without rebuilding or changing code...")
-            build_ok, test_ok = True, True
+            if already_verified(job["job_id"], ROOT):
+                print("      - Build and tests already verified for current code; retrying verification without rebuilding or changing code...")
+                build_ok, test_ok = True, True
+            else:
+                print("      - Code or config changed since last verification; re-running build and tests before retrying verification...")
+                summary_path = OUTPUT_DIR / job["job_id"] / "summary.md"
+                summary_path.parent.mkdir(parents=True, exist_ok=True)
+                build_ok, test_ok = run_build_and_tests(job, summary_path)
 
         if committing_only or verifying_only:
             pass

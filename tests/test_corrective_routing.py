@@ -618,6 +618,8 @@ class ConsolidationWorkflowTests(unittest.TestCase):
                  unittest.mock.patch.object(worker_run, "missing_build_tool_blocker", return_value=None), \
                  unittest.mock.patch.object(worker_run, "other_job_in_folder", return_value=None), \
                  unittest.mock.patch.object(worker_run, "prepare_git_branch", return_value=("job/j-ver", "main")), \
+                 unittest.mock.patch.object(worker_run, "already_verified", return_value=True), \
+                 unittest.mock.patch.object(worker_run, "run_build_and_tests", return_value=(True, True)) as mock_checks, \
                  unittest.mock.patch.object(worker_run, "get_repo_state", return_value={"modified": [], "untracked": []}), \
                  unittest.mock.patch.object(worker_run, "dirty_file_hashes", return_value={}), \
                  unittest.mock.patch.object(worker_run, "project_config_hash", return_value="h"), \
@@ -630,10 +632,65 @@ class ConsolidationWorkflowTests(unittest.TestCase):
                 worker_run.execute_job(jpath, resume=True)
 
             mock_builder.assert_not_called()
+            mock_checks.assert_not_called()
             self.assertTrue(any("review_ready.py" in c for c in shell_cmds))
             final_job = json.loads(jpath.read_text(encoding="utf-8"))
             self.assertEqual(final_job["status"], "review-needed")
             self.assertEqual(final_job["review_outcome"]["verdict"], "approve")
+
+            # When code/config changed (already_verified=False), checks must re-run without rebuilding
+            jpath.write_text(json.dumps({
+                "job_id": "j-ver", "title": "Quick fix", "type": "quick-fix", "status": "human-needed",
+                "branch": "job/j-ver", "base_branch": "main", "reviewer": "gpt-5.5", "completed_task_indices": [0],
+                "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}]},
+                "review_outcome": {"verdict": "approve", "missing_evidence": True},
+            }), encoding="utf-8")
+            with unittest.mock.patch.object(worker_run, "ROOT", root), \
+                 unittest.mock.patch.object(worker_run, "OUTPUT_DIR", out_dir), \
+                 unittest.mock.patch.object(worker_run, "StatusBar", return_value=unittest.mock.MagicMock()), \
+                 unittest.mock.patch.object(worker_run, "require_build_space"), \
+                 unittest.mock.patch.object(worker_run, "missing_build_tool_blocker", return_value=None), \
+                 unittest.mock.patch.object(worker_run, "other_job_in_folder", return_value=None), \
+                 unittest.mock.patch.object(worker_run, "prepare_git_branch", return_value=("job/j-ver", "main")), \
+                 unittest.mock.patch.object(worker_run, "already_verified", return_value=False), \
+                 unittest.mock.patch.object(worker_run, "run_build_and_tests", return_value=(True, True)) as mock_checks_stale, \
+                 unittest.mock.patch.object(worker_run, "get_repo_state", return_value={"modified": [], "untracked": []}), \
+                 unittest.mock.patch.object(worker_run, "dirty_file_hashes", return_value={}), \
+                 unittest.mock.patch.object(worker_run, "project_config_hash", return_value="h"), \
+                 unittest.mock.patch.object(worker_run, "run_builder") as mock_builder_stale, \
+                 unittest.mock.patch.object(worker_run, "run_shell", side_effect=fake_run_shell), \
+                 unittest.mock.patch.object(worker_run, "send_notifications"), \
+                 unittest.mock.patch.object(worker_run, "update_issue_status"), \
+                 unittest.mock.patch.object(worker_run, "gh_comment"), \
+                 unittest.mock.patch.object(worker_run, "backup_push"):
+                worker_run.execute_job(jpath, resume=True)
+
+            mock_builder_stale.assert_not_called()
+            mock_checks_stale.assert_called_once()
+
+    def test_auth_fallback_and_part_evidence_by_id(self):
+        from orchestrator import job_parts
+        from orchestrator.scripts import llm
+
+        # Expanded auth fallback must respect allowed_models and avoid_family
+        with unittest.mock.patch("orchestrator.project_setup.models_ready_here", return_value=["claude-opus-4-8", "gpt-5.5", "gemini-3.1-pro-preview"]), \
+             unittest.mock.patch.object(llm, "get_prioritized_models", side_effect=lambda **kw: list(kw.get("allowed_models") or [])), \
+             unittest.mock.patch.object(llm, "model_usable", return_value=True):
+            picked = llm._auth_fallback_models(
+                "reviewer", set(), set(), "claude-opus-4-8",
+                allowed_models=["claude-opus-4-8", "gpt-5.5"],
+                avoid_family="claude",
+            )
+        self.assertNotIn("gemini-3.1-pro-preview", picked)
+        self.assertEqual(picked[0], "gpt-5.5")
+
+        # job_parts._review_evidence validates expected AC-N IDs rather than count
+        ok, why = job_parts._review_evidence({
+            "spec": {"acceptance_criteria": [{"id": "AC-1", "text": "First"}, {"id": "AC-2", "text": "Second"}]},
+            "review_outcome": {"verdict": "approve", "met_criteria": ["[AC-1] First: MET (a)", "[AC-1] First: MET (b)"]},
+        })
+        self.assertFalse(ok)
+        self.assertIn("AC-2", why)
 
 
 if __name__ == "__main__":

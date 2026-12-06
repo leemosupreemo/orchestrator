@@ -27,6 +27,7 @@ story are only planned by hand), within the cap. Pure over job dicts.
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable
 
@@ -159,10 +160,26 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
     if review.get("unreadable_review") or review.get("missing_evidence") or review.get("unverified_criteria"):
         return False, "its review lacked verification evidence for all criteria"
     from orchestrator import acceptance
-    criteria = acceptance.criteria(part, limit=None) or ((part.get("story") or {}).get("acceptance_criteria") or [])
-    met = len(review.get("met_criteria") or [])
-    if criteria and met < len(criteria):  # every criterion, not any one (the review lists each it judged Met)
-        return False, f"its review marked {met} of {len(criteria)} criteria Met"
+    criteria = acceptance.criteria(part, limit=None)
+    met_lines = [str(m) for m in (review.get("met_criteria") or [])]
+    spec = part.get("spec") if isinstance(part.get("spec"), dict) else {}
+    plan = part.get("plan") if isinstance(part.get("plan"), dict) else {}
+    has_explicit_ids = any(
+        isinstance(item, dict) and item.get("id")
+        for item in (*(spec.get("acceptance_criteria") or []), *(plan.get("acceptance_criteria") or []))
+    ) or any(re.search(r"\bAC-\d+\b", line, re.I) for line in met_lines)
+    if criteria and has_explicit_ids:
+        missing_ids = [
+            c["id"] for c in criteria
+            if not any(re.search(rf"\b{re.escape(c['id'])}\b", line, re.I) for line in met_lines)
+        ]
+        if missing_ids:
+            return False, f"its review did not verify expected criteria ({', '.join(missing_ids)})"
+    else:
+        expected = criteria or ((part.get("story") or {}).get("acceptance_criteria") or [])
+        met = len(met_lines)
+        if expected and met < len(expected):  # every criterion, not any one (the review lists each it judged Met)
+            return False, f"its review marked {met} of {len(expected)} criteria Met"
     return True, ""
 
 
