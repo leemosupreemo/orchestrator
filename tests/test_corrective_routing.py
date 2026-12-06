@@ -295,6 +295,25 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertEqual(negated["verdict"], "unknown")
         self.assertTrue(negated["unreadable_review"])
 
+        evidence = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- Login works: MET (test_login passed)\n"
+            "- Logout works: Can't tell (no test ran)\n"
+            "- Reset works: NOT MET (missing endpoint)\n"
+            "## Verdict\nAPPROVE WITH CHANGES\n"
+        )
+        self.assertEqual(len(evidence["criteria_evidence"]["met"]), 1)
+        self.assertEqual(len(evidence["criteria_evidence"]["unverified"]), 1)
+        self.assertEqual(len(evidence["criteria_evidence"]["unmet"]), 1)
+
+        missing_only = review_ready.parse_review_outcome(
+            "## Acceptance criteria\n"
+            "- Logout works: Can't tell (no test ran)\n"
+            "## Verdict\nAPPROVE\n"
+        )
+        self.assertTrue(missing_only["missing_evidence"])
+        self.assertFalse(missing_only["needs_changes"])
+
 
 if __name__ == "__main__":
     unittest.main()

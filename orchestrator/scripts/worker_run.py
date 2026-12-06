@@ -2106,27 +2106,32 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             send_notifications(job, "Job Paused: the approach needs re-planning",
                                f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
             return
-        if review_outcome.get("unreadable_review"):
+        if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
             retry_attempts = int(job.get("review_retry_attempts") or 0)
             if retry_attempts < 1:
                 job["review_retry_attempts"] = retry_attempts + 1
                 write_json(job_path, job)
-                print("\n⚠️  Reviewer verdict was unreadable. Retrying review without changing code...", flush=True)
+                why_retry = "missing acceptance criteria evidence" if review_outcome.get("missing_evidence") else "verdict was unreadable"
+                print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
                 run_shell(
                     f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
                     cwd=ROOT, check=True, capture=False,
                 )
                 job = read_json(job_path)
                 review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
-            if review_outcome.get("unreadable_review"):
+            if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
                 job["status"] = "human-needed"
-                job["last_error"] = "Review unavailable: the AI review could not be read; retry review without changing code."
+                job["last_error"] = (
+                    "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
+                    if review_outcome.get("missing_evidence")
+                    else "Review unavailable: the AI review could not be read; retry review without changing code."
+                )
                 job["worker_pid"] = None
                 job["updated_at"] = now_iso()
                 write_json(job_path, job)
                 update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
-                send_notifications(job, "Job Paused: review unreadable",
-                                   f"The AI review for {job_label} could not be read.\nTitle: {job['title']}")
+                send_notifications(job, "Job Paused: verification incomplete",
+                                   f"Verification for {job_label} could not be completed.\nTitle: {job['title']}")
                 return
         if review_outcome.get("needs_changes"):
             attempts = int(job.get("review_fix_attempts") or 0)

@@ -127,11 +127,17 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         for l in sections.get("acceptance criteria", [])
         if re.search(r"\bnot\s+met\b", l, re.I)
     ]
+    unverified_criteria = [
+        l.strip()
+        for l in sections.get("acceptance criteria", [])
+        if re.search(r"can'?t\s+tell|\bunverified\b|\bnot\s+verified\b|\bnot\s+checked\b|\bno\s+evidence\b", l, re.I)
+        and not re.search(r"\bnot\s+met\b", l, re.I)
+    ]
     # The reviewer's evidence for each criterion it judged Met: what fulfils a part's requirements
     met_criteria = [
         l.strip()
         for l in sections.get("acceptance criteria", [])
-        if re.search(r"\bmet\b", l, re.I) and not re.search(r"\bnot\s+met\b|can'?t\s+tell", l, re.I)
+        if re.search(r"\bmet\b", l, re.I) and not re.search(r"\bnot\s+met\b|can'?t\s+tell|\bunverified\b", l, re.I)
     ]
 
     verdict_text = "\n".join(sections.get("verdict", [])) or text
@@ -144,6 +150,7 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         verdict = "approve"
 
     unreadable_review = not bool(verdict)
+    missing_evidence = bool(unverified_criteria and not unmet_criteria and not has_blockers and not architectural and verdict != "request_changes")
     needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria or architectural)
     parts: list[str] = []
     if has_blockers:
@@ -159,10 +166,13 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
     return {
         "verdict": verdict or "unknown",
         "unreadable_review": unreadable_review,
+        "missing_evidence": missing_evidence,
         "has_blockers": has_blockers,
         "architectural": architectural[:8],
         "unmet_criteria": unmet_criteria,
+        "unverified_criteria": unverified_criteria,
         "met_criteria": met_criteria,
+        "criteria_evidence": {"met": met_criteria, "unmet": unmet_criteria, "unverified": unverified_criteria},
         "needs_changes": needs_changes,
         "feedback": "\n\n".join(parts).strip(),
     }
