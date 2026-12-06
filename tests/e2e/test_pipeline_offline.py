@@ -350,6 +350,52 @@ class FreestyleTests(unittest.TestCase):
         self.assertIn("asked 2 times", prompts[-1])
 
 
+class ModuleBoundaryContextTests(unittest.TestCase):
+    """With module boundaries in the architecture record, every role is told which module owns the request, what it may
+    not depend on and what already exists, and the finished job is judged against the rules."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.project = DummyProject([FREE]).create().fake_models("")
+        (cls.project.root / "docs" / "architecture.json").write_text(json.dumps({
+            "stack": {"language": "python"}, "chosen": "Python library", "status": "approved", "version": "1.0",
+            "modules": [{"name": "scoring", "responsibility": "Letter points, word scores and bonuses",
+                         "paths": ["wordgame/**"], "public": ["wordgame.scoring.score"], "shared": True},
+                        {"name": "tests", "responsibility": "The test suite", "paths": ["tests/**"]}],
+            "rules": [{"kind": "forbidden", "source": "scoring", "forbidden": ["tests"]}],
+            "invariants": ["Word scores are computed only by wordgame.scoring.score."]}))
+        cls.project.git("add", "-A")
+        cls.project.git("commit", "-q", "-m", "Architecture with module boundaries")
+        assert plan_job(cls.project).returncode == 0
+        cls.approve_run = action(cls.project, "approve")
+        cls.job = cls.project.job()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def test_the_planner_is_told_the_owning_module_its_rules_and_what_exists(self):
+        prompt = project_calls(self.project, "planner")[0]["prompt"]
+        self.assertIn("## Module boundaries (approved", prompt)
+        self.assertIn("### Likely owner: scoring", prompt)
+        self.assertIn("Must not depend on: tests", prompt)
+        self.assertIn("Word scores are computed only by wordgame.scoring.score.", prompt)
+        self.assertIn("(wordgame/scoring.py:", prompt)  # the existing score function, before any code is planned
+
+    def test_the_architect_and_the_builder_get_the_boundaries_for_the_planned_files(self):
+        for role in ("verifier", "builder"):
+            calls = project_calls(self.project, role)
+            if calls:
+                self.assertIn("### Likely owner: scoring", calls[0]["prompt"], role)
+        self.assertTrue(project_calls(self.project, "builder"))
+
+    def test_the_finished_job_was_checked_against_the_rules(self):
+        gate = self.job.get("quality_gate") or {}
+        self.assertEqual(gate.get("dimensions", {}).get("architecture", {}).get("status"), "checked",
+                         (self.approve_run.stdout + self.approve_run.stderr)[-2000:])
+        self.assertEqual(gate["blocking"], [])
+
+
 class QualityGateHoldTests(unittest.TestCase):
     """A builder that loosens the project's linter is stopped before anything is pushed or reviewed, even in YOLO; the
     person's answer accepts it with a reason and the job carries on from the gate without building again."""

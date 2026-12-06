@@ -42,7 +42,7 @@ from orchestrator.run_check import models_machines_can_run
 from manual_run import capture_logs
 import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import architecture, prd, project_docs
+from orchestrator import architecture, boundaries, prd, project_docs
 from orchestrator import living_spec, new_job_form, oversight, plan_edit, risk_engine
 from orchestrator import model_outcomes, plan_size, slice_check
 
@@ -1042,6 +1042,10 @@ def main(args_override: list[str] | None = None) -> None:
             arch_context = architecture.context_block(ROOT, "planner")
             if arch_context:
                 prompt_template = f"{prompt_template}\n{arch_context}"
+            # Which module should own this request, what it may depend on, and what already exists (boundaries.py).
+            module_context = boundaries.planning_block(ROOT, raw_input_text)
+            if module_context:
+                prompt_template = f"{prompt_template}\n{module_context}"
             docs_context = project_docs.context_block(ROOT)
             if docs_context:
                 prompt_template = f"{prompt_template}\n{docs_context}"
@@ -1089,12 +1093,12 @@ def main(args_override: list[str] | None = None) -> None:
             pass_b_prompt_template = prompt_template
             if use_two_pass:
                 spec_prompt_template = (PROMPTS_DIR / "planner_spec.md").read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, docs_context, design_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, docs_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         spec_prompt_template = f"{spec_prompt_template}\n{ctx_block}"
                 # Pass B already receives the distilled LivingFeatureSpec in pass_b_block; avoid re-sending full project_docs.
                 pass_b_base = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, design_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base
@@ -1450,6 +1454,8 @@ def main(args_override: list[str] | None = None) -> None:
                 if needs_test_cases:
                     verifier_prompt = f"{verifier_prompt}\n{tc.VERIFIER_INSTRUCTIONS}"
                 verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
+                # the module boundaries for the files this plan names, so the architect can check it puts code in the right place
+                verifier_prompt += boundaries.planning_block(ROOT, raw_input_text, boundaries.plan_files(plan))
                 if design_context:
                     verifier_prompt = f"{verifier_prompt}\n{design_context}"
                 # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome

@@ -20,11 +20,11 @@ For model outcome recording, fallback and shadow comparisons, Git sync, and the 
 python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.e2e.test_pipeline_offline
 ```
 
-For the engineering-quality gate (baseline comparison, integrity of the checks, the worker's completion path) and the
-checks it builds on, run:
+For the engineering-quality gate (baseline comparison, integrity of the checks, module boundaries, the worker's
+completion path) and the checks it builds on, run:
 
 ```bash
-python3 -m unittest tests.test_quality_gate tests.test_cruft_check tests.test_scope_check tests.test_task_growth
+python3 -m unittest tests.test_quality_gate tests.test_boundaries tests.test_architecture tests.test_cruft_check tests.test_scope_check tests.test_task_growth
 ```
 
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
