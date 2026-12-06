@@ -9881,7 +9881,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 out["run"] = session.summary()
             if out.pop("archive", False):  # after its replacement started, so the `supersedes` link found it here
                 archive_jobs(root, [parts[1]], set(self.server.sessions.running_job_ids()))
-            self._audit("scope_answered", job=parts[1], scope=job.get("scope_check", {}).get("answer"))
+            self._audit("scope_answered", job=parts[1], scope=out["scope"])
             self._json(out)
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "relate":
             # New job started from a job's page (outcome-first A.4): which job, and whether new work could be a part of it
