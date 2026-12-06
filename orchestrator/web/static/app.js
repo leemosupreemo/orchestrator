@@ -8838,7 +8838,7 @@ pages.job = async ([id]) => {
           ${copyFailureBtnHtml ? "" : heroTitleHtml}
           <p class="job-hero-reason">${heroReason}</p>
           ${heroReasonDetails}
-          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label) : ""}
+          ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
           ${autoStopped ? "" : strandedNote(job)}
@@ -18564,21 +18564,28 @@ function runDuration(started, ended) {
     : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
 }
 
-function renderStructuredIssues(issues, primaryTitle = "") {
+function renderStructuredIssues(issues, primaryTitle = "", primaryReason = "") {
   if (!Array.isArray(issues) || !issues.length) return "";
   const primaryNorm = String(primaryTitle || "").trim().toLowerCase();
-  const visible = issues.filter((i) => String(i.title || "").trim().toLowerCase() !== primaryNorm);
+  const reasonPrefix = String(primaryReason || "").trim().toLowerCase().slice(0, 48);
+  const visible = issues.filter((i) => {
+    const t = String(i.title || "").trim().toLowerCase();
+    const e = String(i.explanation || "").trim().toLowerCase();
+    if (t === primaryNorm) return false;
+    if (reasonPrefix && e.startsWith(reasonPrefix) && i.relationship === "unresolved_decision") return false;
+    return true;
+  });
   if (!visible.length) return "";
   const groups = [
     { key: "why", heading: "Why work stopped", rels: new Set(["primary_failure", "additional_blocker"]) },
     { key: "recovery", heading: "What affects recovery", rels: new Set(["recovery_constraint"]) },
-    { key: "separate", heading: "Separate unresolved issues", rels: new Set(["unresolved_decision", "advisory"]) },
+    { key: "separate", heading: "Also unresolved", rels: new Set(["unresolved_decision", "advisory"]) },
   ];
   const sections = groups.map((g) => {
     const items = visible.filter((i) => g.rels.has(i.relationship));
     if (!items.length) return "";
-    return `<div class="hero-issue-group"><strong class="t-secondary">${esc(g.heading)}:</strong> <ul class="hero-issues stack gap-4 mt-4">${items.map((issue) =>
-      `<li class="hero-issue-row"><strong>${esc(issue.title)}</strong>: <span class="muted">${esc(issue.explanation)}</span></li>`
+    return `<div class="hero-issue-group"><strong class="t-secondary">${esc(g.heading)}</strong><ul class="hero-issues stack gap-4 mt-4">${items.map((issue) =>
+      `<li class="hero-issue-row"><strong>${esc(issue.title)}</strong> — <span class="muted">${esc(issue.explanation)}</span></li>`
     ).join("")}</ul></div>`;
   }).filter(Boolean).join("");
   return sections ? `<div class="hero-issues-wrap stack gap-8 mt-8">${sections}</div>` : "";

@@ -1134,16 +1134,19 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], ro
             )
 
     allowed_machines = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
-    if has_ai_or_resource_failure and allowed_machines and "all" not in {m.lower() for m in allowed_machines}:
+    if (has_ai_or_resource_failure and allowed_machines
+            and "all" not in {m.lower() for m in allowed_machines}
+            and {m.lower() for m in allowed_machines} != {"local"}):
         add_issue("recovery_constraint", "Machine eligibility restricted",
                   f"Limited to: {', '.join(allowed_machines)}. Other machines cannot be used to recover this run.",
                   confirmed=True, independent=False)
 
     if job.get("architectural_findings") or verification.get("status") in ("rejected", "concerns"):
-        note = str(verification.get("comments") or "Review concerns remain unresolved.").strip()
-        if has_ai_or_resource_failure:
-            note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
-        add_issue("unresolved_decision", "Architect review concerns", note, confirmed=True, independent=True)
+        if primary_state.get("label") not in ("Decision needed", "Review suggestions", "Approach needs re-planning"):
+            note = str(verification.get("comments") or "Review concerns remain unresolved.").strip()
+            if has_ai_or_resource_failure:
+                note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
+            add_issue("unresolved_decision", "Architect review concerns", note, confirmed=True, independent=True)
     elif str(job.get("human_clarification_question") or "").strip():
         add_issue("unresolved_decision", "Clarification needed",
                   str(job.get("human_clarification_question") or "").strip(), confirmed=True, independent=True)

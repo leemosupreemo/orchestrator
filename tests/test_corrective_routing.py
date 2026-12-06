@@ -240,13 +240,13 @@ console.log(JSON.stringify(g));
         })
         issues = st.get("issues") or []
         titles = {i["title"]: i for i in issues}
+        self.assertEqual(st["label"], "Review suggestions")
         self.assertIn("AI usage limit reached", titles)
         self.assertTrue(any(k in titles for k in ("Free AI only", "No free AI models available")))
         self.assertIn("Machine eligibility restricted", titles)
-        self.assertIn("Architect review concerns", titles)
+        # Architect review concerns are already in the primary state, so they are not duplicated in issues
+        self.assertNotIn("Architect review concerns", titles)
         self.assertFalse(titles["Machine eligibility restricted"]["independent"])
-        self.assertTrue(titles["Architect review concerns"]["independent"])
-        # Plain-language explanation omits raw provider error string
         self.assertNotIn("opencode/qwen is out of usage", titles["AI usage limit reached"]["explanation"])
 
         app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
@@ -260,13 +260,11 @@ console.log(JSON.stringify(g));
         script = f"""
 const esc = (s) => String(s || '');
 {fn_src}
-console.log(renderStructuredIssues({json.dumps(issues)}, "AI usage limit reached"));
+console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "Split into smaller slices."));
 """
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
         html = out.stdout
-        # Duplicate primary headline suppressed; grouped headings rendered
-        self.assertNotIn("AI usage limit reached", html)
-        for expected in ("What affects recovery", "Separate unresolved issues", "Machine eligibility restricted", "Architect review concerns"):
+        for expected in ("Why work stopped", "What affects recovery", "AI usage limit reached", "Machine eligibility restricted"):
             self.assertIn(expected, html)
 
 

@@ -387,6 +387,37 @@ class AutorespondTests(unittest.TestCase):
         self.assertIn("${autoresponseNote(job)}", app)
         self.assertIn("is out of\n      ${h.kind === \"rate\" ? \"requests for now\" : \"usage\"}</strong> until about", app)
 
+    def test_timeout_and_crash_receive_structured_handoff_with_job_context(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs_dir = root / ".orchestrator" / "jobs"
+            jobs_dir.mkdir(parents=True)
+            (jobs_dir / "j-handoff.json").write_text(json.dumps({
+                "job_id": "j-handoff",
+                "completed_tasks": ["t1"],
+                "plan": {"research_findings": "Verified CamelotHills manifest uses region 1."},
+            }), encoding="utf-8")
+            prompts = []
+
+            def fake_single(model, prompt, cwd, timeout, **_opts):
+                prompts.append((model, prompt))
+                if len(prompts) == 1:
+                    raise llm.LLMTimeoutError(model, 30, 30.0, 5, 0, "stalled")
+                return '{"summary": "done"}'
+
+            with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+                 patch.object(llm, "get_prioritized_models", return_value=[CLAUDE, OPENAI]):
+                _, used, _ = llm.run_llm(
+                    CLAUDE, "BUILD IT", cwd=root, allowed_models=[CLAUDE, OPENAI],
+                    role=ModelRole.BUILDER, job_id="j-handoff",
+                )
+            self.assertEqual(used, OPENAI)
+            self.assertIn("### HANDOFF ###", prompts[1][1])
+            self.assertIn("timed out", prompts[1][1])
+            self.assertIn("Completed tasks so far: 1", prompts[1][1])
+            self.assertIn("Verified CamelotHills manifest uses region 1.", prompts[1][1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -222,6 +222,55 @@ HANDOFF = ("\n\n### HANDOFF ###\nAnother model ({model}) was doing this task and
            "and finish the task from where it stopped rather than starting over.\n")
 
 
+def build_handoff(
+    attempt_errors: list[tuple[str, str]],
+    *,
+    cwd: Path | str | None = None,
+    job_id: str | None = None,
+    edits_files: bool = True,
+) -> str:
+    """Build a compact, provider-independent handoff block across any model fallback (quota, timeout, crash, invalid output)."""
+    if not attempt_errors:
+        return ""
+    lines = [
+        "\n\n### HANDOFF ###",
+        f"Another model ({attempt_errors[0][0]}) was doing this task and stopped partway ({attempt_errors[0][1]}).",
+    ]
+    if len(attempt_errors) > 1:
+        lines.append("Subsequent failed attempt(s):")
+        for mid, reason in attempt_errors[1:][-3:]:
+            lines.append(f"- {mid}: {reason}")
+    if job_id and cwd:
+        try:
+            job_path = Path(cwd) / ".orchestrator" / "jobs" / f"{job_id}.json"
+            if job_path.exists():
+                job_data = json.loads(job_path.read_text(encoding="utf-8"))
+                completed = job_data.get("completed_tasks") or []
+                if completed:
+                    lines.append(f"Completed tasks so far: {len(completed)}")
+                findings = str((job_data.get("plan") or {}).get("research_findings") or "").strip()
+                if findings:
+                    lines.append(f"Prior research findings: {findings[:400]}")
+        except Exception:
+            pass
+    if edits_files and cwd:
+        try:
+            st = subprocess.run(["git", "-C", str(cwd), "status", "--short"], capture_output=True, text=True, timeout=2)
+            changed = [ln for ln in (st.stdout or "").splitlines() if ln.strip()][:15]
+            if changed:
+                lines.append("Changed files in workspace:\n" + "\n".join(changed))
+        except Exception:
+            pass
+    if edits_files:
+        lines.append(
+            "Start by inspecting `git status` and `git diff`, preserve valid changes and completed investigation, "
+            "do not weaken acceptance criteria, and finish from where the previous model stopped."
+        )
+    else:
+        lines.append("Preserve the original objective and constraints, avoid repeating failed approaches, and complete the step.")
+    return "\n".join(lines) + "\n"
+
+
 def _out_of_usage(model_id: str) -> dict | None:
     try:
         from orchestrator.project_chat import out_of_usage
@@ -460,7 +509,12 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         format_retry = False
         fallback_note = "Attempting fallback..." if idx < len(attempts) else "No fallback models remain."
         try:
-            attempt_prompt = prompt + handoff if edits_files else prompt
+            if attempt_errors:
+                prev_model, prev_reason = attempt_errors[-1]
+                print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
+                if edits_files:
+                    handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files)
+            attempt_prompt = prompt + handoff if (edits_files and handoff) else prompt
             raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
@@ -556,7 +610,6 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     pass
                 print(f"⏸️  {current_model} is {quota_reason}.", flush=True)
                 attempt_errors.append((current_model, quota_reason))
-                handoff = HANDOFF.format(model=current_model)
                 quota_error = exc
                 last_error = exc
                 continue
