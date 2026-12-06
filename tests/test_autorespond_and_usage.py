@@ -418,6 +418,53 @@ class AutorespondTests(unittest.TestCase):
             self.assertIn("Completed tasks so far: 1", prompts[1][1])
             self.assertIn("Verified CamelotHills manifest uses region 1.", prompts[1][1])
 
+    def test_handoff_persists_across_runs_and_separate_worktrees_via_jobs_dir(self):
+        import json
+        with tempfile.TemporaryDirectory() as rt_tmp, tempfile.TemporaryDirectory() as wt_tmp:
+            jobs_dir = Path(rt_tmp) / "jobs"
+            jobs_dir.mkdir(parents=True)
+            worktree = Path(wt_tmp)
+            job_file = jobs_dir / "j-resume.json"
+            job_file.write_text(json.dumps({
+                "job_id": "j-resume",
+                "completed_task_indices": [0],
+                "test_status": "failing",
+                "plan": {"tasks": [{"title": "Task A"}, {"title": "Task B"}]},
+            }), encoding="utf-8")
+
+            def fail_after_chunks(model, prompt, cwd, timeout, on_chunk=None, **_opts):
+                if on_chunk:
+                    on_chunk("Reading src/textures.cs\n")
+                raise llm.LLMTimeoutError(model, 30, 30.0, 5, 0, "stalled")
+
+            with patch.object(llm, "JOBS_DIR", jobs_dir), \
+                 patch.object(llm, "_run_llm_single", side_effect=fail_after_chunks), \
+                 patch.object(llm, "get_prioritized_models", return_value=[CLAUDE]):
+                with self.assertRaises(RuntimeError):
+                    llm.run_llm(CLAUDE, "BUILD IT", cwd=worktree, allowed_models=[CLAUDE],
+                                role=ModelRole.BUILDER, job_id="j-resume")
+
+            saved = json.loads(job_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["handoff_checkpoint"]["failed_attempts"][0]["model"], CLAUDE)
+            self.assertIn("Reading src/textures.cs", saved["handoff_checkpoint"]["findings"])
+
+            resumed_prompts = []
+            def succeed_on_resume(model, prompt, cwd, timeout, **_opts):
+                resumed_prompts.append(prompt)
+                return '{"summary": "done"}'
+
+            with patch.object(llm, "JOBS_DIR", jobs_dir), \
+                 patch.object(llm, "_run_llm_single", side_effect=succeed_on_resume), \
+                 patch.object(llm, "get_prioritized_models", return_value=[OPENAI]):
+                _, used, _ = llm.run_llm(OPENAI, "BUILD IT", cwd=worktree, allowed_models=[OPENAI],
+                                          role=ModelRole.BUILDER, job_id="j-resume")
+            self.assertEqual(used, OPENAI)
+            self.assertIn("### HANDOFF ###", resumed_prompts[0])
+            self.assertIn("Completed tasks so far: 1 of 2", resumed_prompts[0])
+            self.assertIn("Remaining tasks: Task B", resumed_prompts[0])
+            self.assertIn("Latest test status: failing", resumed_prompts[0])
+            self.assertIn("Reading src/textures.cs", resumed_prompts[0])
+
 
 if __name__ == "__main__":
     unittest.main()

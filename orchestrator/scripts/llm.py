@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from common import CONFIG_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
+from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
 from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files
 from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import usage_limits, ai_tool_updates
@@ -222,6 +222,59 @@ HANDOFF = ("\n\n### HANDOFF ###\nAnother model ({model}) was doing this task and
            "and finish the task from where it stopped rather than starting over.\n")
 
 
+def _find_job_file(job_id: str | None, cwd: Path | str | None = None) -> Path | None:
+    """Locate the authoritative job JSON using configured runtime dirs first, then cwd."""
+    if not job_id:
+        return None
+    candidates = [JOBS_DIR / f"{job_id}.json", INBOX_DIR / f"{job_id}.json"]
+    if cwd:
+        candidates.append(Path(cwd) / ".orchestrator" / "jobs" / f"{job_id}.json")
+    for p in candidates:
+        try:
+            if p.exists():
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def _persist_handoff_checkpoint(
+    job_id: str | None,
+    cwd: Path | str | None = None,
+    *,
+    failed_attempt: tuple[str, str] | None = None,
+    findings: list[str] | None = None,
+) -> None:
+    """Persist failed attempts and streamed investigation findings onto the job record for cross-run continuity."""
+    job_path = _find_job_file(job_id, cwd)
+    if not job_path:
+        return
+    try:
+        job_data = json.loads(job_path.read_text(encoding="utf-8"))
+        if not isinstance(job_data, dict):
+            return
+        cp = job_data.get("handoff_checkpoint")
+        if not isinstance(cp, dict):
+            cp = {}
+        if failed_attempt:
+            mid, reason = failed_attempt
+            attempts = [a for a in (cp.get("failed_attempts") or []) if isinstance(a, dict)]
+            entry = {"model": mid, "reason": reason}
+            if not attempts or attempts[-1] != entry:
+                attempts.append(entry)
+            cp["failed_attempts"] = attempts[-6:]
+        if findings:
+            existing = [str(x) for x in (cp.get("findings") or []) if str(x).strip()]
+            for f in findings:
+                if f and f not in existing:
+                    existing.append(f)
+            cp["findings"] = existing[-8:]
+        job_data["handoff_checkpoint"] = cp
+        job_path.write_text(json.dumps(job_data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def build_handoff(
     attempt_errors: list[tuple[str, str]],
     *,
@@ -229,30 +282,60 @@ def build_handoff(
     job_id: str | None = None,
     edits_files: bool = True,
 ) -> str:
-    """Build a compact, provider-independent handoff block across any model fallback (quota, timeout, crash, invalid output)."""
-    if not attempt_errors:
-        return ""
-    lines = [
-        "\n\n### HANDOFF ###",
-        f"Another model ({attempt_errors[0][0]}) was doing this task and stopped partway ({attempt_errors[0][1]}).",
-    ]
-    if len(attempt_errors) > 1:
-        lines.append("Subsequent failed attempt(s):")
-        for mid, reason in attempt_errors[1:][-3:]:
-            lines.append(f"- {mid}: {reason}")
-    if job_id and cwd:
+    """Build a compact, provider-independent handoff block across any model fallback or resumed run."""
+    job_data: dict = {}
+    job_path = _find_job_file(job_id, cwd)
+    if job_path:
         try:
-            job_path = Path(cwd) / ".orchestrator" / "jobs" / f"{job_id}.json"
-            if job_path.exists():
-                job_data = json.loads(job_path.read_text(encoding="utf-8"))
-                completed = job_data.get("completed_tasks") or []
-                if completed:
-                    lines.append(f"Completed tasks so far: {len(completed)}")
-                findings = str((job_data.get("plan") or {}).get("research_findings") or "").strip()
-                if findings:
-                    lines.append(f"Prior research findings: {findings[:400]}")
+            parsed = json.loads(job_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                job_data = parsed
         except Exception:
-            pass
+            job_data = {}
+
+    cp = job_data.get("handoff_checkpoint") if isinstance(job_data.get("handoff_checkpoint"), dict) else {}
+    prior_persisted = [
+        (str(a.get("model") or ""), str(a.get("reason") or ""))
+        for a in (cp.get("failed_attempts") or [])
+        if isinstance(a, dict) and a.get("model")
+    ]
+    all_errors = list(dict.fromkeys([*prior_persisted, *attempt_errors]))
+    if not all_errors:
+        return ""
+
+    header = "### HANDOFF ###" if edits_files else "### PRIOR ATTEMPT CONTEXT ###"
+    lines = [
+        f"\n\n{header}",
+        f"Another model ({all_errors[0][0]}) was doing this task and stopped partway ({all_errors[0][1]}).",
+    ]
+    if len(all_errors) > 1:
+        lines.append("Subsequent failed attempt(s):")
+        for mid, reason in all_errors[1:][-3:]:
+            lines.append(f"- {mid}: {reason}")
+
+    if job_data:
+        tasks = (job_data.get("plan") or {}).get("tasks") or []
+        done_indices = set(job_data.get("completed_task_indices") or [])
+        done_count = len(done_indices) if done_indices else len(job_data.get("completed_tasks") or [])
+        if done_count:
+            lines.append(f"Completed tasks so far: {done_count}" + (f" of {len(tasks)}" if tasks else ""))
+        if tasks and len(done_indices) < len(tasks):
+            remaining_titles = [
+                str(t.get("title") or f"Task {i + 1}")
+                for i, t in enumerate(tasks)
+                if i not in done_indices and isinstance(t, dict)
+            ][:4]
+            if remaining_titles:
+                lines.append("Remaining tasks: " + "; ".join(remaining_titles))
+        if job_data.get("test_status"):
+            lines.append(f"Latest test status: {job_data['test_status']}")
+        findings = str((job_data.get("plan") or {}).get("research_findings") or "").strip()
+        if findings:
+            lines.append(f"Prior research findings: {findings[:400]}")
+        cp_findings = [str(f) for f in (cp.get("findings") or []) if str(f).strip()][:5]
+        if cp_findings:
+            lines.append("Observed activity before stopping:\n- " + "\n- ".join(cp_findings))
+
     if edits_files and cwd:
         try:
             st = subprocess.run(["git", "-C", str(cwd), "status", "--short"], capture_output=True, text=True, timeout=2)
@@ -463,7 +546,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     actual_session_id = session_id or str(uuid.uuid4())
 
     edits_files = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
-    handoff = ""  # set when a model ran out of usage partway: the next one is told the work is already started
+    handoff = build_handoff([], cwd=cwd, job_id=job_id, edits_files=edits_files) if job_id else ""
     failed_auth_clis: set[str] = set()
     retested_sign_ins: set[str] = set()
     attempted_updates: set[str] = set()
@@ -508,14 +591,30 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         started = time.monotonic()
         format_retry = False
         fallback_note = "Attempting fallback..." if idx < len(attempts) else "No fallback models remain."
+        captured_findings: list[str] = []
+        def _capture_chunk(chunk: str | None) -> None:
+            if on_chunk:
+                on_chunk(chunk)
+            if not chunk or len(captured_findings) >= 8:
+                return
+            try:
+                from orchestrator.web.run_progress import summarize_activity_line
+                for ln in chunk.splitlines():
+                    if summary := summarize_activity_line(ln):
+                        if summary not in captured_findings:
+                            captured_findings.append(summary)
+                            if len(captured_findings) >= 8:
+                                break
+            except Exception:
+                pass
+
         try:
             if attempt_errors:
                 prev_model, prev_reason = attempt_errors[-1]
                 print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
-                if edits_files:
-                    handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files)
-            attempt_prompt = prompt + handoff if (edits_files and handoff) else prompt
-            raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
+                handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files)
+            attempt_prompt = prompt + handoff if handoff else prompt
+            raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
             if role in [ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER]:
@@ -566,6 +665,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         except LLMTimeoutError as exc:
             report("timeout")
             attempt_errors.append((current_model, "timed out"))
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
             if on_chunk:
                 on_chunk(None)
             print(f"⚠️  {current_model} timed out. {fallback_note}")
@@ -610,6 +710,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     pass
                 print(f"⏸️  {current_model} is {quota_reason}.", flush=True)
                 attempt_errors.append((current_model, quota_reason))
+                _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
                 quota_error = exc
                 last_error = exc
                 continue
@@ -634,12 +735,14 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                         failed_auth_clis.update(current_meta.required_clis)
             report("auth" if key_rejected else "unavailable" if unusable else "execution_error")
             attempt_errors.append((current_model, summary[:80]))
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
             print(f"⚠️  {current_model} failed ({summary}). {fallback_note}")
             last_error = exc
             continue
         except Exception as exc:
             report("execution_error")
             attempt_errors.append((current_model, (summarize_cli_error(str(exc)) or str(exc))[:80]))
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
             if on_chunk:
                 on_chunk(None)
             print(f"⚠️  {current_model} failed ({exc}). {fallback_note}")
