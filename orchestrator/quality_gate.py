@@ -80,6 +80,9 @@ GENERATED_MARK = re.compile(r"@generated\b|DO NOT EDIT|auto-?generated", re.IGNO
 MAX_FINDINGS = 40
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 STATUS_ORDER = {"new": 0, "worsened": 1, "preexisting": 2}
+# Significant deterioration a person must justify (or the builder remedy) before the job goes on: measured, not guessed.
+# Heuristic findings (duplication, dead code, size) stay advisory; verified violations (`high`) block outright.
+JUSTIFY_KINDS = ("complex_function", "import_cycle")
 
 Runner = Callable[..., "tuple[int, bytes]"]
 
@@ -478,18 +481,21 @@ def _dimension(status: str, tool: str = "", reason: str = "") -> dict[str, str]:
 
 
 def evaluate(root: Path, base: str, head: str, *, accepted: list[str] | None = None, lint_tools: list[str] | None = None,
-             run: Runner | None = None) -> dict[str, Any]:
+             run: Runner | None = None, scope: set[str] | None = None) -> dict[str, Any]:
     """The gate's verdict on the change from `base` (a commit, the job's starting point) to `head`. Never raises. A
     dimension that fails is recorded as `error`; when the gate can't tell whether the change weakens the checks at all
-    (the integrity dimension or the whole gate failed), it fails closed: a blocking finding a person can accept."""
+    (the integrity dimension or the whole gate failed), it fails closed: a blocking finding a person can accept.
+    `scope`: judge only findings in these files (the integrated result of a job's parts, whose range also holds other
+    jobs merged meanwhile); measuring still covers the whole range, so a cycle closed by two parts is found."""
     repo = Repo(root, run)
     base_sha, head_sha = repo.resolve(base), repo.resolve(head)
     record: dict[str, Any] = {"version": VERSION, "base": base_sha or base, "head": head_sha or head}
     accepted = list(accepted or [])
     if not base_sha or not head_sha:
         return _failed(record, f"Couldn't find the commits to compare ({base}..{head}).", accepted)
+    record["tree"] = repo.text("rev-parse", "--verify", "--quiet", f"{head_sha}^{{tree}}") or ""  # the code itself (reviews bind to it)
     try:
-        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(lint_tools or []))}
+        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(lint_tools or []), scope)}
     except Exception as exc:  # the gate reports its own failure rather than taking the job down with it
         return _failed(record, f"The quality gate failed: {exc}", accepted)
 
@@ -628,15 +634,19 @@ def _lint(tools: list[str]) -> dict[str, str]:
 
 
 def _verdict(findings: list[dict[str, Any]], accepted: list[str]) -> dict[str, Any]:
-    """Accepted findings dropped, the rest ordered, counted and judged. Only a `high` finding blocks."""
+    """Accepted findings dropped, the rest ordered, counted and judged. A `high` finding blocks; significant
+    deterioration (JUSTIFY_KINDS, made by this change) needs a justification; anything else is advisory."""
     open_findings = [f for f in findings if f["id"] not in set(accepted)]
     open_findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], STATUS_ORDER[f["status"]], f["files"][0], f["id"]))
     blocking = [f["id"] for f in open_findings if f["severity"] == "high"]
+    justify = [f["id"] for f in open_findings
+               if f["severity"] == "medium" and f["status"] != "preexisting" and f["kind"] in JUSTIFY_KINDS]
     counts = {s: sum(1 for f in open_findings if f["status"] == s) for s in STATUS_ORDER}
     counts["accepted"] = len(findings) - len(open_findings)
     made_worse = any(f["status"] != "preexisting" for f in open_findings)
-    return {"result": "blocked" if blocking else "advisory" if made_worse else "passed", "counts": counts,
-            "blocking": blocking, "findings": open_findings[:MAX_FINDINGS],
+    result = "blocked" if blocking else "justify" if justify else "advisory" if made_worse else "passed"
+    return {"result": result, "counts": counts, "blocking": blocking, "justify": justify,
+            "findings": open_findings[:MAX_FINDINGS],
             "truncated": max(0, len(open_findings) - MAX_FINDINGS)}
 
 
@@ -651,7 +661,16 @@ def _guarded(dims: dict[str, dict[str, str]], name: str,
         return []
 
 
-def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], lint_tools: list[str]) -> dict[str, Any]:
+def _in_scope(finding: dict[str, Any], scope: set[str]) -> bool:
+    """Whether a finding concerns these files: a cycle when any of its modules is one of them."""
+    if finding["kind"] == "integrity_unverified" or set(finding.get("files") or []) & scope:
+        return True
+    modules = set((finding.get("evidence") or {}).get("modules") or [])
+    return bool(modules and modules & {module_name(p) for p in scope})
+
+
+def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], lint_tools: list[str],
+              scope: set[str] | None = None) -> dict[str, Any]:
     settings = repo.blobs(base, [CONFIG_FILE, ".gitattributes", architecture.RECORD_PATH])  # the baseline's rules, whatever the change says
     cfg, problems = load_settings(settings[CONFIG_FILE])
     exclusions = sorted(set(cfg["exclude"]) | set(attribute_exemptions(settings[".gitattributes"])))
@@ -682,6 +701,8 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], lint_tools:
                                                        cruft_findings(cruft_result(repo, base, head, added=added))))
     dims["dead_code"] = dims["duplication"]  # one cruft_check pass answers both
     dims["lint"] = _lint(lint_tools)
+    if scope is not None:
+        findings = [f for f in findings if _in_scope(f, scope)]
     return {**_verdict(findings, accepted), "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16],
             "config_problems": problems, "exempt": sorted(set(changed) - set(in_scope) | generated), "dimensions": dims}
 
@@ -708,11 +729,19 @@ def current(record: Any, head: str, accepted: list[str]) -> bool:
 HOLD_ASKER = "quality_gate"  # clarification_asker of a job the gate stopped: job_actions.answer accepts or reverts
 
 
+def held(record: Any) -> list[str]:
+    """The findings a job waits on: those that block, then those that need a justification."""
+    record = record if isinstance(record, dict) else {}
+    return list(dict.fromkeys([*(record.get("blocking") or []), *(record.get("justify") or [])]))
+
+
 def hold_question(record: dict[str, Any]) -> str:
-    """What a person is asked when the gate blocks a job. Their answer is the justification kept with the acceptance."""
-    blocking = [f for f in record.get("findings") or [] if f["id"] in set(record.get("blocking") or [])]
-    lines = "; ".join(f"{f['title']} ({f['files'][0]})" for f in blocking[:5])
-    return (f"The quality gate stopped this job: {lines}. Reply with why this is needed to accept it and continue, or reply "
+    """What a person is asked when the gate holds a job. Their answer is the justification kept with the acceptance."""
+    ids = set(held(record))
+    waiting = [f for f in record.get("findings") or [] if f["id"] in ids]
+    lines = "; ".join(f"{f['title']} ({f['files'][0]})" for f in waiting[:5])
+    what = "stopped this job" if record.get("blocking") else "found significant deterioration that needs a reason"
+    return (f"The quality gate {what}: {lines}. Reply with why this is needed to accept it and continue, or reply "
             "starting with \"revert\" to have the builder undo it.")
 
 
@@ -722,7 +751,7 @@ def accept(job: dict[str, Any], reason: str, when: str, ids: list[str] | None = 
     so the job's next run carries on from the gate instead of building again. The one implementation behind the job
     page, `job_actions.py quality-accept` and an answer to the hold's question. Returns the ids accepted."""
     gate = job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else {}
-    chosen = sorted({str(i)[:400] for i in ids} if ids else set(gate.get("blocking") or []))
+    chosen = sorted({str(i)[:400] for i in ids} if ids else set(held(gate)))
     if not chosen:
         return []
     job["quality_accepted"] = sorted(set(job.get("quality_accepted") or []) | set(chosen))

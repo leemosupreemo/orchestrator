@@ -88,8 +88,10 @@ class NewViolationTests(GateTestCase):
         self.assertEqual((finding["status"], finding["severity"], finding["line"]), ("new", "medium", 1))
         self.assertEqual(finding["evidence"]["complexity"], 21)
         self.assertTrue(finding["remediation"])
-        self.assertEqual(record["result"], "advisory")
-        self.assertEqual(record["blocking"], [])
+        # significant deterioration: not a blocker, but the job waits for a reason or a remedy
+        self.assertEqual(record["result"], "justify")
+        self.assertEqual((record["blocking"], record["justify"]), ([], [finding["id"]]))
+        self.assertEqual(q.held(record), [finding["id"]])
 
     def test_existing_function_made_more_complex_is_worsened(self) -> None:
         self.repo.commit({"app/util.py": branchy("format_label", 12)})
@@ -311,7 +313,7 @@ class WorkerIntegrationTests(GateTestCase):
         job: dict = {}
         record = self.run_gate(job)
         self.assertIs(job["quality_gate"], record)
-        self.assertEqual((record["base"], record["head"], record["result"]), (self.base, head, "advisory"))
+        self.assertEqual((record["base"], record["head"], record["result"]), (self.base, head, "justify"))
         self.assertEqual(record["dimensions"]["lint"]["tool"], "ruff")
 
     def test_a_verdict_for_the_same_code_is_reused_and_an_acceptance_recomputes_it(self) -> None:

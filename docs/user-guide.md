@@ -729,11 +729,12 @@ These count as a change to the checks:
 - adding suppression comments (`# noqa`, `# type: ignore`, `eslint-disable`, `swiftlint:disable`, `@ts-ignore` and
   similar). These are reported but don't block
 
-**What blocks.** A change to the quality configuration, or the gate being unable to tell whether the change weakens the
-checks (it fails closed: a crash in the integrity check, or missing commits). Every other finding is advisory: recorded
-on the job as `quality_gate`, printed in the job's log, and returned as `quality` by the job API. A blocked job stops
-before delivery, the pull request and review, and waits for a person even in YOLO. Its question is answered like any
-other:
+**What blocks and what holds.** A change to the quality configuration, or the gate being unable to tell whether the
+change weakens the checks (it fails closed: a crash in the integrity check, or missing commits), blocks outright. A new
+or worsened complex function, or a new import cycle, **holds** the job (`justify`) until a person gives a reason or the
+builder reverts it. Every other finding is advisory: recorded on the job as `quality_gate`, printed in the job's log,
+and returned as `quality` by the job API. A blocked or held job stops before delivery, the pull request and review, and
+waits for a person even in YOLO. Its question is answered like any other:
 
 - **Answer with the reason** the change is needed: the findings are accepted, the answer is kept with them
   (`quality_justifications`), and the job carries on from the gate, without building again, to delivery and review.
@@ -741,7 +742,19 @@ other:
 
 Findings can also be accepted directly, with an optional `reason`: `POST /api/jobs/<id>/quality` with
 `{"op": "accept", "ids": [...]}`, or `python3 orchestrator/scripts/job_actions.py quality-accept <job file> [ids]`
-(the blocking ones by default). Then run the job again; it carries on from the gate.
+(the held/blocking ones by default; findings from a split job's `final_check` must pass their finding IDs explicitly).
+Then run the job again; it carries on from the gate.
+
+**Checks between tasks and on combined parts.** In a multi-task job, the gate also runs after each task. The Senior
+Architect is consulted only when the gate finds something worth asking about (complexity growth, a large module growing,
+duplication, a forbidden dependency, suppressions, or a complex function in a small request), at most twice per job and
+never twice for the same findings. It can answer `continue`, `simplify` or `refactor` (with a concrete alternative
+passed to the next task), or `stop` (which pauses for a person); if the architect is unavailable, the job carries on and
+the gate at the end still applies. For a split job, `final_check` reruns the gate on the combined result across the
+files the parts changed, and holds if any blocking or `justify` finding appears. Reviews are bound to the commit, tree,
+and acceptance criteria they judged (changing code or criteria makes a part's review stale, though an empty commit does
+not), and large diffs are reviewed in up to four whole-file sections with any unread files recorded as missing evidence
+rather than approved.
 
 **Settings.** `.quality-gate.json` at the root of the repository, all optional:
 
@@ -767,7 +780,7 @@ Limits:
   violation in a changed file, existing or not, as new.
 - **Acceptances live in the job file.** A person accepts through the API or the command line, but the job file is not
   protected from a builder that writes to it directly.
-- **The job page doesn't show the verdict yet.** The data is in the job API's `quality` field, and a blocked job's
+- **The job page doesn't show the verdict or a stale review yet.** The data is in the job API's `quality` field, and a blocked or held job's
   question names what stopped it.
 - **Design and Tests jobs don't pass through the gate.** They run without the production git pipeline.
 

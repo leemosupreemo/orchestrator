@@ -159,6 +159,10 @@ def _review_evidence(part: dict[str, Any]) -> tuple[bool, str]:
         return False, "its review found criteria not met or a blocker"
     if review.get("unreadable_review") or review.get("missing_evidence") or review.get("unverified_criteria"):
         return False, "its review lacked verification evidence for all criteria"
+    from orchestrator import oversight
+    current, why = oversight.review_current(part)
+    if not current:
+        return False, f"has a stale review: {why}"
     from orchestrator import acceptance
     criteria = acceptance.criteria(part, limit=None)
     met_lines = [str(m) for m in (review.get("met_criteria") or [])]
@@ -475,7 +479,11 @@ def verified_notice(job: dict[str, Any], record: dict[str, Any]) -> dict[str, st
         return {"kind": "outcome_verified", "title": "Outcome verified",
                 "body": f"{title}: every part is complete and the combined result passed its final check."}
     if record.get("result") == "failed":
-        why = "; ".join((record.get("review") or {}).get("failures") or []) or ("the build or tests failed" if not (record.get("build_ok") and record.get("test_ok")) else "see the job")
+        reasons = list((record.get("review") or {}).get("failures") or [])
+        held = (record.get("quality") or {}).get("held") or []
+        if held:
+            reasons.append(f"the quality gate holds {len(held)} finding(s) in the combined change ({held[0]})")
+        why = "; ".join(reasons) or ("the build or tests failed" if not (record.get("build_ok") and record.get("test_ok")) else "see the job")
         return {"kind": "outcome_failed", "title": "Final check failed", "body": f"{title}: {why}. Needs you: make a part to fix it."}
     return None
 

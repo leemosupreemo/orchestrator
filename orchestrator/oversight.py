@@ -106,6 +106,34 @@ def approve(job: dict[str, Any], by: str, root: Path | None = None, now: str = "
     return job["plan_approval"]
 
 
+def criteria_fingerprint(job: dict[str, Any]) -> str:
+    """The acceptance criteria a review judged (acceptance.criteria, ids and wording)."""
+    from orchestrator import acceptance
+    items = sorted((c.get("id") or "", " ".join(str(c.get("text") or "").split())) for c in acceptance.criteria(job, limit=None))
+    return hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
+
+
+def review_current(job: dict[str, Any], head: str | None = None) -> tuple[bool, str]:
+    """Whether the job's review still describes its code and its criteria: (current, why not). A review is bound to the
+    commit it read (`reviewed_commit`) and the criteria it judged (`criteria`). It is stale when the criteria changed,
+    when `head` (the code about to be approved, when the caller can see it) is another commit, or when the quality gate
+    has since checked other code: every build that passes goes through the gate, so its `tree` is the latest built code.
+    A review recorded before reviews were bound has neither field and is judged as it was then."""
+    review = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    reviewed = str(review.get("reviewed_commit") or "")
+    if "criteria" in review and review.get("criteria") != criteria_fingerprint(job):
+        return False, "its acceptance criteria changed after it was reviewed"
+    if not reviewed:
+        return True, ""
+    if head and head != reviewed:
+        return False, f"its code changed after it was reviewed ({reviewed[:7]} reviewed, {head[:7]} now)"
+    gate = job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else {}
+    tree, checked = str(review.get("reviewed_tree") or ""), str(gate.get("tree") or "")
+    if tree and checked and tree != checked:  # by content: an empty commit (a debug iteration's note) changes no code
+        return False, f"its code changed after it was reviewed (the latest build, {str(gate.get('head') or '')[:7]}, is newer)"
+    return True, ""
+
+
 TERMINAL = ("completed", "archived", "discarded", "decomposed")
 
 
