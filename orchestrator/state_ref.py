@@ -202,7 +202,7 @@ def sharing(root: Path, scope: str = "product") -> bool:
         return True
     if public is True:
         return False
-    return _is_local_remote(remote_url(Path(root)))
+    return _is_local_remote(remote_url(Path(root)), Path(root))
 
 
 def set_consent(root: Path, enabled: bool, scope: str = "product") -> None:
@@ -218,13 +218,19 @@ def set_consent(root: Path, enabled: bool, scope: str = "product") -> None:
 _visibility_cache: dict[str, tuple[float, bool | None]] = {}
 
 
-def _is_local_remote(url: str) -> bool:
+def _is_local_remote(url: str, root: Path | None = None) -> bool:
+    """Positively identify local filesystem Git remotes; treat all schemes and host:path SSH remotes as non-local."""
     clean = str(url or "").strip()
     if not clean:
         return False
-    if clean.startswith(("file://", "/", "./", "../")):
+    if clean.lower().startswith("file://"):
         return True
-    return not bool(re.match(r"^(?:[a-z][a-z0-9+.-]*://|[^/\\]+@[^/\\]+:)", clean, re.I))
+    if clean.startswith(("/", "./", "../", "~/")) or bool(re.match(r"^[A-Za-z]:[\\/]", clean)):
+        return True
+    if ":" in clean:
+        return False
+    candidate = Path(clean) if root is None else (Path(root) / clean)
+    return candidate.exists()
 
 
 def is_public(root: Path, url: str | None = None, run=subprocess.run) -> bool | None:
@@ -262,7 +268,7 @@ def status(root: Path) -> dict[str, Any]:
             return "on" if answer else "off"
         if not SHARE_BY_DEFAULT:
             return "ask"
-        if not SHARE_PUBLIC_BY_DEFAULT and public is not False and not _is_local_remote(url):
+        if not SHARE_PUBLIC_BY_DEFAULT and public is not False and not _is_local_remote(url, Path(root)):
             return "ask"
         return "on"
 

@@ -997,6 +997,145 @@ class ConsolidationWorkflowTests(unittest.TestCase):
             winners = [mid for mid, you, _ in results if you]
             self.assertEqual(len(winners), 1)
             self.assertEqual({p for _, _, p in results}, {winners[0]})
+            self.assertTrue(all(isinstance(res_epoch, int) for res_epoch in [plane.primary(auths[mids[0]], {"project": "github.com/alice/app"})["epoch"]]))
+
+    def test_production_job_writers_do_not_lose_concurrent_updates_and_fence_ownership(self):
+        import threading
+        from orchestrator import private_files
+        from orchestrator.scripts import worker_run
+        from orchestrator.web import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jdir = root / ".orchestrator" / "jobs"
+            jdir.mkdir(parents=True)
+            path = jdir / "j-race.json"
+            path.write_text(json.dumps({"job_id": "j-race", "status": "executing", "owner_epoch": 1, "yolo": False, "is_yolo": False,
+                                        "title": "Race"}), encoding="utf-8")
+
+            # 1. Worker saves an older in-memory copy while the web UI concurrently flips YOLO and records outcome fields:
+            #    the externally-owned fields win and nothing is lost.
+            stale = json.loads(path.read_text(encoding="utf-8"))
+            stale["status"] = "review-needed"
+            server.update_job_file(path, lambda cur: {**cur, "yolo": True, "is_yolo": True, "parts_set_aside": {"p9": {"reason": "x"}}})
+            worker_run.write_json(path, stale)
+            merged = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(merged["status"], "review-needed")
+            self.assertTrue(merged["yolo"] and merged["is_yolo"])
+            self.assertEqual(merged["parts_set_aside"], {"p9": {"reason": "x"}})
+
+            # 2. Many concurrent production-path writers (UI helper + worker writer) never lose each other's keys
+            errors: list[BaseException] = []
+
+            def ui_writer(i: int) -> None:
+                try:
+                    server.update_job_file(path, lambda cur, i=i: {**cur, f"ui_{i}": i})
+                except BaseException as exc:  # pragma: no cover - surfaced by the assertion below
+                    errors.append(exc)
+
+            def worker_writer(i: int) -> None:
+                try:
+                    private_files.update_json(path, lambda cur, i=i: {**cur, f"worker_{i}": i})
+                except BaseException as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=ui_writer, args=(i,)) for i in range(8)] + \
+                      [threading.Thread(target=worker_writer, args=(i,)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            final = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(all(final.get(f"ui_{i}") == i and final.get(f"worker_{i}") == i for i in range(8)))
+
+            # 3. Ownership fence: once the job moved to another computer (and its epoch advanced), the old worker cannot save
+            stale_worker_copy = json.loads(path.read_text(encoding="utf-8"))
+            with unittest.mock.patch.object(server, "resolve_job_path", return_value=path):
+                self.assertTrue(server.mark_job_moved(root, "j-race", "other-mac", min_epoch=5))
+            moved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual((moved["moved_to"], moved["owner_epoch"]), ("other-mac", 5))
+            with self.assertRaises(worker_run.OwnershipTransferredError):
+                worker_run.write_json(path, {**stale_worker_copy, "status": "completed"})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], moved["status"])
+
+    def test_ambiguous_or_stale_part_recovery_never_guesses_and_replacement_never_regresses(self):
+        from orchestrator import job_lineage, living_spec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp) / ".orchestrator"
+            jdir = rt / "jobs"
+            jdir.mkdir(parents=True)
+            # Ambiguous: two stories share the same title slug and the missing id carries no unique story identity
+            parent = {
+                "job_id": "pa", "title": "P", "status": "executing", "split_parts": False,
+                "deferred_job_ids": ["20261206-000000-slice-dup"],
+                "spec": {
+                    "ready_story": {"id": "s-1", "title": "Base"},
+                    "stories": [{"id": "s-1", "title": "Base"}, {"id": "s-2", "title": "Dup"}, {"id": "s-3", "title": "Dup"}],
+                },
+            }
+            living_spec.reconcile_missing_parts(rt, parent)
+            self.assertFalse((jdir / "20261206-000000-slice-dup.json").exists())   # ambiguous: nothing is recreated
+
+            # Stable identity: IDs derive from parent + story id, so recreation is deterministic and repeatable
+            made = living_spec.create_deferred_backlog_jobs(rt, {**parent, "deferred_job_ids": []})
+            self.assertEqual(len(made), 1)   # same-title stories are the same work: one slice, never two
+            self.assertTrue(all(m.startswith("pa-slice-") for m in made))
+            again = living_spec.create_deferred_backlog_jobs(rt, {**parent, "deferred_job_ids": list(made)})
+            self.assertEqual(again, made)
+
+            # Replacement retry cannot overwrite an already-progressed replacement with older data
+            waiting_id = made[0]
+            progressed = {"job_id": "pa-feature-1", "status": "executing", "replaces": waiting_id, "completed_task_indices": [0],
+                          "parent_job_id": "pa", "title": "Dup"}
+            (jdir / "pa-feature-1.json").write_text(json.dumps(progressed), encoding="utf-8")
+            self.assertTrue(living_spec.replace_waiting_job(rt, waiting_id, {"job_id": "pa-feature-1", "status": "planned", "title": "Dup"}))
+            kept = json.loads((jdir / "pa-feature-1.json").read_text(encoding="utf-8"))
+            self.assertEqual((kept["status"], kept["completed_task_indices"]), ("executing", [0]))
+            self.assertEqual(job_lineage.finder(rt)(waiting_id)["job_id"], "pa-feature-1")
+
+    def test_full_job_sync_round_trip_is_lossless_and_ssh_remotes_and_missing_ids_fail_closed(self):
+        import subprocess
+        from orchestrator import job_sync, state_ref
+        from orchestrator.scripts import final_check
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jdir = root / ".orchestrator" / "jobs"
+            jdir.mkdir(parents=True)
+            original = {
+                "job_id": "j-full", "title": "Full", "status": "planned", "type": "feature-plan",
+                "raw_input": "R" * 40_000, "description": "D" * 20_000, "prompt": "P" * 20_000,
+                "plan": {"summary": "S", "tasks": [{"title": f"T{i}", "description": "x" * 6_000, "acceptance_criteria": [f"c{i}"]} for i in range(60)]},
+                "spec": {"acceptance_criteria": [{"id": f"AC-{i}", "text": f"Criterion {i}"} for i in range(1, 80)]},
+                "story": {"id": "story-2", "covers": ["R-2"]}, "depends_on": ["parent"], "part_key": "parent:story-2",
+                "deferred_job_ids": [f"child-{i}" for i in range(75)],
+            }
+            (jdir / "j-full.json").write_text(json.dumps(original), encoding="utf-8")
+            entry = job_sync.local_entries(root, "mac")["j-full"]
+            (root / ".git").mkdir()
+            payload = json.dumps(entry).encode("utf-8")
+            with unittest.mock.patch("orchestrator.state_ref.sharing", return_value=True), \
+                 unittest.mock.patch("orchestrator.state_ref.fetched", return_value="deadbeef"), \
+                 unittest.mock.patch("orchestrator.state_ref.read", side_effect=lambda _r, _h, p: payload if p == "jobs/j-full.json" else None):
+                rebuilt = job_sync.shared_job_record(root, "j-full")
+            for key in ("raw_input", "description", "prompt", "story", "depends_on", "part_key", "deferred_job_ids", "spec"):
+                self.assertEqual(rebuilt[key], original[key], key)
+            self.assertEqual(len(rebuilt["plan"]["tasks"]), 60)
+            self.assertEqual(rebuilt["plan"]["tasks"][59]["description"], "x" * 6_000)
+
+            # SSH-style host:path remotes are not local filesystem paths
+            self.assertFalse(state_ref._is_local_remote("gitlab.example.com:team/shop.git"))
+            self.assertFalse(state_ref._is_local_remote("git@gitlab.example.com:team/shop.git"))
+            self.assertTrue(state_ref._is_local_remote("file:///tmp/remote.git"))
+            self.assertTrue(state_ref._is_local_remote("/tmp/remote.git"))
+
+            # Expected IDs absent from the review output entirely: verification is incomplete, never counted
+            failures = final_check.review_failures(
+                {"verdict": "approve", "met_criteria": ["Criterion one: Met (x)", "Criterion two: Met (y)"]},
+                ["Criterion one", "Criterion two"], expected_ids=["AC-1", "AC-2"])
+            self.assertTrue(any("AC-1" in f and "AC-2" in f for f in failures))
 
 
 if __name__ == "__main__":

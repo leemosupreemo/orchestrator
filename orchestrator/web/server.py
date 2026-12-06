@@ -1017,11 +1017,6 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         numbered = job_parts.numbers(parent)
         summary["part_of"] = {"id": above, "title": parent.get("title") or above,
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
-    if job_parts.has_parts(job):
-        if any(find(pid) is None for pid in job_parts.part_ids(job)):
-            from orchestrator import living_spec
-            living_spec.reconcile_missing_parts(runtime_dir(root), job)
-            find = job_lineage.finder(runtime_dir(root))
     if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
         from orchestrator import oversight
@@ -1496,6 +1491,11 @@ def blocker_groups(root: Path) -> list[dict[str, Any]]:
 def write_json_file(path: Path, data: dict[str, Any]) -> None:
     from orchestrator import private_files
     private_files.write_json(path, data, indent=2)
+
+
+def update_job_file(path: Path, mutate: Any) -> dict[str, Any]:
+    from orchestrator import private_files
+    return private_files.update_json(path, mutate, indent=2, ensure_ascii=True)
 
 
 def _feature_names(root: Path) -> dict[str, str]:
@@ -2528,6 +2528,18 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
                 doc[key] = val
         if isinstance(record.get("plan_extra"), dict) and "plan" in doc:
             doc["plan"].update({k: v for k, v in record["plan_extra"].items() if k in account.PLAN_FIELDS})
+        auth_job = raw.get("authoritative_job") if isinstance(raw.get("authoritative_job"), dict) else None
+        if auth_job is None and state_ref.sharing(root, "jobs"):
+            shared_doc = job_sync.shared_job_record(root, job_id)
+            if isinstance(shared_doc, dict):
+                auth_job = {k: v for k, v in shared_doc.items() if not str(k).startswith("_")}
+        if isinstance(auth_job, dict):
+            for k, v in auth_job.items():
+                if k not in ("moved_to", "moved_at", "worker_pid", "worker_host", "waiting_for", "active_run") and v is not None:
+                    doc[k] = v
+            doc["job_id"] = job_id
+            doc["status"] = status
+            doc["yolo"] = doc["is_yolo"] = bool(doc.get("yolo") or doc.get("is_yolo") or yolo)
         if body.get("source_machine_name"):
             doc["imported_from_machine"] = str(body["source_machine_name"])
         outcomes = model_outcomes.merge(raw.get(model_outcomes.FIELD))
@@ -2674,17 +2686,25 @@ def apply_moved_jobs(moves: Any, roots: list[Path] | None = None) -> list[str]:
     return marked
 
 
-def mark_job_moved(root: Path, job_id: str, machine_name: str) -> bool:
+def mark_job_moved(root: Path, job_id: str, machine_name: str, *, min_epoch: int | None = None) -> bool:
     """Another computer continued this job (Continue here): it is owned there now, so this copy stops being worked on.
     One owner per job: Resume, fixes and the rest refuse here until it's continued back from that computer."""
     path = resolve_job_path(root, job_id)
-    job = read_json_file(path)
     name = str(machine_name or "").strip()[:120]
-    if not job or not name or job.get("moved_to") == name:
+    if not name or not path.is_file():
         return False
-    job.update(moved_to=name, moved_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    write_json_file(path, job)
-    return True
+    changed = False
+
+    def _apply(job: dict[str, Any]) -> dict[str, Any]:
+        nonlocal changed
+        if not job or job.get("moved_to") == name:
+            return job
+        changed = True
+        next_epoch = max(account.job_epoch(job) + 1, int(min_epoch or 0))
+        return {**job, "moved_to": name, "moved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "owner_epoch": next_epoch}
+
+    update_job_file(path, _apply)
+    return changed
 
 
 def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | None = None, *, completed: bool = False) -> list[str]:
@@ -3658,7 +3678,7 @@ def record_fields(job_path: Path, fields: dict[str, Any]) -> None:
         if job:
             wanted = {k: v for k, v in fields.items() if k in RECORDED_FIELDS and v != job.get("job_id")}
             if wanted:
-                write_json_file(job_path, {**job, **wanted})
+                update_job_file(job_path, lambda cur: {**cur, **{k: v for k, v in wanted.items() if v != cur.get("job_id")}})
             return
         time.sleep(0.5)
 
@@ -8702,13 +8722,22 @@ class UIServer(ThreadingHTTPServer):
         from orchestrator import oversight
         for parent_id in sorted(parents):
             parent = find(parent_id)
+            if parent and any(find(pid) is None for pid in job_parts.part_ids(parent)):
+                try:
+                    p_path = resolve_job_path(root, parent_id, include_archived=True)
+                    from orchestrator import living_spec
+                    update_job_file(p_path, lambda cur: (living_spec.reconcile_missing_parts(runtime, cur), cur)[1])
+                    find = job_lineage.finder(runtime)
+                    parent = find(parent_id)
+                except UIError:
+                    pass
             if parent and oversight.checkpoint_due(parent, find, root=root):
                 # parts finished since the last look: the architect checks them before more are planned on top (slice 3)
                 try:
                     path = resolve_job_path(root, parent_id, include_archived=True)
                 except UIError:
                     continue
-                write_json_file(path, {**read_json_file(path), "checkpoint_running": time.time()})
+                update_job_file(path, lambda cur: {**cur, "checkpoint_running": time.time()})
                 self.sessions.start("checkpoint", f"Architect checkpoint · {parent.get('title') or parent_id}",
                                     orchestrator_argv("script", "checkpoint.py", str(path)), root, self.child_env(),
                                     runtime / "logs" / "ui")
@@ -8723,7 +8752,7 @@ class UIServer(ThreadingHTTPServer):
                 part = read_json_file(path) if path.is_file() else {}
                 if part.get("status") != "backlog":
                     continue
-                write_json_file(path, {**part, "planning_since": time.time(), "auto_planned": True})
+                update_job_file(path, lambda cur: {**cur, "planning_since": time.time(), "auto_planned": True} if cur.get("status") == "backlog" else cur)
                 try:
                     argv = build_plan_epic({"job": part_id}, root)
                 except UIError as exc:
@@ -8737,7 +8766,7 @@ class UIServer(ThreadingHTTPServer):
                     path = resolve_job_path(root, parent_id, include_archived=True)
                 except UIError:
                     continue
-                write_json_file(path, {**read_json_file(path), "outcome_verification": {"result": "running", "at": time.time()}})
+                update_job_file(path, lambda cur: {**cur, "outcome_verification": {"result": "running", "at": time.time()}})
                 self.sessions.start("final_check", f"Final verification · {parent.get('title') or parent_id}",
                                     orchestrator_argv("script", "final_check.py", str(path)), root, self.child_env(),
                                     runtime / "logs" / "ui")
@@ -9747,8 +9776,7 @@ class UIHandler(BaseHTTPRequestHandler):
             body = self._body()
             op, target, reason = str(body.get("op") or ""), str(body.get("target") or ""), str(body.get("reason") or "")
             path = resolve_job_path(root, parts[1])
-            job = read_json_file(path)
-            try:
+            def _apply_outcome(job: dict[str, Any]) -> dict[str, Any]:
                 if op == "waive":
                     job_parts.waive(job, target, reason, undo=bool(body.get("undo")))
                 elif op == "set_aside":
@@ -9765,14 +9793,17 @@ class UIHandler(BaseHTTPRequestHandler):
                     if not part or target not in job_parts.part_ids(job):
                         raise ValueError("That isn't one of this job's parts.")
                     part_path = resolve_job_path(root, str(part.get("job_id")), include_archived=True)
-                    write_json_file(part_path, {**read_json_file(part_path), "merge_confirmed": {"at": time.time()}})
+                    update_job_file(part_path, lambda cur: {**cur, "merge_confirmed": {"at": time.time()}})
                     if (job.get("outcome_verification") or {}).get("result") == "waiting":
                         job.pop("outcome_verification", None)   # look again now rather than in ten minutes
                 else:
                     raise ValueError("Unknown decision.")
+                return job
+
+            try:
+                update_job_file(path, _apply_outcome)
             except ValueError as exc:
                 raise UIError(str(exc))
-            write_json_file(path, job)
             self._audit("outcome_decision", job=parts[1], op=op, target=target)
             self._json({"ok": True})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope-answer":
@@ -11850,12 +11881,20 @@ class UIHandler(BaseHTTPRequestHandler):
         turned_off = []
         for job in self._in_progress_jobs(root):
             path = jobs_dir(root) / f"{job['id']}.json"
-            record = read_json_file(path)
-            if not record or not (record.get("yolo") or record.get("is_yolo")):
+            if not path.is_file():
                 continue
-            record["yolo"] = record["is_yolo"] = False  # the worker reads both spellings
-            write_json_file(path, record)
-            turned_off.append({"id": job["id"], "title": job["title"]})
+            was_on = False
+
+            def _turn_off(rec: dict[str, Any]) -> dict[str, Any]:
+                nonlocal was_on
+                if rec and (rec.get("yolo") or rec.get("is_yolo")):
+                    was_on = True
+                    rec["yolo"] = rec["is_yolo"] = False
+                return rec
+
+            update_job_file(path, _turn_off)
+            if was_on:
+                turned_off.append({"id": job["id"], "title": job["title"]})
         self._audit("jobs_yolo_all_off", turned_off=len(turned_off))
         return {"turned_off": turned_off}
 
@@ -11870,12 +11909,11 @@ class UIHandler(BaseHTTPRequestHandler):
             if not (state["group"] == "working" or state["label"] == "Paused" or job["id"] in running):  # the Home page's In progress list
                 continue
             path = jobs_dir(root) / f"{job['id']}.json"
-            record = read_json_file(path)
+            if not path.is_file():
+                continue
+            record = update_job_file(path, lambda cur: {**cur, "yolo": True, "is_yolo": True} if cur else cur)
             if not record:
                 continue
-            if not (record.get("yolo") and record.get("is_yolo")):  # the worker reads both spellings
-                record["yolo"] = record["is_yolo"] = True
-                write_json_file(path, record)
             entry = {"id": job["id"], "title": job["title"]}
             if job["id"] in running or (state["group"] == "working" and not state.get("next")):  # building now: nothing to restart
                 switched.append(entry)

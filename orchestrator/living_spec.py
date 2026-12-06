@@ -1309,7 +1309,8 @@ def to_markdown(spec: dict[str, Any], risk_result: dict[str, Any] | None = None)
 
 def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any]) -> bool:
     """A waiting backlog job was planned as `planned`: persist `planned` with its replacement lineage before removing
-    the waiting job so an interruption never orphans the parent's reference. Idempotent across retries."""
+    the waiting job so an interruption never orphans the parent's reference. Idempotent across retries and never
+    regresses an already-progressed replacement."""
     runtime = Path(runtime)
     path = runtime / "jobs" / f"{waiting_id}.json"
     new_id = str(planned.get("job_id") or "").strip()
@@ -1322,16 +1323,19 @@ def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any])
     except (OSError, ValueError):
         waiting = None
 
+    existing_new: dict[str, Any] | None = None
+    if new_path and new_path.is_file():
+        try:
+            parsed_new = json.loads(new_path.read_text(encoding="utf-8"))
+            if isinstance(parsed_new, dict):
+                existing_new = parsed_new
+        except (OSError, ValueError):
+            existing_new = None
+
     if waiting is None:
-        # Idempotent retry: if `new_id` already replaced `waiting_id` on an earlier interrupted/completed run, preserve it.
-        if new_path and new_path.is_file():
-            try:
-                existing_new = json.loads(new_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                existing_new = None
-            if isinstance(existing_new, dict) and existing_new.get("replaces") == waiting_id:
-                waiting = existing_new
-        if waiting is None:
+        if isinstance(existing_new, dict) and existing_new.get("replaces") == waiting_id:
+            waiting = existing_new
+        else:
             return False
 
     planned["replaces"] = waiting_id
@@ -1340,8 +1344,25 @@ def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any])
             planned[key] = waiting[key]
     if waiting.get("external_links") and not planned.get("external_links"):
         planned["external_links"] = waiting["external_links"]
+
     if new_path is not None:
-        private_files.write_json(new_path, planned, indent=2)
+        def _save_replacement(cur: dict[str, Any]) -> dict[str, Any]:
+            progressed = bool(
+                cur
+                and cur.get("replaces") == waiting_id
+                and (
+                    cur.get("status") not in (None, "backlog", "planned")
+                    or cur.get("completed_task_indices")
+                    or cur.get("completed_tasks")
+                    or int(cur.get("owner_epoch") or 0) > int(planned.get("owner_epoch") or 0)
+                )
+            )
+            if progressed:
+                planned.update(cur)
+                return cur
+            return planned
+
+        private_files.update_json(new_path, _save_replacement, indent=2, ensure_ascii=True)
     path.unlink(missing_ok=True)
     return True
 
@@ -1386,16 +1407,29 @@ def _slug_matches_pid(pid: str, slug: str) -> bool:
     return bool(re.search(rf"-slice-{re.escape(slug)}(?:-\d+)?$", str(pid or "")))
 
 
-def _match_part_for_pid(parts: list[dict[str, Any]], ids: list[str], pid: str) -> dict[str, Any] | None:
+def _stable_slice_id(parent_id: str, story_id: str, title: str) -> str:
+    safe_parent = re.sub(r"[^A-Za-z0-9._-]+", "-", str(parent_id or "")).strip("-")[:60] or "job"
+    token = _part_slug(story_id) if str(story_id or "").strip() else _part_slug(title)
+    return f"{safe_parent}-slice-{token}"
+
+
+def _match_part_for_pid(parts: list[dict[str, Any]], parent_id: str, pid: str) -> dict[str, Any] | None:
+    """Unambiguously match `pid` to a spec story/deferred part by stable ID or unique anchored slug.
+    Never falls back to list index when slugs are ambiguous."""
+    for p in parts:
+        st_id = str(((p.get("story") or {}) if isinstance(p.get("story"), dict) else {}).get("id") or "")
+        if st_id and pid == _stable_slice_id(parent_id, st_id, p["title"]):
+            return p
+    st_matches = [
+        p for p in parts
+        if (st_id := str(((p.get("story") or {}) if isinstance(p.get("story"), dict) else {}).get("id") or ""))
+        and _slug_matches_pid(pid, _part_slug(st_id))
+    ]
+    if len(st_matches) == 1:
+        return st_matches[0]
     exact_slug = [p for p in parts if _slug_matches_pid(pid, _part_slug(p["title"]))]
     if len(exact_slug) == 1:
         return exact_slug[0]
-    for p in parts:
-        st_id = str(((p.get("story") or {}) if isinstance(p.get("story"), dict) else {}).get("id") or "")
-        if st_id and _slug_matches_pid(pid, _part_slug(st_id)):
-            return p
-    if len(ids) == len(parts) and pid in ids:
-        return parts[ids.index(pid)]
     return None
 
 
@@ -1431,20 +1465,32 @@ def _resolve_part_dependencies(
 
 def missing_part_title(parent_job: dict[str, Any], pid: str) -> str:
     """Best human-readable title for a missing part ID from `parent_job`'s spec/deferred parts, or `pid`."""
-    ids = [str(x) for x in (parent_job.get("deferred_job_ids") or []) if x]
+    parent_id = str(parent_job.get("job_id") or "")
     parts = deferred_parts(parent_job, split=bool(parent_job.get("split_parts")))
-    matched = _match_part_for_pid(parts, ids, str(pid or ""))
+    matched = _match_part_for_pid(parts, parent_id, str(pid or ""))
     return matched["title"] if matched else pid
 
 
 def reconcile_missing_parts(runtime: Path, parent_job: dict[str, Any]) -> list[str]:
     """Attempt automatic recovery of missing child job references on `parent_job` without creating duplicates.
-    Checks local/archived/replaced/synced records first, then recreates missing waiting backlog slices from spec
-    preserving requirements, identity, and `depends_on` dependencies."""
+    Runs under an exclusive lock; never reconstructs from an ambiguous match."""
+    import fcntl
     runtime = Path(runtime)
     ids = [str(x) for x in (parent_job.get("deferred_job_ids") or []) if x]
     if not ids:
         return []
+    folder = runtime / "jobs"
+    folder.mkdir(parents=True, exist_ok=True)
+    lock_path = folder / ".parts-reconcile.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            return _reconcile_missing_parts_locked(runtime, parent_job, ids)
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+def _reconcile_missing_parts_locked(runtime: Path, parent_job: dict[str, Any], ids: list[str]) -> list[str]:
     from orchestrator import job_lineage
     find = job_lineage.finder(runtime)
     parent_id = str(parent_job.get("job_id") or "")
@@ -1492,7 +1538,7 @@ def reconcile_missing_parts(runtime: Path, parent_job: dict[str, Any]) -> list[s
         if pid in aside or find(pid) is not None:
             updated_ids.append(pid)
             continue
-        matched_part = _match_part_for_pid(parts, ids, pid)
+        matched_part = _match_part_for_pid(parts, parent_id, pid)
         remapped = None
         if matched_part:
             st = matched_part.get("story") if isinstance(matched_part.get("story"), dict) else {}
@@ -1635,10 +1681,10 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], spli
         st_id = str(st.get("id") or "")
         if _title_key(title) in existing_titles or (st_id and st_id.lower() in existing_story_ids):
             continue
-        slug = _part_slug(title)
-        job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}", 2
-        while (folder / f"{job_id}.json").exists() or any(job_id == m[0] for m in made):
-            job_id, n = f"{now:%Y%m%d-%H%M%S}-slice-{slug}-{n}", n + 1
+        base_id = _stable_slice_id(parent_id, st_id, title)
+        job_id, n = base_id, 2
+        while ((folder / f"{job_id}.json").exists() or any(job_id == m[0] for m in made)):
+            job_id, n = f"{base_id}-{n}", n + 1
         criteria = st.get("acceptance_criteria") or []
         description = (f"# Deferred Slice: {title}\n\n{part['summary']}\n\n"
                        + ("Done when:\n" + "".join(f"- {c}\n" for c in criteria) + "\n" if criteria else "")

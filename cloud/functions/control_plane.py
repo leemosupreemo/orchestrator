@@ -1037,9 +1037,11 @@ class ControlPlane:
 
     def _primary_view(self, record: dict[str, Any], asking: str) -> dict[str, Any]:
         holder = self.store.get("machines", record["machine_id"]) or {}
-        return {"you": record["machine_id"] == asking,
+        epoch = int(record.get("epoch") or 1)
+        return {"you": record["machine_id"] == asking, "epoch": epoch,
                 "primary": {"machine_id": record["machine_id"], "name": holder.get("name", ""), "since": record.get("since", 0),
-                            "online": self.now() - (holder.get("last_seen") or 0) < ONLINE_WINDOW, "running": holder.get("running", 0)}}
+                            "epoch": epoch, "online": self.now() - (holder.get("last_seen") or 0) < ONLINE_WINDOW,
+                            "running": holder.get("running", 0)}}
 
     def primary(self, auth_header: str, body: dict[str, Any]) -> dict[str, Any]:
         """Which computer is primary for a project. The first computer to ask becomes it, and so does any computer asking
@@ -1065,6 +1067,10 @@ class ControlPlane:
         doc_id, project = self._primary_doc(machine["owner_uid"], body)
 
         def claim(existing: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+            expected_epoch = body.get("expected_epoch")
+            current_epoch = int((existing or {}).get("epoch") or 0)
+            if isinstance(expected_epoch, int) and not isinstance(expected_epoch, bool) and expected_epoch != current_epoch:
+                raise ControlError(f"Primary ownership changed (epoch {current_epoch} != {expected_epoch}). Refresh and try again.", 409)
             if existing and existing["machine_id"] != machine_id:
                 holder = self.store.get("machines", existing["machine_id"])
                 if holder and self.now() - (holder.get("last_seen") or 0) < ONLINE_WINDOW and holder.get("running", 0) > 0:

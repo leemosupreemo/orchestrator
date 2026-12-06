@@ -236,7 +236,7 @@ def review_failures(verdict: dict[str, Any], wanted: list[str], expected_ids: li
         why.append("some criteria lacked verification evidence")
     met_lines = [str(m) for m in (verdict.get("met_criteria") or [])]
     ids = expected_ids if expected_ids is not None else (verdict.get("expected_ids") if isinstance(verdict.get("expected_ids"), list) else None)
-    if ids and any(re.search(r"\b(?:AC|R)-\d+\b", line, re.I) for line in met_lines):
+    if ids:
         missing_ids = [
             cid for cid in ids
             if cid and not any(re.search(rf"\b{re.escape(str(cid))}\b", line, re.I) for line in met_lines)
@@ -259,7 +259,8 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     if not out or not out["parts_complete"] or out["gaps"]:
         return {"result": "not_ready", "reason": (out or {}).get("headline") or "This job has no parts."}
     started = now()
-    write_json(path, {**read_json(path), "outcome_verification": {"result": "running", "at": started}})
+    from orchestrator import private_files
+    private_files.update_json(path, lambda cur: {**cur, "outcome_verification": {"result": "running", "at": started}})
     parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and p.get("status") == job_parts.COMPLETE]
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
@@ -279,9 +280,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
                       error=results.get("error"), review=verdict,
                       result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review else "failed")
     record["finished_at"] = now()
-    latest = read_json(path)  # the job may have changed while this ran: change only the record
-    latest["outcome_verification"] = record
-    write_json(path, latest)
+    private_files.update_json(path, lambda latest: {**latest, "outcome_verification": record})
     return record
 
 

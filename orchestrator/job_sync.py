@@ -59,7 +59,10 @@ EXTRA_JOB_FIELDS = (
 
 
 PRESENTATION_ONLY_FIELDS = frozenset({
-    "raw_input", "description", "prompt", "experience_versions", "linked_logs", "intake_measures",
+    "experience_versions", "linked_logs", "intake_measures",
+})
+TRANSIENT_LOCAL_KEYS = frozenset({
+    "worker_pid", "worker_host", "waiting_for", "active_run", "moved_to", "moved_at",
 })
 
 
@@ -79,7 +82,10 @@ def _trim_extra(value: Any) -> Any:
 
 
 def _canonical(entry: dict[str, Any]) -> str:
-    return json.dumps({k: v for k, v in entry.items() if k not in IGNORED_IN_COMPARISON}, sort_keys=True, default=str)
+    cleaned = {k: v for k, v in entry.items() if k not in IGNORED_IN_COMPARISON}
+    if isinstance(cleaned.get("authoritative_job"), dict):  # the same minute-by-minute fields are noise inside the full record
+        cleaned["authoritative_job"] = {k: v for k, v in cleaned["authoritative_job"].items() if k not in IGNORED_IN_COMPARISON}
+    return json.dumps(cleaned, sort_keys=True, default=str)
 
 
 def _rank(entry: dict[str, Any]) -> tuple[int, str]:
@@ -120,6 +126,10 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
         }
         if extra:
             entry["extra"] = extra
+        entry["authoritative_job"] = _trim_extra({
+            k: v for k, v in job.items()
+            if k not in PRESENTATION_ONLY_FIELDS and k not in TRANSIENT_LOCAL_KEYS and not str(k).startswith("_")
+        })
         brief_path = runtime / "output" / path.stem / "brief.md"
         if brief_path.is_file():
             try:
@@ -399,26 +409,35 @@ def shared_job_record(root: Path, job_id: str) -> dict[str, Any] | None:
     tasks = entry.get("tasks") if isinstance(entry.get("tasks"), list) else []
     extra = entry.get("extra") if isinstance(entry.get("extra"), dict) else {}
     record = entry.get("record") if isinstance(entry.get("record"), dict) else {}
-    doc: dict[str, Any] = {
-        **record,
-        **extra,
-        "job_id": job_id,
-        "title": str(entry.get("title") or job_id),
-        "type": entry.get("type") or record.get("type") or "feature",
-        "status": status,
-        "branch": entry.get("branch"),
-        "base_branch": entry.get("base_branch") or "main",
-        "issue_number": entry.get("issue_number"),
-        "pr_number": entry.get("pr_number"),
-        "updated_at": entry.get("updated_at"),
-        "created_at": entry.get("created_at"),
-        "completed_task_indices": entry.get("completed_task_indices") or [],
-        "plan": {
-            **(record.get("plan") if isinstance(record.get("plan"), dict) else {}),
-            "summary": entry.get("summary") or (record.get("plan") or {}).get("summary") or "",
-            "tasks": tasks,
-        },
-    }
+    auth_job = entry.get("authoritative_job") if isinstance(entry.get("authoritative_job"), dict) else None
+    if auth_job is not None:
+        doc = {
+            **extra,
+            **auth_job,
+            "job_id": job_id,
+            "status": status,
+        }
+    else:
+        doc = {
+            **record,
+            **extra,
+            "job_id": job_id,
+            "title": str(entry.get("title") or job_id),
+            "type": entry.get("type") or record.get("type") or "feature",
+            "status": status,
+            "branch": entry.get("branch"),
+            "base_branch": entry.get("base_branch") or "main",
+            "issue_number": entry.get("issue_number"),
+            "pr_number": entry.get("pr_number"),
+            "updated_at": entry.get("updated_at"),
+            "created_at": entry.get("created_at"),
+            "completed_task_indices": entry.get("completed_task_indices") or [],
+            "plan": {
+                **(record.get("plan") if isinstance(record.get("plan"), dict) else {}),
+                "summary": entry.get("summary") or (record.get("plan") or {}).get("summary") or "",
+                "tasks": tasks,
+            },
+        }
     if isinstance(entry.get("verification"), dict):
         doc["verification"] = entry["verification"]
     if entry.get("brief_md"):

@@ -81,11 +81,37 @@ def refresh_yolo(job: dict[str, Any], job_path: Path) -> bool:
     return bool(job.get("is_yolo") or job.get("yolo"))
 
 
+EXTERNAL_JOB_KEYS = (
+    "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
+    "outcome_verification", "merge_confirmed", "restored_at",
+    "discovered_in", "follow_up_to", "supersedes", "intake_measures",
+)
+
+
+class OwnershipTransferredError(RuntimeError):
+    """Raised when a job's ownership moved or its owner_epoch advanced on disk while this worker ran."""
+
+
 def write_json(path: Path, data: Any) -> None:
-    """Save as usual, except a job's YOLO switch: what the file says wins, so this worker's older copy of the job doesn't
-    undo a change made in the app while it ran."""
+    """Atomically save `data` under an exclusive advisory lock for job files, preserving concurrent external UI/sync fields
+    and fencing against ownership transfer (`moved_to` or higher `owner_epoch`)."""
     if isinstance(data, dict) and path.parent.name == "jobs" and path.is_file():
-        refresh_yolo(data, path)
+        from orchestrator import account, private_files
+
+        def _merge(on_disk: dict[str, Any]) -> dict[str, Any]:
+            disk_epoch = account.job_epoch(on_disk)
+            mem_epoch = account.job_epoch(data)
+            if (on_disk.get("moved_to") and not data.get("moved_to")) or disk_epoch > mem_epoch:
+                raise OwnershipTransferredError(
+                    f"Ownership transferred while worker ran (moved_to={on_disk.get('moved_to')!r}, epoch={disk_epoch} > {mem_epoch})."
+                )
+            for key in EXTERNAL_JOB_KEYS:
+                if key in on_disk:
+                    data[key] = on_disk[key]
+            return data
+
+        private_files.update_json(path, _merge)
+        return
     _write_json(path, data)
 
 def is_process_running(pid: int) -> bool:
@@ -2280,6 +2306,10 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             if followup_ans:
                 trigger_followup_iteration(job_path, job, followup_ans)
                 return
+
+    except OwnershipTransferredError as e:
+        print(f"\n⏹️  {e} Stopping without modifying the job or repository.", flush=True)
+        return
 
     except BuilderClarificationNeeded as e:
         print("\n" + "!"*60)
