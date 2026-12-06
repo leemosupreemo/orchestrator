@@ -30,35 +30,44 @@ def _text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()[:MAX_TEXT]
 
 
-def criteria(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """[{"text", "person"}] for the job: spec criteria, requirements that came from the person's feedback, and the plan's list.
-    `person` is true when the person asked for it. Distinct by wording, the person's own first, capped."""
+def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[dict[str, Any]]:
+    """[{"id", "text", "person"}] for the job: spec criteria, requirements that came from the person's feedback, and the plan's list.
+    `person` is true when the person asked for it. Distinct by wording, the person's own first."""
     found: dict[str, dict[str, Any]] = {}
 
-    def add(text: Any, person: bool) -> None:
+    def add(text: Any, person: bool, cid: Any = None) -> None:
         clean = _text(text)
         key = clean.lower()
         if not clean or key in GENERIC:
             return
+        clean_id = str(cid).strip() if cid else ""
         if key in found:
             found[key]["person"] = found[key]["person"] or person
+            if clean_id and not found[key].get("id"):
+                found[key]["id"] = clean_id
         else:
-            found[key] = {"text": clean, "person": person}
+            found[key] = {"id": clean_id, "text": clean, "person": person}
 
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
     for item in spec.get("acceptance_criteria") or []:
         if isinstance(item, dict):
-            add(item.get("text"), item.get("provenance") == "explicit" or item.get("source") in PERSON_SOURCES)
+            add(item.get("text"), item.get("provenance") == "explicit" or item.get("source") in PERSON_SOURCES, item.get("id"))
         else:
             add(item, False)
     for item in spec.get("functional_requirements") or []:
         if isinstance(item, dict) and item.get("source") == "user_experience_feedback":
-            add(item.get("text"), True)
+            add(item.get("text"), True, item.get("id"))
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     for item in plan.get("acceptance_criteria") or []:
-        add(item.get("text") if isinstance(item, dict) else item, False)
+        if isinstance(item, dict):
+            add(item.get("text"), False, item.get("id"))
+        else:
+            add(item, False)
     ordered = sorted(found.values(), key=lambda c: not c["person"])  # stable: the person's own first
-    return ordered[:MAX_CRITERIA]
+    for idx, item in enumerate(ordered, 1):
+        if not item.get("id"):
+            item["id"] = f"AC-{idx}"
+    return ordered if limit is None else ordered[:limit]
 
 
 def block(job: dict[str, Any]) -> str:
@@ -66,7 +75,7 @@ def block(job: dict[str, Any]) -> str:
     items = criteria(job)
     if not items:
         return ""
-    lines = [f"- {'[asked for by the person] ' if c['person'] else ''}{c['text']}" for c in items]
+    lines = [f"- [{c['id']}] {'[asked for by the person] ' if c['person'] else ''}{c['text']}" for c in items]
     return ("Acceptance criteria for this job. The work is only done when the change itself meets each one; passing tests "
             "does not satisfy them:\n" + "\n".join(lines) + "\n")
 

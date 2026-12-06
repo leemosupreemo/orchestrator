@@ -342,39 +342,57 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         self.assertFalse(ok)
         self.assertIn("lacked verification evidence", why)
 
-        # Similar-but-distinct criteria must not false-match each other
+        # Similar-but-distinct criteria (85.7% word overlap) must not false-match each other
         similar = review_ready.parse_review_outcome(
             "## Acceptance criteria\n"
-            "- NPC spawns are within zone bounds: MET (checked manifest)\n"
+            "- [AC-1] NPC spawns are within valid zone bounds: MET (checked manifest)\n"
             "## Verdict\nAPPROVE\n",
             expected_criteria=[
-                "NPC spawns are within zone bounds.",
-                "NPC spawns are within the valid height range.",
+                {"id": "AC-1", "text": "NPC spawns are within valid zone bounds."},
+                {"id": "AC-2", "text": "NPC spawns are within valid height bounds."},
             ],
         )
         self.assertEqual(len(similar["criteria_evidence"]["met"]), 1)
         self.assertTrue(similar["missing_evidence"])
-        self.assertTrue(any("valid height range" in u for u in similar["criteria_evidence"]["unverified"]))
+        self.assertTrue(any("AC-2" in u for u in similar["criteria_evidence"]["unverified"]))
+
+        # >12 criteria are preserved when limit=None for authoritative verification
+        from orchestrator import acceptance
+        many = acceptance.criteria({"plan": {"acceptance_criteria": [f"Criterion {i}" for i in range(15)]}}, limit=None)
+        self.assertEqual(len(many), 15)
+        self.assertEqual(many[14]["id"], "AC-15")
 
         from orchestrator.scripts import final_check
         fc_reasons = final_check.review_failures({"verdict": "approve", "met_criteria": ["A"], "missing_evidence": True}, ["A"])
         self.assertTrue(any("lacked verification evidence" in r for r in fc_reasons))
 
-        # _maybe_auto_schedule_yolo records valid approval without calling nonexistent oversight.is_approved
+        # _maybe_auto_schedule_yolo must NOT fabricate architect approval when verification is absent
         from orchestrator.scripts import job_actions
         with tempfile.TemporaryDirectory() as tmp:
-            jpath = Path(tmp) / "j-yolo.json"
+            jpath = Path(tmp) / "j-yolo-unverified.json"
             jpath.write_text(json.dumps({
-                "job_id": "j-yolo", "status": "planned", "yolo": True, "verification_required": True,
+                "job_id": "j-yolo-unverified", "status": "planned", "yolo": True, "verification_required": True,
                 "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}]},
             }), encoding="utf-8")
             with unittest.mock.patch.object(job_actions, "ROOT", Path(tmp)), \
                  unittest.mock.patch.object(job_actions, "run_script", return_value=0):
-                rc = job_actions._maybe_auto_schedule_yolo(jpath)
+                job_actions._maybe_auto_schedule_yolo(jpath)
+            saved_unverified = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertNotEqual(oversight.dispatch_block(saved_unverified, Path(tmp)), "")
+
+            jpath_ok = Path(tmp) / "j-yolo-verified.json"
+            job_ok = {
+                "job_id": "j-yolo-verified", "status": "planned", "yolo": True, "verification_required": True,
+                "plan": {"tasks": [{"title": "T1", "description": "D", "acceptance_criteria": ["AC1"]}]},
+            }
+            job_ok["verification"] = {"status": "approved", "round": 1, "fingerprint": oversight.job_fingerprint(job_ok, Path(tmp)), "fingerprint_version": oversight.FINGERPRINT_VERSION}
+            jpath_ok.write_text(json.dumps(job_ok), encoding="utf-8")
+            with unittest.mock.patch.object(job_actions, "ROOT", Path(tmp)), \
+                 unittest.mock.patch.object(job_actions, "run_script", return_value=0):
+                rc = job_actions._maybe_auto_schedule_yolo(jpath_ok)
             self.assertEqual(rc, 0)
-            saved = json.loads(jpath.read_text(encoding="utf-8"))
-            self.assertTrue(saved["approved"])
-            self.assertEqual(oversight.dispatch_block(saved, Path(tmp)), "")
+            saved_ok = json.loads(jpath_ok.read_text(encoding="utf-8"))
+            self.assertEqual(oversight.dispatch_block(saved_ok, Path(tmp)), "")
 
 
 if __name__ == "__main__":

@@ -98,7 +98,7 @@ def verification_warnings(job: dict, root: Path) -> list[str]:
     return warnings
 
 
-def parse_review_outcome(review: str, expected_criteria: list[str] | None = None) -> dict[str, Any]:
+def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, Any]] | None = None) -> dict[str, Any]:
     """Parse structured reviewer markdown (`## Blockers`, `## Acceptance criteria`, `## Verdict`) for gating."""
     text = str(review or "")
     sections: dict[str, list[str]] = {}
@@ -144,37 +144,32 @@ def parse_review_outcome(review: str, expected_criteria: list[str] | None = None
         def _norm(s: str) -> str:
             return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
-        def _tokens(s: str) -> set[str]:
-            return {w for w in re.findall(r"[a-z0-9]{3,}", s.lower())}
-
-        def _matches(crit: str, line: str) -> bool:
+        def _matches(cid: str, crit: str, line: str) -> bool:
+            if cid and re.search(rf"\b{re.escape(cid)}\b", line, re.I):
+                return True
             cn = _norm(crit)
             ln = _norm(line)
-            if not cn or not ln:
-                return False
-            if cn in ln:
-                return True
-            ct = _tokens(crit)
-            lt = _tokens(line)
-            return bool(ct and lt and (len(ct & lt) / len(ct)) >= 0.8)
+            return bool(cn and ln and cn in ln)
 
         dedup_met: list[str] = []
         mapped_unmet = list(unmet_criteria)
         mapped_unverified = list(unverified_criteria)
-        for crit in expected_criteria:
-            c_str = str(crit or "").strip()
-            if not c_str:
+        for item in expected_criteria:
+            cid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
+            c_str = str(item.get("text") if isinstance(item, dict) else item or "").strip()
+            if not c_str and not cid:
                 continue
-            in_met = [l for l in met_criteria if _matches(c_str, l)]
-            in_unmet = [l for l in unmet_criteria if _matches(c_str, l)]
-            in_unverified = [l for l in unverified_criteria if _matches(c_str, l)]
+            in_met = [l for l in met_criteria if _matches(cid, c_str, l)]
+            in_unmet = [l for l in unmet_criteria if _matches(cid, c_str, l)]
+            in_unverified = [l for l in unverified_criteria if _matches(cid, c_str, l)]
             if in_met and in_unmet:
                 # Contradictory evidence counts as unmet, never met.
                 continue
             if in_met:
                 dedup_met.append(in_met[0])
             elif not in_unmet and not in_unverified:
-                mapped_unverified.append(f"Omitted criterion: {c_str}")
+                label = f"{cid}: {c_str}" if cid else c_str
+                mapped_unverified.append(f"Omitted criterion: {label}")
         met_criteria = dedup_met
         unmet_criteria = mapped_unmet
         unverified_criteria = mapped_unverified
@@ -313,7 +308,7 @@ Diff:
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    expected = [c["text"] for c in acceptance.criteria(job)] if (args.job_file and isinstance(job, dict)) else []
+    expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
     outcome = parse_review_outcome(review, expected_criteria=expected or None)
     if ux_findings and not outcome.get("needs_changes"):
         outcome["needs_changes"] = [
