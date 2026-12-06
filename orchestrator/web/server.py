@@ -1017,6 +1017,11 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         numbered = job_parts.numbers(parent)
         summary["part_of"] = {"id": above, "title": parent.get("title") or above,
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
+    if job_parts.has_parts(job):
+        if any(find(pid) is None for pid in job_parts.part_ids(job)):
+            from orchestrator import living_spec
+            living_spec.reconcile_missing_parts(runtime_dir(root), job)
+            find = job_lineage.finder(runtime_dir(root))
     if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
         from orchestrator import oversight
@@ -2700,7 +2705,18 @@ def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | 
         seen.add(job_id)
         job_path = resolve_job_path(root, job_id)
         job = read_json_file(job_path)
-        for child_id in dict.fromkeys(list(job.get("deferred_job_ids") or []) + list(job.get("subtask_job_ids") or [])):
+        from orchestrator import job_lineage
+        child_ids = list(dict.fromkeys(list(job.get("deferred_job_ids") or []) + list(job.get("subtask_job_ids") or [])))
+        for cand_path in sorted(active_dir.glob("*.json")):
+            if cand_path.stem == job_id or cand_path.stem in seen:
+                continue
+            try:
+                cand = read_json_file(cand_path)
+            except Exception:
+                continue
+            if job_lineage.parent_id(cand) == job_id or cand.get("deferred_from") == job_id:
+                child_ids.append(cand_path.stem)
+        for child_id in dict.fromkeys(child_ids):
             cid = str(child_id or "")
             if cid and cid not in seen and (active_dir / f"{cid}.json").is_file():
                 queue.append(cid)

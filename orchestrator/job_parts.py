@@ -354,8 +354,9 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
                          "serves": True, "decided": True})
             continue
         if part is None:  # named but not found (deleted, or not synced here yet): still required, never dropped
-            rows.append({"id": pid, "number": numbered.get(pid), "title": pid, "state": "missing",
-                         "label": "This part can't be found. Restore it, or set its work aside on purpose.",
+            from orchestrator import living_spec
+            rows.append({"id": pid, "number": numbered.get(pid), "title": living_spec.missing_part_title(job, pid), "state": "missing",
+                         "label": "Part can't be found — restore or set aside.",
                          "waits_for": [], "own": False, "serves": True})
             continue
         st = state(part, find, numbered, own_label(part), now, _seen=_seen, own=part is job)

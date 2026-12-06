@@ -215,6 +215,6 @@ console.log(JSON.stringify(vm.runInContext('partsSectionHtml(arg)', Object.assig
         html = json.loads(subprocess.run(["node", "-e", script, str(app), json.dumps(out)], capture_output=True, text=True, check=True).stdout)
         self.assertIn("Part 5 · gone", html)
         self.assertNotIn('href="#/jobs/gone"', html)
-        self.assertIn('<span class="pill attention">This part can&#39;t be found', html.replace("'", "&#39;"))
+        self.assertIn('<span class="pill attention">Part can&#39;t be found', html.replace("'", "&#39;"))
         self.assertIn("these parts wait for each other", html)
         self.assertIn("In progress · 2 of 5 parts complete", html)

@@ -5568,7 +5568,7 @@ function subjobIdsFor(ids) {
   const kids = new Map();
   for (const j of (state.jobs || [])) {
     if (!j || j.archived) continue;
-    const pid = typeof homeParentId === "function" ? homeParentId(j) : (j.parent_job_id || j.part_of?.id || "");
+    const pid = (typeof homeParentId === "function" ? homeParentId(j) : "") || j.parent_job_id || j.deferred_from || j.part_of?.id || "";
     if (pid) kids.set(pid, [...(kids.get(pid) || []), j.id]);
   }
   const out = [], seen = new Set(roots), queue = [...roots];

@@ -3751,6 +3751,17 @@ def archive_job(job: dict[str, Any], status: str = "completed"):
     
     import shutil
     shutil.move(str(path_to_save), str(archive_path))
+    if status == "discarded" and job.get("job_id"):
+        parent_id = str(job["job_id"])
+        child_ids = {str(c) for c in (job.get("deferred_job_ids") or []) + (job.get("subtask_job_ids") or []) if c}
+        for cand_path in sorted(Path(path_to_save).parent.glob("*.json")):
+            try:
+                cand = read_json(cand_path)
+            except Exception:
+                continue
+            if cand_path.stem in child_ids or cand.get("parent_job_id") == parent_id or cand.get("deferred_from") == parent_id:
+                cand["_path"] = str(cand_path)
+                archive_job(cand, status="discarded")
     return archive_path
 
 def handle_cleanup_closed(silent: bool = False, confirm: bool = True):

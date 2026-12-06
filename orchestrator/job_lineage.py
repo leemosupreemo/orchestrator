@@ -122,10 +122,38 @@ def finder(runtime: Path) -> Callable[[str], dict[str, Any] | None]:
         replaced.update({str(j["replaces"]): j for j in loaded.values() if j.get("replaces")})
         loaded.setdefault("", {})  # marks it loaded
 
+    def _from_synced(job_id: str) -> dict[str, Any] | None:
+        if not SAFE_ID.fullmatch(job_id or ""):
+            return None
+        repo = Path(runtime).parent
+        if not (repo / ".git").exists():
+            return None
+        try:
+            from orchestrator import state_ref
+            if not state_ref.sharing(repo, "jobs"):
+                return None
+            head = state_ref.fetched(repo)
+            if not head:
+                return None
+            raw = state_ref.read(repo, head, f"jobs/{job_id}.json")
+            if not raw:
+                return None
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                loaded[job_id] = data
+                if data.get("replaces"):
+                    replaced[str(data["replaces"])] = data
+                return data
+        except Exception:
+            return None
+        return None
+
     def find_job(job_id: str) -> dict[str, Any] | None:
         if not loaded:
             load()
-        return (loaded.get(job_id) or replaced.get(job_id)) if job_id else None
+        if not job_id:
+            return None
+        return loaded.get(job_id) or replaced.get(job_id) or _from_synced(job_id)
     return find_job
 
 

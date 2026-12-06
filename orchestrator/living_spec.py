@@ -1308,9 +1308,10 @@ def to_markdown(spec: dict[str, Any], risk_result: dict[str, Any] | None = None)
 
 
 def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any]) -> bool:
-    """A waiting backlog job was planned as `planned`: the new job notes what it came from and the waiting one is removed.
-    The caller saves `planned`. False when there's no such waiting job, so anything else is left alone."""
-    path = Path(runtime) / "jobs" / f"{waiting_id}.json"
+    """A waiting backlog job was planned as `planned`: persist `planned` with its replacement lineage before removing
+    the waiting job so an interruption never orphans the parent's reference. False when there's no such waiting job."""
+    runtime = Path(runtime)
+    path = runtime / "jobs" / f"{waiting_id}.json"
     try:
         waiting = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1323,6 +1324,9 @@ def replace_waiting_job(runtime: Path, waiting_id: str, planned: dict[str, Any])
             planned[key] = waiting[key]
     if waiting.get("external_links"):
         planned["external_links"] = waiting["external_links"]
+    new_id = str(planned.get("job_id") or "").strip()
+    if new_id and new_id != waiting_id:
+        private_files.write_json(runtime / "jobs" / f"{new_id}.json", planned, indent=2)
     path.unlink(missing_ok=True)
     return True
 
@@ -1359,6 +1363,115 @@ def _title_key(text: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
+def _part_slug(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")[:30] or "slice"
+
+
+def missing_part_title(parent_job: dict[str, Any], pid: str) -> str:
+    """Best human-readable title for a missing part ID from `parent_job`'s spec/deferred parts, or `pid`."""
+    parts = deferred_parts(parent_job, split=bool(parent_job.get("split_parts")))
+    for part in parts:
+        slug = _part_slug(part["title"])
+        if f"-slice-{slug}" in str(pid or ""):
+            return part["title"]
+    return pid
+
+
+def reconcile_missing_parts(runtime: Path, parent_job: dict[str, Any]) -> list[str]:
+    """Attempt automatic recovery of missing child job references on `parent_job` without creating duplicates.
+    Checks local/archived/replaced/synced records first, then recreates missing waiting backlog slices from spec."""
+    runtime = Path(runtime)
+    ids = [str(x) for x in (parent_job.get("deferred_job_ids") or []) if x]
+    if not ids:
+        return []
+    from orchestrator import job_lineage
+    find = job_lineage.finder(runtime)
+    parent_id = str(parent_job.get("job_id") or "")
+    folder = runtime / "jobs"
+    aside = parent_job.get("parts_set_aside") if isinstance(parent_job.get("parts_set_aside"), dict) else {}
+
+    # Index existing children of this parent by normalized title and story id to prevent duplicates.
+    by_title: dict[str, str] = {}
+    by_story_id: dict[str, str] = {}
+    for scan_dir in (folder, folder / "archive"):
+        if not scan_dir.is_dir():
+            continue
+        for p in sorted(scan_dir.glob("*.json")):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if job_lineage.parent_id(rec) == parent_id or rec.get("deferred_from") == parent_id:
+                jid = str(rec.get("job_id") or p.stem)
+                if rec.get("title"):
+                    by_title.setdefault(_title_key(rec["title"]), jid)
+                st_id = str(((rec.get("story") or {}) if isinstance(rec.get("story"), dict) else {}).get("id") or "")
+                if st_id:
+                    by_story_id.setdefault(st_id.lower(), jid)
+
+    parts = deferred_parts(parent_job, split=bool(parent_job.get("split_parts")))
+    updated_ids: list[str] = []
+    changed = False
+    for pid in ids:
+        if pid in aside or find(pid) is not None:
+            updated_ids.append(pid)
+            continue
+        matched_part = None
+        for part in parts:
+            if f"-slice-{_part_slug(part['title'])}" in pid:
+                matched_part = part
+                break
+        # 1. Remap to an already-existing child with matching story id or title
+        remapped = None
+        if matched_part:
+            st = matched_part.get("story") if isinstance(matched_part.get("story"), dict) else {}
+            if st.get("id"):
+                remapped = by_story_id.get(str(st["id"]).lower())
+            if not remapped:
+                remapped = by_title.get(_title_key(matched_part["title"]))
+        if remapped:
+            updated_ids.append(remapped)
+            changed = True
+            continue
+        # 2. Recreate the missing waiting backlog record from the parent's decomposition spec
+        if matched_part and job_lineage.SAFE_ID.fullmatch(pid):
+            folder.mkdir(parents=True, exist_ok=True)
+            criteria = (matched_part.get("story") or {}).get("acceptance_criteria") or []
+            title = matched_part["title"]
+            description = (
+                f"# Deferred Slice: {title}\n\n{matched_part['summary']}\n\n"
+                + ("Done when:\n" + "".join(f"- {c}\n" for c in criteria) + "\n" if criteria else "")
+                + f"Deferred from job `{parent_id}` ({parent_job.get('title')}).\n"
+            )
+            now_s = datetime.now().isoformat(timespec="seconds")
+            record = {
+                "job_id": pid,
+                "type": "epic",
+                "title": title,
+                "summary": matched_part["summary"],
+                "status": "backlog",
+                "parent_job_id": parent_id,
+                "deferred_from": parent_id,
+                "feature": parent_job.get("feature") or None,
+                "description": description,
+                "external_links": list(parent_job.get("external_links") or []),
+                "created_at": now_s,
+                "updated_at": now_s,
+            }
+            if matched_part.get("story"):
+                record["story"] = matched_part["story"]
+            private_files.write_json(folder / f"{pid}.json", record, indent=2)
+            by_title.setdefault(_title_key(title), pid)
+            updated_ids.append(pid)
+            continue
+        updated_ids.append(pid)
+    if changed:
+        parent_job["deferred_job_ids"] = list(dict.fromkeys(updated_ids))
+    return parent_job.get("deferred_job_ids") or []
+
+
 def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], split: bool = False) -> list[str]:
     """Turn the parts a job leaves for later (`deferred_parts`) into waiting backlog jobs (`status: "backlog"`), each
     linked to the job (`parent_job_id`, and `deferred_from` for computers that predate it), carrying its story and the
@@ -1369,6 +1482,7 @@ def create_deferred_backlog_jobs(runtime: Path, parent_job: dict[str, Any], spli
     and sit ready in the Backlog filter until the person chooses to plan them.
     """
     runtime = Path(runtime)
+    reconcile_missing_parts(runtime, parent_job)
     parts = deferred_parts(parent_job, split)
     if not parts:
         return []

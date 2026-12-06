@@ -737,6 +737,93 @@ class ConsolidationWorkflowTests(unittest.TestCase):
         self.assertEqual(obj_job["supervision_events"][-1]["trigger"], "scope_expansion")
         self.assertEqual(obj_job["supervision_events"][-1]["decision"], "stop")
 
+    def test_archiving_parent_archives_all_children(self):
+        from orchestrator.web import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jdir = root / ".orchestrator" / "jobs"
+            jdir.mkdir(parents=True)
+            (jdir / "parent-1.json").write_text(json.dumps({"job_id": "parent-1", "title": "Parent", "status": "planned"}), encoding="utf-8")
+            (jdir / "story-2.json").write_text(json.dumps({"job_id": "story-2", "title": "story-2", "status": "backlog", "parent_job_id": "parent-1"}), encoding="utf-8")
+            (jdir / "story-3.json").write_text(json.dumps({"job_id": "story-3", "title": "story-3", "status": "backlog", "deferred_from": "parent-1"}), encoding="utf-8")
+
+            archived = server.archive_jobs(root, ["parent-1"], running=set())
+            self.assertEqual(set(archived), {"parent-1", "story-2", "story-3"})
+            self.assertFalse((jdir / "story-2.json").exists())
+            self.assertFalse((jdir / "story-3.json").exists())
+            self.assertTrue((jdir / "archive" / "story-2.json").is_file())
+            self.assertTrue((jdir / "archive" / "story-3.json").is_file())
+
+    def test_missing_parts_resolution_replacement_and_reconciliation(self):
+        from orchestrator import job_lineage, job_parts, living_spec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            rt = repo / ".orchestrator"
+            jdir = rt / "jobs"
+            jdir.mkdir(parents=True)
+
+            # 1. Crash-safe replacement persists planned job before deleting waiting record
+            waiting_id = "20261206-120000-slice-spawn-gate"
+            (jdir / f"{waiting_id}.json").write_text(json.dumps({
+                "job_id": waiting_id, "status": "backlog", "parent_job_id": "parent-1",
+                "story": {"id": "story-2", "title": "Spawn gate", "covers": ["R-2"]},
+            }), encoding="utf-8")
+            planned = {"job_id": "20261206-120100-feature-2", "status": "planned", "title": "Spawn gate"}
+            self.assertTrue(living_spec.replace_waiting_job(rt, waiting_id, planned))
+            self.assertFalse((jdir / f"{waiting_id}.json").exists())
+            saved_planned = json.loads((jdir / "20261206-120100-feature-2.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved_planned["replaces"], waiting_id)
+            self.assertEqual(saved_planned["parent_job_id"], "parent-1")
+            self.assertEqual(job_lineage.finder(rt)(waiting_id)["job_id"], "20261206-120100-feature-2")
+
+            # 2. Automatic reconciliation recreates missing waiting part from spec without duplicates
+            parent = {
+                "job_id": "parent-2", "title": "World update", "status": "completed",
+                "deferred_job_ids": ["20261206-120500-slice-npc-spawns"],
+                "spec": {
+                    "functional_requirements": [{"id": "R-1", "text": "Textures"}, {"id": "R-2", "text": "NPC spawns"}],
+                    "ready_story": {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
+                    "stories": [
+                        {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
+                        {"id": "story-2", "title": "NPC spawns", "summary": "Add NPC spawns", "covers": ["R-2"]},
+                    ],
+                },
+            }
+            reconciled = living_spec.reconcile_missing_parts(rt, parent)
+            self.assertEqual(reconciled, ["20261206-120500-slice-npc-spawns"])
+            self.assertTrue((jdir / "20261206-120500-slice-npc-spawns.json").is_file())
+            # Running again does not duplicate
+            self.assertEqual(living_spec.reconcile_missing_parts(rt, parent), ["20261206-120500-slice-npc-spawns"])
+
+            # 3. Unified finder resolves synced parts from state_ref when absent locally
+            (repo / ".git").mkdir()
+            synced_payload = json.dumps({"job_id": "synced-part-1", "title": "Synced Part", "status": "completed"}).encode("utf-8")
+            with unittest.mock.patch("orchestrator.state_ref.sharing", return_value=True), \
+                 unittest.mock.patch("orchestrator.state_ref.fetched", return_value="deadbeef"), \
+                 unittest.mock.patch("orchestrator.state_ref.read", return_value=synced_payload):
+                found_synced = job_lineage.finder(rt)("synced-part-1")
+            self.assertIsNotNone(found_synced)
+            self.assertEqual(found_synced["title"], "Synced Part")
+
+            # 4. Unrecoverable missing part keeps human-readable title and blocks completion
+            parent_unrec = {
+                "job_id": "parent-3", "title": "World update", "status": "completed",
+                "deferred_job_ids": ["20261206-120500-slice-npc-spawns"],
+                "spec": {
+                    "ready_story": {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
+                    "stories": [
+                        {"id": "story-1", "title": "Textures", "covers": ["R-1"]},
+                        {"id": "story-2", "title": "NPC spawns", "summary": "Add NPC spawns", "covers": ["R-2"]},
+                    ],
+                },
+            }
+            out = job_parts.outcome(parent_unrec, lambda _id: None)
+            self.assertFalse(out["complete"])
+            self.assertEqual(out["parts"][0]["state"], "missing")
+            self.assertEqual(out["parts"][0]["title"], "NPC spawns")
+
 
 if __name__ == "__main__":
     unittest.main()
