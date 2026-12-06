@@ -1326,7 +1326,7 @@ def main(args_override: list[str] | None = None) -> None:
                 size_reasons = plan_size.measure(plan)["reasons"] if (slices_matter and check_size) else []
                 slice_problems = slice_check.problems(plan) if slices_matter else []
                 unowned_reqs: list[dict] = []
-                if isinstance(spec, dict) and spec.get("requirements"):
+                if isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
                     try:
                         from orchestrator import job_parts
                         preview = job_parts.preview({
@@ -1405,7 +1405,7 @@ def main(args_override: list[str] | None = None) -> None:
                         plan.pop("slice_warnings", None)
                 return plan, llm_output, actual_planner
 
-            if (needs_test_cases or slices_matter or (isinstance(spec, dict) and spec.get("requirements"))) and not clarification:
+            if (needs_test_cases or slices_matter or (isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")))) and not clarification:
                 plan, llm_output, actual_planner = enforce_plan_quality(plan, llm_output, actual_planner, check_size=True)
 
             # --- VERIFICATION STEP --- (architectural oversight slice 1: docs/superpowers/specs/2026-12-01-architectural-oversight-design.md)

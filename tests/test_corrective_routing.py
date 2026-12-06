@@ -283,6 +283,13 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         for expected in ("Why work stopped", "What affects recovery", "AI usage limit reached", "Machine eligibility restricted"):
             self.assertIn(expected, html)
 
+    def test_unknown_review_verdict_fails_closed(self):
+        from orchestrator.scripts import review_ready
+        outcome = review_ready.parse_review_outcome("The model rambled without a ## Verdict section.")
+        self.assertEqual(outcome["verdict"], "unknown")
+        self.assertTrue(outcome["needs_changes"])
+        self.assertIn("fail-closed", outcome["feedback"])
+
 
 if __name__ == "__main__":
     unittest.main()

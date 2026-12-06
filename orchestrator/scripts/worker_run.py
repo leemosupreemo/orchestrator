@@ -2081,8 +2081,19 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         job = read_json(job_path)
         review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
         if review_outcome.get("architectural"):
+            replan_attempts = int(job.get("architectural_replan_attempts") or 0)
+            if job.get("yolo") and replan_attempts < 1:
+                job["architectural_findings"] = list(review_outcome["architectural"])
+                job["architectural_replan_attempts"] = replan_attempts + 1
+                job["updated_at"] = now_iso()
+                write_json(job_path, job)
+                print("🤖 YOLO MODE: auto-replanning to address architectural review findings...", flush=True)
+                from orchestrator.scripts import job_actions
+                if job_actions.replan_from_review(job_path) == 0:
+                    return
+                job = read_json(job_path)
             # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
-            # back to planning with the reviewer's findings, and the person decides (also in YOLO: a change of approach is theirs).
+            # back to planning with the reviewer's findings, and the person decides.
             job["architectural_findings"] = list(review_outcome["architectural"])
             job["status"] = "human-needed"
             job["last_error"] = ("The review found the approach itself is wrong, so it wasn't patched: "

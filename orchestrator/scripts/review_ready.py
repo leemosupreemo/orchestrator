@@ -143,7 +143,7 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
     elif re.search(r"\bapprove\b", verdict_text, re.I):
         verdict = "approve"
 
-    needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria or architectural)
+    needs_changes = bool(verdict in ("request_changes", "") or has_blockers or unmet_criteria or architectural)
     parts: list[str] = []
     if has_blockers:
         parts.append("Review blockers:\n" + blockers_body[:800])
@@ -151,7 +151,9 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         parts.append("Unmet acceptance criteria:\n" + "\n".join(unmet_criteria)[:800])
     if architectural:
         parts.append("Architectural problems (re-plan, don't patch):\n" + "\n".join(f"- {a}" for a in architectural)[:800])
-    if not parts and needs_changes:
+    if not verdict and not parts:
+        parts.append("Review verdict was unrecognizable (fail-closed); re-review required.\n" + text[-600:])
+    elif not parts and needs_changes:
         parts.append("Review requested changes:\n" + text[-1000:])
     return {
         "verdict": verdict or "unknown",
@@ -259,9 +261,13 @@ Diff:
         ]
     if args.job_file:
         job = read_json(job_path)
+        from model_registry import get_model
+        builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
+        reviewer_family = getattr(get_model(str(actual_reviewer or "")), "family", None)
         job["actual_reviewer_used"] = actual_reviewer
         job["review_outcome"] = {
             **outcome,
+            "independent_review": bool(builder_family and reviewer_family and builder_family != reviewer_family),
             "review_file": str(out_path.relative_to(ROOT)) if out_path.is_relative_to(ROOT) else str(out_path),
         }
         model_outcomes.record(job, "reviewer", args.reviewer, actual_reviewer, "review_generated")
