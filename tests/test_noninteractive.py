@@ -143,7 +143,7 @@ class JobsNeverSendYouToTheConsoleTests(unittest.TestCase):
         plan = {"tasks": [{"title": "a"}, {"title": "b"}, {"title": "c"}]}
         part = ui.job_state({"type": "feature-plan", "status": "human-needed", "last_error": "Task 3 failed", "plan": plan, "completed_tasks": [0, 1]})
         self.assertEqual((part["label"], part["tone"], part["next"]["action"]), ("Partially complete", "attention", "resume"))
-        self.assertIn("Paused: 2 of 3 tasks done. It stopped with an error: Task 3 failed", part["reason"])
+        self.assertIn("Paused: 2 of 3 tasks done. Previous work is saved. Failed: Task 3 failed.", part["reason"])
         files = ui.job_state({"type": "bug-fix", "status": "human-needed", "last_error": "boom", "ai_modified_files": ["a.py", "b.py"], "ai_untracked_files": ["c.py"]})
         self.assertEqual((files["label"], files["next"]["action"]), ("Partially complete", "debug"))
         self.assertIn("3 files changed", files["reason"])

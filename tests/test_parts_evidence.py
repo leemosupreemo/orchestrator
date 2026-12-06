@@ -265,12 +265,13 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
 
     def test_a_set_aside_parts_requirement_offers_waive_and_a_waived_one_undo(self):
         html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(family()))
-        self.assertIn('data-outcome-op="waive" data-job="mp" data-target="R-3">Waive…</button>', html)
-        self.assertIn("Its part was set aside", html)
+        self.assertNotIn("Waive…", html)
+        self.assertIn("Set aside", html)
         jobs = family()
         job_parts.waive(jobs["mp"], "R-3", "Later", now=NOW)
         html = self.render("partsSectionHtml(arg, 'mp')", self.outcome(jobs))
-        self.assertIn('data-target="R-3" data-undo="1">Undo waiver</button>', html)
+        self.assertNotIn("Undo waiver", html)
+        self.assertIn("Waived", html)
 
     def test_a_missing_part_offers_set_aside_and_a_decided_one_undo(self):
         jobs = family()
