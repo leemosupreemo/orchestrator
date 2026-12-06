@@ -211,6 +211,13 @@ AUDIENCES: dict[str, dict[str, Any]] = {
 }
 
 
+CONTEXT_SUFFICIENCY_RULE = (
+    "Context sufficiency: inspect relevant existing implementations before proposing changes, prefer extending/reusing "
+    "existing capabilities over creating parallel ones, distinguish verified facts from assumptions and unknowns, "
+    "and never imply uninspected context was checked."
+)
+
+
 def context_block(root: Path, audience: str = "planner") -> str:
     """The filled-in sections, trimmed, with the rule that fits who is reading them. Empty until something is written."""
     cfg = AUDIENCES.get(audience) or AUDIENCES["planner"]
@@ -240,7 +247,7 @@ def context_block(root: Path, audience: str = "planner") -> str:
         listing = "\n".join(f"- {asset_folder(root, 'source') / Path(i['target']).name} ({i['label']})" for i in sources(text))
         attached = ("\n\n### Full source documents\nThe sections above summarise these. Read the part that matters when a detail isn't settled above; "
                     f"if a source and a summary disagree, say so instead of guessing.\n{listing}")
-    return f"\n\n## Product context (source of truth, `{document_path(root)}`)\n{cfg['rule']}\n\n" + "\n\n".join(blocks) + attached + "\n"
+    return f"\n\n## Product context (source of truth, `{document_path(root)}`)\n{cfg['rule']} {CONTEXT_SUFFICIENCY_RULE}\n\n" + "\n\n".join(blocks) + attached + "\n"
 
 
 # --------------------------------------------------------------------------- the document, its history and settings

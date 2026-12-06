@@ -137,16 +137,7 @@ def dispatch_block(job: dict[str, Any], root: Path | None = None, *, resuming: b
 # findings with severity and the parts they affect). A blocker holds only the parts it names; the person decides what
 # happens (proceed anyway, or revise the remaining plan); a clean "proceed" changes nothing. No new scheduler: the parts
 # loop starts it (scripts/checkpoint.py) as it starts final verification.
-CHECKPOINT_DECISIONS = ("proceed", "correct_implementation", "revise_remaining_plan", "request_evidence", "escalate", "redirect", "pause")
-SUPERVISORY_ACTIONS = {
-    "proceed": "continue",
-    "correct_implementation": "redirect",
-    "redirect": "redirect",
-    "revise_remaining_plan": "replan",
-    "request_evidence": "pause",
-    "pause": "pause",
-    "escalate": "escalate",
-}
+CHECKPOINT_DECISIONS = ("proceed", "correct_implementation", "revise_remaining_plan", "request_evidence", "escalate")
 SEVERITIES = ("blocker", "major", "minor")
 CHECKPOINT_MIN_PARTS = 3      # fewer parts: no checkpoint (no extra model call for small jobs)
 CHECKPOINT_STALE = 30 * 60    # a checkpoint that started this long ago and never finished may start again
@@ -228,66 +219,6 @@ def checkpoint_due(parent: dict[str, Any], find: Any, now: float | None = None, 
     if last["basis"] != checkpoint_basis(parent, find, root):
         return True
     return bool(last.get("unavailable")) and (time.time() if now is None else now) - _when(last.get("at")) >= CHECKPOINT_RETRY
-
-
-def should_trigger_progress_check(*, elapsed_without_progress_s: float = 0.0, repeated_failures: int = 0,
-                                  scope_files_added: int = 0, blocker: str = "") -> dict[str, Any]:
-    """Evaluate execution telemetry to decide whether a mid-run supervisory checkpoint is warranted."""
-    reasons: list[str] = []
-    if elapsed_without_progress_s >= 300:
-        reasons.append("prolonged_exploration")
-    if repeated_failures >= 2:
-        reasons.append("repeated_failures")
-    if scope_files_added >= 4:
-        reasons.append("scope_expansion")
-    if str(blocker or "").strip():
-        reasons.append("unexpected_blocker")
-    return {"trigger": bool(reasons), "reasons": reasons}
-
-
-def record_test_baseline(job: dict[str, Any], *, failed_tests: list[str] | set[str],
-                         passed_tests: list[str] | set[str] | None = None,
-                         env_fingerprint: str = "") -> dict[str, Any]:
-    """Record relevant preexisting test results on `job` before implementation."""
-    baseline = {
-        "failed": sorted({str(t) for t in failed_tests if str(t).strip()}),
-        "passed": sorted({str(t) for t in (passed_tests or []) if str(t).strip()}),
-        "fingerprint": str(env_fingerprint or ""),
-    }
-    job["test_baseline"] = baseline
-    return baseline
-
-
-def can_reuse_baseline(job: dict[str, Any], env_fingerprint: str) -> bool:
-    """Reuse existing baseline results when relevant code and environment remain unchanged."""
-    baseline = job.get("test_baseline")
-    return isinstance(baseline, dict) and bool(env_fingerprint) and baseline.get("fingerprint") == env_fingerprint
-
-
-def diff_test_baseline(baseline: dict[str, Any] | None, current_failed: list[str] | set[str]) -> dict[str, list[str]]:
-    """Separate preexisting baseline failures from newly introduced regressions."""
-    pre = set((baseline or {}).get("failed") or [])
-    cur = {str(t) for t in current_failed if str(t).strip()}
-    return {
-        "preexisting": sorted(cur & pre),
-        "introduced": sorted(cur - pre),
-    }
-
-
-def handoff_context(job: dict[str, Any], task: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Preserve original request, requirements, approved plan, relevant files, test commands, and baseline."""
-    t = task or {}
-    files = list(dict.fromkeys([*(t.get("likely_files") or []), *(job.get("likely_files") or [])]))
-    tests = list(dict.fromkeys([*(t.get("tests") or []), *(job.get("test_commands") or [])]))
-    return {
-        "original_request": str(job.get("prompt") or job.get("summary") or job.get("title") or "").strip(),
-        "requirements": list(job.get("acceptance_criteria") or job.get("requirements") or []),
-        "approved_plan_title": str(job.get("title") or "").strip(),
-        "current_task": t,
-        "relevant_files": files,
-        "test_commands": tests,
-        "test_baseline": job.get("test_baseline"),
-    }
 
 
 def parse_checkpoint(raw: Any, part_ids: list[str]) -> dict[str, Any]:

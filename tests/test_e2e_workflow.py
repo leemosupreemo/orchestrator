@@ -669,6 +669,21 @@ class E2EWorkflowTests(unittest.TestCase):
         def fake_llm(model, prompt, **kwargs):
             prompts_seen.append(prompt)
             if len(prompts_seen) == 1:
+                # Pass A: LivingFeatureSpec without tasks so Pass B must run
+                return (json.dumps({
+                    "title": "Settings UI",
+                    "summary": "Summary",
+                    "requirements": [{"id": "R1", "text": "Use single switch", "provenance": "explicit"}],
+                    "acceptance_criteria": [{"id": "AC1", "text": "Single switch", "provenance": "explicit"}],
+                    "non_goals": [],
+                    "constraints": [],
+                    "assumptions": [],
+                    "decisions": [],
+                    "conflicts": [],
+                    "clarification_needed": "",
+                }), "gemini-3.1-pro-preview", "sid-1")
+            if len(prompts_seen) == 2:
+                # Pass B: execution tasks
                 return (json.dumps({
                     "title": "Settings UI",
                     "summary": "Summary",
@@ -677,8 +692,8 @@ class E2EWorkflowTests(unittest.TestCase):
                     "risks": [],
                     "tasks": [{"title": "Update toggle", "description": "Use switch", "acceptance_criteria": ["Single switch"], "likely_files": [], "tests": [], "complexity": "low"}],
                     "test_cases": [{"title": "Toggle works", "type": "unit", "expected": "Switch works", "covers": ["Single switch"], "tests": ["test_toggle"]}]
-                }), "gemini-3.1-pro-preview", "sid-1")
-            return (json.dumps({"status": "approved", "comments": "Looks good", "suggested_additions": [], "risks_identified": []}), "claude-opus-4-8", "sid-2")
+                }), "gemini-3.1-pro-preview", "sid-2")
+            return (json.dumps({"status": "approved", "comments": "Looks good", "suggested_additions": [], "risks_identified": []}), "claude-opus-4-8", "sid-3")
 
         mock_llm.side_effect = fake_llm
         args = ["feature", "--branch-mode", "manual", "--no-dispatch", "--allowed-models", "gemini,claude", "--allowed-machines", "local"]
@@ -687,7 +702,7 @@ class E2EWorkflowTests(unittest.TestCase):
             with patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths):
                 with patch("sys.stdin", io.StringIO("Add a settings toggle UI\n\n")):
                     new_job.main(args)
-        self.assertGreaterEqual(len(prompts_seen), 2)
+        self.assertEqual(len(prompts_seen), 3)
         for p in prompts_seen:
             self.assertIn("Use existing switch tokens.", p)
 

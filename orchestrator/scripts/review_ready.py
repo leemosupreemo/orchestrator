@@ -213,10 +213,18 @@ def main() -> None:
         design_context = design_system.context_block(ROOT, "reviewer", job=job or None, changed_files=diff_files)
     except Exception:
         design_context = ""
+    ux_findings: list[dict[str, Any]] = []
+    if args.job_file:
+        from orchestrator import ux_review
+        ux_findings = ux_review.correctable_ux_findings(job)
+    ux_block = ""
+    if ux_findings:
+        ux_lines = [f"- [{f.get('item')}] {f.get('screen')}: {f.get('finding') or ''} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
+        ux_block = "\nUX Review Violations (correctable, evidence-backed):\n" + "\n".join(ux_lines) + "\n"
     prompt = f"""{reviewer_prompt}
 {prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
-{acceptance.block(job)}{warnings_block}
+{acceptance.block(job)}{warnings_block}{ux_block}
 PR metadata:
 {pr_json}
 
@@ -245,6 +253,10 @@ Diff:
     write_text(out_path, review)
 
     outcome = parse_review_outcome(review)
+    if ux_findings and not outcome.get("needs_changes"):
+        outcome["needs_changes"] = [
+            f"[{f.get('item')}] {f.get('screen')}: {f.get('fix')}" for f in ux_findings[:5]
+        ]
     if args.job_file:
         job = read_json(job_path)
         job["actual_reviewer_used"] = actual_reviewer

@@ -9,6 +9,7 @@ Use your tools (`read_file`, `grep_search`, `glob`) to quickly inspect the relev
 2. Flag if the request or spec references outdated, renamed, or missing files.
 3. Check whether any part of the request contradicts the Product Context (`Not this` / non-goals) or Approved Architecture.
 4. **Hierarchy of Truth (Code & Manifests > README / Comments)**: Verified repository files, manifests (`zone-manifest.json`, `package.json`, schemas, `.asset` files), and code ALWAYS take precedence over stale labels or summaries in `README.md` or comments. If a `README.md` label disagrees with a verified manifest or asset folder, use the verified repository file, record it in `assumptions`, and do NOT put it in `conflicts` or ask the user which takes precedence. Reserve `conflicts` strictly for genuine product/requirement contradictions (e.g., the user's prompt asks for something forbidden by `prd.md#Not this`, contradicts the Approved Architecture, or contradicts itself).
+5. **Context Sufficiency**: Distinguish verified facts (from inspecting behavior, not just file existence), assumptions, and unknowns. Prefer extending/reusing existing capabilities over creating parallel ones, never imply uninspected context was checked, and for UI work consider all five levels (Product, Journey, Screen, Region, Interaction).
 
 ### PROVENANCE RULES
 Every requirement, acceptance criterion, constraint, and non-goal MUST carry a `provenance` tag:

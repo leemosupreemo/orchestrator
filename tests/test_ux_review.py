@@ -475,3 +475,20 @@ class DetectedDeviceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.assertIn("ux.control-semantics", (root / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8"))
         self.assertIn('"ux.control-semantics"', (root / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8"))
+
+    def test_correctable_ux_findings_filters_evidence_backed_violations(self):
+        from orchestrator import ux_review
+        job = {
+            "ux_review": {
+                "findings": [
+                    {"item": "ux.control-semantics", "status": "fail", "screen": "Alerts", "finding": "Two On/Off buttons", "fix": "Use a switch"},
+                    {"item": "ux.control-semantics", "status": "partial", "screen": "Alerts", "finding": "Minor", "fix": "Tweak"},
+                    {"item": "ux.say-once", "status": "fail", "screen": "", "finding": "Repeated", "fix": ""},
+                    {"item": "design.tokens", "status": "fail", "screen": "Alerts", "finding": "Color preference", "fix": "Use accent"},
+                ]
+            }
+        }
+        correctable = ux_review.correctable_ux_findings(job)
+        self.assertEqual(len(correctable), 1)
+        self.assertEqual(correctable[0]["item"], "ux.control-semantics")
+        self.assertEqual(correctable[0]["fix"], "Use a switch")

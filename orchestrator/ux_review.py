@@ -39,6 +39,30 @@ CHECKLIST = {
                "design.motion", "design.focus"],
 }
 CHECK_IDS = {i for ids in CHECKLIST.values() for i in ids}
+CORRECTABLE_UX_ITEMS = frozenset({
+    "ux.control-semantics", "ux.say-once", "ux.action-labels", "ux.grouping",
+    "ux.no-duplicate-actions", "ux.one-primary", "ux.errors", "ux.empty-states",
+    "ux.forms", "ux.destructive",
+})
+
+
+def correctable_ux_findings(job: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Return concrete, evidence-backed UX `fail` findings eligible for the bounded review correction loop."""
+    ux = (job or {}).get("ux_review")
+    if not isinstance(ux, dict):
+        return []
+    out: list[dict[str, Any]] = []
+    for f in ux.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        if str(f.get("status") or "").lower() != "fail":
+            continue
+        if str(f.get("item") or "") not in CORRECTABLE_UX_ITEMS:
+            continue
+        if not str(f.get("fix") or "").strip() or not str(f.get("screen") or "").strip():
+            continue
+        out.append(f)
+    return out
 STATUSES = ("pass", "fail", "partial", "n/a")
 DEFAULT_WIDTHS = (390, 1440)
 VIEWPORT_HEIGHT = {True: 844, False: 900}  # phone, wider
