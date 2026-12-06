@@ -1493,9 +1493,18 @@ def write_json_file(path: Path, data: dict[str, Any]) -> None:
     private_files.write_json(path, data, indent=2)
 
 
-def update_job_file(path: Path, mutate: Any) -> dict[str, Any]:
+def update_job_file(path: Path, mutate: Any, *, create: bool = False, move_to: Path | None = None) -> dict[str, Any]:
     from orchestrator import private_files
-    return private_files.update_json(path, mutate, indent=2, ensure_ascii=True)
+
+    def update(current: dict[str, Any]) -> dict[str, Any] | None:
+        if not create and not path.is_file():
+            raise UIError("Job not found", HTTPStatus.NOT_FOUND)
+        return mutate(current)
+
+    # Active and archived copies share the worker's lock for the active path.
+    folder = path.parent.parent if path.parent.name == "archive" else path.parent
+    return private_files.update_json(path, update, indent=2, ensure_ascii=True,
+                                     lock_path=folder / f".{path.name}.lock", move_to=move_to)
 
 
 def _feature_names(root: Path) -> dict[str, str]:
@@ -2484,12 +2493,16 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         raise UIError("Invalid remote job id.")
     folder = jobs_dir(root)
     folder.mkdir(parents=True, exist_ok=True)
-    if (folder / "archive" / f"{job_id}.json").exists():
-        raise UIError("This job is archived on this computer. Restore it from Archived on Home instead.")
     target = folder / f"{job_id}.json"
-    existed = target.exists()
-    taking_back = existed and bool(read_json_file(target).get("moved_to"))  # it moved away and comes back: the other copy is newer
-    if not existed or taking_back:
+    imported = taking_back = False
+
+    def import_snapshot(older: dict[str, Any]) -> dict[str, Any]:
+        nonlocal imported, taking_back
+        if (folder / "archive" / target.name).exists():
+            raise UIError("This job is archived on this computer. Restore it from Archived on Home instead.")
+        taking_back = bool(older.get("moved_to"))  # the remote copy is newer
+        if target.exists() and not taking_back:
+            return older
         tasks = raw.get("tasks") if isinstance(raw.get("tasks"), list) else []
         tasks_count = raw.get("tasks_count")
         status = str(raw.get("status") or "planned")
@@ -2544,7 +2557,6 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
             doc["imported_from_machine"] = str(body["source_machine_name"])
         outcomes = model_outcomes.merge(raw.get(model_outcomes.FIELD))
         if taking_back:  # history this copy has that the newer one doesn't (a race while it moved) is kept, never dropped
-            older = read_json_file(target)
             outcomes = model_outcomes.merge(older.get(model_outcomes.FIELD), outcomes)
             for key in ("clarification_history", "debug_history"):
                 merged_hist = _merge_job_history(doc.get(key), older.get(key), kind=key)
@@ -2554,8 +2566,12 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
             doc[model_outcomes.FIELD] = outcomes
         doc["imported_at"] = time.time()  # the newer copy is the job's owner (see mark_job_moved)
         # the ownership number goes up: the account makes this copy the owner and tells the one it came from that it moved
-        doc["owner_epoch"] = max(account.job_epoch(raw), account.job_epoch(read_json_file(target)) if taking_back else 0) + 1
-        write_json_file(target, doc)
+        doc["owner_epoch"] = max(account.job_epoch(raw), account.job_epoch(older)) + 1
+        imported = True
+        return doc
+
+    update_job_file(target, import_snapshot, create=True)
+    if imported:
         brief_md = raw.get("brief_md")
         if isinstance(brief_md, str) and brief_md.strip():
             brief_path = runtime_dir(root) / "output" / job_id / "brief.md"
@@ -2580,7 +2596,7 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
             fetched = res.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             fetched = False
-    return {"ok": True, "id": job_id, "already_existed": existed and not taking_back, "fetched_branch": fetched}
+    return {"ok": True, "id": job_id, "already_existed": not imported, "fetched_branch": fetched}
 
 
 def restore_archived_job(root: Path, name: str, at: float | None = None) -> None:
@@ -2590,16 +2606,17 @@ def restore_archived_job(root: Path, name: str, at: float | None = None) -> None
     if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or not src.is_file():
         raise UIError("Archived job not found")
     dest = jobs_dir(root) / src.name
-    if dest.exists():
-        raise UIError("A job with that id already exists")
-    shutil.move(str(src), str(dest))
-    job = read_json_file(dest)
-    if job.get("restore_status"):  # undo of "Mark complete": back to where it was, not "completed"
-        job["status"] = job.pop("restore_status")
-        job.pop("completed_at", None)
-    job.pop("archived_at", None)
-    job["restored_at"] = at or time.time()
-    write_json_file(dest, job)
+
+    def restore(job: dict[str, Any]) -> None:
+        if dest.exists():
+            raise UIError("A job with that id already exists")
+        if job.get("restore_status"):  # undo of "Mark complete": back to where it was
+            job["status"] = job.pop("restore_status")
+            job.pop("completed_at", None)
+        job.pop("archived_at", None)
+        job["restored_at"] = at or time.time()
+
+    update_job_file(src, restore, move_to=dest)
 
 
 def apply_job_archives(archives: Any, roots: list[Path] | None = None, running: set[str] | None = None) -> list[str]:
@@ -2628,13 +2645,14 @@ def apply_job_archives(archives: Any, roots: list[Path] | None = None, running: 
                         if float(local.get("restored_at") or 0) < at and archive_jobs(root, [job_id], running or set(), at=float(at), completed=is_completed):
                             changed.append(job_id)
                     elif is_completed and put_away.is_file():
-                        local = read_json_file(put_away)
-                        if local.get("status") == "archived" and float(local.get("restored_at") or 0) < at:
-                            local["status"] = "completed"
-                            if not local.get("completed_at"):
-                                local["completed_at"] = datetime.fromtimestamp(float(at)).isoformat()
-                            write_json_file(put_away, local)
-                            changed.append(job_id)
+                        def complete_archived(local: dict[str, Any]) -> None:
+                            if local.get("status") == "archived" and float(local.get("restored_at") or 0) < at:
+                                local["status"] = "completed"
+                                if not local.get("completed_at"):
+                                    local["completed_at"] = datetime.fromtimestamp(float(at)).isoformat()
+                                changed.append(job_id)
+
+                        update_job_file(put_away, complete_archived)
                 elif event.get("archived") is False and put_away.is_file() and not active.exists():
                     local = read_json_file(put_away)
                     put_away_at = float(local.get("archived_at") or 0) or account._stamp(local.get("completed_at"))
@@ -2678,9 +2696,8 @@ def apply_moved_jobs(moves: Any, roots: list[Path] | None = None) -> list[str]:
                         repo = Path(local["worktree"]) if local.get("worktree") and Path(local["worktree"]).is_dir() else root
                         name = (account.load_machine() or {}).get("name") or socket.gethostname()
                         if kept := wip_backup.keep_stranded(repo, job_id, local, str(name)):
-                            job = read_json_file(path)
-                            job["stranded"] = kept
-                            write_json_file(path, job)
+                            update_job_file(path, lambda job: {**job, "stranded": kept}
+                                            if job.get("moved_to") == target_machine else job)
                     except Exception:
                         pass
     return marked
@@ -2737,22 +2754,25 @@ def archive_jobs(root: Path, job_ids: list[str], running: set[str], at: float | 
             cid = str(child_id or "")
             if cid and cid not in seen and (active_dir / f"{cid}.json").is_file():
                 queue.append(cid)
-        prev_status = job.get("status")
-        if prev_status == "completed" or completed:
-            if prev_status not in ("completed", "archived", None):
-                job["restore_status"] = prev_status
-            job["status"] = "completed"
-            if not job.get("completed_at"):
-                job["completed_at"] = datetime.now().isoformat()
-        else:
-            if prev_status != "archived":
-                job["restore_status"] = prev_status
-            job["status"] = "archived"
-        job["archived_at"] = at or time.time()
-        job.pop("restored_at", None)
-        folder.mkdir(parents=True, exist_ok=True)
-        write_json_file(job_path, job)
-        shutil.move(str(job_path), str(folder / job_path.name))
+
+        def archive(job: dict[str, Any]) -> None:
+            if at is not None and float(job.get("restored_at") or 0) >= at:
+                raise UIError("This job has already been restored.", HTTPStatus.CONFLICT)
+            prev_status = job.get("status")
+            if prev_status == "completed" or completed:
+                if prev_status not in ("completed", "archived", None):
+                    job["restore_status"] = prev_status
+                job["status"] = "completed"
+                if not job.get("completed_at"):
+                    job["completed_at"] = datetime.now().isoformat()
+            else:
+                if prev_status != "archived":
+                    job["restore_status"] = prev_status
+                job["status"] = "archived"
+            job["archived_at"] = at or time.time()
+            job.pop("restored_at", None)
+
+        update_job_file(job_path, archive, move_to=folder / job_path.name)
         archived.append(job_id)
     return archived
 
@@ -2797,15 +2817,13 @@ def delete_job(root: Path, job_id: str, revert: bool = False) -> None:
             subprocess.run(["git", "branch", "-D", branch], cwd=str(root), capture_output=True)
 
     archive_dir = jobs_dir(root) / "archive"
-    archive_dir.mkdir(parents=True, exist_ok=True)
-    archive_path = archive_dir / job_path.name
-    if archive_path.exists():
-        archive_path.unlink(missing_ok=True)
-    job["status"] = "discarded"
-    job["completed_at"] = datetime.now().isoformat()
-    job.pop("_path", None)
-    write_json_file(job_path, job)
-    shutil.move(str(job_path), str(archive_path))
+
+    def discard(job: dict[str, Any]) -> None:
+        job["status"] = "discarded"
+        job["completed_at"] = datetime.now().isoformat()
+        job.pop("_path", None)
+
+    update_job_file(job_path, discard, move_to=archive_dir / job_path.name)
 
 
 _TEST_SCAN_CACHE: dict[str, tuple[float, Any]] = {}
@@ -3111,7 +3129,6 @@ def attach_to_job(root: Path, job_id: str, body: dict[str, Any]) -> dict[str, An
     if role not in ("design", "problem", "ticket"):
         raise UIError("Say what you're attaching: a ticket, a design, or a log or error.")
     job_path = resolve_job_path(root, job_id)
-    job = read_json_file(job_path)
     note = _text(body, "note", limit=1000)
     url = _text(body, "url", limit=2000)
     upload = _text(body, "upload", limit=500)
@@ -3129,8 +3146,11 @@ def attach_to_job(root: Path, job_id: str, body: dict[str, Any]) -> dict[str, An
     else:
         raise UIError("Add a link, a file, or (for a log) paste the text.")
     ref.update({"role": role, "added_at": datetime.now().isoformat(), **({"note": note} if note else {})})
-    job.setdefault("reference_artifacts", []).append(ref)
-    write_json_file(job_path, job)
+
+    def attach(job: dict[str, Any]) -> None:
+        job.setdefault("reference_artifacts", []).append(ref)
+
+    job = update_job_file(job_path, attach)
     return job_context(root, job)
 
 
@@ -3611,31 +3631,35 @@ SCOPE_ANSWERS = {"production": "Change the app", "mockup": "A mockup only: no ap
                  "tests": "Tests only: no app code changed", "report": "An answer or report only: nothing changed"}
 
 
-def answer_scope(root: Path, path: Path, job: dict[str, Any], scope: str) -> dict[str, Any]:
+def answer_scope(path: Path, scope: str) -> dict[str, Any]:
     """Settle what a job held by the planner's scope check makes (intake.planner_scope_gate), recorded on it (`scope_check`,
     and the question in `clarification_history`, so it is never asked again). Change the app: its plan goes on, and a
     YOLO job is approved as it would have been. A mockup or tests only: a Design or Tests job takes its place (linked by
     `supersedes`) and it is archived. An answer or report only: it is archived and the page opens Ask AI (`ask`).
     Returns what the endpoint does next: `launch` (action, params), `archive`, `ask`."""
-    check = job.get("scope_check") if isinstance(job.get("scope_check"), dict) else None
-    if not check or check.get("answer"):
-        raise UIError("This job isn't waiting for what it should make.", HTTPStatus.CONFLICT)
     if scope not in SCOPE_ANSWERS:
         raise UIError("Choose what this job should make.")
-    question = str(job.get("human_clarification_question") or "What should this job make?")
-    job["scope_check"] = {**check, "answer": scope, "answered_at": datetime.now().isoformat(timespec="seconds")}
-    job["clarification_history"] = list(job.get("clarification_history") or []) + [
-        {"question": question, "answer": SCOPE_ANSWERS[scope], "timestamp": datetime.now().isoformat(timespec="seconds"), "asker": "scope"}]
-    job["human_clarification_question"] = None
-    for key in ("clarification_asked_at", "clarification_run_id", "clarification_asker"):
-        job.pop(key, None)
+
+    def apply_answer(job: dict[str, Any]) -> None:
+        check = job.get("scope_check") if isinstance(job.get("scope_check"), dict) else None
+        if not check or check.get("answer"):
+            raise UIError("This job isn't waiting for what it should make.", HTTPStatus.CONFLICT)
+        question = str(job.get("human_clarification_question") or "What should this job make?")
+        job["scope_check"] = {**check, "answer": scope, "answered_at": datetime.now().isoformat(timespec="seconds")}
+        job["clarification_history"] = list(job.get("clarification_history") or []) + [
+            {"question": question, "answer": SCOPE_ANSWERS[scope], "timestamp": datetime.now().isoformat(timespec="seconds"), "asker": "scope"}]
+        job["human_clarification_question"] = None
+        for key in ("clarification_asked_at", "clarification_run_id", "clarification_asker"):
+            job.pop(key, None)
+        if scope == "production":
+            job["status"] = "planned"
+
+    job = update_job_file(path, apply_answer)
+    check = job["scope_check"]
     request = str(check.get("request") or job.get("title") or "")
     yolo = bool(job.get("yolo") or job.get("is_yolo"))
     if scope == "production":
-        job["status"] = "planned"
-        write_json_file(path, job)
         return {"ok": True, "scope": scope, **({"launch": ("approve", {"job": path.stem})} if yolo else {})}
-    write_json_file(path, job)
     if scope == "report":
         return {"ok": True, "scope": scope, "archive": True, "ask": request[:4000]}
     params = {"type": "design" if scope == "mockup" else "coverage", "summary": request, "feature": str(job.get("feature") or ""),
@@ -3670,17 +3694,25 @@ def relation_param(root: Path, value: Any) -> dict[str, str] | None:
 RECORDED_FIELDS = ("discovered_in", "follow_up_to", "supersedes", "intake_measures")
 
 
-def record_fields(job_path: Path, fields: dict[str, Any]) -> None:
-    """Write what build_new_job worked out onto the job it made, once its file can be read: its link to the job it was
-    started from (relation_param; never to itself) and New job's measures. Only those fields."""
-    for _ in range(10):  # the job file may still be mid-write
-        job = read_json_file(job_path)
-        if job:
-            wanted = {k: v for k, v in fields.items() if k in RECORDED_FIELDS and v != job.get("job_id")}
-            if wanted:
-                update_job_file(job_path, lambda cur: {**cur, **{k: v for k, v in wanted.items() if v != cur.get("job_id")}})
+def _record_created_job(job_path: Path, mutate: Any) -> None:
+    for _ in range(10):  # wait until the new job has a readable record
+        if read_json_file(job_path):
+            try:
+                update_job_file(job_path, mutate)
+            except UIError as exc:
+                if exc.status != HTTPStatus.NOT_FOUND:
+                    raise
             return
         time.sleep(0.5)
+
+
+def record_fields(job_path: Path, fields: dict[str, Any]) -> None:
+    """Record the new job's relation and intake measures once its job file is available."""
+    wanted = {key: value for key, value in fields.items() if key in RECORDED_FIELDS}
+    if wanted:
+        _record_created_job(job_path, lambda job: {
+            **job, **{key: value for key, value in wanted.items() if value != job.get("job_id")},
+        })
 
 
 def part_inherits(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
@@ -6678,8 +6710,7 @@ def role_prompt_default(filename: str) -> str:
 # --------------------------------------------------------------------------- configuration
 
 from orchestrator.ai_providers import API_KEYS  # (setting, label, environment variable), one list of providers
-EMAIL_SECRET_KEYS = ("smtp_password", "resend_api_key")
-EMAIL_PROVIDERS = ["gmail", "resend"]
+from orchestrator import email_alerts
 EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 INSTRUCTION_FILES = {
     "Antigravity": "GEMINI.md", "Claude": "CLAUDE.md", "Codex": "AGENTS.md",
@@ -6948,7 +6979,6 @@ def config_state(root: Path) -> dict[str, Any]:
     settings = read_settings(root)
     machines_file = runtime_dir(root) / "config" / "machines.json"
     machines_raw = read_json_file(machines_file).get("machines", [])
-    provider = settings.get("notification_provider", "gmail")
     ai_state = ai_providers_state(root)
     ready_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("ready")]
     installed_providers = [p["id"] for p in ai_state.get("providers", []) if p.get("installed")]
@@ -6960,13 +6990,7 @@ def config_state(root: Path) -> dict[str, Any]:
         "keys": [{"id": kid, "label": label, "saved": bool(settings.get(kid)), "env": bool(os.environ.get(env))}
                  for kid, label, env in API_KEYS],
         "ollama_host": settings.get("ollama_host", ""),
-        "email": {
-            "provider": provider, "providers": EMAIL_PROVIDERS,
-            "recipients": list(settings.get("notification_emails", [])),
-            "smtp_email": settings.get("smtp_email", ""), "smtp_password_set": bool(settings.get("smtp_password")),
-            "resend_from_email": settings.get("resend_from_email", ""), "resend_display_name": settings.get("resend_display_name", ""),
-            "resend_api_key_set": bool(settings.get("resend_api_key")),
-        },
+        "email": email_alerts.view(root, settings),
         "analytics": analytics_state(settings),
         "webhook": {"set": bool(settings.get("notification_webhook")), "host": notifier.host_of(settings.get("notification_webhook", "")),
                     "paused": bool(settings.get("notification_webhook_paused"))},
@@ -7052,30 +7076,38 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             if key_env:
                 os.environ[key_env] = val
     elif part == "email":
-        op = _choice(body, "op", ["add", "remove", "provider"])
-        emails = list(settings.get("notification_emails", []))
-        if op == "add":
+        op = _choice(body, "op", ["add", "remove", "provider", "display-name", "disconnect"])
+        if op in {"add", "remove"}:
             address = _text(body, "email", required=True, limit=254)
-            if not EMAIL_RE.match(address):
-                raise UIError(f"Invalid email format '{address}'")
-            if address not in emails:
+            if not EMAIL_RE.fullmatch(address):
+                raise UIError("Enter a valid recipient email address.")
+            emails = [email for email in settings.get("notification_emails", []) if email != address]
+            if op == "add":
                 emails.append(address)
             settings["notification_emails"] = emails
-        elif op == "remove":
-            address = _text(body, "email", required=True, limit=254)
-            settings["notification_emails"] = [e for e in emails if e != address]
-        elif op == "provider":
-            provider = _choice(body, "provider", EMAIL_PROVIDERS)
-            if not provider:
-                raise UIError("Choose a provider")
-            settings["notification_provider"] = provider
-            # Blank secret fields keep what's saved, as in the console.
-            for key in ("smtp_email", "smtp_password", "resend_api_key", "resend_from_email", "resend_display_name"):
-                value = _text(body, key, limit=500)
-                if value:
-                    settings[key] = value
         else:
-            raise UIError("Unknown email operation")
+            try:
+                if op == "display-name":
+                    email_alerts.set_display_name(root, _text(body, "display_name", limit=100))
+                    return {"ok": True}
+                if op == "disconnect":
+                    email = email_alerts.view(root, settings)
+                    provider = email["provider"]
+                    revoked = email_alerts.disconnect(root, settings)
+                    if email["mode"] == "manual" and email_alerts.SECRET_KEYS[provider] in settings:
+                        settings.pop(email_alerts.SECRET_KEYS[provider])
+                        write_settings(root, settings)
+                    return {"ok": True, "revoked": revoked}
+                provider = _choice(body, "provider", list(email_alerts.PROVIDERS))
+                if op != "provider" or not provider:
+                    raise UIError("Choose an email provider.")
+                sender = _text(body, email_alerts.SENDER_KEYS[provider], limit=254)
+                secret_key = email_alerts.SECRET_KEYS[provider]
+                email_alerts.save_manual(root, settings, provider, sender, _text(body, secret_key, limit=500))
+                settings.pop(secret_key, None)
+                settings["notification_provider"] = provider
+            except email_alerts.EmailError as exc:
+                raise UIError(str(exc)) from None
     elif part == "analytics":
         op = _choice(body, "op", ["set", "clear", "test"])
         if op == "set":
@@ -7562,13 +7594,16 @@ def link_defect_job(root: Path, parent_id: str, index: int, child_path: Path) ->
     child, parent = read_json_file(child_path), read_json_file(parent_path)
     if not child or not parent:
         return
-    child["discovered_in"] = parent_id
-    write_json_file(child_path, child)
-    defects = parent.get("production_defects") or []
-    if 0 <= index < len(defects) and isinstance(defects[index], dict):
-        defects[index]["bug_job"] = child_path.stem
-    parent["child_jobs"] = [c for c in parent.get("child_jobs") or [] if c.get("job_id") != child_path.stem] + [{"job_id": child_path.stem, "kind": "defect"}]
-    write_json_file(parent_path, parent)
+    update_job_file(child_path, lambda job: {**job, "discovered_in": parent_id})
+
+    def link_child(job: dict[str, Any]) -> None:
+        defects = job.get("production_defects") or []
+        if 0 <= index < len(defects) and isinstance(defects[index], dict):
+            defects[index]["bug_job"] = child_path.stem
+        children = [c for c in job.get("child_jobs") or [] if c.get("job_id") != child_path.stem]
+        job["child_jobs"] = children + [{"job_id": child_path.stem, "kind": "defect"}]
+
+    update_job_file(parent_path, link_child)
     jira_child_bug(root, parent_path, index, child_path)
 
 
@@ -7582,15 +7617,20 @@ def jira_child_bug(root: Path, parent_path: Path, index: int, child_path: Path) 
         return
     try:
         made = integrations.Jira(saved).create_child_bug(ticket["ref"], child.get("title") or "Bug", f"Found by the tests added in “{parent.get('title') or parent.get('job_id')}” ({ticket['ref']}).\n\n{(child.get('raw_input') or '')[:3000]}")
-        child["external_links"] = [l for l in child.get("external_links") or [] if l.get("ref") != made.ref] + [made.as_dict()]
-        child["jira_parent"] = ticket["ref"]
-        defects = parent.get("production_defects") or []
-        if 0 <= index < len(defects) and isinstance(defects[index], dict):
-            defects[index]["jira"] = {"key": made.ref, "url": made.url}
-            write_json_file(parent_path, parent)
+        def link_ticket(job: dict[str, Any]) -> None:
+            links = [link for link in job.get("external_links") or [] if link.get("ref") != made.ref]
+            job["external_links"] = links + [made.as_dict()]
+            job["jira_parent"] = ticket["ref"]
+
+        def mark_defect(job: dict[str, Any]) -> None:
+            defects = job.get("production_defects") or []
+            if 0 <= index < len(defects) and isinstance(defects[index], dict):
+                defects[index]["jira"] = {"key": made.ref, "url": made.url}
+
+        update_job_file(child_path, link_ticket)
+        update_job_file(parent_path, mark_defect)
     except (integrations.IntegrationError, KeyError, OSError) as exc:
-        child["jira_link_error"] = str(exc)[:300]
-    write_json_file(child_path, child)
+        update_job_file(child_path, lambda job: {**job, "jira_link_error": str(exc)[:300]})
 
 
 def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -7600,11 +7640,10 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) ->
         contexts = integrations.build_context(links, saved_integrations(root))
     except integrations.IntegrationError as exc:
         raise integration_error(exc, root)
-    job = read_json_file(path)
     refs_dir = runtime_dir(root) / "output" / job_id / "references"
     refs_dir.mkdir(parents=True, exist_ok=True)
-    artifacts = list(job.get("reference_artifacts") or [])
-    existing = list(job.get("external_links") or [])
+    artifacts = []
+    added_links = {}
     for ctx in contexts:
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{ctx.item.provider}-{ctx.item.ref}").strip("-")[:80]
         md = refs_dir / f"{slug}.md"
@@ -7614,14 +7653,17 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) ->
         img = _save_image(root, refs_dir, ctx)
         if img:
             artifacts.append({"type": "image_reference", "note": f"Figma render: {ctx.item.title}", "path": img})
-        existing = [e for e in existing if not (e.get("provider") == ctx.item.provider and e.get("ref") == ctx.item.ref)]
-        existing.append(ctx.item.as_dict())
-    job["reference_artifacts"] = artifacts
-    job["external_links"] = existing
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-    return existing
+        key = (ctx.item.provider, ctx.item.ref)
+        added_links.pop(key, None)
+        added_links[key] = ctx.item.as_dict()
+
+    def attach(job: dict[str, Any]) -> None:
+        existing = [link for link in job.get("external_links") or []
+                    if (link.get("provider"), link.get("ref")) not in added_links]
+        job["external_links"] = existing + list(added_links.values())
+        job["reference_artifacts"] = list(job.get("reference_artifacts") or []) + artifacts
+
+    return update_job_file(path, attach)["external_links"]
 
 
 # --------------------------------------------------------------------------- feedback
@@ -7748,11 +7790,9 @@ def dispatch_feedback(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
             try:
                 job_file = resolve_job_path(root, jid)
                 if job_file.is_file():
-                    jdata = read_json_file(job_file)
-                    if jdata:
-                        jdata["submitted_for_inclusion"] = True
-                        jdata["inclusion_submission_date"] = created_at
-                        write_json_file(job_file, jdata)
+                    update_job_file(job_file, lambda job: {
+                        **job, "submitted_for_inclusion": True, "inclusion_submission_date": created_at,
+                    })
             except Exception:
                 pass
     body_lines.extend([
@@ -8406,10 +8446,16 @@ class UIServer(ThreadingHTTPServer):
                     if record is None:
                         continue
                     sync_health.record("unfinished", not record.get("error"), str(record.get("error") or ""))
-                    fresh = read_json_file(path)  # the job may have moved on while git pushed
-                    if fresh.get("updated_at") == job.get("updated_at"):
-                        fresh["wip_backup"] = record
-                        write_json_file(path, fresh)
+                    def save_backup(current: dict[str, Any]) -> dict[str, Any]:
+                        if not current.get("moved_to") and current.get("updated_at") == job.get("updated_at"):
+                            return {**current, "wip_backup": record}
+                        return current
+
+                    try:
+                        update_job_file(path, save_backup)
+                    except UIError as exc:
+                        if exc.status != HTTPStatus.NOT_FOUND:
+                            raise
                 if branch_errors:
                     sync_health.record("branches", False, branch_errors[-1])
                 elif branches_ok:
@@ -8829,8 +8875,23 @@ class UIServer(ThreadingHTTPServer):
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
-            job["blocker"] = {**blocker, "auto_resumed_at": time.time()}
-            write_json_file(path, job)
+            claimed = False
+
+            def claim_resume(current: dict[str, Any]) -> None:
+                nonlocal claimed
+                if current.get("moved_to") or current.get("blocker") != blocker:
+                    return
+                current["blocker"] = {**blocker, "auto_resumed_at": time.time()}
+                claimed = True
+
+            try:
+                job = update_job_file(path, claim_resume)
+            except UIError as exc:
+                if exc.status != HTTPStatus.NOT_FOUND:
+                    raise
+                continue
+            if not claimed:
+                continue
             title = job_summary(path, job)["title"]
             session = self.sessions.start("resume", f"{ACTIONS['resume'].title} · {title}", ACTIONS["resume"].build({"job": job_id}, root),
                                           root, self.child_env(), runtime_dir(root) / "logs" / "ui")
@@ -9811,8 +9872,7 @@ class UIHandler(BaseHTTPRequestHandler):
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("This job is running right now. Answer once it stops.", HTTPStatus.CONFLICT)
             path = resolve_job_path(root, parts[1])
-            job = read_json_file(path)
-            out = answer_scope(root, path, job, str(self._body().get("scope") or ""))
+            out = answer_scope(path, str(self._body().get("scope") or ""))
             if out.get("launch"):
                 action, params = out.pop("launch")
                 session = self._launch_run(action, params, root)
@@ -9836,12 +9896,16 @@ class UIHandler(BaseHTTPRequestHandler):
             if not summary:
                 raise UIError("Say what the part should do.")
             path = resolve_job_path(root, parts[1])
-            job = read_json_file(path)
-            if why := living_spec.part_refusal(runtime_dir(root), job):
-                raise UIError(why, HTTPStatus.CONFLICT)
             title = summary.splitlines()[0].strip()[:80] or "New part"
-            part_id = living_spec.add_required_part(runtime_dir(root), job, title, summary)
-            write_json_file(path, job)
+            part_id = ""
+
+            def add_part(job: dict[str, Any]) -> None:
+                nonlocal part_id
+                if why := living_spec.part_refusal(runtime_dir(root), job):
+                    raise UIError(why, HTTPStatus.CONFLICT)
+                part_id = living_spec.add_required_part(runtime_dir(root), job, title, summary)
+
+            job = update_job_file(path, add_part)
             self._audit("required_part_added", job=parts[1], part=part_id)
             from orchestrator import job_parts
             self._json({"part": part_id, "number": job_parts.numbers(job).get(part_id)}, HTTPStatus.CREATED)
@@ -10297,12 +10361,11 @@ class UIHandler(BaseHTTPRequestHandler):
             for job_id in [j for j in (body.get("jobs") or []) if isinstance(j, str)][:500]:
                 try:
                     job_path = resolve_job_path(root, job_id)
-                except UIError:
-                    continue
-                job = read_json_file(job_path)
-                if job and not job.get("feature"):
-                    job["feature"] = feature["id"]
-                    write_json_file(job_path, job)
+                    update_job_file(job_path, lambda job: {**job, "feature": feature["id"]}
+                                    if job and not job.get("feature") else job)
+                except UIError as exc:
+                    if exc.status != HTTPStatus.NOT_FOUND:
+                        raise
             self._json(features_overview(root))
         elif method == "POST" and len(parts) == 2 and parts[0] == "features":
             body = self._body()
@@ -10323,11 +10386,19 @@ class UIHandler(BaseHTTPRequestHandler):
                 raise UIError(str(exc), HTTPStatus.NOT_FOUND)
             moved = []
             for path in jobs_dir(root).glob("*.json"):  # jobs on a deleted feature become unassigned
-                job = read_json_file(path)
-                if job.get("feature") == parts[1]:
-                    job.pop("feature")
-                    write_json_file(path, job)
-                    moved.append(path.stem)
+                if read_json_file(path).get("feature") != parts[1]:
+                    continue
+
+                def clear_feature(job: dict[str, Any]) -> None:
+                    if job.get("feature") == parts[1]:
+                        job.pop("feature")
+                        moved.append(path.stem)
+
+                try:
+                    update_job_file(path, clear_feature)
+                except UIError as exc:
+                    if exc.status != HTTPStatus.NOT_FOUND:
+                        raise
             self._json({**features_overview(root), "undo": {"feature": record, "jobs": moved}})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "moved":
             # Home saw another computer's newer copy of this job (Continue here there): it's owned there now
@@ -10339,38 +10410,41 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"moved": moved_now})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
             job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
             body = self._body()
             op = _choice(body, "op", ["accept", "reset", "adopt"])
-            if op == "accept":
-                raw = body.get("paths")
-                if not isinstance(raw, list) or not raw or len(raw) > 200:
-                    raise UIError("Choose the files to accept")
-                job["scope_accepted"] = sorted(set(job.get("scope_accepted") or []) | {str(p)[:300] for p in raw})
-            elif op == "adopt":
-                raw = body.get("paths")
-                if not isinstance(raw, list) or len(raw) > 200:
-                    raise UIError("Choose the files to adopt")
-                if "plan" not in job or not isinstance(job["plan"], dict):
-                    job["plan"] = {}
-                existing = set(job["plan"].get("likely_files") or [])
-                job["plan"]["likely_files"] = sorted(existing | {str(p)[:300] for p in raw if str(p).strip()})
-            else:
-                job.pop("scope_accepted", None)
-            write_json_file(job_path, job)
+
+            def edit_scope(job: dict[str, Any]) -> None:
+                if op == "accept":
+                    raw = body.get("paths")
+                    if not isinstance(raw, list) or not raw or len(raw) > 200:
+                        raise UIError("Choose the files to accept")
+                    job["scope_accepted"] = sorted(set(job.get("scope_accepted") or []) | {str(p)[:300] for p in raw})
+                elif op == "adopt":
+                    raw = body.get("paths")
+                    if not isinstance(raw, list) or len(raw) > 200:
+                        raise UIError("Choose the files to adopt")
+                    if "plan" not in job or not isinstance(job["plan"], dict):
+                        job["plan"] = {}
+                    existing = set(job["plan"].get("likely_files") or [])
+                    job["plan"]["likely_files"] = sorted(existing | {str(p)[:300] for p in raw if str(p).strip()})
+                else:
+                    job.pop("scope_accepted", None)
+
+            job = update_job_file(job_path, edit_scope)
             self._json({"ok": True, "scope": job_scope(root, job, job_id=job_path.stem)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "cruft":
             job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
             body = self._body()
-            if _choice(body, "op", ["accept", "reset"]) == "accept":
-                raw = body.get("ids")
-                if not isinstance(raw, list) or not raw or len(raw) > 200:
-                    raise UIError("Choose the findings to accept")
-                job["cruft_accepted"] = sorted(set(job.get("cruft_accepted") or []) | {str(i)[:400] for i in raw})
-            else:
-                job.pop("cruft_accepted", None)
-            write_json_file(job_path, job)
+            def edit_cruft(job: dict[str, Any]) -> None:
+                if _choice(body, "op", ["accept", "reset"]) == "accept":
+                    raw = body.get("ids")
+                    if not isinstance(raw, list) or not raw or len(raw) > 200:
+                        raise UIError("Choose the findings to accept")
+                    job["cruft_accepted"] = sorted(set(job.get("cruft_accepted") or []) | {str(i)[:400] for i in raw})
+                else:
+                    job.pop("cruft_accepted", None)
+
+            job = update_job_file(job_path, edit_cruft)
             self._json({"ok": True, "cruft": job_cruft(root, job)})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "restore-wip":
             # Continued here from a computer that left unfinished work (wip_backup): bring those files back
@@ -10391,9 +10465,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 return
             except RuntimeError as exc:
                 raise UIError(str(exc))
-            job = read_json_file(job_path)
-            job["wip_restored"] = {"commit": (job.get("wip_backup") or {}).get("commit"), "at": time.time()}
-            write_json_file(job_path, job)
+            restored = {"commit": (job.get("wip_backup") or {}).get("commit"), "at": time.time()}
+            update_job_file(job_path, lambda current: {**current, "wip_restored": restored})
             _sync_snapshot_async(root)
             self.server.wake_state_sync()
             self._json({"ok": True, "files": files})
@@ -10401,51 +10474,55 @@ class UIHandler(BaseHTTPRequestHandler):
             job_path = resolve_job_path(root, parts[1])
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("A worker is running this job. Pause it before changing its plan.", HTTPStatus.CONFLICT)
-            job = read_json_file(job_path)
             body = self._body()
             op = _choice(body, "op", ["edit", "add", "remove", "move"])
-            try:
-                if op == "edit":
-                    plan_edit.edit(job, body.get("index"), body)
-                elif op == "add":
-                    plan_edit.add(job, body)
-                elif op == "remove":
-                    plan_edit.remove(job, body.get("index"))
-                else:
-                    plan_edit.move(job, body.get("index"), str(body.get("direction") or ""))
-            except plan_edit.PlanEditError as exc:
-                raise UIError(str(exc))
-            write_json_file(job_path, job)
+
+            def edit_plan(job: dict[str, Any]) -> None:
+                try:
+                    if op == "edit":
+                        plan_edit.edit(job, body.get("index"), body)
+                    elif op == "add":
+                        plan_edit.add(job, body)
+                    elif op == "remove":
+                        plan_edit.remove(job, body.get("index"))
+                    else:
+                        plan_edit.move(job, body.get("index"), str(body.get("direction") or ""))
+                except plan_edit.PlanEditError as exc:
+                    raise UIError(str(exc))
+
+            job = update_job_file(job_path, edit_plan)
             self._json({"ok": True, "tasks": job["plan"]["tasks"], "completed": job.get("completed_task_indices", [])})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "plan-test-cases":
             job_path = resolve_job_path(root, parts[1])
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("A worker is running this job. Pause it before changing its test cases.", HTTPStatus.CONFLICT)
-            job = read_json_file(job_path)
             body = self._body()
             op = _choice(body, "op", ["add", "edit", "remove"])
-            issue_num = job.get("issue_number")
-            if not issue_num:
-                m = re.search(r"issue-(\d+)", str(job.get("branch") or ""))
-                if m:
-                    issue_num = int(m.group(1))
-                else:
-                    m2 = re.search(r"-(\d+)$", parts[1])
-                    issue_num = int(m2.group(1)) if m2 else parts[1]
-            try:
-                if op == "add":
-                    plan_edit.add_case(job, body, issue_number=issue_num)
-                    test_case_lib.sync_job_cases(root, job)
-                elif op == "edit":
-                    plan_edit.edit_case(job, str(body.get("id") or ""), body)
-                    test_case_lib.sync_job_cases(root, job)
-                else:
-                    removed = plan_edit.remove_case(job, str(body.get("id") or ""))
-                    if removed and removed.get("id"):
-                        test_case_lib.delete_library_case(root, str(removed["id"]))
-            except plan_edit.PlanEditError as exc:
-                raise UIError(str(exc))
-            write_json_file(job_path, job)
+
+            def edit_cases(job: dict[str, Any]) -> None:
+                issue_num = job.get("issue_number")
+                if not issue_num:
+                    m = re.search(r"issue-(\d+)", str(job.get("branch") or ""))
+                    if m:
+                        issue_num = int(m.group(1))
+                    else:
+                        m2 = re.search(r"-(\d+)$", parts[1])
+                        issue_num = int(m2.group(1)) if m2 else parts[1]
+                try:
+                    if op == "add":
+                        plan_edit.add_case(job, body, issue_number=issue_num)
+                        test_case_lib.sync_job_cases(root, job)
+                    elif op == "edit":
+                        plan_edit.edit_case(job, str(body.get("id") or ""), body)
+                        test_case_lib.sync_job_cases(root, job)
+                    else:
+                        removed = plan_edit.remove_case(job, str(body.get("id") or ""))
+                        if removed and removed.get("id"):
+                            test_case_lib.delete_library_case(root, str(removed["id"]))
+                except plan_edit.PlanEditError as exc:
+                    raise UIError(str(exc))
+
+            job = update_job_file(job_path, edit_cases)
             self._json({"ok": True, "test_cases": test_case_view(root, test_case_lib.job_cases(job), {c["id"] for c in test_case_lib.due_cases(job)})})
         elif method in ("GET", "POST") and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "brief":
             if method == "GET":
@@ -10464,8 +10541,7 @@ class UIHandler(BaseHTTPRequestHandler):
                     raise UIError("Brief text cannot be empty.")
                 out_dir.mkdir(parents=True, exist_ok=True)
                 brief_file.write_text(text, encoding="utf-8")
-                job["updated_at"] = datetime.now().isoformat()
-                write_json_file(job_path, job)
+                update_job_file(job_path, lambda job: {**job, "updated_at": datetime.now().isoformat()})
                 self.server.wake_state_sync()
             else:
                 text = (brief_file.read_text(encoding="utf-8", errors="replace")
@@ -10485,32 +10561,40 @@ class UIHandler(BaseHTTPRequestHandler):
             job_path = resolve_job_path(root, parts[1])
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("A worker is running this job. Pause it first.", HTTPStatus.CONFLICT)
-            job = read_json_file(job_path)
             index = self._body().get("index")
             if not isinstance(index, int) or isinstance(index, bool):
                 raise UIError("Which task?")
-            try:
-                commit = task_revert.revert_latest(root, job, index)
-            except task_revert.RevertError as exc:
-                raise UIError(str(exc), HTTPStatus.CONFLICT)
-            job["updated_at"] = datetime.now().isoformat()
-            write_json_file(job_path, job)
+            commit = ""
+
+            def revert_task(job: dict[str, Any]) -> None:
+                nonlocal commit
+                try:
+                    commit = task_revert.revert_latest(root, job, index)
+                except task_revert.RevertError as exc:
+                    raise UIError(str(exc), HTTPStatus.CONFLICT)
+                job["updated_at"] = datetime.now().isoformat()
+
+            job = update_job_file(job_path, revert_task)
             self._json({"ok": True, "commit": commit, "completed": job.get("completed_task_indices", [])})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "experience":
             job_path = resolve_job_path(root, parts[1])
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("A worker is running this job. Pause it first.", HTTPStatus.CONFLICT)
-            job = read_json_file(job_path)
             body = self._body()
             feedback = _text(body, "feedback", required=True, limit=10_000)
-            outcome = experience_loop.apply_experience_feedback(
-                job,
-                feedback,
-                root=root,
-                runtime_dir=runtime_dir(root),
-            )
-            job["updated_at"] = datetime.now().isoformat()
-            write_json_file(job_path, job)
+            outcome = {}
+
+            def apply_feedback(job: dict[str, Any]) -> None:
+                nonlocal outcome
+                outcome = experience_loop.apply_experience_feedback(
+                    job,
+                    feedback,
+                    root=root,
+                    runtime_dir=runtime_dir(root),
+                )
+                job["updated_at"] = datetime.now().isoformat()
+
+            job = update_job_file(job_path, apply_feedback)
             try:
                 out_dir = runtime_dir(root) / "output" / str(job.get("job_id") or job_path.stem)
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -10826,9 +10910,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 repo = Path(job["worktree"]) if job.get("worktree") and Path(job["worktree"]).is_dir() else root
                 try:
                     result["restored_files"] = wip_backup.restore(repo, result["id"], job)
-                    job = read_json_file(job_path)
-                    job["wip_restored"] = {"commit": backup["commit"], "at": time.time()}
-                    write_json_file(job_path, job)
+                    restored = {"commit": backup["commit"], "at": time.time()}
+                    update_job_file(job_path, lambda current: {**current, "wip_restored": restored})
                 except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                     result["restore_note"] = str(exc)
             _sync_snapshot_async(root)
@@ -10836,17 +10919,18 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(result)
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "feature":
             job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
             target = str(self._body().get("feature") or "").strip()
-            try:
-                if target:
-                    feature_store.note_work_attached(runtime_dir(root), target, job_state(job)["group"])
-                    job["feature"] = target
-                else:
-                    job.pop("feature", None)
-            except feature_store.FeatureError as exc:
-                raise UIError(str(exc), HTTPStatus.NOT_FOUND)
-            write_json_file(job_path, job)
+            def assign_feature(job: dict[str, Any]) -> None:
+                try:
+                    if target:
+                        feature_store.note_work_attached(runtime_dir(root), target, job_state(job)["group"])
+                        job["feature"] = target
+                    else:
+                        job.pop("feature", None)
+                except feature_store.FeatureError as exc:
+                    raise UIError(str(exc), HTTPStatus.NOT_FOUND)
+
+            job = update_job_file(job_path, assign_feature)
             self._json({"ok": True, "feature": job.get("feature")})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "diff":
             job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
@@ -10895,46 +10979,50 @@ class UIHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "image/png", {})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "reference":
             job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
             body = self._body()
             url = str(body.get("url") or "").strip()
             note = str(body.get("note") or "").strip()
             if not url:
                 raise UIError("URL or file path is required")
-            refs = job.get("reference_artifacts") or []
-            refs.append({"url": url, "note": note, "added_at": datetime.now().isoformat()})
-            job["reference_artifacts"] = refs
-            write_json_file(job_path, job)
-            self._json({"ok": True, "reference_artifacts": refs})
+
+            def add_reference(job: dict[str, Any]) -> None:
+                refs = job["reference_artifacts"] = job.get("reference_artifacts") or []
+                refs.append({
+                    "url": url, "note": note, "added_at": datetime.now().isoformat(),
+                })
+
+            job = update_job_file(job_path, add_reference)
+            self._json({"ok": True, "reference_artifacts": job["reference_artifacts"]})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "models":
             job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
             body = self._body()
-            for role in ("planner", "builder", "reviewer"):
-                if role not in body:
-                    continue  # not sent: left as it is
-                choice = str(body.get(role) or "").strip()
-                if choice:
-                    job[role] = choice
-                else:
-                    job.pop(role, None)  # sent empty: back to the project's choice
-            if "free_only" in body or project_free_only(root):
-                from orchestrator.project_setup import models_ready_here
-                from orchestrator.scripts.model_registry import get_free_models, get_model
-                if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
-                    ready_here = set(models_ready_here(root))
-                    free_ids = [m.id for m in get_free_models() if m.id in ready_here]
-                    if not free_ids:
-                        raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
-                    job["allowed_models"] = free_ids
-                    for role in ("planner", "builder", "reviewer"):
-                        picked = str(job.get(role) or "").strip()
-                        meta = get_model(picked) if picked else None
-                        if picked and (meta is None or meta.cost_factor != 0.0):
-                            job.pop(role, None)
-                elif only_free_models(job.get("allowed_models")):
-                    job.pop("allowed_models", None)
-            write_json_file(job_path, job)
+            def edit_models(job: dict[str, Any]) -> None:
+                for role in ("planner", "builder", "reviewer"):
+                    if role not in body:
+                        continue  # not sent: left as it is
+                    choice = str(body.get(role) or "").strip()
+                    if choice:
+                        job[role] = choice
+                    else:
+                        job.pop(role, None)  # sent empty: back to the project's choice
+                if "free_only" in body or project_free_only(root):
+                    from orchestrator.project_setup import models_ready_here
+                    from orchestrator.scripts.model_registry import get_free_models, get_model
+                    if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
+                        ready_here = set(models_ready_here(root))
+                        free_ids = [m.id for m in get_free_models() if m.id in ready_here]
+                        if not free_ids:
+                            raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
+                        job["allowed_models"] = free_ids
+                        for role in ("planner", "builder", "reviewer"):
+                            picked = str(job.get(role) or "").strip()
+                            meta = get_model(picked) if picked else None
+                            if picked and (meta is None or meta.cost_factor != 0.0):
+                                job.pop(role, None)
+                    elif only_free_models(job.get("allowed_models")):
+                        job.pop("allowed_models", None)
+
+            job = update_job_file(job_path, edit_models)
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
                         "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
         elif method == "GET" and parts == ["chat"]:
@@ -10985,7 +11073,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 return self._model_call(root, prompt, model, allow=allow)
 
             try:
-                thread = job_chat.ask(job_path, str(self._body().get("message") or ""), llm, root, read_json_file, write_json_file)
+                thread = job_chat.ask(job_path, str(self._body().get("message") or ""), llm, root, read_json_file, update_job_file)
             except job_chat.ChatError as exc:
                 raise UIError(str(exc))
             self._json({"ok": True, "conversation": thread})
@@ -10999,8 +11087,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 subprocess.run(["gh", "issue", "close", str(issue_num)], cwd=str(root), check=True)
             except Exception as e:
                 raise UIError(f"Failed to close issue #{issue_num}: {e}")
-            job["status"] = "completed"
-            write_json_file(job_path, job)
+            update_job_file(job_path, lambda current: {**current, "status": "completed"})
             self._json({"ok": True, "closed": issue_num})
         elif ((method == "DELETE" and len(parts) == 2 and parts[0] == "jobs") or
               (method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "delete")):
@@ -11148,24 +11235,33 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"items": search_integration(root, parts[1], (query.get("q") or [""])[0])})
         elif method == "POST" and len(parts) == 5 and parts[0] == "jobs" and parts[2] == "defects" and parts[4] == "report":
             self._body()
-            job = read_json_file(resolve_job_path(root, parts[1]))
-            defects = job.get("production_defects") or []
-            if not parts[3].isdigit() or int(parts[3]) >= len(defects) or not isinstance(defects[int(parts[3])], dict):
-                raise UIError("That defect isn't on this job", HTTPStatus.NOT_FOUND)
-            defect = defects[int(parts[3])]
-            if defect.get("bug_job"):  # one bug job per defect: a second click opens the first
-                self._json({"job": defect["bug_job"], "existing": True})
+            job_path = resolve_job_path(root, parts[1])
+            session = None
+            response = {}
+
+            def report_defect(job: dict[str, Any]) -> None:
+                nonlocal session, response
+                defects = job.get("production_defects") or []
+                if not parts[3].isdigit() or int(parts[3]) >= len(defects) or not isinstance(defects[int(parts[3])], dict):
+                    raise UIError("That defect isn't on this job", HTTPStatus.NOT_FOUND)
+                defect = defects[int(parts[3])]
+                if defect.get("bug_job"):  # a second click opens the first
+                    response = {"job": defect["bug_job"], "existing": True}
+                    return
+                try:  # a second click while the first is still creating the job joins that run
+                    pending = self.server.sessions.get(str(defect.get("reporting_run") or ""))
+                except Exception:
+                    pending = None
+                if pending is not None and pending.running:
+                    response = {"run": pending.summary()}
+                    return
+                session = self._launch_run("new_job", defect_bug_params(job, defect), root)
+                defect["reporting_run"] = session.id
+
+            update_job_file(job_path, report_defect)
+            if session is None:
+                self._json(response)
                 return
-            try:  # a second click while the first is still creating the job joins that run
-                pending = self.server.sessions.get(str(defect.get("reporting_run") or ""))
-            except Exception:
-                pending = None
-            if pending is not None and pending.running:
-                self._json({"run": pending.summary()})
-                return
-            session = self._launch_run("new_job", defect_bug_params(job, defect), root)
-            defect["reporting_run"] = session.id
-            write_json_file(resolve_job_path(root, parts[1]), job)
             self._watch_for_created_job(session, root, defect_of=(parts[1], int(parts[3])))
             self._json({"run": session.summary()}, HTTPStatus.CREATED)
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "links":
@@ -11355,6 +11451,42 @@ class UIHandler(BaseHTTPRequestHandler):
             if not entry:
                 raise UIError("Document not found", HTTPStatus.NOT_FOUND)
             self._json({"name": entry["name"], "text": Path(entry["path"]).read_text(encoding="utf-8", errors="replace")[:MAX_FILE_BYTES]})
+        elif method == "POST" and parts in (["config", "email", "authorize"], ["config", "email", "complete"],
+                                              ["config", "email", "test"]):
+            self._require_owner("manage email alerts")
+            body = self._body()
+            origin = self.headers.get("Origin", "")
+            session = hashlib.sha256(self._principal["token"].encode()).hexdigest()
+            try:
+                if parts[-1] == "authorize":
+                    provider = _choice(body, "provider", list(email_alerts.PROVIDERS))
+                    if not origin or not self._origin_allowed(origin):
+                        raise UIError("Open Orchestrator in your browser and try again.")
+                    url = email_alerts.start(root, provider, origin, session, _text(body, "sender", limit=254))
+                    self._json({"url": url})
+                elif parts[-1] == "complete":
+                    if not origin or not self._origin_allowed(origin):
+                        raise UIError("Open Orchestrator in your browser and try again.")
+                    email_alerts.finish(root, _text(body, "state", limit=128), _text(body, "code", limit=4096),
+                                        body.get("canceled") is True, session, origin)
+                    self._json({"ok": True})
+                else:
+                    from orchestrator.scripts.notify import send_email_notification
+
+                    settings = read_settings(root)
+
+                    def send_test() -> dict[str, bool]:
+                        try:
+                            send_email_notification("Test email", "Orchestrator email alerts are working.",
+                                                    root=root, settings=settings, test=True)
+                        except email_alerts.EmailError as exc:
+                            raise UIError(str(exc)) from None
+                        return {"ok": True}
+
+                    self._json({"task": self.server.tasks.start(send_test)}, HTTPStatus.ACCEPTED)
+                self._audit("email_settings", operation=parts[-1])
+            except email_alerts.EmailError as exc:
+                raise UIError(str(exc)) from None
         elif method == "POST" and len(parts) == 2 and parts[0] == "config":
             if parts[1] in OWNER_ONLY_CONFIG:
                 self._require_owner(f"change {parts[1].replace('-', ' ')} settings")
@@ -11968,43 +12100,30 @@ class UIHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _record_tag(job_path: Path, tag: str) -> None:
-        for _ in range(10):
-            job = read_json_file(job_path)
-            if job:
-                job["tag"] = tag
-                if tag == "improve_orchestrator":
-                    job["is_orchestrator_improvement"] = True
-                write_json_file(job_path, job)
-                return
-            time.sleep(0.5)
+        def set_tag(job: dict[str, Any]) -> None:
+            job["tag"] = tag
+            if tag == "improve_orchestrator":
+                job["is_orchestrator_improvement"] = True
+
+        _record_created_job(job_path, set_tag)
 
     @staticmethod
     def _record_attachments(job_path: Path, attachments: dict[str, Any]) -> None:
-        """Attach the chosen logs and reference files to a just-created job, the way Link logs / Attach mockup do later."""
-        for _ in range(10):  # the job file may still be mid-write
-            job = read_json_file(job_path)
-            if job:
-                if attachments.get("logs"):
-                    job["last_manual_log_paths"] = list(dict.fromkeys(list(job.get("last_manual_log_paths") or []) + attachments["logs"]))
-                if attachments.get("refs"):
-                    job["reference_artifacts"] = list(job.get("reference_artifacts") or []) + [
-                        {"type": r["type"], "note": r["name"], **{k: r[k] for k in ("path", "url") if r.get(k)}} for r in attachments["refs"]]
-                write_json_file(job_path, job)
-                return
-            time.sleep(0.5)
+        """Attach the chosen logs and reference files to a just-created job."""
+        def attach(job: dict[str, Any]) -> None:
+            if attachments.get("logs"):
+                job["last_manual_log_paths"] = list(dict.fromkeys(list(job.get("last_manual_log_paths") or []) + attachments["logs"]))
+            if attachments.get("refs"):
+                job["reference_artifacts"] = list(job.get("reference_artifacts") or []) + [
+                    {"type": r["type"], "note": r["name"], **{k: r[k] for k in ("path", "url") if r.get(k)}} for r in attachments["refs"]]
+
+        _record_created_job(job_path, attach)
 
     @staticmethod
     def _record_links(job_path: Path, linked: list[dict[str, str]]) -> None:
         """Note which tickets/issues/designs a new job was created from (shown on its page)."""
-        for _ in range(10):  # the job file may still be mid-write
-            job = read_json_file(job_path)
-            if job:
-                job["external_links"] = linked
-                tmp = job_path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
-                os.replace(tmp, job_path)
-                return
-            time.sleep(0.5)
+        _record_created_job(job_path, lambda job: {**job, "external_links": linked})
+
 
     def _run_op(self, method: str, sid: str, op: str, query: dict[str, list[str]], root: Path | None = None) -> None:
         try:

@@ -4,12 +4,14 @@ import json
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orchestrator import job_chat  # noqa: E402
+from orchestrator import job_chat, private_files  # noqa: E402
 
 
 def read(path: Path):
@@ -31,7 +33,7 @@ class JobChatTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def ask(self, question, llm):
-        return job_chat.ask(self.path, question, llm, self.root, read, write)
+        return job_chat.ask(self.path, question, llm, self.root, read, private_files.update_json)
 
     def test_persists_both_messages_on_the_job(self):
         thread = self.ask("Why?", lambda prompt, model: " Because. ")
@@ -79,6 +81,24 @@ class JobChatTests(unittest.TestCase):
         job = read(self.path)
         self.assertEqual(job["status"], "completed")
         self.assertEqual(len(job["conversation"]), 2)
+
+    def test_concurrent_answers_keep_both_turns(self):
+        both_models_called = Barrier(2)
+
+        def ask(question):
+            def llm(prompt, model):
+                both_models_called.wait(timeout=5)
+                return f"Answer to {question}"
+
+            return self.ask(question, llm)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(ask, ("first", "second")))
+
+        thread = read(self.path)["conversation"]
+        self.assertEqual([message["role"] for message in thread], ["user", "assistant", "user", "assistant"])
+        self.assertEqual({(thread[i]["text"], thread[i + 1]["text"]) for i in (0, 2)},
+                         {("first", "Answer to first"), ("second", "Answer to second")})
 
     def test_model_failure_leaves_the_job_untouched(self):
         def llm(prompt, model):

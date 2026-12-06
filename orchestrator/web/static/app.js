@@ -12622,7 +12622,7 @@ pages.checkup = async () => {
     route: "#/connections?section=plugins", label: p.rejected || p.expiry?.expired ? "Reconnect" : "Manage plugin"})));
   else optional.push(missing("plugins", "Plugins", "#/connections?section=plugins"));
   const email = config?.email;
-  const emailReady = email && email.recipients?.length && (email.provider === "resend" ? email.resend_api_key_set && email.resend_from_email : email.smtp_email && email.smtp_password_set);
+  const emailReady = email?.recipients?.length && ConfigurationPages.emailConnection(email).status === "connected";
   optional.push(config?.webhook ? {id: "slack", title: "Slack alerts", status: config.webhook.set ? "ok" : "todo", detail: "Receive job updates in Slack.", route: "#/config/alerts", label: "Manage alerts"} : missing("slack", "Slack alerts", "#/config/alerts"));
   optional.push(email ? {id: "email", title: "Email alerts", status: emailReady ? "ok" : "todo", detail: "Requires recipients and a configured sender.", route: "#/config/alerts", label: "Manage email"} : missing("email", "Email alerts", "#/config/alerts"));
   if (analytics) {
@@ -15657,21 +15657,87 @@ async function handleEmailAction(action, button, email) {
       "Recipient removed",
     );
   } else if (action === "email-sender") {
+    email = ConfigurationPages.emailConnection(email);
     showConfigMutationDialog(
-      "Configure email sender",
-      `<label class="field"><span>Provider</span><select name="provider">${(email.providers || []).map((provider) => `<option value="${esc(provider)}"${provider === email.provider ? " selected" : ""}>${esc(provider === "gmail" ? "Gmail" : "Resend")}</option>`).join("")}</select></label>
-       <small class="hint-text">Leave a secret field blank to keep its saved value.</small>
-       <label class="field"><span>Gmail address</span><input type="email" name="smtp_email" value="${esc(email.smtp_email || "")}"></label>
-       <label class="field"><span>Gmail app password</span><input type="password" name="smtp_password" autocomplete="off" placeholder="${email.smtp_password_set ? "Saved — leave blank to keep" : "Not set"}"></label>
-       <label class="field"><span>Resend API key</span><input type="password" name="resend_api_key" autocomplete="off" placeholder="${email.resend_api_key_set ? "Saved — leave blank to keep" : "Not set"}"></label>
-       <label class="field"><span>Resend from email</span><input type="email" name="resend_from_email" value="${esc(email.resend_from_email || "")}"></label>
-       <label class="field"><span>Display name</span><input type="text" name="resend_display_name" value="${esc(email.resend_display_name || "")}"></label>`,
-      "Save",
+      "Email sender",
+      `<label class="field"><span>Provider</span><select name="provider"><option value="gmail">Gmail</option><option value="resend">Resend</option></select></label>
+       <div data-email-fields></div>
+       <details class="fold">
+         <summary>Advanced</summary>
+         <label class="field"><span>Display name</span><input type="text" data-email-display-name value="${esc(email.display_name || "Orchestrator")}" maxlength="100"></label>
+         <button type="button" class="btn small" data-email-save-name>Save name</button>
+       </details>`,
+      "Save manual setup",
       (values) => ({part: "email", body: {op: "provider", ...values}}),
       "Email sender saved",
     );
-  } else if (action === "email-test") {
-    await runAction("test_email");
+    const dialog = $("#dialog");
+    const body = $("#dialog-body");
+    const select = body.querySelector('select[name="provider"]');
+    const fields = body.querySelector("[data-email-fields]");
+    const save = $("#dialog-ok");
+    const render = () => {
+      fields.innerHTML = ConfigurationPages.emailProviderFields(select.value, email);
+      const manual = fields.querySelector("[data-email-manual]");
+      save.hidden = true;
+      manual.addEventListener("toggle", () => { save.hidden = !manual.open; });
+    };
+    select.value = email.provider === "resend" ? "resend" : "gmail";
+    render();
+    select.addEventListener("change", render);
+    const onClick = async (event) => {
+      const authorize = event.target.closest("[data-email-authorize]");
+      if (authorize && !authorize.disabled) {
+        authorize.disabled = true;
+        select.disabled = true;
+        try {
+          const sender = fields.querySelector("[data-email-oauth-sender]");
+          const result = await api("config/email/authorize", {
+            method: "POST", body: {provider: select.value, sender: sender?.value || ""},
+          });
+          sessionStorage.setItem("orchestrator_email_return", location.hash === "#/config/email" ? "email" : "alerts");
+          location.assign(result.url);
+        } catch (error) {
+          toast(error.message, true);
+        } finally {
+          authorize.disabled = false;
+          select.disabled = false;
+        }
+      }
+      const nameButton = event.target.closest("[data-email-save-name]");
+      if (nameButton && !nameButton.disabled) {
+        await runConfigMutation(nameButton, {part: "email", body: {
+          op: "display-name", display_name: body.querySelector("[data-email-display-name]").value,
+        }}, "Display name saved");
+        if (dialog.open) dialog.close();
+      }
+    };
+    body.addEventListener("click", onClick);
+    dialog.addEventListener("close", () => body.removeEventListener("click", onClick), {once: true});
+  } else if (action === "email-test" || action === "email-disconnect") {
+    if (action === "email-test" && !email.status) {
+      await runAction("test_email");
+      return;
+    }
+    button.disabled = true;
+    try {
+      const result = await api(action === "email-test" ? "config/email/test" : "config/email", {
+        method: "POST", body: action === "email-test" ? {} : {op: "disconnect"},
+      });
+      if (action === "email-test") {
+        await waitForTask(result);
+        toast("Test email sent.");
+      }
+      else if (result.revoked === false) toast("Disconnected here. Revoke access in your provider account.", true);
+      else toast("Email disconnected.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        await route();
+      }
+    }
   }
 }
 
@@ -15800,6 +15866,18 @@ function showConfigMutationDialog(title, bodyHtml, okLabel, buildRequest, succes
 
 pages.config = async (args = []) => {
   const section = args[0];
+  if (section === "alerts" || section === "email") {
+    try {
+      const returned = sessionStorage.getItem("orchestrator_email_result");
+      if (returned) {
+        sessionStorage.removeItem("orchestrator_email_result");
+        await api("config/email/complete", {method: "POST", body: JSON.parse(returned)});
+        toast("Email connected.");
+      }
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
   let config;
   try {
     config = await api("config");

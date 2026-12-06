@@ -463,17 +463,46 @@
     };
   }
 
+  function emailConnection(email = {}) {
+    if (email.status) return email;
+    // The hosted UI can reach a computer whose notification service has not been upgraded yet.
+    const manual = {
+      gmail: {sender: email.smtp_email, saved: email.smtp_password_set},
+      resend: {sender: email.resend_from_email, saved: email.resend_api_key_set},
+    };
+    const chosen = manual[email.provider] || {};
+    return {
+      ...email, manual, sender: chosen.sender, display_name: email.resend_display_name, mode: "manual",
+      status: chosen.sender && chosen.saved ? "connected" : "disconnected",
+    };
+  }
+
+  function emailProviderFields(provider, email) {
+    const resend = provider === "resend";
+    const manual = email.manual?.[provider] || {};
+    const sender = resend ? email.sender || manual.sender || "" : manual.sender || "";
+    const senderName = resend ? "resend_from_email" : "smtp_email";
+    const secretName = resend ? "resend_api_key" : "smtp_password";
+    const label = resend ? "Resend" : "Gmail";
+    const secret = resend ? "API key" : "App password";
+    return `<div class="stack">
+      ${resend ? `<label class="field"><span>Sender on a verified domain</span><input type="email" data-email-oauth-sender value="${escapeHtml(email.provider === provider ? sender : manual.sender || "")}" autocomplete="off"></label>` : ""}
+      <div><button type="button" class="btn primary" data-email-authorize>Connect ${label}</button></div>
+      <details class="fold" data-email-manual>
+        <summary>Manual setup</summary>
+        <label class="field"><span>${resend ? "Sender on a verified domain" : "Gmail address"}</span><input type="email" name="${senderName}" value="${escapeHtml(manual.sender || "")}" autocomplete="off"></label>
+        <label class="field"><span>${secret}</span><input type="password" name="${secretName}" autocomplete="new-password"${manual.saved ? ' placeholder="Leave blank to keep saved credential"' : ""}></label>
+      </details>
+    </div>`;
+  }
+
   // The sender and recipients cards, shared by the email page and the Alerts page.
   function emailCards(state) {
-    const email = state.email || {};
+    const email = emailConnection(state.email);
     const recipients = Array.isArray(email.recipients) ? email.recipients : [];
-    const isResend = email.provider === "resend";
-    const ready = isResend
-      ? Boolean(email.resend_from_email && email.resend_api_key_set)
-      : Boolean(email.smtp_email && email.smtp_password_set);
-    const readiness = ready
-      ? `${isResend ? "Resend" : "Gmail"} is ready`
-      : `${isResend ? "Resend" : "Gmail"} needs more information`;
+    const label = email.provider === "resend" ? "Resend" : "Gmail";
+    const status = {connected: "Connected", reconnect: "Reconnect needed"}[email.status] || "Disconnected";
+    const ready = email.status === "connected";
     const recipientRows = recipients.map((recipient) => `<div class="configuration-setting-row">
       <span class="mono">${escapeHtml(recipient)}</span>
       <button type="button" class="btn small danger" data-config-action="email-remove" data-email="${escapeHtml(recipient)}">Remove</button>
@@ -482,16 +511,16 @@
           <div class="card-h"><h2>Email</h2><div class="row">
             <button type="button" class="btn small go" data-config-action="email-sender">Configure sender</button>
             <button type="button" class="btn small go" data-config-action="email-add">Add recipient</button>
-            ${recipients.length ? `<button type="button" class="btn small primary" data-config-action="email-test">Send test email</button>` : ""}
+            ${ready && recipients.length ? `<button type="button" class="btn small" data-config-action="email-test">Send test email</button>` : ""}
           </div></div>
           <div class="configuration-setting-list">
             <div class="configuration-setting-row">
               <div class="main-col">
-                <strong>Sender · ${escapeHtml(readiness)}</strong>
-                <span class="configuration-status">${isResend
-                  ? `${escapeHtml(email.resend_from_email || "No from address")} · ${email.resend_api_key_set ? "API key saved" : "API key not set"}`
-                  : `${escapeHtml(email.smtp_email || "No Gmail address")} · ${email.smtp_password_set ? "App password saved" : "App password not set"}`}</span>
+                <strong>${label} · ${status}</strong>
+                ${email.sender ? `<span class="configuration-status">${escapeHtml(email.sender)}${email.mode === "manual" ? " · Manual setup" : ""}</span>` : ""}
               </div>
+              ${state.email?.status && (email.status === "connected" || email.status === "reconnect")
+                ? '<button type="button" class="btn small danger" data-config-action="email-disconnect">Disconnect</button>' : ""}
             </div>
             ${recipientRows || `<div class="empty">No recipients yet</div>`}
           </div>
@@ -881,5 +910,7 @@
     applyRole,
     canRunAction,
     chatCard,
+    emailConnection,
+    emailProviderFields,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

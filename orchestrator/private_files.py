@@ -36,11 +36,16 @@ def update_json(
     *,
     indent: int | None = 2,
     ensure_ascii: bool = False,
+    lock_path: Path | None = None,
+    move_to: Path | None = None,
 ) -> dict[str, Any]:
-    """Atomically read, mutate, and write a JSON dict under an exclusive advisory file lock."""
+    """Read, mutate, and atomically write a JSON dict under an exclusive advisory file lock.
+
+    When relocating a record, use the same lock for both paths and keep it held through the rename.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.parent / f".{path.name}.lock"
+    lock_path = lock_path if lock_path is not None else path.parent / f".{path.name}.lock"
     with lock_path.open("a+", encoding="utf-8") as lock_fh:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         try:
@@ -51,7 +56,11 @@ def update_json(
                     current = parsed
             result = mutate(current)
             updated = result if isinstance(result, dict) else current
+            if move_to is not None:
+                move_to.parent.mkdir(parents=True, exist_ok=True)
             write_json(path, updated, indent=indent, ensure_ascii=ensure_ascii, trailing_newline=True)
+            if move_to is not None:
+                os.replace(path, move_to)
             return updated
         finally:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)

@@ -211,11 +211,11 @@ class PlanningAPartTests(unittest.TestCase):
                                   ORCHESTRATOR_USER_STATE_DIR=state_tmp)
                 subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
                 (root / "README.md").write_text("# Test")
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator import cli
                 cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
-                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job", "probe_machine")]:
                     del sys.modules[mod]
                 from orchestrator.scripts import common, new_job
 

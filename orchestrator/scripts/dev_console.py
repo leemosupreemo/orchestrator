@@ -8943,6 +8943,8 @@ def is_valid_email(email: str) -> bool:
     return bool(re.match(pattern, email))
 
 def handle_email_settings(session_allowed_machines: list[str], session_allowed_models: list[str]):
+    from orchestrator import email_alerts
+
     settings_path = CONFIG_DIR / "settings.json"
     settings = {}
     if settings_path.exists():
@@ -8952,14 +8954,9 @@ def handle_email_settings(session_allowed_machines: list[str], session_allowed_m
             pass
     
     emails = settings.get("notification_emails", [])
-    provider = settings.get("notification_provider", "gmail")
-    smtp_email = settings.get("smtp_email", "")
-    smtp_password = "********" if settings.get("smtp_password") else ""
-    
     while True:
-        # Refresh dynamic values from settings at start of loop
-        provider = settings.get("notification_provider", "gmail")
-        smtp_email = settings.get("smtp_email", "")
+        connection = email_alerts.view(ROOT, settings)
+        provider = connection["provider"]
 
         clear_screen()
         # Setup status bar
@@ -8973,10 +8970,7 @@ def handle_email_settings(session_allowed_machines: list[str], session_allowed_m
             print_header("Email Notification Settings")
             print_wrapped_description("Configures email alerts for job completions, build delivery updates, failures, or when a running task is paused and requires human review.", indent_size=2)
             print()
-            if provider == "resend":
-                sender_display = f"{settings.get('resend_from_email', 'NOT SET')} (via Resend)"
-            else:
-                sender_display = f"{smtp_email if smtp_email else 'NOT CONFIGURED'} (via Gmail)"
+            sender_display = f"{connection['sender'] or 'NOT CONFIGURED'} (via {provider.title()})"
             print(f"  Sender: {sender_display}")
             if not emails:
                 print("  Recipients: No email addresses defined.")
@@ -9039,43 +9033,28 @@ def handle_email_settings(session_allowed_machines: list[str], session_allowed_m
             elif choice == "c":
                 clear_screen()
                 print_header("Configure Email Provider")
-                curr_provider = settings.get("notification_provider", "gmail")
-                # Remove clear_screen=False so the radio menu is visible
                 try:
-                    provider = prompt_radio("Select Provider:", ["gmail", "resend"], curr_provider)
+                    chosen = prompt_radio("Select Provider:", ["gmail", "resend"], provider)
                 except BackException:
                     continue
-                settings["notification_provider"] = provider
-                
-                if provider == "gmail":
-                    print("\n    \033[1;96m--- Configure Gmail SMTP ---\033[0m")
-                    print("    1. Go to: \033[4;96mhttps://myaccount.google.com/apppasswords\033[0m")
-                    print("    2. Log in and create a name (e.g. 'AI Orchestrator')")
-                    print("    3. Copy the 16-character code generated.")
-                    print_wrapped_description("(Leave blank and press Enter to skip/keep current)", indent_size=4)
-
-                    new_smtp = prompt_input("Gmail Address:", field_below=True)
-                    new_pass = prompt_password("🔑 App Password:", placeholder="(enter to skip)")
-                    if new_smtp: settings["smtp_email"] = new_smtp
-                    if new_pass: settings["smtp_password"] = new_pass
+                print("\n    Connect with OAuth in Configuration → Alerts in the web app.")
+                print("    For manual setup, leave a field blank to keep its saved value.")
+                if chosen == "gmail":
+                    print("    Create an app password at https://myaccount.google.com/apppasswords.")
+                    sender = prompt_input("Gmail Address:", field_below=True)
+                    secret = prompt_password("App Password:", placeholder="(enter to keep)")
                 else:
-                    print("\n    \033[1;96m--- Configure Resend SMTP ---\033[0m")
-                    print("    1. Go to: \033[4;96mhttps://resend.com/api-keys\033[0m")
-                    print("    2. Create a new API key with 'Sending' permissions.")
-                    print("    3. If you haven't verified a domain, use your Resend login email.")
-                    print_wrapped_description("(Leave blank and press Enter to skip/keep current)", indent_size=4)
-
-                    new_key = prompt_password("Resend API Key:", placeholder="(enter to skip)")
-                    print_wrapped_description("(Must be a verified domain on Resend, or your login email)", indent_size=4)
-                    new_from = prompt_input("From Email:", field_below=True)
-                    print_wrapped_description("(The name that appears in the inbox, e.g. 'AI Orchestrator')", indent_size=4)
-                    new_name = prompt_input("Display Name:", field_below=True)
-                    if new_key: settings["resend_api_key"] = new_key
-                    if new_from: settings["resend_from_email"] = new_from
-                    if new_name: settings["resend_display_name"] = new_name
-                    
-                write_json(settings_path, settings)
-                print("\n    ✅ Provider configured.")
+                    print("    Create a sending API key at https://resend.com/api-keys.")
+                    sender = prompt_input("Sender on a verified domain:", field_below=True)
+                    secret = prompt_password("Resend API Key:", placeholder="(enter to keep)")
+                try:
+                    email_alerts.save_manual(ROOT, settings, chosen, (sender or "").strip(), (secret or "").strip())
+                    settings.pop(email_alerts.SECRET_KEYS[chosen], None)
+                    settings["notification_provider"] = chosen
+                    write_json(settings_path, settings)
+                    print("\n    ✅ Provider configured.")
+                except email_alerts.EmailError as exc:
+                    print(f"\n    {exc}")
                 input("\n\033[1;96mTap Enter to return to menu...\033[0m")
             elif choice == "r" and emails:
                 status_bar.render(at_bottom=True, force=True)

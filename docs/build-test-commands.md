@@ -20,10 +20,23 @@ For model outcome recording, fallback and shadow comparisons, Git sync, and the 
 python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.e2e.test_pipeline_offline
 ```
 
+For email Alerts, run the provider, credential and web UI tests. The provider requests are mocked.
+
+```bash
+python3 scripts/republish.py --dry-run --only tests.test_email_alerts tests.test_web_ui
+```
+
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
 
 ```bash
 python3 -m unittest tests.test_home_swipe
+```
+
+For [job-file persistence](job-recovery.md#local-job-file-updates), run the regression tests for concurrent saves,
+archive and restore, chat, and imports:
+
+```bash
+python3 scripts/republish.py --dry-run --only tests.test_corrective_routing tests.test_job_parts tests.test_job_chat tests.test_job_ownership tests.test_job_sync tests.test_mcp_status tests.test_planner_scope_gate tests.test_private_files tests.test_web_ui
 ```
 
 For files attached to a new job (uploads and the project's own documents), run:

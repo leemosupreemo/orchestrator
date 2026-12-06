@@ -18,6 +18,7 @@ MAX_DIFF_CHARS = 12000
 ROLE = "reviewer"
 
 LlmFn = Callable[[str, str], str]
+JobRecord = dict[str, Any]
 
 
 class ChatError(ValueError):
@@ -69,9 +70,8 @@ def messages(job: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def ask(job_path: Path, question: str, llm: LlmFn, root: Path,
-        read: Callable[[Path], dict[str, Any]], write: Callable[[Path, dict[str, Any]], None]) -> list[dict[str, Any]]:
-    """Answer `question` and persist both messages. The job file is re-read after the
-    (slow) model call so a worker that updated it meanwhile isn't overwritten."""
+        read: Callable[[Path], JobRecord], update: Callable[[Path, Callable[[JobRecord], None]], JobRecord]) -> list[dict[str, Any]]:
+    """Answer `question` and append both messages to the current job after the model call."""
     question = (question or "").strip()
     if not question:
         raise ChatError("Type a question first")
@@ -83,9 +83,10 @@ def ask(job_path: Path, question: str, llm: LlmFn, root: Path,
     reply = (reply or "").strip()
     if not reply:
         raise ChatError("The model returned an empty answer. Try again.")
-    job = read(job_path)
-    thread = messages(job) + [{"role": "user", "text": question, "t": asked_at},
-                              {"role": "assistant", "text": reply, "t": time.time()}]
-    job["conversation"] = thread
-    write(job_path, job)
-    return thread
+    turn = [{"role": "user", "text": question, "t": asked_at},
+            {"role": "assistant", "text": reply, "t": time.time()}]
+
+    def append_turn(job: JobRecord) -> None:
+        job["conversation"] = messages(job) + turn
+
+    return messages(update(job_path, append_turn))

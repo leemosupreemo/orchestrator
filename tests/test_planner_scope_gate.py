@@ -54,7 +54,8 @@ class AnswerTests(unittest.TestCase):
         return job
 
     def answer(self, scope, **extra):
-        out = server.answer_scope(self.root, self.path, self.job(**extra), scope)
+        self.job(**extra)
+        out = server.answer_scope(self.path, scope)
         return out, json.loads(self.path.read_text())
 
     def test_change_the_app_lets_the_plan_go_on_and_a_yolo_job_is_approved(self):
@@ -82,15 +83,16 @@ class AnswerTests(unittest.TestCase):
     def test_it_is_answered_once_and_only_with_a_choice(self):
         self.answer("production")
         with self.assertRaises(server.UIError):
-            server.answer_scope(self.root, self.path, json.loads(self.path.read_text()), "report")
+            server.answer_scope(self.path, "report")
         with self.assertRaises(server.UIError):
-            server.answer_scope(self.root, self.path, self.job(), "something")
+            server.answer_scope(self.path, "something")
+        self.path.write_text(json.dumps({"job_id": "j"}))
         with self.assertRaises(server.UIError):
-            server.answer_scope(self.root, self.path, {"job_id": "j"}, "production")
+            server.answer_scope(self.path, "production")
 
     def test_the_replacement_is_recorded_as_superseding_it(self):
         self.job()
-        params = server.answer_scope(self.root, self.path, json.loads(self.path.read_text()), "mockup")["launch"][1]
+        params = server.answer_scope(self.path, "mockup")["launch"][1]
         self.assertEqual(server.relation_param(self.root, params["relation"]), {"kind": "supersedes", "job": "j"})
         import inspect
         source = inspect.getsource(server)

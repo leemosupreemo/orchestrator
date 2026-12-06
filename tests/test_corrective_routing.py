@@ -1059,6 +1059,55 @@ class ConsolidationWorkflowTests(unittest.TestCase):
                 worker_run.write_json(path, {**stale_worker_copy, "status": "completed"})
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], moved["status"])
 
+    def test_attaching_a_log_preserves_job_updates_during_upload(self):
+        from orchestrator import private_files
+        from orchestrator.web import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = server.jobs_dir(root) / "race.json"
+            private_files.write_json(path, {"job_id": "race", "status": "planned"})
+            original_save = server.save_upload
+
+            def save_and_update(*args, **kwargs):
+                private_files.update_json(path, lambda job: {**job, "status": "review-needed",
+                                                               "reference_artifacts": [{"url": "https://example.com"}]})
+                return original_save(*args, **kwargs)
+
+            with unittest.mock.patch.object(server, "save_upload", side_effect=save_and_update):
+                server.attach_to_job(root, "race", {"role": "problem", "text": "intermittent failure"})
+
+            record = json.loads(path.read_text())
+            self.assertEqual(record["status"], "review-needed")
+            self.assertEqual(len(record["reference_artifacts"]), 2)
+
+    def test_late_attachment_does_not_recreate_an_archived_job(self):
+        from http import HTTPStatus
+
+        from orchestrator import private_files
+        from orchestrator.web import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = server.jobs_dir(root) / "race.json"
+            private_files.write_json(path, {"job_id": "race", "status": "planned"})
+            original_save = server.save_upload
+
+            def archive_then_save(*args, **kwargs):
+                self.assertEqual(server.archive_jobs(root, ["race"], set()), ["race"])
+                return original_save(*args, **kwargs)
+
+            with unittest.mock.patch.object(server, "save_upload", side_effect=archive_then_save):
+                with self.assertRaises(server.UIError) as error:
+                    server.attach_to_job(root, "race", {"role": "problem", "text": "intermittent failure"})
+
+            self.assertEqual(error.exception.status, HTTPStatus.NOT_FOUND)
+            self.assertFalse(path.exists())
+            server.restore_archived_job(root, "race")
+            record = json.loads(path.read_text())
+            self.assertEqual(record["status"], "planned")
+            self.assertNotIn("reference_artifacts", record)
+
     def test_ambiguous_or_stale_part_recovery_never_guesses_and_replacement_never_regresses(self):
         from orchestrator import job_lineage, living_spec
 

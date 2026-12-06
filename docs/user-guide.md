@@ -982,6 +982,38 @@ orchestrator ui --project Thirteen --port 9000 --no-open
 
 Pages refresh themselves every few seconds, but never while you're typing, have a menu open, or have a dialog up. Leaving a page closes any dialog that was open on it.
 
+### Email alerts
+
+Open **Configuration → Alerts**, choose **Configure sender**, and select Gmail or Resend. **Connect** opens the provider’s
+consent screen. Gmail uses the email address on the account you authorize. For Resend, enter a sender on a domain already
+verified for the Resend account you connect. The display name defaults to **Orchestrator** and can be changed under
+**Advanced**.
+
+Keep using the existing alert recipients. **Send test email** sends through the connected provider and reports rejected
+sender addresses or credentials. **Disconnect** stops sending and revokes OAuth access when the provider is reachable.
+If a grant expires or is revoked, open Alerts and connect again. Gmail app passwords and Resend API keys are available
+under **Manual setup**, and existing manual configurations continue working.
+
+#### Gmail setup for deployment administrators
+
+Enable the Gmail API for your Google OAuth project. Configure its consent screen for
+`https://www.googleapis.com/auth/gmail.send`, `openid`, and `email`. The server reads client configuration from its process
+environment.
+
+| Access | Google client type | Environment variables |
+|---|---|---|
+| Browser on the Orchestrator computer, using a loopback address | Desktop app | `ORCHESTRATOR_GMAIL_DESKTOP_OAUTH_CLIENT_ID`, `ORCHESTRATOR_GMAIL_DESKTOP_OAUTH_CLIENT_SECRET` |
+| Hosted app or self-hosted HTTPS site | Web application | `ORCHESTRATOR_GMAIL_WEB_OAUTH_CLIENT_ID`, `ORCHESTRATOR_GMAIL_WEB_OAUTH_CLIENT_SECRET`, `ORCHESTRATOR_GMAIL_WEB_OAUTH_REDIRECT_URI` |
+
+For remote access, register the browser-facing HTTPS origin plus `/email-auth.html` as an exact redirect URI in Google Cloud
+and set the redirect environment variable to the same URL. Use that origin when connecting. Public deployments should
+complete Google’s consent verification for the Gmail sending scope. Resend registers its client automatically using the
+browser’s loopback or HTTPS address.
+
+The browser returns to Alerts after consent. The Orchestrator server handles token exchange and refresh. New credentials
+are kept in a user-only file under the server’s Orchestrator user state directory. Keep that directory outside the
+project repository. If you run a reverse proxy, omit query strings from its access logs for `/email-auth.html`.
+
 ### Home
 
 From the top:

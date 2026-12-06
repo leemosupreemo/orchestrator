@@ -599,10 +599,10 @@ class CrossMachineJobsTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.subprocess, "run") as run:
             res = server.import_remote_job(Path(tmp), {"job": {"job_id": "job-x", "branch": "--prune-tags"}})
-            run.assert_not_called()
             self.assertFalse(res["fetched_branch"])
             server.import_remote_job(Path(tmp), {"job": {"job_id": "job-y", "branch": "ai/job-y"}})
-            self.assertEqual(run.call_args.args[0], ["git", "fetch", "origin", "--", "ai/job-y"])
+            fetches = [call.args[0] for call in run.call_args_list if call.args[0][:2] == ["git", "fetch"]]
+            self.assertEqual(fetches, [["git", "fetch", "origin", "--", "ai/job-y"]])
 
     def test_the_origin_lookup_runs_git_once_until_the_repo_config_changes(self):
         import subprocess

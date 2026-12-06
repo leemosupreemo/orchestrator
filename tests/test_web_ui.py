@@ -217,6 +217,60 @@ class SentrySignInTests(ServerTestCase):
         self.assertIn("Use a token instead", data["error"])
 
 
+class EmailConnectionEndpointTests(ServerTestCase):
+    def test_resend_authorize_test_and_disconnect_over_the_existing_api(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from orchestrator import email_alerts
+
+        origin = ui.HOSTED_ORIGINS[0]
+        headers = {**UI_HEADERS, "Origin": origin}
+
+        def post(action, body):
+            path = "/api/config/email" + (f"/{action}" if action else "")
+            return self.request("POST", path, body, headers=headers)
+
+        replies = [
+            {"client_id": "resend-client", "client_secret": "private-client-secret"},
+            {"access_token": "private-access", "refresh_token": "private-refresh", "expires_in": 900, "scope": "emails:send"},
+            {"id": "sent"},
+            {},
+        ]
+        with patch.object(email_alerts, "_request", side_effect=replies) as provider:
+            denied, _ = self.request("POST", "/api/config/email/authorize",
+                                     {"provider": "resend", "sender": "alerts@example.com"}, headers=headers, auth=False)
+            self.assertEqual(denied.status, 401)
+            self.assertEqual(post("", {"op": "add", "email": "recipient@example.org"})[0].status, 200)
+            res, started = post("authorize", {"provider": "resend", "sender": "alerts@example.com"})
+            self.assertEqual(res.status, 200, started)
+            params = parse_qs(urlsplit(started["url"]).query)
+            self.assertEqual(params["redirect_uri"], [origin + "/email-auth.html"])
+            self.assertNotIn("private-client-secret", str(started))
+            res, completed = post("complete", {"state": params["state"][0], "code": "code"})
+            self.assertEqual(res.status, 200, completed)
+            _, config = self.request("GET", "/api/config")
+            self.assertEqual(config["email"]["status"], "connected")
+            self.assertEqual(config["email"]["sender"], "alerts@example.com")
+            self.assertNotIn("private-", json.dumps(config["email"]))
+
+            res, started = post("test", {})
+            self.assertEqual(res.status, 202, started)
+            for _ in range(60):
+                _, task = self.request("GET", f"/api/product/task/{started['task']}")
+                if task["status"] != "running":
+                    break
+                time.sleep(0.025)
+            self.assertEqual(task["status"], "done", task)
+            delivery = provider.call_args_list[2]
+            self.assertEqual(delivery.kwargs["body"]["to"], ["recipient@example.org"])
+            self.assertNotIn(str(self.root), delivery.kwargs["body"]["text"])
+            self.assertEqual(post("", {"op": "disconnect"})[1], {"ok": True, "revoked": True})
+            self.assertTrue(provider.call_args.args[0].endswith("/oauth/revoke"))
+            _, config = self.request("GET", "/api/config")
+            self.assertEqual(config["email"]["status"], "disconnected")
+            self.assertEqual(config["email"]["recipients"], ["recipient@example.org"])
+
+
 class AuthTests(ServerTestCase):
     def test_api_requires_token(self):
         res, _ = self.request("GET", "/api/state", auth=False)
@@ -2560,36 +2614,44 @@ process.stdout.write(JSON.stringify({
 
     def test_email_page_reports_sender_readiness_without_secret_values(self):
         result = self.run_configuration_script("""
-const gmail = globalThis.ConfigurationPages.render('email', {email: {
-  provider: 'gmail', providers: ['gmail', 'resend'], recipients: ['person<one>@example.com'],
-  smtp_email: 'sender@example.com', smtp_password_set: true, smtp_password: 'mail-secret',
-  resend_from_email: '', resend_display_name: '', resend_api_key_set: false
+const config = globalThis.ConfigurationPages;
+const gmail = config.render('email', {email: {
+  provider: 'gmail', recipients: ['person<one>@example.com'], status: 'connected',
+  sender: 'sender@example.com', mode: 'manual'
 }});
-const resend = globalThis.ConfigurationPages.render('email', {email: {
-  provider: 'resend', providers: ['gmail', 'resend'], recipients: ['person@example.com'],
-  smtp_email: '', smtp_password_set: false, resend_from_email: 'updates@example.com',
-  resend_display_name: 'Updates', resend_api_key_set: true, resend_api_key: 'resend-secret'
+const resend = config.render('email', {email: {
+  provider: 'resend', recipients: ['person@example.com'], status: 'reconnect', sender: 'updates@example.com'
 }});
-const empty = globalThis.ConfigurationPages.render('email', {email: {
-  provider: 'gmail', providers: ['gmail', 'resend'], recipients: [], smtp_email: '',
-  smtp_password_set: false, resend_from_email: '', resend_display_name: '', resend_api_key_set: false
-}});
-process.stdout.write(JSON.stringify({gmail, resend, empty}));
+const empty = config.render('email', {email: {provider: 'gmail', recipients: [], status: 'disconnected'}});
+const email = {provider: 'gmail', manual: {
+  gmail: {sender: 'sender@example.com', saved: true, secret: 'mail-secret'},
+  resend: {sender: 'updates@example.com', saved: true, secret: 'resend-secret'}
+}};
+const gmailFields = config.emailProviderFields('gmail', email);
+const resendFields = config.emailProviderFields('resend', email);
+process.stdout.write(JSON.stringify({gmail, resend, empty, gmailFields, resendFields}));
 """)
         gmail = result["gmail"]["html"]
         resend = result["resend"]["html"]
         empty = result["empty"]["html"]
         self.assertEqual(result["gmail"]["title"], "Email alerts")
-        self.assertIn("Gmail is ready", gmail)
-        self.assertIn("App password saved", gmail)
+        self.assertIn("Gmail · Connected", gmail)
+        self.assertIn("sender@example.com", gmail)
         self.assertIn("person&lt;one&gt;@example.com", gmail)
         self.assertIn('data-config-action="email-test"', gmail)
-        self.assertIn("Resend is ready", resend)
-        self.assertIn("API key saved", resend)
-        self.assertNotIn("mail-secret", gmail)
-        self.assertNotIn("resend-secret", resend)
+        self.assertIn('data-config-action="email-disconnect"', gmail)
+        self.assertIn("Resend · Reconnect needed", resend)
         self.assertIn("No recipients yet", empty)
         self.assertNotIn('data-config-action="email-test"', empty)
+        self.assertIn('name="smtp_password"', result["gmailFields"])
+        self.assertNotIn('name="resend_api_key"', result["gmailFields"])
+        self.assertNotIn("updates@example.com", result["gmailFields"])
+        self.assertIn('name="resend_api_key"', result["resendFields"])
+        self.assertNotIn('name="smtp_password"', result["resendFields"])
+        self.assertNotIn("sender@example.com", result["resendFields"])
+        self.assertNotIn("mail-secret", result["gmailFields"])
+        self.assertNotIn("resend-secret", result["resendFields"])
+        self.assertNotIn(" open", result["resendFields"])
 
     def test_there_is_no_docs_index_and_settings_have_no_terminal_handoff(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
@@ -3344,8 +3406,9 @@ class ActionTests(unittest.TestCase):
         ui.config_update(self.root, "base-branch", {"branch": "main"})
         state = ui.config_state(self.root)
         self.assertEqual(state["email"]["recipients"], ["a@b.co"])
-        self.assertTrue(state["email"]["smtp_password_set"])
-        self.assertEqual(ui.read_settings(self.root)["smtp_password"], "mail-secret")
+        self.assertTrue(state["email"]["manual"]["gmail"]["saved"])
+        self.assertEqual(state["email"]["status"], "connected")
+        self.assertNotIn("smtp_password", ui.read_settings(self.root))
         self.assertEqual(state["base_branch"], "main")
         self.assertNotIn("sk-secret", json.dumps(state))  # secrets never leave the server
         self.assertNotIn("mail-secret", json.dumps(state))
