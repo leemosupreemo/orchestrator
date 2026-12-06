@@ -695,6 +695,21 @@ class FinalCheckPageTests(PartsPageTests):
         html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", job_parts.outcome(ready["mp"], ready.get, now=NOW))
         self.assertIn('Next. <button type="button" class="btn small" data-action="final_check">Run now</button>', html)
 
+        waived_outcome = {
+            "headline": "Complete",
+            "complete": True,
+            "gaps": 0,
+            "parts": [{"id": "p1", "number": 1, "title": "Core", "state": "done", "label": "Complete", "own": True}],
+            "requirements": [
+                {"id": "R1", "text": "Core flow", "state": "fulfilled"},
+                {"id": "R2", "text": "Extra export", "state": "waived"},
+            ],
+            "final_check": {"state": "passed"},
+        }
+        waived_html = self.render("partsSectionHtml(arg, 'mp')", waived_outcome)
+        self.assertIn("Complete: 1 of 2 verified (1 waived)", waived_html)
+        self.assertNotIn("All requirements verified", waived_html)
+
 
 # ---- Slice 4: splitting by outcome, guards, early scope ----
 

@@ -115,7 +115,7 @@ class ActionTests(unittest.TestCase):
         st = server.job_state({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
         self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
-        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Retry"))
+        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Go ahead anyway"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync
@@ -153,6 +153,13 @@ class ActionTests(unittest.TestCase):
         })
         self.assertIn("xcodebuild exited 65", confirmed["reason"])
         self.assertEqual(confirmed["tone"], "failed")
+
+    def test_with_parts_preserves_higher_priority_blocker_over_incomplete_plan(self):
+        from orchestrator.web import server
+        app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const reviewingPlan = !hasFailureOrBlocker", app_js)
+        self.assertIn("${hasFailureOrBlocker ? \"\" : `<div class=\"row wrap gap-8\">", app_js)
+        self.assertIn("not summary[\"state\"].get(\"blocker_kind\")", (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "server.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -4164,10 +4164,11 @@ function partsSectionHtml(parts, jobId = "") {
     set_aside: "Set aside", waived: "Waived" };
   const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
   const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
+  const waivedCount = reqs.filter((r) => r.state === "waived").length;
   const reqSummary = parts.preview
     ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
     : parts.complete
-      ? "Complete: All requirements verified"
+      ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
       : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
   const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
       <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
@@ -8233,12 +8234,16 @@ pages.job = async ([id]) => {
   const quickNoPlan = job.type === "quick-fix" && !tasksTotal;
   const briefItems = planBriefItems(briefDoc.text, job.plan || {});
   const shownBriefItems = briefItems.slice(0, 2);
+  const hasFailureOrBlocker = Boolean(
+    diskBlocked || toolBlocked || signIn || s.state.tone === "failed" || s.state.blocker || s.state.blocker_kind
+    || status === "failed" || (status === "human-needed" && !s.question)
+  );
   const planBriefHtml = `<div class="card-b plan-summary">
     ${shownBriefItems.length ? `<ul class="assumptions plan-brief-items">${shownBriefItems.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
-    <div class="row wrap gap-8">
+    ${hasFailureOrBlocker ? "" : `<div class="row wrap gap-8">
       <button type="button" class="btn small ghost" data-brief-full>Full brief</button>
       ${s.archived ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`}
-    </div>
+    </div>`}
   </div>`;
   const briefEndpoint = `jobs/${encodeURIComponent(id)}/brief`;
   const hasBuildWork = allFiles.length > 0 || filesChanged > 0 || isJobComplete || currentPhaseIndex >= 2;
@@ -8338,7 +8343,7 @@ pages.job = async ([id]) => {
 
   // Approving (or starting) a plan: the plan is shown right under the decision, with what each task is done when,
   // the files it touches, and what the AI assumed. GitHub puts Approve beside the changes; this is the same idea.
-  const reviewingPlan = ["approve", "schedule"].includes(nextAction) && s.status !== "designing" && !s.question && !activeRun && tasks.length > 0;
+  const reviewingPlan = !hasFailureOrBlocker && ["approve", "schedule"].includes(nextAction) && s.status !== "designing" && !s.question && !activeRun && tasks.length > 0;
   const autoStopped = !activeRun && !isJobComplete && (
     status === "human-needed"
     || diskBlocked
@@ -8492,10 +8497,11 @@ pages.job = async ([id]) => {
       set_aside: "Set aside", waived: "Waived" };
     const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
     const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
+    const waivedCount = reqs.filter((r) => r.state === "waived").length;
     const reqSummary = decomposedParts.preview
       ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
       : decomposedParts.complete
-        ? "Complete: All requirements verified"
+        ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
         : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
     const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>

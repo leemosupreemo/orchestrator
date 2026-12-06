@@ -1035,7 +1035,13 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         elif out["complete"] and summary["state"].get("group") == "done":  # not just built: the whole outcome, checked together
             summary["state"] = {**summary["state"], "label": "Outcome verified",
                                 "reason": "Every part is complete and the combined result passed its final check."}
-        elif job.get("status") == "planned" and summary["state"].get("group") != "done":
+        elif (job.get("status") == "planned"
+              and summary["state"].get("group") != "done"
+              and summary["state"].get("tone") != "failed"
+              and not summary["state"].get("blocker_kind")
+              and not job.get("blocker")
+              and not job.get("architectural_findings")
+              and not job.get("human_clarification_question")):
             unowned = sum(1 for r in (out.get("requirements") or []) if r.get("state") == "unowned")
             if unowned:
                 summary["state"] = {
@@ -1098,7 +1104,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
         if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: Approve goes ahead as it is
             return state("needs_you", "attention", "Decision needed",
-                         detail, "approve", "Retry")
+                         detail, "approve", "Go ahead anyway")
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")
