@@ -140,10 +140,11 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         verdict = "request_changes"
     elif re.search(r"\bapprove\s+with\s+changes\b", verdict_text, re.I):
         verdict = "approve_with_changes"
-    elif re.search(r"\bapprove\b", verdict_text, re.I):
+    elif re.search(r"\bapprove\b", verdict_text, re.I) and not re.search(r"\b(?:cannot|can't|do\s+not|don't|not|unable\s+to)\s+approve\b", verdict_text, re.I):
         verdict = "approve"
 
-    needs_changes = bool(verdict in ("request_changes", "") or has_blockers or unmet_criteria or architectural)
+    unreadable_review = not bool(verdict)
+    needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria or architectural)
     parts: list[str] = []
     if has_blockers:
         parts.append("Review blockers:\n" + blockers_body[:800])
@@ -151,12 +152,13 @@ def parse_review_outcome(review: str) -> dict[str, Any]:
         parts.append("Unmet acceptance criteria:\n" + "\n".join(unmet_criteria)[:800])
     if architectural:
         parts.append("Architectural problems (re-plan, don't patch):\n" + "\n".join(f"- {a}" for a in architectural)[:800])
-    if not verdict and not parts:
+    if unreadable_review and not parts:
         parts.append("Review verdict was unrecognizable (fail-closed); re-review required.\n" + text[-600:])
     elif not parts and needs_changes:
         parts.append("Review requested changes:\n" + text[-1000:])
     return {
         "verdict": verdict or "unknown",
+        "unreadable_review": unreadable_review,
         "has_blockers": has_blockers,
         "architectural": architectural[:8],
         "unmet_criteria": unmet_criteria,
@@ -235,8 +237,16 @@ Diff:
 """
             
     try:
+        from model_registry import get_model
+        from model_router import get_prioritized_models
+        builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
+        reviewer_pick = args.reviewer
+        if builder_family:
+            opts = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models, avoid_family=builder_family)
+            if opts and getattr(get_model(str(args.reviewer)), "family", None) == builder_family:
+                reviewer_pick = opts[0]
         review, actual_reviewer, session_id = run_llm(
-            args.reviewer, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
+            reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
             job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
         )
         

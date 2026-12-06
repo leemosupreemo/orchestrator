@@ -287,8 +287,13 @@ console.log(renderStructuredIssues({json.dumps(issues)}, "Review suggestions", "
         from orchestrator.scripts import review_ready
         outcome = review_ready.parse_review_outcome("The model rambled without a ## Verdict section.")
         self.assertEqual(outcome["verdict"], "unknown")
-        self.assertTrue(outcome["needs_changes"])
+        self.assertTrue(outcome["unreadable_review"])
+        self.assertFalse(outcome["needs_changes"])
         self.assertIn("fail-closed", outcome["feedback"])
+
+        negated = review_ready.parse_review_outcome("## Verdict\nI cannot approve this change yet.")
+        self.assertEqual(negated["verdict"], "unknown")
+        self.assertTrue(negated["unreadable_review"])
 
 
 if __name__ == "__main__":

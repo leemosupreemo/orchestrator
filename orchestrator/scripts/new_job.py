@@ -1403,6 +1403,20 @@ def main(args_override: list[str] | None = None) -> None:
                         plan["slice_warnings"] = remaining_slices
                     else:
                         plan.pop("slice_warnings", None)
+                if isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
+                    try:
+                        from orchestrator import job_parts
+                        recheck = job_parts.preview({
+                            "job_id": (existing_job or {}).get("job_id") or "preview",
+                            "status": "planned", "spec": spec, "plan": plan,
+                        })
+                        still_unowned = [r.get("id") for r in ((recheck or {}).get("requirements") or []) if r.get("state") == "unowned"]
+                        if still_unowned:
+                            plan["uncovered_requirements"] = still_unowned
+                        else:
+                            plan.pop("uncovered_requirements", None)
+                    except Exception:
+                        pass
                 return plan, llm_output, actual_planner
 
             if (needs_test_cases or slices_matter or (isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")))) and not clarification:

@@ -2090,6 +2090,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 print("🤖 YOLO MODE: auto-replanning to address architectural review findings...", flush=True)
                 from orchestrator.scripts import job_actions
                 if job_actions.replan_from_review(job_path) == 0:
+                    job_actions._maybe_auto_schedule_yolo(job_path)
                     return
                 job = read_json(job_path)
             # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
@@ -2105,6 +2106,28 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             send_notifications(job, "Job Paused: the approach needs re-planning",
                                f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
             return
+        if review_outcome.get("unreadable_review"):
+            retry_attempts = int(job.get("review_retry_attempts") or 0)
+            if retry_attempts < 1:
+                job["review_retry_attempts"] = retry_attempts + 1
+                write_json(job_path, job)
+                print("\n⚠️  Reviewer verdict was unreadable. Retrying review without changing code...", flush=True)
+                run_shell(
+                    f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
+                    cwd=ROOT, check=True, capture=False,
+                )
+                job = read_json(job_path)
+                review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+            if review_outcome.get("unreadable_review"):
+                job["status"] = "human-needed"
+                job["last_error"] = "Review unavailable: the AI review could not be read; retry review without changing code."
+                job["worker_pid"] = None
+                job["updated_at"] = now_iso()
+                write_json(job_path, job)
+                update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                send_notifications(job, "Job Paused: review unreadable",
+                                   f"The AI review for {job_label} could not be read.\nTitle: {job['title']}")
+                return
         if review_outcome.get("needs_changes"):
             attempts = int(job.get("review_fix_attempts") or 0)
             if attempts < 1:
