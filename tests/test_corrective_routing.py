@@ -115,7 +115,7 @@ class ActionTests(unittest.TestCase):
         st = server.job_state({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
         self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
-        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Go ahead anyway"))
+        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Fix plan"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync
@@ -156,10 +156,34 @@ class ActionTests(unittest.TestCase):
 
     def test_with_parts_preserves_higher_priority_blocker_over_incomplete_plan(self):
         from orchestrator.web import server
-        app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("const reviewingPlan = !hasFailureOrBlocker", app_js)
-        self.assertIn("${hasFailureOrBlocker ? \"\" : `<div class=\"row wrap gap-8\">", app_js)
-        self.assertIn("not summary[\"state\"].get(\"blocker_kind\")", (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "server.py").read_text(encoding="utf-8"))
+        job = {
+            "job_id": "parent-1",
+            "status": "planned",
+            "type": "feature-plan",
+            "approved": False,
+            "blocker": {"kind": "disk_full", "title": "Low disk space", "detail": "Only 1 GB free"},
+            "spec": {"requirements": [{"id": "R1", "text": "Login"}], "stories": []},
+        }
+        summary = {"id": "parent-1", "state": server.job_state(job)}
+        with unittest.mock.patch("orchestrator.job_parts.has_parts", return_value=True), \
+             unittest.mock.patch("orchestrator.job_parts.outcome", return_value={
+                 "headline": "Incomplete", "done": 0, "required": 1, "complete": False, "blocked": False,
+                 "requirements": [{"id": "R1", "text": "Login", "state": "unowned"}],
+             }):
+            res = server.with_parts(summary, job, Path("."))
+        self.assertEqual(res["state"]["label"], "Low disk space")
+        self.assertEqual(res["state"]["tone"], "failed")
+
+    def test_planned_job_with_unresolved_error_or_failed_run_surfaces_failure(self):
+        from orchestrator.web import server
+        st_err = server.job_state({"job_id": "j", "status": "planned", "last_error": "Planner timed out"})
+        self.assertEqual(st_err["tone"], "failed")
+        self.assertEqual(st_err["next"]["action"], "revise")
+        self.assertIn("Previous work is saved", st_err["reason"])
+
+        st_run = server.job_state({"job_id": "j", "status": "planned"}, active_run={"running": False, "exit_code": 1})
+        self.assertEqual(st_run["tone"], "failed")
+        self.assertEqual(st_run["next"]["action"], "revise")
 
 
 if __name__ == "__main__":

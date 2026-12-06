@@ -1325,8 +1325,29 @@ def main(args_override: list[str] | None = None) -> None:
                 tc_problems = tc.plan_problems(plan) if needs_test_cases else []
                 size_reasons = plan_size.measure(plan)["reasons"] if (slices_matter and check_size) else []
                 slice_problems = slice_check.problems(plan) if slices_matter else []
+                unowned_reqs: list[dict] = []
+                if isinstance(spec, dict) and spec.get("requirements"):
+                    try:
+                        from orchestrator import job_parts
+                        preview = job_parts.preview({
+                            "job_id": (existing_job or {}).get("job_id") or "preview",
+                            "status": "planned",
+                            "spec": spec,
+                            "plan": plan,
+                        })
+                        if isinstance(preview, dict):
+                            unowned_reqs = [r for r in (preview.get("requirements") or []) if r.get("state") == "unowned"]
+                    except Exception:
+                        unowned_reqs = []
 
                 replan_blocks: list[str] = []
+                if unowned_reqs:
+                    print("      - Some requirements are uncovered; asking the planner to assign them...", flush=True)
+                    lines = "\n".join(f"- {r.get('id')}: {r.get('text')}" for r in unowned_reqs[:6])
+                    replan_blocks.append(
+                        "### UNCOVERED REQUIREMENTS ###\nEvery requirement must be owned by a story/part or task without dropping existing requirements:\n"
+                        + lines
+                    )
                 if tc_problems:
                     print("      - Test cases incomplete; asking the planner to fix them...", flush=True)
                     for problem in tc_problems:
@@ -1384,7 +1405,7 @@ def main(args_override: list[str] | None = None) -> None:
                         plan.pop("slice_warnings", None)
                 return plan, llm_output, actual_planner
 
-            if (needs_test_cases or slices_matter) and not clarification:
+            if (needs_test_cases or slices_matter or (isinstance(spec, dict) and spec.get("requirements"))) and not clarification:
                 plan, llm_output, actual_planner = enforce_plan_quality(plan, llm_output, actual_planner, check_size=True)
 
             # --- VERIFICATION STEP --- (architectural oversight slice 1: docs/superpowers/specs/2026-12-01-architectural-oversight-design.md)

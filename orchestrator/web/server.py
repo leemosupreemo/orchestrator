@@ -1102,9 +1102,9 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
             if items:
                 parts.append(f"{prefix}: {'; '.join(items)}")
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
-        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: Approve goes ahead as it is
+        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: default to guided recovery
             return state("needs_you", "attention", "Decision needed",
-                         detail, "approve", "Go ahead anyway")
+                         detail, "revise", "Fix plan")
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")
@@ -1212,6 +1212,12 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     if status == "designing":
         return state("needs_you", "attention", "Design ready", "Approve the design to plan its implementation, or ask for changes.", "approve", "Approve design")
     if status == "planned":
+        unresolved_err = str(job.get("last_error") or "").strip()
+        run_failed = bool(active_run and active_run.get("running") is False and active_run.get("exit_code") not in (0, None))
+        if unresolved_err or run_failed:
+            why = unresolved_err or f"The last run exited with code {active_run.get('exit_code')}."
+            return state("needs_you", "failed", "Failed before starting",
+                         f"Previous work is saved. {why}", "revise", "Fix plan")
         if verification.get("status") == "unavailable" and job.get("verification_required") and not job.get("plan_approval"):
             return state("needs_you", "attention", "Review unavailable",
                          f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",
