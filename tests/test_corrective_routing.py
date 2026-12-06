@@ -115,12 +115,44 @@ class ActionTests(unittest.TestCase):
         st = server.job_state({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
         self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
-        self.assertEqual((st["label"], st["next"]["label"]), ("Plan needs your decision", "Retry"))
+        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Retry"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync
         for field in ("checkpoints", "architectural_findings"):
             self.assertIn(field, job_sync.EXTRA_JOB_FIELDS)
+
+    def test_blocker_and_unavailable_review_take_precedence_over_routine_approval(self):
+        from orchestrator.web import server
+        blocked_plan = server.job_state({
+            "job_id": "j", "status": "planned", "type": "feature-plan", "approved": False,
+            "blocker": {"kind": "disk_full", "title": "Low disk space", "detail": "Only 1 GB free"},
+        })
+        self.assertEqual(blocked_plan["label"], "Low disk space")
+        self.assertEqual(blocked_plan["tone"], "failed")
+
+        unreviewed_plan = server.job_state({
+            "job_id": "j", "status": "planned", "verification_required": True,
+            "verification": {"status": "unavailable", "comments": "No verifier could answer"},
+        })
+        self.assertEqual(unreviewed_plan["label"], "Review unavailable")
+
+    def test_stopped_job_explains_cause_preservation_and_next_step(self):
+        from orchestrator.web import server
+        unknown_partial = server.job_state({
+            "job_id": "j", "status": "human-needed", "completed_tasks": ["t1"],
+            "plan": {"tasks": [{"title": "t1"}, {"title": "t2"}]},
+        })
+        self.assertIn("Previous work is saved", unknown_partial["reason"])
+        self.assertIn("Cause is unknown", unknown_partial["reason"])
+        self.assertIn("Resume picks up", unknown_partial["reason"])
+
+        confirmed = server.job_state({
+            "job_id": "j", "status": "human-needed", "last_error": "xcodebuild exited 65",
+            "plan": {"tasks": [{"title": "t1"}]},
+        })
+        self.assertIn("xcodebuild exited 65", confirmed["reason"])
+        self.assertEqual(confirmed["tone"], "failed")
 
 
 if __name__ == "__main__":

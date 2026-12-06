@@ -1035,6 +1035,16 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
         elif out["complete"] and summary["state"].get("group") == "done":  # not just built: the whole outcome, checked together
             summary["state"] = {**summary["state"], "label": "Outcome verified",
                                 "reason": "Every part is complete and the combined result passed its final check."}
+        elif job.get("status") == "planned" and summary["state"].get("group") != "done":
+            unowned = sum(1 for r in (out.get("requirements") or []) if r.get("state") == "unowned")
+            if unowned:
+                summary["state"] = {
+                    "group": "needs_you",
+                    "tone": "attention",
+                    "label": "Incomplete plan",
+                    "reason": f"The plan does not account for {plural_count(unowned, 'of your requirements', 'of your requirements')}.",
+                    "next": {"action": "revise", "label": "Fix plan"},
+                }
     if summary.get("part_of") and summary["state"].get("label") in ("Ready for review", "Ready to merge"):
         # reviewing a part finishes that part, not the job it belongs to (persistent execution slice 3)
         summary["state"] = {**summary["state"], "reason": f"{summary['state'].get('reason') or ''} This is one part of "
@@ -1087,7 +1097,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                 parts.append(f"{prefix}: {'; '.join(items)}")
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
         if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: Approve goes ahead as it is
-            return state("needs_you", "attention", "Plan needs your decision",
+            return state("needs_you", "attention", "Decision needed",
                          detail, "approve", "Retry")
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
@@ -1098,7 +1108,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                      f"{growth.get('text') or ''} Keep going if that's fine, or undo the task and revise the plan to make it smaller.".strip(),
                      "resume", "Keep going")
     blocker = job.get("blocker")
-    if status == "human-needed" and isinstance(blocker, dict) and blocker.get("kind"):
+    if status in ("human-needed", "planned", "designing") and isinstance(blocker, dict) and blocker.get("kind"):
         # Stopped by the machine, not the code (blockers.py): say what blocks it, checked now, not when it stopped.
         from orchestrator import blockers
         remote_disk = root is not None and blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)
@@ -1181,16 +1191,25 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         changed = len(job.get("ai_modified_files") or []) + len(job.get("ai_untracked_files") or [])
         if finished or changed >= PARTIAL_FILES:  # real code was written before it stopped: that work is kept, so say so
             progress = f"{finished} of {len(tasks)} tasks done" if finished and tasks else f"{plural_count(changed, 'file')} changed"
+            cause = f"Failed: {error}." if error else "Cause is unknown (stopped before finishing)."
+            will_do = "Resume picks up from where it left off." if (remaining or not error) else "Run a fix investigates and fixes the failure."
             return state("needs_you", "attention", "Partially complete",
-                         f"Paused: {progress}. {('It stopped with an error: ' + error) if error else 'It stopped before finishing.'}".strip(),
+                         f"Paused: {progress}. Previous work is saved. {cause} {will_do}",
                          *(("resume", "Resume") if (remaining or not error) else ("debug", "Run a fix")))
-        reason = f"It stopped with an error: {error}" if error else "It stopped before finishing."
+        if error:
+            reason = f"Failed: {error}. {'Resume tries again from the beginning.' if (remaining or check.get('kind') != 'tests') else 'Run a fix investigates and fixes the failure.'}"
+        else:
+            reason = "Stopped before finishing; cause is unknown. Resume tries again, or check the run log to investigate."
         if remaining or not error or check.get("kind") != "tests":
             return state("needs_you", "failed" if error else "attention", "Stopped", reason, "resume", "Resume")
         return state("needs_you", "failed", "Stopped", reason, "debug", "Run a fix")
     if status == "designing":
         return state("needs_you", "attention", "Design ready", "Approve the design to plan its implementation, or ask for changes.", "approve", "Approve design")
     if status == "planned":
+        if verification.get("status") == "unavailable" and job.get("verification_required") and not job.get("plan_approval"):
+            return state("needs_you", "attention", "Review unavailable",
+                         f"Plan is ready, but AI review couldn't finish ({verification.get('comments') or 'cause unknown'}). Approve to go ahead, or retry review.",
+                         "approve", "Approve plan")
         if job.get("type") == "feature-plan" and not job.get("approved"):
             return state("needs_you", "attention", "Pending approval", "Approve the plan to start building its tasks.", "approve", "Approve plan")
         from orchestrator import oversight
@@ -1292,8 +1311,8 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         progress = f": {done} of {len(tasks)} tasks done" if tasks else ""
         error = active_error()
         if error:
-            return state("needs_you", "failed", "Paused", f"Stopped with an error: {error}", "resume", "Resume")
-        return state("needs_you", "attention", "Paused", f"The worker stopped unexpectedly before finishing{progress}.", "resume", "Resume")  # the page says where Resume picks up
+            return state("needs_you", "failed", "Paused", f"Previous work is saved. Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
+        return state("needs_you", "attention", "Paused", f"Previous work is saved. The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
     if status == "decomposed":  # split into parts: it coordinates them and never builds itself
         return state("working", "working", "In progress", "Its parts are being planned and built.")
     if status in {"executing", "running", "in-progress"}:

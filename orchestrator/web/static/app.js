@@ -4160,13 +4160,18 @@ function partsSectionHtml(parts, jobId = "") {
     : unconfirmedPart && jobId ? outcomeButton(jobId, "confirm_merged", unconfirmedPart.id, `Part ${unconfirmed[1]} was merged`)
     : check.state === "none" && parts.parts_complete && !parts.gaps ? button("final_check", "Run now") : "";
   const reqs = parts.requirements || [];
-  const reqLabel = { fulfilled: "Fulfilled", pending: parts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it",
-    set_aside: "Its part was set aside", waived: "Waived" };
-  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${parts.preview ? `Requirements: which part does each` : `Requirements: ${reqs.length - parts.gaps} of ${reqs.length} fulfilled`}</summary>
-      <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
-        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span>${
-          parts.preview || !jobId ? "" : r.state === "set_aside" || r.state === "unowned" ? outcomeButton(jobId, "waive", r.id, "Waive…")
-            : r.state === "waived" ? outcomeButton(jobId, "waive", r.id, "Undo waiver", { undo: true }) : ""}</li>`).join("")}</ul></details>` : "";
+  const reqLabel = { fulfilled: "Verified", pending: parts.preview ? "Covered" : "Awaiting implementation", unevidenced: "Needs verification", unowned: "Uncovered",
+    set_aside: "Set aside", waived: "Waived" };
+  const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
+  const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
+  const reqSummary = parts.preview
+    ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
+    : parts.complete
+      ? "Complete: All requirements verified"
+      : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
+  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
+      <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
+        <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
     <div class="card-h"><h2>Parts</h2><span class="muted">${esc(parts.headline)}</span></div>
     <ul class="part-list card-b">${rows}
@@ -8483,13 +8488,18 @@ pages.job = async ([id]) => {
       return `<li class="part-item">${row}${nested}</li>`;
     }).join("");
     const reqs = decomposedParts.requirements || [];
-    const reqLabel = { fulfilled: "Fulfilled", pending: decomposedParts.preview ? "Planned" : "Not complete yet", unevidenced: "Not evidenced", unowned: "No part owns it",
-      set_aside: "Its part was set aside", waived: "Waived" };
-    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${decomposedParts.preview ? "Requirements: which part does each" : `Requirements: ${reqs.length - decomposedParts.gaps} of ${reqs.length} fulfilled`}</summary>
-        <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.id)} · ${esc(r.text)}${r.owner ? ` <span class="muted">(Part ${r.owner})</span>` : ""}</span>
-          <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span>${
-            decomposedParts.preview || !id ? "" : r.state === "set_aside" || r.state === "unowned" ? outcomeButton(id, "waive", r.id, "Waive…")
-              : r.state === "waived" ? outcomeButton(id, "waive", r.id, "Undo waiver", { undo: true }) : ""}</li>`).join("")}</ul></details>` : "";
+    const reqLabel = { fulfilled: "Verified", pending: decomposedParts.preview ? "Covered" : "Awaiting implementation", unevidenced: "Needs verification", unowned: "Uncovered",
+      set_aside: "Set aside", waived: "Waived" };
+    const uncoveredCount = reqs.filter((r) => r.state === "unowned").length;
+    const fulfilledCount = reqs.filter((r) => r.state === "fulfilled").length;
+    const reqSummary = decomposedParts.preview
+      ? `Planning: ${reqs.length - uncoveredCount} of ${reqs.length} requirements covered`
+      : decomposedParts.complete
+        ? "Complete: All requirements verified"
+        : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
+    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
+        <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
+          <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
     return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
   })() : "";
   const planTitle = reviewingPlan

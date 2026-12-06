@@ -460,7 +460,8 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         html = self.render("partsSectionHtml(arg)", preview)
         self.assertNotIn("Final verification", html)                                  # nothing to verify before approval
         self.assertIn("Part 2 · Explore Camelot Hills</span>", html)                   # not a link: it doesn't exist yet
-        self.assertIn("Requirements: which part does each", html)
+        self.assertIn("Planning: 3 of 4 requirements covered", html)
+        self.assertNotIn("Waive…", html)
 
 
 # ---- Slice 3: fulfilment and final verification ----
@@ -686,8 +687,10 @@ class FinalCheckPageTests(PartsPageTests):
         html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", outcome)
         self.assertIn("Final verification</span><span class=\"muted\">Failed: the tests fail on the combined code.", html)
         self.assertIn('<button type="button" class="btn small" data-action="fix_part">Make a part to fix it</button>', html)
-        self.assertIn("Requirements: 2 of 2 fulfilled", html)
-        self.assertIn("R-2 · Rejoin <span class=\"muted\">(Part 2)</span>", html)
+        self.assertIn("Building: 2 of 2 requirements met", html)
+        self.assertIn("<span>Rejoin</span>", html)
+        self.assertNotIn("R-2 ·", html)
+        self.assertNotIn("Waive…", html)
         ready = verified_family()
         html = self.render("act = (a, p) => `data-action=\"${a}\"`; partsSectionHtml(arg, 'mp')", job_parts.outcome(ready["mp"], ready.get, now=NOW))
         self.assertIn('Next. <button type="button" class="btn small" data-action="final_check">Run now</button>', html)

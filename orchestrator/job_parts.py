@@ -463,7 +463,9 @@ def contract_gaps(part: dict[str, Any], find: Callable[[str], dict[str, Any] | N
     Parts section."""
     gaps = []
     story = part.get("story") if isinstance(part.get("story"), dict) else {}
-    if not [c for c in story.get("acceptance_criteria") or [] if str(c).strip()] and str(part.get("status") or "") in ("backlog", "planning", ""):
+    if (not part.get("deferred_from")
+            and not [c for c in story.get("acceptance_criteria") or [] if str(c).strip()]
+            and str(part.get("status") or "") in ("backlog", "planning", "")):
         gaps.append("no done-when yet")
     missing = [str(d) for d in part.get("depends_on") or [] if not find(str(d))]
     if missing:
