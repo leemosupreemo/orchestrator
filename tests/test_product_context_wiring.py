@@ -100,8 +100,10 @@ class ReviewerWiringTests(unittest.TestCase):
             brief = root / "brief.md"
             brief.write_text("the brief")
             argv = ["review_ready.py", "7", "--brief-file", str(brief), "--reviewer", "x"]
+            pr_metadata = '{"headRefOid": "abc123", "baseRefName": "main"}'
+            diff = "diff --git a/score.py b/score.py\n--- a/score.py\n+++ b/score.py\n@@ -1 +1 @@\n-old\n+new\n"
             with patch.object(sys, "argv", argv), patch.object(rr, "ROOT", root), patch.object(rr, "OUTPUT_DIR", root / "out"), \
-                    patch.object(rr, "gh_text", return_value="{}"), patch.object(rr, "load_pr_diff", return_value="diff"), \
+                    patch.object(rr, "gh_text", return_value=pr_metadata), patch.object(rr, "load_pr_diff", return_value=diff), \
                     patch.object(rr, "run_llm", return_value=("Looks fine.", "m", "sid")):
                 with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
                     rr.main()

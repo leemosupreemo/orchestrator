@@ -26,12 +26,10 @@ import posixpath
 import re
 import shlex
 import subprocess
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
-from orchestrator import architecture, boundaries, code_health, cruft_check, private_files, test_commands
+from orchestrator import architecture, boundaries, code_health, cruft_check, private_files, test_commands, worktrees
 from orchestrator.import_graph import child_blocks, cycles, import_graph, module_name
 from orchestrator.project_config import user_state_dir
 from orchestrator.scope_check import _ignored
@@ -640,18 +638,6 @@ def _production(in_scope: list[str], generated: set[str],
     return production, python, sorted({PurePosixPath(p).suffix for p in production} - {".py"})
 
 
-@contextmanager
-def _checkout(repo: Repo, sha: str):
-    with tempfile.TemporaryDirectory(prefix="orchestrator-quality-") as directory:
-        tree = Path(directory).resolve() / "source"
-        if repo.text("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", str(tree), sha) is None:
-            raise RuntimeError("Could not create a committed snapshot for configured analyzers.")
-        try:
-            yield tree
-        finally:
-            repo.text("worktree", "remove", "--force", str(tree))
-
-
 def _analyzer_inputs(repo: Repo, base: str, tools: list[test_commands.ExtraTestCommand]) -> set[str]:
     """Protect direct script inputs and package-manager scripts from candidate edits."""
     if not tools:
@@ -711,7 +697,9 @@ def compare_analyzers(repo: Repo, base: str, head: str, tools: list[test_command
         return _dimension("unchecked", reason="no per-job analyzer is configured with new_violations_only"), []
     findings = []
     details = []
-    with _checkout(repo, base) as old, _checkout(repo, head) as new:
+    with (worktrees.scratch(repo.root, base, prefix="orchestrator-quality-", disable_hooks=True) as old,
+          worktrees.scratch(repo.root, head, prefix="orchestrator-quality-", disable_hooks=True) as new):
+        old, new = old.resolve(), new.resolve()
         old_paths, new_paths = set(repo.files(base)), set(repo.files(head))
         for tool in tools:
             # The existing runner still owns requirements, retries, timeouts and command execution.
@@ -859,10 +847,12 @@ def pin(root: Path, job: dict, base_branch: str, config: Any, *, resume: bool = 
     if not head:
         return
     base = repo.merge_base(base_branch, head) if base_branch else None
-    if not resume and not job.get("completed_task_indices"):
+    no_checkpoint = not (job.get("completed_task_indices") or job.get("task_commits"))
+    recovering_uncommitted = isinstance(job.get("passed_uncommitted"), dict) and no_checkpoint
+    if no_checkpoint and (not resume or recovering_uncommitted):
         base = head
     # A legacy resume on the base branch cannot recover its original starting point from mutable job data.
-    if resume and base == head and repo.text("symbolic-ref", "--short", "HEAD") == base_branch:
+    if resume and not recovering_uncommitted and base == head and repo.text("symbolic-ref", "--short", "HEAD") == base_branch:
         base = None
     tools = [asdict(tool) for tool in test_commands.from_config(config)[0]
              if tool.tier == "per-job" and tool.new_violations_only]

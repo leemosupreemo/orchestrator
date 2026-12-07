@@ -38,6 +38,16 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(seen.exists())
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
+    def test_analyzer_scratch_checkout_skips_post_checkout_hooks(self):
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.write_text("#!/bin/sh\ntouch checkout-hook-ran\n")
+        hook.chmod(0o700)
+        with worktrees.scratch(self.repo, "main") as work:
+            self.assertTrue((work / "checkout-hook-ran").exists())
+        with worktrees.scratch(self.repo, "main", disable_hooks=True) as work:
+            self.assertTrue((work / "a.txt").exists())
+            self.assertFalse((work / "checkout-hook-ran").exists())
+
     def test_a_bad_ref_says_so(self):
         with self.assertRaises(worktrees.WorktreeError):
             with worktrees.scratch(self.repo, "no-such-branch"):

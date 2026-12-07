@@ -69,6 +69,7 @@ class CommitOnlyResumeTests(unittest.TestCase):
             (repo / name).write_text("old")
         self.git(repo, "add", ".")
         self.git(repo, "commit", "-q", "-m", "first")
+        baseline = self.git(repo, "rev-parse", "HEAD")
         (repo / "Grass.cs").write_text("new grass")         # the job's work, tested and passing
         (repo / "helper.cjs").write_text("a tool's update")  # changed meanwhile by something else: not the job's
         (repo / "test_grass.py").write_text("ok")            # the test the job wrote
@@ -97,6 +98,7 @@ class CommitOnlyResumeTests(unittest.TestCase):
              mock.patch.object(worker, "update_issue_status"), mock.patch.object(worker, "gh_comment"), \
              mock.patch.object(worker, "send_notifications"), mock.patch.object(worker, "refresh_yolo", return_value=False), \
              mock.patch.object(worker, "StatusBar"), mock.patch.object(worker, "print_phase", side_effect=phase), \
+             mock.patch("orchestrator.quality_gate.user_state_dir", return_value=tmp / "user-state"), \
              mock.patch("orchestrator.analytics.track_job_run"):
             with self.assertRaises(Stop):
                 worker.execute_job(job_path, resume=True)
@@ -105,6 +107,8 @@ class CommitOnlyResumeTests(unittest.TestCase):
         self.assertEqual(sorted(committed), ["Grass.cs", "test_grass.py"])
         self.assertIn("helper.cjs", self.git(repo, "status", "--porcelain"))  # left alone
         job = json.loads(job_path.read_text())
+        self.assertEqual(job["quality_gate"]["base"], baseline)
+        self.assertEqual(job["quality_gate"]["blocking"], [])
         self.assertNotIn("passed_uncommitted", job)
         self.assertEqual(self.git(remote, "rev-parse", "job/grass"), self.git(repo, "rev-parse", "HEAD"))  # and backed up
 

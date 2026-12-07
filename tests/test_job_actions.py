@@ -99,7 +99,8 @@ class JobActionsTests(unittest.TestCase):
 
             def fake_run(cmd, **kwargs):
                 commands.append(cmd)
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
+                stdout = b"" if cmd[:2] == ["git", "--no-replace-objects"] else ""
+                return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
 
             with patch.object(dev_console.subprocess, "check_output", return_value=b'{"isDraft": true}'), \
                  patch.object(dev_console.subprocess, "run", side_effect=fake_run), \

@@ -67,9 +67,11 @@ def load_pr_diff(pr_number: int, pr_json: str) -> str:
     return summarize_pr_files(pr_json)
 
 
-def load_branch_diff(branch: str, base: str, *, commit: str) -> tuple[str, str]:
+def load_branch_diff(branch: str, base: str, *, commit: str | None = None) -> tuple[str, str]:
     """Return branch labels and the diff from the resolved base to the reviewed commit."""
-    base_commit = run(["git", "rev-parse", "--verify", f"{base}^{{commit}}"], cwd=ROOT).stdout.strip()
+    if commit is None:
+        commit = run(["git", "rev-parse", "--verify", "--end-of-options", f"{branch}^{{commit}}"], cwd=ROOT).stdout.strip()
+    base_commit = run(["git", "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"], cwd=ROOT).stdout.strip()
     span = f"{base_commit}...{commit}"
     stat = run(["git", "diff", "--stat", span], cwd=ROOT).stdout
     commits = run(["git", "log", "--oneline", f"{base_commit}..{commit}"], cwd=ROOT).stdout

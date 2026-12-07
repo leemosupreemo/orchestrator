@@ -723,7 +723,7 @@ the report on standard output. These are example commands for projects where the
 The gate compares diagnostic counts by repository-relative path, rule, and message. A line shift alone does not count
 as a regression. Findings retain the analyzer's source location and severity when available. A rise in error count can
 hold a job even when the total diagnostic count stays the same. Checks with unavailable requirements or unrecognized
-output are reported as unchecked. Analyzer commands run on the worker with both committed snapshots available.
+output are reported as unchecked. Analyzer commands run on the worker in temporary checkouts of both committed snapshots. Git checkout hooks are disabled.
 The gate protects direct analyzer scripts and package-manager manifests. List any indirect scripts, plugins, or
 extra analyzer configuration under `protected` in `.quality-gate.json`.
 
@@ -738,7 +738,8 @@ An unrestricted process running under the worker’s operating-system account ca
 An owner can answer a quality hold with a reason or ask the builder to revert the change. Approvals apply to the
 evaluated baseline and result commits. The CLI accepts a reason with
 `orchestrator script job_actions.py quality-accept <job file> --reason "Why this exception is needed"`.
-After approval, rerun the job to continue from the gate.
+After approval, rerun the job to continue from the gate. If a verified change was saved for a commit-only retry,
+the worker checks the committed result before proceeding.
 
 The [regression suite](build-test-commands.md) runs the production worker against an offline project with real Git
 commits. One scripted builder introduces a 21-decision function and the worker holds it before review. Another

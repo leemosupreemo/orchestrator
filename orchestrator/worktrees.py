@@ -28,20 +28,21 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
 
-def _add(root: Path, path: Path, ref: str) -> None:
+def _add(root: Path, path: Path, ref: str, *, disable_hooks: bool = False) -> None:
     _git(root, "worktree", "prune")  # a checkout the computer cleared away (temp folders) would block adding it again
-    result = _git(root, "worktree", "add", "--detach", str(path), ref)
+    options = ("--no-replace-objects", "-c", "core.hooksPath=/dev/null") if disable_hooks else ()
+    result = _git(root, *options, "worktree", "add", "--detach", str(path), ref)
     if result.returncode != 0:
         raise WorktreeError(f"Couldn't make a separate checkout of {ref}: {(result.stderr or result.stdout).strip()[-300:]}")
 
 
 @contextlib.contextmanager
-def scratch(root: Path, ref: str, prefix: str = "orchestrator-") -> Iterator[Path]:
+def scratch(root: Path, ref: str, prefix: str = "orchestrator-", *, disable_hooks: bool = False) -> Iterator[Path]:
     """A throwaway checkout of `ref`, removed afterwards however the block ends."""
     folder = Path(tempfile.mkdtemp(prefix=prefix))
     work = folder / "work"
     try:
-        _add(root, work, ref)
+        _add(root, work, ref, disable_hooks=disable_hooks)
         yield work
     finally:
         _git(root, "worktree", "remove", "--force", str(work))
