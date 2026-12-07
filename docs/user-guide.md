@@ -821,6 +821,11 @@ The card shows up to ten files. It marks partial scans when source files exceed 
 be parsed, or Git history is unavailable. It reads committed files and uses static checks. To see the results of
 configured analyzers, open the job's quality gate report.
 
+## Evaluating The Engineering Safeguards
+
+The [engineering quality benchmark](engineering-quality-benchmark.md) runs paired production jobs against identical
+code changes. It measures how many regressions get to review and whether the gate delays acceptable changes.
+
 ## UX And Design Review
 
 A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, one primary action,

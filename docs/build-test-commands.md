@@ -45,6 +45,15 @@ python3 -m unittest tests.test_technical_debt tests.test_project_health tests.te
 node --check orchestrator/web/static/app.js
 ```
 
+For the paired engineering quality benchmark, run:
+
+```bash
+python3 -m unittest tests.test_quality_benchmark
+python3 -m tests.e2e.quality_benchmark --output /tmp/orchestrator-quality-benchmark.json
+```
+
+See the [benchmark method and results](engineering-quality-benchmark.md).
+
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
 
 ```bash
