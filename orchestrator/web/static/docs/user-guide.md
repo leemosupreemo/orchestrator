@@ -521,6 +521,15 @@ Visual checks require an app bundle and bundle identifier. Configure:
 
 If `visual_app_path` is omitted, the visual check flow searches the configured derived data path for a built `.app`.
 
+## Technical Debt
+
+Open **Onboarding checklist → Technical debt** to see hotspots on the project’s committed base branch. The card
+ranks oversized files, complex Python functions, and Python import cycles by recent change frequency. Scan limits
+and unavailable checks are called out. **Draft refactor** prefills a job for you to review.
+
+The [engineering quality benchmark](https://github.com/leemosupreemo/orchestrator/blob/web-ui/docs/engineering-quality-benchmark.md)
+shows how the production gate handled identical changes with and without enforcement.
+
 ## UX And Design Review
 
 A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, one primary action,
@@ -543,7 +552,7 @@ overlap, responsiveness, contrast, dark mode, focus). The checklist is
   checklist on what it changed — grounded with the PRD context, surrounding UI components, and design precedence — and gives exact replacement text or deletions for copy issues. The job page shows a "UX and design check" card, and the hero warns before you merge when something major was found. It is a prompt to look, never a gate.
 
 - **Intent, parent purpose, and stagnation checks.** Plan verification and final code review receive the verbatim original request alongside the interpreted outcome and implementation assumptions so drift from what you asked for is caught even when generated criteria pass. Decomposed part jobs always preserve their parent job's intent and expected outcome within the inheritance budget. During execution, repeated failures, stagnant fix attempts with no verification improvement, or repeated unsuccessful approaches trigger a Senior Architect reassessment at the existing retry/continuation boundary (continue, change approach, or stop) without adding extra retry budgets.
-- **Objective code-quality checks.** Setup (`test_setup`) automatically detects established project syntax, type, and lint tools (such as Ruff, Flake8, `compileall`, ESLint, TypeScript, Biome, SwiftLint, Clippy, or `go vet`) and offers them as `per-job` `test_commands` with `new_violations_only: true`, so only newly introduced violations in changed files block a job and existing technical debt in untouched files never blocks unrelated work.
+- **Engineering quality gate.** The worker compares the job’s starting commit with its committed result. New structural or analyzer regressions, changes to protected quality settings, and new violations of approved module boundaries can hold a job before delivery or review. Existing debt is reported separately. Configure analyzers through per-job `test_commands` with `new_violations_only: true`. The gate accepts Ruff, ESLint, and SwiftLint JSON reports and line-based text diagnostics.
 - **Builder simplification.** Before handing off to review, builders follow KISS, DRY, YAGNI, single responsibility, and replace-rather-than-accumulate (removing superseded logic instead of layering fallbacks or wrappers), prioritize readability, cohesion, testability, and ease of future modification over raw line count, and inspect their own `git diff` to trim unnecessary additions.
 - **Reviewer anti-pattern checks.** Code reviews explicitly check for excessive abstraction, defensive bloat (unnecessary fallbacks/exception handlers), layered patches, semantic duplication, multiple sources of truth, obsolete code, and excessive coupling.
 
