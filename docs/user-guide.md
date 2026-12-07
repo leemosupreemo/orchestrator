@@ -809,6 +809,18 @@ editor for the map on the Architecture page yet, so it is edited in the record a
 
 The code is `orchestrator/boundaries.py` and `orchestrator/import_graph.py`, with tests in `tests/test_boundaries.py`.
 
+## Technical Debt
+
+The **Technical debt** card in the Onboarding checklist shows hotspots on the committed project base branch.
+It uses the quality gate's thresholds and exemptions to find oversized source files, complex Python functions, and
+Python import cycles. It ranks files by how often they changed in the latest 100 first-parent commits, then by
+the number of signals. The report updates as refactoring reaches the base branch. **Draft refactor** fills in
+a proposed job so you can review its scope before submitting it.
+
+The card shows up to ten files. It marks partial scans when source files exceed the scan budget, Python files cannot
+be parsed, or Git history is unavailable. It reads committed files and uses static checks. To see the results of
+configured analyzers, open the job's quality gate report.
+
 ## UX And Design Review
 
 A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, one primary action,

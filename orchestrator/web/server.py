@@ -91,7 +91,7 @@ from orchestrator import notifier
 from orchestrator import plan_edit
 from orchestrator import prd as prd_doc
 from orchestrator import project_docs
-from orchestrator import project_health
+from orchestrator import project_health, technical_debt
 from orchestrator import repository_health
 from orchestrator import plan_size
 from orchestrator import cruft_check, quality_gate, scope_check
@@ -2142,7 +2142,8 @@ def project_facts(root: Path) -> dict[str, Any]:
         detected = "" if stack.language == "generic" else stack.display_name
     except Exception:
         detected = ""
-    live = delivery_view.live(lambda *a: git(root, *a), base_branch(root, settings))
+    base = base_branch(root, settings)
+    live = delivery_view.live(lambda *a: git(root, *a), base)
     jobs = list_jobs(root)
     features = feature_store.load(runtime_dir(root))
     with_jobs = {j["feature"] for j in jobs if j.get("feature")} | {j["feature"] for j in archived_feature_jobs(root)}
@@ -2152,7 +2153,7 @@ def project_facts(root: Path) -> dict[str, Any]:
         cov = test_case_lib.coverage(root, cases, test_index(root))
         gaps = sum(1 for c in cases if not test_case_lib.is_manual(c) and cov[c["id"]]["status"] in ("unassigned", "planned"))
     kpis = [k for f in features for k in f.get("kpis") or []]
-    pipeline = delivery_view.pipeline(lambda argv: gh_cached(root, argv), base_branch(root, settings))
+    pipeline = delivery_view.pipeline(lambda argv: gh_cached(root, argv), base)
     base_runs = [r for r in pipeline["runs"] if r["on_base"]]
     workflows = root / ".github" / "workflows"
     return {
@@ -2167,6 +2168,7 @@ def project_facts(root: Path) -> dict[str, Any]:
         "features_needing_kpis": sum(1 for f in features if f["id"] in with_jobs and not f.get("kpis")),
         "ci": workflows.is_dir() and any(workflows.glob("*.y*ml")) or (root / "ci_scripts").is_dir() or (root / ".xcodecloud").exists(),
         "pipeline_failing": bool(base_runs) and base_runs[0]["tone"] == "failed",
+        "technical_debt": technical_debt.scan(root, base),
         "distribution": bool(config.get("firebase_distribution")), "builds_sent": len(delivery_view.receipts(runtime_dir(root))),
     }
 

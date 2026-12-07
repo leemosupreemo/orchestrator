@@ -38,6 +38,13 @@ For supervision, sectioned review, and verification of combined parts, run:
 python3 -m unittest tests.test_task_growth tests.test_worker_run tests.test_corrective_routing tests.test_parts_evidence
 ```
 
+For technical debt and project health, run:
+
+```bash
+python3 -m unittest tests.test_technical_debt tests.test_project_health tests.test_web_ui.HealthEndpointTests tests.test_web_ui.TechnicalDebtCardTests
+node --check orchestrator/web/static/app.js
+```
+
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
 
 ```bash

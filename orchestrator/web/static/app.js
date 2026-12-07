@@ -12577,6 +12577,40 @@ const READINESS_CHECKS = [["check", "Tools and logins", "Command-line tools, sig
   ["check_config", "Project config", "Validate .orchestrator/project.json"], ["worker_check", "Worker machines", "Remote build machines respond"],
   ["test", "Orchestrator health check", "Orchestrator's own self-tests, to confirm it works on this computer"]];
 
+function technicalDebtCard(report) {
+  if (!report) return "";
+  const coverage = report.coverage;
+  const notes = [];
+  if (coverage?.skipped_files) notes.push(`${plural(coverage.skipped_files, "source file")} skipped by scan limits`);
+  if (coverage?.python_parse_failures) notes.push(`${plural(coverage.python_parse_failures, "Python file")} could not be parsed`);
+  if (coverage?.python_graph_limited) notes.push("Python import-cycle check exceeded the file limit");
+  if (coverage && !coverage.history_available) notes.push("Recent change counts are unavailable");
+  if (report.config_problems?.length) notes.push("Some quality settings could not be read");
+  const status = report.reason || (notes.length ? `Partial scan. ${notes.join(" · ")}.` : "");
+  const rows = report.hotspots.map((item) => {
+    const signals = [];
+    if (item.oversized) signals.push(`${item.lines.toLocaleString()} lines`);
+    if (item.complexity) signals.push(`${item.complexity.symbol} has ${item.complexity.decisions} decision points`);
+    if (item.cycle.length) signals.push(`Import cycle with ${plural(item.cycle.length, "module")}`);
+    const summary = `Refactor ${item.path} to address ${signals.join(", ")}. Preserve behavior and verify with the existing tests.`;
+    if (coverage.history_available) signals.push(plural(item.recent_commits, "recent change"));
+    return `<div class="item"><div class="main-col"><div class="title"><code>${esc(item.path)}</code></div>
+      <div class="meta">${esc(signals.join(" · "))}</div></div>
+      <div class="side"><a class="btn small" href="#/new?type=feature&summary=${encodeURIComponent(summary)}" aria-label="Draft refactor for ${esc(item.path)}">Draft refactor</a></div></div>`;
+  }).join("");
+  const scope = report.commit ? `<p class="card-b muted card-note">Base branch ${esc(report.branch)} at <code>${esc(report.commit.slice(0, 8))}</code>. File size and Python complexity and import cycles.</p>` : "";
+  const count = report.hotspot_count > report.hotspots.length ? `<span class="count">Top ${report.hotspots.length} of ${report.hotspot_count}</span>` : "";
+  let empty = "";
+  if (report.status !== "unavailable") {
+    const message = report.status === "partial" ? "No hotspots found in the files scanned."
+      : coverage.source_files === 0 ? "No supported source files in this commit." : "No hotspots found.";
+    empty = `<div class="empty">${message}</div>`;
+  }
+  return `<section class="card mb-16"><div class="card-h"><h2>Technical debt</h2>${count}</div>${scope}
+    ${status ? `<p class="card-b muted card-note">${esc(status)}</p>` : ""}
+    <div class="list">${rows || empty}</div></section>`;
+}
+
 pages.checkup = async () => {
   const owner = state.you?.role !== "member";
   const responses = await Promise.allSettled([api("health"), api("setup"), api("preflight"), api("integrations"), api("analytics"), owner ? api("config") : Promise.resolve(null)]);
@@ -12667,6 +12701,7 @@ pages.checkup = async () => {
         <div class="list" id="preflight-list">${environmentHtml(environmentChecks)}</div>
         <div class="card-h"><h3>Run a check</h3></div><div class="list">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
           `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div></section>
+      ${technicalDebtCard(d.technical_debt)}
       ${group("Optional", optional, 'Product guidance, milestones, and connections. Add what helps your work. Unavailable or undetected statuses are shown explicitly. <a href="#/connections">Manage connections</a>.')}
       <section class="card mt-16"><div class="card-h"><h2>UX and design</h2><a class="btn small" href="#/ux-review">Open UX review</a></div><div class="card-b muted" id="ux-checkup">Checking…</div></section>`,
     after: () => {

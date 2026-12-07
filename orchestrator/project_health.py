@@ -2,8 +2,8 @@
 
 Product state, not tooling (the setup checklist covers CLIs and keys): is there a
 product requirements, are platforms decided, are features and tests in place, can it ship, is
-anything measuring it. `evaluate` is pure over a dict of facts the web server
-gathers, so the rules are easy to read and test.
+anything measuring it. The technical-debt findings accompany the readiness checklist.
+`evaluate` is pure over the facts gathered by the server.
 """
 from __future__ import annotations
 
@@ -110,4 +110,7 @@ def evaluate(f: dict[str, Any]) -> dict[str, Any]:
         stage = "Building"
     else:
         stage = "Getting started"
-    return {"stage": stage, "ok": ok, "total": len(items), "items": items, "next": nxt["id"] if nxt else None}
+    result = {"stage": stage, "ok": ok, "total": len(items), "items": items, "next": nxt["id"] if nxt else None}
+    if "technical_debt" in f:
+        result["technical_debt"] = f["technical_debt"]
+    return result

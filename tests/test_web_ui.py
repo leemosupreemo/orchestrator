@@ -4776,6 +4776,32 @@ class HealthEndpointTests(ServerTestCase):
                          ("todo", "todo", "todo", "todo"))
         self.assertEqual(data["stage"], "Building")  # the fixture has one job
 
+    def test_technical_debt_follows_the_base_branch_without_changing_readiness(self):
+        before = self.get_health()[1]
+        self.assertEqual(before["technical_debt"]["status"], "unavailable")
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                                  cwd=self.root, capture_output=True, text=True, check=True).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        (self.root / ".quality-gate.json").write_text('{"oversized_file_lines": 4}')
+        source = self.root / "calculator.py"
+        source.write_text("\n".join(f"VALUE_{n} = {n}" for n in range(6)) + "\n")
+        git("add", "--", ".quality-gate.json", "calculator.py")
+        git("commit", "-qm", "Seed a hotspot")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "ai/repair")
+        source.write_text("VALUES = range(6)\n")
+        git("commit", "-qam", "Simplify on a job branch")
+
+        res, data = self.get_health()
+        self.assertEqual(res.status, 200)
+        self.assertEqual(data["total"], before["total"])
+        self.assertEqual(data["technical_debt"]["commit"], base)
+        self.assertEqual([row["path"] for row in data["technical_debt"]["hotspots"]], ["calculator.py"])
+        self.assertNotIn(str(self.root), json.dumps(data["technical_debt"]))
+
     def test_prd_platforms_features_and_tests_are_read_from_the_project(self):
         (self.root / "docs" / "product").mkdir(parents=True)
         text = prd_mod.replace_section(prd_mod.template("X"), "pitch", "A thing.\n\nBuilt for: iOS app, Backend / API")
@@ -4808,6 +4834,38 @@ class HealthEndpointTests(ServerTestCase):
             {"name": "X", "pitch": "p", "audience": "a", "problem": "q", "features": "one", "platform": ui.new_project.RECOMMEND}))
         _, data = self.get_health()
         self.assertEqual(self.items(data)["platforms"]["status"], "warn")
+
+
+class TechnicalDebtCardTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is required")
+    def test_renders_measured_evidence_and_encodes_the_refactor_draft(self):
+        source = (PACKAGE_ROOT / "orchestrator/web/static/app.js").read_text()
+        begin = source.index("function technicalDebtCard(")
+        end = source.index("pages.checkup =", begin)
+        script = """
+const assert = require("node:assert/strict");
+const esc = Html.escape;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+""" + source[begin:end] + """
+const report = {
+  status: "partial", branch: "main", commit: "a".repeat(40), hotspot_count: 1,
+  coverage: {source_files: 1, skipped_files: 2, history_available: true},
+  hotspots: [{path: "src/<module>.py", oversized: false, cycle: [], recent_commits: 3,
+              complexity: {symbol: "search", decisions: 21}}],
+};
+const html = technicalDebtCard(report);
+assert.ok(html.includes("search has 21 decision points"));
+assert.ok(html.includes("2 source files skipped"));
+assert.ok(html.includes("src/&lt;module&gt;.py"));
+assert.ok(!html.includes("src/<module>.py"));
+const [, encoded] = html.match(/&summary=([^"]+)/);
+assert.ok(decodeURIComponent(encoded).includes("Refactor src/<module>.py"));
+assert.ok(!decodeURIComponent(encoded).includes("recent change"));
+const unavailable = technicalDebtCard({status: "unavailable", reason: "No Git history.", hotspots: []});
+assert.ok(unavailable.includes("No Git history."));
+assert.ok(!unavailable.includes("Draft refactor"));
+"""
+        subprocess.run(["node", "--require", HTML_JS, "-e", script], check=True)
 
 
 class NavigationDrawerTests(unittest.TestCase):
