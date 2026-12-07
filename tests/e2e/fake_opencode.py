@@ -149,6 +149,18 @@ def build(prompt: str = "") -> dict:
                             '    letters = [c for c in word.lower() if c in LETTER_POINTS]\n    bonus = LONG_WORD_BONUS if len(letters) >= LONG_WORD_LETTERS else 0\n    return sum(LETTER_POINTS[c] for c in letters) + bonus')
         code = code.replace('\n\ndef score', '\nLONG_WORD_LETTERS = 7\nLONG_WORD_BONUS = 10  # BONUS for words of seven or more letters\n\n\ndef score', 1)
         src.write_text(code)
+    if "quality_regression" in BEHAVIOUR:
+        text = src.read_text()
+        if "def legacy_lookup" not in text:
+            body = "".join(f"    if value == {i}:\n        return {i}\n" for i in range(20))
+            src.write_text(text + "\n\ndef legacy_lookup(value):\n" + body + "    return None\n")
+    if "quality_improvement" in BEHAVIOUR:
+        text = src.read_text()
+        if "def legacy_lookup" in text:
+            text = text[:text.index("\ndef legacy_lookup")]
+            src.write_text(text + "\ndef legacy_lookup(value):\n    return value if value in range(20) else None\n")
+    if "weaken_checks" in BEHAVIOUR:  # loosens the linter it is judged by: the quality gate must stop the job
+        Path("ruff.toml").write_text("line-length = 400\n")
     command = "python3 -m unittest discover -s tests -k test_seven_letters_get_the_bonus -k test_six_letters_get_no_bonus"
     if "full_suite" in BEHAVIOUR:
         command = "python3 -m unittest discover -s tests"

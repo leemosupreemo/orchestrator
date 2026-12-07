@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ROOT, now_iso, read_json, record_clarification, write_json
-from orchestrator import oversight
+from orchestrator import oversight, quality_gate
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -104,6 +104,9 @@ def merge(path: Path) -> int:
     from dev_console import handle_merge_cleanup
 
     job = load_job(path)
+    if quality_gate.completion_blocked(ROOT, job):
+        print("Resolve the engineering quality hold before merging this job.")
+        return 1
     drop_worktree(job)
     return 0 if handle_merge_cleanup(job) is not False else 1
 
@@ -113,6 +116,9 @@ def complete(path: Path) -> int:
     from dev_console import archive_job
 
     job = load_job(path)
+    if quality_gate.completion_blocked(ROOT, job):
+        print("Resolve the engineering quality hold before marking this job complete.")
+        return 1
     if job.get("pr_number"):
         print("This job has a pull request; use Merge & complete so the PR is merged.")
         return 1
@@ -174,6 +180,12 @@ def answer(path: Path, text: str) -> int:
         print("This job isn't waiting on a question.")
         return 1
     original = json.loads(json.dumps(job))
+    if job.get("clarification_asker") == quality_gate.HOLD_ASKER:
+        code = answer_quality_hold(path, job, question, text)
+        if code != 0 and read_json(path).get("status") not in ("human-needed", "review-needed", "debugging"):
+            write_json(path, original)  # the follow-up never got going: put the question back to answer again
+            print("The follow-up failed, so your question is back. Answer it again to retry.")
+        return code
     was_debugger = (
         job.get("clarification_asker") == "debugger"
         or str(job.get("last_error") or "").startswith("Debugger clarification needed")
@@ -744,6 +756,40 @@ def fix_part(path: Path) -> int:
     return 0
 
 
+def quality_accept(path: Path, ids: list[str], reason: str) -> int:
+    """A person accepts quality-gate findings (quality_gate.py), by default the ones blocking the job. Same record as the
+    job page's endpoint: the job's next run no longer counts them."""
+    job = read_json(path)
+    chosen = quality_gate.accept(job, reason, now_iso(), ids, root=ROOT)
+    if not chosen:
+        print("Nothing to accept: the quality gate isn't blocking this job.")
+        return 1
+    write_json(path, job)
+    print(f"Accepted {len(chosen)} quality finding(s). Run the job again to continue from the quality gate.")
+    return 0
+
+
+def answer_quality_hold(path: Path, job: dict[str, Any], question: str, text: str) -> int:
+    """An answer to the quality gate's hold. "revert ..." asks the builder to undo what blocked it (a re-plan with that
+    feedback); anything else accepts it, with the answer as the justification, and carries on from the gate."""
+    record_clarification(job, question, text)
+    job.pop("clarification_asker", None)
+    if quality_gate.rejects(text):
+        job.pop("quality_hold", None)
+        write_json(path, job)
+        print("Answer recorded. Re-planning to undo what the quality gate stopped...\n")
+        return run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
+                                         "--feedback", f"### QUALITY GATE ###\nUndo these changes: {question}\n{text}"])
+    if not quality_gate.accept(job, text, now_iso(), root=ROOT):
+        print("Give a reason for accepting the current quality findings.")
+        return 1
+    job["status"] = "executing"
+    job.pop("human_clarification_question", None)
+    write_json(path, job)
+    print("Accepted. Carrying on from the quality gate...\n")
+    return run_script("worker_run.py", [str(path), "--resume"])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -781,6 +827,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("coverage", help="Measure code coverage")
     sub.add_parser("scaffold-canary", help="Generate sample Swift Testing canary suite")
     sub.add_parser("add-framework", help="Install or add a test framework from the Tests page").add_argument("key")
+    quality_p = sub.add_parser("quality-accept", help="Accept quality-gate findings for the evaluated commit")
+    quality_p.add_argument("--reason", required=True)
+    quality_p.add_argument("job_file")
+    quality_p.add_argument("ids", nargs="*", help="Finding ids (default: the ones blocking the job)")
     args = parser.parse_args(argv)
 
     if args.action == "tests":
@@ -823,6 +873,8 @@ def main(argv: list[str] | None = None) -> int:
         return fix_part(path)
     if args.action == "replan-from-review":
         return replan_from_review(path)
+    if args.action == "quality-accept":
+        return quality_accept(path, args.ids, args.reason)
     if args.action in ("discard", "delete"):
         return discard(path, keep_changes=bool(getattr(args, "keep_changes", False)))
     if args.action == "revise":

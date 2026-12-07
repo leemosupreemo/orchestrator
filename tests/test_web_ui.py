@@ -6272,6 +6272,31 @@ class CruftEndpointTests(ServerTestCase):
         _, data = self.request("GET", "/api/jobs/20260923-feature-2")
         self.assertIsNone(data["cruft"])
 
+    def test_quality_gate_verdict_is_shown_and_its_findings_can_be_accepted(self):
+        path = self.root / ".orchestrator" / "jobs" / f"{self.JOB}.json"
+        job = json.loads(path.read_text())
+        from orchestrator import quality_gate
+        job["job_id"] = self.JOB
+        job["quality_gate"] = {"base": "baseline", "head": "checked-head", "result": "blocked",
+                               "blocking": ["quality_config_changed:pyproject.toml:sections"], "findings": []}
+        path.write_text(json.dumps(job))
+        _, data = self.request("GET", f"/api/jobs/{self.JOB}")
+        self.assertEqual(data["quality"]["result"], "blocked")
+        approval = {"op": "accept", "ids": ["quality_config_changed:pyproject.toml:sections"], "reason": "Use the team's lint policy"}
+        res, _ = self.request("POST", f"/api/jobs/{self.JOB}/quality", headers=UI_HEADERS, body=approval)
+        self.assertEqual(res.status, 400)
+        quality_gate._record_verdict(self.root, job, job["quality_gate"])
+        res, _ = self.request("POST", f"/api/jobs/{self.JOB}/quality", headers=UI_HEADERS, body=approval)
+        self.assertEqual(res.status, 200)
+        self.assertEqual(json.loads(path.read_text())["quality_accepted"], ["quality_config_changed:pyproject.toml:sections"])
+        for body in ({"op": "accept", "ids": []}, {"op": "bogus"}):
+            res, _ = self.request("POST", f"/api/jobs/{self.JOB}/quality", body=body, headers=UI_HEADERS)
+            self.assertEqual(res.status, 400, body)
+        res, _ = self.request("POST", f"/api/jobs/{self.JOB}/quality", body={"op": "reset"}, headers={"Content-Type": "application/json"})
+        self.assertIn(res.status, (400, 403))
+        self.request("POST", f"/api/jobs/{self.JOB}/quality", body={"op": "reset"}, headers=UI_HEADERS)
+        self.assertNotIn("quality_accepted", json.loads(path.read_text()))
+
     def test_the_job_page_renders_the_card_with_its_buttons(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertNotIn('id="cruft-section"', app)

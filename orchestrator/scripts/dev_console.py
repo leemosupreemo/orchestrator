@@ -3792,6 +3792,11 @@ def handle_cleanup_closed(silent: bool = False, confirm: bool = True):
     for job in jobs:
         issue_num = job.get("issue_number")
         if issue_num and issue_num in closed_numbers:
+            from orchestrator.quality_gate import completion_blocked
+
+            if completion_blocked(ROOT, job):
+                print(f"  - Issue #{issue_num} is closed. Resolve the engineering quality hold before archiving.")
+                continue
             print(f"  - Issue #{issue_num} is closed. Archiving...")
             archive_job(job, status="completed")
             archived_count += 1
@@ -4142,6 +4147,11 @@ def _back_to_menu() -> None:
 
 
 def handle_merge_cleanup(job: dict[str, Any]):
+    from orchestrator.quality_gate import completion_blocked
+
+    if completion_blocked(ROOT, job):
+        print("Resolve the engineering quality hold before merging this job.")
+        return False
     pr_number = job.get("pr_number")
     branch = job.get("branch")
 

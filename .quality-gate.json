@@ -1,0 +1,15 @@
+{
+  "protected": [
+    "orchestrator/quality_gate.py",
+    "orchestrator/cruft_check.py",
+    "orchestrator/scope_check.py",
+    "orchestrator/test_commands.py",
+    "orchestrator/scripts/job_actions.py",
+    "orchestrator/scripts/run_build_and_tests.py",
+    "orchestrator/scripts/worker_run.py",
+    "tests/test_quality_gate.py"
+  ],
+  "exclude": [
+    "tests/fixtures/*"
+  ]
+}

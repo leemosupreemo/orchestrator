@@ -688,9 +688,47 @@ What it deliberately does not do:
 - **It does not remove or refactor anything itself.** Fixing a finding is a normal job you choose to create.
 
 Lookups cost a Git call each (at most 40 per job), so the answer is kept until the job's branch moves. The code is
-`orchestrator/cruft_check.py` (pure over the diff, with tests in `tests/test_cruft_check.py`), `job_cruft` in
-`orchestrator/web/server.py`, and `orchestrator/reuse_brief.py` for the builder prompt (tests in
-`tests/test_reuse_brief.py`).
+`orchestrator/cruft_check.py` (pure over the diff, with tests in `tests/test_cruft_check.py`), its repository lookups in
+`quality_gate.cruft_result` (shared with the quality gate below), `job_cruft` in `orchestrator/web/server.py`, and
+`orchestrator/reuse_brief.py` for the builder prompt (tests in `tests/test_reuse_brief.py`).
+
+## Engineering Quality Gate
+
+The production worker compares the job’s starting Git commit with its committed result before delivery, pull
+request creation, and review. This applies to CLI, web, and remote jobs, including YOLO. The worker can still back up
+unfinished branches for recovery.
+
+| Check | What the gate does |
+| --- | --- |
+| Python complexity | Holds jobs that introduce or worsen a function above the configured thresholds. Records reductions with before and after values. |
+| Python dependencies | Holds jobs that introduce module-level import cycles. |
+| Oversized files | Holds growth beyond the configured allowance in a file that was already oversized. |
+| Project analyzers | Reuses per-job `test_commands` marked `new_violations_only`. Runs the configured command on both committed snapshots and counts new or worsened file diagnostics. |
+| Duplication and unused definitions | Reports findings from the existing Unneeded Code Check. |
+| Quality policy | Holds changes to protected files, test and analyzer configuration, and generated-code exemptions. |
+
+Each finding identifies new, worsened, or pre-existing debt and includes location and evidence. Pre-existing debt
+never blocks completion. Unsupported languages and analyzers with missing dependencies or unrecognized diagnostics
+are explicitly marked unchecked. Analyzer comparison supports text diagnostics in `path:line[:column]: message`
+format. A check whose requirements are unavailable in a clean Git snapshot is reported with that limitation.
+The gate protects direct analyzer scripts named in the command and the package manifest for package-manager scripts.
+List any indirect scripts, plugins, or extra analyzer configuration under `protected` in `.quality-gate.json`.
+Jobs without Git history record an unsupported verdict. The production gate does not cover standalone Design and Tests jobs.
+
+The gate reads `.quality-gate.json` and generated-file exemptions from the baseline. Orchestrator’s own
+[reference policy](../.quality-gate.json) protects the evaluator, production integration and regression tests.
+The worker pins the job baseline and configured checks in its private user state outside the project. The job JSON
+mirrors the result for display and sync. Keep the supervisor's user state outside the builder’s writable sandbox.
+An unrestricted process running under the worker’s operating-system account can alter files owned by that account.
+
+An owner can answer a quality hold with a reason or ask the builder to revert the change. Approvals apply to the
+evaluated baseline and result commits. The CLI accepts a reason with
+`orchestrator script job_actions.py quality-accept <job file> --reason "Why this exception is needed"`.
+After approval, rerun the job to continue from the gate.
+
+The [regression suite](build-test-commands.md) runs the production worker against an offline project with real Git
+commits. One scripted builder introduces a 21-decision function and the worker holds it before review. Another
+reduces an existing function from 21 decision points to two and the worker proceeds to review.
 
 ## UX And Design Review
 

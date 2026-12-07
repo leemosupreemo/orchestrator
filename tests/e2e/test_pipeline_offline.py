@@ -166,6 +166,14 @@ class OfflinePipelineTests(unittest.TestCase):
         finally:
             self.project.git("checkout", "-q", "main")
 
+    def test_the_quality_gate_judged_the_committed_change_against_its_starting_commit(self):
+        gate = self.after_run.get("quality_gate")
+        self.assertIsInstance(gate, dict, self.explain())
+        self.assertEqual(gate["head"], self.project.git("rev-parse", self.after_run["branch"]))
+        self.assertEqual(gate["base"], self.project.git("rev-parse", "main"))
+        self.assertIn(gate["result"], ("passed", "advisory"), gate)
+        self.assertEqual(gate["dimensions"]["complexity"]["status"], "checked")
+
     def test_the_diff_is_only_what_the_task_called_for(self):
         changed = set(self.project.git("diff", "--name-only", f"main...{self.after_run['branch']}").splitlines())
         self.assertEqual({c for c in changed if not c.startswith(".orchestrator/")}, {"wordgame/scoring.py", "tests/test_scoring.py"})
@@ -340,6 +348,86 @@ class FreestyleTests(unittest.TestCase):
         self.assertIn("Seven letters or more, 10 points", prompts[-1])
         self.assertIn("No, only letters count", prompts[-1])
         self.assertIn("asked 2 times", prompts[-1])
+
+
+class QualityGateHoldTests(unittest.TestCase):
+    """A builder that loosens the project's linter is stopped before anything is pushed or reviewed, even in YOLO; the
+    person's answer accepts it with a reason and the job carries on from the gate without building again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.project = DummyProject([FREE]).create().fake_models("weaken_checks")
+        assert cls.project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new",
+                                        "--no-dispatch", "--yolo", "--planner", FREE, "--builder", FREE, "--reviewer", FREE,
+                                        "--allowed-models", FREE, "--allowed-machines", "local").returncode == 0
+        cls.held_run = action(cls.project, "approve")
+        cls.held = cls.project.job()
+        cls.calls_when_held = list(cls.project.llm_calls())
+        cls.answered_run = action(cls.project, "answer", "--answer", "We are adopting a wider line length on purpose")
+        cls.done = cls.project.job()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def explain(self):
+        return (self.held_run.stdout + self.held_run.stderr)[-2500:] + "\n----\n" + (self.answered_run.stdout + self.answered_run.stderr)[-2500:]
+
+    def test_the_job_stops_for_a_person_before_any_pull_request_or_review(self):
+        self.assertTrue(self.held.get("yolo") or self.held.get("is_yolo"), "the job should be a YOLO job")
+        self.assertEqual(self.held["status"], "human-needed", self.explain())
+        self.assertEqual(self.held["clarification_asker"], "quality_gate")
+        self.assertIn("ruff.toml", self.held["human_clarification_question"])
+        self.assertEqual(self.held["quality_gate"]["blocking"], ["quality_config_changed:ruff.toml:config"])
+        self.assertNotIn("reviewer", {c["role"] for c in self.calls_when_held})
+        self.assertIsNone(self.held.get("pr_url"))
+
+    def test_the_answer_accepts_it_with_the_reason_and_the_job_carries_on_to_review(self):
+        self.assertEqual(self.done["status"], "review-needed", self.explain())
+        self.assertEqual(self.done["quality_accepted"], ["quality_config_changed:ruff.toml:config"])
+        self.assertEqual(self.done["quality_justifications"][-1]["reason"], "We are adopting a wider line length on purpose")
+        self.assertNotIn("quality_hold", self.done)
+        self.assertEqual(self.done["quality_gate"]["blocking"], [])
+        self.assertIn("reviewer", {c["role"] for c in self.project.llm_calls()})
+
+    def test_the_builder_is_not_called_again_after_the_answer(self):
+        builder_calls = lambda calls: [c for c in calls if c["role"] == "builder"]
+        self.assertEqual(len(builder_calls(self.project.llm_calls())), len(builder_calls(self.calls_when_held)), self.explain())
+
+
+class StructuralQualityJobTests(unittest.TestCase):
+    def run_job(self, behavior, *, legacy=False):
+        project = DummyProject([FREE]).create().fake_models(behavior)
+        self.addCleanup(project.cleanup)
+        if legacy:
+            source = project.root / "wordgame" / "scoring.py"
+            body = "".join(f"    if value == {index}:\n        return {index}\n" for index in range(20))
+            source.write_text(source.read_text() + "\n\ndef legacy_lookup(value):\n" + body + "    return None\n")
+            project.git("add", "wordgame/scoring.py")
+            project.git("commit", "-qm", "Seed existing technical debt")
+            project.git("push", "-q", "origin", "main")
+        plan = project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new",
+                                    "--no-dispatch", "--yolo", "--planner", FREE, "--builder", FREE, "--reviewer", FREE,
+                                    "--allowed-models", FREE, "--allowed-machines", "local")
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        run = action(project, "approve")
+        return project, project.job(), run.stdout + run.stderr
+
+    def test_structural_regression_stops_the_job_before_review_even_in_yolo(self):
+        project, job, output = self.run_job("quality_regression")
+        self.assertEqual(job["status"], "human-needed", output)
+        self.assertIn("complex_function:wordgame/scoring.py:legacy_lookup", job["quality_gate"]["blocking"])
+        self.assertFalse(project_calls(project, "reviewer"))
+        self.assertFalse(project.gh()["prs"])
+
+    def test_simplifying_existing_debt_is_measured_and_reaches_review(self):
+        project, job, output = self.run_job("quality_improvement", legacy=True)
+        self.assertEqual(job["status"], "review-needed", output)
+        gate = job["quality_gate"]
+        self.assertEqual(gate["blocking"], [])
+        improvement = next(item for item in gate["improvements"] if item["symbol"] == "legacy_lookup")
+        self.assertEqual((improvement["complexity_before"], improvement["complexity_after"]), (21, 2))
+        self.assertTrue(project_calls(project, "reviewer"))
 
 
 class LivingPrdTests(unittest.TestCase):

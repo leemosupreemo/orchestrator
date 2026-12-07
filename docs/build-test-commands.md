@@ -26,6 +26,12 @@ For email Alerts, run the provider, credential and web UI tests. The provider re
 python3 scripts/republish.py --dry-run --only tests.test_email_alerts tests.test_web_ui
 ```
 
+For the engineering quality gate and the production worker demonstrations, run:
+
+```bash
+python3 -m unittest tests.test_quality_gate tests.test_cruft_check tests.test_scope_check tests.e2e.test_pipeline_offline
+```
+
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:
 
 ```bash

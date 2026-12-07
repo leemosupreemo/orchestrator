@@ -278,6 +278,8 @@ def run_extra_test_commands(
     """Run the per-job `test_commands` (and `backend_test_command`). Blocked ones are reported and don't fail the job."""
     from orchestrator import test_commands
     commands, errors = test_commands.from_config(PROJECT_CONFIG)
+    if job.get("quality_analyzers_managed"):
+        commands = [command for command in commands if not command.new_violations_only]
     for error in errors:
         print(f"      - Warning: {error}")
     mode = getattr(PROJECT_CONFIG, "verification_mode", "off")

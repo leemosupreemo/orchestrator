@@ -60,7 +60,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, job_runs, model_outcomes, reuse_brief, scope_check, task_growth
+from orchestrator import blockers, builder_check, job_runs, model_outcomes, quality_gate, reuse_brief, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1131,6 +1131,42 @@ def _diff_scope_expansion(job: dict, base_branch: str) -> Optional[dict]:
     return task_growth.check_scope_expansion(job, scope_check.parse_numstat(numstat, names))
 
 
+def run_quality_gate(job: dict, base_branch: str) -> dict:
+    """The engineering-quality regression gate (quality_gate.py) on the job's committed change, recorded on the job as
+    `quality_gate`. Every way a job finishes passes through here: CLI, web and whole jobs run on a helper, YOLO included.
+    The worker derives the verdict from Git and the supervisor's private baseline."""
+    record = quality_gate.runtime_result(ROOT, job, base_branch, PROJECT_CONFIG)
+    job["quality_gate"] = record
+    print(f"      - {quality_gate.summary(record)}", flush=True)
+    for finding in [f for f in record.get("findings") or [] if f["status"] != "preexisting"][:8]:
+        print(f"        · [{finding['severity']}] {finding['title']} ({finding['files'][0]}:{finding['line']})", flush=True)
+    return record
+
+
+def quality_hold_answered(job: dict) -> bool:
+    """A person answered the gate's hold, and the code is still what they answered about."""
+    return quality_gate.approval_current(ROOT, job)
+
+
+def hold_for_quality(job_path: Path, job: dict, base_branch: str, issue_number: Optional[int]) -> bool:
+    """Run the gate and stop for a person when it blocks (the job waits on a question only they can answer, asked by the
+    gate, so job_actions.answer accepts or reverts rather than re-planning). True when the job stopped here."""
+    gate = run_quality_gate(job, base_branch)
+    if not gate.get("blocking"):
+        job.pop("quality_hold", None)
+        write_json(job_path, job)
+        return False
+    job["quality_hold"] = {"base": gate.get("base"), "head": gate.get("head"), "blocking": gate["blocking"], "at": now_iso()}
+    mark_human_needed(job_path, job, quality_gate.hold_question(gate))
+    job["clarification_asker"] = quality_gate.HOLD_ASKER
+    job["last_error"] = f"Stopped by the quality gate: {quality_gate.summary(gate)}"
+    job["worker_pid"] = None
+    write_json(job_path, job)
+    update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+    send_notifications(job, "Job Paused: quality gate", f"{job['human_clarification_question']}\nTitle: {job['title']}")
+    return True
+
+
 # A builder that ends a task without writing it is told why it isn't done and carries on, this many times, before the person
 # is asked (persistent execution slice 2: docs/superpowers/specs/2026-12-01-persistent-execution-design.md).
 MAX_CONTINUATIONS = 2
@@ -1304,6 +1340,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         job["branch"] = branch
         job["base_branch"] = base_branch
+        quality_gate.pin(ROOT, job, base_branch, PROJECT_CONFIG, resume=resume)
 
         if not is_debug:
             job["status"] = "executing"
@@ -1350,7 +1387,10 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         # the job is one task or a plan of several.
         committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))
         ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
-        verifying_only = bool(resume and not committing_only and (ro.get("unreadable_review") or ro.get("missing_evidence")))
+        # A person answered the quality gate's hold on exactly this code: carry on from the gate, without building again.
+        gating_only = bool(resume and not committing_only and quality_hold_answered(job))
+        verifying_only = bool(resume and not committing_only and (ro.get("unreadable_review") or ro.get("missing_evidence")
+                                                                   or gating_only))
         if committing_only:
             print("      - The work was done and its tests passed last time; only saving it to git failed. Committing it now...")
             build_ok, test_ok = True, True
@@ -2005,6 +2045,13 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         # SUCCESS POINT
         job.pop("last_error", None)  # built and tested: an error from an earlier attempt no longer describes this job
+        if is_debug and not gating_only:
+            prop = job.get("debug_proposal", {})
+            message = f"debug(iter {job['iteration']}): {prop.get('action', 'update')}"
+            run_shell(f"git commit --allow-empty -m {shlex.quote(message)}", cwd=ROOT, check=False)
+        # Recovery backups can already exist. Gate delivery, pull requests and review, including in YOLO.
+        if hold_for_quality(job_path, job, base_branch, issue_number):
+            return
         likely_files = job.get("plan", {}).get("likely_files", [])
         is_ios = any(f.endswith(".swift") or f.endswith(".storyboard") or f.endswith(".plist") for f in likely_files)
 
@@ -2074,11 +2121,6 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 }
             job["debug_phase"] = "propose" # Ready for next iteration or verification
 
-            # Add a commit with iteration info
-            iter_num = job["iteration"]
-            prop = job.get("debug_proposal", {})
-            commit_msg = f"debug(iter {iter_num}): {prop.get('action', 'update')}"
-            run_shell(f"git commit --allow-empty -m '{commit_msg}'", cwd=ROOT, check=False)
             run_shell(f"git push origin {branch}", cwd=ROOT, check=False)
 
         job["pr_number"] = pr_number

@@ -49,6 +49,8 @@ class WorkerRunTests(unittest.TestCase):
             for key, value in (config or {}).items():
                 setattr(settings, key, value)
             stack.enter_context(patch.multiple(worker, ROOT=root, OUTPUT_DIR=root / 'output', LOGS_DIR=root / 'logs', PROJECT_CONFIG=settings))
+            # This fixture has no Git history. Real gate execution is covered by the offline worker jobs.
+            stack.enter_context(patch.object(worker.quality_gate.Repo, 'resolve', return_value=None))
             mocks = {}
             for name, kwargs in {
                 'StatusBar': {}, 'print_phase': {}, 'prepare_git_branch': {'return_value': ('work', 'main')},
@@ -299,7 +301,8 @@ class WorkerRunTests(unittest.TestCase):
 
     def test_single_job_with_unmet_criterion_pauses_after_bounded_retries(self):
         partial = (True, True, Path("summary"), {"action": "patch", "unmet_criteria": ["Handle reconnect"]})
-        with self.pipeline(results=[partial] * 3, states=self.EDITED) as (path, calls):
+        with self.pipeline(results=[partial] * 3, states=self.EDITED) as (path, calls), \
+             patch.object(worker.task_growth, "check_stagnation", return_value=None):
             worker.execute_job(path)
             job = worker.read_json(path)
             self.assertEqual(job["status"], "human-needed")
