@@ -243,6 +243,27 @@ class ReportingTests(GateTestCase):
         self.assertEqual(finding["status"], "worsened")
         self.assertIn(finding["id"], record["blocking"])
 
+    def test_structured_analyzer_normalizes_snapshot_paths_and_reports_severity_growth(self) -> None:
+        from orchestrator.test_commands import ExtraTestCommand
+        self.base = self.repo.commit({"web/main.ts": "1\n", "eslint_demo.py": """import json
+from pathlib import Path
+
+path = Path("main.ts").resolve()
+level = int(path.read_text())
+print(json.dumps([{"filePath": str(path), "messages": [
+    {"ruleId": "demo-rule", "message": "Demo finding", "line": level + 4, "column": 3, "severity": level}
+]}]))
+"""})
+        self.repo.commit({"web/main.ts": "2\n"})
+        tool = ExtraTestCommand("demo", "python3 ../eslint_demo.py", cwd="web", new_violations_only=True)
+        result = self.gate(analyzers=[tool])
+        finding = next(item for item in result["findings"] if item["kind"] == "analyzer_regression")
+        self.assertEqual((finding["status"], finding["files"], finding["line"]), ("worsened", ["web/main.ts"], 6))
+        self.assertEqual(finding["evidence"]["rule"], "demo-rule")
+        self.assertEqual(finding["evidence"]["column"], 3)
+        self.assertEqual(finding["evidence"]["analyzer_severity"], "error")
+        self.assertIn(finding["id"], result["blocking"])
+
     def test_unavailable_analyzer_is_reported(self) -> None:
         from orchestrator.test_commands import ExtraTestCommand
         tool = ExtraTestCommand("missing", "false", requires=("command:orchestrator-does-not-exist",))
@@ -332,6 +353,20 @@ class WorkerIntegrationTests(GateTestCase):
         record = self.run_gate(job)
         self.assertIs(job["quality_gate"], record)
         self.assertEqual((record["base"], record["head"], record["result"]), (self.base, head, "blocked"))
+
+    def test_between_task_measurement_cannot_authorize_completion(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        job = {"job_id": "preview", "branch": "main"}
+        settings = SimpleNamespace()
+        with patch.object(q, "user_state_dir", return_value=self.repo.root / ".orchestrator"):
+            q.pin(self.repo.root, job, "main", settings)
+            preview = q.runtime_result(self.repo.root, job, "main", settings, final=False)
+            self.assertEqual(preview["result"], "passed")
+            self.assertTrue(q.completion_blocked(self.repo.root, job))
+            self.assertEqual(q.runtime_result(self.repo.root, job, "main", settings)["result"], "passed")
+            self.assertFalse(q.completion_blocked(self.repo.root, job))
 
     def test_an_owner_approval_is_only_valid_for_the_evaluated_commit(self) -> None:
         from unittest.mock import patch

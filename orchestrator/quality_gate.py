@@ -16,12 +16,13 @@ acceptance survives unrelated edits. Identical inputs give identical output: no 
 from __future__ import annotations
 
 import ast
-from collections import Counter
+from collections import defaultdict
 from dataclasses import asdict, replace
 import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -30,7 +31,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
-from orchestrator import architecture, boundaries, cruft_check, private_files, test_commands
+from orchestrator import architecture, boundaries, code_health, cruft_check, private_files, test_commands
 from orchestrator.import_graph import child_blocks, cycles, import_graph, module_name
 from orchestrator.project_config import user_state_dir
 from orchestrator.scope_check import _ignored
@@ -484,7 +485,7 @@ def _dimension(status: str, tool: str = "", reason: str = "") -> dict[str, str]:
 
 
 def evaluate(root: Path, base: str, head: str, *, accepted: list[str] | None = None, analyzers: list[test_commands.ExtraTestCommand] | None = None,
-             run: Runner | None = None, runtime_policy_digest: str = "") -> dict[str, Any]:
+             run: Runner | None = None, runtime_policy_digest: str = "", scope: set[str] | None = None) -> dict[str, Any]:
     """The gate's verdict on the change from `base` (a commit, the job's starting point) to `head`. Never raises. A
     dimension that fails is recorded as `error`; when the gate can't tell whether the change weakens the checks at all
     (the integrity dimension or the whole gate failed), it fails closed: a blocking finding a person can accept."""
@@ -495,7 +496,8 @@ def evaluate(root: Path, base: str, head: str, *, accepted: list[str] | None = N
     if not base_sha or not head_sha:
         return _failed(record, f"Couldn't find the commits to compare ({base}..{head}).", accepted)
     try:
-        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(analyzers or []), runtime_policy_digest)}
+        record["tree"] = repo.text("rev-parse", "--verify", f"{head_sha}^{{tree}}") or ""
+        return {**record, **_evaluate(repo, base_sha, head_sha, accepted, list(analyzers or []), runtime_policy_digest, scope)}
     except Exception as exc:  # the gate reports its own failure rather than taking the job down with it
         return _failed(record, f"The quality gate failed: {exc}", accepted)
 
@@ -638,10 +640,6 @@ def _production(in_scope: list[str], generated: set[str],
     return production, python, sorted({PurePosixPath(p).suffix for p in production} - {".py"})
 
 
-# Common single-line diagnostics emitted by Ruff, Flake8 and other file-oriented linters.
-_DIAGNOSTIC = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::\d+)?:\s*(?P<message>\S.*)$")
-
-
 @contextmanager
 def _checkout(repo: Repo, sha: str):
     with tempfile.TemporaryDirectory(prefix="orchestrator-quality-") as directory:
@@ -652,23 +650,6 @@ def _checkout(repo: Repo, sha: str):
             yield tree
         finally:
             repo.text("worktree", "remove", "--force", str(tree))
-
-
-def _diagnostics(result: dict, tree: Path, cwd: str, expected: set[str]) -> Counter | None:
-    if result["status"] not in {"passed", "failed"}:
-        return None
-    found: Counter = Counter()
-    for line in result["output"].splitlines():
-        match = _DIAGNOSTIC.fullmatch(line.strip())
-        if not match:
-            continue
-        path = (tree / cwd / match["path"]).resolve()
-        if not path.is_relative_to(tree):
-            continue
-        relative = path.relative_to(tree).as_posix()
-        if relative in expected:
-            found[(relative, match["message"])] += 1
-    return found if found or result["status"] == "passed" else None
 
 
 def _analyzer_inputs(repo: Repo, base: str, tools: list[test_commands.ExtraTestCommand]) -> set[str]:
@@ -683,12 +664,46 @@ def _analyzer_inputs(repo: Repo, base: str, tools: list[test_commands.ExtraTestC
         except ValueError:
             continue
         for word in words:
-            path = (PurePosixPath(tool.cwd) / word).as_posix()
+            path = posixpath.normpath((PurePosixPath(tool.cwd) / word).as_posix())
             if path in paths and (word.startswith("./") or PurePosixPath(word).suffix in {".py", ".sh", ".js", ".mjs", ".ts"}):
                 protected_inputs.add(path)
         if any(PurePosixPath(word).name in {"npm", "pnpm", "yarn", "bun"} for word in words):
             protected_inputs.add((PurePosixPath(tool.cwd) / "package.json").as_posix())
     return protected_inputs
+
+
+def _analyzer_findings(tool: str, before: list[code_health.Diagnostic], after: list[code_health.Diagnostic]) -> tuple[list[dict], int]:
+    previous: dict[tuple[str, str, str], list[code_health.Diagnostic]] = defaultdict(list)
+    current: dict[tuple[str, str, str], list[code_health.Diagnostic]] = defaultdict(list)
+    for item in before:
+        previous[item.identity].append(item)
+    for item in after:
+        current[item.identity].append(item)
+    findings = []
+    resolved = sum(max(0, len(items) - len(current.get(identity, []))) for identity, items in previous.items())
+    for (path, rule, message), items in sorted(current.items()):
+        old = previous.get((path, rule, message), [])
+        old_errors = sum(item.severity == "error" for item in old)
+        errors = sum(item.severity == "error" for item in items)
+        if not old:
+            status = "new"
+        else:
+            status = "worsened" if len(items) > len(old) or errors > old_errors else "preexisting"
+        example = min(items, key=lambda item: (item.severity != "error", item.line or float("inf"),
+                                               item.column or float("inf")))
+        identity = f"{rule}\0{message}" if rule else message
+        key = hashlib.sha256(identity.encode()).hexdigest()[:12]
+        evidence = {"tool": tool, "rule": rule, "line": example.line, "column": example.column,
+                    "analyzer_severity": example.severity,
+                    "baseline": len(old), "result": len(items), "baseline_errors": old_errors, "result_errors": errors}
+        detail = f"Diagnostics at baseline: {len(old)}. Diagnostics at result: {len(items)}."
+        if errors > old_errors and old:
+            detail += f" Errors increased from {old_errors} to {errors}."
+        title = f"{tool}: {rule} {message}" if rule else f"{tool}: {message}"
+        findings.append(_gate_finding("lint", "analyzer_regression", "medium", status, path,
+                                     f"{tool}:{key}", example.line or 1, title[:200], detail, evidence,
+                                     "Resolve the new analyzer diagnostics."))
+    return findings, resolved
 
 
 def compare_analyzers(repo: Repo, base: str, head: str, tools: list[test_commands.ExtraTestCommand]):
@@ -701,25 +716,20 @@ def compare_analyzers(repo: Repo, base: str, head: str, tools: list[test_command
         for tool in tools:
             # The existing runner still owns requirements, retries, timeouts and command execution.
             check = replace(tool, new_violations_only=False, results="")
-            previous = test_commands.run_one(check, old)
-            current = test_commands.run_one(check, new)
-            before = _diagnostics(previous, old, tool.cwd, old_paths)
-            after = _diagnostics(current, new, tool.cwd, new_paths)
+            # A helper's existing workspace does not contain these two pinned snapshots.
+            previous = test_commands.run_one(check, old, remote_finder=lambda *_: None)
+            current = test_commands.run_one(check, new, remote_finder=lambda *_: None)
+            before = code_health.diagnostics(previous, old, tool.cwd, old_paths)
+            after = code_health.diagnostics(current, new, tool.cwd, new_paths)
             if before is None or after is None:
                 details.append({"tool": tool.name, "status": "unchecked",
                                 "reason": f"baseline {previous['status']}, result {current['status']}; "
                                           "missing requirements, timeout or unsupported diagnostic output"})
                 continue
-            details.append({"tool": tool.name, "status": "checked", "baseline": sum(before.values()),
-                            "result": sum(after.values()), "resolved": sum((before - after).values())})
-            for (path, message), count in sorted(after.items()):
-                was = before[(path, message)]
-                status = "preexisting" if count <= was else "worsened" if was else "new"
-                key = hashlib.sha256(message.encode()).hexdigest()[:12]
-                findings.append(_gate_finding("lint", "analyzer_regression", "medium", status, path,
-                                             f"{tool.name}:{key}", 1, f"{tool.name}: {message[:160]}",
-                                             f"Diagnostics at baseline: {was}. Diagnostics at result: {count}.",
-                                             {"baseline": was, "result": count}, "Resolve the new analyzer diagnostics."))
+            tool_findings, resolved = _analyzer_findings(tool.name, before, after)
+            findings.extend(tool_findings)
+            details.append({"tool": tool.name, "status": "checked", "baseline": len(before),
+                            "result": len(after), "resolved": resolved})
     checked = sum(item["status"] == "checked" for item in details)
     status = "checked" if checked == len(details) else "partial" if checked else "unchecked"
     return {"status": status, "tool": ", ".join(item["tool"] for item in details), "checks": details}, findings
@@ -751,7 +761,7 @@ def _guarded(dims: dict[str, dict[str, str]], name: str,
 
 
 def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: list[test_commands.ExtraTestCommand],
-              runtime_policy_digest: str = "") -> dict[str, Any]:
+              runtime_policy_digest: str = "", scope: set[str] | None = None) -> dict[str, Any]:
     settings = repo.blobs(base, [CONFIG_FILE, ".gitattributes", architecture.RECORD_PATH])
     cfg, problems = load_settings(settings[CONFIG_FILE])
     exclusions = sorted(set(cfg["exclude"]) | set(attribute_exemptions(settings[".gitattributes"])))
@@ -805,6 +815,12 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: 
                 if new[name]["complexity"] < old[name]["complexity"]:
                     improved.append({"path": path, "symbol": name, "complexity_before": old[name]["complexity"],
                                      "complexity_after": new[name]["complexity"]})
+    if scope is not None:
+        modules = {module_name(path) for path in scope}
+        findings = [finding for finding in findings
+                    if finding["dimension"] == "integrity" or scope.intersection(finding["files"])
+                    or modules.intersection(finding.get("evidence", {}).get("modules", []))]
+        improved = [item for item in improved if item["path"] in scope]
     return {**_verdict(findings, accepted), "improvements": improved, "config_hash": hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16],
             "config_problems": problems, "exempt": sorted(set(changed) - set(in_scope) | generated), "dimensions": dims}
 
@@ -861,7 +877,7 @@ def pin(root: Path, job: dict, base_branch: str, config: Any, *, resume: bool = 
     job["quality_analyzers_managed"] = True
 
 
-def runtime_result(root: Path, job: dict, base_branch: str, config: Any) -> dict:
+def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, final: bool = True) -> dict:
     repo = Repo(root)
     head = repo.resolve("HEAD")
     if not head and not (root / ".git").exists():
@@ -872,7 +888,7 @@ def runtime_result(root: Path, job: dict, base_branch: str, config: Any) -> dict
     if not head or not base or not repo.is_ancestor(base, head):
         failed = _failed({"version": VERSION, "base": base, "head": head},
                          "The original baseline is missing or is outside the result's history.", [])
-        return _record_verdict(root, job, failed)
+        return _record_verdict(root, job, failed) if final else failed
     approvals = state.get("approval", {})
     accepted = approvals.get("ids", []) if (approvals.get("base"), approvals.get("head")) == (base, head) else []
     tools = [test_commands.ExtraTestCommand(**tool) for tool in state.get("analyzers", [])]
@@ -886,8 +902,8 @@ def runtime_result(root: Path, job: dict, base_branch: str, config: Any) -> dict
     except (ValueError, TypeError, OSError, AttributeError):
         fingerprint = digest = "unreadable"
     record = evaluate(root, base, head, analyzers=tools, accepted=accepted, runtime_policy_digest=digest)
-    record["runtime_policy_fingerprint"] = fingerprint
-    return _record_verdict(root, job, {**record, "accepted_ids": accepted})
+    record.update(runtime_policy_fingerprint=fingerprint, accepted_ids=accepted)
+    return _record_verdict(root, job, record) if final else record
 
 
 def _record_verdict(root: Path, job: dict, record: dict) -> dict:

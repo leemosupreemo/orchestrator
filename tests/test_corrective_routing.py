@@ -1187,5 +1187,82 @@ class ConsolidationWorkflowTests(unittest.TestCase):
             self.assertTrue(any("AC-1" in f and "AC-2" in f for f in failures))
 
 
+class ReviewSectionsAndMergeTests(unittest.TestCase):
+    def _file_diff(self, path, body_len=60):
+        return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n+" + ("x" * body_len) + "\n"
+
+    def test_sections_splits_whole_files_and_records_oversized_or_overflow_as_unreviewed(self):
+        small1 = self._file_diff("a.py", 40)
+        small2 = self._file_diff("b.py", 40)
+        huge = self._file_diff("huge.py", 300)
+        extra = self._file_diff("extra.py", 40)
+
+        # Single small diff: 1 section, nothing unreviewed
+        secs, unrev = review_ready.sections(small1, limit=500, most=2)
+        self.assertEqual((len(secs), unrev), (1, []))
+
+        # Multi-file diff exceeding limit and most=2: huge.py (oversized) and extra.py (past most=2) are recorded
+        diff = small1 + small2 + huge + extra
+        secs, unrev = review_ready.sections(diff, limit=180, most=2)
+        self.assertEqual(len(secs), 2)
+        self.assertTrue(all(len(section) <= 180 for section in secs))
+        single, missing = review_ready.sections(huge, limit=180)
+        self.assertEqual(missing, ["huge.py"])
+        self.assertEqual(len(single[0]), 180)
+        self.assertIn("huge.py", unrev)
+        self.assertIn("extra.py", unrev)
+        self.assertNotIn("a.py", unrev)
+
+    def test_merge_reviews_combines_findings_criteria_and_picks_worst_verdict(self):
+        r1 = (
+            "## Blockers\nNone\n"
+            "## Architectural problems\n- Coupling in a.py\n"
+            "## Acceptance criteria\n"
+            "- [AC-1] Auth works: **Met** (verified in a.py)\n"
+            "- [AC-2] Cache clears: **Can't tell** (not in this section)\n"
+            "## Verdict\nApprove with changes\n"
+        )
+        r2 = (
+            "## Blockers\n- Missing null check in b.py\n"
+            "## Architectural problems\nNone\n"
+            "## Acceptance criteria\n"
+            "- [AC-1] Auth works: **Unverified** (not in this section)\n"
+            "- [AC-2] Cache clears: **Met** (verified in b.py)\n"
+            "## Verdict\nApprove\n"
+        )
+        merged = review_ready.merge_reviews([r1, r2], expected=[
+            {"id": "AC-1", "text": "Auth works"},
+            {"id": "AC-2", "text": "Cache clears"},
+        ])
+        self.assertIn("- Missing null check in b.py (section 2)", merged)
+        self.assertIn("- Coupling in a.py (section 1)", merged)
+        self.assertNotIn("Can't tell", merged)
+        self.assertNotIn("Unverified", merged)
+        outcome = review_ready.parse_review_outcome(merged, expected_criteria=[
+            {"id": "AC-1", "text": "Auth works"},
+            {"id": "AC-2", "text": "Cache clears"},
+        ])
+        self.assertTrue(outcome["needs_changes"])
+        self.assertEqual(outcome["verdict"], "approve_with_changes")
+
+    def test_unreviewed_files_set_missing_evidence_and_fail_part_evidence(self):
+        from orchestrator import job_parts
+        part = {
+            "job_id": "p1",
+            "status": "completed",
+            "story": {"acceptance_criteria": ["Works"]},
+            "review_outcome": {
+                "verdict": "approve",
+                "needs_changes": False,
+                "met_criteria": ["- Works: **Met**"],
+                "unreviewed_files": ["huge.py"],
+                "missing_evidence": True,
+            },
+        }
+        ok, why = job_parts._review_evidence(part)
+        self.assertFalse(ok)
+        self.assertIn("evidence", why.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

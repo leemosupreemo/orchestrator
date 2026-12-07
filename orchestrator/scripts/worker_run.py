@@ -1078,32 +1078,120 @@ Reply with ONE JSON object and nothing else:
 or {{"decide": false, "answer": "", "why": "Why the person must decide, in one sentence."}}"""
 
 
+def _objective_block(job: dict) -> str:
+    """The job's original objective and acceptance criteria, for an architect's prompt."""
+    from orchestrator import acceptance
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    intent = str(spec.get("intent") or "").strip()
+    ac_block = acceptance.block(job, limit=None)
+    objective_parts = ([f"Original objective: {intent[:600]}"] if intent else []) + ([ac_block.strip()] if ac_block else [])
+    return ("\n" + "\n".join(objective_parts) + "\n") if objective_parts else ""
+
+
+def _ask_architect(job: dict, prompt: str) -> Optional[dict]:
+    """One answer from the Senior Architect as a JSON object: a verifier model from another family than the builder,
+    within the job's allowed models (free-only included). None when none can run."""
+    from llm import run_llm
+    from model_registry import get_model
+    from model_router import ModelRole, get_prioritized_models
+    builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
+    options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=job.get("allowed_models"), avoid_family=builder_family)
+    if not options:
+        return None
+    output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
+                                   role=ModelRole.VERIFIER, job_type=job.get("type") or "feature", avoid_family=builder_family)
+    data = json.loads(extract_json_block(output), strict=False)
+    return data if isinstance(data, dict) else None
+
+
 def architect_for(job: dict) -> Callable[[str], Optional[dict]]:
-    """The Senior Architect, for an agent's costly-to-reverse question (common.answer_without_person): a verifier model
-    from another family than the builder, within the job's allowed models (free-only included). None when none can run."""
+    """The Senior Architect, for an agent's costly-to-reverse question (common.answer_without_person)."""
     def ask(question: str) -> Optional[dict]:
-        from llm import run_llm
-        from model_registry import get_model
-        from model_router import ModelRole, get_prioritized_models
         from orchestrator import architecture
-        builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
-        options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=job.get("allowed_models"), avoid_family=builder_family)
-        if not options:
-            return None
         plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-        spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
-        from orchestrator import acceptance
-        intent = str(spec.get("intent") or "").strip()
-        ac_block = acceptance.block(job, limit=None)
-        objective_parts = ([f"Original objective: {intent[:600]}"] if intent else []) + ([ac_block.strip()] if ac_block else [])
-        objective_block = ("\n" + "\n".join(objective_parts) + "\n") if objective_parts else ""
         prompt = ARCHITECT_QUESTION.format(architecture=architecture.context_block(ROOT, "verifier"), title=job.get("title") or "",
-                                           summary=str(plan.get("summary") or "")[:1500], objective_block=objective_block, question=question)
-        output, _model, _sid = run_llm(options[0], prompt, cwd=ROOT, allowed_models=job.get("allowed_models"),
-                                       role=ModelRole.VERIFIER, job_type=job.get("type") or "feature", avoid_family=builder_family)
-        data = json.loads(extract_json_block(output), strict=False)
+                                           summary=str(plan.get("summary") or "")[:1500], objective_block=_objective_block(job),
+                                           question=question)
+        data = _ask_architect(job, prompt)
+        if data is None:
+            return None
         return {"decide": data.get("decide") is True, "answer": str(data.get("answer") or ""), "why": str(data.get("why") or "")}
     return ask
+
+
+CODE_HEALTH_QUESTION = """You are the Senior Architect of this project. The quality gate measured the work committed so far on a
+job and found the code getting harder to maintain. Decide whether the builder should carry on, change course, or stop for a
+person, before the remaining tasks build on it. Use your tools to look at the code.
+{architecture}
+Job: {title}
+Plan: {summary}
+{objective_block}
+Remaining tasks: {remaining}
+Why you are asked: {reasons}
+Findings (made by this job):
+{findings}
+Changes so far ({base}..HEAD):
+{changes}
+
+Reply with ONE JSON object and nothing else:
+{{"decision": "continue" | "simplify" | "refactor" | "stop", "why": "One or two sentences.", "alternative": ""}}
+"continue": the complexity is warranted by the request. "simplify" or "refactor": "alternative" MUST name the concrete
+approach (which code, what replaces it, where it goes); without one, answer "continue" or "stop". "stop": a person must
+decide, because the request itself seems to need more than was planned."""
+
+
+def code_health_question(job: dict, gate: dict, trigger: dict, remaining: list[str], changes: str) -> str:
+    from orchestrator import architecture
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    wanted = set(trigger.get("ids") or [])
+    findings = "\n".join(f"- [{f['severity']}] {f['title']} ({f['files'][0]}:{f['line']}): {f.get('detail', '')}"[:400]
+                         for f in gate.get("findings") or [] if f.get("id") in wanted) or "- (none listed)"
+    return CODE_HEALTH_QUESTION.format(architecture=architecture.context_block(ROOT, "verifier"), title=job.get("title") or "",
+                                       summary=str(plan.get("summary") or "")[:1500], objective_block=_objective_block(job),
+                                       remaining="; ".join(remaining)[:1200] or "(none)", reasons="; ".join(trigger["reasons"]),
+                                       findings=findings[:6000], base=str(gate.get("base") or "")[:12], changes=changes[:4000])
+
+
+def supervise_code_health(job_path: Path, job: dict, index: int, tasks: list, base_branch: str,
+                          issue_number: Optional[int]) -> bool:
+    """Between tasks: the quality gate on the work so far, and an architect's decision only when it found something
+    worth one (task_growth.check_quality: routine work makes no model call). "simplify"/"refactor" come with a concrete
+    alternative that the next tasks are told; "stop" pauses for a person. An unavailable or unusable answer is recorded
+    and the job carries on: an uncertain finding never blocks by itself (the gate still holds significant deterioration
+    at the end). True when the job stopped here."""
+    gate = run_quality_gate(job, base_branch, final=False)
+    trigger = task_growth.check_quality(job, gate)
+    if not trigger:
+        return False
+    job["quality_supervised_ids"] = sorted(set(job.get("quality_supervised_ids") or []) | set(trigger["ids"]))
+    completed = set(job.get("completed_task_indices") or ()) | {index}
+    remaining = [str((task or {}).get("title") or task) for n, task in enumerate(tasks) if n not in completed]
+    changes = quality_gate.Repo(ROOT).text("diff", "--stat", f"{gate.get('base')}..HEAD") or ""
+    try:
+        decision = task_growth.parse_quality_decision(_ask_architect(job, code_health_question(job, gate, trigger, remaining, changes)))
+    except Exception as error:
+        print(f"      - Architect unavailable: {error}", flush=True)
+        decision = None
+    outcome = decision["decision"] if decision else "unavailable"
+    guidance = (decision or {}).get("alternative") or (decision or {}).get("why") or ""
+    task_growth.record_supervision_event(job, "code_health", trigger["reasons"], outcome, guidance)
+    said = f"After Task {index + 1}, the quality gate found " + "; ".join(trigger["reasons"]) + "."
+    print(f"      - {said} Architect: {outcome}.", flush=True)
+    if outcome in ("simplify", "refactor"):
+        record_clarification(job, f"{said} How should the remaining tasks proceed?",
+                             f"Senior Architect ({outcome}): {decision['alternative']} Apply this before building further.")
+        job["clarification_history"][-1].update(auto=True, routed=True, asker="architect")
+    if outcome != "stop":
+        write_json(job_path, job)
+        return False
+    mark_human_needed(job_path, job, f"{said} The Senior Architect recommends stopping: {decision['why']} "
+                                     "Reply with how to proceed, or re-plan the job.")
+    job["worker_pid"] = None
+    write_json(job_path, job)
+    remove_task_views(job_path)
+    update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+    send_notifications(job, "Job Paused: code health", f"{said}\nTitle: {job['title']}")
+    return True
 
 
 def supervise_event(job: dict, trigger: str, reasons: list[str], question: str) -> dict:
@@ -1131,12 +1219,13 @@ def _diff_scope_expansion(job: dict, base_branch: str) -> Optional[dict]:
     return task_growth.check_scope_expansion(job, scope_check.parse_numstat(numstat, names))
 
 
-def run_quality_gate(job: dict, base_branch: str) -> dict:
+def run_quality_gate(job: dict, base_branch: str, *, final: bool = True) -> dict:
     """The engineering-quality regression gate (quality_gate.py) on the job's committed change, recorded on the job as
     `quality_gate`. Every way a job finishes passes through here: CLI, web and whole jobs run on a helper, YOLO included.
     The worker derives the verdict from Git and the supervisor's private baseline."""
-    record = quality_gate.runtime_result(ROOT, job, base_branch, PROJECT_CONFIG)
-    job["quality_gate"] = record
+    record = quality_gate.runtime_result(ROOT, job, base_branch, PROJECT_CONFIG, final=final)
+    if final:
+        job["quality_gate"] = record
     print(f"      - {quality_gate.summary(record)}", flush=True)
     for finding in [f for f in record.get("findings") or [] if f["status"] != "preexisting"][:8]:
         print(f"        · [{finding['severity']}] {finding['title']} ({finding['files'][0]}:{finding['line']})", flush=True)
@@ -1149,10 +1238,11 @@ def quality_hold_answered(job: dict) -> bool:
 
 
 def hold_for_quality(job_path: Path, job: dict, base_branch: str, issue_number: Optional[int]) -> bool:
-    """Run the gate and stop for a person when it blocks (the job waits on a question only they can answer, asked by the
+    """Run the gate and stop for a person when it blocks or needs a justification (the job waits on a question only they can answer, asked by the
     gate, so job_actions.answer accepts or reverts rather than re-planning). True when the job stopped here."""
     gate = run_quality_gate(job, base_branch)
-    if not gate.get("blocking"):
+    waiting = gate["blocking"]
+    if not waiting:
         job.pop("quality_hold", None)
         write_json(job_path, job)
         return False
@@ -1445,6 +1535,9 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     if not wave_ok:
                         all_ok = False
                         break
+                    if len(completed) < len(tasks) and supervise_code_health(
+                            job_path, job, max(parallel_indices), tasks, base_branch, issue_number):
+                        return
                     continue
 
                 is_batched = bool(batch_indices and i == batch_indices[0])
@@ -1684,6 +1777,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         remove_task_views(job_path)
                         update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                         send_notifications(job, "Job Paused: a task grew past its plan", f"{said}\nTitle: {job['title']}")
+                        return
+                    if i < len(tasks) - 1 and supervise_code_health(job_path, job, i, tasks, base_branch, issue_number):
                         return
                 elif build_ok and test_ok:
                     if not files_touched:

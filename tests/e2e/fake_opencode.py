@@ -50,6 +50,8 @@ def load() -> dict:
 
 
 def role_of(prompt: str) -> str:
+    if "The quality gate measured the work committed so far" in prompt:
+        return "code_health"
     if "PRODUCT DOCUMENT UPDATE" in prompt:
         return "prd"
     if "### GENERATED PLAN ###" in prompt:
@@ -215,6 +217,9 @@ def main() -> int:
             print("```json\n" + json.dumps({**base_payload, "clarification_needed": "Should punctuation count towards the seven letters?"}) + "\n```")
         else:
             print("```json\n" + json.dumps(base_payload) + "\n```")
+    elif role == "code_health":
+        print(json.dumps({"decision": "stop", "why": "Review the new lookup before expanding on it."}
+                         if "code_health_stop" in BEHAVIOUR else {"decision": "continue"}))
     elif role == "verifier":
         if "concerns_once" in BEHAVIOUR and verifier_calls == 1:
             print(json.dumps({"status": "concerns", "comments": "Say whether punctuation counts.", "suggested_additions": ["Add a test with punctuation"], "risks_identified": []}))

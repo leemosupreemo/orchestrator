@@ -17,7 +17,9 @@
 4. One review of the job's own acceptance criteria and requirements against the whole change (`outcome_base`..commit),
    by the job's reviewer: parts that pass alone can still fail together. Skipped, and said so, for a job made before
    `outcome_base` was recorded.
-5. Recorded as `outcome_verification`: commit, results, reused evidence, the review's verdict and findings, `result`.
+5. The quality gate on the integrated change (`integrated_quality`), judged on the files the parts changed: a finding
+   that blocks fails the check until the combined result is fixed.
+6. Recorded as `outcome_verification`: commit, results, reused evidence, the review's verdict and findings, `result`.
    A failure is blocking: the job page offers a part to fix it (job_actions.py fix-part). It changes no code. The
    record keeps what it checked (`requirements`, job_parts.fingerprint): amending the requirements makes it stale.
 """
@@ -120,6 +122,33 @@ def integrated_commit(job: dict[str, Any], parts: list[dict[str, Any]], numbered
         return None, (f"Can't confirm {name}'s changes are in {base}: its branch is gone and its changes weren't found there. "
                       "If it was merged, confirm it on the job page.")
     return commit, ""
+
+
+def part_paths(parts: list[dict[str, Any]]) -> set[str] | None:
+    """The paths touched by the parts. Fall back to the whole range if their commit evidence is incomplete."""
+    paths: set[str] = set()
+    for part in parts:
+        commits = _commits(part)
+        if not commits:
+            return None
+        for commit in commits:
+            changed = _git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "-z", commit)
+            if changed is None:
+                return None
+            paths.update(path for path in changed.split("\0") if path)
+    return paths or None
+
+
+def integrated_quality(job: dict[str, Any], parts: list[dict[str, Any]], commit: str) -> dict[str, Any]:
+    """The quality gate on the integrated result (`outcome_base`..`commit`): parts that each passed it can still fail it
+    together (two parts closing an import cycle, a function both made more complex). Judged only on the files the parts
+    changed, since the range can also hold other jobs merged meanwhile. Individual job approvals are bound to their own commits."""
+    from orchestrator import quality_gate
+    base = str(job.get("outcome_base") or "")
+    if not base:
+        return {"skipped": "No starting commit was recorded for this job."}
+    record = quality_gate.evaluate(ROOT, base, commit, scope=part_paths(parts))
+    return {**record, "held": record["blocking"], "summary": quality_gate.summary(record)}
 
 
 def reusable_evidence(job_ids: list[str], commit: str) -> str | None:
@@ -251,7 +280,8 @@ def review_failures(verdict: dict[str, Any], wanted: list[str], expected_ids: li
 
 
 def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable[[str, str], dict] = run_checks,
-          review: Callable[[dict, str], dict] = review) -> dict[str, Any]:
+          review: Callable[[dict, str], dict] = review,
+          quality_check: Callable[[dict, list, str], dict] = integrated_quality) -> dict[str, Any]:
     """Final verification of the job at `path`; records `outcome_verification` on it and returns that record."""
     job = read_json(path)
     find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
@@ -276,9 +306,11 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         if built:
             verdict["failures"] = review_failures(verdict, criteria(job))
         failed_review = bool(verdict.get("needs_changes") or verdict.get("failures"))
+        quality = quality_check(job, parts, commit)
         record.update(reused=reused, build_ok=bool(results.get("build_ok")), test_ok=bool(results.get("test_ok")),
-                      error=results.get("error"), review=verdict,
-                      result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review else "failed")
+                      error=results.get("error"), review=verdict, quality=quality,
+                      result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review
+                      and not quality.get("held") else "failed")
     record["finished_at"] = now()
     private_files.update_json(path, lambda latest: {**latest, "outcome_verification": record})
     return record

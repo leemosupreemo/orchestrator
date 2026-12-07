@@ -59,5 +59,55 @@ class TaskGrowthTests(unittest.TestCase):
         self.assertEqual(three, "Task 1 a, b and c.")
 
 
+class CodeHealthSupervisionTests(unittest.TestCase):
+    def _finding(self, fid, *, status="new", dimension="complexity", kind="complex_function", file="app/foo.py"):
+        return {"id": fid, "status": status, "dimension": dimension, "kind": kind, "files": [file]}
+
+    def test_clean_or_preexisting_gate_makes_no_trigger(self):
+        job = {"type": "feature-plan", "plan": {"tasks": [{"title": "T1"}, {"title": "T2"}]}}
+        self.assertIsNone(task_growth.check_quality(job, {"result": "passed", "findings": []}))
+        self.assertIsNone(task_growth.check_quality(job, {"result": "error", "findings": [self._finding("f1")]}))
+        preexisting = {"result": "passed", "blocking": ["f1"], "findings": [self._finding("f1", status="preexisting")]}
+        self.assertIsNone(task_growth.check_quality(job, preexisting))
+
+    def test_repeated_findings_do_not_retrigger_and_cap_holds_at_two(self):
+        job = {"type": "feature-plan", "plan": {"tasks": [{"title": "T1"}, {"title": "T2"}, {"title": "T3"}]}}
+        gate1 = {"result": "blocked", "blocking": ["f1"], "findings": [self._finding("f1")]}
+        trig1 = task_growth.check_quality(job, gate1)
+        self.assertIsNotNone(trig1)
+        self.assertEqual(trig1["ids"], ["f1"])
+
+        # Same finding already supervised -> no retrigger
+        job["quality_supervised_ids"] = ["f1"]
+        task_growth.record_supervision_event(job, "code_health", trig1["reasons"], "continue")
+        self.assertIsNone(task_growth.check_quality(job, gate1))
+
+        # Second distinct finding -> triggers
+        gate2 = {"result": "blocked", "blocking": ["f1", "f2"], "findings": [self._finding("f1"), self._finding("f2")]}
+        trig2 = task_growth.check_quality(job, gate2)
+        self.assertIsNotNone(trig2)
+        self.assertEqual(trig2["ids"], ["f1", "f2"])
+        job["quality_supervised_ids"] = ["f1", "f2"]
+        task_growth.record_supervision_event(job, "code_health", trig2["reasons"], "continue")
+
+        # Third distinct finding -> blocked by MAX_QUALITY_INTERVENTIONS (2)
+        gate3 = {"result": "blocked", "blocking": ["f3"], "findings": [self._finding("f3")]}
+        self.assertIsNone(task_growth.check_quality(job, gate3))
+
+    def test_parse_quality_decision_requires_concrete_alternative_for_simplify_and_refactor(self):
+        self.assertIsNone(task_growth.parse_quality_decision("not a dict"))
+        self.assertIsNone(task_growth.parse_quality_decision({"decision": "unknown"}))
+        self.assertIsNone(task_growth.parse_quality_decision({"decision": "simplify", "alternative": "too short"}))
+        self.assertIsNone(task_growth.parse_quality_decision({"decision": "refactor", "alternative": "   "}))
+        ok = task_growth.parse_quality_decision({
+            "decision": "simplify",
+            "why": "21 branches in one function",
+            "alternative": "Extract the three validation rules into a lookup table keyed by state.",
+        })
+        self.assertEqual(ok["decision"], "simplify")
+        self.assertEqual(task_growth.parse_quality_decision({"decision": "continue", "why": "ok"})["decision"], "continue")
+        self.assertEqual(task_growth.parse_quality_decision({"decision": "stop", "why": "wrong direction"})["decision"], "stop")
+
+
 if __name__ == "__main__":
     unittest.main()

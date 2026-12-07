@@ -708,11 +708,25 @@ unfinished branches for recovery.
 | Quality policy | Holds changes to protected files, test and analyzer configuration, and generated-code exemptions. |
 
 Each finding identifies new, worsened, or pre-existing debt and includes location and evidence. Pre-existing debt
-never blocks completion. Unsupported languages and analyzers with missing dependencies or unrecognized diagnostics
-are explicitly marked unchecked. Analyzer comparison supports text diagnostics in `path:line[:column]: message`
-format. A check whose requirements are unavailable in a clean Git snapshot is reported with that limitation.
-The gate protects direct analyzer scripts named in the command and the package manifest for package-manager scripts.
-List any indirect scripts, plugins, or extra analyzer configuration under `protected` in `.quality-gate.json`.
+never blocks completion.
+
+The code health checker reads JSON from Ruff, ESLint, and SwiftLint, as well as text in
+`path:line[:column]: message` format. Use an existing per-job command with `new_violations_only: true` and have it emit
+the report on standard output. These are example commands for projects where the tools are already available.
+
+| Analyzer | Example command |
+| --- | --- |
+| Ruff | `ruff check --output-format json .` |
+| ESLint | `eslint --format json .` |
+| SwiftLint | `swiftlint lint --reporter json --quiet` |
+
+The gate compares diagnostic counts by repository-relative path, rule, and message. A line shift alone does not count
+as a regression. Findings retain the analyzer's source location and severity when available. A rise in error count can
+hold a job even when the total diagnostic count stays the same. Checks with unavailable requirements or unrecognized
+output are reported as unchecked. Analyzer commands run on the worker with both committed snapshots available.
+The gate protects direct analyzer scripts and package-manager manifests. List any indirect scripts, plugins, or
+extra analyzer configuration under `protected` in `.quality-gate.json`.
+
 Jobs without Git history record an unsupported verdict. The production gate does not cover standalone Design and Tests jobs.
 
 The gate reads `.quality-gate.json` and generated-file exemptions from the baseline. Orchestrator’s own
@@ -729,6 +743,18 @@ After approval, rerun the job to continue from the gate.
 The [regression suite](build-test-commands.md) runs the production worker against an offline project with real Git
 commits. One scripted builder introduces a 21-decision function and the worker holds it before review. Another
 reduces an existing function from 21 decision points to two and the worker proceeds to review.
+
+## Code Health Supervision And Review
+
+Between tasks, the worker measures the committed changes with the same gate. New findings such as complexity
+growth, duplication, oversized file growth, and forbidden dependencies can trigger a Senior Architect consultation.
+The worker asks at most twice per job and deduplicates findings. The architect can recommend continuing, simplifying,
+refactoring, or pausing for a person. A between-task check supplies guidance. The final gate still decides whether the
+job can proceed.
+
+Reviews record the commit, tree, and acceptance criteria they judged. Large diffs are split into up to four sections.
+Files that exceed the review budget are recorded as missing evidence. Split jobs run the quality gate on the combined
+commit, where changes that passed separately can introduce a regression together.
 
 ## Module Boundaries
 

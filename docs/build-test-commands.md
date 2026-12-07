@@ -29,7 +29,13 @@ python3 scripts/republish.py --dry-run --only tests.test_email_alerts tests.test
 For the engineering quality gate, module boundaries, and the production worker demonstrations, run:
 
 ```bash
-python3 -m unittest tests.test_quality_gate tests.test_boundaries tests.test_architecture tests.test_cruft_check tests.test_scope_check tests.test_task_growth tests.e2e.test_pipeline_offline
+python3 -m unittest tests.test_code_health tests.test_quality_gate tests.test_boundaries tests.test_architecture tests.test_cruft_check tests.test_scope_check tests.test_task_growth tests.e2e.test_pipeline_offline
+```
+
+For supervision, sectioned review, and verification of combined parts, run:
+
+```bash
+python3 -m unittest tests.test_task_growth tests.test_worker_run tests.test_corrective_routing tests.test_parts_evidence
 ```
 
 For Home's job rows (swipe, trackpad and hover archive, archiving in place and Undo), run:

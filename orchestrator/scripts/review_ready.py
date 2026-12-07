@@ -13,8 +13,10 @@ from common import OUTPUT_DIR, PROMPTS_DIR, ROOT, gh_text, run, write_text
 from llm import run_llm
 from model_router import ModelRole
 from orchestrator import model_outcomes
+from orchestrator.project_config import PROJECT_CONFIG
 
 MAX_DIFF_CHARS = 100_000
+MAX_SECTIONS = 4   # a diff larger than one review is reviewed in up to this many sections of whole files; beyond, files go unreviewed
 
 
 def summarize_pr_files(pr_json: str) -> str:
@@ -46,30 +48,153 @@ def summarize_pr_files(pr_json: str) -> str:
 
 
 def load_pr_diff(pr_number: int, pr_json: str) -> str:
+    """The pull request's whole diff (sections() divides a large one). When GitHub won't produce it (too large), the same
+    change from this repository's copy of the branch, so the code is still reviewed; file metadata only as a last resort,
+    which review_ready records as unreviewed code, never as a review of it."""
     try:
-        diff_text = gh_text("pr", "diff", str(pr_number))
+        return gh_text("pr", "diff", str(pr_number))
     except subprocess.CalledProcessError as exc:
         output = (exc.stdout or "") + "\n" + (exc.stderr or "")
         if "maximum number of files" not in output and "PullRequest.diff too_large" not in output:
             raise
-        return summarize_pr_files(pr_json)
+    try:
+        meta = json.loads(pr_json)
+        head, base = str(meta.get("headRefOid") or ""), str(meta.get("baseRefName") or "")
+        if head and base:
+            return run(["git", "diff", f"origin/{base}...{head}"], cwd=ROOT).stdout
+    except Exception:
+        pass
+    return summarize_pr_files(pr_json)
 
-    if len(diff_text) > MAX_DIFF_CHARS:
-        return (
-            diff_text[:MAX_DIFF_CHARS]
-            + f"\n\n...[review_ready truncated diff: {len(diff_text) - MAX_DIFF_CHARS} chars omitted]..."
-        )
-    return diff_text
 
-
-def load_branch_diff(branch: str, base: str) -> tuple[str, str]:
-    """For a job without a pull request (plain git): (metadata, diff) of the branch against its base, from this repo."""
-    stat = run(["git", "diff", "--stat", f"{base}...{branch}"], cwd=ROOT).stdout
-    commits = run(["git", "log", "--oneline", f"{base}..{branch}"], cwd=ROOT).stdout
-    diff_text = run(["git", "diff", f"{base}...{branch}"], cwd=ROOT).stdout
-    if len(diff_text) > MAX_DIFF_CHARS:
-        diff_text = diff_text[:MAX_DIFF_CHARS] + f"\n\n...[review_ready truncated diff: {len(diff_text) - MAX_DIFF_CHARS} chars omitted]..."
+def load_branch_diff(branch: str, base: str, *, commit: str) -> tuple[str, str]:
+    """Return branch labels and the diff from the resolved base to the reviewed commit."""
+    base_commit = run(["git", "rev-parse", "--verify", f"{base}^{{commit}}"], cwd=ROOT).stdout.strip()
+    span = f"{base_commit}...{commit}"
+    stat = run(["git", "diff", "--stat", span], cwd=ROOT).stdout
+    commits = run(["git", "log", "--oneline", f"{base_commit}..{commit}"], cwd=ROOT).stdout
+    diff_text = run(["git", "diff", "--no-ext-diff", "--no-textconv", span], cwd=ROOT).stdout
     return f"Branch {branch} against {base}\n\nCommits:\n{commits}\nFiles:\n{stat}", diff_text
+
+
+def _diff_files(diff_text: str) -> list[tuple[str, str]]:
+    """(path, that file's part of the diff) for each file in a unified diff."""
+    out = []
+    for chunk in re.split(r"(?m)^(?=diff --git )", diff_text):
+        if chunk.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.+?) b/(.+)$", chunk.splitlines()[0])
+            out.append(((m.group(2) if m else chunk.splitlines()[0][11:]).strip(), chunk))
+    return out
+
+
+def sections(diff_text: str, limit: int = MAX_DIFF_CHARS, most: int = MAX_SECTIONS) -> tuple[list[str], list[str]]:
+    """The diff in sections of whole files that each fit one review, and the files no section shows in full (a single
+    file larger than a review, or past the last section). Nothing is dropped silently: the second list is recorded."""
+    files = _diff_files(diff_text)
+    if len(diff_text) <= limit:
+        return [diff_text], []
+    if not files:
+        return [diff_text[:limit]], ["unavailable diff"]
+    out: list[str] = []
+    current = ""
+    unreviewed: list[str] = []
+    for path, chunk in files:
+        if len(chunk) > limit:
+            unreviewed.append(path)
+            chunk = chunk[:limit - 1] + "\n"
+        if current and len(current) + len(chunk) > limit:
+            out.append(current)
+            current = ""
+        current += chunk
+    if current:
+        out.append(current)
+    if len(out) > most:
+        unreviewed.extend(path for path, _ in _diff_files("".join(out[most:])))
+        out = out[:most]
+    return out, list(dict.fromkeys(unreviewed))
+
+
+def _review_sections(text: str) -> dict[str, list[str]]:
+    """A review's `## Heading` sections, lowercased, with their lines."""
+    found: dict[str, list[str]] = {}
+    current = ""
+    for line in str(text or "").splitlines():
+        heading = re.match(r"^\s*##\s+(.+?)\s*$", line)
+        if heading:
+            current = heading.group(1).strip().lower()
+            found.setdefault(current, [])
+        elif current:
+            found[current].append(line)
+    return found
+
+
+def _none(line: str) -> bool:
+    return re.sub(r"[\s.*`_-]+", "", line).lower() in ("", "none", "na", "n/a")
+
+
+def _crit_norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def _crit_matches(cid: str, crit: str, line: str) -> bool:
+    if cid:
+        return bool(re.search(rf"\b{re.escape(cid)}\b", line, re.I))
+    cn, ln = _crit_norm(crit), _crit_norm(line)
+    return bool(cn and ln and cn in ln)
+
+
+VERDICT_ORDER = ("request changes", "approve with changes", "approve")
+
+
+def merge_reviews(reviews: list[str], expected: list[str | dict[str, Any]] | None) -> str:
+    """One review from the reviews of a diff's sections. Every blocker and problem is kept; for each criterion, a
+    section that couldn't tell is dropped when another section settled it (Met and Not met in different sections stay
+    both, and parse_review_outcome treats that as unverified); the verdict is the most severe, and unreadable when any
+    section's is."""
+    merged: dict[str, list[str]] = {k: [] for k in ("blockers", "architectural problems", "medium-risk concerns",
+                                                    "minor suggestions", "acceptance criteria")}
+    verdicts = []
+    for n, text in enumerate(reviews, 1):
+        found = _review_sections(text)
+        for key in merged:
+            merged[key] += [f"{line.rstrip()} (section {n})" if key != "acceptance criteria" else line.rstrip()
+                            for line in found.get(key, []) if not _none(line)]
+        verdict_text = " ".join(found.get("verdict", [])).lower()
+        verdicts.append(next((v for v in VERDICT_ORDER if re.search(rf"\b{v}\b", verdict_text)), ""))
+    settled = re.compile(r"\bmet\b", re.I)
+    unsure = re.compile(r"can'?t\s+tell|\bunverified\b|\bnot\s+verified\b|\bnot\s+checked\b|\bno\s+evidence\b", re.I)
+    lines = merged["acceptance criteria"]
+    for item in expected or []:
+        cid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
+        crit = str(item.get("text") if isinstance(item, dict) else item or "").strip()
+        about = [l for l in lines if _crit_matches(cid, crit, l)]
+        if any(settled.search(l) and not unsure.search(l) for l in about):
+            lines = [l for l in lines if l not in about or not unsure.search(l)]
+        else:  # nobody could tell: one line for it, not one per section
+            lines = [l for l in lines if l not in about[1:]]
+    merged["acceptance criteria"] = lines
+    verdict = "" if "" in verdicts else min(verdicts, key=VERDICT_ORDER.index)
+    body = "".join(f"## {k.capitalize() if k != 'architectural problems' else 'Architectural problems'}\n"
+                   + ("\n".join(v) if v else "None") + "\n\n" for k, v in merged.items())
+    return body + f"## Verdict\n{verdict.capitalize() or 'Unreadable: a section had no verdict.'}\n"
+
+
+def quality_block(job: dict, commit: str) -> str:
+    """Show the worker gate evidence for the commit under review."""
+    gate = job.get("quality_gate") if isinstance(job, dict) and isinstance(job.get("quality_gate"), dict) else None
+    if not gate or not commit or gate.get("head") != commit:
+        return ""
+    from orchestrator import quality_gate
+    lines = [f"- [{f['severity']}] {f['title']} ({f['files'][0]}:{f['line']})"
+             for f in gate.get("findings") or [] if f.get("status") != "preexisting"][:15]
+    return f"\nQuality gate ({quality_gate.summary(gate)}):\n" + ("\n".join(lines) or "- nothing new") + "\n"
+
+
+def stamp(job: dict, commit: str) -> dict[str, Any]:
+    """What a review is bound to: the commit it read and the criteria it judged (oversight.review_current checks both)."""
+    from orchestrator import oversight
+    tree = run(["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}"], cwd=ROOT, check=False).stdout.strip() if commit else ""
+    return {"reviewed_commit": commit, "reviewed_tree": tree, "criteria": oversight.criteria_fingerprint(job)}
 
 
 def verification_warnings(job: dict, root: Path) -> list[str]:
@@ -101,15 +226,7 @@ def verification_warnings(job: dict, root: Path) -> list[str]:
 def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, Any]] | None = None) -> dict[str, Any]:
     """Parse structured reviewer markdown (`## Blockers`, `## Acceptance criteria`, `## Verdict`) for gating."""
     text = str(review or "")
-    sections: dict[str, list[str]] = {}
-    current = ""
-    for line in text.splitlines():
-        heading = re.match(r"^\s*##\s+(.+?)\s*$", line)
-        if heading:
-            current = heading.group(1).strip().lower()
-            sections.setdefault(current, [])
-        elif current:
-            sections[current].append(line)
+    sections = _review_sections(text)
 
     blockers_lines = [l.strip() for l in sections.get("blockers", []) if l.strip()]
     blockers_body = "\n".join(blockers_lines)
@@ -141,15 +258,7 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
     ]
 
     if expected_criteria:
-        def _norm(s: str) -> str:
-            return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
-
-        def _matches(cid: str, crit: str, line: str) -> bool:
-            if cid:
-                return bool(re.search(rf"\b{re.escape(cid)}\b", line, re.I))
-            cn = _norm(crit)
-            ln = _norm(line)
-            return bool(cn and ln and cn in ln)
+        _norm, _matches = _crit_norm, _crit_matches
 
         def _has_evidence(cid: str, crit: str, line: str) -> bool:
             rest = _norm(line)
@@ -251,11 +360,33 @@ def main() -> None:
     if args.pr_number is None and not args.branch:
         parser.error("Give a pull request number, or --branch to review a branch.")
     brief = Path(args.brief_file).read_text(encoding="utf-8")
+    omitted = []
     if args.pr_number is not None:
-        pr_json = gh_text("pr", "view", str(args.pr_number), "--json", "title,body,files,commits,url")
+        pr_json = gh_text("pr", "view", str(args.pr_number), "--json", "title,body,files,commits,url,headRefOid,baseRefName")
+        try:
+            commit = str(json.loads(pr_json).get("headRefOid") or "")
+        except json.JSONDecodeError:
+            commit = ""
         diff_text = load_pr_diff(args.pr_number, pr_json)
+        current = gh_text("pr", "view", str(args.pr_number), "--json", "headRefOid,baseRefName")
+        try:
+            latest = json.loads(current)
+            base_name = json.loads(pr_json).get("baseRefName")
+            if not commit or commit != latest.get("headRefOid") or base_name != latest.get("baseRefName"):
+                omitted.append("PR diff snapshot could not be confirmed")
+        except (ValueError, AttributeError):
+            omitted.append("PR diff snapshot could not be confirmed")
     else:
-        pr_json, diff_text = load_branch_diff(args.branch, args.base)
+        commit = run(["git", "rev-parse", "--verify", "--quiet", f"{args.branch}^{{commit}}"], cwd=ROOT, check=False).stdout.strip()
+        if not commit:
+            raise SystemExit("Cannot resolve the branch commit to review.")
+        pr_json, diff_text = load_branch_diff(args.branch, args.base, commit=commit)
+    parts, unreviewed = sections(diff_text)
+    if diff_text.strip() and not _diff_files(diff_text):
+        unreviewed.extend(re.sub(r" \(\+.*$", "", line[2:]) for line in diff_text.splitlines() if line.startswith("- "))
+        if not unreviewed:
+            unreviewed.append("source diff unavailable")
+    unreviewed.extend(omitted)
     reviewer_prompt = (PROMPTS_DIR / "reviewer.md").read_text(encoding="utf-8")
 
     allowed_models = None
@@ -267,6 +398,7 @@ def main() -> None:
             job = read_json(job_path)
             allowed_models = job.get("allowed_models")
 
+    reviewed = stamp(job, commit)
     warnings = verification_warnings(job, ROOT)
     warnings_block = (
         "\nAutomated verification warnings (must inspect closely):\n" + "\n".join(f"- {w}" for w in warnings) + "\n"
@@ -295,17 +427,17 @@ def main() -> None:
     if ux_findings:
         ux_lines = [f"- [{f.get('item')}] {f.get('screen')}: {f.get('finding') or ''} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
         ux_block = "\nUX Review Violations (correctable, evidence-backed):\n" + "\n".join(ux_lines) + "\n"
-    prompt = f"""{reviewer_prompt}
+    head = f"""{reviewer_prompt}
 {prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
-{acceptance.block(job, limit=None)}{warnings_block}{ux_block}
+{acceptance.block(job, limit=None)}{warnings_block}{ux_block}{quality_block(job, commit)}
 PR metadata:
 {pr_json}
-
-Diff:
-{diff_text}
 """
-            
+    prompts = [head + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
+        head + f"\nDiff (Section {n} of {len(parts)}; the other sections hold the rest of the files listed above):\n{part}\n"
+        for n, part in enumerate(parts, 1)]
+
     try:
         from model_registry import get_model
         from model_router import get_prioritized_models
@@ -315,40 +447,59 @@ Diff:
             opts = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models, avoid_family=builder_family)
             if opts and getattr(get_model(str(args.reviewer)), "family", None) == builder_family:
                 reviewer_pick = opts[0]
-        review, actual_reviewer, session_id = run_llm(
-            reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
-            raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
-            avoid_family=builder_family,
-        )
-        
-        # Track session IDs in the job
-        if "llm_sessions" not in job:
-            job["llm_sessions"] = []
-        job["llm_sessions"].append({"id": session_id, "model": actual_reviewer})
-        print(f"Reviewer used: {actual_reviewer}")
+        reviews = []
+        for prompt in prompts:
+            review, actual_reviewer, session_id = run_llm(
+                reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
+                raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
+                avoid_family=builder_family,
+            )
+            reviews.append(review)
+            # Track session IDs in the job
+            if "llm_sessions" not in job:
+                job["llm_sessions"] = []
+            job["llm_sessions"].append({"id": session_id, "model": actual_reviewer})
+        print(f"Reviewer used: {actual_reviewer}" + (f" ({len(prompts)} sections)" if len(prompts) > 1 else ""))
     except Exception as e:
         print(f"❌ Review failed: {e}")
         sys.exit(1)
+    expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
+    if len(reviews) == 1:
+        review = verdict_text = reviews[0]
+    else:
+        verdict_text = merge_reviews(reviews, expected or None)
+        review = verdict_text + "".join(f"\n---\n\n# Section {n} of {len(reviews)}\n\n{r}\n" for n, r in enumerate(reviews, 1))
+    if unreviewed:
+        review = (f"> Not reviewed in full: {', '.join(unreviewed[:20])}\n\n"
+                  + review)
 
     out_dir = OUTPUT_DIR / (f"pr-{args.pr_number}" if args.pr_number is not None else f"branch-{args.branch.replace('/', '-')}")
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
-    outcome = parse_review_outcome(review, expected_criteria=expected or None)
+    outcome = parse_review_outcome(verdict_text, expected_criteria=expected or None)
+    if unreviewed:  # code nobody read can't be approved: the criteria lack evidence until a person looks
+        outcome.update(unreviewed_files=unreviewed[:50], missing_evidence=not outcome.get("needs_changes"),
+                       feedback=(outcome.get("feedback") + "\n\n" if outcome.get("feedback") else "")
+                       + f"Not reviewed in full: {', '.join(unreviewed[:10])}.")
     if ux_findings and not outcome.get("needs_changes"):
         outcome["needs_changes"] = [
             f"[{f.get('item')}] {f.get('screen')}: {f.get('fix')}" for f in ux_findings[:5]
         ]
     if args.job_file:
         job = read_json(job_path)
+        from orchestrator import oversight
+        if reviewed["criteria"] != oversight.criteria_fingerprint(job):
+            outcome["missing_evidence"] = True
+            outcome["feedback"] = "Acceptance criteria changed while the review was running. Review the current criteria."
         from model_registry import get_model
         builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
         reviewer_family = getattr(get_model(str(actual_reviewer or "")), "family", None)
         job["actual_reviewer_used"] = actual_reviewer
         job["review_outcome"] = {
             **outcome,
+            **reviewed,
             "independent_review": bool(builder_family and reviewer_family and builder_family != reviewer_family),
             "review_file": str(out_path.relative_to(ROOT)) if out_path.is_relative_to(ROOT) else str(out_path),
         }

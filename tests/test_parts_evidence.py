@@ -313,3 +313,113 @@ console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {
         for call in ("job_parts.waive(job, target, reason", "job_parts.set_aside(job, target, reason", "job_parts.decide_unplaced(job",
                      '"merge_confirmed": {"at": time.time()}', 'raise ValueError("Unknown decision.")'):
             self.assertIn(call, api)
+
+
+class StaleReviewEvidenceTests(unittest.TestCase):
+    def test_stale_review_is_rejected_as_evidence_while_empty_commit_stays_current(self):
+        from orchestrator import oversight
+        jobs = family(p2={"spec": {"acceptance_criteria": ["Rejoins in 60 s", "Keeps the seat", "Shows a banner"]}})
+        fp = oversight.criteria_fingerprint(jobs["p2"])
+        jobs["p2"]["review_outcome"] = {
+            **jobs["p2"]["review_outcome"],
+            "reviewed_commit": "aaa1111",
+            "reviewed_tree": "tree111",
+            "criteria": fp,
+        }
+        jobs["p2"]["quality_gate"] = {"head": "aaa2222", "tree": "tree111"}
+        # Empty commit (same tree, no head passed): still current -> fulfilled
+        self.assertEqual(req_states(jobs)["R-2"][0], "fulfilled")
+
+        # Code changed (different tree in quality_gate): stale -> unevidenced
+        jobs["p2"]["quality_gate"] = {"head": "bbb2222", "tree": "tree222"}
+        state, why = req_states(jobs)["R-2"]
+        self.assertEqual(state, "unevidenced")
+        self.assertIn("stale review", why)
+
+        # Head mismatch directly checked by oversight.review_current
+        jobs["p2"]["quality_gate"] = {"head": "aaa1111", "tree": "tree111"}
+        ok, why = oversight.review_current(jobs["p2"], head="ccc3333")
+        self.assertFalse(ok)
+        self.assertIn("code changed", why)
+
+        # Criteria changed after review: stale -> unevidenced
+        jobs["p2"]["spec"]["acceptance_criteria"] = ["Rejoins in 30 s", "Keeps the seat", "Shows a banner"]
+        state, why = req_states(jobs)["R-2"]
+        self.assertEqual(state, "unevidenced")
+        self.assertIn("acceptance criteria changed", why)
+
+
+class IntegratedCycleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.email", "t@example.com")
+        git(self.root, "config", "user.name", "T")
+        (self.root / ".git" / "info" / "exclude").write_text(".orchestrator/\n")
+        (self.root / "a.py").write_text("x = 1\n")
+        (self.root / "b.py").write_text("y = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "start")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        # Part 1: a.py imports b (no cycle alone)
+        git(self.root, "checkout", "-qb", "p1-branch")
+        (self.root / "a.py").write_text("import b\nx = 1\n")
+        git(self.root, "commit", "-qam", "p1: a imports b")
+        self.p1_commit = git(self.root, "rev-parse", "HEAD")
+
+        # Part 2: b.py imports a (no cycle alone against main)
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "checkout", "-qb", "p2-branch")
+        (self.root / "b.py").write_text("import a\ny = 1\n")
+        git(self.root, "commit", "-qam", "p2: b imports a")
+        self.p2_commit = git(self.root, "rev-parse", "HEAD")
+
+        git(self.root, "checkout", "-q", "main")
+        self.runtime = self.root / ".orchestrator"
+        (self.runtime / "jobs").mkdir(parents=True)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
+        import final_check
+        self.fc = final_check
+        self.patches = [patch.object(final_check, "ROOT", self.root), patch.object(final_check, "OUTPUT_DIR", self.runtime / "output"),
+                        patch.object(final_check, "PROJECT_CONFIG", SimpleNamespace(runtime_dir=self.runtime, base_branch="main"))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_two_parts_that_pass_alone_but_close_an_import_cycle_fail_final_check(self):
+        from orchestrator import quality_gate
+        self.assertEqual(quality_gate.evaluate(self.root, self.base, self.p1_commit)["result"], "passed")
+        self.assertEqual(quality_gate.evaluate(self.root, self.base, self.p2_commit)["result"], "passed")
+
+        # Merge both into main: together they form a <-> b
+        git(self.root, "merge", "-q", "--no-ff", "p1-branch", "-m", "merge p1")
+        git(self.root, "merge", "-q", "--no-ff", "p2-branch", "-m", "merge p2")
+
+        jobs = family(
+            mp={"branch": "p1-branch", "base_branch": "main", "outcome_base": self.base,
+                "task_commits": {"0": self.p1_commit}, "waived": {"R-3": {"reason": "Later", "at": NOW}}},
+            p2={"branch": "p2-branch", "task_commits": {"0": self.p2_commit}},
+        )
+        combined = git(self.root, "rev-parse", "HEAD")
+        cycle_ids = quality_gate.evaluate(self.root, self.base, combined)["blocking"]
+        self.assertTrue(cycle_ids)
+        jobs["p2"]["quality_accepted"] = cycle_ids  # a part's metadata cannot approve the combined commit
+        for job_id, job in jobs.items():
+            (self.runtime / "jobs" / f"{job_id}.json").write_text(json.dumps(job))
+
+        rec = self.fc.check(
+            self.runtime / "jobs" / "mp.json",
+            now=lambda: NOW,
+            run_checks=lambda job_id, commit: {"build_ok": True, "test_ok": True},
+            review=lambda job, commit: {"verdict": "approve", "needs_changes": False,
+                                        "met_criteria": [f"{c}: Met" for c in self.fc.criteria(job)]},
+        )
+        self.assertEqual(rec["result"], "failed")
+        self.assertTrue(rec["quality"]["held"])
+        self.assertTrue(any(f.get("kind") == "import_cycle" for f in rec["quality"]["findings"]))

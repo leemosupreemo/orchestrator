@@ -118,7 +118,8 @@ def main(argv: list[str]) -> int:
     if group == "pr" and number and number in state["prs"]:
         pr = state["prs"][number]
         if action == "view":
-            data = dict(pr, files=[], commits=[])
+            head = subprocess.run(["git", "rev-parse", "--verify", pr["headRefName"]], capture_output=True, text=True)
+            data = dict(pr, files=[], commits=[], headRefOid=head.stdout.strip())
             emit(pick(data, rest), rest)
         elif action == "edit":
             pr["body"] = flag(rest, "--body", pr["body"])

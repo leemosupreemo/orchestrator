@@ -346,6 +346,45 @@ class WorkerRunTests(unittest.TestCase):
             self.assertEqual(job['final_verification']['result'], 'passed')
             calls['debug'].assert_not_called()
 
+    def test_clean_multi_task_job_makes_no_architect_calls(self):
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None), \
+             patch.object(worker, 'run_quality_gate', return_value={'result': 'passed', 'blocking': [], 'findings': []}), \
+             patch.object(worker, 'architect_for') as arch:
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            self.assertEqual(job['completed_task_indices'], [0, 1])
+            arch.assert_not_called()
+
+    def test_code_health_supervision_routes_simplify_and_caps_at_two(self):
+        job = self.two_task_job(job_id='ch1', title='Code health test')
+        finding1 = {'id': 'f1', 'status': 'new', 'severity': 'medium', 'dimension': 'complexity', 'kind': 'complex_function', 'files': ['app.py'], 'line': 10, 'title': 'complex fn'}
+        finding2 = {'id': 'f2', 'status': 'new', 'severity': 'medium', 'dimension': 'duplication', 'kind': 'duplication', 'files': ['app.py'], 'line': 40, 'title': 'dup'}
+        finding3 = {'id': 'f3', 'status': 'new', 'severity': 'medium', 'dimension': 'complexity', 'kind': 'complex_function', 'files': ['app.py'], 'line': 70, 'title': 'complex fn 2'}
+        gate1 = {'result': 'blocked', 'base': 'b0', 'head': 'h1', 'blocking': ['f1'], 'findings': [finding1]}
+        gate2 = {'result': 'blocked', 'base': 'b0', 'head': 'h2', 'blocking': ['f1'], 'findings': [finding1, finding2]}
+        gate3 = {'result': 'blocked', 'base': 'b0', 'head': 'h3', 'blocking': ['f1', 'f3'], 'findings': [finding1, finding2, finding3]}
+        alt = 'Extract the repeated state checks into a single helper table before Task 2.'
+        with tempfile.TemporaryDirectory() as tmp:
+            job_path = Path(tmp) / 'job.json'
+            worker.write_json(job_path, job)
+            with patch.object(worker, 'run_quality_gate', side_effect=[gate1, gate1, gate2, gate3]), \
+                 patch.object(worker, '_ask_architect', return_value={'decision': 'simplify', 'why': 'grew complex', 'alternative': alt}) as ask:
+                # 1st call: triggers architect, routes simplify guidance
+                self.assertFalse(worker.supervise_code_health(job_path, job, 0, job['plan']['tasks'], 'main', None))
+                self.assertEqual(ask.call_count, 1)
+                self.assertEqual(job['clarification_history'][-1]['asker'], 'architect')
+                self.assertIn(alt, job['clarification_history'][-1]['answer'])
+                # 2nd call with same finding: no architect call
+                self.assertFalse(worker.supervise_code_health(job_path, job, 0, job['plan']['tasks'], 'main', None))
+                self.assertEqual(ask.call_count, 1)
+                # 3rd call with new finding: 2nd architect call
+                self.assertFalse(worker.supervise_code_health(job_path, job, 0, job['plan']['tasks'], 'main', None))
+                self.assertEqual(ask.call_count, 2)
+                # 4th call with 3rd new finding: capped at 2, no architect call
+                self.assertFalse(worker.supervise_code_health(job_path, job, 0, job['plan']['tasks'], 'main', None))
+                self.assertEqual(ask.call_count, 2)
+
     def test_tasks_that_pass_alone_but_not_together_go_to_the_fix_loop(self):
         with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
              patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None):

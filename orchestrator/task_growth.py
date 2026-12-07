@@ -16,6 +16,10 @@ GROWTH_FACTOR = 2   # lines added, as a multiple of what is typical for one task
 MAX_UNPLANNED = 3   # files the task's plan never mentioned
 PROLONGED_SECONDS = 900
 MAX_NO_PROGRESS_ITERATIONS = 3
+MAX_QUALITY_INTERVENTIONS = 2   # architect consultations on code health per job; after that the gate and the review decide
+SMALL_TASK_COUNT = 1            # a request planned as this many tasks or fewer is small: a new complex function is out of proportion
+QUALITY_DECISIONS = ("continue", "simplify", "refactor", "stop")
+MIN_ALTERNATIVE_CHARS = 40      # "simplify" with less than this is not a concrete alternative
 
 
 def _norm(text: str) -> str:
@@ -147,6 +151,60 @@ def check(task: dict[str, Any], changed: list[dict[str, Any]]) -> dict[str, Any]
     if manifests:
         reasons.append(f"changed dependencies or build settings ({', '.join(manifests[:2])})")
     return {"reasons": reasons, "added": result["added"], "files": unplanned} if reasons else None
+
+
+def _quality_reasons(gate: dict[str, Any], small: bool) -> tuple[list[str], set[str]]:
+    """The gate's findings that warrant an architect's look, as (reasons, finding ids). Made by this change only."""
+    found = [f for f in gate.get("findings") or [] if isinstance(f, dict) and f.get("status") != "preexisting"]
+    blocking = set(gate.get("blocking") or [])
+    groups = (
+        ("significant complexity growth", lambda f: f.get("kind") == "complex_function" and f.get("id") in blocking),
+        ("a new import cycle", lambda f: f.get("kind") == "import_cycle"),
+        ("an already large module grew", lambda f: f.get("kind") == "oversized_file_grew"),
+        ("duplicated logic", lambda f: f.get("dimension") == "duplication"),
+        ("a dependency the architecture forbids", lambda f: f.get("kind") == "boundary_violation"),
+        ("checks suppressed in code (a workaround)", lambda f: f.get("kind") == "suppression_added"),
+        ("a new long or complex function in a small request",
+         lambda f: small and f.get("dimension") == "complexity" and f.get("status") == "new"),
+    )
+    reasons, ids = [], set()
+    for label, hit in groups:
+        hits = [f for f in found if hit(f)]
+        if hits:
+            reasons.append(f"{label} ({', '.join(sorted({h['files'][0] for h in hits})[:3])})")
+            ids |= {h["id"] for h in hits}
+    return reasons, ids
+
+
+def check_quality(job: dict[str, Any], gate: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Should an architect look at the work so far? Read from the quality gate's verdict on the job's committed change
+    (deterministic, no model call): None for routine work, for findings already put to an architect, and once the job
+    has had MAX_QUALITY_INTERVENTIONS. Else {"reasons", "ids"}: the findings that are new since the last consultation."""
+    if not isinstance(gate, dict) or gate.get("result") in (None, "error"):
+        return None
+    if sum(1 for e in job.get("supervision_events") or [] if e.get("trigger") == "code_health") >= MAX_QUALITY_INTERVENTIONS:
+        return None
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    small = job.get("type") == "quick-fix" or len([t for t in plan.get("tasks") or [] if isinstance(t, dict)]) <= SMALL_TASK_COUNT
+    reasons, ids = _quality_reasons(gate, small)
+    if not ids or ids <= set(job.get("quality_supervised_ids") or []):
+        return None
+    return {"reasons": reasons, "ids": sorted(ids)}
+
+
+def parse_quality_decision(raw: Any) -> dict[str, Any] | None:
+    """An architect's answer on code health: {"decision", "why", "alternative"}, or None when it can't be used. A
+    simplification or refactoring without a concrete alternative is not usable (it would only tell the builder to try
+    harder)."""
+    if not isinstance(raw, dict):
+        return None
+    decision = str(raw.get("decision") or "").strip().lower()
+    if decision not in QUALITY_DECISIONS:
+        return None
+    alternative = " ".join(str(raw.get("alternative") or "").split())[:1200]
+    if decision in ("simplify", "refactor") and len(alternative) < MIN_ALTERNATIVE_CHARS:
+        return None
+    return {"decision": decision, "why": " ".join(str(raw.get("why") or "").split())[:600], "alternative": alternative}
 
 
 def sentence(index: int, reasons: list[str]) -> str:

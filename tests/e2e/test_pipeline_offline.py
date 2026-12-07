@@ -422,6 +422,63 @@ class ModuleBoundaryHoldTests(unittest.TestCase):
         self.assertFalse(project.gh()["prs"])
 
 
+class LanguageAwareQualityTests(unittest.TestCase):
+    def test_structured_analyzer_regression_holds_the_production_job(self):
+        project = DummyProject([FREE]).create().fake_models()
+        self.addCleanup(project.cleanup)
+        config_path = project.root / ".orchestrator" / "project.json"
+        config = json.loads(config_path.read_text())
+        config["test_commands"] = [{"name": "ruff-format-fixture", "command": "python3 ./structured_lint.py",
+                                    "new_violations_only": True}]
+        config_path.write_text(json.dumps(config))
+        (project.root / "structured_lint.py").write_text("""from pathlib import Path
+import json
+
+source = Path("wordgame/scoring.py").resolve()
+findings = []
+for line, code in enumerate(source.read_text().splitlines(), 1):
+    if code.startswith("LONG_WORD_BONUS ="):
+        findings.append({"filename": str(source), "code": "TEST001", "message": "Flag the new constant",
+                         "location": {"row": line, "column": 1}, "severity": "error"})
+print(json.dumps(findings))
+raise SystemExit(bool(findings))
+""")
+        project.git("add", "structured_lint.py")
+        project.git("commit", "-qm", "Configure the lint fixture")
+        project.git("push", "-q", "origin", "main")
+        plan = plan_job(project)
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        run = action(project, "approve")
+        job = project.job()
+        self.assertEqual(job["status"], "human-needed", run.stdout + run.stderr)
+        gate = job["quality_gate"]
+        finding = next(item for item in gate["findings"] if item["kind"] == "analyzer_regression")
+        self.assertIn(finding["id"], gate["blocking"])
+        self.assertEqual(finding["evidence"]["rule"], "TEST001")
+        self.assertEqual(finding["files"], ["wordgame/scoring.py"])
+        self.assertFalse(project_calls(project, "reviewer"))
+        self.assertFalse(project.gh()["prs"])
+
+
+class CodeHealthSupervisionTests(unittest.TestCase):
+    def test_structural_growth_prompts_the_architect_before_the_next_task(self):
+        project = DummyProject([FREE]).create().fake_models("two_tasks,quality_regression,code_health_stop")
+        self.addCleanup(project.cleanup)
+        plan = plan_job(project)
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        job = project.job()
+        job["plan"]["tasks"][1]["depends_on"] = ["T1"]
+        project.jobs()[-1].write_text(json.dumps(job))
+        run = action(project, "approve")
+        job = project.job()
+        self.assertEqual(job["status"], "human-needed", run.stdout + run.stderr)
+        self.assertEqual(job["completed_task_indices"], [0], run.stdout + run.stderr)
+        self.assertEqual(len(project_calls(project, "code_health")), 1)
+        self.assertIn("legacy_lookup", project_calls(project, "code_health")[0]["prompt"])
+        self.assertFalse(project_calls(project, "reviewer"))
+        self.assertFalse(project.gh()["prs"])
+
+
 class QualityGateHoldTests(unittest.TestCase):
     """A builder that loosens the project's linter is stopped before anything is pushed or reviewed, even in YOLO; the
     person's answer accepts it with a reason and the job carries on from the gate without building again."""
