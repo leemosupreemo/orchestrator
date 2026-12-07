@@ -120,8 +120,11 @@ python3 scripts/republish.py                            # checks, then deploys h
 python3 scripts/republish.py --verify isBackgroundRun   # ...then confirms the live app.js contains this text
 ```
 
+The script deploys to the default project declared in this checkout’s `.firebaserc`. The target is passed explicitly.
+
 It refuses to deploy when:
 
+- `.firebaserc` has no valid default project.
 - `orchestrator/web/static` has uncommitted changes (they would be uploaded though no branch has them, including another
   session's unfinished edits). `--allow-dirty` deploys them on purpose.
 - the whole suite (`python3 -m unittest discover -s tests`, several minutes) has a failure that is not listed in

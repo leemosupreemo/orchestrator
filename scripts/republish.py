@@ -79,17 +79,19 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
     if not shutil.which(gate.DEPLOY_COMMAND[0]):
         out(f"Can't deploy: `{gate.DEPLOY_COMMAND[0]}` isn't installed or isn't on PATH.")
         return 2
-    out(f"Deploying: {' '.join(gate.DEPLOY_COMMAND)}")
-    deployed = run(gate.DEPLOY_COMMAND, cwd=str(root), check=False)
+    project = gate.hosting_project(root)
+    if not project:
+        out("Can't deploy: .firebaserc needs a valid default Firebase project.")
+        return 2
+    command = [*gate.DEPLOY_COMMAND, "--project", project]
+    out(f"Deploying: {' '.join(command)}")
+    deployed = run(command, cwd=str(root), check=False)
     if deployed.returncode != 0:
         out(f"The deploy failed (exit {deployed.returncode}); see its output above.")
         return 2
-    url = gate.hosting_url(root)
-    out(f"Deployed{f' to {url}' if url else ''}.")
+    url = f"https://{project}.web.app"
+    out(f"Deployed to {url}.")
     if args.verify:
-        if not url:
-            out("Can't verify: no Firebase project found in .firebaserc.")
-            return 2
         try:
             found = gate.served_count(url, args.verify, fetch)
         except OSError as exc:

@@ -144,9 +144,19 @@ class RepublishScriptTests(unittest.TestCase):
         with Throwaway() as repo:
             code, text = repo.run()
             self.assertEqual(code, 0, text)
-            self.assertEqual(repo.deployed, ["deploy --only hosting --non-interactive"])
+            self.assertEqual(repo.deployed, ["deploy --only hosting --non-interactive --project demo-project"])
             self.assertIn("Deployed to https://demo-project.web.app", text)
             self.assertTrue(list((repo.root / ".orchestrator/output/republish").glob("*.log")))  # the full output is kept
+
+    def test_missing_or_invalid_project_never_falls_back_to_the_active_project(self):
+        with Throwaway() as repo:
+            target = repo.root / ".firebaserc"
+            for configuration in ('{}', '{"projects": {"default": null}}', '{"projects": {"default": "--other"}}'):
+                with self.subTest(configuration=configuration):
+                    target.write_text(configuration)
+                    code, text = repo.run()
+                    self.assertEqual((code, repo.deployed), (2, []))
+                    self.assertIn("valid default Firebase project", text)
 
     def test_a_new_failing_test_blocks_the_deploy_and_names_it(self):
         with Throwaway(passing=False) as repo:

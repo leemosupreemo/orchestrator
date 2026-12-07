@@ -14,6 +14,7 @@ The pieces are pure or take their process runner as an argument, so the tests ne
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -120,12 +121,13 @@ def run_suite(root: Path, *, only: list[str] | None = None, log: Path | None = N
     return res.returncode, {"ran": int(data.get("ran") or 0), "failing": [normalize_id(t) for t in data.get("failing") or []]}
 
 
-def hosting_url(root: Path) -> str:
+def hosting_project(root: Path) -> str:
+    """The Hosting target declared by this checkout, independent of Firebase's active project."""
     try:
-        project = json.loads((root / ".firebaserc").read_text())["projects"]["default"]
-    except (OSError, ValueError, KeyError):
+        project = json.loads((root / ".firebaserc").read_text(encoding="utf-8"))["projects"]["default"]
+    except (OSError, ValueError, KeyError, TypeError):
         return ""
-    return f"https://{project}.web.app"
+    return project if isinstance(project, str) and re.fullmatch(r"[a-z][a-z0-9-]*", project) else ""
 
 
 def served_count(url: str, symbol: str, fetch: Callable[[str], str] | None = None) -> int:
