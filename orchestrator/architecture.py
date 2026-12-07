@@ -648,10 +648,25 @@ def what_changed(current: dict[str, Any] | None, proposal: dict[str, Any]) -> li
         new = {i.get(name_key) for i in proposal.get(key) or []}
         out += [f"{label} added: {n}" for n in sorted(new - old) if n]
         out += [f"{label} removed: {n}" for n in sorted(old - new) if n]
+    out += _boundary_changes(current, _keep_boundaries(current, proposal))
     old_choices = {d.get("topic"): d.get("choice") for d in current.get("decisions") or []}
     out += [f"Decision changed: {d['topic']}: {old_choices[d['topic']]} → {d['choice']}"
             for d in proposal.get("decisions") or [] if d.get("topic") in old_choices and old_choices[d["topic"]] != d.get("choice")]
     return out[:20]
+
+
+def _boundary_changes(current: dict[str, Any], proposal: dict[str, Any]) -> list[str]:
+    """Module boundary changes in plain lines: modules added, removed or re-scoped, rules and invariants added or dropped."""
+    from orchestrator import boundaries
+    a, b = boundaries.of_record(current), boundaries.of_record(proposal)
+    old, new = {m["name"]: m for m in a["modules"]}, {m["name"]: m for m in b["modules"]}
+    out = [f"Module added: {n}" for n in sorted(set(new) - set(old))] + [f"Module removed: {n}" for n in sorted(set(old) - set(new))]
+    out += [f"Module changed: {n}" for n in sorted(set(old) & set(new)) if old[n] != new[n]]
+    for key, label, show in (("rules", "Rule", boundaries.describe), ("invariants", "Invariant", lambda i: i["text"])):
+        was, now = {json.dumps(x, sort_keys=True): x for x in a[key]}, {json.dumps(x, sort_keys=True): x for x in b[key]}
+        out += [f"{label} added: {show(now[k])}" for k in sorted(set(now) - set(was))]
+        out += [f"{label} removed: {show(was[k])}" for k in sorted(set(was) - set(now))]
+    return out
 
 
 def next_version(current: dict[str, Any] | None, kind: str) -> str:
@@ -698,10 +713,29 @@ def edit_proposal(proposal: dict[str, Any], changes: dict[str, Any]) -> dict[str
     return out
 
 
+GENERATED_DOC_MARK = "_The approved technical foundation."
+
+
 def _save_record(root: Path, record: dict[str, Any]) -> None:
+    """Write the record, and its markdown page unless the project's `docs/architecture.md` was written by hand (it doesn't
+    carry the generated page's opening line): a person's document is never overwritten by a generated one."""
     _write_json(record_path(root), record)
-    doc_path(root).parent.mkdir(parents=True, exist_ok=True)
-    doc_path(root).write_text(render_markdown(record), encoding="utf-8")
+    doc = doc_path(root)
+    try:
+        hand_written = doc.is_file() and GENERATED_DOC_MARK not in doc.read_text(encoding="utf-8", errors="replace")[:600]
+    except OSError:
+        hand_written = True
+    if not hand_written:
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text(render_markdown(record), encoding="utf-8")
+
+
+def _keep_boundaries(current: dict[str, Any] | None, proposal: dict[str, Any]) -> dict[str, Any]:
+    """A proposal that says nothing about module boundaries (a stack tweak from the model) keeps the current ones."""
+    from orchestrator import boundaries
+    if not current:
+        return proposal
+    return {**{key: current[key] for key in boundaries.KEYS if key in current}, **proposal}
 
 
 def approve(root: Path, runtime: Path, proposal: dict[str, Any], *, prd_text: str = "", by: str = "you") -> dict[str, Any]:
@@ -710,6 +744,7 @@ def approve(root: Path, runtime: Path, proposal: dict[str, Any], *, prd_text: st
     if not proposal or not proposal.get("stack") or not proposal.get("chosen"):
         raise ArchitectureError("There's no proposal to approve yet.")
     current = load_decision(root)
+    proposal = _keep_boundaries(current, proposal)
     provisional = bool(current and current.get("status") == "provisional")
     kind = "approved" if provisional else change_kind(current, proposal)
     origin = "described" if proposal.get("mode") == "describe" else "proposed"
@@ -783,6 +818,7 @@ def skip(root: Path, runtime: Path, *, prd_text: str = "") -> dict[str, Any]:
     proposal = load_proposal(runtime)
     base = {**proposal, "origin": "described" if proposal.get("mode") == "describe" else "proposed"} if proposal and proposal.get("stack") \
         else {**infer_record(root), "origin": "inferred"}
+    base = _keep_boundaries(current, base)
     try:
         major, minor = (int(x) for x in str((current or {}).get("version") or "0.0").split(".", 1))
     except ValueError:
@@ -932,6 +968,10 @@ def context_block(root: Path, audience: str = "planner") -> str:
         lines.append("- Packages: " + ", ".join(p["name"] for p in record["packages"]))
     for d in record.get("decisions", []):
         lines.append(f"- {d['topic']}: {d['choice']}" + (f" (not {', '.join(d['alternatives'])})" if d.get("alternatives") else ""))
+    bounds = _boundaries_of(record)
+    if bounds["modules"]:
+        lines.append("- Modules: " + "; ".join(f"{m['name']} ({', '.join(m['paths'][:2])})" for m in bounds["modules"][:12]))
+    lines += [f"- Rule: {r}" for r in bounds["rules_text"]] + [f"- Invariant: {i}" for i in bounds["invariants_text"]]
     if record.get("prd_gaps") and audience == "planner":
         lines.append("- Product needs the architecture doesn't cover yet: " + "; ".join(record["prd_gaps"]))
     if is_approved(record):
@@ -940,6 +980,13 @@ def context_block(root: Path, audience: str = "planner") -> str:
         return UNDECIDED if audience == "planner" and is_codeless(root) else ""  # a placeholder says nothing worth following
     return (f"\n\n## Architecture (working assumption, `{DOC_PATH}`)\n{PROVISIONAL_RULES.get(audience, PROVISIONAL_RULES['planner'])}\n\n"
             + "\n".join(lines) + "\n")
+
+
+def _boundaries_of(record: dict[str, Any]) -> dict[str, Any]:
+    from orchestrator import boundaries
+    b = boundaries.of_record(record)
+    return {"modules": b["modules"], "rules_text": [boundaries.describe(r) for r in b["rules"]][:10],
+            "invariants_text": [i["text"] for i in b["invariants"]][:10]}
 
 
 def detected_stack_fields(root: Path) -> dict[str, Any] | None:

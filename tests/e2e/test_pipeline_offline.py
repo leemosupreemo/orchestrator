@@ -350,6 +350,78 @@ class FreestyleTests(unittest.TestCase):
         self.assertIn("asked 2 times", prompts[-1])
 
 
+class ModuleBoundaryContextTests(unittest.TestCase):
+    """With module boundaries in the architecture record, every role is told which module owns the request, what it may
+    not depend on and what already exists, and the finished job is judged against the rules."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.project = DummyProject([FREE]).create().fake_models("")
+        (cls.project.root / "docs" / "architecture.json").write_text(json.dumps({
+            "stack": {"language": "python"}, "chosen": "Python library", "status": "approved", "version": "1.0",
+            "modules": [{"name": "scoring", "responsibility": "Letter points, word scores and bonuses",
+                         "paths": ["wordgame/**"], "public": ["wordgame.scoring.score"], "shared": True},
+                        {"name": "tests", "responsibility": "The test suite", "paths": ["tests/**"]}],
+            "rules": [{"kind": "forbidden", "source": "scoring", "forbidden": ["tests"]}],
+            "invariants": ["Word scores are computed only by wordgame.scoring.score."]}))
+        cls.project.git("add", "-A")
+        cls.project.git("commit", "-q", "-m", "Architecture with module boundaries")
+        assert plan_job(cls.project).returncode == 0
+        cls.approve_run = action(cls.project, "approve")
+        cls.job = cls.project.job()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def test_the_planner_is_told_the_owning_module_its_rules_and_what_exists(self):
+        prompt = project_calls(self.project, "planner")[0]["prompt"]
+        self.assertIn("## Module boundaries (approved", prompt)
+        self.assertIn("### Likely owner: scoring", prompt)
+        self.assertIn("Must not depend on: tests", prompt)
+        self.assertIn("Word scores are computed only by wordgame.scoring.score.", prompt)
+        self.assertIn("(wordgame/scoring.py:", prompt)  # the existing score function, before any code is planned
+
+    def test_the_architect_and_the_builder_get_the_boundaries_for_the_planned_files(self):
+        for role in ("verifier", "builder"):
+            calls = project_calls(self.project, role)
+            if calls:
+                self.assertIn("### Likely owner: scoring", calls[0]["prompt"], role)
+        self.assertTrue(project_calls(self.project, "builder"))
+
+    def test_the_finished_job_was_checked_against_the_rules(self):
+        gate = self.job.get("quality_gate") or {}
+        self.assertEqual(gate.get("dimensions", {}).get("architecture", {}).get("status"), "checked",
+                         (self.approve_run.stdout + self.approve_run.stderr)[-2000:])
+        self.assertEqual(gate["blocking"], [])
+
+
+class ModuleBoundaryHoldTests(unittest.TestCase):
+    def test_an_approved_boundary_violation_holds_the_job_before_review(self):
+        project = DummyProject([FREE]).create().fake_models("break_boundary")
+        self.addCleanup(project.cleanup)
+        (project.root / "wordgame" / "delivery.py").write_text('DELIVERY_LABEL = "Delivered"\n')
+        (project.root / "docs" / "architecture.json").write_text(json.dumps({
+            "stack": {"language": "python"}, "chosen": "Python library", "status": "approved", "version": "1.0",
+            "modules": [{"name": "scoring", "paths": ["wordgame/**"]},
+                        {"name": "delivery", "paths": ["wordgame/delivery.py"]}],
+            "rules": [{"kind": "forbidden", "source": "scoring", "forbidden": ["delivery"]}],
+        }))
+        project.git("add", "-A")
+        project.git("commit", "-qm", "Approve module boundaries")
+        project.git("push", "-q", "origin", "main")
+        plan = project.orchestrator("script", "new_job.py", "feature", "--summary", SUMMARY, "--branch-mode", "new",
+                                    "--no-dispatch", "--yolo", "--planner", FREE, "--builder", FREE, "--reviewer", FREE,
+                                    "--allowed-models", FREE, "--allowed-machines", "local")
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        run = action(project, "approve")
+        job = project.job()
+        self.assertEqual(job["status"], "human-needed", run.stdout + run.stderr)
+        self.assertIn("boundary_violation:wordgame/scoring.py:scoring->delivery", job["quality_gate"]["blocking"])
+        self.assertFalse(project_calls(project, "reviewer"))
+        self.assertFalse(project.gh()["prs"])
+
+
 class QualityGateHoldTests(unittest.TestCase):
     """A builder that loosens the project's linter is stopped before anything is pushed or reviewed, even in YOLO; the
     person's answer accepts it with a reason and the job carries on from the gate without building again."""

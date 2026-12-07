@@ -730,6 +730,59 @@ The [regression suite](build-test-commands.md) runs the production worker agains
 commits. One scripted builder introduces a 21-decision function and the worker holds it before review. Another
 reduces an existing function from 21 decision points to two and the worker proceeds to review.
 
+## Module Boundaries
+
+The architecture record (`docs/architecture.json`) can also say how the code is divided up, so new work goes where it
+belongs and stays out of where it doesn't. Three optional lists sit beside the stack it already holds, and share its
+approval, versions and history:
+
+```json
+{
+  "modules": [
+    {"name": "core", "responsibility": "Domain rules and shared services", "paths": ["orchestrator/*.py"],
+     "public": ["orchestrator.private_files"], "shared": true},
+    {"name": "web", "responsibility": "The local web server and browser app", "paths": ["orchestrator/web/**"]}
+  ],
+  "rules": [{"kind": "forbidden", "source": "core", "forbidden": ["web"], "why": "domain rules work from every entry point"}],
+  "invariants": ["Persistent JSON and text state is written through orchestrator.private_files."]
+}
+```
+
+- **modules**: a name, what it is responsible for, the paths it owns (globs; the most specific match owns a file), its
+  public interface, and `shared` for services meant to be reused rather than re-implemented.
+- **rules**: which way dependencies may point, in import-linter's terms: `forbidden` (a source module must not import
+  the listed ones), `layers` (each imports only those after it) and `independence` (none of the listed import each
+  other). A rule that names a module that doesn't exist is dropped and reported, never silently ignored.
+- **invariants**: short statements every planner, builder and reviewer is shown.
+
+Keep it proportionate: a small project can have two modules and no rules, or no map at all.
+
+**What agents are told.** Before planning, the planner is given the module most likely to own the request (from its
+words and, once there is a plan, the files it names), what that module may not depend on, its public interface, which
+modules use it and which tests exercise it, the shared services, the rules and invariants, and the closest existing
+definitions. Only the relevant modules, never the whole repository. The architect gets the same for the plan's files,
+and the builder for its task.
+
+**What is checked.** The quality gate compares module-level Python imports against the rules in the job's starting
+commit. A forbidden import holds the job when the architecture is approved. Rules in a provisional record produce
+advisory findings. The gate reports existing debt separately and detects additional forbidden imports even where a
+file already violates the same rule. Changes to the module map, rules, invariants, or approval status require owner
+review. Without rules the architecture dimension is unchecked. Non-Python code has ownership information but no
+dependency analysis.
+
+**Observed versus approved.** `python3 -m orchestrator.boundaries check` compares the map with the code as it is now:
+source no module owns, modules whose paths match nothing, the dependencies between modules, and the ones that break a
+rule. It never changes the map. `python3 -m orchestrator.boundaries draft` prints a starting map from the folder layout
+(no rules: allowed directions are a decision, not something to read off the code) for a person to edit and approve.
+
+Saving the architecture record no longer overwrites a hand-written `docs/architecture.md`: the page is regenerated
+only when it is the generated one.
+
+Limits: dependencies are read from Python imports only (module level, not lazy imports inside functions); there is no
+editor for the map on the Architecture page yet, so it is edited in the record and approved like any other change to it.
+
+The code is `orchestrator/boundaries.py` and `orchestrator/import_graph.py`, with tests in `tests/test_boundaries.py`.
+
 ## UX And Design Review
 
 A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, one primary action,

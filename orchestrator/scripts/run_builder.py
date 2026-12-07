@@ -286,8 +286,10 @@ If you are unsure between two valid approaches, pick the safest, most convention
 
         from test_cases import prompt_block
         test_case_block = prompt_block(job.get("plan", {}).get("test_cases") or [])
-        from orchestrator import architecture, prd
+        from orchestrator import architecture, boundaries, prd
         product_context = prd.context_block(ROOT, "builder") + architecture.context_block(ROOT, "builder")
+        # The module this task belongs in and what it may depend on; the reuse list has its own section below.
+        product_context += boundaries.planning_block(ROOT, reuse_brief.task_text(job), likely_files, with_reuse=False)
         try:
             from orchestrator import design_system
             product_context += design_system.context_block(ROOT, "builder", job=job)

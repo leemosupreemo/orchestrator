@@ -30,7 +30,8 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
-from orchestrator import cruft_check, private_files, test_commands
+from orchestrator import architecture, boundaries, cruft_check, private_files, test_commands
+from orchestrator.import_graph import child_blocks, cycles, import_graph, module_name
 from orchestrator.project_config import user_state_dir
 from orchestrator.scope_check import _ignored
 
@@ -258,130 +259,13 @@ def python_functions(source: str) -> dict[str, dict[str, int]] | None:
             elif isinstance(node, ast.ClassDef):
                 walk(node.body, f"{prefix}{node.name}.")
             elif isinstance(node, (ast.If, ast.Try, ast.With)):  # definitions under `if ...:` or `try:` at module level
-                for block in _child_blocks(node):
+                for block in child_blocks(node):
                     walk(block, prefix)
     try:
         walk(tree.body, "")
     except RecursionError:  # pathologically deep code: unmeasurable, which the caller reports as an error
         return None
     return out
-
-
-def module_name(path: str) -> str | None:
-    if not path.endswith(".py"):
-        return None
-    parts = list(PurePosixPath(path[:-3]).parts)
-    if parts and parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts) if parts and all(p.isidentifier() for p in parts) else None
-
-
-def _child_blocks(node: ast.stmt) -> list[list[ast.stmt]]:
-    """The statement lists directly under an `if`, `try` or `with`: what still runs at import time."""
-    blocks = [getattr(node, b, None) or [] for b in ("body", "orelse", "finalbody")]
-    return blocks + [h.body for h in getattr(node, "handlers", None) or []]
-
-
-def _import_targets(node: ast.Import | ast.ImportFrom, package: str) -> list[str]:
-    """The modules an import statement may load, relative imports resolved against `package`."""
-    if isinstance(node, ast.Import):
-        return [a.name for a in node.names]
-    origin = node.module or ""
-    if node.level:
-        base = package.split(".") if package else []
-        base = base[:len(base) - (node.level - 1)] if node.level > 1 else base
-        origin = ".".join([*base, *([node.module] if node.module else [])])
-    return [origin, *(f"{origin}.{a.name}" for a in node.names if a.name != "*")] if origin else []
-
-
-def _module_imports(source: str, module: str, is_package: bool) -> list[str]:
-    """Modules imported when `module` is imported: module-level statements and class bodies, not function bodies, and
-    not `if TYPE_CHECKING:` blocks."""
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return []
-    package = module if is_package else module.rpartition(".")[0]
-    found: list[str] = []
-
-    def walk(nodes: list[ast.stmt]) -> None:
-        for node in nodes:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                found.extend(_import_targets(node, package))
-            elif isinstance(node, ast.ClassDef):
-                walk(node.body)
-            elif isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
-                walk(node.orelse)
-            elif isinstance(node, (ast.If, ast.Try, ast.With)):
-                for block in _child_blocks(node):
-                    walk(block)
-    walk(tree.body)
-    return found
-
-
-def import_graph(sources: dict[str, str]) -> dict[str, list[str]]:
-    """Edges between the project's own modules, by module name, from {path: source}."""
-    names = {module_name(p): p for p in sources if module_name(p)}
-    graph: dict[str, list[str]] = {}
-    for name, path in sorted(names.items()):
-        edges = set()
-        for target in _module_imports(sources[path], name, path.endswith("__init__.py")):
-            while target and target not in names:  # `from pkg import name` where name isn't a module: the package
-                target = target.rpartition(".")[0]
-            if target and target != name:
-                edges.add(target)
-        graph[name] = sorted(edges)
-    return graph
-
-
-def cycles(graph: dict[str, list[str]]) -> list[list[str]]:
-    """Strongly connected groups of two or more modules (Tarjan, iterative), each sorted, the list sorted."""
-    index: dict[str, int] = {}
-    low: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
-    out: list[list[str]] = []
-    counter = 0
-    for start in sorted(graph):
-        if start in index:
-            continue
-        work = [(start, iter(graph.get(start, [])))]
-        index[start] = low[start] = counter
-        counter += 1
-        stack.append(start)
-        on_stack.add(start)
-        while work:
-            node, edges = work[-1]
-            advanced = False
-            for nxt in edges:
-                if nxt not in graph:
-                    continue
-                if nxt not in index:
-                    index[nxt] = low[nxt] = counter
-                    counter += 1
-                    stack.append(nxt)
-                    on_stack.add(nxt)
-                    work.append((nxt, iter(graph.get(nxt, []))))
-                    advanced = True
-                    break
-                if nxt in on_stack:
-                    low[node] = min(low[node], index[nxt])
-            if advanced:
-                continue
-            work.pop()
-            if work:
-                low[work[-1][0]] = min(low[work[-1][0]], low[node])
-            if low[node] == index[node]:
-                group = []
-                while True:
-                    member = stack.pop()
-                    on_stack.discard(member)
-                    group.append(member)
-                    if member == node:
-                        break
-                if len(group) > 1:
-                    out.append(sorted(group))
-    return sorted(out)
 
 
 # -------------------------------------------------------------------------------------------------------------- rules
@@ -504,6 +388,23 @@ def integrity_findings(diff: str, changed_paths: list[str], manifests: dict[str,
                                 "The change edits what the quality checks look at. It applies to later jobs only after a person accepts it.",
                                 {"path": path}, "Revert it, or ask a person to accept it with the reason it is needed."))
     for path, (old, new) in sorted(manifests.items()):
+        if path == architecture.RECORD_PATH:  # the module boundaries, not the rest of the record (stack, notes, history)
+            old_record, new_record = _record(old), _record(new)
+            old_bounds, new_bounds = boundaries.of_record(old_record), boundaries.of_record(new_record)
+            if boundaries.fingerprint(old_bounds) != boundaries.fingerprint(new_bounds):
+                out.append(_gate_finding("integrity", "boundaries_changed", "high", "new", path, "boundaries", 1,
+                                         "The architecture's module boundaries changed",
+                                         "The change redefines which module owns what or which may depend on which. "
+                                         "Boundary changes need a person's approval.",
+                                         {"path": path}, "Restore the approved boundaries or ask the owner to review the change."))
+            was_approved = old_record.get("status") == "approved"
+            is_approved = new_record.get("status") == "approved"
+            if was_approved != is_approved and (old_bounds["rules"] or new_bounds["rules"]):
+                out.append(_gate_finding("integrity", "boundaries_changed", "high", "new", path, "approval", 1,
+                                         "Approval of the architecture rules changed",
+                                         "Approval controls whether boundary violations hold later jobs.",
+                                         {"path": path}, "Restore the previous approval status or ask the owner to review it."))
+            continue
         if path == ".gitattributes":  # only what it marks generated or vendored matters here, not LFS or line endings
             gone, came = set(attribute_exemptions(old)), set(attribute_exemptions(new))
             if gone != came:
@@ -554,11 +455,16 @@ def cruft_result(repo: Repo, base: str, head: str, accepted: list[str] | None = 
             repo.text("diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--text", f"{base}...{head}",
                       timeout=120.0) or "")
 
-    def defined_elsewhere(name: str) -> list[str]:  # in the project's source before the change, tests not counted
-        out = repo.text("grep", "-l", "-w", "-E", cruft_check.definition_pattern(name), base, "--",
+    def defined_at(rev: str, name: str) -> set[str]:
+        out = repo.text("grep", "-l", "-w", "-E", cruft_check.definition_pattern(name), rev, "--",
                         *cruft_check.SOURCE_GLOBS) or ""
-        paths = [line.split(":", 1)[1] for line in out.splitlines() if ":" in line]
-        return [p for p in paths if cruft_check.existing_source(p)]
+        return {line.split(":", 1)[1] for line in out.splitlines() if ":" in line}
+
+    def defined_elsewhere(name: str) -> list[str]:
+        """In the project's source before the change, tests not counted, and still there after it: a definition the
+        change moved (removed from where it was) is not a duplicate of itself."""
+        before = sorted(p for p in defined_at(base, name) if cruft_check.existing_source(p))
+        return [p for p in before if p in defined_at(head, name)] if before else []
 
     def mentions(name: str) -> int:  # in the project with the change; what matters is whether it is more than one
         def count(*paths: str) -> int:
@@ -629,7 +535,8 @@ def _complexity(before: dict[str, str | None], after: dict[str, str | None], pyt
 
 def _quality_manifests(repo: Repo, base: str, head: str, changed: list[str]) -> dict[str, tuple[str | None, str | None]]:
     """Changed shared manifests that can hold quality-tool settings, with their text before and after."""
-    shared = [p for p in changed if PurePosixPath(p).name in ("pyproject.toml", "setup.cfg", "tox.ini") or p == ".gitattributes"]
+    shared = [p for p in changed if PurePosixPath(p).name in ("pyproject.toml", "setup.cfg", "tox.ini")
+              or p in (".gitattributes", architecture.RECORD_PATH)]
     old, new = repo.blobs(base, shared), repo.blobs(head, shared)
     return {p: (old[p], new[p]) for p in shared}
 
@@ -642,18 +549,84 @@ def _python_sources(repo: Repo, rev: str, exclusions: list[str], limit: int) -> 
     return {p: t for p, t in repo.blobs(rev, paths).items() if t is not None}
 
 
-def _dependencies(repo: Repo, base: str, head: str, exclusions: list[str], cfg: dict[str, Any], python: list[str],
-                  other: list[str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+class _Python:
+    """The whole project's Python import graphs before and after, read once and only if a dimension asks."""
+
+    def __init__(self, repo: Repo, base: str, head: str, exclusions: list[str], limit: int) -> None:
+        self._args, self._value, self.limit = (repo, base, head, exclusions), None, limit
+
+    def graphs(self) -> dict[str, Any] | None:
+        if self._value is None:
+            repo, base, head, exclusions = self._args
+            old, new = _python_sources(repo, base, exclusions, self.limit), _python_sources(repo, head, exclusions, self.limit)
+            self._value = {} if old is None or new is None else {
+                "old": import_graph(old), "new": import_graph(new),
+                "old_paths": boundaries.python_paths(list(old)), "new_paths": boundaries.python_paths(list(new))}
+        return self._value or None
+
+
+def _dependencies(python_graphs: _Python, python: list[str], other: list[str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Python import cycles across the whole project, before and after. Only a Python change can make a new one."""
     if not python:
         return _dimension("unchecked", reason="no analyzer for this change's languages" if other
                           else "no source files changed"), []
-    limit = cfg["max_python_files"]
-    old, new = _python_sources(repo, base, exclusions, limit), _python_sources(repo, head, exclusions, limit)
-    if old is None or new is None:
-        return _dimension("unchecked", reason=f"more than {limit} Python files"), []
-    paths = {module_name(p): p for p in new if module_name(p)}
-    return _dimension("checked", "python-imports"), cycle_findings(cycles(import_graph(old)), cycles(import_graph(new)), paths)
+    g = python_graphs.graphs()
+    if g is None:
+        return _dimension("unchecked", reason=f"more than {python_graphs.limit} Python files"), []
+    return _dimension("checked", "python-imports"), cycle_findings(cycles(g["old"]), cycles(g["new"]), g["new_paths"])
+
+
+def _record(text: str | None) -> dict[str, Any]:
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _architecture(record: dict[str, Any], python_graphs: _Python, python_changed: bool,
+                  other: list[str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """The approved architecture's dependency rules (boundaries.py), as they are at the baseline: a dependency between
+    modules that a rule forbids and that wasn't there before. High when the architecture is approved, medium while it
+    is only a working assumption."""
+    bounds, problems = boundaries.normalize(record)
+    limitations = list(problems)
+    if other:
+        limitations.append(f"no dependency analyzer for {', '.join(other)}")
+    if not bounds["modules"] or not bounds["rules"]:
+        reason = "; ".join(problems) or "the architecture record defines no modules and dependency rules"
+        return _dimension("unchecked", reason=reason), []
+    dimension = _dimension("partial" if limitations else "checked", "boundaries", "; ".join(limitations))
+    if not python_changed:
+        return dimension, []
+    g = python_graphs.graphs()
+    if g is None:
+        return _dimension("unchecked", reason=f"more than {python_graphs.limit} Python files"), []
+    def violations_by_source(graph: dict[str, list[str]], paths: dict[str, str]) -> dict[tuple[str, str, str], set[str]]:
+        edges = boundaries.module_edges(graph, paths, bounds["modules"])
+        violations = boundaries.violating_imports(edges, bounds["rules"])
+        grouped: dict[tuple[str, str, str], set[str]] = {}
+        for (source, target), (from_module, to_module) in violations.items():
+            grouped.setdefault((source, from_module, to_module), set()).add(target)
+        return grouped
+
+    before = violations_by_source(g["old"], g["old_paths"])
+    after = violations_by_source(g["new"], g["new_paths"])
+    severity = "high" if record.get("status") == "approved" else "medium"
+    out = []
+    for (source, from_module, to_module), targets in sorted(after.items()):
+        existing = before.get((source, from_module, to_module), set())
+        introduced = targets - existing
+        status = "worsened" if introduced and existing else "new" if introduced else "preexisting"
+        reported = sorted(introduced or targets)
+        rule = boundaries.describe(boundaries.violation(from_module, to_module, bounds["rules"]) or {})
+        out.append(_gate_finding("architecture", "boundary_violation", severity, status, source, f"{from_module}->{to_module}", 1,
+                                 f"{from_module} depends on {to_module}",
+                                 f"Breaks the rule: {rule}. {source} imports {', '.join(reported[:3])}.",
+                                 {"from": from_module, "to": to_module, "rule": rule, "imports": reported[:10],
+                                  "baseline": len(existing), "result": len(targets)},
+                                 f"Use an allowed interface to {to_module}, or place the code in the module that owns it."))
+    return dimension, out
 
 
 def _production(in_scope: list[str], generated: set[str],
@@ -779,7 +752,7 @@ def _guarded(dims: dict[str, dict[str, str]], name: str,
 
 def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: list[test_commands.ExtraTestCommand],
               runtime_policy_digest: str = "") -> dict[str, Any]:
-    settings = repo.blobs(base, [CONFIG_FILE, ".gitattributes"])  # the baseline's rules, whatever the change says
+    settings = repo.blobs(base, [CONFIG_FILE, ".gitattributes", architecture.RECORD_PATH])
     cfg, problems = load_settings(settings[CONFIG_FILE])
     exclusions = sorted(set(cfg["exclude"]) | set(attribute_exemptions(settings[".gitattributes"])))
     diff = repo.diff(base, head, "-U0")
@@ -809,7 +782,11 @@ def _evaluate(repo: Repo, base: str, head: str, accepted: list[str], analyzers: 
     production, python, other = _production(in_scope, generated, after)
 
     findings += _guarded(dims, "complexity", lambda: _complexity(before, after, python, other, added, cfg))
-    findings += _guarded(dims, "dependencies", lambda: _dependencies(repo, base, head, exclusions, cfg, python, other))
+    python_graphs = _Python(repo, base, head, exclusions, cfg["max_python_files"])
+    findings += _guarded(dims, "dependencies", lambda: _dependencies(python_graphs, python, other))
+    python_changed = any(path.endswith(".py") for path in in_scope)
+    findings += _guarded(dims, "architecture", lambda: _architecture(_record(settings[architecture.RECORD_PATH]),
+                                                                     python_graphs, python_changed, other))
     findings += _guarded(dims, "growth", lambda: (_dimension("checked", "line-count"), [
         hit for p in production if before.get(p) is not None
         and (hit := growth_finding(p, len(before[p].splitlines()), len(after[p].splitlines()), cfg))]))

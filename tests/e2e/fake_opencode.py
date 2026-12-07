@@ -159,6 +159,11 @@ def build(prompt: str = "") -> dict:
         if "def legacy_lookup" in text:
             text = text[:text.index("\ndef legacy_lookup")]
             src.write_text(text + "\ndef legacy_lookup(value):\n    return value if value in range(20) else None\n")
+    if "break_boundary" in BEHAVIOUR:
+        text = src.read_text()
+        dependency = "from wordgame.delivery import DELIVERY_LABEL\n"
+        if dependency not in text:
+            src.write_text(dependency + text)
     if "weaken_checks" in BEHAVIOUR:  # loosens the linter it is judged by: the quality gate must stop the job
         Path("ruff.toml").write_text("line-length = 400\n")
     command = "python3 -m unittest discover -s tests -k test_seven_letters_get_the_bonus -k test_six_letters_get_no_bonus"

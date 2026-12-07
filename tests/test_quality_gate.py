@@ -118,6 +118,11 @@ class NewViolationTests(GateTestCase):
         finding = next(f for f in self.gate()["findings"] if f["kind"] == "duplicate")
         self.assertEqual((finding["dimension"], finding["status"]), ("duplication", "new"))
 
+    def test_a_definition_moved_to_another_file_is_not_a_duplicate(self) -> None:
+        self.repo.commit({"app/util.py": "", "app/labels.py": "def format_label(value):\n    return str(value).strip()\n",
+                          "app/main.py": "from app.labels import format_label\n\n\ndef run():\n    return format_label(1)\n"})
+        self.assertFalse([f for f in self.gate()["findings"] if f["kind"] == "duplicate"])
+
     def test_oversized_file_growth_beyond_the_allowance_blocks(self) -> None:
         big = "".join(f"VALUE_{i} = {i}\n" for i in range(1600))
         self.base = self.repo.commit({"app/big.py": big})
