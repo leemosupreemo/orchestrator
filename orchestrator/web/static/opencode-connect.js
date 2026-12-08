@@ -29,7 +29,7 @@
         const note = p.verified_free ? "Free models included" : (p.subtitle || "Free tier");
         const selected = p.id === chosen.id;
         return `
-          <button type="button" class="item row between align-center gap-8" data-oc-pick="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}"${authBusy ? " disabled" : ""}>
+          <button type="button" class="item row between align-center gap-8" data-oc-pick="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}"${authBusy ? ' disabled data-why="Finish or cancel the current sign-in first."' : ""}>
             <span class="stack gap-4"><strong>${esc(p.name)}</strong><small class="muted">${esc(note)}</small></span>
             ${selected ? `<span class="pill done">Selected</span>` : ""}
           </button>
@@ -90,7 +90,10 @@
       if (!box || closed) return;
       const setAuthBusy = (busy) => {
         authBusy = busy;
-        box.querySelectorAll("[data-oc-pick]").forEach((b) => { b.disabled = busy; });
+        box.querySelectorAll("[data-oc-pick]").forEach((b) => {
+          b.disabled = busy;
+          b.dataset.why = busy ? "Finish or cancel the current sign-in first." : "";
+        });
       };
       const outcomeMessage = (res, name) => {
         if (retryJob) {

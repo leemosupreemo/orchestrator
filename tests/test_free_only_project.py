@@ -107,9 +107,8 @@ console.log(JSON.stringify([vm.runInContext('freeOnlyCard({ free_only: true })',
         out = subprocess.run(["node", "-e", harness, str(ROOT / "orchestrator" / "web" / "static" / "configuration.js")], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         on, off = json.loads(out.stdout)
-        self.assertIn("On for this project", on)
-        self.assertIn('data-config-action="free-only-toggle" data-enabled="1">Turn off', on)
-        self.assertIn("Turn on", off)
+        self.assertIn('role="switch" data-free-only-toggle checked><span>On</span>', on)
+        self.assertIn('role="switch" data-free-only-toggle><span>Off</span>', off)
         self.assertIn("${owner ? freeOnlyCard(state) : \"\"}", cfg)
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         composer = (ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
@@ -117,7 +116,7 @@ console.log(JSON.stringify([vm.runInContext('freeOnlyCard({ free_only: true })',
         self.assertIn('free: f.has("free") || projectFreeOnly', app)
         self.assertIn('...(f.has("free") || projectFreeOnly ? { tier: "free" } : {})', app)
         self.assertIn("let saved = opts.tier || \"\";", app)
-        self.assertIn('{part: "free-only", body: {enabled: !turningOff}}', app)
+        self.assertIn('{part: "free-only", body: {enabled}}', app)
 
 
 if __name__ == "__main__":
