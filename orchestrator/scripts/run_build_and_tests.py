@@ -374,9 +374,11 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     # Only run xcodebuild build if it's not a standalone non-ios test or if we are forced
     if is_infra and is_standalone_test and "xcodebuild" in build_cmd:
         print_phase("skipping_ios_build", subtext="infra task with standalone tests")
+        emit_progress("skip", stage="build", reason="infra task with standalone tests")
         build_ok = True
     else:
         print_phase("building")
+        emit_progress("start", stage="build", build_targets_done=0, build_targets_total=1)
         # Retry loop for disk full
         max_retries = 1
         build_ok = False
@@ -435,19 +437,23 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                     write_text(out_dir / "build.log", full_output)
                     raise DiskFullError(disk_full_message(job, "building"))
                 print("      - Build FAILED. Analyzing errors...")
+                emit_progress("fail", stage="build", reason="build failed")
                 analysis = analyze_failure("build", full_output)
                 write_text(out_dir / f"build_analysis_{ts}.md", analysis)
                 write_text(out_dir / "build.log", full_output)
                 return False, False
             build_ok = True
+            emit_progress("complete", stage="build", build_targets_done=1, build_targets_total=1)
             write_text(out_dir / "build.log", "** BUILD SUCCEEDED **")
             break
 
     if not final_test_cmd:
         print_phase("skipping_tests", subtext="no test command provided or N/A")
+        emit_progress("skip", stage="test", reason="no test command provided")
         return build_ok, True
 
     print_phase("testing")
+    emit_progress("start", stage="test")
     
     # Retry loop for disk full during test execution
     max_retries = 1
@@ -509,6 +515,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
                                           "fell_back": fell_back}
             print("      - Tests passed.")
+            emit_progress("complete", stage="test")
             return True, True
 
         if test_result.returncode != 0:
@@ -520,6 +527,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             print("\n\033[1;91m" + "!"*60)
             print("  ❌  TESTS FAILED. Analyzing failures...  ❌")
             print("!"*60 + "\033[0m\n")
+            emit_progress("fail", stage="test", reason="tests failed")
             
             # ... (rest of the failure analysis)
         

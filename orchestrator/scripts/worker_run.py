@@ -1552,6 +1552,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     print_phase(f"sub-task {batch_indices[0]+1}-{batch_indices[-1]+1}/{len(tasks)}", subtext=active_task["title"])
                 else:
                     print_phase(f"sub-task {i+1}/{len(tasks)}", subtext=task['title'])
+                emit_progress("start", stage="implement", tasks_done=i, tasks_total=len(tasks))
                 
                 # Create a temporary, task-specific job object for the builder
                 task_job = copy.deepcopy(job)
@@ -2801,12 +2802,14 @@ def final_verification(job_path: Path, job: dict) -> tuple[bool, bool]:
         ok, result = (True, True), "reused"
     else:
         print_phase("final verification", subtext="all tasks together")
+        emit_progress("start", stage="verify")
         print("      - Final check: building and running the project's tests on all the tasks together...", flush=True)
         check = {**job, "test_command_override": None}
         ok = run_build_and_tests(check, OUTPUT_DIR / owner / "final_verification.md")
         if check.get("_test_execution"):
             job["_test_execution"] = check["_test_execution"]
         result = "passed" if all(ok) else "failed"
+        emit_progress("complete" if result == "passed" else "fail", stage="verify")
         if result == "failed":
             print("      - Final check FAILED: the tasks passed one by one but not together.", flush=True)
     job["final_verification"] = {"result": result, "at": now_iso()}
@@ -3094,6 +3097,8 @@ def execute_parallel_task_wave(
         flush=True,
     )
     print_phase(f"parallel wave ({', '.join(str(idx + 1) for idx in wave_indices)}/{len(tasks)})", subtext=" || ".join(titles))
+    done_before = sum(1 for t in tasks if t.get("status") == "completed")
+    emit_progress("start", stage="implement", tasks_done=done_before, tasks_total=len(tasks), parallel_active=len(wave_indices))
     link_run_to_tasks(job_path, job, tasks, wave_indices)
 
     temp_paths: dict[int, Path] = {}

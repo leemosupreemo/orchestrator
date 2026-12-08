@@ -67,26 +67,30 @@ class RunProgressTests(unittest.TestCase):
             snapshot = progress.snapshot()
             self.assertEqual((snapshot["step"], snapshot["total"], snapshot["label"]), (None, None, label))
 
-    def test_observed_ai_activity_advances_step_fraction_monotonically_within_phase(self):
+    def test_observed_ai_activity_updates_label_without_inflating_percentage(self):
         progress = RunProgress()
         progress.feed(b"=== SUB-TASK 1/2: Tune habitats ===\n=== AI THINKING ===\n")
-        self.assertEqual(progress.snapshot()["step_fraction"], 0)
+        snap0 = progress.snapshot()
+        self.assertEqual(snap0["step_fraction"], 0)
+        self.assertIsNone(snap0["percent"])
+        self.assertTrue(snap0["indeterminate"])
         # Spinner noise does not move progress.
         progress.feed("⠹ Thinking (Active stderr)... (Ctrl-C to cancel, 5m)\n".encode("utf-8"))
         self.assertEqual(progress.snapshot()["step_fraction"], 0)
-        # Distinct observed activity moves progress smoothly toward 0.45 without crossing BUILDING (0.5).
+        # Observed activity updates activity/label, never inflates step_fraction or percent.
         progress.feed(b"[stderr] mcp: codebase-memory-mcp/search_code started\n")
-        first = progress.snapshot()["step_fraction"]
-        self.assertGreater(first, 0)
-        self.assertLess(first, 0.45)
-        for i in range(20):
-            progress.feed(f"[stderr] Importing 'GUID: 000000000000000000000000000000{i:02x} - Path: Assets/Tree{i}.png'\n".encode("utf-8"))
-        after_many = progress.snapshot()["step_fraction"]
-        self.assertGreater(after_many, first)
-        self.assertLessEqual(after_many, 0.45)
-        # Entering BUILDING jumps cleanly to 0.5 and stays monotonic.
+        progress.feed(b"[stderr] Importing 'GUID: 00000000000000000000000000000001 - Path: Assets/Tree01.png'\n")
+        snap1 = progress.snapshot()
+        self.assertEqual(snap1["step_fraction"], 0)
+        self.assertIsNone(snap1["percent"])
+        self.assertTrue(snap1["indeterminate"])
+        self.assertIn("Assets/Tree01.png", snap1["activity"])
+        # Entering BUILDING marks implement complete and advances measurably to 0.5.
         progress.feed(b"=== BUILDING ===\n")
-        self.assertEqual(progress.snapshot()["step_fraction"], 0.5)
+        snap2 = progress.snapshot()
+        self.assertEqual(snap2["step_fraction"], 0.5)
+        self.assertEqual(snap2["percent"], 25)
+        self.assertFalse(snap2["indeterminate"])
 
     def test_a_task_batch_can_show_progress_before_the_build_finishes(self):
         progress = RunProgress()
@@ -854,6 +858,66 @@ class StoppingRunsTests(unittest.TestCase):
 
         p.feed(b"/bin/zsh -c \"pytest tests/test_app.py\"\n")
         self.assertEqual(p.snapshot()["label"], "Running tests & build")
+
+    def test_granular_stages_skipped_retries_parallel_and_shared_frontend_renderer(self):
+        progress = RunProgress()
+        progress.feed(b"=== SUB-TASK 1/3: Fix auth ===\n")
+        progress.feed(b'[progress] {"event":"start","stage":"implement","tasks_done":0,"tasks_total":3,"parallel_active":2}\n')
+        progress.feed(b'[progress] {"event":"complete","stage":"implement","build_targets_done":0,"build_targets_total":2}\n')
+        progress.feed(b'[progress] {"event":"start","stage":"build","build_targets_done":1,"build_targets_total":2}\n')
+        progress.feed(b'[progress] {"event":"complete","stage":"build","build_targets_done":2,"build_targets_total":2}\n')
+        progress.feed(b'[progress] {"event":"skip","stage":"test","reason":"no test command"}\n')
+        progress.feed(b'[progress] {"event":"start","stage":"verify","requirements_verified":1,"requirements_total":3}\n')
+        progress.feed(b'[progress] {"event":"retry","stage":"verify","model":"opencode/flint-40b-free","reason":"rate limit"}\n')
+
+        snap = progress.snapshot()
+        self.assertTrue(snap["retrying"])
+        self.assertEqual(snap["retry"]["model"], "opencode/flint-40b-free")
+        self.assertEqual(snap["metrics"]["parallel_active"], 2)
+        self.assertEqual(snap["metrics"]["requirements_verified"], 1)
+        self.assertEqual(snap["metrics"]["requirements_total"], 3)
+        by_id = {s["id"]: s["status"] for s in snap["stages"]}
+        # Completed and skipped stages are preserved during retry.
+        self.assertEqual(by_id["implement"], "completed")
+        self.assertEqual(by_id["build"], "completed")
+        self.assertEqual(by_id["test"], "skipped")
+        self.assertEqual(by_id["verify"], "retrying")
+        self.assertGreater(snap["percent"], 0)
+
+        # Shared frontend renderer consumes the exact same snapshot for Home (compact) and Job/Run details.
+        js_path = Path(__file__).resolve().parents[1] / "orchestrator/web/static/run-progress.js"
+        html_js = Path(__file__).resolve().parents[1] / "orchestrator/web/static/html.js"
+        script = f"""
+const assert = require("node:assert/strict");
+require({repr(str(html_js))});
+require({repr(str(js_path))});
+const snap = {snap!r};
+const run = {{ id: "r1", running: true, progress: snap }};
+const compact = globalThis.RunProgressView.renderCompact(run, Html.escape);
+const details = globalThis.RunProgressView.renderDetails(run, Html.escape);
+assert(compact.includes(String(snap.percent) + "%"));
+assert(compact.includes("Retrying"));
+assert(!compact.includes("run-status-stages"));
+assert(details.includes("run-status-stages"));
+assert(details.includes("2 parallel"));
+assert(details.includes("1/3 requirements"));
+assert(details.includes("Test (skipped)"));
+assert(details.includes("Verify (retrying)"));
+const indet = globalThis.RunProgressView.renderCompact({{ id: "r2", running: true, progress: {{ indeterminate: true, percent: null }} }}, Html.escape);
+assert(indet.includes("is-indeterminate"));
+assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ calls: [{{ model: "m1" }}] }} }}), "thinking");
+assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "executing");
+assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ stage: "verify", label: "Verifying changes" }} }}), "verifying");
+assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ retrying: true }} }}), "waiting");
+assert.equal(globalThis.RunProgressView.orbState({{ running: false, stopped: true, progress: {{}} }}), "paused");
+assert.equal(globalThis.RunProgressView.orbState({{ running: false, exit_code: 0, progress: {{}} }}), "complete");
+const completeOrb = globalThis.RunProgressView.renderOrb({{ running: false, exit_code: 0, progress: {{}} }});
+assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes("ai-orb-check"));
+"""
+        import json as _json
+        script = script.replace(f"const snap = {snap!r};", f"const snap = {_json.dumps(snap)};")
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_timeline_strips_noise_redacts_secrets_and_emits_diagnostics(self):
         from orchestrator.web.run_timeline import RunTimeline

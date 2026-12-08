@@ -4305,16 +4305,19 @@ function liveRunCard(r, { onJobPage = false } = {}) {
     `${elapsed(r.started)} elapsed`,
     r.waiting ? "Waiting for you" : r.idle > 30 ? `Quiet for ${elapsed(Date.now() / 1000 - r.idle)}` : "",
   ].filter(Boolean);
-  const rawDoing = p.task || p.label || "";
+  const rawDoing = p.activity || p.task || p.label || "";
   const isUpdatingIssue = (text) => /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(text || "").trim());
   const doing = isUpdatingIssue(rawDoing) ? "" : rawDoing;
   const lastLine = isUpdatingIssue(r.last_line) ? "" : (r.last_line || "");
+  const progressHtml = typeof RunProgressView !== "undefined"
+    ? (onJobPage ? RunProgressView.renderDetails(r, esc) : RunProgressView.renderCompact(r, esc))
+    : (numbered ? `<progress class="live-run-progress" value="${p.step - 1}" max="${p.total}" aria-label="Completed ${p.step_kind === "task" ? "tasks" : "steps"}: ${p.step - 1} of ${p.total}"></progress>` : "");
   return `<div class="live-run ${r.waiting ? "waiting" : ""} ${isStopping ? "stopping" : ""}" data-run-id="${esc(r.id)}" ${isStopping ? 'aria-busy="true"' : ""}>
     ${overlayHtml}
     <a class="main-col" href="#/runs/${encodeURIComponent(r.id)}">
       <div class="live-run-head"><span class="title">${esc(r.title)}</span>${runPill(r)}</div>
       <div class="meta">${facts.map(esc).join(" · ")}</div>
-      ${numbered ? `<progress class="live-run-progress" value="${p.step - 1}" max="${p.total}" aria-label="Completed ${p.step_kind === "task" ? "tasks" : "steps"}: ${p.step - 1} of ${p.total}"></progress>` : ""}
+      ${progressHtml}
       ${doing ? `<div class="live-run-doing">${esc(doing)}</div>` : lastLine ? `<div class="last-line mono">${esc(lastLine)}</div>` : ""}
     </a>
     <div class="row">
@@ -8602,7 +8605,10 @@ pages.job = async ([id]) => {
   const copyFailureBtnHtml = hasJobFailure
     ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
     : "";
-  const heroTitleHtml = `<h2 class="job-hero-title">${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? runningMark : ""}${esc(s.state.label || s.status)}</h2>`;
+  const heroOrbHtml = typeof RunProgressView !== "undefined"
+    ? RunProgressView.renderOrb(activeRun, { ...s.state, status: s.status })
+    : ((activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? runningMark : "");
+  const heroTitleHtml = `<h2 class="job-hero-title">${heroOrbHtml}${esc(s.state.label || s.status)}</h2>`;
 
   const rawClarifyHistory = Array.isArray(job.clarification_history) ? job.clarification_history : [];
   const runById = new Map((jobRuns || []).map((r) => [r.id, r]));
@@ -19477,10 +19483,12 @@ function runStatus(r, vc = null) {
   // The job's own name for this run ("Fix attempt 6"), once its history has loaded.
   const runLabel = typeof runHeader === "function" ? runHeader.families?.get(r.id)?.job_runs?.find((x) => x.id === r.id)?.label || "" : "";
   const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", counter].filter(Boolean).join(" · ");
-  const stageList = r.running && inTask && p.stage
-    ? `<ol class="run-status-stages" aria-label="Stages of this task">${[["implement", "Implement"], ["build", "Build"], ["test", "Test"]]
-      .map(([key, label]) => `<li${key === p.stage ? ' aria-current="step"' : ""}>${label}</li>`).join("")}</ol>`
-    : "";
+  const stageList = typeof RunProgressView !== "undefined" && r.running
+    ? RunProgressView.renderDetails(r, esc)
+    : (r.running && inTask && p.stage
+      ? `<ol class="run-status-stages" aria-label="Stages of this task">${[["implement", "Implement"], ["build", "Build"], ["test", "Test"]]
+        .map(([key, label]) => `<li${key === p.stage ? ' aria-current="step"' : ""}>${label}</li>`).join("")}</ol>`
+      : "");
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
     : r.action === "server_start" ? "Server started"
@@ -19637,9 +19645,11 @@ function runStatus(r, vc = null) {
     ? `<div><dt>Disk space</dt><dd data-run-disk class="${state?.disk_low ? "text-bad" : ""}">${esc((freeBytes / (1024 ** 3)).toFixed(1))} GB free</dd></div>`
     : "";
 
+  const runOrbHtml = typeof RunProgressView !== "undefined" ? RunProgressView.renderOrb(r) : "";
   return `<section class="banner ${tone} run-status" aria-label="Run status">
     <div class="run-status-heading" role="status" aria-live="polite">
       <div class="run-status-heading-main">
+        ${runOrbHtml}
         ${stepText ? `<strong class="run-status-step">${esc(stepText)}</strong>` : ""}
         <strong class="run-status-stage">${esc(headerText)}</strong>
       </div>

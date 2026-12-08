@@ -122,7 +122,32 @@ class RunProgress:
         "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "VERIFICATION": 0.9,
     }
     # The headers that say which part of a plan task is running.
-    TASK_STAGES = {"IMPLEMENTATION": "implement", "BUILDING": "build", "TESTING": "test"}
+    TASK_STAGES = {
+        "INVESTIGATION": "investigate",
+        "IMPLEMENTATION": "implement",
+        "BUILDING": "build",
+        "SKIPPING IOS BUILD": "build",
+        "TESTING": "test",
+        "SKIPPING TESTS": "test",
+        "VERIFICATION": "verify",
+        "REVIEW": "review",
+        "COVERAGE": "coverage",
+        "MEASURING CODE COVERAGE": "coverage",
+    }
+    STAGE_LABELS = {
+        "investigate": "Investigate",
+        "implement": "Implement",
+        "build": "Build",
+        "test": "Test",
+        "verify": "Verify",
+        "review": "Review",
+        "coverage": "Coverage",
+        "spec": "Spec synthesis",
+        "intent_gate": "Intent gate",
+        "execution_plan": "Execution plan",
+        "plan_gate": "Plan gate",
+    }
+    DEFAULT_TASK_STAGE_ORDER = ("investigate", "implement", "build", "test", "verify", "review")
     # The worker's own "[1/4] Preparing…" lines: setup and wrap-up around the tasks, whose numbers skip and would read as
     # more steps of the same job. They name what is happening without a count.
     WORKER_LINES = (
@@ -161,15 +186,24 @@ class RunProgress:
         self.experience_version = ""  # current prototype/experience version (e.g. "v0.1", "v0.2")
         self.feedback_impact = ""     # classified user feedback impact (e.g. "behavior_change · updating spec & code")
         self.activity = ""            # latest meaningful agent/tool activity line (never clobbered by spinners)
-        self._activity_ticks = 0      # distinct observed activity updates within the current phase
+        self.stages: dict[str, dict] = {}   # stage_id -> {"id", "label", "status", "detail", "attempt"}
+        self.stage_order: list[str] = []    # ordered stage IDs observed or seeded for the current step/run
+        self.retrying = False
+        self.retry: dict | None = None
+        self.metrics: dict[str, int] = {}   # tests_passed, tests_failed, tests_total, build_targets_done, ...
 
     def _start_step(self, step: int, total: int, description: str, kind: str, through: int | None = None) -> None:
         if (step, total, kind) != (self.step, self.total, self._step_kind):
             self.step_fraction = 0.0
-            self._activity_ticks = 0
+            self.stages = {}
+            self.stage_order = []
+            self.retrying = False
+            self.retry = None
         self.step, self.total, self._step_kind = step, total, kind
         self.step_through = through
         self.stage = "implement" if kind == "task" else ""
+        if kind == "task" and not self.stage_order:
+            self._ensure_stage("implement", "running")
         self.task = description.capitalize()
         self.label = self.task or "Running step"
         self.activity = ""
@@ -177,18 +211,87 @@ class RunProgress:
     def _end_steps(self) -> None:
         self.step = self.total = self.step_through = None
         self._step_kind, self.stage, self.step_fraction = "", "", 0.0
+        self.stages, self.stage_order = {}, []
+        self.retrying, self.retry = False, None
+
+    def _ensure_stage(self, stage_id: str, status: str = "pending", *, label: str = "", detail: str = "", attempt: int | None = None) -> None:
+        if not stage_id:
+            return
+        if stage_id not in self.stage_order:
+            self.stage_order.append(stage_id)
+        prev = self.stages.get(stage_id) or {"id": stage_id, "label": self.STAGE_LABELS.get(stage_id, stage_id.replace("_", " ").title()), "status": status}
+        if label:
+            prev["label"] = label
+        if detail:
+            prev["detail"] = detail[:120]
+        if attempt is not None:
+            prev["attempt"] = attempt
+        # Preserve completed/skipped stages when a retry or fallback occurs.
+        if prev.get("status") in ("completed", "skipped") and status in ("pending", "running"):
+            self.stages[stage_id] = prev
+            return
+        prev["status"] = status
+        self.stages[stage_id] = prev
+
+    def _transition_stage(self, stage_id: str, status: str = "running", *, label: str = "", detail: str = "", attempt: int | None = None) -> None:
+        if status == "running":
+            for sid in self.stage_order:
+                if sid != stage_id and self.stages.get(sid, {}).get("status") in ("running", "retrying"):
+                    self.stages[sid]["status"] = "completed"
+        self._ensure_stage(stage_id, status, label=label, detail=detail, attempt=attempt)
+        if status in ("running", "retrying"):
+            self.stage = stage_id
+            if status == "running":
+                self.retrying = False
+                self.retry = None
+        self._recompute_stage_fraction()
+
+    def _recompute_stage_fraction(self) -> None:
+        if not self.stage_order:
+            return
+        done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
+        if done_count > 0:
+            frac = round(min(0.95, done_count / max(len(self.stage_order), 1)), 3)
+            self.step_fraction = max(self.step_fraction, frac)
+
+    def _apply_progress_event(self, meta: dict) -> None:
+        event = str(meta.get("event") or "").strip().lower()
+        stage_id = str(meta.get("stage") or self.stage or "").strip().lower()
+        label = str(meta.get("label") or "").strip()[:120]
+        detail = str(meta.get("detail") or meta.get("reason") or "").strip()[:120]
+        attempt = int(meta["attempt"]) if isinstance(meta.get("attempt"), (int, float)) else None
+        for key in ("tests_passed", "tests_failed", "tests_total", "build_targets_done", "build_targets_total",
+                    "requirements_verified", "requirements_total", "tasks_done", "tasks_total", "parallel_active"):
+            if isinstance(meta.get(key), (int, float)) and meta[key] >= 0:
+                self.metrics[key] = int(meta[key])
+        if event == "start" and stage_id:
+            self._transition_stage(stage_id, "running", label=label, detail=detail, attempt=attempt)
+        elif event == "complete" and stage_id:
+            self._ensure_stage(stage_id, "completed", label=label, detail=detail, attempt=attempt)
+            self._recompute_stage_fraction()
+        elif event == "skip" and stage_id:
+            self._ensure_stage(stage_id, "skipped", label=label, detail=detail, attempt=attempt)
+            self._recompute_stage_fraction()
+        elif event == "fail" and stage_id:
+            self._ensure_stage(stage_id, "failed", label=label, detail=detail, attempt=attempt)
+        elif event == "retry":
+            self.retrying = True
+            prev_attempt = int((self.retry or {}).get("attempt") or 0) + 1
+            att = attempt if attempt is not None else prev_attempt
+            self.retry = {
+                "stage": stage_id or self.stage,
+                "model": str(meta.get("model") or "").strip(),
+                "attempt": att,
+                "reason": detail,
+            }
+            if stage_id:
+                self._ensure_stage(stage_id, "retrying", label=label, detail=detail, attempt=att)
+        if label and event in ("start", "retry"):
+            self.label = label
 
     def _advance_planning(self, label: str) -> None:
         if self._step_kind == "planning":
             self.step_fraction = max(self.step_fraction, self.PLANNING_MILESTONES.get(label, 0))
-
-    def _advance_activity(self) -> None:
-        """Advance within-step progress smoothly on real observed AI/tool activity before BUILDING (0.5)."""
-        if self._step_kind != "task" or self.step_fraction >= 0.45:
-            return
-        self._activity_ticks += 1
-        target = 0.45 * (1.0 - (0.85 ** self._activity_ticks))
-        self.step_fraction = max(self.step_fraction, round(min(0.45, target), 3))
 
     def feed(self, chunk: bytes) -> None:
         # PTY reads can split a UTF-8 character or ANSI sequence. Decode complete lines only.
@@ -210,11 +313,15 @@ class RunProgress:
                     phase, _, detail = title.partition(":")
                     phase = phase.strip().replace("_", " ").upper()
                     if self._step_kind == "task":
-                        self.stage = self.TASK_STAGES.get(phase, self.stage)
+                        next_stage = self.TASK_STAGES.get(phase, "")
+                        if next_stage:
+                            if phase.startswith("SKIPPING "):
+                                self._transition_stage(next_stage, "skipped", detail=detail.strip())
+                            else:
+                                self._transition_stage(next_stage, "running", detail=detail.strip())
                         milestone = self.TASK_MILESTONES.get(phase, 0)
                         if milestone > self.step_fraction:
                             self.step_fraction = milestone
-                            self._activity_ticks = 0
                     if phase in self.LABELS:
                         self.label = self.LABELS[phase]
                         self.activity = ""
@@ -258,6 +365,15 @@ class RunProgress:
                         continue
                     kind = "planning" if bracket[1] == "1" and desc.startswith(("Planning ", "Fast-tracking a plan")) else "step"
                     self._start_step(int(bracket[1]), int(bracket[2]), desc, kind)
+
+            prog_line = re.fullmatch(r"\[progress\]\s*(\{.*\})", line)
+            if prog_line:
+                try:
+                    prog_meta = json.loads(prog_line[1])
+                    if isinstance(prog_meta, dict):
+                        self._apply_progress_event(prog_meta)
+                except ValueError:
+                    pass
 
             notice = re.fullmatch(r"\[notice\]\s*(.+)", line)
             if notice:  # a finished run can say it only partly did its job
@@ -356,8 +472,6 @@ class RunProgress:
                         self.calls.pop(0)
                 self.stall = 0
                 self.activity = ""
-                if self._step_kind == "task" and self.step_fraction < 0.45:
-                    self.step_fraction = 0.45
                 if self.label.startswith("Waiting for "):
                     self.label = "Reading the model's answer"
             elif outcome := MODEL_QUOTA.match(line) or failure:
@@ -368,7 +482,16 @@ class RunProgress:
                     if call:
                         self.calls.remove(call)
                 self.stall = 0
+                self.retrying = True
+                prev_att = int((self.retry or {}).get("attempt") or 0) + 1
+                self.retry = {
+                    "stage": self.stage,
+                    "model": model,
+                    "attempt": prev_att,
+                    "reason": "quota" if MODEL_QUOTA.match(line) else self._reason(failure[2] or "", line),
+                }
             elif "Attempting fallback..." in line:
+                self.retrying = True
                 for model in list(self.active):
                     if model in line or line.startswith(f"⚠️  {model} timed out.") or line.startswith(f"⚠️  {model} failed ("):
                         self.active.remove(model)
@@ -382,12 +505,11 @@ class RunProgress:
                     model = using_match[1].strip()
                     if model and model not in self.models and ("/" in model or "." in model or any(k in model for k in ("gpt", "claude", "gemini", "qwen", "deepseek", "nemotron", "codex", "llama"))):
                         self.models.append(model)
-                if not header and not notice and not spec_line and not gate_line and not exp_line and not planned:
+                if not header and not notice and not prog_line and not spec_line and not gate_line and not exp_line and not planned:
                     summary = summarize_activity_line(line)
                     if summary:
                         if summary != self.activity:
                             self.activity = summary
-                            self._advance_activity()
                         if self.label in self.AI_SUBPHASES or self.label.startswith("Waiting for "):
                             if subphase := _ai_subphase(summary):
                                 self.label = subphase
@@ -405,11 +527,55 @@ class RunProgress:
             return "couldn't start (is it installed?)" if code[1] == "127" else f"exited with code {code[1]}"
         return " ".join(detail.rstrip(") ").split())[:140] or "failed"
 
+    def _compute_percent(self, running: bool) -> int | None:
+        if not running:
+            return None
+        tasks_total = self.metrics.get("tasks_total")
+        tasks_done = self.metrics.get("tasks_done")
+        if tasks_total and tasks_done is not None:
+            within = self.step_fraction if (self.step and self.step > tasks_done) else 0.0
+            return max(0, min(99, round(((tasks_done + within) / tasks_total) * 100)))
+        if self.step and self.total and 0 < self.step <= self.total:
+            completed_steps = self.step - 1
+            if completed_steps == 0 and self.step_fraction <= 0:
+                return None  # no measurable completion yet -> indeterminate
+            return max(0, min(99, round(((completed_steps + self.step_fraction) / self.total) * 100)))
+        if self.stage_order:
+            done_count = sum(1 for sid in self.stage_order if self.stages.get(sid, {}).get("status") in ("completed", "skipped"))
+            if done_count > 0:
+                return max(0, min(99, round((done_count / len(self.stage_order)) * 100)))
+        reqs_total = self.metrics.get("requirements_total")
+        reqs_done = self.metrics.get("requirements_verified")
+        if reqs_total and reqs_done is not None and reqs_done > 0:
+            return max(0, min(99, round((reqs_done / reqs_total) * 100)))
+        targets_total = self.metrics.get("build_targets_total")
+        targets_done = self.metrics.get("build_targets_done")
+        if targets_total and targets_done is not None and targets_done > 0:
+            return max(0, min(99, round((targets_done / targets_total) * 100)))
+        tests_total = self.metrics.get("tests_total")
+        tests_passed = self.metrics.get("tests_passed")
+        tests_failed = self.metrics.get("tests_failed") or 0
+        if tests_total and tests_passed is not None and (tests_passed + tests_failed) > 0:
+            return max(0, min(99, round(((tests_passed + tests_failed) / tests_total) * 100)))
+        return None
+
     def snapshot(self, running: bool = True) -> dict:
         active = self.active if running else []
         now = time.time()
         calls = [{"model": c["model"], "age": int(now - c["since"]), "timeout": c["timeout"]} for c in self.calls] if running else []
-        return {"calls": calls, "failed": list(self.failed), "stall": self.stall if running else 0, **self._base(active)}
+        percent = self._compute_percent(running)
+        return {
+            "calls": calls,
+            "failed": list(self.failed),
+            "stall": self.stall if running else 0,
+            "percent": percent,
+            "indeterminate": bool(running and percent is None),
+            "retrying": bool(running and self.retrying),
+            **({"retry": dict(self.retry)} if running and self.retry else {}),
+            **({"stages": [dict(self.stages[sid]) for sid in self.stage_order if sid in self.stages]} if self.stage_order else {}),
+            **({"metrics": dict(self.metrics)} if self.metrics else {}),
+            **self._base(active),
+        }
 
     def _base(self, active: list[str]) -> dict:
         out = {"label": self.label, "task": self.task, "step": self.step, "total": self.total, "step_fraction": self.step_fraction,

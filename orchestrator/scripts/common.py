@@ -3083,6 +3083,17 @@ def format_subtitle(text: str, hint: bool = False) -> str:
     return f"\033[90m{text}\033[0m"
 
 
+def emit_progress(event: str, *, stage: str = "", **fields: Any) -> None:
+    """Emit a structured progress event for RunProgress without altering terminal formatting."""
+    payload: dict[str, Any] = {"event": event}
+    if stage:
+        payload["stage"] = stage
+    for key, val in fields.items():
+        if val is not None:
+            payload[key] = val
+    print(f"[progress] {json.dumps(payload, separators=(',', ':'))}", flush=True)
+
+
 def print_subtitle(text: str, hint: bool = False) -> None:
     """Prints a subtitle or description line, ensuring proper style."""
     print(format_subtitle(text, hint=hint))

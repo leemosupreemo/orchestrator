@@ -592,6 +592,112 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
   .job-hero.is-running::after { animation: none; background: var(--accent); opacity: .4; }
 }
 
+/* State-aware breathing AI orb (36px) for top status cards */
+.ai-orb {
+  --orb-color: var(--accent);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  margin-right: var(--space-2);
+  border-radius: 50%;
+  transition: opacity var(--motion-slow) ease;
+}
+.ai-orb-halo {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--orb-color) 28%, transparent) 0%, transparent 72%);
+  transition: background var(--motion-slow) ease, opacity var(--motion-slow) ease;
+}
+.ai-orb-core {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--orb-color) 55%, #fff), var(--orb-color));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--orb-color) 45%, transparent);
+  transition: transform var(--motion-slow) ease, opacity var(--motion-slow) ease, background var(--motion-slow) ease, box-shadow var(--motion-slow) ease;
+}
+.ai-orb-orbit {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.ai-orb-dot {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--orb-color) 70%, #fff);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--orb-color) 65%, transparent);
+}
+.ai-orb-check {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  stroke: var(--accent-ink);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--motion-slow) ease, transform var(--motion-slow) ease;
+}
+
+.ai-orb[data-orb-state="thinking"] .ai-orb-halo { animation: orb-breathe 2.8s ease-in-out infinite; }
+.ai-orb[data-orb-state="thinking"] .ai-orb-core { animation: orb-breathe 2.8s ease-in-out infinite; }
+.ai-orb[data-orb-state="thinking"] .ai-orb-orbit { animation: orb-orbit 2.8s linear infinite; }
+
+.ai-orb[data-orb-state="executing"] .ai-orb-core { transform: scale(0.92); }
+.ai-orb[data-orb-state="executing"] .ai-orb-orbit { animation: orb-orbit 1.8s linear infinite; }
+
+.ai-orb[data-orb-state="verifying"] .ai-orb-halo { animation: orb-pulse 2.2s ease-in-out infinite; }
+.ai-orb[data-orb-state="verifying"] .ai-orb-core { animation: orb-pulse 2.2s ease-in-out infinite; }
+.ai-orb[data-orb-state="verifying"] .ai-orb-orbit { opacity: 0.45; animation: orb-orbit 2.4s linear infinite; }
+
+.ai-orb[data-orb-state="waiting"] { --orb-color: var(--warn); }
+.ai-orb[data-orb-state="waiting"] .ai-orb-halo { animation: orb-intermittent 3s ease-in-out infinite; }
+.ai-orb[data-orb-state="waiting"] .ai-orb-core { animation: orb-intermittent 3s ease-in-out infinite; }
+.ai-orb[data-orb-state="waiting"] .ai-orb-orbit { opacity: 0; }
+
+.ai-orb[data-orb-state="paused"] { --orb-color: var(--muted); opacity: 0.55; }
+.ai-orb[data-orb-state="paused"] .ai-orb-core { box-shadow: none; transform: scale(0.88); }
+.ai-orb[data-orb-state="paused"] .ai-orb-orbit { opacity: 0; }
+
+.ai-orb[data-orb-state="complete"] { --orb-color: var(--ok); }
+.ai-orb[data-orb-state="complete"] .ai-orb-core { width: 24px; height: 24px; box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 35%, transparent); }
+.ai-orb[data-orb-state="complete"] .ai-orb-orbit { opacity: 0; }
+.ai-orb[data-orb-state="complete"] .ai-orb-check { opacity: 1; transform: scale(1); }
+
+@keyframes orb-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.85; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+@keyframes orb-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes orb-pulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.82; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+@keyframes orb-intermittent {
+  0%, 60%, 100% { transform: scale(0.88); opacity: 0.45; }
+  30% { transform: scale(1.02); opacity: 0.9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-orb *, .ai-orb::before, .ai-orb::after { animation: none !important; transition: none !important; }
+}
+
 .list { display: flex; flex-direction: column; }
 .item {
   display: flex; align-items: center; gap: var(--container-title-gap); padding: var(--container-header-y) var(--container-pad-x); border-top: 1px solid var(--border);
@@ -2409,6 +2515,10 @@ dialog h2 {
 .live-run-progress::-webkit-progress-bar { background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }
 .live-run-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
+.live-run-progress.is-indeterminate { position: relative; overflow: hidden; background: var(--border); border-radius: var(--r-pill); }
+.live-run-progress.is-indeterminate .live-run-progress-fill { position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--accent); border-radius: var(--r-pill); animation: liveRunIndeterminate 1.4s ease-in-out infinite; }
+@keyframes liveRunIndeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.run-progress-metrics, .run-retry-note, .run-progress-pct { font-size: var(--type-secondary); margin-top: var(--space-1); }
 .live-run-doing { margin-top: var(--space-2); font-size: var(--type-secondary); color: var(--muted); overflow-wrap: anywhere; }
 /* The newest output line can be one long unbroken path or URL; keep it to the card's width. */
 .last-line { margin-top: var(--space-1); font-size: var(--type-secondary); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
