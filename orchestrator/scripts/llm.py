@@ -487,6 +487,39 @@ def build_handoff(
     return "\n".join(lines) + "\n"
 
 
+_PROMPT_SCOPE_NOTE = (
+    "\n\n### WORKSPACE SCOPE ###\n"
+    "Scope repository searches to this active workspace; prefer tracked files (`git ls-files` / `git grep`) "
+    "and skip unrelated worktrees, `.git`, build caches, and generated output unless directly needed."
+)
+
+
+def _prepare_attempt_prompt(prompt: str, handoff: str, cwd: Path | str | None, role: str | None) -> str:
+    """Deduplicate repeated sections, scope workspace searches, and log category breakdown for large prompts."""
+    combined = prompt + handoff if handoff else prompt
+    if cwd and role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER, ModelRole.ARCHITECT):
+        if "### WORKSPACE SCOPE ###" not in combined and "Scope repository searches" not in combined:
+            combined += _PROMPT_SCOPE_NOTE
+    # Deduplicate repeated ### SECTION ### blocks while preserving order.
+    parts = re.split(r"(?=\n### [A-Z0-9_ ]+ ###\n)", combined)
+    seen_blocks: set[str] = set()
+    deduped: list[str] = []
+    for part in parts:
+        norm = part.strip()
+        if norm.startswith("### ") and norm in seen_blocks:
+            continue
+        if norm.startswith("### "):
+            seen_blocks.add(norm)
+        deduped.append(part)
+    result = "".join(deduped)
+    if len(result) >= 20000:
+        print(
+            f"        [input] Context breakdown: base={len(prompt)} chars, handoff={len(handoff)} chars, total={len(result)} chars",
+            flush=True,
+        )
+    return result
+
+
 def _out_of_usage(model_id: str) -> dict | None:
     try:
         from orchestrator.project_chat import out_of_usage
@@ -774,7 +807,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 prev_model, prev_reason = attempt_errors[-1]
                 print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
                 handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files)
-            attempt_prompt = prompt + handoff if handoff else prompt
+            attempt_prompt = _prepare_attempt_prompt(prompt, handoff, cwd, role)
             raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
@@ -1252,6 +1285,9 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     import time
     start_time = time.time()
     last_activity = start_time
+    last_meaningful_activity = start_time
+    productive_events = 0
+    last_stderr_line = ""
     last_heartbeat = start_time
     exited_at = None
     is_dev_console = os.environ.get("AI_REQUEST_SOURCE") == "dev_console"
@@ -1288,7 +1324,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     ]
 
     def handle_line(line: str, from_stdout: bool) -> None:
-        nonlocal last_milestone
+        nonlocal last_milestone, last_meaningful_activity, productive_events, last_stderr_line
         line_notices = detector.record_line(line, now=time.time())
         if line_notices:
             indicator.clear()
@@ -1296,6 +1332,9 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                 print(f"\n{notice}\n", flush=True)
         if from_stdout:
             stdout_chunks.append(line)
+            if line.strip():
+                last_meaningful_activity = time.time()
+                productive_events += 1
             indicator.label = f"Generating ({len(stdout_chunks)} lines received)"
             if len(stdout_chunks) % 15 == 0:
                 indicator.clear()
@@ -1304,7 +1343,12 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             return
         stderr_chunks.append(line)
         s_line = line.strip()
-        if s_line and not any(n.lower() in s_line.lower() for n in stderr_noise):
+        is_spinner = bool(re.match(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Thinking|Working|Waiting)|^Ctrl-C to (?:abort|cancel)", s_line))
+        if s_line and not is_spinner and not any(n.lower() in s_line.lower() for n in stderr_noise):
+            if s_line != last_stderr_line:
+                last_stderr_line = s_line
+                last_meaningful_activity = time.time()
+                productive_events += 1
             indicator.clear()
             print(f"        [stderr] {colorize_diff_line(s_line)}", flush=True)
             indicator.label = "Thinking (Active stderr)"
@@ -1324,14 +1368,19 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     # resets the first, so on its own a call could run forever).
     idle_limit = timeout * 2 if is_dev_console else timeout
     hard_limit = idle_limit * 3
+    max_extended_limit = hard_limit + min(300, idle_limit // 2)
 
     try:
         while True:
             now = time.time()
-            if now - last_activity > idle_limit:
-                give_up(f"Stalled for {int(now - last_activity)}s", idle_limit)
+            if now - last_meaningful_activity > idle_limit:
+                give_up(f"Stalled for {int(now - last_meaningful_activity)}s", idle_limit)
             if now - start_time > hard_limit:
-                give_up(f"Still running after {int((now - start_time) // 60)}m", hard_limit)
+                # Bounded extension when demonstrably productive work is actively streaming.
+                if productive_events >= 10 and (now - last_meaningful_activity) < 60 and (now - start_time) <= max_extended_limit:
+                    pass
+                else:
+                    give_up(f"Still running after {int((now - start_time) // 60)}m", hard_limit)
 
             # Check time-based loop/stall warnings
             time_notices = detector.check_time_triggers(now=now, last_output_time=last_activity)

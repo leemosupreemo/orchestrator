@@ -3083,6 +3083,43 @@ def format_subtitle(text: str, hint: bool = False) -> str:
     return f"\033[90m{text}\033[0m"
 
 
+DEFAULT_EXCLUDED_DIRS = (
+    ".git", ".worktrees", "node_modules", "DerivedData", ".build", "build",
+    ".orchestrator/output", ".orchestrator/logs", "__pycache__", "tmp",
+)
+
+
+def list_workspace_files(cwd: Path | str, *, include_excluded: bool = False, limit: int = 500) -> list[str]:
+    """List files scoped to the active workspace, preferring tracked git files and skipping unrelated worktrees/caches."""
+    root = Path(cwd)
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "ls-files"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if res.returncode == 0:
+            files = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if not include_excluded:
+                files = [
+                    f for f in files
+                    if not any(part in DEFAULT_EXCLUDED_DIRS or f.startswith(ex + "/") for ex in DEFAULT_EXCLUDED_DIRS for part in Path(f).parts)
+                ]
+            return files[:limit]
+    except Exception:
+        pass
+    out: list[str] = []
+    for p in root.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(root))
+        if not include_excluded and any(ex in p.parts or rel.startswith(ex + "/") for ex in DEFAULT_EXCLUDED_DIRS):
+            continue
+        out.append(rel)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def emit_progress(event: str, *, stage: str = "", **fields: Any) -> None:
     """Emit a structured progress event for RunProgress without altering terminal formatting."""
     payload: dict[str, Any] = {"event": event}

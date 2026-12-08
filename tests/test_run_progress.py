@@ -919,6 +919,25 @@ assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes
         res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_filter_persistent_log_chunk_removes_spinners_and_repeated_borders(self):
+        from orchestrator.web.run_progress import filter_persistent_log_chunk
+        state = {}
+        raw = (
+            b"\x1b[36m\xe2\xa0\x8b Thinking (Active stderr)... (Ctrl-C to cancel, 6m 24s)\x1b[0m\n"
+            b"Ctrl-C to abort | dir: DAoC-Mobile | branch: main\n"
+            b"------------------------------------------------------------------------------\n"
+            b"------------------------------------------------------------------------------\n"
+            b"\n\n\n"
+            b"Running LLM (opencode/iceman-free, timeout=600s)\n"
+            b"        [stderr] FAIL: test_repository_manifest_resolves\n"
+        )
+        filtered = filter_persistent_log_chunk(raw, state).decode("utf-8")
+        self.assertNotIn("Thinking (Active stderr)", filtered)
+        self.assertNotIn("Ctrl-C to abort", filtered)
+        self.assertEqual(filtered.count("--------------"), 1)
+        self.assertIn("Running LLM (opencode/iceman-free", filtered)
+        self.assertIn("[stderr] FAIL: test_repository_manifest_resolves", filtered)
+
     def test_timeline_strips_noise_redacts_secrets_and_emits_diagnostics(self):
         from orchestrator.web.run_timeline import RunTimeline
 

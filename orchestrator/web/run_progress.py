@@ -82,6 +82,51 @@ def _ai_subphase(summary: str) -> str | None:
     return None
 
 
+_BORDER_LINE_RE = re.compile(r"^[-─═=]{12,}$")
+_PERSISTENT_NOISE_RE = re.compile(
+    r"^(?:"
+    r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Thinking|Working|Waiting|Generating)|"
+    r"Ctrl-C to (?:abort|cancel)\s*\|"
+    r")",
+    re.I,
+)
+
+
+def filter_persistent_log_chunk(chunk: bytes, state: dict | None = None) -> bytes:
+    """Strip spinner frames, repeated terminal borders, and blank-line floods from persistent log files."""
+    if not chunk:
+        return b""
+    st = state if isinstance(state, dict) else {}
+    pending = st.get("pending", b"")
+    lines = (pending + chunk).replace(b"\r", b"\n").split(b"\n")
+    st["pending"] = lines.pop()[-16384:]
+    last_blank = bool(st.get("last_blank", False))
+    last_border = str(st.get("last_border", ""))
+    kept: list[str] = []
+    for raw in lines:
+        clean = RunProgress.ANSI.sub(b"", raw).decode("utf-8", "replace").strip()
+        if not clean:
+            if not last_blank:
+                kept.append("")
+                last_blank = True
+            continue
+        if "(Ctrl-C to cancel" in clean or _PERSISTENT_NOISE_RE.match(clean):
+            continue
+        if _BORDER_LINE_RE.match(clean):
+            if clean == last_border:
+                continue
+            last_border = clean
+        else:
+            last_border = ""
+        last_blank = False
+        kept.append(raw.decode("utf-8", "replace"))
+    st["last_blank"] = last_blank
+    st["last_border"] = last_border
+    if not kept:
+        return b""
+    return ("\n".join(kept) + "\n").encode("utf-8")
+
+
 class RunProgress:
     # These are the headers emitted by common.print_phase, not arbitrary model prose.
     LABELS = {

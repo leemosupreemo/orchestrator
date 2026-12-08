@@ -178,3 +178,29 @@ class AttemptAuditTests(unittest.TestCase):
         self.assertEqual(patched["title"], "Fix zone checks")
         self.assertEqual(len(patched["tasks"]), 1)
         self.assertEqual(len(patched["test_cases"]), 1)
+
+    def test_workspace_file_listing_excludes_worktrees_and_prompt_deduplicates_sections(self):
+        import sys
+        scripts_dir = str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from orchestrator.scripts import common, llm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "src" / "main.py").write_text("print(1)\n")
+            (root / ".worktrees" / "other").mkdir(parents=True)
+            (root / ".worktrees" / "other" / "secret.py").write_text("print(2)\n")
+            (root / "node_modules" / "pkg").mkdir(parents=True)
+            (root / "node_modules" / "pkg" / "index.js").write_text("x\n")
+
+            scoped = common.list_workspace_files(root)
+            self.assertEqual(scoped, ["src/main.py"])
+            unscoped = common.list_workspace_files(root, include_excluded=True)
+            self.assertIn(".worktrees/other/secret.py", unscoped)
+
+        dup = "\n### HANDOFF ###\nSame note\n"
+        out = llm._prepare_attempt_prompt("Base prompt" + dup, dup, Path("."), "planner")
+        self.assertEqual(out.count("### HANDOFF ###"), 1)
+        self.assertIn("### WORKSPACE SCOPE ###", out)

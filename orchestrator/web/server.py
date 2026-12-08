@@ -331,6 +331,7 @@ class PtySession:
         self._base = 0  # absolute offset of _buffer[0]
         self._cond = threading.Condition()
         self._transcript = transcript.open("ab") if transcript else None
+        self._transcript_filter_state: dict[str, Any] = {}
         self.transcript_path = transcript
 
         master, slave = os.openpty()
@@ -391,6 +392,14 @@ class PtySession:
         self._append(f"\r\n\x1b[90m[{status}]\x1b[0m\r\n".encode())
         if self._transcript:
             transcript, self._transcript = self._transcript, None
+            if self._transcript_filter_state.get("pending"):
+                try:
+                    from orchestrator.web.run_progress import filter_persistent_log_chunk
+                    tail = filter_persistent_log_chunk(b"\n", self._transcript_filter_state)
+                    if tail:
+                        transcript.write(tail)
+                except OSError:
+                    pass
             try:
                 transcript.close()
             except OSError as exc:
@@ -469,8 +478,11 @@ class PtySession:
             self._cond.notify_all()
         if self._transcript:
             try:
-                self._transcript.write(chunk)
-                self._transcript.flush()
+                from orchestrator.web.run_progress import filter_persistent_log_chunk
+                filtered = filter_persistent_log_chunk(chunk, self._transcript_filter_state)
+                if filtered:
+                    self._transcript.write(filtered)
+                    self._transcript.flush()
             except OSError as exc:
                 # Disk failures must not kill the reader: it still drains output, reaps the process and releases the gate.
                 transcript, self._transcript = self._transcript, None

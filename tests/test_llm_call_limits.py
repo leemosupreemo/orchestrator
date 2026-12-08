@@ -44,11 +44,17 @@ class ModelCallLimitTests(unittest.TestCase):
         self.assertEqual(self.survivors(), [])  # the model tool was stopped too, not just bash
 
     def test_endless_chatter_hits_the_hard_cap(self):
-        result, took = self.call("while true; do echo tick >&2; sleep 0.2; done", timeout=1)
+        result, took = self.call("i=0; while true; do i=$((i+1)); echo tick-$i >&2; sleep 0.2; done", timeout=1)
         self.assertIsInstance(result, llm.LLMTimeoutError)
         self.assertGreaterEqual(took, 3)  # three times the no-output limit
         self.assertLess(took, 8)
         self.assertIn("Still running after", str(result.last_milestone))
+
+    def test_spinner_and_repeated_stderr_do_not_reset_activity_timer(self):
+        result, took = self.call("while true; do echo tick >&2; sleep 0.2; done", timeout=1)
+        self.assertIsInstance(result, llm.LLMTimeoutError)
+        self.assertLess(took, 2.5)  # stalled at idle_limit (1s), not kept alive to hard_limit (3s)
+        self.assertIn("Stalled for", str(result.last_milestone))
 
     def test_a_normal_answer_comes_back_whole(self):
         result, _ = self.call("printf 'line one\\nline two'; echo 'warn' >&2", timeout=5)
