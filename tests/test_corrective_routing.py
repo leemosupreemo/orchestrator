@@ -50,7 +50,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_a_wrong_approach_goes_back_to_planning_not_to_another_fix(self):
         outcome = {**review_ready.parse_review_outcome(REVIEW)}
-        with self.pipeline({"review_outcome": outcome, "yolo": True}) as (path, calls):
+        with self.pipeline({"review_outcome": outcome, "yolo": True, "architectural_replan_attempts": 1}) as (path, calls):
             with patch.object(worker, "trigger_followup_iteration") as follow:
                 worker.execute_job(path)
             follow.assert_not_called()                                         # no automated patch of the same code, YOLO or not
