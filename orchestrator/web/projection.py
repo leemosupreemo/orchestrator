@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from orchestrator.quality import summarize_quality_result
 from .menu import available_actions
 
 
@@ -48,4 +49,7 @@ def project_job(job: dict[str, Any]) -> dict[str, Any]:
     history = job.get("debug_history")
     if isinstance(history, list):
         projection["debug_history"] = history[-10:]
+    quality = summarize_quality_result(job.get("quality_result"))
+    if quality:
+        projection["quality"] = quality
     return redact_data(projection)

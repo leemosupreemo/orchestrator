@@ -16,6 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from pathlib import Path
 from typing import Any, Callable
 
+from orchestrator.quality import verify_quality_gate_for_completion
 from .contract import Operation
 from .menu import available_actions
 
@@ -239,6 +240,14 @@ def _safe_relative_path(root: Path, value: str) -> Path:
     return resolved
 
 
+def _enforce_quality_gate_for_completion(root: Path, path: Path, current: dict[str, Any]) -> None:
+    """Verify authoritative quality gate before merge/completion, invalidating stale results."""
+    before = current.get("quality_result")
+    result = verify_quality_gate_for_completion(root, current)
+    if result is not None and result is not before:
+        _save_job(path, current)
+
+
 def run_job_action(
     root: Path, job_id: str, operation: Operation, inputs: dict[str, Any],
     expected_revision: int, runner: Runner = _run,
@@ -371,12 +380,14 @@ def run_job_action(
         _save_job(path, current)
         current["_web_result"] = {"answer": output[:20000], "model": actual_model}
     elif operation == Operation.JOB_CLOSE_ISSUE:
+        _enforce_quality_gate_for_completion(root, path, current)
         number = current.get("issue_number")
         if not isinstance(number, int):
             raise ValueError("No issue number is linked to this job")
         _run_checked(["gh", "issue", "close", str(number)], root, runner)
         return _archive_job(root, path, current, "completed")
     elif operation == Operation.JOB_MERGE:
+        _enforce_quality_gate_for_completion(root, path, current)
         number = current.get("pr_number")
         if not isinstance(number, int):
             raise ValueError("No PR number is linked to this job")

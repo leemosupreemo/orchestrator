@@ -504,12 +504,17 @@ def dispatch_job(job_path: Path, machine: dict[str, Any], remote_probe: dict[str
 
     runtime_dir = remote_runtime_dir(machine)
     remote_inbox = f"{runtime_dir}/jobs/inbox"
+    remote_output_dir = f"{runtime_dir}/output/{job_basename[:-5]}"
+    local_output_dir = job_path.parent.parent.parent / "output" / job_basename[:-5]
+    local_baseline = local_output_dir / "quality_baseline.json"
 
     print(f"      - Creating remote inbox directory on {machine['name']}...")
-    run(["ssh", ssh_target, f"mkdir -p '{remote_repo}/{remote_inbox}'"], cwd=ROOT)
+    run(["ssh", ssh_target, f"mkdir -p '{remote_repo}/{remote_inbox}' '{remote_repo}/{remote_output_dir}'"], cwd=ROOT)
     
     print(f"      - Uploading job file {job_basename} to {machine['name']}...")
     run(["scp", str(job_path), f"{ssh_target}:{remote_repo}/{remote_inbox}/"], cwd=ROOT)
+    if local_baseline.is_file():
+        run(["scp", str(local_baseline), f"{ssh_target}:{remote_repo}/{remote_output_dir}/"], cwd=ROOT, check=False)
     
     print(f"      - Triggering remote worker run on {machine['name']}...")
     # Use -t for pseudo-tty to see colored output/real-time logs as they happen
@@ -531,6 +536,9 @@ def dispatch_job(job_path: Path, machine: dict[str, Any], remote_probe: dict[str
         sync_result = run(["scp", f"{ssh_target}:{remote_job_path}", str(job_path)], cwd=ROOT, check=False)
         if sync_result.returncode != 0:
             print(f"      - Warning: Could not download updated job state from {machine['name']}.")
+        local_output_dir.mkdir(parents=True, exist_ok=True)
+        run(["scp", f"{ssh_target}:{remote_repo}/{remote_output_dir}/quality_baseline.json", str(local_output_dir / "quality_baseline.json")], cwd=ROOT, check=False)
+        run(["scp", f"{ssh_target}:{remote_repo}/{remote_output_dir}/quality_result.json", str(local_output_dir / "quality_result.json")], cwd=ROOT, check=False)
 
 
 def main() -> None:

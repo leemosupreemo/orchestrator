@@ -3869,6 +3869,14 @@ def handle_merge_cleanup(job: dict[str, Any]):
 
     print_header(f"Merging & Cleaning up PR #{pr_number}")
 
+    try:
+        from orchestrator.quality import verify_quality_gate_for_completion
+        verify_quality_gate_for_completion(ROOT, job, output_dir=OUTPUT_DIR / str(job.get("job_id", "")))
+    except ValueError as exc:
+        print(f"\n\033[1;91m⛔ Merge blocked by Engineering Quality Gate: {exc}\033[0m")
+        input("\n\033[1;96mTap Enter to return to menu...\033[0m")
+        return
+
     # 1. Proactive Draft Check
     try:
         pr_view = subprocess.check_output(["gh", "pr", "view", str(pr_number), "--json", "isDraft"], cwd=str(ROOT)).decode("utf-8")

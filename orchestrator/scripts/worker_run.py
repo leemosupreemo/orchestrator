@@ -50,6 +50,13 @@ from orchestrator.project_config import PROJECT_CONFIG
 
 from typing import List, Optional, Tuple
 
+from orchestrator.quality import (
+    QualityStatus,
+    capture_baseline,
+    evaluate_candidate,
+    summarize_quality_result,
+)
+
 def is_process_running(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -195,6 +202,9 @@ def print_status_report(job: dict, build_ok: bool, test_ok: bool, pr_number: Opt
         """)
         print(f"  Job ID:      {job['job_id']}")
         print(f"  Status:      {status}")
+        quality_summary = summarize_quality_result(job.get("quality_result"))
+        if quality_summary:
+            print(f"  Quality:     {quality_summary['banner']} ({quality_summary['status']})")
         if pr_number:
             print(f"  PR:          #{pr_number}")
         if distributed_status:
@@ -234,6 +244,9 @@ def print_status_report(job: dict, build_ok: bool, test_ok: bool, pr_number: Opt
         """)
         print(f"  Job ID:      {job['job_id']}")
         print(f"  Status:      {status}")
+        quality_summary = summarize_quality_result(job.get("quality_result"))
+        if quality_summary:
+            print(f"  Quality:     {quality_summary['banner']} ({quality_summary['status']})")
         print(f"  Build:       {'✅ OK' if build_ok else '❌ FAILED'}")
         print(f"  Tests:       {'✅ OK' if test_ok else '❌ FAILED'}")
         if distributed_status:
@@ -364,6 +377,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
     status_bar.render()
 
     issue_number = job["issue_number"]
+    is_yolo = bool(job.get("yolo") or job.get("is_yolo"))
 
     try:
         print_phase("git_prep")
@@ -397,6 +411,13 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
 
         # Capture state before builder
         pre_state = get_repo_state()
+
+        # Capture authoritative quality baseline before implementation (preserved across retries/resumes)
+        quality_out_dir = OUTPUT_DIR / job["job_id"]
+        baseline = capture_baseline(ROOT, job["job_id"], output_dir=quality_out_dir)
+        if not job.get("quality_baseline_commit"):
+            job["quality_baseline_commit"] = baseline.baseline_commit
+            write_json(job_path, job)
 
         if job.get("type") == "feature-plan" and job.get("approved"):
             tasks = job.get("plan", {}).get("tasks", [])
@@ -511,6 +532,29 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                          write_json(job_path, job)
                          all_ok = False
                          break
+
+                    part_eval = evaluate_candidate(
+                        ROOT,
+                        job["job_id"],
+                        output_dir=quality_out_dir,
+                        exceptions=job.get("quality_exceptions"),
+                    )
+                    job.setdefault("quality_part_results", []).append({
+                        "task_index": i,
+                        "title": task.get("title"),
+                        "status": part_eval.status,
+                        "headline": part_eval.headline,
+                    })
+                    if part_eval.status in {
+                        QualityStatus.BLOCKED.value,
+                        QualityStatus.INCOMPLETE.value,
+                    }:
+                        job["quality_result"] = part_eval.to_dict()
+                        job["status"] = "human-needed"
+                        job["last_error"] = f"Task {i+1} {part_eval.headline}"
+                        write_json(job_path, job)
+                        all_ok = False
+                        break
 
                     job["completed_task_indices"].append(i)
                     write_json(job_path, job)
@@ -646,6 +690,39 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             return
 
         # SUCCESS POINT
+        # Run authoritative final engineering quality evaluation against exact candidate code
+        quality_result = evaluate_candidate(
+            ROOT,
+            job["job_id"],
+            output_dir=quality_out_dir,
+            exceptions=job.get("quality_exceptions"),
+            part_results=job.get("quality_part_results"),
+        )
+        job["quality_result"] = quality_result.to_dict()
+        if quality_result.status in {
+            QualityStatus.BLOCKED.value,
+            QualityStatus.REMEDIATION_REQUIRED.value,
+            QualityStatus.INCOMPLETE.value,
+        }:
+            remediation_hint = (
+                "; ".join(quality_result.recommended_remediation[:3])
+                or "; ".join(quality_result.incomplete_reasons[:3])
+                or quality_result.headline
+            )
+            job["status"] = "human-needed"
+            job["last_error"] = f"{quality_result.headline}: {remediation_hint}"
+            job["worker_pid"] = None
+            job["updated_at"] = now_iso()
+            write_json(job_path, job)
+            update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+            send_notifications(
+                job,
+                f"Job Blocked: {quality_result.headline}",
+                f"{quality_result.headline} for Issue #{issue_number}.\n{remediation_hint}",
+            )
+            print(f"\n⛔ {quality_result.headline}: {remediation_hint}")
+            return
+
         likely_files = job.get("plan", {}).get("likely_files", [])
         is_ios = any(f.endswith(".swift") or f.endswith(".storyboard") or f.endswith(".plist") for f in likely_files)
 

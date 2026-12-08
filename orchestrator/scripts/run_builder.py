@@ -239,6 +239,14 @@ STRICT REQUIREMENT: Do NOT use the `clarification_needed` field unless it is phy
 If you are unsure between two valid approaches, pick the safest, most conventional one, document your assumption in the summary, and proceed. DO NOT PAUSE for human confirmation.
 """
 
+        from orchestrator.quality import build_reuse_context, format_reuse_context_markdown
+        arch_ctx = build_reuse_context(
+            ROOT,
+            f"{job.get('title', '')}\n{job.get('plan', {}).get('summary', '')}",
+            likely_files=likely_files,
+        )
+        arch_ctx_md = format_reuse_context_markdown(arch_ctx)
+
         full_prompt = f"""{prompt_template}
 
 Grounding docs to inspect first:
@@ -247,6 +255,7 @@ Grounding docs to inspect first:
 - docs/coding-standards.md
 - docs/build-test-commands.md
 {stack_context}
+{arch_ctx_md}
 Available Tests (use for selecting test_command):
 {test_index}
 {debug_context}
