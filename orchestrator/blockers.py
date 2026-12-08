@@ -173,7 +173,7 @@ def missing_tool_blocker(missing: list[dict[str, Any]]) -> dict[str, Any] | None
                  tool=first, missing_tools=missing)
 
 
-def is_cleared(blocker: dict[str, Any], root: Path) -> bool | None:
+def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None = None) -> bool | None:
     """True when the blocker is gone, False when it's still there, None when this can't be checked (Xcode, the simulator)."""
     kind = blocker.get("kind")
     if kind == "git_lock":
@@ -202,8 +202,9 @@ def is_cleared(blocker: dict[str, Any], root: Path) -> bool | None:
             from orchestrator import opencode_providers
             return opencode_providers.has_available_route(
                 root,
-                free_only=bool(blocker.get("free_only")),
-                allowed_models=blocker.get("allowed_models") or None,
+                job=job,
+                free_only=None if job is not None else bool(blocker.get("free_only")),
+                allowed_models=None if job is not None else (blocker.get("allowed_models") or None),
             )
         except Exception:
             return False

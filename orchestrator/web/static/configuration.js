@@ -421,7 +421,7 @@
                   ? "Project credential · shared with Gemini CLI"
                   : "Project credential"
           : sub.verified_free
-            ? "Free :free models"
+            ? "Free models included"
             : (sub.subtitle || "Free tier (account-dependent)");
         return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
           <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong><small class="muted">${escapeHtml(scopeHint)}</small></div>

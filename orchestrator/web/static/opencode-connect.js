@@ -5,8 +5,13 @@
     let list = Array.isArray(providers) ? providers : null;
     if (!list) {
       try {
-        const ai = await api("ai-providers");
-        list = (ai.opencode_providers || []).filter((p) => p.id !== "opencode-zen");
+        if (retryJob) {
+          const jobRes = await api(`jobs/${encodeURIComponent(retryJob)}`);
+          list = Array.isArray(jobRes?.state?.unconnected_free_providers) ? jobRes.state.unconnected_free_providers : [];
+        } else {
+          const ai = await api("ai-providers");
+          list = (ai.opencode_providers || []).filter((p) => p.id !== "opencode-zen");
+        }
       } catch (err) {
         toast((err && err.message) || "Could not load eligible AI providers.", true);
         return;
@@ -21,12 +26,12 @@
     const renderPicker = () => {
       if (pickerList.length <= 1) return "";
       const options = pickerList.map((p) => {
-        const note = p.verified_free ? "Free :free models" : (p.subtitle || "Free tier");
+        const note = p.verified_free ? "Free models included" : (p.subtitle || "Free tier");
         const selected = p.id === chosen.id;
         return `
           <button type="button" class="item row between align-center gap-8" data-oc-pick="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}"${authBusy ? " disabled" : ""}>
             <span class="stack gap-4"><strong>${esc(p.name)}</strong><small class="muted">${esc(note)}</small></span>
-            ${selected ? `<span class="pill done">Selected</span>` : `<span class="pill muted">Choose</span>`}
+            ${selected ? `<span class="pill done">Selected</span>` : ""}
           </button>
         `;
       }).join("");

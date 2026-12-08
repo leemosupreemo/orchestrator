@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+import json
+from pathlib import Path
 from typing import Any
 import re
 from dataclasses import dataclass, field
@@ -142,6 +144,116 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     scored_models.sort(key=lambda x: x[1], reverse=True)
     
     return [m[0].id for m in scored_models]
+
+def job_role(job: dict[str, Any] | None) -> str:
+    """Map a job's pending stage or status to the ModelRole used for execution eligibility."""
+    if not isinstance(job, dict):
+        return ModelRole.BUILDER
+    explicit = str(job.get("role") or job.get("stage") or "").strip().lower()
+    if explicit in {"plan", "planning", "planner", "design", "designing", "intake", "clarifying"}:
+        return ModelRole.PLANNER
+    if explicit in {"verify", "verifying", "verification", "final_check", "verifier"}:
+        return ModelRole.VERIFIER
+    if explicit in {"review", "reviewing", "reviewer"}:
+        return ModelRole.REVIEWER
+    if explicit in {"build", "building", "debug", "debugging", "fix", "fixing", "builder"}:
+        return ModelRole.BUILDER
+    if isinstance(job.get("outcome_verification"), dict) and job["outcome_verification"].get("state") == "running":
+        return ModelRole.VERIFIER
+    status = str(job.get("status") or "").strip().lower()
+    if status in {"planning", "designing", "new"}:
+        return ModelRole.PLANNER
+    if status in {"verifying"}:
+        return ModelRole.VERIFIER
+    if status in {"reviewing", "review-needed"}:
+        return ModelRole.REVIEWER
+    return ModelRole.BUILDER
+
+
+def job_free_only(job: dict[str, Any] | None, settings: dict[str, Any] | None = None) -> bool:
+    """Preserve existing job-level cost policies rather than overwriting them with later project settings."""
+    if not isinstance(job, dict):
+        return bool((settings or {}).get("free_only") is True)
+    if "free_only" in job:
+        return bool(job["free_only"])
+    allowed = job.get("allowed_models")
+    if isinstance(allowed, list) and allowed:
+        metas = [m for mid in allowed if (m := get_model(str(mid)))]
+        if metas and all(m.cost_factor == 0.0 for m in metas):
+            return True
+    return False
+
+
+def local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
+    """True when this local computer is permitted to run `job` per assigned_machine / allowed_machines."""
+    if not isinstance(job, dict):
+        return True
+    assigned = str(job.get("assigned_machine") or "").strip()
+    allowed_names = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
+    machines: list[dict[str, Any]] = []
+    try:
+        raw = json.loads((root / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8"))
+        machines = [m for m in (raw.get("machines") or []) if isinstance(m, dict)]
+    except (OSError, ValueError, TypeError):
+        machines = []
+
+    if assigned:
+        match = next((m for m in machines if str(m.get("name") or "").strip() == assigned), None)
+        if match is not None:
+            if match.get("enabled", True) is False or match.get("execution_mode", "local") != "local":
+                return False
+        elif assigned.lower() != "local":
+            return False
+
+    if allowed_names and "all" not in {m.lower() for m in allowed_names}:
+        local_machines = [m for m in machines if m.get("execution_mode", "local") == "local"]
+        if local_machines:
+            enabled_local_names = {
+                str(m.get("name") or "").strip()
+                for m in local_machines
+                if m.get("enabled", True) is not False and str(m.get("name") or "").strip()
+            }
+            if not (enabled_local_names & set(allowed_names)):
+                return False
+        elif "local" not in {m.lower() for m in allowed_names}:
+            return False
+
+    local_entries = [m for m in machines if m.get("execution_mode", "local") == "local"]
+    if local_entries and not any(m.get("enabled", True) is not False for m in local_entries):
+        return False
+    return True
+
+
+def job_has_eligible_route(
+    root: Path,
+    job: dict[str, Any] | None = None,
+    *,
+    free_only: bool | None = None,
+    allowed_models: list[str] | None = None,
+    role: str | None = None,
+) -> bool:
+    """Authoritative check: True when at least one eligible, unheld model is ready on a permitted local machine."""
+    try:
+        from orchestrator import project_chat, project_setup
+        if job is not None and not local_machine_permitted(root, job):
+            return False
+        eff_free = job_free_only(job) if free_only is None else bool(free_only)
+        eff_allowed = (job.get("allowed_models") or None) if (allowed_models is None and isinstance(job, dict)) else (allowed_models or None)
+        eff_role = job_role(job) if role is None else role
+        ready = set(project_setup.models_ready_here(root))
+        candidates = get_prioritized_models(
+            role=eff_role,
+            allowed_models=eff_allowed,
+            free_only=eff_free,
+        )
+        checks = project_chat.load_checks()
+        return any(
+            mid in ready and not project_chat.out_of_usage(mid, checks)
+            for mid in candidates
+        )
+    except Exception:
+        return False
+
 
 def resolve_builder_model(job: dict[str, Any]) -> str:
     """Return the job's configured builder model, or fall back to planner/reviewer/prioritized builder."""

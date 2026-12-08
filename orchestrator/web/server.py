@@ -8875,7 +8875,7 @@ class UIServer(ThreadingHTTPServer):
             blocker = job["blocker"]
             if job_id in running or job.get("moved_to") or (str(root), job_id) in self._publishing_jobs \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
-                    or not blockers.is_cleared(blocker, root) or not (force or blockers.due_for_auto_resume(blocker)):
+                    or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
             claimed = False
 

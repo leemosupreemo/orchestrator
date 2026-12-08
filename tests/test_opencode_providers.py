@@ -203,9 +203,13 @@ class BlockerAndRecoveryTests(unittest.TestCase):
             root = Path(tmp)
             primary = {"label": "AI usage limit reached"}
             # Allowed model restricts to Groq only (paid/non-verified): not recommended in free_only, recommended when paid allowed.
+            groq_meta = model_registry.heuristic_classify("groq/qwen/qwen3.8-27b", "opencode")
+            img_meta = model_registry.heuristic_classify("google/gemini-2.5-flash-image", "opencode")
+            known_map = {groq_meta.id: groq_meta, img_meta.id: img_meta}
             with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
                  mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()), \
-                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"):
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"), \
+                 mock.patch("orchestrator.scripts.model_registry.get_model", side_effect=lambda mid: known_map.get(mid)):
                 free_job = {
                     "job_id": "j-free",
                     "free_only": True,
@@ -559,6 +563,118 @@ const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
         data = json.loads(res.stdout)
         self.assertTrue(data["hasSelectableRows"])
         self.assertTrue(data["disabledDuringAuth"])
+
+    def test_consistent_eligibility_across_execution_recommendations_clearance_and_auto_resume(self) -> None:
+        from types import SimpleNamespace
+        from orchestrator.scripts import model_router
+        from orchestrator.web import server as ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".orchestrator" / "config").mkdir(parents=True)
+            (root / ".orchestrator" / "jobs").mkdir(parents=True)
+            (root / ".orchestrator" / "config" / "machines.json").write_text(json.dumps({
+                "machines": [
+                    {"name": "Local Mac", "execution_mode": "local", "enabled": True},
+                    {"name": "Remote Mac", "execution_mode": "ssh", "enabled": True},
+                ]
+            }))
+            blocker = {"kind": "usage_limit", "until": time.time() + 1800, "detected_at": time.time() - 60}
+            # Job 1: assigned to Remote Mac -> ineligible locally across execution, recommendations, clearance, and auto-resume.
+            remote_job = {
+                "job_id": "j-remote",
+                "status": "human-needed",
+                "assigned_machine": "Remote Mac",
+                "free_only": False,
+                "blocker": blocker,
+            }
+            # Job 2: planning stage, local, free_only=True -> eligible only for verified-free planner-capable routes.
+            local_plan_job = {
+                "job_id": "j-plan",
+                "status": "human-needed",
+                "stage": "planning",
+                "free_only": True,
+                "blocker": blocker,
+            }
+            ui.write_json_file(root / ".orchestrator" / "jobs" / "j-remote.json", remote_job)
+            ui.write_json_file(root / ".orchestrator" / "jobs" / "j-plan.json", local_plan_job)
+
+            ready_or_free = "openrouter/google/gemma-4-31b-it:free"
+            or_meta = model_registry.heuristic_classify(ready_or_free, "opencode")
+            with mock.patch("orchestrator.project_setup.models_ready_here", return_value=[ready_or_free]), \
+                 mock.patch("orchestrator.project_chat.load_checks", return_value={}), \
+                 mock.patch("orchestrator.scripts.model_router.get_all_models", return_value=[or_meta]), \
+                 mock.patch("orchestrator.scripts.model_router.model_usable", return_value=True):
+                # Execution routing
+                self.assertFalse(model_router.job_has_eligible_route(root, remote_job))
+                self.assertTrue(model_router.job_has_eligible_route(root, local_plan_job))
+                # Blocker clearance
+                self.assertFalse(blockers.is_cleared(blocker, root, job=remote_job))
+                self.assertTrue(blockers.is_cleared(blocker, root, job=local_plan_job))
+                # Recovery recommendations (remote ineligible -> empty; local already has route -> empty)
+                self.assertEqual(
+                    opencode_providers.quota_recovery_state(remote_job, {"label": "AI usage limit reached"}, root, settings={})["unconnected_free_providers"],
+                    [],
+                )
+                self.assertEqual(
+                    opencode_providers.quota_recovery_state(local_plan_job, {"label": "AI usage limit reached"}, root, settings={}),
+                    {},
+                )
+                # Automatic resumption resumes only j-plan, never j-remote
+                started = []
+                srv = SimpleNamespace(
+                    sessions=SimpleNamespace(
+                        running_job_ids=lambda: set(),
+                        start=lambda key, title, argv, *a, **k: started.append(argv) or SimpleNamespace(),
+                    ),
+                    _publishing_jobs=set(),
+                    child_env=lambda: {},
+                    audit=mock.Mock(),
+                )
+                resumed = ui.UIServer.resume_cleared_jobs(srv, root)
+                self.assertEqual(resumed, ["j-plan"])
+
+    def test_unknown_allowed_model_not_treated_as_eligible_and_connect_uses_job_endpoint(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            primary = {"label": "AI usage limit reached"}
+            with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
+                 mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"):
+                st = opencode_providers.quota_recovery_state(
+                    {"job_id": "j-unknown", "allowed_models": ["openrouter/does-not-exist:free"], "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
+                    primary, root, settings={},
+                )
+            self.assertEqual(st["unconnected_free_providers"], [])
+
+        js_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "opencode-connect.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+(async () => {{
+  const calls = [];
+  const el = {{ hidden: false, disabled: false, innerHTML: "", querySelectorAll: () => [], onclick: null }};
+  const sandbox = {{ window: {{}}, document: {{}}, TextDecoder, URLSearchParams, console }};
+  sandbox.window = sandbox;
+  vm.runInNewContext(code, sandbox);
+  await sandbox.OpenCodeConnect.open({{
+    retryJob: "job-77",
+    api: async (path) => {{
+      calls.push(path);
+      return {{ state: {{ unconnected_free_providers: [{{ id: "openrouter", name: "OpenRouter", verified_free: true }}] }} }};
+    }},
+    formDialog: () => new Promise(() => {{}}),
+    toast: () => {{}}, route: async () => {{}}, esc: (s) => String(s || ""),
+    $: () => el,
+  }});
+  process.stdout.write(JSON.stringify({{ calls }}));
+}})();
+"""
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout)["calls"], ["jobs/job-77"])
 
 
 if __name__ == "__main__":

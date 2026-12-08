@@ -168,89 +168,6 @@ def detect_opencode_auth(*, runner: Callable[..., subprocess.CompletedProcess] |
     return found
 
 
-def _job_role(job: dict[str, Any] | None) -> str:
-    """Map a job's pending stage/status to the ModelRole used for execution eligibility."""
-    if not isinstance(job, dict):
-        return "builder"
-    explicit = str(job.get("role") or job.get("stage") or "").strip().lower()
-    if explicit in {"plan", "planning", "planner", "design", "designing", "intake", "clarifying"}:
-        return "planner"
-    if explicit in {"verify", "verifying", "verification", "final_check", "verifier"}:
-        return "verifier"
-    if explicit in {"review", "reviewing", "reviewer"}:
-        return "reviewer"
-    if explicit in {"build", "building", "debug", "debugging", "fix", "fixing", "builder"}:
-        return "builder"
-    if isinstance(job.get("outcome_verification"), dict) and job["outcome_verification"].get("state") == "running":
-        return "verifier"
-    status = str(job.get("status") or "").strip().lower()
-    if status in {"planning", "designing", "new"}:
-        return "planner"
-    if status in {"verifying"}:
-        return "verifier"
-    if status in {"reviewing", "review-needed"}:
-        return "reviewer"
-    return "builder"
-
-
-def _job_free_only(job: dict[str, Any] | None, settings: dict[str, Any] | None = None) -> bool:
-    """Preserve existing job-level cost policies rather than overwriting them with later project settings."""
-    if not isinstance(job, dict):
-        return bool((settings or {}).get("free_only") is True)
-    if "free_only" in job:
-        return bool(job["free_only"])
-    allowed = job.get("allowed_models")
-    if isinstance(allowed, list) and allowed:
-        try:
-            from orchestrator.scripts.model_registry import get_model
-            metas = [m for mid in allowed if (m := get_model(str(mid)))]
-            if metas and all(m.cost_factor == 0.0 for m in metas):
-                return True
-        except Exception:
-            pass
-    return False
-
-
-def _local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
-    """True when this local computer is permitted to run `job` per assigned_machine / allowed_machines."""
-    if not isinstance(job, dict):
-        return True
-    assigned = str(job.get("assigned_machine") or "").strip()
-    allowed_names = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
-    machines: list[dict[str, Any]] = []
-    try:
-        raw = json.loads((root / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8"))
-        machines = [m for m in (raw.get("machines") or []) if isinstance(m, dict)]
-    except (OSError, ValueError, TypeError):
-        machines = []
-
-    if assigned:
-        match = next((m for m in machines if str(m.get("name") or "").strip() == assigned), None)
-        if match is not None:
-            if match.get("enabled", True) is False or match.get("execution_mode", "local") != "local":
-                return False
-        elif assigned.lower() != "local":
-            return False
-
-    if allowed_names and "all" not in {m.lower() for m in allowed_names}:
-        local_machines = [m for m in machines if m.get("execution_mode", "local") == "local"]
-        if local_machines:
-            enabled_local_names = {
-                str(m.get("name") or "").strip()
-                for m in local_machines
-                if m.get("enabled", True) is not False and str(m.get("name") or "").strip()
-            }
-            if not (enabled_local_names & set(allowed_names)):
-                return False
-        elif "local" not in {m.lower() for m in allowed_names}:
-            return False
-
-    local_entries = [m for m in machines if m.get("execution_mode", "local") == "local"]
-    if local_entries and not any(m.get("enabled", True) is not False for m in local_entries):
-        return False
-    return True
-
-
 def provider_statuses(
     settings: dict[str, Any] | None = None,
     *,
@@ -378,8 +295,9 @@ def _provider_has_eligible_model(
                 m_id = str(raw_id or "").strip()
                 if subprovider_for_model(m_id) != pid:
                     continue
-                m = model_registry.get_model(m_id) or model_registry.heuristic_classify(m_id, "opencode")
-                matched.append(m)
+                m = model_registry.get_model(m_id)
+                if m is not None:
+                    matched.append(m)
             return any(_eligible(m) for m in matched)
 
         known = [m for m in model_registry.get_all_models() if subprovider_for_model(m.id) == pid]
@@ -586,24 +504,20 @@ def validate_provider_key(
 def has_available_route(
     root: Path,
     *,
-    free_only: bool = False,
+    job: dict[str, Any] | None = None,
+    free_only: bool | None = None,
     allowed_models: list[str] | None = None,
-    role: str = "builder",
+    role: str | None = None,
 ) -> bool:
-    """True when at least one eligible, unheld model is ready to run for this job on `root`."""
+    """Delegate to the authoritative execution router for job route eligibility."""
     try:
-        from orchestrator import project_chat, project_setup
         from orchestrator.scripts import model_router
-        ready = set(project_setup.models_ready_here(root))
-        candidates = model_router.get_prioritized_models(
-            role=role,
-            allowed_models=allowed_models or None,
+        return model_router.job_has_eligible_route(
+            root,
+            job,
             free_only=free_only,
-        )
-        checks = project_chat.load_checks()
-        return any(
-            mid in ready and not project_chat.out_of_usage(mid, checks)
-            for mid in candidates
+            allowed_models=allowed_models,
+            role=role,
         )
     except Exception:
         return False
@@ -617,7 +531,7 @@ def _recovery_alternatives(
     allowed_models: list[str] | None,
     role: str,
 ) -> list[dict[str, str]]:
-    """Reuse existing AI tool inventory to suggest non-OpenCode recovery options (e.g. local Ollama models)."""
+    """Reuse existing AI tool inventory to suggest non-OpenCode recovery options with capability checks."""
     try:
         from orchestrator import setup_checklist as checklist
         from orchestrator.scripts import model_registry, model_router
@@ -630,6 +544,7 @@ def _recovery_alternatives(
             settings,
         )
         needed = set((model_router.ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+        all_models = model_registry.get_all_models()
         out: list[dict[str, str]] = []
         for tool in inv.get("providers") or []:
             cid = str(tool.get("id") or "")
@@ -637,20 +552,23 @@ def _recovery_alternatives(
                 continue
             if free_only and tool.get("cost") != "free":
                 continue
-            if allowed_models:
-                # Only suggest a tool if at least one allowed model can run on its CLI and passes free_only/capabilities.
-                matches = []
-                for mid in allowed_models:
-                    m = model_registry.get_model(str(mid))
-                    if not m or cid not in (m.required_clis or ()):
-                        continue
-                    if free_only and m.cost_factor != 0.0:
-                        continue
-                    if needed and not (needed <= model_router.abilities(m)):
-                        continue
-                    matches.append(m)
-                if not matches:
-                    continue
+            pool = [
+                m for m in (
+                    [model_registry.get_model(str(mid)) for mid in allowed_models]
+                    if allowed_models
+                    else all_models
+                )
+                if m is not None and cid in (m.required_clis or ())
+            ]
+            has_capable = any(
+                (not free_only or m.cost_factor == 0.0)
+                and not model_registry._NOT_FOR_CODE.search(m.id)
+                and model_registry.model_usable(m)
+                and (not needed or needed <= model_router.abilities(m))
+                for m in pool
+            )
+            if not has_capable:
+                continue
             if cid == "ollama":
                 action = "ollama_models" if tool.get("installed") else "ai_settings"
                 label = "Add local Ollama models" if tool.get("installed") else "Install Ollama (local free AI)"
@@ -669,7 +587,7 @@ def quota_recovery_state(
     *,
     settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Derive canonical quota-exhaustion and provider-recommendation fields from actual remaining routes."""
+    """Derive canonical quota-exhaustion and provider-recommendation fields from execution eligibility."""
     if root is None:
         return {}
     blocker = job.get("blocker")
@@ -683,11 +601,12 @@ def quota_recovery_state(
     )
     if not is_quota:
         return {}
-    free_only = _job_free_only(job, settings)
+    from orchestrator.scripts import model_router
+    free_only = model_router.job_free_only(job, settings)
     allowed_models = job.get("allowed_models") or None
-    role = _job_role(job)
-    local_permitted = _local_machine_permitted(root, job)
-    if local_permitted and has_available_route(root, free_only=free_only, allowed_models=allowed_models, role=role):
+    role = model_router.job_role(job)
+    local_permitted = model_router.local_machine_permitted(root, job)
+    if local_permitted and has_available_route(root, job=job, free_only=free_only, allowed_models=allowed_models, role=role):
         return {}
     unconnected = (
         unconnected_free_providers(
@@ -795,18 +714,19 @@ def after_provider_connected(
     )
     remaining_blocker = ""
     if retry_job:
+        from orchestrator.scripts import model_router
         job = job_data if isinstance(job_data, dict) else {}
         if not discovery_ok or ready_models is None:
             eligible = False
             remaining_blocker = "Could not verify available models after connecting."
-        elif not _local_machine_permitted(root, job):
+        elif not model_router.local_machine_permitted(root, job):
             eligible = False
             remaining_blocker = "This job is restricted to another machine."
         else:
-            free_only = _job_free_only(job, settings)
-            role = _job_role(job)
+            free_only = model_router.job_free_only(job, settings)
+            role = model_router.job_role(job)
             allowed_models = job.get("allowed_models") or None
-            eligible = has_available_route(root, free_only=free_only, allowed_models=allowed_models, role=role)
+            eligible = has_available_route(root, job=job, free_only=free_only, allowed_models=allowed_models, role=role)
             if not eligible:
                 remaining_blocker = (
                     f"No eligible models are ready for {PROVIDER_BY_ID.get(provider, {}).get('name', provider)}."
