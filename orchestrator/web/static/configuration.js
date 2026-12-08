@@ -395,8 +395,12 @@
         const pill = sub.out_of_usage
           ? `<span class="pill attention" title="${escapeHtml(sub.hold_reason || "Out of usage")}">Out of usage</span>`
           : sub.connected
-            ? `<span class="pill done">${sub.id === "opencode-zen" ? "Included" : "Connected"}</span>`
-            : `<span class="pill muted">${escapeHtml(sub.subtitle || "Free tier")}</span>`;
+            ? sub.id === "opencode-zen"
+              ? `<span class="pill done">Included</span>`
+              : sub.ready === false
+                ? `<span class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>`
+                : `<span class="pill done">Ready</span>`
+            : `<span class="pill muted">Not connected</span>`;
         const actionBtn = sub.id === "opencode-zen"
           ? ""
           : !owner
@@ -405,8 +409,12 @@
               ? `<button type="button" class="btn small ghost" data-opencode-disconnect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Disconnect</button>`
               : `<button type="button" class="btn small primary" data-opencode-connect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Connect</button>`;
         const detectedHint = sub.detected_in_opencode && sub.id !== "opencode-zen"
-          ? `<small class="muted">Detected from OpenCode</small>`
-          : `<small class="muted">${escapeHtml(sub.subtitle || "")}</small>`;
+          ? `<small class="muted">Detected in OpenCode</small>`
+          : sub.connected && sub.source === "env"
+            ? `<small class="muted">From environment</small>`
+            : sub.subtitle
+              ? `<small class="muted">${escapeHtml(sub.subtitle)}</small>`
+              : "";
         return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
           <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong>${detectedHint}</div>
           <div class="row align-center gap-8">${pill}${actionBtn}</div>
@@ -476,7 +484,10 @@
         </section>` : ""}
         ${available ? `<section class="card configuration-card" id="ai-abilities" hidden></section>` : ""}
         ${roleAssignmentsCard(state)}
-        ${keys ? otherKeysCard(keys.filter((k) => !providers.some((p) => p.key === k.id)), state) : ""}
+        ${keys ? (() => {
+          const opencodeKeys = new Set((ai.opencode_providers || []).map((sub) => sub.setting_key).filter(Boolean));
+          return otherKeysCard(keys.filter((k) => !providers.some((p) => p.key === k.id) && !opencodeKeys.has(k.id)), state);
+        })() : ""}
         <section class="card configuration-card">
           <div class="card-h"><h2>Helpful plugins for your AI tools</h2></div>
           <div class="card-b stack">

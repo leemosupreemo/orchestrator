@@ -17,18 +17,18 @@
       }
     }
     const available = list.filter((p) => !p.connected && p.id !== "opencode-zen");
-    let chosen = provider ? list.find((p) => p.id === provider) : (available[0] || list[0]);
+    const pickerList = provider ? [] : (available.length ? available : list);
+    let chosen = provider ? list.find((p) => p.id === provider) : (pickerList[0] || list[0]);
     if (!chosen) return;
 
     const renderPicker = () => {
-      const options = (provider ? [chosen] : available.length ? available : list).map((p) => `
+      if (pickerList.length <= 1) return "";
+      const options = pickerList.map((p) => `
         <button type="button" class="btn ${p.id === chosen.id ? "primary" : ""}" data-oc-pick="${esc(p.id)}">
           ${esc(p.name)} <span class="muted">(${esc(p.subtitle || "Free tier")})</span>
         </button>
       `).join("");
-      return (!provider && (available.length > 1 || list.length > 1))
-        ? `<div class="stack gap-8"><span class="label">Choose a free provider</span><div class="row gap-8 wrap">${options}</div></div>`
-        : "";
+      return `<div class="stack gap-8"><span class="label">Choose a free provider</span><div class="row gap-8 wrap">${options}</div></div>`;
     };
 
     const renderBody = () => {
@@ -68,7 +68,7 @@
     };
 
     const dlgPromise = formDialog(
-      retryJob ? "Connect more free AI" : `Connect ${chosen.name}`,
+      (retryJob && pickerList.length > 1) ? "Connect more free AI" : `Connect ${chosen.name}`,
       `<div id="oc-connect-modal" class="stack gap-12">${renderBody()}</div>`,
       "Done",
       { cancelLabel: "Close" },
@@ -81,6 +81,12 @@
     const wireModal = () => {
       const box = $("#oc-connect-modal");
       if (!box || closed) return;
+      const outcomeMessage = (res, name) => {
+        if (res.resumed?.length) return `Connected ${name} — resuming job`;
+        if (retryJob && res.eligible === false) return `Connected ${name}, but no eligible models are ready for this job yet.`;
+        if (res.ready) return `${name} connected and ready`;
+        return `Connected ${name} (no models ready yet)`;
+      };
       const setStatus = (msg, bad = false) => {
         const st = $("#oc-connect-status");
         if (!st) return;
@@ -127,7 +133,7 @@
               method: "POST",
               body: { provider: chosen.id, api_key: apiKey, retry_job: retryJob },
             });
-            toast(res.resumed?.length ? `Connected ${chosen.name} — resuming job` : `Connected ${chosen.name}`);
+            toast(outcomeMessage(res, chosen.name), Boolean(retryJob && res.eligible === false));
             $("#dialog-cancel")?.click();
             await route();
           } catch (err) {
@@ -179,7 +185,7 @@
               method: "POST",
               body: { provider: "github-copilot", finalize: true, retry_job: retryJob },
             });
-            toast(fin.resumed?.length ? "Connected GitHub Copilot — resuming job" : "Connected GitHub Copilot");
+            toast(outcomeMessage(fin, "GitHub Copilot"), Boolean(retryJob && fin.eligible === false));
             $("#dialog-cancel")?.click();
             await route();
           } catch (err) {

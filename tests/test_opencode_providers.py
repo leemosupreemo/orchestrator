@@ -198,6 +198,185 @@ class BlockerAndRecoveryTests(unittest.TestCase):
                 self.assertTrue(st["auto_resume_enabled"])
                 self.assertEqual([p["id"] for p in st["unconnected_free_providers"]], ["openrouter"])
 
+    def test_quota_recovery_respects_allowed_models_capabilities_and_machine_eligibility(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            primary = {"label": "AI usage limit reached"}
+            # Allowed model restricts to Groq only (paid/non-verified): not recommended in free_only, recommended when paid allowed.
+            with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
+                 mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"):
+                free_job = {
+                    "job_id": "j-free",
+                    "free_only": True,
+                    "allowed_models": ["groq/qwen/qwen3.8-27b"],
+                    "blocker": {"kind": "usage_limit", "until": time.time() + 1800},
+                }
+                st_free = opencode_providers.quota_recovery_state(free_job, primary, root, settings={})
+                self.assertEqual(st_free["unconnected_free_providers"], [])
+
+                paid_job = {
+                    "job_id": "j-paid",
+                    "free_only": False,
+                    "allowed_models": ["groq/qwen/qwen3.8-27b"],
+                    "blocker": {"kind": "usage_limit", "until": time.time() + 1800},
+                }
+                st_paid = opencode_providers.quota_recovery_state(paid_job, primary, root, settings={})
+                self.assertEqual([p["id"] for p in st_paid["unconnected_free_providers"]], ["groq"])
+
+                # Non-coding (image-only) allowed model cannot unblock a builder job.
+                img_job = {
+                    "job_id": "j-img",
+                    "free_only": False,
+                    "allowed_models": ["google/gemini-2.5-flash-image"],
+                    "blocker": {"kind": "usage_limit", "until": time.time() + 1800},
+                }
+                st_img = opencode_providers.quota_recovery_state(img_job, primary, root, settings={})
+                self.assertEqual(st_img["unconnected_free_providers"], [])
+
+            # If opencode is not installed on this machine, nested OpenCode providers are not eligible.
+            with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value=None):
+                st_no_cli = opencode_providers.quota_recovery_state(
+                    {"job_id": "j-no-cli", "free_only": True, "blocker": {"kind": "usage_limit", "until": time.time() + 1800}},
+                    primary,
+                    root,
+                    settings={},
+                )
+                self.assertEqual(st_no_cli["unconnected_free_providers"], [])
+
+    def test_shared_credentials_for_google_gemini(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stored: dict[str, str] = {}
+
+            class OkResp:
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
+            opencode_providers.save_provider_key(
+                root,
+                "google",
+                "AIza-shared-test",
+                lambda _r: dict(stored),
+                lambda _r, data: stored.update(data),
+                opener=lambda req, timeout=10: OkResp(),
+            )
+            self.assertEqual(stored.get("gemini_api_key"), "AIza-shared-test")
+            statuses = {
+                p["id"]: p
+                for p in opencode_providers.provider_statuses(stored, opencode_installed=True, opencode_auth=set(), ready_models=set())
+            }
+            self.assertTrue(statuses["google"]["connected"])
+            self.assertEqual(statuses["google"]["source"], "settings")
+            self.assertFalse(statuses["google"]["ready"])
+
+    def test_after_provider_connected_without_eligible_models_does_not_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resume_called = []
+            with mock.patch("orchestrator.project_setup.refresh_ready_models"), \
+                 mock.patch("orchestrator.project_setup.models_ready_here", return_value=["groq/qwen/qwen3.8-27b"]), \
+                 mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+                outcome = opencode_providers.after_provider_connected(
+                    root,
+                    "openrouter",
+                    retry_job="j1",
+                    job_data={"free_only": True},
+                    settings={},
+                    refresh_models_fn=lambda _r: None,
+                    resume_fn=lambda: resume_called.append("called") or ["j1"],
+                )
+            self.assertTrue(outcome["connected"])
+            self.assertFalse(outcome["ready"])
+            self.assertFalse(outcome["eligible"])
+            self.assertEqual(outcome["resumed"], [])
+            self.assertEqual(resume_called, [])
+
+    def test_oauth_cancellation_and_failure_preserve_originating_context(self) -> None:
+        from orchestrator.web import server as ui
+        started = opencode_providers.start_openrouter_oauth(
+            "http://127.0.0.1:8080/api/opencode/openrouter/callback",
+            retry_job="job-42",
+            return_hash="/jobs/job-42",
+            project_root="/tmp/proj",
+        )
+        sent = []
+        fake_handler = mock.Mock()
+        fake_handler._send = lambda status, body, ctype, headers=None: sent.append((status, headers or {}))
+        fake_handler._audit = mock.Mock()
+        ui.UIHandler._handle_openrouter_oauth_callback(
+            fake_handler,
+            {"error": ["access_denied"], "state": [started["state"]]},
+        )
+        self.assertEqual(len(sent), 1)
+        status, headers = sent[0]
+        self.assertEqual(int(status), 303)
+        self.assertIn("/#/jobs/job-42?oc_error=", headers.get("Location", ""))
+
+    def test_opencode_connect_skips_picker_when_single_provider_or_preselected(self) -> None:
+        import subprocess
+        js_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "opencode-connect.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+async function runCase(opts) {{
+  let dialogTitle = "", dialogBody = "";
+  const sandbox = {{
+    window: {{}},
+    document: {{}},
+    TextDecoder,
+    URLSearchParams,
+    console,
+  }};
+  sandbox.window = sandbox;
+  vm.runInNewContext(code, sandbox);
+  const el = {{ hidden: false, disabled: false, innerHTML: "", querySelectorAll: () => [], onclick: null }};
+  await sandbox.OpenCodeConnect.open({{
+    ...opts,
+    api: async () => ({{ opencode_providers: opts.providers || [] }}),
+    formDialog: (title, body) => {{ dialogTitle = title; dialogBody = body; return new Promise(() => {{}}); }},
+    toast: () => {{}},
+    route: async () => {{}},
+    esc: (s) => String(s || ""),
+    $: () => el,
+  }});
+  return {{ dialogTitle, hasPicker: dialogBody.includes("Choose a free provider") }};
+}}
+(async () => {{
+  const single = await runCase({{
+    retryJob: "j1",
+    providers: [{{ id: "openrouter", name: "OpenRouter", subtitle: "Free tier", auth_type: "oauth_pkce", connected: false }}],
+  }});
+  const preselected = await runCase({{
+    provider: "groq",
+    providers: [
+      {{ id: "openrouter", name: "OpenRouter", subtitle: "Free tier", connected: false }},
+      {{ id: "groq", name: "Groq", subtitle: "Free tier", connected: false }},
+    ],
+  }});
+  const multi = await runCase({{
+    retryJob: "j1",
+    providers: [
+      {{ id: "openrouter", name: "OpenRouter", subtitle: "Free tier", connected: false }},
+      {{ id: "groq", name: "Groq", subtitle: "Free tier", connected: false }},
+    ],
+  }});
+  process.stdout.write(JSON.stringify({{ single, preselected, multi }}));
+}})();
+"""
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertFalse(data["single"]["hasPicker"])
+        self.assertEqual(data["single"]["dialogTitle"], "Connect OpenRouter")
+        self.assertFalse(data["preselected"]["hasPicker"])
+        self.assertEqual(data["preselected"]["dialogTitle"], "Connect Groq")
+        self.assertTrue(data["multi"]["hasPicker"])
+        self.assertEqual(data["multi"]["dialogTitle"], "Connect more free AI")
+
 
 if __name__ == "__main__":
     unittest.main()

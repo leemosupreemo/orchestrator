@@ -6837,7 +6837,7 @@ def ai_providers_state(root: Path) -> dict[str, Any]:
     # Providers whose API key was refused: left out of Ask AI, and shown here where they can be fixed.
     return {
         **state,
-        "opencode_providers": opencode_providers.provider_statuses(settings, opencode_installed=opencode_installed),
+        "opencode_providers": opencode_providers.provider_statuses(settings, root=root, opencode_installed=opencode_installed),
         "models": provider_models(),
         "models_synced": models_last_synced(),
         "problems": project_chat.provider_problems(get_all_models()),
@@ -11893,12 +11893,23 @@ class UIHandler(BaseHTTPRequestHandler):
     def _resume_cleared_jobs(self, root: Path, force: bool = False) -> list[str]:
         return self.server.resume_cleared_jobs(root, force=force)
 
-    def _after_opencode_provider_connected(self, root: Path) -> list[str]:
-        try:
-            refresh_models(root)
-        except Exception:
-            pass
-        return self._resume_cleared_jobs(root, force=True)
+    def _after_opencode_provider_connected(self, root: Path, provider: str, retry_job: str = "") -> dict[str, Any]:
+        from orchestrator import opencode_providers
+        job_data: dict[str, Any] | None = None
+        if retry_job:
+            try:
+                job_data = read_json_file(resolve_job_path(root, retry_job))
+            except Exception:
+                job_data = None
+        return opencode_providers.after_provider_connected(
+            root,
+            provider,
+            retry_job=retry_job,
+            job_data=job_data,
+            settings=read_settings(root),
+            refresh_models_fn=refresh_models,
+            resume_fn=lambda: self._resume_cleared_jobs(root, force=True),
+        )
 
     def _handle_opencode_connect(self, root: Path, body: dict[str, Any]) -> None:
         from orchestrator import opencode_providers
@@ -11925,9 +11936,10 @@ class UIHandler(BaseHTTPRequestHandler):
             if body.get("finalize") is True:
                 if "github-copilot" not in opencode_providers.detect_opencode_auth():
                     raise UIError("GitHub Copilot sign-in was not detected in OpenCode yet. Complete the device code flow first.")
-                resumed = self._after_opencode_provider_connected(root)
-                self._audit("opencode_provider_connected", provider=provider, resumed=len(resumed))
-                self._json({"ok": True, "provider": provider, "resumed": resumed, "state": ai_providers_state(root)})
+                outcome = self._after_opencode_provider_connected(root, provider, retry_job=retry_job)
+                resumed = outcome["resumed"]
+                self._audit("opencode_provider_connected", provider=provider, ready=outcome["ready"], resumed=len(resumed))
+                self._json({"ok": True, "provider": provider, **outcome, "state": ai_providers_state(root)})
                 return
             opencode_bin = shutil.which("opencode", path=tool_search_path())
             if not opencode_bin:
@@ -11947,9 +11959,10 @@ class UIHandler(BaseHTTPRequestHandler):
             opencode_providers.save_provider_key(root, provider, api_key, read_settings, write_settings)
         except ValueError as exc:
             raise UIError(str(exc)) from None
-        resumed = self._after_opencode_provider_connected(root)
-        self._audit("opencode_provider_connected", provider=provider, resumed=len(resumed))
-        self._json({"ok": True, "provider": provider, "resumed": resumed, "state": ai_providers_state(root)})
+        outcome = self._after_opencode_provider_connected(root, provider, retry_job=retry_job)
+        resumed = outcome["resumed"]
+        self._audit("opencode_provider_connected", provider=provider, ready=outcome["ready"], resumed=len(resumed))
+        self._json({"ok": True, "provider": provider, **outcome, "state": ai_providers_state(root)})
 
     def _handle_opencode_disconnect(self, root: Path, body: dict[str, Any]) -> None:
         from orchestrator import opencode_providers
@@ -11963,27 +11976,53 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _handle_openrouter_oauth_callback(self, query: dict[str, list[str]]) -> None:
         from orchestrator import opencode_providers
-        code, state = (query.get("code") or [""])[0], (query.get("state") or [""])[0]
+        code = (query.get("code") or [""])[0]
+        state = (query.get("state") or [""])[0]
+        oauth_err = (query.get("error") or [""])[0]
+        oauth_desc = (query.get("error_description") or [""])[0]
+
+        def _redirect_hash(raw_ret: str, param: str, message: str) -> None:
+            ret = raw_ret or "/config/ai"
+            if not ret.startswith("/"):
+                ret = "/" + ret.lstrip("#/")
+            sep = "&" if "?" in ret else "?"
+            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", {
+                "Location": f"/#{ret}{sep}{param}={urllib.parse.quote(message)}",
+            })
+
+        if oauth_err or not code:
+            ctx = opencode_providers.pop_openrouter_oauth_context(state)
+            msg = oauth_desc or ("OpenRouter authorization was cancelled." if oauth_err == "access_denied" or not code else f"OpenRouter authorization failed: {oauth_err}")
+            self._audit("opencode_oauth_failed", provider="openrouter", error=oauth_err or "missing_code")
+            _redirect_hash(ctx.get("return_hash") or "/config/ai", "oc_error", msg)
+            return
+
+        # Peek context before exchanging so a failed exchange still returns to the originating page/job.
+        with opencode_providers._PKCE_LOCK:
+            pending = opencode_providers._PKCE_PENDING.get(state) or {}
+            fallback_ret = str(pending.get("return_hash") or "/config/ai")
         try:
             result = opencode_providers.exchange_openrouter_code(code, state)
         except Exception as exc:
-            self._send(
-                HTTPStatus.BAD_REQUEST,
-                f"<!doctype html><html><body><h2>OpenRouter connection failed</h2><p>{html.escape(str(exc))}</p>"
-                '<p><a href="/#/config/ai">Return to Orchestrator</a></p></body></html>'.encode("utf-8"),
-                "text/html; charset=utf-8",
-            )
+            self._audit("opencode_oauth_failed", provider="openrouter", error="exchange_failed")
+            _redirect_hash(fallback_ret, "oc_error", str(exc))
             return
+
         root = Path(result["project_root"]) if result.get("project_root") else self.server.root
-        settings = read_settings(root)
-        settings["openrouter_api_key"] = result["key"]
-        write_settings(root, settings)
-        resumed = self._after_opencode_provider_connected(root)
-        self._audit("opencode_provider_connected", provider="openrouter", via="oauth", resumed=len(resumed))
-        ret = result.get("return_hash") or "/config/ai"
-        if not ret.startswith("/"):
-            ret = "/" + ret.lstrip("#/")
-        self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", {"Location": f"/#{ret}"})
+        opencode_providers.store_provider_key(root, "openrouter", result["key"], read_settings, write_settings)
+        retry_job = result.get("retry_job") or ""
+        outcome = self._after_opencode_provider_connected(root, "openrouter", retry_job=retry_job)
+        resumed = outcome["resumed"]
+        self._audit("opencode_provider_connected", provider="openrouter", via="oauth", ready=outcome["ready"], resumed=len(resumed))
+        if resumed:
+            notice = "Connected OpenRouter — resuming job"
+        elif retry_job and not outcome["eligible"]:
+            notice = "Connected OpenRouter, but no eligible models are ready for this job yet."
+        elif outcome["ready"]:
+            notice = "OpenRouter connected and ready"
+        else:
+            notice = "Connected OpenRouter (no models ready yet)"
+        _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", notice)
 
     def _launch_run(self, key: str, params: dict[str, Any], root: Path, cols: int = 110, rows: int = 32,
                     ask_about_duplicates: bool = False) -> PtySession:

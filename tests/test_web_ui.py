@@ -1916,6 +1916,42 @@ process.stdout.write(JSON.stringify({title: page.title, sub: page.sub, html: pag
         self.assertIn("Drive &lt;web&gt; apps", html)
         self.assertEqual(result["entry"], "#/config/ai")  # members can use it too
 
+    def test_ai_settings_nested_opencode_providers_dedup_keys_and_distinguish_ready(self):
+        result = self.run_configuration_script("""
+const P = globalThis.ConfigurationPages;
+const ai = {
+  checked: "October 2026",
+  any_ready: true,
+  providers: [
+    {id: "opencode", name: "OpenCode", cost_label: "Free", what: "Free models", sign_in: "Ready",
+     link: "https://opencode.ai/docs", installed: true, ready: true},
+  ],
+  opencode_providers: [
+    {id: "opencode-zen", name: "OpenCode Zen", subtitle: "Included", connected: true, ready: true},
+    {id: "openrouter", name: "OpenRouter", subtitle: "Free tier", setting_key: "openrouter_api_key", connected: true, ready: false},
+    {id: "groq", name: "Groq", subtitle: "Free tier", setting_key: "groq_api_key", connected: false, ready: false},
+    {id: "github-copilot", name: "GitHub Copilot", subtitle: "Free tier available", connected: true, ready: true, detected_in_opencode: true},
+  ],
+  plugins: [],
+};
+const page = P.render("ai", {
+  viewer: {role: "owner"},
+  ai,
+  keys: [
+    {id: "openrouter_api_key", label: "OpenRouter", saved: true, env: false},
+    {id: "groq_api_key", label: "Groq", saved: false, env: false},
+  ],
+});
+process.stdout.write(JSON.stringify({html: page.html}));
+""")
+        html = result["html"]
+        self.assertNotIn('id="api-keys"', html)
+        self.assertIn("ai-nested-providers", html)
+        self.assertIn("Not connected", html)
+        self.assertIn("Detected in OpenCode", html)
+        self.assertIn('class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>', html)
+        self.assertIn('class="pill done">Ready</span>', html)
+
     def test_ai_setup_is_a_collapsible_tool_list_with_local_install_and_fleet_status(self):
         result = self.run_configuration_script("""
 const page = globalThis.ConfigurationPages.render('ai', {

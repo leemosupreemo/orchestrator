@@ -21245,6 +21245,17 @@ async function route() {
     if (result?.stale) return;
     if (token === routeToken && current.page === r.page && current.args.join() === r.args.join()) {
       apply(result);
+      const ocError = r.query.get("oc_error");
+      const ocNotice = r.query.get("oc_notice");
+      if (ocError || ocNotice) {
+        toast(ocError || ocNotice, Boolean(ocError));
+        const cleanQuery = new URLSearchParams(r.query);
+        cleanQuery.delete("oc_error");
+        cleanQuery.delete("oc_notice");
+        const cleanPath = (location.hash.replace(/^#/, "") || "/").split("?")[0];
+        const qs = cleanQuery.toString();
+        history.replaceState(null, "", `#${cleanPath}${qs ? `?${qs}` : ""}`);
+      }
       trackWebEvent("page_viewed", { page: r.page, nav: r.nav || "" });
       if (!["home", "help"].includes(r.page)) trackWebEvent("feature_used", { feature: r.page });
       if (r.page === "file") trackKeyAction("vibe_depth", "inspect_code_or_log_file");

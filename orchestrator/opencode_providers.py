@@ -171,14 +171,23 @@ def detect_opencode_auth(*, runner: Callable[..., subprocess.CompletedProcess] |
 def provider_statuses(
     settings: dict[str, Any] | None = None,
     *,
+    root: Path | None = None,
     opencode_installed: bool | None = None,
     opencode_auth: set[str] | None = None,
     usage_holds: list[dict[str, Any]] | None = None,
+    ready_models: set[str] | list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return connection and quota status for each OpenCode sub-provider."""
+    """Return connection, readiness, and quota status for each OpenCode sub-provider."""
     settings = settings or {}
     installed = bool(_opencode_bin()) if opencode_installed is None else bool(opencode_installed)
     detected_auth = detect_opencode_auth() if opencode_auth is None else set(opencode_auth)
+    ready_set: set[str] | None = set(ready_models) if ready_models is not None else None
+    if ready_set is None and root is not None:
+        try:
+            from orchestrator import project_setup
+            ready_set = set(project_setup.models_ready_here(root))
+        except Exception:
+            ready_set = None
     holds_by_group: dict[str, dict[str, Any]] = {}
     if usage_holds is None:
         try:
@@ -211,6 +220,15 @@ def provider_statuses(
             connected = has_setting or has_env or in_opencode
             source = "settings" if has_setting else "env" if has_env else "opencode" if in_opencode else ""
 
+        if not connected:
+            ready = False
+        elif ready_set is None:
+            ready = connected
+        elif pid == "opencode-zen":
+            ready = any(m.startswith("opencode/") and subprovider_for_model(m) is None for m in ready_set)
+        else:
+            ready = any(subprovider_for_model(m) == pid for m in ready_set)
+
         hold = holds_by_group.get(p["quota_group"])
         out_of_usage = bool(hold and float(hold.get("until") or 0) > time.time())
         out.append({
@@ -225,6 +243,7 @@ def provider_statuses(
             "verified_free": bool(p.get("verified_free")),
             "key_url": p["key_url"],
             "connected": connected,
+            "ready": ready,
             "detected_in_opencode": in_opencode,
             "source": source,
             "out_of_usage": out_of_usage,
@@ -234,6 +253,53 @@ def provider_statuses(
     return out
 
 
+def _provider_has_eligible_model(
+    pid: str,
+    *,
+    free_only: bool = False,
+    allowed_models: list[str] | None = None,
+    role: str = "builder",
+    opencode_installed: bool = True,
+) -> bool:
+    """True when `pid` can realistically supply an eligible model for the job's constraints."""
+    if not opencode_installed:
+        return False
+    meta = PROVIDER_BY_ID.get(pid)
+    if not meta:
+        return False
+    if free_only and not meta.get("verified_free"):
+        return False
+    try:
+        from orchestrator.scripts import model_registry, model_router
+        needed = set((model_router.ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+
+        def _eligible(m: Any) -> bool:
+            if free_only and m.cost_factor != 0.0:
+                return False
+            if model_registry._NOT_FOR_CODE.search(m.id) or not model_registry.model_usable(m):
+                return False
+            if needed and not (needed <= model_router.abilities(m)):
+                return False
+            return True
+
+        if allowed_models:
+            matched = []
+            for raw_id in allowed_models:
+                m_id = str(raw_id or "").strip()
+                if subprovider_for_model(m_id) != pid:
+                    continue
+                m = model_registry.get_model(m_id) or model_registry.heuristic_classify(m_id, "opencode")
+                matched.append(m)
+            return any(_eligible(m) for m in matched)
+
+        known = [m for m in model_registry.get_all_models() if subprovider_for_model(m.id) == pid]
+        if known:
+            return any(_eligible(m) for m in known)
+        return True
+    except Exception:
+        return True
+
+
 def unconnected_free_providers(
     settings: dict[str, Any] | None = None,
     *,
@@ -241,19 +307,30 @@ def unconnected_free_providers(
     opencode_auth: set[str] | None = None,
     usage_holds: list[dict[str, Any]] | None = None,
     verified_only: bool = False,
+    allowed_models: list[str] | None = None,
+    role: str = "builder",
 ) -> list[dict[str, Any]]:
-    """Return free-tier OpenCode providers that are not yet connected."""
+    """Return free-tier OpenCode providers that are not yet connected and can satisfy the job."""
+    installed = bool(_opencode_bin()) if opencode_installed is None else bool(opencode_installed)
     return [
         p for p in provider_statuses(
             settings,
-            opencode_installed=opencode_installed,
+            opencode_installed=installed,
             opencode_auth=opencode_auth,
             usage_holds=usage_holds,
         )
         if p["free_tier"]
         and (not verified_only or p["verified_free"])
         and not p["connected"]
+        and not p["out_of_usage"]
         and p["id"] != "opencode-zen"
+        and _provider_has_eligible_model(
+            p["id"],
+            free_only=verified_only,
+            allowed_models=allowed_models,
+            role=role,
+            opencode_installed=installed,
+        )
     ]
 
 
@@ -298,6 +375,21 @@ def _strict_urlopen(req: urllib.request.Request, *, timeout: int = 15):
     """Open HTTPS requests with strict TLS certificate verification (never falls back to unverified SSL)."""
     ctx = ssl.create_default_context()
     return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+
+def pop_openrouter_oauth_context(state: str) -> dict[str, str]:
+    """Pop and return stored OAuth context (`retry_job`, `return_hash`, `project_root`) on failure/cancel."""
+    if not state:
+        return {"retry_job": "", "return_hash": "", "project_root": ""}
+    with _PKCE_LOCK:
+        entry = _PKCE_PENDING.pop(state, None)
+    if not isinstance(entry, dict):
+        return {"retry_job": "", "return_hash": "", "project_root": ""}
+    return {
+        "retry_job": str(entry.get("retry_job") or ""),
+        "return_hash": str(entry.get("return_hash") or ""),
+        "project_root": str(entry.get("project_root") or ""),
+    }
 
 
 def exchange_openrouter_code(
@@ -448,11 +540,17 @@ def quota_recovery_state(
     )
     if not is_quota:
         return {}
-    free_only = bool(job.get("free_only"))
+    free_only = bool(job.get("free_only") or (settings or {}).get("free_only"))
     allowed_models = job.get("allowed_models") or None
+    role = str(job.get("role") or "builder")
     if has_available_route(root, free_only=free_only, allowed_models=allowed_models):
         return {}
-    unconnected = unconnected_free_providers(settings or {}, verified_only=free_only)
+    unconnected = unconnected_free_providers(
+        settings or {},
+        verified_only=free_only,
+        allowed_models=allowed_models,
+        role=role,
+    )
     auto_resume_enabled = isinstance(blocker, dict) and blocker.get("kind") == "usage_limit" and float(blocker.get("until") or 0) > 0
     return {
         "free_ai_exhausted": True,
@@ -471,6 +569,27 @@ def quota_recovery_state(
     }
 
 
+def store_provider_key(
+    root: Path,
+    provider: str,
+    api_key: str,
+    read_settings: Callable[[Path], dict[str, Any]],
+    write_settings: Callable[[Path, dict[str, Any]], None],
+) -> None:
+    """Persist an already-validated provider key in project-scoped settings and refresh readiness."""
+    meta = PROVIDER_BY_ID.get(provider)
+    if not meta or not meta.get("setting_key"):
+        raise ValueError(f"Provider '{provider}' does not use an API key.")
+    settings = read_settings(root)
+    settings[meta["setting_key"]] = api_key
+    write_settings(root, settings)
+    try:
+        from orchestrator import project_setup
+        project_setup.refresh_ready_models(root)
+    except Exception:
+        pass
+
+
 def save_provider_key(
     root: Path,
     provider: str,
@@ -486,15 +605,48 @@ def save_provider_key(
     ok, err_msg = validate_provider_key(provider, api_key, opener=opener)
     if not ok:
         raise ValueError(err_msg)
-    meta = PROVIDER_BY_ID[provider]
-    settings = read_settings(root)
-    settings[meta["setting_key"]] = api_key
-    write_settings(root, settings)
+    store_provider_key(root, provider, api_key, read_settings, write_settings)
+
+
+def after_provider_connected(
+    root: Path,
+    provider: str,
+    *,
+    retry_job: str = "",
+    job_data: dict[str, Any] | None = None,
+    settings: dict[str, Any] | None = None,
+    refresh_models_fn: Callable[[Path], Any] | None = None,
+    resume_fn: Callable[[], list[str]] | None = None,
+) -> dict[str, Any]:
+    """Refresh model availability, verify provider readiness & job eligibility, then resume if eligible."""
+    if refresh_models_fn is not None:
+        try:
+            refresh_models_fn(root)
+        except Exception:
+            pass
     try:
         from orchestrator import project_setup
         project_setup.refresh_ready_models(root)
+        ready_models = set(project_setup.models_ready_here(root))
     except Exception:
-        pass
+        ready_models = set()
+
+    provider_ready = any(subprovider_for_model(m) == provider for m in ready_models)
+    if retry_job:
+        job = job_data if isinstance(job_data, dict) else {}
+        free_only = bool(job.get("free_only") or (settings or {}).get("free_only"))
+        allowed_models = job.get("allowed_models") or None
+        eligible = has_available_route(root, free_only=free_only, allowed_models=allowed_models)
+    else:
+        eligible = provider_ready
+
+    resumed = resume_fn() if (eligible and resume_fn is not None) else []
+    return {
+        "connected": True,
+        "ready": provider_ready,
+        "eligible": eligible,
+        "resumed": list(resumed or []),
+    }
 
 
 def disconnect_provider(
