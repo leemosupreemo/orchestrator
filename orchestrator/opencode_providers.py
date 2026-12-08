@@ -130,6 +130,11 @@ def detect_opencode_auth(*, runner: Callable[..., subprocess.CompletedProcess] |
     opencode = _opencode_bin()
     if not opencode:
         return set()
+    if runner is None:
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        oc_dir = data_home / "opencode"
+        if not (oc_dir / "auth.json").is_file() and not (oc_dir / "opencode.db").is_file():
+            return set()
     try:
         res = run(
             [opencode, "auth", "list"],

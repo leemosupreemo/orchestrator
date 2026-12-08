@@ -1235,7 +1235,10 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
 
     # 5. OpenCode CLI (Zen free models + any connected OpenRouter/Groq/Google/GitHub Copilot providers)
     from orchestrator import ai_providers
-    opencode_bin = shutil.which("opencode", path=ai_providers.tool_path())
+    try:
+        opencode_bin = shutil.which("opencode", path=ai_providers.tool_path())
+    except TypeError:
+        opencode_bin = shutil.which("opencode")
     if opencode_bin:
         before = len(discovered)
         try:

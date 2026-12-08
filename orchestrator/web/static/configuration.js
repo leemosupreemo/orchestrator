@@ -408,7 +408,7 @@
           ? `<small class="muted">Detected from OpenCode</small>`
           : `<small class="muted">${escapeHtml(sub.subtitle || "")}</small>`;
         return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
-          <div class="stack gap-2"><strong>${escapeHtml(sub.name)}</strong>${detectedHint}</div>
+          <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong>${detectedHint}</div>
           <div class="row align-center gap-8">${pill}${actionBtn}</div>
         </div>`;
       }).join("");

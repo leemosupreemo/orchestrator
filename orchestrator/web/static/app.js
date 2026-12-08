@@ -8989,22 +8989,6 @@ pages.job = async ([id]) => {
     return `You must free up space before ${actionLabel}.`;
   })();
 
-  const freeAiExhausted = Boolean(s.state?.free_ai_exhausted && !activeRun);
-  const unconnectedFree = Array.isArray(s.state?.unconnected_free_providers) ? s.state.unconnected_free_providers : [];
-  const quotaHeroTitleHtml = freeAiExhausted
-    ? `<h2 class="job-hero-title">Free AI limit reached</h2>`
-    : heroTitleHtml;
-  const quotaHeroReason = freeAiExhausted
-    ? (unconnectedFree.length
-      ? "Your job is paused. Connect another free AI provider to continue now, or wait for your limits to reset."
-      : "Your job is paused and will automatically resume when free AI becomes available. Your progress has been saved.")
-    : heroReason;
-  const quotaHeroAction = freeAiExhausted
-    ? (unconnectedFree.length
-      ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button><span class="muted">Automatically resumes when eligible AI becomes available.</span>`
-      : "")
-    : heroAction;
-
   return {
     title: cleanJobTitle,
     sub: jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
@@ -9050,11 +9034,20 @@ pages.job = async ([id]) => {
           ${toolBlockedSteps.map((step) => `<p class="job-hero-reason muted">${esc(step)}</p>`).join("")}
         </div>
         <div class="job-hero-action">${toolBlockedActions}</div>
-      </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
-        ${copyFailureBtnHtml ? `<div class="job-hero-head">${quotaHeroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
+      </section>` : (s.state?.free_ai_exhausted && !activeRun) ? `<section id="job-hero" tabindex="-1" class="job-hero tone-failed">
+        ${copyFailureBtnHtml ? `<div class="job-hero-head"><h2 class="job-hero-title">Free AI limit reached</h2>${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">
-          ${copyFailureBtnHtml ? "" : quotaHeroTitleHtml}
-          <p class="job-hero-reason">${quotaHeroReason}</p>
+          ${copyFailureBtnHtml ? "" : `<h2 class="job-hero-title">Free AI limit reached</h2>`}
+          <p class="job-hero-reason">${(s.state?.unconnected_free_providers || []).length
+            ? "Your job is paused. Connect another free AI provider to continue now, or wait for your limits to reset."
+            : "Your job is paused and will automatically resume when free AI becomes available. Your progress has been saved."}</p>
+        </div>
+        ${(s.state?.unconnected_free_providers || []).length ? `<div class="job-hero-action"><button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button><span class="muted">Automatically resumes when eligible AI becomes available.</span></div>` : ""}
+      </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
+        ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
+        <div class="job-hero-main">
+          ${copyFailureBtnHtml ? "" : heroTitleHtml}
+          <p class="job-hero-reason">${heroReason}</p>
           ${heroReasonDetails}
           ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
@@ -9071,7 +9064,7 @@ pages.job = async ([id]) => {
           ${showTaskBar ? `<div class="tasks-progress-wrap"><div class="progress-bar-container" role="progressbar" aria-label="Tasks built" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${tasksPct}"><div class="progress-bar-fill" style="width: ${tasksPct}%"></div></div><span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="job-hero-reason"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}
         </div>
-        ${quotaHeroAction && !steer?.primary ? `<div class="job-hero-action">${quotaHeroAction}</div>` : ""}
+        ${heroAction && !steer?.primary ? `<div class="job-hero-action">${heroAction}</div>` : ""}
         ${decideRoutesHtml}
         ${reviewContextHtml}
         ${steerHtml}
@@ -9172,7 +9165,7 @@ pages.job = async ([id]) => {
       view.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => btn.addEventListener("click", async () => {
         await openOpenCodeConnectModal({
           retryJob: btn.dataset.job || id,
-          providers: unconnectedFree,
+          providers: Array.isArray(s.state?.unconnected_free_providers) ? s.state.unconnected_free_providers : null,
         });
       }));
       // 1-click failover (and opt-in automatic handoff) when this computer hits a machine-local blocker.
@@ -19013,12 +19006,12 @@ function runFailureGuidance(r) {
   if (isQuotaExhausted) {
     return {
       recoveryAction: "quota",
-      title: "Free AI limit reached",
+      title: "AI usage limit reached",
       detail: "Your job is paused. Connect another free AI provider to continue now, or wait for your limits to reset.",
-      action: targetJob
-        ? `<button type="button" class="btn small primary" data-connect-more-free-ai data-job="${esc(targetJob)}">Connect more free AI</button>`
-        : `<a class="btn small primary" href="#/config/ai">Connect more free AI</a>`,
-      secondary: targetJob ? `<button type="button" class="btn small" ${act("resume", { job: targetJob })}>Retry with available AI</button>` : "",
+      action: targetJob ? `<button type="button" class="btn small primary" ${act("resume", { job: targetJob })}>Retry with available AI</button>` : "",
+      secondary: targetJob
+        ? `<button type="button" class="btn small" data-connect-more-free-ai data-job="${esc(targetJob)}">Connect more free AI</button>`
+        : `<a class="btn small" href="#/config/ai">Connect more free AI</a>`,
     };
   }
 
