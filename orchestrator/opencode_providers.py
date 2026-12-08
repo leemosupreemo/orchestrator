@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import shutil
+import ssl
 import subprocess
 import threading
 import time
@@ -33,6 +34,7 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "quota_group": "opencode-zen",
         "model_prefixes": ("opencode/",),
         "free_tier": True,
+        "verified_free": True,
         "key_url": "https://opencode.ai/docs",
     },
     {
@@ -45,6 +47,7 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "quota_group": "openrouter",
         "model_prefixes": ("openrouter/",),
         "free_tier": True,
+        "verified_free": True,
         "key_url": "https://openrouter.ai/keys",
     },
     {
@@ -57,6 +60,7 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "quota_group": "groq",
         "model_prefixes": ("groq/",),
         "free_tier": True,
+        "verified_free": False,
         "key_url": "https://console.groq.com/keys",
     },
     {
@@ -70,6 +74,7 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "quota_group": "google",
         "model_prefixes": ("google/",),
         "free_tier": True,
+        "verified_free": False,
         "key_url": "https://aistudio.google.com/apikey",
     },
     {
@@ -82,6 +87,7 @@ OPENCODE_PROVIDERS: list[dict[str, Any]] = [
         "quota_group": "github-copilot",
         "model_prefixes": ("github-copilot/",),
         "free_tier": True,
+        "verified_free": False,
         "key_url": "https://github.com/login/device",
     },
 ]
@@ -216,6 +222,7 @@ def provider_statuses(
             "setting_key": setting_key,
             "quota_group": p["quota_group"],
             "free_tier": p["free_tier"],
+            "verified_free": bool(p.get("verified_free")),
             "key_url": p["key_url"],
             "connected": connected,
             "detected_in_opencode": in_opencode,
@@ -233,6 +240,7 @@ def unconnected_free_providers(
     opencode_installed: bool | None = None,
     opencode_auth: set[str] | None = None,
     usage_holds: list[dict[str, Any]] | None = None,
+    verified_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Return free-tier OpenCode providers that are not yet connected."""
     return [
@@ -242,7 +250,10 @@ def unconnected_free_providers(
             opencode_auth=opencode_auth,
             usage_holds=usage_holds,
         )
-        if p["free_tier"] and not p["connected"] and p["id"] != "opencode-zen"
+        if p["free_tier"]
+        and (not verified_only or p["verified_free"])
+        and not p["connected"]
+        and p["id"] != "opencode-zen"
     ]
 
 
@@ -283,6 +294,12 @@ def start_openrouter_oauth(
     return {"auth_url": auth_url, "state": state}
 
 
+def _strict_urlopen(req: urllib.request.Request, *, timeout: int = 15):
+    """Open HTTPS requests with strict TLS certificate verification (never falls back to unverified SSL)."""
+    ctx = ssl.create_default_context()
+    return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+
 def exchange_openrouter_code(
     code: str,
     state: str,
@@ -308,14 +325,15 @@ def exchange_openrouter_code(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    if opener is None:
-        from orchestrator.scripts.model_registry import urlopen_with_ssl_fallback
-        open_fn = urlopen_with_ssl_fallback
-    else:
-        open_fn = opener
+    open_fn = opener or _strict_urlopen
     try:
         with open_fn(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+    except ssl.SSLError as exc:
+        raise RuntimeError(
+            f"TLS certificate verification failed while contacting OpenRouter ({exc}). "
+            "Check your system/Python CA certificates and try again."
+        ) from exc
     except urllib.error.HTTPError as exc:
         body = ""
         try:
@@ -347,11 +365,7 @@ def validate_provider_key(
     key = str(api_key or "").strip()
     if not key:
         return False, "Enter an API key."
-    if opener is None:
-        from orchestrator.scripts.model_registry import urlopen_with_ssl_fallback
-        open_fn = urlopen_with_ssl_fallback
-    else:
-        open_fn = opener
+    open_fn = opener or _strict_urlopen
     if provider_id == "openrouter":
         req = urllib.request.Request(
             "https://openrouter.ai/api/v1/auth/key",
@@ -374,9 +388,153 @@ def validate_provider_key(
             if 200 <= getattr(resp, "status", 200) < 300:
                 return True, ""
             return False, "Provider returned an unexpected status."
+    except ssl.SSLError as exc:
+        return False, (
+            f"TLS certificate verification failed ({exc}). "
+            "Check your system/Python CA certificates and try again."
+        )
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             return False, "That API key was rejected (invalid or revoked)."
         return False, f"Provider check failed (HTTP {exc.code})."
     except Exception as exc:
         return False, f"Could not reach provider to verify key: {exc}"
+
+
+def has_available_route(
+    root: Path,
+    *,
+    free_only: bool = False,
+    allowed_models: list[str] | None = None,
+) -> bool:
+    """True when at least one eligible, unheld model is ready to run for this job on `root`."""
+    try:
+        from orchestrator import project_chat, project_setup
+        from orchestrator.scripts import model_router
+        ready = set(project_setup.models_ready_here(root))
+        candidates = model_router.get_prioritized_models(
+            role="builder",
+            allowed_models=allowed_models or None,
+            free_only=free_only,
+        )
+        checks = project_chat.load_checks()
+        return any(
+            mid in ready and not project_chat.out_of_usage(mid, checks)
+            for mid in candidates
+        )
+    except Exception:
+        return False
+
+
+def quota_recovery_state(
+    job: dict[str, Any],
+    primary_state: dict[str, Any],
+    root: Path | None,
+    *,
+    settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Derive canonical quota-exhaustion and provider-recommendation fields from actual remaining routes."""
+    if root is None:
+        return {}
+    blocker = job.get("blocker")
+    err_text = str(job.get("last_error") or "")
+    is_quota = (
+        primary_state.get("label") == "AI usage limit reached"
+        or (isinstance(blocker, dict) and blocker.get("kind") == "usage_limit")
+        or any(
+            i.get("title") in ("AI usage limit reached", "No free AI models available")
+            for i in (primary_state.get("issues") or [])
+        )
+    )
+    if not is_quota:
+        return {}
+    free_only = bool(job.get("free_only"))
+    allowed_models = job.get("allowed_models") or None
+    if has_available_route(root, free_only=free_only, allowed_models=allowed_models):
+        return {}
+    unconnected = unconnected_free_providers(settings or {}, verified_only=free_only)
+    auto_resume_enabled = isinstance(blocker, dict) and blocker.get("kind") == "usage_limit" and float(blocker.get("until") or 0) > 0
+    return {
+        "free_ai_exhausted": True,
+        "auto_resume_enabled": auto_resume_enabled,
+        "unconnected_free_providers": [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "subtitle": p["subtitle"],
+                "auth_type": p["auth_type"],
+                "key_url": p["key_url"],
+                "verified_free": p["verified_free"],
+            }
+            for p in unconnected
+        ],
+    }
+
+
+def save_provider_key(
+    root: Path,
+    provider: str,
+    api_key: str,
+    read_settings: Callable[[Path], dict[str, Any]],
+    write_settings: Callable[[Path, dict[str, Any]], None],
+    *,
+    opener: Callable[..., Any] | None = None,
+) -> None:
+    """Validate and save a provider key strictly in project-scoped settings (never mutates process-wide os.environ)."""
+    if provider not in PROVIDER_BY_ID or not PROVIDER_BY_ID[provider].get("setting_key"):
+        raise ValueError(f"Provider '{provider}' does not use an API key.")
+    ok, err_msg = validate_provider_key(provider, api_key, opener=opener)
+    if not ok:
+        raise ValueError(err_msg)
+    meta = PROVIDER_BY_ID[provider]
+    settings = read_settings(root)
+    settings[meta["setting_key"]] = api_key
+    write_settings(root, settings)
+    try:
+        from orchestrator import project_setup
+        project_setup.refresh_ready_models(root)
+    except Exception:
+        pass
+
+
+def disconnect_provider(
+    root: Path,
+    provider: str,
+    read_settings: Callable[[Path], dict[str, Any]],
+    write_settings: Callable[[Path, dict[str, Any]], None],
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> None:
+    """Disconnect a provider from project settings and OpenCode auth, verifying removal before returning."""
+    if provider not in PROVIDER_BY_ID or provider == "opencode-zen":
+        raise ValueError(f"Unknown or built-in provider: {provider}")
+    meta = PROVIDER_BY_ID[provider]
+    opencode_bin = _opencode_bin()
+    if opencode_bin and provider in detect_opencode_auth(runner=runner):
+        run = runner or subprocess.run
+        try:
+            res = run(
+                [opencode_bin, "auth", "logout", provider],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+                env={**os.environ, "PATH": ai_providers.tool_path()},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Could not log out of {meta['name']} in OpenCode: {exc}") from exc
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip()
+            raise RuntimeError(f"OpenCode failed to disconnect {meta['name']}: {detail or f'exit code {res.returncode}'}")
+        if provider in detect_opencode_auth(runner=runner):
+            raise RuntimeError(f"{meta['name']} is still authenticated in OpenCode after logout.")
+    if meta.get("setting_key"):
+        settings = read_settings(root)
+        if meta["setting_key"] in settings:
+            settings.pop(meta["setting_key"], None)
+            write_settings(root, settings)
+    try:
+        from orchestrator import project_setup
+        project_setup.refresh_ready_models(root)
+    except Exception:
+        pass

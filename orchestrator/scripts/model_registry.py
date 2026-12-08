@@ -922,17 +922,14 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
     if "flash" in m_id or "turbo" in m_id:
         caps.append(ModelCapability.SPEED)
         
-    # Cost factor (rough guess)
+    # Cost factor: only structurally zero-cost models (local Ollama or explicit :free / -free endpoints)
+    # are verified free. Providers with a "free tier" (Groq, Google AI Studio, GitHub Copilot) may still
+    # incur charges depending on account billing, so they are NOT marked cost_factor == 0.0.
     if (
         family == "ollama"
         or "-free" in m_id
         or m_id.endswith(":free")
         or m_id.endswith("free")
-        or (family == "opencode" and (
-            m_id.startswith("groq/")
-            or m_id.startswith("github-copilot/")
-            or (m_id.startswith("google/") and ("flash" in m_id or "gemma" in m_id))
-        ))
     ):
         cost = 0.0
     else:

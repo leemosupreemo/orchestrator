@@ -196,7 +196,17 @@ def is_cleared(blocker: dict[str, Any], root: Path) -> bool | None:
         return not (dirty_files(root) & set(blocker.get("files") or []))
     if kind == "usage_limit":
         until = float(blocker.get("until") or 0)
-        return time.time() >= until if until > 0 else False
+        if until > 0 and time.time() >= until:
+            return True
+        try:
+            from orchestrator import opencode_providers
+            return opencode_providers.has_available_route(
+                root,
+                free_only=bool(blocker.get("free_only")),
+                allowed_models=blocker.get("allowed_models") or None,
+            )
+        except Exception:
+            return False
     return None
 
 
