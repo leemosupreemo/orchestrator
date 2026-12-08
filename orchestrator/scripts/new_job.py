@@ -543,6 +543,57 @@ def existing_job_raw_input(job: dict | None, fallback_feedback: str = "") -> str
     return ""
 
 
+def build_targeted_correction_prompt(
+    plan: dict[str, Any],
+    *,
+    tc_problems: list[str] | None = None,
+    unowned_reqs: list[dict] | None = None,
+) -> str:
+    """Build a compact, problem-scoped correction prompt without resending the full spec or codebase context."""
+    compact_tasks = [
+        {"index": i + 1, "title": t.get("title", ""), "files": (t.get("likely_files") or [])[:5]}
+        for i, t in enumerate(plan.get("tasks") or [])
+        if isinstance(t, dict)
+    ]
+    sections: list[str] = [
+        "### TARGETED PLAN CORRECTION ###",
+        "Fix ONLY the specific validation issue(s) below. Return ONLY a JSON patch object containing the updated field(s) — do NOT regenerate the entire plan.",
+        "### RELEVANT PLAN CONTEXT ###\n" + json.dumps({
+            "title": plan.get("title", ""),
+            "acceptance_criteria": plan.get("acceptance_criteria") or [],
+            "tasks": compact_tasks,
+            **({"test_cases": plan.get("test_cases") or []} if tc_problems else {}),
+            **({"stories": plan.get("stories") or []} if unowned_reqs else {}),
+        }, indent=2),
+    ]
+    if unowned_reqs:
+        req_lines = "\n".join(f"- {r.get('id')}: {r.get('text')}" for r in unowned_reqs[:8])
+        sections.append(
+            "### UNCOVERED REQUIREMENTS ###\nAssign each requirement below to a story (`stories`) or task without dropping existing requirements:\n"
+            + req_lines
+        )
+    if tc_problems:
+        sections.append(
+            "### TEST CASES REQUIRED ###\n"
+            + "\n".join(tc_problems)
+            + "\n\nReturn `{\"test_cases\": [...]}` covering every criterion above. Schema:\n"
+            + tc.TEST_CASE_SCHEMA
+        )
+    return "\n\n".join(sections) + "\n"
+
+
+def apply_targeted_plan_patch(plan: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically apply a targeted JSON patch onto `plan` while preserving unaffected sections."""
+    updated = dict(plan)
+    if isinstance(patch.get("test_cases"), list) and patch["test_cases"]:
+        updated["test_cases"] = patch["test_cases"]
+    if isinstance(patch.get("stories"), list) and patch["stories"]:
+        updated["stories"] = patch["stories"]
+    if isinstance(patch.get("tasks"), list) and patch["tasks"] and len(patch["tasks"]) >= len(plan.get("tasks") or []):
+        updated["tasks"] = patch["tasks"]
+    return updated
+
+
 def main(args_override: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("job_type", choices=["bug", "feature", "design", "coverage", "quick"])
@@ -1123,9 +1174,11 @@ def main(args_override: list[str] | None = None) -> None:
             elif use_two_pass:
                 print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
             initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
+            active_job_id = (existing_job or {}).get("job_id")
             llm_raw_output, actual_planner, sid = run_llm(
                 planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
-                job_type=args.job_type, response_problem=initial_check if use_two_pass else None,
+                job_type=args.job_type, job_id=active_job_id,
+                response_problem=initial_check if use_two_pass else None,
             )
             llm_sessions.append({"id": sid, "model": actual_planner})
 
@@ -1236,7 +1289,7 @@ def main(args_override: list[str] | None = None) -> None:
                         active_template = spec_prompt_template if is_pass_a_only else prompt_template
                         recursive_input = f"{active_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
                         try:
-                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=spec_or_plan_problem if use_two_pass else None)
+                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=spec_or_plan_problem if use_two_pass else None)
                             llm_sessions.append({"id": sid, "model": actual_planner})
                             llm_output = extract_json_block(new_llm_raw_output)
                             raw_parsed = json.loads(llm_output, strict=False)
@@ -1286,7 +1339,7 @@ def main(args_override: list[str] | None = None) -> None:
                 if clarification_history and not asked_so_far:
                     pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
                 pass_b_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
-                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=execution_plan_problem if use_two_pass else None)
+                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None)
                 llm_sessions.append({"id": sid, "model": actual_planner})
                 llm_output = extract_json_block(llm_raw_output)
                 try:
@@ -1369,27 +1422,50 @@ def main(args_override: list[str] | None = None) -> None:
                     replan_blocks.append(slice_check.replan_request(slice_problems))
 
                 if replan_blocks:
-                    combined_feedback = "\n\n".join(replan_blocks)
-                    retry_input = (
-                        f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
-                        f"### YOUR PREVIOUS PLAN ###\n{llm_output}\n\n{combined_feedback}"
-                    )
-                    try:
-                        retry_raw, actual_planner, retry_sid = run_llm(
-                            planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
-                            job_type=args.job_type, response_problem=strict_plan_check,
+                    is_targeted = not size_reasons and not slice_problems
+                    if is_targeted:
+                        retry_input = build_targeted_correction_prompt(
+                            plan, tc_problems=tc_problems, unowned_reqs=unowned_reqs,
                         )
-                        llm_sessions.append({"id": retry_sid, "model": actual_planner})
-                        llm_output = extract_json_block(retry_raw)
-                        plan = normalize_plan_dict(
-                            json.loads(llm_output, strict=False),
-                            default_title=title_input,
-                            default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
-                            job_type=args.job_type,
+                        patch_problem = lambda payload: (
+                            "" if isinstance(payload, dict) and any(k in payload for k in ("test_cases", "stories", "tasks"))
+                            else "Return a JSON object with `test_cases` and/or `stories`."
                         )
-                        plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
-                    except Exception as e:
-                        print(f"\033[1;91m      - Plan quality re-plan failed: {e}\033[0m")
+                        try:
+                            retry_raw, actual_planner, retry_sid = run_llm(
+                                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                                job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner,
+                                response_problem=patch_problem,
+                            )
+                            llm_sessions.append({"id": retry_sid, "model": actual_planner})
+                            patch = json.loads(extract_json_block(retry_raw), strict=False)
+                            plan = apply_targeted_plan_patch(plan, patch)
+                            plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
+                        except Exception as e:
+                            print(f"\033[1;91m      - Targeted plan correction failed: {e}\033[0m")
+                    else:
+                        combined_feedback = "\n\n".join(replan_blocks)
+                        retry_input = (
+                            f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
+                            f"### YOUR PREVIOUS PLAN ###\n{llm_output}\n\n{combined_feedback}"
+                        )
+                        try:
+                            retry_raw, actual_planner, retry_sid = run_llm(
+                                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                                job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner,
+                                response_problem=strict_plan_check,
+                            )
+                            llm_sessions.append({"id": retry_sid, "model": actual_planner})
+                            llm_output = extract_json_block(retry_raw)
+                            plan = normalize_plan_dict(
+                                json.loads(llm_output, strict=False),
+                                default_title=title_input,
+                                default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
+                                job_type=args.job_type,
+                            )
+                            plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
+                        except Exception as e:
+                            print(f"\033[1;91m      - Plan quality re-plan failed: {e}\033[0m")
 
                 if needs_test_cases:
                     remaining_tc = tc.plan_problems(plan)
@@ -1483,7 +1559,7 @@ def main(args_override: list[str] | None = None) -> None:
                 recursive_input = (f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{llm_output}\n\n{feedback}\n\n"
                                    "Please update the plan JSON to address the architect's feedback while fulfilling the original request.")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
-                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, response_problem=strict_plan_check)
+                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=strict_plan_check)
                 llm_sessions.append({"id": sid, "model": used})
                 try:
                     output = extract_json_block(raw)

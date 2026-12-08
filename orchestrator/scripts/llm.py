@@ -238,14 +238,97 @@ def _find_job_file(job_id: str | None, cwd: Path | str | None = None) -> Path | 
     return None
 
 
+_FILE_PATH_RE = re.compile(r"\b([A-Za-z0-9_.\-/]+/[A-Za-z0-9_.\-]+\.(?:py|swift|js|ts|tsx|jsx|json|md|yml|yaml|sql|sh))\b")
+
+
+def _workspace_identity(cwd: Path | str | None) -> tuple[str, str]:
+    """Return (resolved_workspace_path, short_git_rev) for checkpoint scoping and invalidation."""
+    if not cwd:
+        return "", ""
+    try:
+        ws = str(Path(cwd).resolve())
+    except OSError:
+        ws = str(cwd)
+    rev = ""
+    try:
+        res = subprocess.run(["git", "-C", ws, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=2)
+        if res.returncode == 0:
+            rev = (res.stdout or "").strip()
+    except Exception:
+        rev = ""
+    return ws, rev
+
+
+def _dirty_workspace_files(cwd: Path | str | None) -> set[str]:
+    if not cwd:
+        return set()
+    try:
+        res = subprocess.run(["git", "-C", str(cwd), "status", "--porcelain"], capture_output=True, text=True, timeout=2)
+        if res.returncode != 0:
+            return set()
+        return {ln[3:].strip().strip('"') for ln in (res.stdout or "").splitlines() if len(ln) > 3}
+    except Exception:
+        return set()
+
+
+def _extract_structured_from_output(raw_output: str | None, findings: list[str] | None) -> dict[str, list[str]]:
+    """Extract structured files, confirmed findings, decisions, and unresolved questions without an LLM call."""
+    files: list[str] = []
+    confirmed: list[str] = []
+    decisions: list[str] = []
+    questions: list[str] = []
+
+    def _add(target: list[str], items: object, limit: int = 8) -> None:
+        if isinstance(items, str):
+            items = [items]
+        if not isinstance(items, list):
+            return
+        for item in items:
+            s = str(item or "").strip()
+            if s and s not in target:
+                target.append(s[:220])
+                if len(target) >= limit:
+                    break
+
+    for f in (findings or []):
+        s = str(f or "").strip()
+        if s:
+            _add(confirmed, s, limit=8)
+            for m in _FILE_PATH_RE.findall(s):
+                _add(files, m, limit=12)
+
+    if raw_output:
+        try:
+            parsed = json.loads(extract_json_block(raw_output), strict=False)
+            if isinstance(parsed, dict):
+                _add(confirmed, parsed.get("research_findings") or parsed.get("findings") or parsed.get("root_cause"), limit=8)
+                _add(decisions, parsed.get("decisions") or parsed.get("selected_approach"), limit=6)
+                _add(questions, parsed.get("unresolved_questions") or parsed.get("open_questions") or parsed.get("clarification_question"), limit=6)
+                for t in (parsed.get("tasks") or []):
+                    if isinstance(t, dict):
+                        _add(files, t.get("likely_files") or [], limit=12)
+        except Exception:
+            pass
+
+    return {
+        "files_inspected": files,
+        "confirmed_findings": confirmed,
+        "decisions": decisions,
+        "unresolved_questions": questions,
+    }
+
+
 def _persist_handoff_checkpoint(
     job_id: str | None,
     cwd: Path | str | None = None,
     *,
     failed_attempt: tuple[str, str] | None = None,
     findings: list[str] | None = None,
+    succeeded_model: str | None = None,
+    role: str | None = None,
+    raw_output: str | None = None,
 ) -> None:
-    """Persist failed attempts and streamed investigation findings onto the job record for cross-run continuity."""
+    """Persist structured investigation findings, decisions, and failed attempts onto the job record."""
     job_path = _find_job_file(job_id, cwd)
     if not job_path:
         return
@@ -256,6 +339,11 @@ def _persist_handoff_checkpoint(
         cp = job_data.get("handoff_checkpoint")
         if not isinstance(cp, dict):
             cp = {}
+        ws, rev = _workspace_identity(cwd)
+        if ws:
+            cp["workspace"] = ws
+        if rev:
+            cp["git_revision"] = rev
         if failed_attempt:
             mid, reason = failed_attempt
             attempts = [a for a in (cp.get("failed_attempts") or []) if isinstance(a, dict)]
@@ -263,6 +351,19 @@ def _persist_handoff_checkpoint(
             if not attempts or attempts[-1] != entry:
                 attempts.append(entry)
             cp["failed_attempts"] = attempts[-6:]
+        if succeeded_model:
+            cp["last_success_model"] = succeeded_model
+            if role:
+                cp["last_success_role"] = role
+        extracted = _extract_structured_from_output(raw_output, findings)
+        for key, limit in (("files_inspected", 12), ("confirmed_findings", 8), ("decisions", 6), ("unresolved_questions", 6)):
+            vals = extracted.get(key) or []
+            if vals:
+                existing = [str(x) for x in (cp.get(key) or []) if str(x).strip()]
+                for v in vals:
+                    if v not in existing:
+                        existing.append(v)
+                cp[key] = existing[-limit:]
         if findings:
             existing = [str(x) for x in (cp.get("findings") or []) if str(x).strip()]
             for f in findings:
@@ -282,7 +383,7 @@ def build_handoff(
     job_id: str | None = None,
     edits_files: bool = True,
 ) -> str:
-    """Build a compact, provider-independent handoff block across any model fallback or resumed run."""
+    """Build a compact, provider-independent handoff block across fallbacks, corrections, verification, and resume."""
     job_data: dict = {}
     job_path = _find_job_file(job_id, cwd)
     if job_path:
@@ -300,18 +401,27 @@ def build_handoff(
         if isinstance(a, dict) and a.get("model")
     ]
     all_errors = list(dict.fromkeys([*prior_persisted, *attempt_errors]))
-    if not all_errors:
+    has_structured = any(cp.get(k) for k in ("confirmed_findings", "findings", "files_inspected", "decisions", "unresolved_questions"))
+    if not all_errors and not has_structured:
         return ""
 
+    cur_ws, cur_rev = _workspace_identity(cwd)
+    cp_ws = str(cp.get("workspace") or "")
+    cp_rev = str(cp.get("git_revision") or "")
+    workspace_mismatch = bool(cp_ws and cur_ws and cp_ws != cur_ws)
+    rev_changed = bool(cp_rev and cur_rev and cp_rev != cur_rev)
+    dirty_files = _dirty_workspace_files(cwd)
+
     header = "### HANDOFF ###" if edits_files else "### PRIOR ATTEMPT CONTEXT ###"
-    lines = [
-        f"\n\n{header}",
-        f"Another model ({all_errors[0][0]}) was doing this task and stopped partway ({all_errors[0][1]}).",
-    ]
-    if len(all_errors) > 1:
-        lines.append("Subsequent failed attempt(s):")
-        for mid, reason in all_errors[1:][-3:]:
-            lines.append(f"- {mid}: {reason}")
+    lines = [f"\n\n{header}"]
+    if all_errors:
+        lines.append(f"Another model ({all_errors[0][0]}) was doing this task and stopped partway ({all_errors[0][1]}).")
+        if len(all_errors) > 1:
+            lines.append("Failed approaches (do not repeat):")
+            for mid, reason in all_errors[1:][-3:]:
+                lines.append(f"- {mid}: {reason}")
+    elif cp.get("last_success_model"):
+        lines.append(f"Continuing from prior {cp.get('last_success_role') or 'stage'} work by {cp['last_success_model']}.")
 
     if job_data:
         tasks = (job_data.get("plan") or {}).get("tasks") or []
@@ -329,12 +439,28 @@ def build_handoff(
                 lines.append("Remaining tasks: " + "; ".join(remaining_titles))
         if job_data.get("test_status"):
             lines.append(f"Latest test status: {job_data['test_status']}")
-        findings = str((job_data.get("plan") or {}).get("research_findings") or "").strip()
-        if findings:
-            lines.append(f"Prior research findings: {findings[:400]}")
-        cp_findings = [str(f) for f in (cp.get("findings") or []) if str(f).strip()][:5]
-        if cp_findings:
-            lines.append("Observed activity before stopping:\n- " + "\n- ".join(cp_findings))
+
+        if not workspace_mismatch:
+            inspected = [str(f) for f in (cp.get("files_inspected") or []) if str(f).strip()][:8]
+            if inspected:
+                annotated = [
+                    f"{f} (stale — changed since checkpoint)" if (rev_changed or f in dirty_files) else f
+                    for f in inspected
+                ]
+                lines.append("Files/symbols inspected:\n- " + "\n- ".join(annotated))
+            confirmed = [str(f) for f in (cp.get("confirmed_findings") or cp.get("findings") or []) if str(f).strip()][:6]
+            if confirmed:
+                stale_tag = " [stale: git revision changed — re-verify]" if rev_changed else ""
+                lines.append(f"Prior model notes (unverified — confirm before relying on them){stale_tag}:\n- " + "\n- ".join(confirmed))
+            decisions = [str(d) for d in (cp.get("decisions") or []) if str(d).strip()][:4]
+            if decisions:
+                lines.append("Decisions made:\n- " + "\n- ".join(decisions))
+            questions = [str(q) for q in (cp.get("unresolved_questions") or []) if str(q).strip()][:4]
+            if questions:
+                lines.append("Unresolved questions:\n- " + "\n- ".join(questions))
+        else:
+            lines.append("Prior workspace-specific file findings were invalidated because the workspace changed.")
+
         try:
             from orchestrator import acceptance
             ac_items = acceptance.criteria(job_data, limit=None)
@@ -490,7 +616,7 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None) -> tuple[str, str, str]:
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer."""
     from orchestrator.project_chat import PROBE
     requested_allowlist = allowed_models
@@ -522,12 +648,30 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         **({"avoid_family": avoid_family} if avoid_family else {}),
     )
     
-    # Ensure the requested primary model is tried first
+    # Ensure the requested primary model (or preferred_model from a preceding successful step) is tried first
     if primary_id in attempts:
         attempts.remove(primary_id)
         attempts.insert(0, primary_id)
     elif not allowed_models or substituted:
         attempts.insert(0, primary_id)
+
+    if preferred_model:
+        pref_resolved = get_model(preferred_model)
+        pref_id = pref_resolved.id if pref_resolved else preferred_model
+        if pref_id in attempts:
+            attempts.remove(pref_id)
+            attempts.insert(0, pref_id)
+
+    ws_id, _ = _workspace_identity(cwd)
+    if prompt != PROBE and attempts:
+        cooldowns = AttemptAudit.recent_cooldowns(
+            LOGS_DIR / "model-attempts.jsonl", attempts, workspace=ws_id or None,
+        )
+        if cooldowns:
+            active_attempts = [mid for mid in attempts if mid not in cooldowns]
+            cooled_attempts = [mid for mid in attempts if mid in cooldowns]
+            if active_attempts:
+                attempts = active_attempts + cooled_attempts
 
     if response_problem:
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
@@ -550,7 +694,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         except Exception:
             ready = []  # Availability checks for shadow recommendations are advisory.
         audit = AttemptAudit(LOGS_DIR / "model-attempts.jsonl", role, job_type, ready,
-                             job_id=job_id, requested_model=model)
+                             job_id=job_id, requested_model=model, workspace=ws_id or None)
 
     def report(result: str) -> None:
         if audit:
@@ -674,8 +818,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             except Exception:
                 pass
 
-            # Return the full raw output so callers can see research/thoughts
+            # Return the full raw output so callers see research/thoughts
             report("response_accepted")
+            if job_id:
+                _persist_handoff_checkpoint(
+                    job_id, cwd, succeeded_model=current_model, role=role,
+                    findings=captured_findings, raw_output=raw_output,
+                )
             if audit:
                 audit.finish(current_model)
             return raw_output, current_model, actual_session_id
