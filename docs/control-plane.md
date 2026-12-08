@@ -139,7 +139,7 @@ Needs the Blaze plan (Cloud Functions) and Firestore enabled on the project.
 
 ```bash
 cd cloud/functions && python3.12 -m venv venv && ./venv/bin/pip install -r requirements.txt && cd ../..
-firebase deploy --only firestore:rules,functions:control-plane,hosting
+firebase deploy --only firestore:rules,functions:control-plane,hosting --project swift-orch-web-20260923
 ```
 
 The Python venv must be built with Python 3.12 (the function's runtime): the CLI runs `python3.12` from it.
@@ -148,7 +148,7 @@ To update only the hosted web app, use `python3 scripts/republish.py` rather tha
 
 ```bash
 # once per project: delete old function images so they don't accrue storage charges
-firebase functions:artifacts:setpolicy --location us-central1 --days 1 --force
+firebase functions:artifacts:setpolicy --location us-central1 --days 1 --force --project swift-orch-web-20260923
 ```
 
 Optional: Firestore TTL policies on the `pairings`, `enrollments` and `rate_limits` collections' `expire_at` field sweep old codes, enrollment tokens and counters. Expired ones are refused (or ignored) either way.

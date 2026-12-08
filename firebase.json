@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "swift-orch-web-20260923",
     "public": "orchestrator/web/static",
     "ignore": [
       "firebase.json",

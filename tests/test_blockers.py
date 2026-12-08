@@ -122,19 +122,20 @@ class AutoResumeTests(unittest.TestCase):
             "Last error: error: Individual quota reached. Resets in 18m3s."
         )
         self.assertEqual(detected["kind"], "usage_limit")
-        self.assertFalse(blockers.is_cleared(detected, root))
-        self.assertTrue(any("resumes by itself" in s for s in blockers.steps(detected, root)))
+        with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+            self.assertFalse(blockers.is_cleared(detected, root))
+            self.assertTrue(any("resumes by itself" in s for s in blockers.steps(detected, root)))
 
-        waiting = {**detected, "detected_at": time.time(), "until": time.time() + 600}
-        ready = {**detected, "detected_at": time.time() - 1200, "until": time.time() - 10}
-        ui.write_json_file(jobs_dir / "wait.json", {"status": "human-needed", "blocker": waiting})
-        ui.write_json_file(jobs_dir / "ready.json", {"status": "human-needed", "blocker": ready})
-        started = []
-        server = SimpleNamespace(
-            sessions=SimpleNamespace(running_job_ids=lambda: set(),
-                                     start=lambda key, title, argv, *a, **k: started.append((key, argv)) or SimpleNamespace()),
-            _publishing_jobs=set(), child_env=lambda: {}, audit=mock.Mock())
-        self.assertEqual(ui.UIServer.resume_cleared_jobs(server, root), ["ready"])
+            waiting = {**detected, "detected_at": time.time(), "until": time.time() + 600}
+            ready = {**detected, "detected_at": time.time() - 1200, "until": time.time() - 10}
+            ui.write_json_file(jobs_dir / "wait.json", {"status": "human-needed", "blocker": waiting})
+            ui.write_json_file(jobs_dir / "ready.json", {"status": "human-needed", "blocker": ready})
+            started = []
+            server = SimpleNamespace(
+                sessions=SimpleNamespace(running_job_ids=lambda: set(),
+                                         start=lambda key, title, argv, *a, **k: started.append((key, argv)) or SimpleNamespace()),
+                _publishing_jobs=set(), child_env=lambda: {}, audit=mock.Mock())
+            self.assertEqual(ui.UIServer.resume_cleared_jobs(server, root), ["ready"])
         self.assertEqual([key for key, _ in started], ["resume"])
         server.audit.record.assert_called_once_with("blocked_job_resumed", "Orchestrator", ip="server", job="ready", blocker="usage_limit")
 

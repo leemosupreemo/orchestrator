@@ -83,6 +83,14 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
     if not project:
         out("Can't deploy: .firebaserc needs a valid default Firebase project.")
         return 2
+    if (root / "firebase.json").exists():
+        site = gate.hosting_site(root)
+        if not site:
+            out("Can't deploy: firebase.json needs hosting.site pinned to the Firebase project.")
+            return 2
+        if site != project:
+            out(f"Can't deploy: firebase.json hosting.site ({site}) does not match .firebaserc default project ({project}).")
+            return 2
     command = [*gate.DEPLOY_COMMAND, "--project", project]
     out(f"Deploying: {' '.join(command)}")
     deployed = run(command, cwd=str(root), check=False)

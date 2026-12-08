@@ -158,6 +158,30 @@ class RepublishScriptTests(unittest.TestCase):
                     self.assertEqual((code, repo.deployed), (2, []))
                     self.assertIn("valid default Firebase project", text)
 
+    def test_firebase_json_site_must_be_pinned_and_match_project(self):
+        with Throwaway() as repo:
+            config = repo.root / "firebase.json"
+            for body in ('{"hosting": {"public": "orchestrator/web/static"}}', '{"hosting": {"site": ""}}'):
+                with self.subTest(body=body):
+                    config.write_text(body)
+                    code, text = repo.run()
+                    self.assertEqual((code, repo.deployed), (2, []))
+                    self.assertIn("hosting.site pinned", text)
+            config.write_text('{"hosting": {"site": "thirteen-a5760"}}')
+            code, text = repo.run()
+            self.assertEqual((code, repo.deployed), (2, []))
+            self.assertIn("does not match", text)
+            config.write_text('{"hosting": {"site": "demo-project"}}')
+            code, text = repo.run()
+            self.assertEqual(code, 0, text)
+            self.assertEqual(repo.deployed, ["deploy --only hosting --non-interactive --project demo-project"])
+
+    def test_repo_hosting_config_pins_swift_orchestrator_project(self):
+        from orchestrator import account
+        self.assertEqual(account.FIREBASE_PROJECT_ID, "swift-orch-web-20260923")
+        self.assertEqual(gate.hosting_project(ROOT), account.FIREBASE_PROJECT_ID)
+        self.assertEqual(gate.hosting_site(ROOT), account.FIREBASE_PROJECT_ID)
+
     def test_a_new_failing_test_blocks_the_deploy_and_names_it(self):
         with Throwaway(passing=False) as repo:
             code, text = repo.run()

@@ -130,6 +130,16 @@ def hosting_project(root: Path) -> str:
     return project if isinstance(project, str) and re.fullmatch(r"[a-z][a-z0-9-]*", project) else ""
 
 
+def hosting_site(root: Path) -> str:
+    """The Hosting site pinned in firebase.json, so bare `firebase deploy` cannot hit another project's site."""
+    try:
+        hosting = json.loads((root / "firebase.json").read_text(encoding="utf-8"))["hosting"]
+        site = hosting["site"] if isinstance(hosting, dict) else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return site if isinstance(site, str) and re.fullmatch(r"[a-z][a-z0-9-]*", site) else ""
+
+
 def served_count(url: str, symbol: str, fetch: Callable[[str], str] | None = None) -> int:
     """How many times `symbol` appears in the hosted app.js: the check that the new version is what visitors get."""
     def get(address: str) -> str:
