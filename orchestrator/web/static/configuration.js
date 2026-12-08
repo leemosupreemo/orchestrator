@@ -389,6 +389,34 @@
       ? `<span class="pill muted" title="Hands its changes to Orchestrator to apply, so there is nothing to approve">Plan-first</span>`
       : owner ? `<label class="yolo-switch" title="On: changes files without asking, so jobs run unattended. Off: asks first, and a job can stop to wait."><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>YOLO</span></label>`
       : `<span class="pill ${p.auto_approve ? "done" : "muted"}">${p.auto_approve ? "YOLO on" : "YOLO off"}</span>`;
+    const opencodeNestedHtml = (p) => {
+      if (p.id !== "opencode" || !Array.isArray(ai.opencode_providers) || !ai.opencode_providers.length) return "";
+      const rows = ai.opencode_providers.map((sub) => {
+        const pill = sub.out_of_usage
+          ? `<span class="pill attention" title="${escapeHtml(sub.hold_reason || "Out of usage")}">Out of usage</span>`
+          : sub.connected
+            ? `<span class="pill done">${sub.id === "opencode-zen" ? "Included" : "Connected"}</span>`
+            : `<span class="pill muted">${escapeHtml(sub.subtitle || "Free tier")}</span>`;
+        const actionBtn = sub.id === "opencode-zen"
+          ? ""
+          : !owner
+            ? ""
+            : sub.connected
+              ? `<button type="button" class="btn small ghost" data-opencode-disconnect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Disconnect</button>`
+              : `<button type="button" class="btn small primary" data-opencode-connect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Connect</button>`;
+        const detectedHint = sub.detected_in_opencode && sub.id !== "opencode-zen"
+          ? `<small class="muted">Detected from OpenCode</small>`
+          : `<small class="muted">${escapeHtml(sub.subtitle || "")}</small>`;
+        return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
+          <div class="stack gap-2"><strong>${escapeHtml(sub.name)}</strong>${detectedHint}</div>
+          <div class="row align-center gap-8">${pill}${actionBtn}</div>
+        </div>`;
+      }).join("");
+      return `<div class="ai-nested-providers stack gap-8">
+        <p class="muted">Connect additional providers to increase your free AI capacity.</p>
+        ${rows}
+      </div>`;
+    };
     const toolRow = (p) => `<details class="ai-tool" data-provider="${escapeHtml(p.id)}">
         <summary><span class="ai-tool-title"><span class="ai-tool-name">${escapeHtml(p.name)}</span>${p.deprecated ? `<span class="pill attention" title="${escapeHtml(p.deprecation || '')}">Legacy · use Antigravity</span>` : ""}${modelCount(p)}</span>${status(p)}${yolo(p)}<span class="ai-tool-cost">${escapeHtml(p.cost_label)}</span></summary>
         <div class="ai-tool-details stack">
@@ -398,6 +426,7 @@
             : p.can_connect && owner ? `<p class="muted">${p.installed ? "Sign in" : "Installs it, then signs you in"} through your browser. No terminal needed.</p><div><button type="button" class="btn small primary" data-ai-connect="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Connect</button></div>`
             : !p.installed ? owner ? `<p class="muted">Install this tool on the computer running Orchestrator.</p><div><button type="button" class="btn small primary ai-install-button" data-ai-install="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Install here</button></div>` : `<p class="muted">Ask the owner to install this tool on the computer running Orchestrator.</p>`
             : p.deprecated ? "" : `<p class="muted">${escapeHtml(p.sign_in)}</p>`}
+          ${opencodeNestedHtml(p)}
           ${p.id === "ollama" && p.installed && owner ? `<div><button type="button" class="btn small primary" data-ollama-models>Download &amp; manage local models</button></div>` : ""}
           ${keyOf(p) ? apiKeyRow(keyOf(p), state) : ""}
           <div class="row between align-center"><a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Official instructions ↗</a>${owner && p.installed ? `<button type="button" class="btn small danger" data-ai-uninstall="${escapeHtml(p.id)}" data-ai-name="${escapeHtml(p.name)}">Uninstall</button>` : ""}</div>

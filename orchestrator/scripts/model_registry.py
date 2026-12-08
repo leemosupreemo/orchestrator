@@ -923,7 +923,17 @@ def heuristic_classify(model_id: str, family: str) -> ModelMetadata:
         caps.append(ModelCapability.SPEED)
         
     # Cost factor (rough guess)
-    if family == "ollama" or "-free" in m_id or m_id.endswith("free"):
+    if (
+        family == "ollama"
+        or "-free" in m_id
+        or m_id.endswith(":free")
+        or m_id.endswith("free")
+        or (family == "opencode" and (
+            m_id.startswith("groq/")
+            or m_id.startswith("github-copilot/")
+            or (m_id.startswith("google/") and ("flash" in m_id or "gemma" in m_id))
+        ))
+    ):
         cost = 0.0
     else:
         cost = 1.0
@@ -1223,13 +1233,25 @@ def discover_from_sources_with_details(keys: dict[str, str] | None = None) -> Di
         except Exception as e:
             details.append(f"Ollama Cloud: failed ({e}).")
 
-    # 5. OpenCode CLI
-    if shutil.which("opencode"):
+    # 5. OpenCode CLI (Zen free models + any connected OpenRouter/Groq/Google/GitHub Copilot providers)
+    from orchestrator import ai_providers
+    opencode_bin = shutil.which("opencode", path=ai_providers.tool_path())
+    if opencode_bin:
         before = len(discovered)
         try:
-            res = subprocess.run(["opencode", "models"], capture_output=True, text=True, timeout=5)
+            oc_env = {**os.environ, "PATH": ai_providers.tool_path()}
+            for env_name in ("OPENROUTER_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+                if val := api_key(env_name):
+                    oc_env[env_name] = val
+            if oc_env.get("GEMINI_API_KEY") and not oc_env.get("GOOGLE_GENERATIVE_AI_API_KEY"):
+                oc_env["GOOGLE_GENERATIVE_AI_API_KEY"] = oc_env["GEMINI_API_KEY"]
+            res = subprocess.run([opencode_bin, "models", "--standalone"], capture_output=True, text=True, timeout=10, env=oc_env)
+            if res.returncode != 0:
+                res = subprocess.run([opencode_bin, "models"], capture_output=True, text=True, timeout=5, env=oc_env)
             if res.returncode == 0:
                 for mid in parse_opencode_models_output(res.stdout):
+                    if mid.startswith("ollama/"):
+                        continue  # Ollama models are discovered in step 4 with edit=False
                     discovered.append(heuristic_classify(mid, "opencode"))
                 details.append(f"OpenCode CLI: found {len(discovered) - before} model(s).")
             else:

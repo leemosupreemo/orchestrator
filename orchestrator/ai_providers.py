@@ -90,7 +90,10 @@ def tool_path(base: str | None = None) -> str:
     override = os.environ.get("ORCHESTRATOR_TOOL_DIRS")
     dirs = [d for d in override.split(os.pathsep) if d] if override is not None else [str(d if d.is_absolute() else Path.home() / d) for d in TOOL_DIRS]
     return os.pathsep.join(parts + [d for d in dirs if d not in parts])
-API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("key")]  # (setting, label, environment variable)
+API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("key")] + [
+    ("openrouter_api_key", "OpenRouter", "OPENROUTER_API_KEY"),
+    ("groq_api_key", "Groq", "GROQ_API_KEY"),
+]  # (setting, label, environment variable)
 
 # Providers the orchestrator runs with an explicit flag that auto-accepts all tool / permission requests
 # ("yolo"), so they never stall mid-job waiting for a human to approve a tool call:

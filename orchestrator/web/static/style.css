@@ -3204,6 +3204,8 @@ dialog h2 {
 }
 .ai-tool-details { padding: 0 var(--container-pad-x) var(--space-4); font-size: var(--type-body); }
 .ai-tool-details > p { margin: 0; }
+.ai-nested-providers { padding: var(--space-3) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.ai-nested-provider { padding: var(--space-2) 0; }
 .ai-ready-note { color: var(--ok); }
 .ai-empty-group { padding: var(--space-4) var(--container-pad-x); font-size: var(--type-body); }
 .ai-machine-status-list { display: flex; flex-direction: column; }

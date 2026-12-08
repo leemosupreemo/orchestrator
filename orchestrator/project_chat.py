@@ -195,9 +195,11 @@ def record_check(model: str, ok: bool, reason: str = "", now: float | None = Non
 
 def _family_of(model_id: str) -> str:
     try:
+        from orchestrator import opencode_providers
         from orchestrator.scripts.model_registry import get_model
         m = get_model(model_id)
-        return str(m.family) if m and m.family else ""
+        family = str(m.family) if m and m.family else ""
+        return opencode_providers.quota_group_of(model_id, family)
     except Exception:
         return ""
 

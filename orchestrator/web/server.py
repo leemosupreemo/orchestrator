@@ -1083,6 +1083,32 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                     "reason": "No eligible free AI models are currently available to fix this plan. Wait for usage to reset or configure another AI tool.",
                     "next": {"action": "resume", "label": "Retry with available AI"},
                 }
+        if root is not None:
+            err_text = str(job.get("last_error") or "")
+            is_quota = (
+                res.get("label") == "AI usage limit reached"
+                or bool(re.search(r"out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage", err_text, re.I))
+            )
+            if is_quota:
+                try:
+                    from orchestrator import opencode_providers
+                    unconnected = opencode_providers.unconnected_free_providers(read_settings(root))
+                    res = {
+                        **res,
+                        "free_ai_exhausted": True,
+                        "unconnected_free_providers": [
+                            {
+                                "id": p["id"],
+                                "name": p["name"],
+                                "subtitle": p["subtitle"],
+                                "auth_type": p["auth_type"],
+                                "key_url": p["key_url"],
+                            }
+                            for p in unconnected
+                        ],
+                    }
+                except Exception:
+                    pass
     return res
 
 
@@ -6817,17 +6843,23 @@ def refresh_models(root: Path) -> dict[str, Any]:
 
 def ai_providers_state(root: Path) -> dict[str, Any]:
     """The Add an AI page: every provider, free first, with what's installed and signed in here."""
-    from orchestrator import ai_providers
+    from orchestrator import ai_providers, opencode_providers
     from orchestrator import setup_checklist as checklist
     search = tool_search_path()
     ready = set(checklist.ready_llm_providers({}))  # cached briefly: signing-in checks run the tools
     from orchestrator.scripts.model_registry import get_all_models, models_last_synced
     settings = read_settings(root)
+    opencode_installed = shutil.which("opencode", path=search) is not None
     state = ai_providers.with_status(lambda cli: shutil.which(cli, path=search) is not None, lambda cli: cli in ready,
                                      checklist.saved_api_keys(settings), settings)
     # Providers whose API key was refused: left out of Ask AI, and shown here where they can be fixed.
-    return {**state, "models": provider_models(), "models_synced": models_last_synced(),
-            "problems": project_chat.provider_problems(get_all_models())}
+    return {
+        **state,
+        "opencode_providers": opencode_providers.provider_statuses(settings, opencode_installed=opencode_installed),
+        "models": provider_models(),
+        "models_synced": models_last_synced(),
+        "problems": project_chat.provider_problems(get_all_models()),
+    }
 
 
 def ai_machine_statuses(root: Path) -> dict[str, Any]:
@@ -9471,6 +9503,9 @@ class UIHandler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if method in ("POST", "DELETE") and origin and not self._origin_allowed(origin):
                 raise UIError("Unexpected request origin", HTTPStatus.FORBIDDEN)
+            if method == "GET" and url.path == "/api/opencode/openrouter/callback":
+                self._handle_openrouter_oauth_callback(query)
+                return
             if method == "GET" and not url.path.startswith("/api/"):
                 self._static(url.path, query)
                 return
@@ -11424,6 +11459,12 @@ class UIHandler(BaseHTTPRequestHandler):
             self._require_owner("check AI setup on secondary computers")
             self._body()
             self._json({"task": self.server.tasks.start(lambda: ai_machine_statuses(root))}, HTTPStatus.ACCEPTED)
+        elif method == "POST" and parts == ["ai-providers", "opencode", "connect"]:
+            self._require_owner("connect an OpenCode AI provider")
+            self._handle_opencode_connect(root, self._body())
+        elif method == "POST" and parts == ["ai-providers", "opencode", "disconnect"]:
+            self._require_owner("disconnect an OpenCode AI provider")
+            self._handle_opencode_disconnect(root, self._body())
         elif method == "GET" and parts == ["config"]:
             state = {**config_state(root), "sign_ins": self._sign_ins_view()}
             if self._is_owner():
@@ -11867,6 +11908,152 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _resume_cleared_jobs(self, root: Path, force: bool = False) -> list[str]:
         return self.server.resume_cleared_jobs(root, force=force)
+
+    def _auto_resume_after_provider_connect(self, root: Path, target_job: str = "") -> list[str]:
+        """Refresh OpenCode models/readiness and automatically resume quota-paused jobs."""
+        try:
+            refresh_models(root)
+        except Exception:
+            try:
+                project_setup.refresh_ready_models(root)
+            except Exception:
+                pass
+        resumed: list[str] = []
+        running = set(self.server.sessions.running_job_ids())
+        candidates: list[str] = []
+        if target_job and target_job not in running:
+            candidates.append(target_job)
+        else:
+            for job in list_jobs(root):
+                jid = str(job.get("id") or "")
+                if not jid or jid in running:
+                    continue
+                st = job.get("state") or {}
+                err = str(job.get("last_error") or "")
+                is_quota = (
+                    st.get("label") == "AI usage limit reached"
+                    or bool(re.search(r"out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage", err, re.I))
+                )
+                if is_quota and (st.get("group") == "needs_you" or st.get("tone") == "failed"):
+                    candidates.append(jid)
+        for jid in candidates:
+            try:
+                self._launch_run("resume", {"job": jid}, root)
+                resumed.append(jid)
+            except UIError:
+                pass
+        return resumed
+
+    def _handle_opencode_connect(self, root: Path, body: dict[str, Any]) -> None:
+        from orchestrator import opencode_providers
+        provider = _choice(body, "provider", ["openrouter", "groq", "google", "github-copilot"])
+        retry_job = _text(body, "retry_job", limit=120)
+        return_hash = _text(body, "return_hash", limit=240)
+        mode = _text(body, "mode", limit=40)
+        api_key = _text(body, "api_key", limit=2000)
+
+        if provider == "openrouter" and mode == "oauth" and not api_key:
+            host = self.headers.get("Host") or f"127.0.0.1:{self.server.server_address[1]}"
+            origin = self.headers.get("Origin") or f"http://{host}"
+            callback_url = f"{origin.rstrip('/')}/api/opencode/openrouter/callback"
+            oauth = opencode_providers.start_openrouter_oauth(
+                callback_url,
+                retry_job=retry_job,
+                return_hash=return_hash or (f"/jobs/{retry_job}" if retry_job else "/config/ai"),
+                project_root=str(root),
+            )
+            self._audit("opencode_oauth_started", provider=provider)
+            self._json({"auth_url": oauth["auth_url"]})
+            return
+
+        if provider == "github-copilot":
+            if body.get("finalize") is True:
+                if "github-copilot" not in opencode_providers.detect_opencode_auth():
+                    raise UIError("GitHub Copilot sign-in was not detected in OpenCode yet. Complete the device code flow first.")
+                resumed = self._auto_resume_after_provider_connect(root, target_job=retry_job)
+                self._audit("opencode_provider_connected", provider=provider, resumed=len(resumed))
+                self._json({"ok": True, "provider": provider, "resumed": resumed, "state": ai_providers_state(root)})
+                return
+            opencode_bin = shutil.which("opencode", path=tool_search_path())
+            if not opencode_bin:
+                raise UIError("OpenCode is not installed on this computer yet.")
+            env = self.server.child_env()
+            session = self.server.sessions.start(
+                "opencode_connect",
+                "Connect GitHub Copilot",
+                [opencode_bin, "auth", "login", "github-copilot"],
+                root,
+                env,
+                cols=110,
+                rows=32,
+            )
+            self._audit("opencode_device_auth_started", provider=provider)
+            self._json({"run": session.summary()}, HTTPStatus.ACCEPTED)
+            return
+
+        if not api_key:
+            raise UIError("Enter an API key.")
+        ok, err_msg = opencode_providers.validate_provider_key(provider, api_key)
+        if not ok:
+            raise UIError(err_msg)
+        meta = opencode_providers.PROVIDER_BY_ID[provider]
+        settings = read_settings(root)
+        settings[meta["setting_key"]] = api_key
+        write_settings(root, settings)
+        if meta.get("env_var"):
+            os.environ[meta["env_var"]] = api_key
+        if meta.get("alt_env_var"):
+            os.environ[meta["alt_env_var"]] = api_key
+        resumed = self._auto_resume_after_provider_connect(root, target_job=retry_job)
+        self._audit("opencode_provider_connected", provider=provider, resumed=len(resumed))
+        self._json({"ok": True, "provider": provider, "resumed": resumed, "state": ai_providers_state(root)})
+
+    def _handle_opencode_disconnect(self, root: Path, body: dict[str, Any]) -> None:
+        from orchestrator import opencode_providers
+        provider = _choice(body, "provider", ["openrouter", "groq", "google", "github-copilot"])
+        meta = opencode_providers.PROVIDER_BY_ID[provider]
+        settings = read_settings(root)
+        if meta.get("setting_key"):
+            settings.pop(meta["setting_key"], None)
+            write_settings(root, settings)
+        if meta.get("env_var"):
+            os.environ.pop(meta["env_var"], None)
+        if meta.get("alt_env_var"):
+            os.environ.pop(meta["alt_env_var"], None)
+        opencode_bin = shutil.which("opencode", path=tool_search_path())
+        if opencode_bin:
+            try:
+                subprocess.run([opencode_bin, "auth", "logout", provider], capture_output=True, text=True, timeout=5, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self._audit("opencode_provider_disconnected", provider=provider)
+        self._json({"ok": True, "provider": provider, "state": ai_providers_state(root)})
+
+    def _handle_openrouter_oauth_callback(self, query: dict[str, list[str]]) -> None:
+        from orchestrator import opencode_providers
+        code = (query.get("code") or [""])[0]
+        state = (query.get("state") or [""])[0]
+        try:
+            result = opencode_providers.exchange_openrouter_code(code, state)
+        except Exception as exc:
+            self._send(
+                HTTPStatus.BAD_REQUEST,
+                f"<!doctype html><html><body><h2>OpenRouter connection failed</h2><p>{html.escape(str(exc))}</p>"
+                '<p><a href="/#/config/ai">Return to Orchestrator</a></p></body></html>'.encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+            return
+        root = Path(result["project_root"]) if result.get("project_root") else self.server.root
+        settings = read_settings(root)
+        settings["openrouter_api_key"] = result["key"]
+        write_settings(root, settings)
+        os.environ["OPENROUTER_API_KEY"] = result["key"]
+        resumed = self._auto_resume_after_provider_connect(root, target_job=result.get("retry_job") or "")
+        self._audit("opencode_provider_connected", provider="openrouter", via="oauth", resumed=len(resumed))
+        ret = result.get("return_hash") or "/config/ai"
+        if not ret.startswith("/"):
+            ret = "/" + ret.lstrip("#/")
+        self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", {"Location": f"/#{ret}"})
 
     def _launch_run(self, key: str, params: dict[str, Any], root: Path, cols: int = 110, rows: int = 32,
                     ask_about_duplicates: bool = False) -> PtySession:

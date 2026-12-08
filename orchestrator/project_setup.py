@@ -66,16 +66,27 @@ def _atomic_json(path: Path, data: Any) -> None:
 def models_ready_here(root: Path) -> list[str]:
     """The models this computer can run right now: its tool ready as the AI tools page counts it (signed in, or an API key
     saved), the model offered, and not image-only. An installed tool nobody has signed in to doesn't count."""
-    from orchestrator import ai_providers, setup_checklist as checklist
+    from orchestrator import ai_providers, opencode_providers, setup_checklist as checklist
     from orchestrator.scripts.model_registry import CLI_ALIASES, get_all_models, runnable_here
     try:
         settings = json.loads((root / ".orchestrator/config/settings.json").read_text())
     except (OSError, ValueError):
         settings = {}
-    keys = checklist.saved_api_keys(settings if isinstance(settings, dict) else {})
+    settings_dict = settings if isinstance(settings, dict) else {}
+    keys = checklist.saved_api_keys(settings_dict)
     ready = set(checklist.ready_llm_providers({})) | {p["cli"] for p in ai_providers.PROVIDERS if p.get("key") in keys}
     ready_cli = lambda cli: any(name in ready for name in CLI_ALIASES.get(cli, (cli,)))
-    return [m.id for m in get_all_models() if runnable_here(m) and all(ready_cli(cli) for cli in m.required_clis)]
+    connected_oc = {
+        p["id"]
+        for p in opencode_providers.provider_statuses(settings_dict, opencode_installed=("opencode" in ready))
+        if p["connected"]
+    }
+    def _oc_ready(m: Any) -> bool:
+        if "opencode" not in (m.required_clis or ()):
+            return True
+        sub = opencode_providers.subprovider_for_model(m.id)
+        return sub is None or sub in connected_oc
+    return [m.id for m in get_all_models() if runnable_here(m) and all(ready_cli(cli) for cli in m.required_clis) and _oc_ready(m)]
 
 
 def update_ready_models(root: Path, machines: list[dict[str, Any]]) -> bool:

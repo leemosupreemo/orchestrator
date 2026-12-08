@@ -998,12 +998,16 @@ def get_llm_env() -> dict[str, str]:
                 "codex_api_key": "CODEX_API_KEY",
                 "openai_api_key": "OPENAI_API_KEY",
                 "ollama_api_key": "OLLAMA_API_KEY",
-                "ollama_host": "OLLAMA_HOST"
+                "ollama_host": "OLLAMA_HOST",
+                "openrouter_api_key": "OPENROUTER_API_KEY",
+                "groq_api_key": "GROQ_API_KEY",
             }
             
             for s_key, e_var in key_map.items():
                 if e_var not in env and settings.get(s_key):
                     env[e_var] = settings[s_key]
+            if "GOOGLE_GENERATIVE_AI_API_KEY" not in env and env.get("GEMINI_API_KEY"):
+                env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
     except:
         pass
 
