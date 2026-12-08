@@ -197,6 +197,7 @@
           <strong>API key</strong>
           <span class="configuration-status">${escapeHtml(statusLabel(key))}</span>
           ${key.id === "ollama_api_key" ? `<small>Host URL: ${escapeHtml(state.ollama_host || "Default local Ollama host")}</small>` : ""}
+          ${key.id === "gemini_api_key" ? `<small class="muted">Shared with OpenCode (Google Gemini)</small>` : ""}
         </div>
         <div class="row">
           <button type="button" class="btn small" data-config-action="key-set" data-id="${escapeHtml(key.id)}" data-label="${escapeHtml(key.label)}">${key.saved ? "Replace" : "Set"}</button>
@@ -390,38 +391,45 @@
       : owner ? `<label class="yolo-switch" title="On: changes files without asking, so jobs run unattended. Off: asks first, and a job can stop to wait."><input type="checkbox" role="switch" data-yolo-cli="${escapeHtml(p.cli)}"${p.auto_approve ? " checked" : ""}><span>YOLO</span></label>`
       : `<span class="pill ${p.auto_approve ? "done" : "muted"}">${p.auto_approve ? "YOLO on" : "YOLO off"}</span>`;
     const opencodeNestedHtml = (p) => {
-      if (p.id !== "opencode" || !Array.isArray(ai.opencode_providers) || !ai.opencode_providers.length) return "";
+      if (p.id !== "opencode" || !p.installed || !Array.isArray(ai.opencode_providers) || !ai.opencode_providers.length) return "";
       const rows = ai.opencode_providers.map((sub) => {
         const pill = sub.out_of_usage
-          ? `<span class="pill attention" title="${escapeHtml(sub.hold_reason || "Out of usage")}">Out of usage</span>`
+          ? `<span class="pill attention" title="${escapeHtml(sub.hold_reason || "Limit reached")}">Limit reached</span>`
           : sub.connected
-            ? sub.id === "opencode-zen"
-              ? `<span class="pill done">Included</span>`
-              : sub.ready === false
-                ? `<span class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>`
-                : `<span class="pill done">Ready</span>`
+            ? sub.ready === true
+              ? `<span class="pill done">${sub.id === "opencode-zen" ? "Included · Ready" : "Ready"}</span>`
+              : sub.ready === null
+                ? `<span class="pill attention" title="Could not verify ready models">Readiness unknown</span>`
+                : `<span class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>`
             : `<span class="pill muted">Not connected</span>`;
-        const actionBtn = sub.id === "opencode-zen"
+        const canDisconnect = sub.connected && sub.id !== "opencode-zen" && sub.source !== "env";
+        const actionBtn = !owner || sub.id === "opencode-zen"
           ? ""
-          : !owner
-            ? ""
+          : canDisconnect
+            ? `<button type="button" class="btn small ghost" data-opencode-disconnect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}"${sub.shared_with?.length ? ` data-opencode-shared="1"` : ""}>Disconnect</button>`
             : sub.connected
-              ? `<button type="button" class="btn small ghost" data-opencode-disconnect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Disconnect</button>`
+              ? ""
               : `<button type="button" class="btn small primary" data-opencode-connect="${escapeHtml(sub.id)}" data-opencode-name="${escapeHtml(sub.name)}">Connect</button>`;
-        const detectedHint = sub.detected_in_opencode && sub.id !== "opencode-zen"
-          ? `<small class="muted">Detected in OpenCode</small>`
-          : sub.connected && sub.source === "env"
-            ? `<small class="muted">From environment</small>`
-            : sub.subtitle
-              ? `<small class="muted">${escapeHtml(sub.subtitle)}</small>`
-              : "";
+        const scopeHint = sub.connected
+          ? sub.id === "opencode-zen"
+            ? "Included with OpenCode"
+            : sub.source === "env"
+              ? `Environment variable (${sub.env_var || "env"})`
+              : sub.source === "opencode" || sub.detected_in_opencode
+                ? "Computer-level (OpenCode)"
+                : sub.shared_with?.length
+                  ? "Project credential · shared with Gemini CLI"
+                  : "Project credential"
+          : sub.verified_free
+            ? "Free :free models"
+            : (sub.subtitle || "Free tier (account-dependent)");
         return `<div class="ai-nested-provider row between align-center gap-8" data-opencode-provider="${escapeHtml(sub.id)}">
-          <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong>${detectedHint}</div>
+          <div class="stack gap-4"><strong>${escapeHtml(sub.name)}</strong><small class="muted">${escapeHtml(scopeHint)}</small></div>
           <div class="row align-center gap-8">${pill}${actionBtn}</div>
         </div>`;
       }).join("");
       return `<div class="ai-nested-providers stack gap-8">
-        <p class="muted">Connect additional providers to increase your free AI capacity.</p>
+        <p class="muted">Connect additional providers to expand your free AI capacity.</p>
         ${rows}
       </div>`;
     };
@@ -589,11 +597,10 @@
     const on = state.free_only === true;
     return `<section class="card configuration-card" id="free-only" data-owner-only>
           <div class="card-h"><h2>Use free AI only</h2>
-            <button type="button" class="btn small" data-config-action="free-only-toggle" data-enabled="${on ? "1" : "0"}">${on ? "Turn off" : "Turn on"}</button></div>
+            <label class="yolo-switch"><input type="checkbox" role="switch" data-free-only-toggle${on ? " checked" : ""}><span>${on ? "On" : "Off"}</span></label></div>
           <div class="card-b stack">
-            <strong>${on ? "On for this project" : "Off"}</strong>
-            <span class="muted">${on ? "Every new job uses free models only and can't be switched off it; Ask AI offers Free only; job chat and the architecture check use free models. Jobs made before keep their own choice."
-              : "Turn on to keep the whole project on free models: every new job, Ask AI, job chat and the architecture check. Each job can also be set on its own (Use free AI only)."}</span>
+            <span class="muted">${on ? "New jobs, Ask AI, job chat and architecture checks use free models only. Existing jobs keep their own setting."
+              : "Keep new jobs, Ask AI, job chat and architecture checks on free models only."}</span>
           </div>
         </section>`;
   }

@@ -8857,8 +8857,8 @@ pages.job = async ([id]) => {
               ? "Your progress is saved. Orchestrator will retry automatically when your existing limits reset."
               : "Your progress is saved. Retry once your existing limits reset or configure another AI tool."}</p>
         </div>
-        ${(s.state?.unconnected_free_providers || []).length
-          ? `<div class="job-hero-action"><button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button>${s.state?.auto_resume_enabled ? `<span class="muted">Orchestrator will retry automatically when your existing limits reset.</span>` : ""}</div>`
+        ${(s.state?.unconnected_free_providers || []).length || (s.state?.recovery_alternatives || []).length
+          ? `<div class="job-hero-action">${(s.state?.unconnected_free_providers || []).length ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button>` : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${s.state?.auto_resume_enabled ? `<span class="muted">Orchestrator will retry automatically when your existing limits reset.</span>` : ""}</div>`
           : (!s.state?.auto_resume_enabled ? `<div class="job-hero-action"><button type="button" class="btn primary" ${act("resume", { job: id })}>Retry with available AI</button></div>` : "")}
       </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
         ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
@@ -8979,6 +8979,7 @@ pages.job = async ([id]) => {
     after: () => {
       hydrateAuthImages(); // the UX and design check's screenshots
       wireImagePreviews(view);
+      view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
       view.querySelectorAll("[data-connect-more-free-ai]").forEach((btn) => btn.addEventListener("click", async () => {
         await openOpenCodeConnectModal({
           retryJob: btn.dataset.job || id,
@@ -16140,15 +16141,24 @@ pages.config = async (args = []) => {
               "Key saved",
             );
           } else if (configAction === "key-clear") {
+            const sharedNote = id === "gemini_api_key"
+              ? " This key is shared with OpenCode's Google Gemini provider."
+              : "";
             const confirmed = await formDialog(
               `Clear ${label} key?`,
-              `<p>This removes the saved key from this project's settings.</p>`,
+              `<p>This removes the saved key from this project's settings.${sharedNote}</p>`,
               "Clear",
             );
             if (confirmed) await runConfigMutation(button, {part: "keys", body: {id, clear: true}}, "Key cleared");
           }
         };
         const onChange = async (event) => {
+          const freeToggle = event.target.closest("[data-free-only-toggle]");
+          if (freeToggle && !freeToggle.disabled) {
+            const enabled = Boolean(freeToggle.checked);
+            await runConfigMutation(freeToggle, {part: "free-only", body: {enabled}}, enabled ? "This project now uses free AI only." : "Free AI only is off for this project.");
+            return;
+          }
           const toggle = event.target.closest("[data-desktop-toggle]");
           if (!toggle || toggle.disabled) return;
           const enabled = Boolean(toggle.checked);
@@ -16179,9 +16189,18 @@ pages.config = async (args = []) => {
             if (ocDisconnect && !ocDisconnect.disabled) {
               const pid = ocDisconnect.dataset.opencodeDisconnect;
               const pname = ocDisconnect.dataset.opencodeName || pid;
+              const isShared = ocDisconnect.dataset.opencodeShared === "1";
+              if (isShared) {
+                const confirmed = await formDialog(
+                  `Disconnect ${pname}?`,
+                  `<p>This API key is shared with Gemini CLI. Disconnecting will clear the shared key for both tools.</p>`,
+                  "Disconnect",
+                );
+                if (!confirmed) return;
+              }
               ocDisconnect.disabled = true;
               try {
-                await api("ai-providers/opencode/disconnect", { method: "POST", body: { provider: pid } });
+                await api("ai-providers/opencode/disconnect", { method: "POST", body: { provider: pid, remove_shared: isShared } });
                 toast(`Disconnected ${pname}`);
                 await route();
               } catch (err) {

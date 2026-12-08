@@ -1948,9 +1948,28 @@ process.stdout.write(JSON.stringify({html: page.html}));
         self.assertNotIn('id="api-keys"', html)
         self.assertIn("ai-nested-providers", html)
         self.assertIn("Not connected", html)
-        self.assertIn("Detected in OpenCode", html)
+        self.assertIn("Computer-level (OpenCode)", html)
+        self.assertIn("Included · Ready", html)
         self.assertIn('class="pill attention" title="Connected, but no eligible models are ready yet">Connected</span>', html)
         self.assertIn('class="pill done">Ready</span>', html)
+        self.assertIn("data-free-only-toggle", html)
+        self.assertNotIn('data-config-action="free-only-toggle"', html)
+
+        # Nested OpenCode providers are hidden when OpenCode is not installed.
+        hidden_res = self.run_configuration_script("""
+const P = globalThis.ConfigurationPages;
+const page = P.render("ai", {
+  viewer: {role: "owner"},
+  ai: {
+    providers: [{id: "opencode", name: "OpenCode", cost_label: "Free", what: "Free models", sign_in: "Ready",
+      link: "https://opencode.ai/docs", installed: false, ready: false}],
+    opencode_providers: [{id: "openrouter", name: "OpenRouter", subtitle: "Free tier", connected: false}],
+    plugins: [],
+  },
+});
+process.stdout.write(JSON.stringify({html: page.html}));
+""")
+        self.assertNotIn("ai-nested-providers", hidden_res["html"])
 
     def test_ai_setup_is_a_collapsible_tool_list_with_local_install_and_fleet_status(self):
         result = self.run_configuration_script("""

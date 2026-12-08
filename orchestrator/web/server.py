@@ -11967,12 +11967,15 @@ class UIHandler(BaseHTTPRequestHandler):
     def _handle_opencode_disconnect(self, root: Path, body: dict[str, Any]) -> None:
         from orchestrator import opencode_providers
         provider = _choice(body, "provider", ["openrouter", "groq", "google", "github-copilot"])
+        remove_shared = bool(body.get("remove_shared"))
         try:
-            opencode_providers.disconnect_provider(root, provider, read_settings, write_settings)
+            result = opencode_providers.disconnect_provider(
+                root, provider, read_settings, write_settings, remove_shared=remove_shared,
+            )
         except (ValueError, RuntimeError) as exc:
             raise UIError(str(exc)) from None
         self._audit("opencode_provider_disconnected", provider=provider)
-        self._json({"ok": True, "provider": provider, "state": ai_providers_state(root)})
+        self._json({"ok": True, "provider": provider, **(result or {}), "state": ai_providers_state(root)})
 
     def _handle_openrouter_oauth_callback(self, query: dict[str, list[str]]) -> None:
         from orchestrator import opencode_providers
@@ -12014,15 +12017,20 @@ class UIHandler(BaseHTTPRequestHandler):
         outcome = self._after_opencode_provider_connected(root, "openrouter", retry_job=retry_job)
         resumed = outcome["resumed"]
         self._audit("opencode_provider_connected", provider="openrouter", via="oauth", ready=outcome["ready"], resumed=len(resumed))
-        if resumed:
-            notice = "Connected OpenRouter — resuming job"
-        elif retry_job and not outcome["eligible"]:
-            notice = "Connected OpenRouter, but no eligible models are ready for this job yet."
-        elif outcome["ready"]:
-            notice = "OpenRouter connected and ready"
+        if outcome.get("job_resumed"):
+            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter — resuming job")
+        elif retry_job and outcome.get("remaining_blocker"):
+            _redirect_hash(
+                result.get("return_hash") or "/config/ai",
+                "oc_error",
+                f"Connected OpenRouter, but the job did not resume: {outcome['remaining_blocker']}",
+            )
+        elif outcome.get("ready") is None:
+            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter (readiness unknown)")
+        elif outcome.get("ready"):
+            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "OpenRouter connected and ready")
         else:
-            notice = "Connected OpenRouter (no models ready yet)"
-        _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", notice)
+            _redirect_hash(result.get("return_hash") or "/config/ai", "oc_notice", "Connected OpenRouter (no models ready yet)")
 
     def _launch_run(self, key: str, params: dict[str, Any], root: Path, cols: int = 110, rows: int = 32,
                     ask_about_duplicates: bool = False) -> PtySession:

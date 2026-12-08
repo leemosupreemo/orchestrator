@@ -7,28 +7,30 @@
       try {
         const ai = await api("ai-providers");
         list = (ai.opencode_providers || []).filter((p) => p.id !== "opencode-zen");
-      } catch {
-        list = [
-          { id: "openrouter", name: "OpenRouter", subtitle: "Free tier", auth_type: "oauth_pkce", key_url: "https://openrouter.ai/keys" },
-          { id: "groq", name: "Groq", subtitle: "Free tier", auth_type: "api_key", key_url: "https://console.groq.com/keys" },
-          { id: "google", name: "Google Gemini", subtitle: "Free tier", auth_type: "api_key", key_url: "https://aistudio.google.com/apikey" },
-          { id: "github-copilot", name: "GitHub Copilot", subtitle: "Free tier available", auth_type: "device_code", key_url: "https://github.com/login/device" },
-        ];
+      } catch (err) {
+        toast((err && err.message) || "Could not load eligible AI providers.", true);
+        return;
       }
     }
     const available = list.filter((p) => !p.connected && p.id !== "opencode-zen");
     const pickerList = provider ? [] : (available.length ? available : list);
     let chosen = provider ? list.find((p) => p.id === provider) : (pickerList[0] || list[0]);
     if (!chosen) return;
+    let authBusy = false;
 
     const renderPicker = () => {
       if (pickerList.length <= 1) return "";
-      const options = pickerList.map((p) => `
-        <button type="button" class="btn ${p.id === chosen.id ? "primary" : ""}" data-oc-pick="${esc(p.id)}">
-          ${esc(p.name)} <span class="muted">(${esc(p.subtitle || "Free tier")})</span>
-        </button>
-      `).join("");
-      return `<div class="stack gap-8"><span class="label">Choose a free provider</span><div class="row gap-8 wrap">${options}</div></div>`;
+      const options = pickerList.map((p) => {
+        const note = p.verified_free ? "Free :free models" : (p.subtitle || "Free tier");
+        const selected = p.id === chosen.id;
+        return `
+          <button type="button" class="item row between align-center gap-8" data-oc-pick="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}"${authBusy ? " disabled" : ""}>
+            <span class="stack gap-4"><strong>${esc(p.name)}</strong><small class="muted">${esc(note)}</small></span>
+            ${selected ? `<span class="pill done">Selected</span>` : `<span class="pill muted">Choose</span>`}
+          </button>
+        `;
+      }).join("");
+      return `<div class="stack gap-8"><span class="label">Choose a free provider</span><div class="list">${options}</div></div>`;
     };
 
     const renderBody = () => {
@@ -81,11 +83,20 @@
     const wireModal = () => {
       const box = $("#oc-connect-modal");
       if (!box || closed) return;
+      const setAuthBusy = (busy) => {
+        authBusy = busy;
+        box.querySelectorAll("[data-oc-pick]").forEach((b) => { b.disabled = busy; });
+      };
       const outcomeMessage = (res, name) => {
-        if (res.resumed?.length) return `Connected ${name} — resuming job`;
-        if (retryJob && res.eligible === false) return `Connected ${name}, but no eligible models are ready for this job yet.`;
-        if (res.ready) return `${name} connected and ready`;
-        return `Connected ${name} (no models ready yet)`;
+        if (retryJob) {
+          if (res.job_resumed) return [`Connected ${name} — resuming job`, false];
+          if (res.remaining_blocker) return [`Connected ${name}, but the job did not resume: ${res.remaining_blocker}`, true];
+          if (res.ready === null) return [`Connected ${name} (readiness unknown)`, true];
+          return [`Connected ${name}, but no eligible models are ready for this job yet.`, true];
+        }
+        if (res.ready === true) return [`${name} connected and ready`, false];
+        if (res.ready === null) return [`Connected ${name} (readiness unknown)`, true];
+        return [`Connected ${name} (no models ready yet)`, false];
       };
       const setStatus = (msg, bad = false) => {
         const st = $("#oc-connect-status");
@@ -95,6 +106,7 @@
       };
       box.querySelectorAll("[data-oc-pick]").forEach((btn) => {
         btn.onclick = () => {
+          if (authBusy) return;
           const next = list.find((p) => p.id === btn.dataset.ocPick);
           if (!next) return;
           chosen = next;
@@ -105,6 +117,7 @@
       const oauthBtn = $("#oc-openrouter-oauth");
       if (oauthBtn) {
         oauthBtn.onclick = async () => {
+          setAuthBusy(true);
           oauthBtn.disabled = true;
           setStatus("Opening OpenRouter authorization…");
           try {
@@ -116,6 +129,7 @@
             if (res.auth_url) root.location.assign(res.auth_url);
           } catch (err) {
             setStatus(err.message || "Could not start OpenRouter authorization.", true);
+            setAuthBusy(false);
             oauthBtn.disabled = false;
           }
         };
@@ -126,6 +140,7 @@
           const input = $("#oc-api-key");
           const apiKey = input?.value?.trim() || "";
           if (!apiKey) { setStatus("Paste an API key first.", true); return; }
+          setAuthBusy(true);
           saveBtn.disabled = true;
           setStatus("Validating key…");
           try {
@@ -133,11 +148,13 @@
               method: "POST",
               body: { provider: chosen.id, api_key: apiKey, retry_job: retryJob },
             });
-            toast(outcomeMessage(res, chosen.name), Boolean(retryJob && res.eligible === false));
+            const [msg, isWarn] = outcomeMessage(res, chosen.name);
+            toast(msg, isWarn);
             $("#dialog-cancel")?.click();
             await route();
           } catch (err) {
             setStatus(err.message || "Could not validate API key.", true);
+            setAuthBusy(false);
             saveBtn.disabled = false;
           }
         };
@@ -145,6 +162,7 @@
       const copilotBtn = $("#oc-copilot-start");
       if (copilotBtn) {
         copilotBtn.onclick = async () => {
+          setAuthBusy(true);
           copilotBtn.disabled = true;
           setStatus("Starting GitHub device authorization…");
           try {
@@ -178,6 +196,7 @@
             if (closed) return;
             if (exitCode !== 0) {
               setStatus("GitHub Copilot sign-in did not complete.", true);
+              setAuthBusy(false);
               copilotBtn.disabled = false;
               return;
             }
@@ -185,11 +204,13 @@
               method: "POST",
               body: { provider: "github-copilot", finalize: true, retry_job: retryJob },
             });
-            toast(outcomeMessage(fin, "GitHub Copilot"), Boolean(retryJob && fin.eligible === false));
+            const [msg, isWarn] = outcomeMessage(fin, "GitHub Copilot");
+            toast(msg, isWarn);
             $("#dialog-cancel")?.click();
             await route();
           } catch (err) {
             setStatus(err.message || "GitHub Copilot sign-in failed.", true);
+            setAuthBusy(false);
             copilotBtn.disabled = false;
           }
         };

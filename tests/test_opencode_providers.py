@@ -377,6 +377,189 @@ async function runCase(opts) {{
         self.assertTrue(data["multi"]["hasPicker"])
         self.assertEqual(data["multi"]["dialogTitle"], "Connect more free AI")
 
+    def test_zen_readiness_and_unknown_readiness_distinction(self) -> None:
+        statuses_ready = {
+            p["id"]: p
+            for p in opencode_providers.provider_statuses(
+                {}, opencode_installed=True, opencode_auth=set(), usage_holds=[],
+                ready_models={"opencode/big-pickle"},
+            )
+        }
+        self.assertTrue(statuses_ready["opencode-zen"]["connected"])
+        self.assertTrue(statuses_ready["opencode-zen"]["ready"])
+
+        statuses_empty = {
+            p["id"]: p
+            for p in opencode_providers.provider_statuses(
+                {}, opencode_installed=True, opencode_auth=set(), usage_holds=[],
+                ready_models=set(),
+            )
+        }
+        self.assertFalse(statuses_empty["opencode-zen"]["ready"])
+
+        statuses_unknown = {
+            p["id"]: p
+            for p in opencode_providers.provider_statuses(
+                {}, opencode_installed=True, opencode_auth=set(), usage_holds=[],
+                ready_models=None,
+            )
+        }
+        self.assertIsNone(statuses_unknown["opencode-zen"]["ready"])
+
+    def test_assigned_machine_and_stage_restrictions_and_preserved_job_cost_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".orchestrator" / "config").mkdir(parents=True)
+            (root / ".orchestrator" / "config" / "machines.json").write_text(json.dumps({
+                "machines": [
+                    {"name": "Local Mac", "execution_mode": "local", "enabled": True},
+                    {"name": "Build Mac", "execution_mode": "ssh", "enabled": True},
+                ]
+            }))
+            primary = {"label": "AI usage limit reached"}
+            # Assigned to SSH machine -> local providers cannot unblock it.
+            with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+                st_ssh = opencode_providers.quota_recovery_state(
+                    {"job_id": "j-ssh", "assigned_machine": "Build Mac", "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
+                    primary, root, settings={},
+                )
+            self.assertTrue(st_ssh["machine_restricted"])
+            self.assertEqual(st_ssh["unconnected_free_providers"], [])
+
+            # Planning & verification stages use planner/verifier roles; existing job free_only=False is preserved even if settings["free_only"]=True.
+            with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
+                 mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"):
+                st_plan = opencode_providers.quota_recovery_state(
+                    {"job_id": "j-plan", "status": "planning", "free_only": False, "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
+                    primary, root, settings={"free_only": True},
+                )
+                self.assertIn("groq", [p["id"] for p in st_plan["unconnected_free_providers"]])
+                st_verify = opencode_providers.quota_recovery_state(
+                    {"job_id": "j-verify", "status": "verifying", "free_only": True, "blocker": {"kind": "usage_limit", "until": time.time() + 600}},
+                    primary, root, settings={"free_only": True},
+                )
+                self.assertEqual([p["id"] for p in st_verify["unconnected_free_providers"]], ["openrouter"])
+
+    def test_unrelated_job_resuming_and_failed_model_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Unrelated job resumes, but retry_job does not -> job_resumed=False and remaining_blocker surfaced.
+            with mock.patch("orchestrator.project_setup.refresh_ready_models"), \
+                 mock.patch("orchestrator.project_setup.models_ready_here", return_value=["openrouter/google/gemma-4-31b-it:free"]), \
+                 mock.patch("orchestrator.opencode_providers.has_available_route", return_value=True):
+                outcome = opencode_providers.after_provider_connected(
+                    root, "openrouter", retry_job="j-target",
+                    job_data={"free_only": True, "blocker": {"kind": "git_lock", "title": "Git is locked"}},
+                    settings={}, refresh_models_fn=lambda _r: None, resume_fn=lambda: ["j-unrelated"],
+                )
+            self.assertFalse(outcome["job_resumed"])
+            self.assertEqual(outcome["resumed"], ["j-unrelated"])
+            self.assertIn("Git is locked", outcome["remaining_blocker"])
+
+            # Failed model discovery -> ready=None (unknown), eligible=False, no resume.
+            def boom(_r):
+                raise RuntimeError("discovery failed")
+
+            with mock.patch("orchestrator.project_setup.refresh_ready_models"), \
+                 mock.patch("orchestrator.project_setup.models_ready_here", return_value=[]):
+                failed = opencode_providers.after_provider_connected(
+                    root, "openrouter", retry_job="j-target",
+                    job_data={"free_only": True}, settings={},
+                    refresh_models_fn=boom, resume_fn=lambda: ["j-target"],
+                )
+            self.assertIsNone(failed["ready"])
+            self.assertFalse(failed["eligible"])
+            self.assertFalse(failed["job_resumed"])
+            self.assertIn("Could not verify", failed["remaining_blocker"])
+
+    def test_shared_gemini_removal_and_env_credential_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stored = {"gemini_api_key": "AIza-shared"}
+            with mock.patch("orchestrator.opencode_providers._opencode_bin", return_value=None), \
+                 mock.patch("shutil.which", return_value="/usr/local/bin/gemini"):
+                with self.assertRaises(RuntimeError) as ctx:
+                    opencode_providers.disconnect_provider(
+                        root, "google", lambda _r: dict(stored),
+                        lambda _r, d: stored.clear() or stored.update(d),
+                        remove_shared=False,
+                    )
+                self.assertIn("shared with Gemini CLI", str(ctx.exception))
+                self.assertEqual(stored.get("gemini_api_key"), "AIza-shared")
+
+                res = opencode_providers.disconnect_provider(
+                    root, "google", lambda _r: dict(stored),
+                    lambda _r, d: stored.clear() or stored.update(d),
+                    remove_shared=True,
+                )
+                self.assertTrue(res["disconnected"])
+                self.assertNotIn("gemini_api_key", stored)
+
+            with mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_env_only"}, clear=False), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value=None):
+                statuses = {
+                    p["id"]: p for p in opencode_providers.provider_statuses(
+                        {}, opencode_installed=True, opencode_auth=set(), usage_holds=[], ready_models=set(),
+                    )
+                }
+                self.assertEqual(statuses["groq"]["credential_scope"], "environment")
+                with self.assertRaises(RuntimeError) as env_ctx:
+                    opencode_providers.disconnect_provider(
+                        root, "groq", lambda _r: {}, lambda _r, _d: None,
+                    )
+                self.assertIn("environment variable GROQ_API_KEY", str(env_ctx.exception))
+
+    def test_opencode_connect_multi_provider_locks_switching_during_auth(self) -> None:
+        import subprocess
+        js_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "opencode-connect.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+const code = fs.readFileSync({json.dumps(str(js_path))}, "utf8");
+(async () => {{
+  let dialogBody = "";
+  const pickButtons = [{{ disabled: false, dataset: {{ ocPick: "openrouter" }}, onclick: null }}, {{ disabled: false, dataset: {{ ocPick: "groq" }}, onclick: null }}];
+  const elements = {{
+    "#oc-connect-modal": {{
+      innerHTML: "",
+      querySelectorAll: (sel) => sel === "[data-oc-pick]" ? pickButtons : [],
+    }},
+    "#oc-openrouter-oauth": {{ disabled: false, onclick: null }},
+    "#oc-connect-status": {{ className: "", textContent: "" }},
+    "#dialog-ok": {{ hidden: false }},
+  }};
+  const sandbox = {{
+    window: {{}}, document: {{}}, TextDecoder, URLSearchParams, console,
+    location: {{ assign: () => {{}} }},
+  }};
+  sandbox.window = sandbox;
+  vm.runInNewContext(code, sandbox);
+  let resolveApi;
+  await sandbox.OpenCodeConnect.open({{
+    retryJob: "j1",
+    providers: [
+      {{ id: "openrouter", name: "OpenRouter", subtitle: "Free tier", verified_free: true, connected: false }},
+      {{ id: "groq", name: "Groq", subtitle: "Free tier", verified_free: false, connected: false }},
+    ],
+    api: () => new Promise((r) => {{ resolveApi = r; }}),
+    formDialog: (_t, body) => {{ dialogBody = body; return new Promise(() => {{}}); }},
+    toast: () => {{}}, route: async () => {{}}, esc: (s) => String(s || ""),
+    $: (sel) => elements[sel] || null,
+  }});
+  const oauthPromise = elements["#oc-openrouter-oauth"].onclick();
+  const disabledDuringAuth = pickButtons.every((b) => b.disabled);
+  resolveApi({{ auth_url: "https://openrouter.ai/auth" }});
+  await oauthPromise;
+  process.stdout.write(JSON.stringify({{ hasSelectableRows: dialogBody.includes('class="list"'), disabledDuringAuth }}));
+}})();
+"""
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["hasSelectableRows"])
+        self.assertTrue(data["disabledDuringAuth"])
+
 
 if __name__ == "__main__":
     unittest.main()

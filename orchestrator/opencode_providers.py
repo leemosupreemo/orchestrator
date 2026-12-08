@@ -168,6 +168,89 @@ def detect_opencode_auth(*, runner: Callable[..., subprocess.CompletedProcess] |
     return found
 
 
+def _job_role(job: dict[str, Any] | None) -> str:
+    """Map a job's pending stage/status to the ModelRole used for execution eligibility."""
+    if not isinstance(job, dict):
+        return "builder"
+    explicit = str(job.get("role") or job.get("stage") or "").strip().lower()
+    if explicit in {"plan", "planning", "planner", "design", "designing", "intake", "clarifying"}:
+        return "planner"
+    if explicit in {"verify", "verifying", "verification", "final_check", "verifier"}:
+        return "verifier"
+    if explicit in {"review", "reviewing", "reviewer"}:
+        return "reviewer"
+    if explicit in {"build", "building", "debug", "debugging", "fix", "fixing", "builder"}:
+        return "builder"
+    if isinstance(job.get("outcome_verification"), dict) and job["outcome_verification"].get("state") == "running":
+        return "verifier"
+    status = str(job.get("status") or "").strip().lower()
+    if status in {"planning", "designing", "new"}:
+        return "planner"
+    if status in {"verifying"}:
+        return "verifier"
+    if status in {"reviewing", "review-needed"}:
+        return "reviewer"
+    return "builder"
+
+
+def _job_free_only(job: dict[str, Any] | None, settings: dict[str, Any] | None = None) -> bool:
+    """Preserve existing job-level cost policies rather than overwriting them with later project settings."""
+    if not isinstance(job, dict):
+        return bool((settings or {}).get("free_only") is True)
+    if "free_only" in job:
+        return bool(job["free_only"])
+    allowed = job.get("allowed_models")
+    if isinstance(allowed, list) and allowed:
+        try:
+            from orchestrator.scripts.model_registry import get_model
+            metas = [m for mid in allowed if (m := get_model(str(mid)))]
+            if metas and all(m.cost_factor == 0.0 for m in metas):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
+    """True when this local computer is permitted to run `job` per assigned_machine / allowed_machines."""
+    if not isinstance(job, dict):
+        return True
+    assigned = str(job.get("assigned_machine") or "").strip()
+    allowed_names = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
+    machines: list[dict[str, Any]] = []
+    try:
+        raw = json.loads((root / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8"))
+        machines = [m for m in (raw.get("machines") or []) if isinstance(m, dict)]
+    except (OSError, ValueError, TypeError):
+        machines = []
+
+    if assigned:
+        match = next((m for m in machines if str(m.get("name") or "").strip() == assigned), None)
+        if match is not None:
+            if match.get("enabled", True) is False or match.get("execution_mode", "local") != "local":
+                return False
+        elif assigned.lower() != "local":
+            return False
+
+    if allowed_names and "all" not in {m.lower() for m in allowed_names}:
+        local_machines = [m for m in machines if m.get("execution_mode", "local") == "local"]
+        if local_machines:
+            enabled_local_names = {
+                str(m.get("name") or "").strip()
+                for m in local_machines
+                if m.get("enabled", True) is not False and str(m.get("name") or "").strip()
+            }
+            if not (enabled_local_names & set(allowed_names)):
+                return False
+        elif "local" not in {m.lower() for m in allowed_names}:
+            return False
+
+    local_entries = [m for m in machines if m.get("execution_mode", "local") == "local"]
+    if local_entries and not any(m.get("enabled", True) is not False for m in local_entries):
+        return False
+    return True
+
+
 def provider_statuses(
     settings: dict[str, Any] | None = None,
     *,
@@ -177,7 +260,7 @@ def provider_statuses(
     usage_holds: list[dict[str, Any]] | None = None,
     ready_models: set[str] | list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return connection, readiness, and quota status for each OpenCode sub-provider."""
+    """Return connection, readiness, credential scope, and quota status for each OpenCode sub-provider."""
     settings = settings or {}
     installed = bool(_opencode_bin()) if opencode_installed is None else bool(opencode_installed)
     detected_auth = detect_opencode_auth() if opencode_auth is None else set(opencode_auth)
@@ -220,12 +303,17 @@ def provider_statuses(
             connected = has_setting or has_env or in_opencode
             source = "settings" if has_setting else "env" if has_env else "opencode" if in_opencode else ""
 
+        credential_scope = (
+            "project" if source == "settings"
+            else "computer" if source == "opencode"
+            else "environment" if source == "env"
+            else ""
+        )
+
         if not connected:
-            ready = False
+            ready: bool | None = False
         elif ready_set is None:
-            ready = connected
-        elif pid == "opencode-zen":
-            ready = any(m.startswith("opencode/") and subprovider_for_model(m) is None for m in ready_set)
+            ready = None  # unknown readiness must never be treated as ready
         else:
             ready = any(subprovider_for_model(m) == pid for m in ready_set)
 
@@ -246,6 +334,8 @@ def provider_statuses(
             "ready": ready,
             "detected_in_opencode": in_opencode,
             "source": source,
+            "credential_scope": credential_scope,
+            "shared_with": ["gemini"] if pid == "google" and source == "settings" else [],
             "out_of_usage": out_of_usage,
             "hold_reason": str(hold.get("reason") or "") if out_of_usage and hold else "",
             "hold_until": float(hold.get("until") or 0) if out_of_usage and hold else 0.0,
@@ -297,7 +387,7 @@ def _provider_has_eligible_model(
             return any(_eligible(m) for m in known)
         return True
     except Exception:
-        return True
+        return False
 
 
 def unconnected_free_providers(
@@ -498,6 +588,7 @@ def has_available_route(
     *,
     free_only: bool = False,
     allowed_models: list[str] | None = None,
+    role: str = "builder",
 ) -> bool:
     """True when at least one eligible, unheld model is ready to run for this job on `root`."""
     try:
@@ -505,7 +596,7 @@ def has_available_route(
         from orchestrator.scripts import model_router
         ready = set(project_setup.models_ready_here(root))
         candidates = model_router.get_prioritized_models(
-            role="builder",
+            role=role,
             allowed_models=allowed_models or None,
             free_only=free_only,
         )
@@ -516,6 +607,59 @@ def has_available_route(
         )
     except Exception:
         return False
+
+
+def _recovery_alternatives(
+    root: Path,
+    settings: dict[str, Any],
+    *,
+    free_only: bool,
+    allowed_models: list[str] | None,
+    role: str,
+) -> list[dict[str, str]]:
+    """Reuse existing AI tool inventory to suggest non-OpenCode recovery options (e.g. local Ollama models)."""
+    try:
+        from orchestrator import setup_checklist as checklist
+        from orchestrator.scripts import model_registry, model_router
+        search = ai_providers.tool_path()
+        ready_clis = set(checklist.ready_llm_providers({}))
+        inv = ai_providers.with_status(
+            lambda cli: shutil.which(cli, path=search) is not None,
+            lambda cli: cli in ready_clis,
+            checklist.saved_api_keys(settings),
+            settings,
+        )
+        needed = set((model_router.ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+        out: list[dict[str, str]] = []
+        for tool in inv.get("providers") or []:
+            cid = str(tool.get("id") or "")
+            if cid == "opencode" or tool.get("deprecated"):
+                continue
+            if free_only and tool.get("cost") != "free":
+                continue
+            if allowed_models:
+                # Only suggest a tool if at least one allowed model can run on its CLI and passes free_only/capabilities.
+                matches = []
+                for mid in allowed_models:
+                    m = model_registry.get_model(str(mid))
+                    if not m or cid not in (m.required_clis or ()):
+                        continue
+                    if free_only and m.cost_factor != 0.0:
+                        continue
+                    if needed and not (needed <= model_router.abilities(m)):
+                        continue
+                    matches.append(m)
+                if not matches:
+                    continue
+            if cid == "ollama":
+                action = "ollama_models" if tool.get("installed") else "ai_settings"
+                label = "Add local Ollama models" if tool.get("installed") else "Install Ollama (local free AI)"
+                out.append({"id": cid, "name": tool["name"], "action": action, "label": label})
+            elif not tool.get("ready"):
+                out.append({"id": cid, "name": tool["name"], "action": "ai_settings", "label": f"Set up {tool['name']}"})
+        return out
+    except Exception:
+        return []
 
 
 def quota_recovery_state(
@@ -529,7 +673,6 @@ def quota_recovery_state(
     if root is None:
         return {}
     blocker = job.get("blocker")
-    err_text = str(job.get("last_error") or "")
     is_quota = (
         primary_state.get("label") == "AI usage limit reached"
         or (isinstance(blocker, dict) and blocker.get("kind") == "usage_limit")
@@ -540,21 +683,33 @@ def quota_recovery_state(
     )
     if not is_quota:
         return {}
-    free_only = bool(job.get("free_only") or (settings or {}).get("free_only"))
+    free_only = _job_free_only(job, settings)
     allowed_models = job.get("allowed_models") or None
-    role = str(job.get("role") or "builder")
-    if has_available_route(root, free_only=free_only, allowed_models=allowed_models):
+    role = _job_role(job)
+    local_permitted = _local_machine_permitted(root, job)
+    if local_permitted and has_available_route(root, free_only=free_only, allowed_models=allowed_models, role=role):
         return {}
-    unconnected = unconnected_free_providers(
-        settings or {},
-        verified_only=free_only,
-        allowed_models=allowed_models,
-        role=role,
+    unconnected = (
+        unconnected_free_providers(
+            settings or {},
+            verified_only=free_only,
+            allowed_models=allowed_models,
+            role=role,
+        )
+        if local_permitted
+        else []
+    )
+    alternatives = (
+        _recovery_alternatives(root, settings or {}, free_only=free_only, allowed_models=allowed_models, role=role)
+        if local_permitted
+        else []
     )
     auto_resume_enabled = isinstance(blocker, dict) and blocker.get("kind") == "usage_limit" and float(blocker.get("until") or 0) > 0
     return {
         "free_ai_exhausted": True,
         "auto_resume_enabled": auto_resume_enabled,
+        "machine_restricted": not local_permitted,
+        "recovery_alternatives": alternatives,
         "unconnected_free_providers": [
             {
                 "id": p["id"],
@@ -619,33 +774,65 @@ def after_provider_connected(
     resume_fn: Callable[[], list[str]] | None = None,
 ) -> dict[str, Any]:
     """Refresh model availability, verify provider readiness & job eligibility, then resume if eligible."""
+    discovery_ok = True
     if refresh_models_fn is not None:
         try:
             refresh_models_fn(root)
         except Exception:
-            pass
+            discovery_ok = False
+    ready_models: set[str] | None = None
     try:
         from orchestrator import project_setup
         project_setup.refresh_ready_models(root)
         ready_models = set(project_setup.models_ready_here(root))
     except Exception:
-        ready_models = set()
+        discovery_ok = False
+        ready_models = None
 
-    provider_ready = any(subprovider_for_model(m) == provider for m in ready_models)
+    provider_ready: bool | None = (
+        None if (not discovery_ok or ready_models is None)
+        else any(subprovider_for_model(m) == provider for m in ready_models)
+    )
+    remaining_blocker = ""
     if retry_job:
         job = job_data if isinstance(job_data, dict) else {}
-        free_only = bool(job.get("free_only") or (settings or {}).get("free_only"))
-        allowed_models = job.get("allowed_models") or None
-        eligible = has_available_route(root, free_only=free_only, allowed_models=allowed_models)
+        if not discovery_ok or ready_models is None:
+            eligible = False
+            remaining_blocker = "Could not verify available models after connecting."
+        elif not _local_machine_permitted(root, job):
+            eligible = False
+            remaining_blocker = "This job is restricted to another machine."
+        else:
+            free_only = _job_free_only(job, settings)
+            role = _job_role(job)
+            allowed_models = job.get("allowed_models") or None
+            eligible = has_available_route(root, free_only=free_only, allowed_models=allowed_models, role=role)
+            if not eligible:
+                remaining_blocker = (
+                    f"No eligible models are ready for {PROVIDER_BY_ID.get(provider, {}).get('name', provider)}."
+                    if not provider_ready
+                    else "The connected provider does not satisfy this job's model or cost restrictions."
+                )
     else:
-        eligible = provider_ready
+        eligible = bool(provider_ready)
 
     resumed = resume_fn() if (eligible and resume_fn is not None) else []
+    job_resumed = bool(retry_job and retry_job in resumed)
+    if retry_job and eligible and not job_resumed and not remaining_blocker:
+        blocker = (job_data or {}).get("blocker") if isinstance(job_data, dict) else None
+        remaining_blocker = (
+            str(blocker.get("title") or blocker.get("kind") or "Job still has an active blocker.")
+            if isinstance(blocker, dict)
+            else "The job did not resume yet."
+        )
+
     return {
         "connected": True,
         "ready": provider_ready,
         "eligible": eligible,
         "resumed": list(resumed or []),
+        "job_resumed": job_resumed,
+        "remaining_blocker": remaining_blocker,
     }
 
 
@@ -655,8 +842,9 @@ def disconnect_provider(
     read_settings: Callable[[Path], dict[str, Any]],
     write_settings: Callable[[Path, dict[str, Any]], None],
     *,
+    remove_shared: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
-) -> None:
+) -> dict[str, Any]:
     """Disconnect a provider from project settings and OpenCode auth, verifying removal before returning."""
     if provider not in PROVIDER_BY_ID or provider == "opencode-zen":
         raise ValueError(f"Unknown or built-in provider: {provider}")
@@ -680,13 +868,46 @@ def disconnect_provider(
             raise RuntimeError(f"OpenCode failed to disconnect {meta['name']}: {detail or f'exit code {res.returncode}'}")
         if provider in detect_opencode_auth(runner=runner):
             raise RuntimeError(f"{meta['name']} is still authenticated in OpenCode after logout.")
-    if meta.get("setting_key"):
-        settings = read_settings(root)
-        if meta["setting_key"] in settings:
-            settings.pop(meta["setting_key"], None)
+
+    settings = read_settings(root)
+    setting_key = meta.get("setting_key") or ""
+    shared_kept = False
+    if setting_key and setting_key in settings:
+        gemini_installed = bool(shutil.which("gemini", path=ai_providers.tool_path()))
+        if provider == "google" and setting_key == "gemini_api_key" and gemini_installed and not remove_shared:
+            shared_kept = True
+        else:
+            settings.pop(setting_key, None)
             write_settings(root, settings)
+
     try:
         from orchestrator import project_setup
         project_setup.refresh_ready_models(root)
     except Exception:
         pass
+
+    # Verify actual disconnection before reporting success.
+    post = next(
+        (
+            p for p in provider_statuses(
+                read_settings(root),
+                opencode_installed=bool(opencode_bin),
+                opencode_auth=detect_opencode_auth(runner=runner) if opencode_bin else set(),
+                usage_holds=[],
+            )
+            if p["id"] == provider
+        ),
+        None,
+    )
+    if post and post["connected"]:
+        if post["source"] == "env":
+            raise RuntimeError(
+                f"{meta['name']} is still connected via environment variable {meta['env_var']}. "
+                "Unset it in your shell/environment to disconnect."
+            )
+        if shared_kept:
+            raise RuntimeError(
+                "Gemini API key is shared with Gemini CLI. Confirm removal to clear it from both tools."
+            )
+        raise RuntimeError(f"{meta['name']} is still connected after disconnect attempt.")
+    return {"disconnected": True, "shared_key_kept": shared_kept}
