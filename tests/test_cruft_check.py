@@ -260,6 +260,30 @@ class JobCruftTests(unittest.TestCase):
         self.assertIsNone(server.job_cruft(self.root, {"title": "x"}))
         self.assertIsNone(server.job_cruft(self.root, {"title": "x", "branch": "no-such-branch"}))
 
+    def test_parallel_helper_with_different_name_is_flagged_by_quality_gate(self):
+        from orchestrator.web import server
+        self.sh("checkout", "-q", "main")
+        (self.root / "src" / "recovery.py").write_text("def recover_interrupted_job(job_id):\n    return job_id\n")
+        self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", "existing recovery helper")
+        self.sh("checkout", "-q", "-b", "ai/parallel")
+        (self.root / "src" / "new_recovery.py").write_text(
+            "def recover_job_interrupted(job_id):\n    return job_id\n\n"
+            "def compute_checksum(data):\n    return len(data)\n"
+        )
+        (self.root / "src" / "caller.py").write_text(
+            "from src.new_recovery import recover_job_interrupted, compute_checksum\n"
+            "recover_job_interrupted('1')\ncompute_checksum('a')\n"
+        )
+        self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", "parallel helper")
+        r = server.job_cruft(self.root, {"title": "x", "branch": "ai/parallel", "base_branch": "main"})
+        parallel = [f for f in r["findings"] if f["kind"] == "parallel_helper"]
+        self.assertEqual(len(parallel), 1)
+        self.assertIn("recover_job_interrupted", parallel[0]["title"])
+        self.assertIn("recover_interrupted_job", parallel[0]["title"])
+        self.assertIn("src/recovery.py", parallel[0]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

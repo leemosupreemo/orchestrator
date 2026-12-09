@@ -258,6 +258,8 @@ def run_debug_iteration(
     if not (human_steered and was_paused) and (convergence["is_stuck"] or (job["iteration"] >= safety_ceiling and convergence["health"] != "converging")):
         if convergence["is_stuck"]:
             reason = f"Loop/Stall detected: {convergence['description']}"
+            if convergence.get("rabbit_hole_kind"):
+                job["rabbit_hole_kind"] = convergence["rabbit_hole_kind"]
         else:
             reason = f"Automated repair paused after {job['iteration']} attempts without passing all tests."
 

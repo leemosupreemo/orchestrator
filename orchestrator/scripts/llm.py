@@ -61,6 +61,18 @@ class LLMTimeoutError(RuntimeError):
         self.last_milestone = last_milestone
         super().__init__(f"{model} timed out after {timeout}s")
 
+
+class LLMRabbitHoleError(RuntimeError):
+    """Raised when an LLM subprocess is stopped early due to a detected rabbit-hole loop."""
+    def __init__(self, model: str, reason: str, duration: float, input_chars: int, output_chars: int, last_milestone: str):
+        self.model = model
+        self.reason = reason
+        self.duration = duration
+        self.input_chars = input_chars
+        self.output_chars = output_chars
+        self.last_milestone = last_milestone
+        super().__init__(f"{model} stopped in rabbit hole: {reason}")
+
 # For backward compatibility with scripts that still expect these
 all_m = get_all_models()
 SUPPORTED_MODELS = {m.id for m in all_m}
@@ -1315,6 +1327,15 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             print(f"⚠️  {current_model} timed out. {fallback_note}")
             last_error = exc
             continue
+        except LLMRabbitHoleError as exc:
+            report("error")
+            attempt_errors.append((current_model, f"rabbit hole: {exc.reason}"))
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+            if on_chunk:
+                on_chunk(None)
+            print(f"🛑  {current_model} stopped in rabbit hole ({exc.reason}). {fallback_note}")
+            last_error = exc
+            continue
         except RuntimeError as exc:
             if on_chunk:
                 on_chunk(None)
@@ -1777,6 +1798,19 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             indicator.clear()
             for notice in line_notices:
                 print(f"\n{notice}\n", flush=True)
+        rabbit_reason = detector.should_stop_rabbit_hole()
+        if rabbit_reason:
+            indicator.clear()
+            stop_call()
+            full_stdout = "".join(stdout_chunks)
+            full_stderr = "".join(stderr_chunks)
+            append_log(f"llm-{model}", (
+                f"PROMPT:\n{prompt}\n\nMODEL: {model}\nCMD: {cmd}\nSESSION_ID: {actual_session_id}\nRETURN CODE: RABBIT_HOLE ({rabbit_reason})\n\n"
+                f"STDOUT:\n{full_stdout}\n\nSTDERR:\n{full_stderr}\n"))
+            raise LLMRabbitHoleError(
+                model=model, reason=rabbit_reason, duration=time.monotonic() - start_time,
+                input_chars=prompt_chars, output_chars=len(full_stdout), last_milestone=last_milestone,
+            )
         if from_stdout:
             stdout_chunks.append(line)
             s_out = line.strip()

@@ -854,6 +854,7 @@ def analyze_debug_loop_convergence(
 
     oscillation_detected = False
     oscillation_detail = ""
+    rabbit_hole_kind: str | None = None
     if len(hypotheses) >= 2:
         latest_iter, latest_hyp = hypotheses[-1]
         for prev_iter, prev_h in hypotheses[:-1]:
@@ -863,21 +864,43 @@ def analyze_debug_loop_convergence(
             similar = latest_hyp == prev_h or (shorter in longer and len(shorter) >= 0.75 * len(longer))
             if similar:
                 oscillation_detected = True
+                rabbit_hole_kind = "oscillating_hypothesis"
                 oscillation_detail = f"Attempt #{latest_iter} repeated hypothesis from Attempt #{prev_iter}"
                 break
 
-    if not oscillation_detected and len(diff_hashes) >= 3:
+    if not oscillation_detected and len(diff_hashes) >= 2:
         latest_hash = diff_hashes[-1]
-        for idx, prev_hash in enumerate(diff_hashes[:-1], 1):
-            if latest_hash and latest_hash == prev_hash:
-                oscillation_detected = True
-                oscillation_detail = f"Attempt #{len(diff_hashes)} produced identical code state to Attempt #{idx}"
-                break
+        if latest_hash and latest_hash == diff_hashes[-2]:
+            oscillation_detected = True
+            rabbit_hole_kind = "no_op_loop"
+            oscillation_detail = f"Attempt #{len(diff_hashes)} produced no code changes compared to Attempt #{len(diff_hashes) - 1}"
+        elif len(diff_hashes) >= 3:
+            for idx, prev_hash in enumerate(diff_hashes[:-1], 1):
+                if latest_hash and latest_hash == prev_hash:
+                    oscillation_detected = True
+                    rabbit_hole_kind = "identical_code_state"
+                    oscillation_detail = f"Attempt #{len(diff_hashes)} produced identical code state to Attempt #{idx}"
+                    break
 
     # 4. Check Convergence Direction
     failing_tests_delta = 0
     if len(failing_counts) >= 2:
         failing_tests_delta = failing_counts[-1] - failing_counts[-2]
+
+    # Check for file churn (3+ consecutive attempts editing the exact same file set without test reduction)
+    touched_sets = [
+        frozenset(str(f).strip() for f in (t.get("files_touched") or []) if str(f).strip())
+        for t in completed_trials
+        if isinstance(t.get("files_touched"), list) and t.get("files_touched")
+    ]
+    file_churn_detected = False
+    if not oscillation_detected and len(touched_sets) >= 3 and failing_tests_delta >= 0:
+        if touched_sets[-1] == touched_sets[-2] == touched_sets[-3]:
+            file_churn_detected = True
+            oscillation_detected = True
+            rabbit_hole_kind = "file_churn"
+            churn_files = ", ".join(sorted(touched_sets[-1])[:3])
+            oscillation_detail = f"3 consecutive attempts edited the same file(s) ({churn_files}) without reducing failures"
 
     # 5. Determine Overall Loop Health
     if oscillation_detected:
@@ -892,6 +915,7 @@ def analyze_debug_loop_convergence(
         health_badge = "\033[1;91m🛑 STAGNANT\033[0m"
         description = f"Failure signature unchanged across {identical_runs} consecutive attempts"
         is_stuck = True
+        rabbit_hole_kind = "stagnant_failures"
         recommended_action = "prompt_guidance"
     elif failing_tests_delta < 0:
         health = "converging"
@@ -920,6 +944,7 @@ def analyze_debug_loop_convergence(
         "failing_tests_delta": failing_tests_delta,
         "stagnant_streak": stagnant_streak,
         "oscillation_detected": oscillation_detected,
+        "rabbit_hole_kind": rabbit_hole_kind,
         "recommended_action": recommended_action,
     }
 
@@ -3687,6 +3712,7 @@ class LoopTroubleDetector:
         self.fired_duration_milestones: set[int] = set()
         self.fired_step_milestones: set[int] = set()
         self.fired_idle_milestones: set[int] = set()
+        self.rabbit_hole_reason: str | None = None
 
     def reset(self, start_time: float | None = None) -> None:
         self.start_time = start_time if start_time is not None else time.monotonic()
@@ -3698,6 +3724,11 @@ class LoopTroubleDetector:
         self.fired_duration_milestones.clear()
         self.fired_step_milestones.clear()
         self.fired_idle_milestones.clear()
+        self.rabbit_hole_reason = None
+
+    def should_stop_rabbit_hole(self) -> str | None:
+        """Return a non-empty reason when intra-run thrashing is severe enough to abort immediately."""
+        return self.rabbit_hole_reason
 
     def _should_notify(self, key: str, cooldown: float = 45.0, now: float | None = None) -> bool:
         current_time = now if now is not None else time.monotonic()
@@ -3739,6 +3770,8 @@ class LoopTroubleDetector:
             err_type, err_detail = upstream_match
             self.upstream_errors[err_type] = self.upstream_errors.get(err_type, 0) + 1
             count = self.upstream_errors[err_type]
+            if count >= 5 and not self.rabbit_hole_reason:
+                self.rabbit_hole_reason = f"repeated upstream API error ({err_type}, {count}x)"
 
             # Notify on 2nd occurrence or if 1st severe error and cooldown permits
             if (count >= 2 or "overloaded" in err_type.lower() or "502" in err_type) and self._should_notify(f"upstream_{err_type}", cooldown=35.0, now=current_time):
@@ -3762,6 +3795,17 @@ class LoopTroubleDetector:
 
                 # Check for repetition of same target (e.g. >= 4 times in recent window)
                 target_occurrences = self.recent_tool_targets.count(target)
+                consecutive = 0
+                for t in reversed(self.recent_tool_targets):
+                    if t == target:
+                        consecutive += 1
+                    else:
+                        break
+                if consecutive >= 5 and not self.rabbit_hole_reason:
+                    self.rabbit_hole_reason = f"repeated identical tool target '{target}' ({consecutive}x consecutively)"
+                elif target_occurrences >= 7 and not self.rabbit_hole_reason:
+                    self.rabbit_hole_reason = f"tool thrashing on '{target}' ({target_occurrences}x in last 16 calls)"
+
                 if target_occurrences >= 4 and self._should_notify(f"loop_target_{target}", cooldown=45.0, now=current_time):
                     notice = (
                         f"\033[1;93m⚠️  [Loop Notice] Potential tool loop detected: Repeatedly accessing '{target}' ({target_occurrences} times).\033[0m\n"
@@ -3773,6 +3817,10 @@ class LoopTroubleDetector:
                 if len(self.recent_tool_targets) >= 6:
                     r = self.recent_tool_targets[-6:]
                     if r[0] == r[2] == r[4] and r[1] == r[3] == r[5] and r[0] != r[1]:
+                        if len(self.recent_tool_targets) >= 8:
+                            r8 = self.recent_tool_targets[-8:]
+                            if r8[0] == r8[2] == r8[4] == r8[6] and r8[1] == r8[3] == r8[5] == r8[7] and r8[0] != r8[1] and not self.rabbit_hole_reason:
+                                self.rabbit_hole_reason = f"alternating ping-pong loop between '{r8[0]}' and '{r8[1]}'"
                         if self._should_notify(f"pingpong_{r[0]}_{r[1]}", cooldown=45.0, now=current_time):
                             notice = (
                                 f"\033[1;93m⚠️  [Loop Notice] Alternating ping-pong loop detected between '{r[0]}' and '{r[1]}'.\033[0m\n"

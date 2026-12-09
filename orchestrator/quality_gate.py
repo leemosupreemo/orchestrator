@@ -473,7 +473,38 @@ def cruft_result(repo: Repo, base: str, head: str, accepted: list[str] | None = 
         found = count(*cruft_check.SOURCE_GLOBS)  # searching every file is slow: only a name that looks unused needs it
         return found if found > 1 else count()
 
-    return cruft_check.evaluate(added, defined_elsewhere, mentions, list(accepted or []))
+    base_defs_cache: list[tuple[str, str, set[str]]] | None = None
+
+    def similar_elsewhere(name: str, path: str) -> list[tuple[str, str]]:
+        nonlocal base_defs_cache
+        from orchestrator import reuse_brief
+        toks = reuse_brief.tokens(name)
+        if len(toks) < 2:
+            return []
+        if base_defs_cache is None:
+            base_defs_cache = []
+            raw = repo.text("grep", "-n", "-I", "-E", cruft_check.definition_pattern(), base, "--", *cruft_check.SOURCE_GLOBS) or ""
+            for ln in raw.splitlines():
+                parts = ln.split(":", 3)
+                if len(parts) == 4:
+                    p, text = parts[1], parts[3]
+                    ex_name = cruft_check.definition_name(text)
+                    if ex_name and cruft_check.existing_source(p):
+                        ex_toks = reuse_brief.tokens(ex_name)
+                        if len(ex_toks) >= 2:
+                            base_defs_cache.append((ex_name, p, ex_toks))
+        matches: list[tuple[str, str]] = []
+        for ex_name, ex_path, ex_toks in base_defs_cache:
+            if ex_path == path or ex_name == name:
+                continue
+            shared = toks & ex_toks
+            if len(shared) >= 2 and (len(shared) / min(len(toks), len(ex_toks))) >= 0.75:
+                matches.append((ex_name, ex_path))
+                if len(matches) >= 3:
+                    break
+        return matches
+
+    return cruft_check.evaluate(added, defined_elsewhere, mentions, list(accepted or []), similar_elsewhere=similar_elsewhere)
 
 
 # ---------------------------------------------------------------------------------------------------------- the gate

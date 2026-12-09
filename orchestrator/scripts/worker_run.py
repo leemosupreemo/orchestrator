@@ -2385,6 +2385,29 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 write_json(job_path, job)
                 update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
                 return
+            from orchestrator import rabbit_hole as _rabbit_hole
+            scope_runaway = _rabbit_hole.check_workspace_scope_runaway(ROOT, job)
+            if scope_runaway.get("detected"):
+                job["rabbit_hole_kind"] = scope_runaway.get("kind") or "scope_runaway"
+                can_pivot, _pivot_why = can_attempt_correction(job, kind="strategy_pivot")
+                if can_pivot:
+                    start_correction_attempt(
+                        job, kind="strategy_pivot", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
+                    )
+                    write_json(job_path, job)
+                    print(f"\n🛑  Rabbit hole detected ({scope_runaway['reason']}). Pivoting to trim back to plan...")
+                    trigger_followup_iteration(
+                        job_path, job,
+                        f"{scope_runaway['trim_prompt']}\n\nReviewer feedback:\n{review_outcome.get('feedback') or ''}".strip(),
+                    )
+                    return
+                job["status"] = "human-needed"
+                job["last_error"] = f"Stopped rabbit hole (scope runaway): {scope_runaway['reason']}"
+                job["worker_pid"] = None
+                job["updated_at"] = now_iso()
+                write_json(job_path, job)
+                update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                return
             can_fix, fix_reason = can_attempt_correction(job, kind="implementation")
             if can_fix:
                 job["review_fix_attempts"] = int(job.get("review_fix_attempts") or 0) + 1

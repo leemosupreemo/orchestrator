@@ -136,9 +136,11 @@ def _pasted_blocks(added: Added) -> list[dict[str, Any]]:
 
 
 def evaluate(added: Added, defined_elsewhere: Callable[[str], list[str]], mentions: Callable[[str], int],
-             accepted: list[str] | None = None) -> dict[str, Any]:
+             accepted: list[str] | None = None,
+             similar_elsewhere: Callable[[str, str], list[tuple[str, str]]] | None = None) -> dict[str, Any]:
     """`defined_elsewhere(name)`: paths that already define `name`. `mentions(name)`: how many lines in the project,
-    this change included, mention it."""
+    this change included, mention it. Optional `similar_elsewhere(name, path)`: existing `(name, path)` pairs with
+    high concept overlap so parallel reimplementations are caught."""
     findings: list[dict[str, Any]] = []
     asked = 0
     for path, lines in sorted(added.items()):
@@ -153,10 +155,19 @@ def evaluate(added: Added, defined_elsewhere: Callable[[str], list[str]], mentio
                 findings.append(_finding("duplicate", "medium", f"`{name}` already exists",
                                          f"It is already defined in {', '.join(elsewhere[:3])}. Call that one instead of adding a second.",
                                          path, n, name))
-            elif not decorated and mentions(name) <= 1:
-                findings.append(_finding("unused", "low", f"`{name}` is never used",
-                                         "Nothing else in the project mentions it. Remove it, or wire it in if it was meant to be called.",
-                                         path, n, name))
+            else:
+                similar = similar_elsewhere(name, path) if similar_elsewhere else []
+                if similar:
+                    ex_name, ex_path = similar[0]
+                    findings.append(_finding(
+                        "parallel_helper", "medium", f"`{name}` resembles existing `{ex_name}`",
+                        f"Similar helper `{ex_name}` already exists in {ex_path}. Reuse, extend, or replace it rather than keeping a parallel helper.",
+                        path, n, name,
+                    ))
+                elif not decorated and mentions(name) <= 1:
+                    findings.append(_finding("unused", "low", f"`{name}` is never used",
+                                             "Nothing else in the project mentions it. Remove it, or wire it in if it was meant to be called.",
+                                             path, n, name))
         debug = [n for n, t in lines if _DEBUG.search(t)]
         if debug:
             findings.append(_finding("leftover", "low", "Debug leftovers", f"Debug statements or FIXME markers added at line {debug[0]}"

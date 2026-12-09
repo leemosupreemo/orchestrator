@@ -106,7 +106,8 @@ def make_brief(job: dict) -> str:
         sections = [part("Summary", text(plan.get("summary"), "No summary given.")), extras, verification_text.strip()]
         title = "Feature task brief"
     body = "\n".join(x for x in sections if x)
-    return f"# {title}\n\n{head}\n{body}\n{references}\n"
+    simplicity_note = "Prefer reusing or extending existing code over adding parallel helpers; when replacing an approach, delete the superseded code rather than keeping both, and avoid speculative abstractions."
+    return f"# {title}\n\n{head}\n{body}\n{simplicity_note}\n\n{references}\n"
 
 def inspect_progress(job: dict) -> bool:
     """Returns True if work appears already done based on git/logs."""
