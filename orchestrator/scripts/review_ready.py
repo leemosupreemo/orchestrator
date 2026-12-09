@@ -240,6 +240,16 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
     # Architectural problems: the approach is wrong, so they go back to planning, not to another fix of the same code
     architectural = [l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
                      if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")]
+    non_blocking_findings = [
+        l.strip().lstrip("-*• ").strip()
+        for l in (sections.get("medium-risk concerns", []) + sections.get("non-blocking", []))
+        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
+    ]
+    optional_improvements = [
+        l.strip().lstrip("-*• ").strip()
+        for l in (sections.get("minor suggestions", []) + sections.get("optional improvements", []) + sections.get("suggestions", []))
+        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
+    ]
 
     unmet_criteria = [
         l.strip()
@@ -262,7 +272,8 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
     if expected_criteria:
         _norm, _matches = _crit_norm, _crit_matches
 
-        def _has_evidence(cid: str, crit: str, line: str) -> bool:
+        def _classify_evidence(cid: str, crit: str, line: str) -> str:
+            """Return 'observed', 'supported_conclusion', or 'unsupported' for a MET line."""
             rest = _norm(line)
             if cid:
                 rest = re.sub(rf"\b{re.escape(_norm(cid))}\b", " ", rest)
@@ -271,9 +282,20 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
                 rest = rest.replace(cn, " ")
             rest = re.sub(r"\bmet\b", " ", rest)
             rest = re.sub(r"\s+", " ", rest).strip()
-            if not rest or rest in {"ok", "yes", "done", "pass", "passed", "true", "verified"}:
-                return False
-            return len(rest.replace(" ", "")) >= 3
+            generic_unsupported = {
+                "ok", "yes", "done", "pass", "passed", "true", "verified",
+                "looks good", "it works", "works", "implemented", "implemented properly",
+                "should work", "seems fine", "all good", "complete", "completed",
+            }
+            if not rest or rest in generic_unsupported or len(rest.replace(" ", "")) < 3:
+                return "unsupported"
+            has_concrete_ref = bool(
+                re.search(r"(?:\.\w{1,6}\b|:\d+|\btest_\w+|\bverified by\b|\bline \d+|\bexit 0\b|\(\d+ passed\))", line, re.I)
+            )
+            return "observed" if has_concrete_ref else "supported_conclusion"
+
+        def _has_evidence(cid: str, crit: str, line: str) -> bool:
+            return _classify_evidence(cid, crit, line) != "unsupported"
 
         dedup_met: list[str] = []
         mapped_unmet = list(unmet_criteria)
@@ -307,12 +329,19 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
                 mapped_unverified.append(f"Duplicate result for {label}")
                 outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": "Duplicate result in review."})
             elif len(in_met) == 1:
-                if _has_evidence(cid, c_str, in_met[0]):
+                ev_kind = _classify_evidence(cid, c_str, in_met[0])
+                if ev_kind != "unsupported":
                     dedup_met.append(in_met[0])
-                    outcome_verification.append({"id": rec_id, "text": c_str, "status": "met", "evidence": in_met[0]})
+                    outcome_verification.append({
+                        "id": rec_id, "text": c_str, "status": "met",
+                        "evidence": in_met[0], "evidence_kind": ev_kind,
+                    })
                 else:
                     mapped_unverified.append(f"Unsupported MET assertion (missing evidence) for {label}")
-                    outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": "Missing supporting evidence."})
+                    outcome_verification.append({
+                        "id": rec_id, "text": c_str, "status": "unverified",
+                        "evidence": "Unsupported assertion without concrete evidence.", "evidence_kind": "unsupported",
+                    })
             elif len(in_unmet) == 1:
                 outcome_verification.append({"id": rec_id, "text": c_str, "status": "unmet", "evidence": in_unmet[0]})
             elif len(in_unverified) == 1:
@@ -355,6 +384,8 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
         "missing_evidence": missing_evidence,
         "has_blockers": has_blockers,
         "architectural": architectural[:8],
+        "non_blocking_findings": non_blocking_findings[:8],
+        "optional_improvements": optional_improvements[:8],
         "unmet_criteria": unmet_criteria,
         "unverified_criteria": unverified_criteria,
         "met_criteria": met_criteria,
@@ -521,7 +552,11 @@ PR metadata:
         builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
         reviewer_family = getattr(get_model(str(actual_reviewer or "")), "family", None)
         job["actual_reviewer_used"] = actual_reviewer
-        job["outcome_verification"] = outcome.get("outcome_verification") or []
+        ov_list = outcome.get("outcome_verification") or []
+        for rec in ov_list:
+            if isinstance(rec, dict) and reviewed.get("reviewed_commit"):
+                rec.setdefault("reviewed_commit", reviewed["reviewed_commit"])
+        job["outcome_verification"] = ov_list
         job["review_outcome"] = {
             **outcome,
             **reviewed,

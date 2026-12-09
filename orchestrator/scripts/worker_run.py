@@ -86,7 +86,7 @@ EXTERNAL_JOB_KEYS = (
     "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
     "outcome_verification", "merge_confirmed", "restored_at",
     "discovered_in", "follow_up_to", "supersedes", "intake_measures",
-    "intent_baseline",
+    "intent_baseline", "correction_budget",
 )
 
 
@@ -2319,9 +2319,17 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                                    f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
                 return
             if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
-                retry_attempts = int(job.get("review_retry_attempts") or 0)
-                if retry_attempts < 1:
-                    job["review_retry_attempts"] = retry_attempts + 1
+                from common import can_attempt_correction, record_correction_iteration
+                can_retry_ver, _why_v = can_attempt_correction(job, kind="verification")
+                if can_retry_ver:
+                    job["review_retry_attempts"] = int(job.get("review_retry_attempts") or 0) + 1
+                    ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+                    record_correction_iteration(
+                        job,
+                        kind="verification",
+                        unmet_ids=[str(r.get("id")) for r in ov_list if r.get("status") != "met"],
+                        verified_ids=[str(r.get("id")) for r in ov_list if r.get("status") == "met"],
+                    )
                     write_json(job_path, job)
                     why_retry = "missing acceptance criteria evidence" if review_outcome.get("missing_evidence") else "verdict was unreadable"
                     print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
@@ -2347,16 +2355,28 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 return
             break
         if review_outcome.get("needs_changes"):
-            attempts = int(job.get("review_fix_attempts") or 0)
-            if attempts < 1:
-                job["review_fix_attempts"] = attempts + 1
+            from common import can_attempt_correction, record_correction_iteration
+            ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+            unmet_ids = [str(r.get("id")) for r in ov_list if r.get("status") != "met"]
+            verified_ids = [str(r.get("id")) for r in ov_list if r.get("status") == "met"]
+            blocking_ids = [str(x) for x in (review_outcome.get("unmet_criteria") or [])]
+            can_fix, fix_reason = can_attempt_correction(job, kind="implementation")
+            if can_fix:
+                job["review_fix_attempts"] = int(job.get("review_fix_attempts") or 0) + 1
+                record_correction_iteration(
+                    job,
+                    kind="implementation",
+                    unmet_ids=unmet_ids,
+                    blocking_ids=blocking_ids,
+                    verified_ids=verified_ids,
+                )
                 write_json(job_path, job)
                 feedback = review_outcome.get("feedback") or "Address the blockers and unmet acceptance criteria in review.md."
-                print("\n⚠️  Reviewer flagged blockers or unmet acceptance criteria. Triggering automated gap-closure fix...")
+                print(f"\n⚠️  Reviewer flagged blockers or unmet acceptance criteria ({fix_reason}). Triggering automated gap-closure fix...")
                 trigger_followup_iteration(job_path, job, feedback)
                 return
             job["status"] = "human-needed"
-            job["last_error"] = "Review found unmet acceptance criteria or blockers after automatic fix attempt."
+            job["last_error"] = f"Unable to resolve remaining issues ({fix_reason})."
             job["worker_pid"] = None
             job["updated_at"] = now_iso()
             write_json(job_path, job)

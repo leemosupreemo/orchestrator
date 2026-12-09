@@ -12,7 +12,7 @@ the fix loop, which drifted to making tests pass, and the reviewer had nothing t
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from orchestrator import builder_check
@@ -170,8 +170,66 @@ def diff_warnings(job: dict[str, Any]) -> list[str]:
             "Check that the product itself changed to meet it, not only the tests."]
 
 
-def missing_completion_evidence(job: dict[str, Any]) -> list[str]:
-    """Return reasons why `job` lacks positive verified evidence for all mandatory requirements/criteria."""
+def definition_of_done(job: dict[str, Any]) -> dict[str, Any]:
+    """Derive the stable Definition of Done from the effective approved intent baseline."""
+    from orchestrator import living_spec
+    base = living_spec.effective_intent_baseline(job)
+    reqs = criteria(job, limit=None)
+    job_type = str(job.get("type") or "").lower()
+    scope = str((job.get("spec") or {}).get("execution_scope") or "").lower()
+    entries = []
+    for req in reqs:
+        txt = str(req.get("text") or "").lower()
+        if scope == "report-only" or job_type == "research":
+            method = "source_grounded_research"
+        elif any(w in txt for w in ("layout", "render", "screen", "ui", "button", "visual", "color", "icon")):
+            method = "visual_inspection"
+        elif any(w in txt for w in ("deploy", "server", "docker", "config", "pipeline", "runtime")):
+            method = "runtime_observation"
+        else:
+            method = "automated_test"
+        entries.append({**req, "verification_method": method})
+    return {
+        "requirements": entries,
+        "constraints": list(base.get("constraints") or []),
+        "non_goals": list(base.get("non_goals") or []),
+    }
+
+
+def missing_completion_evidence(
+    job: dict[str, Any],
+    *,
+    root: Path | None = None,
+    head: str | None = None,
+    find: Any = None,
+) -> list[str]:
+    """Authoritative completion check: return reasons why `job` lacks positive verified evidence."""
+    from orchestrator import job_parts, oversight
+    if root is not None:
+        try:
+            from orchestrator import blockers, quality_gate
+            if quality_gate.completion_blocked(root, job):
+                return ["Engineering quality gate is holding completion."]
+            blk = job.get("blocker")
+            if isinstance(blk, dict) and blk.get("kind") and blockers.is_cleared(blk, root, job=job) is not True:
+                return [f"Unresolved blocker: {blk.get('title') or blk.get('kind')}."]
+        except Exception:
+            pass
+
+    if job_parts.has_parts(job):
+        ov_parent = job.get("outcome_verification")
+        if not isinstance(ov_parent, dict) or ov_parent.get("result") != "passed":
+            return ["Integrated parent verification has not passed."]
+        if ov_parent.get("fingerprint") and ov_parent.get("fingerprint") != job_parts.fingerprint(job):
+            return ["Integrated parent verification is stale after parts or requirements changed."]
+        if find is not None and not job_parts.outcome_done(job, find):
+            return ["One or more parent requirements or child parts are not yet fulfilled."]
+        return []
+
+    current, why_stale = oversight.review_current(job, head=head)
+    if not current:
+        return [f"Verification is stale ({why_stale})."]
+
     ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
     if ro.get("unreadable_review"):
         return ["Review verdict was unreadable; cannot verify outcomes."]
@@ -185,20 +243,18 @@ def missing_completion_evidence(job: dict[str, Any]) -> list[str]:
     if isinstance(ov, list):
         ov_gaps = [
             f"Requirement {r.get('id') or r.get('text')} is {r.get('status') or 'unverified'}."
-            for r in ov if isinstance(r, dict) and str(r.get("status") or "").lower() != "met"
+            for r in ov
+            if isinstance(r, dict) and (
+                str(r.get("status") or "").lower() != "met"
+                or str(r.get("evidence_kind") or "").lower() == "unsupported"
+                or (head and r.get("reviewed_commit") and r.get("reviewed_commit") != head)
+            )
         ]
         if ov_gaps:
             return ov_gaps
     mandatory = criteria(job, limit=None)
     if not mandatory:
         return []
-    if ro.get("criteria"):
-        try:
-            from orchestrator import oversight
-            if oversight.criteria_fingerprint(job) != ro.get("criteria"):
-                return ["Verification is stale because requirements or acceptance criteria changed after review."]
-        except Exception:
-            pass
     if not isinstance(ov, list) or not ov:
         return ["Missing outcome verification records for mandatory requirements."]
     by_id: dict[str, dict[str, Any]] = {}
@@ -221,6 +277,8 @@ def missing_completion_evidence(job: dict[str, Any]) -> list[str]:
             gaps.append(f"Requirement {rid or req.get('text')} has no verification record.")
         elif str(rec.get("status") or "").lower() != "met":
             gaps.append(f"Requirement {rid or req.get('text')} is {rec.get('status') or 'unverified'}.")
-        elif not str(rec.get("evidence") or "").strip():
+        elif str(rec.get("evidence_kind") or "").lower() == "unsupported" or not str(rec.get("evidence") or "").strip():
             gaps.append(f"Requirement {rid or req.get('text')} is missing supporting evidence.")
+        elif head and rec.get("reviewed_commit") and rec.get("reviewed_commit") != head:
+            gaps.append(f"Requirement {rid or req.get('text')} evidence is stale for current commit.")
     return gaps

@@ -924,6 +924,112 @@ def analyze_debug_loop_convergence(
     }
 
 
+def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
+    cb = job.get("correction_budget")
+    if not isinstance(cb, dict):
+        cb = {
+            "verification_retries": int(job.get("review_retry_attempts") or 0),
+            "correction_attempts": int(job.get("review_fix_attempts") or 0),
+            "total_attempts": int(job.get("review_fix_attempts") or 0),
+            "history": [],
+        }
+        job["correction_budget"] = cb
+    cb.setdefault("verification_retries", int(job.get("review_retry_attempts") or 0))
+    cb.setdefault("correction_attempts", int(job.get("review_fix_attempts") or 0))
+    cb.setdefault("total_attempts", int(cb.get("correction_attempts") or 0))
+    if not isinstance(cb.get("history"), list):
+        cb["history"] = []
+    return cb
+
+
+def record_correction_iteration(
+    job: dict[str, Any],
+    *,
+    kind: str,
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+    resource_interrupted: bool = False,
+) -> dict[str, Any]:
+    """Record a verification or corrective iteration in persistent `job['correction_budget']`."""
+    cb = _correction_budget(job)
+    cur_unmet = sorted({str(x).strip() for x in (unmet_ids or []) if str(x).strip()})
+    cur_block = sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()})
+    cur_fail = sorted({str(x).strip() for x in (failing_tests or []) if str(x).strip()})
+    cur_ver = sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()})
+
+    if resource_interrupted:
+        cb["history"].append({
+            "kind": kind,
+            "unmet_ids": cur_unmet,
+            "blocking_ids": cur_block,
+            "failing_tests": cur_fail,
+            "verified_ids": cur_ver,
+            "progressed": False,
+            "resource_interrupted": True,
+        })
+        cb["history"] = cb["history"][-12:]
+        return {"progressed": False, "budget": cb}
+
+    substantive_prev = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
+    progressed = False
+    if substantive_prev:
+        prev = substantive_prev[-1]
+        prev_unmet = set(prev.get("unmet_ids") or [])
+        prev_block = set(prev.get("blocking_ids") or [])
+        prev_fail = set(prev.get("failing_tests") or [])
+        prev_ver = set(prev.get("verified_ids") or [])
+        no_new_regressions = (len(set(cur_unmet) - prev_unmet) == 0 and len(set(cur_block) - prev_block) == 0)
+        progressed = no_new_regressions and (
+            len(cur_unmet) < len(prev_unmet)
+            or len(cur_block) < len(prev_block)
+            or len(cur_fail) < len(prev_fail)
+            or bool(set(cur_ver) - prev_ver)
+        )
+    else:
+        progressed = True
+
+    if kind == "verification":
+        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+    else:
+        cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+        cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+
+    cb["history"].append({
+        "kind": kind,
+        "unmet_ids": cur_unmet,
+        "blocking_ids": cur_block,
+        "failing_tests": cur_fail,
+        "verified_ids": cur_ver,
+        "progressed": progressed,
+        "resource_interrupted": False,
+    })
+    cb["history"] = cb["history"][-12:]
+    return {"progressed": progressed, "budget": cb}
+
+
+def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
+    """Evaluate bounded MVP corrective budget persisted on `job`."""
+    cb = _correction_budget(job)
+    if kind == "verification":
+        if int(cb.get("verification_retries") or 0) < 1:
+            return True, "verification_retry"
+        return False, "Verification retry budget already used."
+    total = int(cb.get("total_attempts") or 0)
+    attempts = int(cb.get("correction_attempts") or 0)
+    if total >= 3:
+        return False, "Reached hard corrective safety ceiling."
+    if attempts == 0:
+        return True, "initial_correction"
+    if attempts == 1:
+        substantive = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
+        if substantive and substantive[-1].get("progressed"):
+            return True, "measurable_progress"
+        return False, "Previous corrective attempt made no measurable progress."
+    return False, "Corrective attempt budget exhausted."
+
+
 
 
 def find_latest_runtime_log(job_id: Optional[str] = None) -> Optional[str]:

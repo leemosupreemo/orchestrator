@@ -1681,8 +1681,17 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
         if ro.get("unreadable_review") or ro.get("missing_evidence"):
             label = "Verification incomplete" if ro.get("missing_evidence") else "Review unavailable"
+            ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+            unver_n = sum(1 for r in ov_list if r.get("status") != "met")
+            default_ver_msg = (
+                f"Implementation finished. Verifying the remaining {plural_count(unver_n, 'requirement')}."
+                if (ro.get("missing_evidence") and unver_n)
+                else "Implementation finished. Verifying the remaining requirement."
+                if ro.get("missing_evidence")
+                else "Review unavailable: the AI review could not be read; retry review without changing code."
+            )
             return state("needs_you", "attention", label,
-                         error or "Acceptance criteria lack verification evidence; retry verification without changing code.",
+                         error or default_ver_msg,
                          "resume", "Retry verification")
         check = job.get("test_validation") or {}
         added = len(job.get("output_digests") or {})
@@ -1838,6 +1847,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     if status == "decomposed":  # split into parts: it coordinates them and never builds itself
         return state("working", "working", "In progress", "Its parts are being planned and built.")
     if status in {"executing", "running", "in-progress"}:
+        cb = job.get("correction_budget") if isinstance(job.get("correction_budget"), dict) else {}
+        ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+        if cb.get("correction_attempts") and ov_list:
+            ver_n = sum(1 for r in ov_list if r.get("status") == "met")
+            return state("working", "working", "Building", f"Resolving remaining issues — {ver_n} of {len(ov_list)} requirements verified.")
         return state("working", "working", "Building", "A worker is implementing this.")
     if status == "completed":
         return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")

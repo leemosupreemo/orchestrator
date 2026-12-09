@@ -31,10 +31,10 @@ Check:
 
 How to report:
 - Point to the file and line for each finding, and say what goes wrong and when. Leave out anything you cannot support from the diff.
-- Blockers must be fixed before merge: incorrect or insecure behavior, a missed acceptance criterion, or new behavior without tests.
+- Blockers must be fixed before merge: only issues that prevent a mandatory outcome, violate an explicit constraint, introduce a material regression, or fail an applicable quality gate. For each blocker, state the affected requirement or gate, concrete supporting evidence, why it prevents acceptable completion, and the smallest appropriate fix. Do not classify stylistic preferences or better-pattern ideas as Blockers when requirements are met.
 - Architectural problems are different: the approach itself is wrong, so patching this code won't fix it (it duplicates an existing subsystem, puts the logic in the wrong layer, departs from the approved architecture or the job above, or can't meet a criterion the way it's built). List each under "## Architectural problems" with the evidence and what approach would work instead, and not under Blockers: these go back to planning instead of to another fix of the same code.
-- Medium-risk concerns are likely to cause trouble later but do not stop the merge.
-- Minor suggestions are optional polish. Keep them few.
+- Medium-risk concerns are real non-blocking issues that do not prevent the requested outcome; they are recorded without triggering another correction cycle.
+- Minor suggestions are optional polish or out-of-scope improvements; keep them few and they never prevent completion.
 - Write "None" for an empty section. Do not pad.
 - When an "Acceptance criteria" list is given, answer every item under "## Acceptance criteria": **Met** (the file and line that meets it), **Not met**, or **Can't tell** (what is missing). Tests passing does not meet a criterion; the change must. A criterion marked as asked for by the person that is Not met is a Blocker.
 
