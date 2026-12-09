@@ -86,6 +86,7 @@ EXTERNAL_JOB_KEYS = (
     "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
     "outcome_verification", "merge_confirmed", "restored_at",
     "discovered_in", "follow_up_to", "supersedes", "intake_measures",
+    "intent_baseline",
 )
 
 
@@ -1080,12 +1081,11 @@ or {{"decide": false, "answer": "", "why": "Why the person must decide, in one s
 
 
 def _objective_block(job: dict) -> str:
-    """The job's original objective and acceptance criteria, for an architect's prompt."""
-    from orchestrator import acceptance
-    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
-    intent = str(spec.get("intent") or "").strip()
+    """The job's original objective, canonical intent baseline, and acceptance criteria."""
+    from orchestrator import acceptance, living_spec
+    intent_block = living_spec.intent_comparison_block(job=job)
     ac_block = acceptance.block(job, limit=None)
-    objective_parts = ([f"Original objective: {intent[:600]}"] if intent else []) + ([ac_block.strip()] if ac_block else [])
+    objective_parts = ([intent_block.strip()] if intent_block else []) + ([ac_block.strip()] if ac_block else [])
     return ("\n" + "\n".join(objective_parts) + "\n") if objective_parts else ""
 
 

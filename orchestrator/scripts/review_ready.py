@@ -278,6 +278,7 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
         dedup_met: list[str] = []
         mapped_unmet = list(unmet_criteria)
         mapped_unverified = list(unverified_criteria)
+        outcome_verification: list[dict[str, str]] = []
         matched_lines: set[str] = set()
         for item in expected_criteria:
             cid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
@@ -290,18 +291,32 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
             matched_lines.update(in_met + in_unmet + in_unverified)
             total = len(in_met) + len(in_unmet) + len(in_unverified)
             label = f"{cid}: {c_str}" if cid else c_str
+            rec_id = cid or label[:40]
             if total == 0:
                 mapped_unverified.append(f"Omitted criterion: {label}")
+                outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": "Omitted from review."})
             elif (in_met and in_unmet) or (in_met and in_unverified) or (in_unmet and in_unverified):
                 if not in_unmet:
                     mapped_unverified.append(f"Contradictory result for {label}")
+                outcome_verification.append({
+                    "id": rec_id, "text": c_str,
+                    "status": "unmet" if in_unmet else "unverified",
+                    "evidence": (in_unmet or in_unverified)[0],
+                })
             elif total > 1:
                 mapped_unverified.append(f"Duplicate result for {label}")
+                outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": "Duplicate result in review."})
             elif len(in_met) == 1:
                 if _has_evidence(cid, c_str, in_met[0]):
                     dedup_met.append(in_met[0])
+                    outcome_verification.append({"id": rec_id, "text": c_str, "status": "met", "evidence": in_met[0]})
                 else:
                     mapped_unverified.append(f"Unsupported MET assertion (missing evidence) for {label}")
+                    outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": "Missing supporting evidence."})
+            elif len(in_unmet) == 1:
+                outcome_verification.append({"id": rec_id, "text": c_str, "status": "unmet", "evidence": in_unmet[0]})
+            elif len(in_unverified) == 1:
+                outcome_verification.append({"id": rec_id, "text": c_str, "status": "unverified", "evidence": in_unverified[0]})
 
         for line in met_criteria + unverified_criteria:
             if line not in matched_lines:
@@ -344,6 +359,7 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
         "unverified_criteria": unverified_criteria,
         "met_criteria": met_criteria,
         "criteria_evidence": {"met": met_criteria, "unmet": unmet_criteria, "unverified": unverified_criteria},
+        **({"outcome_verification": outcome_verification} if expected_criteria else {}),
         "needs_changes": needs_changes,
         "feedback": "\n\n".join(parts).strip(),
     }
@@ -472,6 +488,15 @@ PR metadata:
         print(f"❌ Review failed: {e}")
         sys.exit(1)
     expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
+    if args.job_file and isinstance(job, dict) and isinstance(job.get("intent_baseline"), dict):
+        base = living_spec.effective_intent_baseline(job)
+        seen_ids = {str(c.get("id") or "") for c in expected if isinstance(c, dict) and c.get("id")}
+        seen_texts = {str(c.get("text") or "").strip().lower() for c in expected if isinstance(c, dict)}
+        for req in base.get("requirements") or []:
+            rid = str(req.get("id") or "").strip()
+            rtxt = str(req.get("text") or "").strip()
+            if rtxt and rid not in seen_ids and rtxt.lower() not in seen_texts:
+                expected.append({"id": rid, "text": rtxt, "person": True})
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
     else:
@@ -505,6 +530,7 @@ PR metadata:
         builder_family = getattr(get_model(str(job.get("actual_builder_used") or job.get("builder") or "")), "family", None)
         reviewer_family = getattr(get_model(str(actual_reviewer or "")), "family", None)
         job["actual_reviewer_used"] = actual_reviewer
+        job["outcome_verification"] = outcome.get("outcome_verification") or []
         job["review_outcome"] = {
             **outcome,
             **reviewed,

@@ -1203,8 +1203,8 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
     if job.get("human_clarification_question") or _verification_requires_human(verification):
         return "answer", (params or None)
     from orchestrator import blockers as _blockers
-    if _blockers.unresolved_external_prerequisites(job):
-        return "confirm_prerequisite", None
+    if prereqs := _blockers.unresolved_external_prerequisites(job):
+        return "confirm_prerequisite", ({"id": prereqs[0]["id"]} if prereqs[0].get("id") else None)
     if action in {"plan_epic", "splinter"}:
         return action, (params or None)
     if action == "fix" and str(params.get("feedback") or "").strip():
@@ -1517,7 +1517,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                     **state(
                         "needs_you", "attention", "Prerequisite needed",
                         f"External prerequisite unresolved: {first_p['summary']}.",
-                        "confirm_prerequisite", "Confirm prerequisite",
+                        "confirm_prerequisite",
+                        "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
+                        params={"id": first_p["id"]} if first_p.get("id") else None,
                     ),
                     "steps": first_p.get("steps") or [],
                     "work_remaining": [p["summary"] for p in prereqs],
@@ -1558,7 +1560,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 **state(
                     "needs_you", "attention", "Prerequisite needed",
                     f"External prerequisite unresolved: {first_p['summary']}.",
-                    "confirm_prerequisite", "Confirm prerequisite",
+                    "confirm_prerequisite",
+                    "Confirm prerequisite" if first_p.get("needs_confirmation", True) else "Verify prerequisite",
+                    params={"id": first_p["id"]} if first_p.get("id") else None,
                 ),
                 "steps": first_p.get("steps") or [],
                 "work_remaining": [p["summary"] for p in prereqs],

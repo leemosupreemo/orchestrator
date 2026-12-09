@@ -228,21 +228,19 @@ def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = N
     """Return unresolved `external_prerequisite` findings from `job.verification.findings`.
 
     Automatically verifies prerequisites that map to a known `blockers.detect()` check when `root`
-    is provided; otherwise marks them as needing user confirmation unless listed in
-    `job["confirmed_prerequisites"]`.
+    is provided (never allowing manual confirmation to override a failed check); otherwise checks
+    per-finding user confirmation in `job["confirmed_prerequisites"]`.
     """
     verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
     findings = verification.get("findings") if isinstance(verification.get("findings"), list) else []
-    confirmed = {str(x).strip() for x in (job.get("confirmed_prerequisites") or []) if str(x).strip()}
-    if "all" in confirmed:
-        return []
+    confirmed = {str(x).strip() for x in (job.get("confirmed_prerequisites") or []) if str(x).strip() and str(x).strip() != "all"}
     unresolved: list[dict[str, Any]] = []
     for item in findings:
         if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "external_prerequisite":
             continue
         fid = str(item.get("id") or "").strip()
         summary = str(item.get("summary") or "").strip()
-        if not summary or (fid and fid in confirmed) or summary in confirmed:
+        if not summary:
             continue
         detected = detect(summary)
         if detected and root is not None:
@@ -255,13 +253,15 @@ def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = N
                 "steps": steps(detected, root),
                 "needs_confirmation": False,
             })
-        else:
-            unresolved.append({
-                "id": fid or summary[:40],
-                "summary": summary,
-                "steps": [f"Satisfy prerequisite: {summary}", "Confirm once satisfied to resume."],
-                "needs_confirmation": True,
-            })
+            continue
+        if (fid and fid in confirmed) or summary in confirmed:
+            continue
+        unresolved.append({
+            "id": fid or summary[:40],
+            "summary": summary,
+            "steps": [f"Satisfy prerequisite: {summary}", "Confirm once satisfied to resume."],
+            "needs_confirmation": True,
+        })
     return unresolved
 
 

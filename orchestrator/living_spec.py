@@ -999,17 +999,191 @@ def pass_a_prompt(
     )
 
 
+def _clean_raw_request(raw: str) -> str:
+    text = re.sub(r"\n*##\s+Anything left open\b.*?(?=\n+###\s|\Z)", "", str(raw or ""), flags=re.DOTALL).strip()
+    return text
+
+
+def ensure_intent_baseline(
+    job: dict[str, Any],
+    *,
+    raw_input: str = "",
+    spec: dict[str, Any] | None = None,
+    source: str = "",
+) -> dict[str, Any]:
+    """Initialize or return the immutable canonical intent baseline on `job`.
+
+    Once `intent_baseline` exists with an `original_request`, planning/review/recovery passes
+    never overwrite its original request, requirements, constraints, or non-goals.
+    """
+    existing = job.get("intent_baseline")
+    if isinstance(existing, dict) and (existing.get("original_request") or existing.get("requirements")):
+        existing.setdefault("approved_clarifications", list(job.get("clarification_history") or []))
+        existing.setdefault("user_amendments", [])
+        return existing
+
+    raw = _clean_raw_request(raw_input or str(job.get("raw_input") or job.get("summary") or job.get("title") or ""))
+    sp = spec if isinstance(spec, dict) else (job.get("spec") if isinstance(job.get("spec"), dict) else {})
+    reqs = [
+        {
+            "id": str(r.get("id") or f"FR-{i + 1}"),
+            "text": str(r.get("text") or "").strip(),
+            "provenance": str(r.get("provenance") or "explicit"),
+        }
+        for i, r in enumerate(sp.get("functional_requirements") or [])
+        if isinstance(r, dict) and str(r.get("text") or "").strip()
+    ]
+    acs = [
+        {
+            "id": str(ac.get("id") or f"AC-{i + 1}"),
+            "text": str(ac.get("text") or "").strip(),
+            "provenance": str(ac.get("provenance") or "explicit"),
+        }
+        for i, ac in enumerate(sp.get("acceptance_criteria") or [])
+        if isinstance(ac, dict) and str(ac.get("text") or "").strip()
+    ]
+    constraints = [
+        str(c.get("text") if isinstance(c, dict) else c).strip()
+        for c in (sp.get("constraints") or [])
+        if str(c.get("text") if isinstance(c, dict) else c).strip()
+    ]
+    non_goals = [
+        str(ng.get("text") if isinstance(ng, dict) else ng).strip()
+        for ng in (sp.get("non_goals") or [])
+        if str(ng.get("text") if isinstance(ng, dict) else ng).strip()
+    ]
+    baseline = {
+        "original_request": raw,
+        "intent": str(sp.get("intent") or "").strip(),
+        "expected_outcome": str(sp.get("expected_outcome") or "").strip(),
+        "requirements": reqs,
+        "acceptance_criteria": acs,
+        "constraints": constraints,
+        "non_goals": non_goals,
+        "approved_clarifications": list(job.get("clarification_history") or []),
+        "user_amendments": [],
+        "source": source or ("spec_generation" if sp else "backfilled_existing_job"),
+    }
+    job["intent_baseline"] = baseline
+    return baseline
+
+
+def record_user_intent_amendment(
+    job: dict[str, Any],
+    *,
+    kind: str,
+    summary: str,
+    requirement_ids: list[str] | None = None,
+    added_requirements: list[dict[str, Any]] | None = None,
+    waived_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Record an explicit user clarification or scope change separately from AI revisions."""
+    baseline = ensure_intent_baseline(job)
+    entry = {
+        "kind": str(kind or "user_clarification"),
+        "summary": str(summary or "").strip(),
+        **({"requirement_ids": list(requirement_ids)} if requirement_ids else {}),
+        **({"added_requirements": list(added_requirements)} if added_requirements else {}),
+        **({"waived_ids": list(waived_ids)} if waived_ids else {}),
+    }
+    amendments = baseline.setdefault("user_amendments", [])
+    if entry["summary"] and entry not in amendments:
+        amendments.append(entry)
+    if kind == "clarification" and entry["summary"]:
+        clar = baseline.setdefault("approved_clarifications", [])
+        if not any(isinstance(c, dict) and c.get("answer") == entry["summary"] for c in clar):
+            clar.append({"question": "User clarification", "answer": entry["summary"]})
+    return baseline
+
+
+def effective_intent_baseline(job: dict[str, Any] | None) -> dict[str, Any]:
+    """Return the effective intent baseline (applying explicit user waivers and amendments, without mutating stored baseline)."""
+    if not isinstance(job, dict):
+        return {}
+    raw_base = job.get("intent_baseline")
+    if not isinstance(raw_base, dict) or not (raw_base.get("original_request") or raw_base.get("requirements")):
+        sp = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+        base = {
+            "original_request": _clean_raw_request(str(job.get("raw_input") or job.get("summary") or job.get("title") or "")),
+            "intent": str(sp.get("intent") or "").strip(),
+            "expected_outcome": str(sp.get("expected_outcome") or "").strip(),
+            "requirements": [
+                {"id": str(r.get("id") or f"FR-{i + 1}"), "text": str(r.get("text") or "").strip(), "provenance": str(r.get("provenance") or "explicit")}
+                for i, r in enumerate(sp.get("functional_requirements") or [])
+                if isinstance(r, dict) and str(r.get("text") or "").strip()
+            ],
+            "acceptance_criteria": [
+                {"id": str(ac.get("id") or f"AC-{i + 1}"), "text": str(ac.get("text") or "").strip(), "provenance": str(ac.get("provenance") or "explicit")}
+                for i, ac in enumerate(sp.get("acceptance_criteria") or [])
+                if isinstance(ac, dict) and str(ac.get("text") or "").strip()
+            ],
+            "constraints": [str(c.get("text") if isinstance(c, dict) else c).strip() for c in (sp.get("constraints") or []) if str(c.get("text") if isinstance(c, dict) else c).strip()],
+            "non_goals": [str(ng.get("text") if isinstance(ng, dict) else ng).strip() for ng in (sp.get("non_goals") or []) if str(ng.get("text") if isinstance(ng, dict) else ng).strip()],
+            "approved_clarifications": list(job.get("clarification_history") or []),
+            "user_amendments": [],
+            "source": "backfilled_existing_job",
+        }
+    else:
+        base = {
+            **raw_base,
+            "requirements": [dict(r) for r in (raw_base.get("requirements") or []) if isinstance(r, dict)],
+            "acceptance_criteria": [dict(a) for a in (raw_base.get("acceptance_criteria") or []) if isinstance(a, dict)],
+            "constraints": list(raw_base.get("constraints") or []),
+            "non_goals": list(raw_base.get("non_goals") or []),
+            "approved_clarifications": list(raw_base.get("approved_clarifications") or []),
+            "user_amendments": list(raw_base.get("user_amendments") or []),
+        }
+    waived_ids = {str(k) for k in ((job.get("waived") or {}).keys() if isinstance(job.get("waived"), dict) else [])}
+    for amend in base["user_amendments"]:
+        if isinstance(amend, dict):
+            for wid in (amend.get("waived_ids") or []):
+                waived_ids.add(str(wid))
+            for added in (amend.get("added_requirements") or []):
+                if isinstance(added, dict) and added.get("text"):
+                    aid = str(added.get("id") or f"FR-{len(base['requirements']) + 1}")
+                    existing_ids = {str(r.get("id")) for r in base["requirements"]}
+                    if aid not in existing_ids:
+                        base["requirements"].append({"id": aid, "text": str(added["text"]), "provenance": "explicit"})
+                    else:
+                        for r in base["requirements"]:
+                            if str(r.get("id")) == aid:
+                                r["text"] = str(added["text"])
+    if waived_ids:
+        base["requirements"] = [r for r in base["requirements"] if str(r.get("id")) not in waived_ids]
+    base["waived_ids"] = sorted(waived_ids)
+    return base
+
+
 def intent_comparison_block(
     raw_input: str = "",
     spec: dict[str, Any] | None = None,
     job: dict[str, Any] | None = None,
+    assigned_requirement_ids: list[str] | set[str] | None = None,
 ) -> str:
-    """Present Original request (verbatim), Interpreted outcome, and Implementation assumptions side by side."""
-    raw = (raw_input or str((job or {}).get("raw_input") or (job or {}).get("summary") or (job or {}).get("title") or "")).strip()
-    raw = re.sub(r"\n*##\s+Anything left open\b.*?(?=\n+###\s|\Z)", "", raw, flags=re.DOTALL).strip()
+    """Present the canonical intent baseline (Original request, requirements, constraints, clarifications) as essential context."""
+    base = effective_intent_baseline(job) if isinstance(job, dict) else {}
+    raw = _clean_raw_request(raw_input or str(base.get("original_request") or (job or {}).get("raw_input") or (job or {}).get("summary") or (job or {}).get("title") or ""))
     sp = spec if isinstance(spec, dict) else ((job or {}).get("spec") if isinstance((job or {}).get("spec"), dict) else {})
-    intent = str(sp.get("intent") or "").strip()
-    outcome = str(sp.get("expected_outcome") or "").strip()
+    intent = str(base.get("intent") or sp.get("intent") or "").strip()
+    outcome = str(base.get("expected_outcome") or sp.get("expected_outcome") or "").strip()
+
+    # For child parts, scope to assigned requirement IDs without duplicating the entire parent spec.
+    covers = set(str(x) for x in (assigned_requirement_ids or ((job or {}).get("story") or {}).get("covers") or []) if str(x).strip())
+    reqs = base.get("requirements") or [r for r in (sp.get("functional_requirements") or []) if isinstance(r, dict)]
+    if covers:
+        scoped_reqs = [r for r in reqs if str(r.get("id") or "") in covers]
+        if scoped_reqs:
+            reqs = scoped_reqs
+
+    constraints = base.get("constraints") or [
+        str(c.get("text") if isinstance(c, dict) else c).strip() for c in (sp.get("constraints") or []) if str(c.get("text") if isinstance(c, dict) else c).strip()
+    ]
+    non_goals = base.get("non_goals") or [
+        str(ng.get("text") if isinstance(ng, dict) else ng).strip() for ng in (sp.get("non_goals") or []) if str(ng.get("text") if isinstance(ng, dict) else ng).strip()
+    ]
+    clarifications = base.get("approved_clarifications") or ((job or {}).get("clarification_history") or [])
+    amendments = base.get("user_amendments") or []
+
     assumptions: list[str] = []
     for item in sp.get("assumptions") or []:
         if isinstance(item, dict):
@@ -1019,9 +1193,12 @@ def intent_comparison_block(
                 assumptions.append(f"{text} ({reason})" if reason else text)
         elif isinstance(item, str) and item.strip():
             assumptions.append(item.strip())
-    if not raw and not intent and not outcome and not assumptions:
+    if not raw and not intent and not outcome and not assumptions and not reqs and not constraints:
         return ""
-    lines = ["### INTENT & ASSUMPTIONS CHECK ###"]
+    lines = [
+        "<!-- ctx:begin priority=essential category=intent source=intent_baseline -->",
+        "### INTENT & ASSUMPTIONS CHECK ###",
+    ]
     if raw:
         lines.append(f"Original request (verbatim):\n{raw[:1500]}")
     if intent or outcome:
@@ -1030,10 +1207,36 @@ def intent_comparison_block(
             lines.append(f"- Intent: {intent}")
         if outcome:
             lines.append(f"- Expected outcome: {outcome}")
+    if reqs:
+        lines.append("Mandatory requirements:")
+        for r in reqs[:12]:
+            rid = str(r.get("id") or "").strip()
+            rtxt = str(r.get("text") or "").strip()
+            if rtxt:
+                lines.append(f"- {rid + ': ' if rid else ''}{rtxt}")
+    if constraints:
+        lines.append("Explicit constraints:")
+        for c in constraints[:6]:
+            lines.append(f"- {c}")
+    if non_goals:
+        lines.append("Non-goals (do not build):")
+        for ng in non_goals[:6]:
+            lines.append(f"- {ng}")
+    if clarifications:
+        lines.append("Approved user clarifications:")
+        for c in clarifications[-4:]:
+            if isinstance(c, dict) and c.get("answer"):
+                lines.append(f"- {str(c.get('question') or 'Clarification')[:100]} -> {str(c['answer'])[:200]}")
+    if amendments:
+        lines.append("Approved user scope changes:")
+        for a in amendments[-4:]:
+            if isinstance(a, dict) and a.get("summary"):
+                lines.append(f"- {str(a['summary'])[:200]}")
     if assumptions:
         lines.append("Implementation assumptions:")
         for a in assumptions[:6]:
             lines.append(f"- {a}")
+    lines.append("<!-- ctx:end -->")
     return "\n".join(lines) + "\n\n"
 
 
@@ -1906,38 +2109,147 @@ def _criterion_tokens(text: str) -> set[str]:
     return {reuse_brief._stem(w) for w in words if len(w) >= 3 and w not in _STOP_WORDS and w not in reuse_brief.STOP}
 
 
-def validate_replan_invariants(original_spec: dict[str, Any] | None, revised_plan: dict[str, Any],
-                               revised_spec: dict[str, Any] | None = None) -> list[str]:
-    """Verify that a mid-execution replan does not drop explicitly approved requirements or violate non-goals, and (given the
-    revised spec) doesn't drop an approved requirement id (oversight slice 3: parts and their evidence are tied to them).
+_WEAKENING_RE = re.compile(
+    r"\b(?:optional|optionally|if possible|when possible|best[- ]effort|stub|placeholder|mock only|report[- ]only|log only|defer|skipped?)\b",
+    re.I,
+)
+_NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
 
+
+def _meaning_weakened(baseline_text: str, revised_text: str) -> str:
+    """Detect when a requirement or criterion retains its ID/topic while weakening or altering its meaning."""
+    base_clean = str(baseline_text or "").strip()
+    rev_clean = str(revised_text or "").strip()
+    if not base_clean or not rev_clean:
+        return ""
+    if base_clean.lower() == rev_clean.lower():
+        return ""
+    if _WEAKENING_RE.search(rev_clean) and not _WEAKENING_RE.search(base_clean):
+        return "introduces optional/stub/best-effort weakening"
+    base_nums = set(_NUMBER_RE.findall(base_clean))
+    rev_nums = set(_NUMBER_RE.findall(rev_clean))
+    if base_nums and not (base_nums <= rev_nums):
+        return f"changed or dropped numeric constraint(s) {', '.join(sorted(base_nums - rev_nums))}"
+    base_tokens = _criterion_tokens(base_clean)
+    rev_tokens = _criterion_tokens(rev_clean)
+    if base_tokens:
+        overlap = len(base_tokens & rev_tokens) / len(base_tokens)
+        if overlap < 0.5:
+            return "altered or omitted core requirement terms"
+    return ""
+
+
+def validate_replan_invariants(
+    original_spec: dict[str, Any] | None,
+    revised_plan: dict[str, Any],
+    revised_spec: dict[str, Any] | None = None,
+    *,
+    baseline: dict[str, Any] | None = None,
+    job: dict[str, Any] | None = None,
+) -> list[str]:
+    """Verify that a revision preserves the canonical intent baseline (requirements, meaning, ACs, constraints, scope).
+
+    Allows implementation-approach changes when the requested outcome remains intact.
     Returns a list of violation messages (empty when safe).
     """
-    if not isinstance(original_spec, dict) or not isinstance(revised_plan, dict):
+    if not isinstance(revised_plan, dict):
         return []
+    eff_base = baseline if isinstance(baseline, dict) else (effective_intent_baseline(job) if isinstance(job, dict) else {})
+    if not eff_base and not isinstance(original_spec, dict):
+        return []
+
+    base_reqs = eff_base.get("requirements") if eff_base.get("requirements") else (
+        original_spec.get("functional_requirements") if isinstance(original_spec, dict) else []
+    ) or []
+    base_acs = eff_base.get("acceptance_criteria") if eff_base.get("acceptance_criteria") else (
+        original_spec.get("acceptance_criteria") if isinstance(original_spec, dict) else []
+    ) or []
+    base_non_goals = eff_base.get("non_goals") if eff_base.get("non_goals") else (
+        original_spec.get("non_goals") if isinstance(original_spec, dict) else []
+    ) or []
+    base_constraints = eff_base.get("constraints") or (
+        original_spec.get("constraints") if isinstance(original_spec, dict) else []
+    ) or []
+    waived_ids = set(str(x) for x in (eff_base.get("waived_ids") or []))
 
     violations: list[str] = []
     if isinstance(revised_spec, dict):
-        kept = {str(r.get("id")) for r in revised_spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")}
-        for r in original_spec.get("functional_requirements") or []:
-            if isinstance(r, dict) and r.get("id") and str(r["id"]) not in kept:
-                violations.append(f"Approved requirement {r['id']} was dropped during replanning: '{r.get('text') or ''}'")
-    combined_plan = _plan_text(revised_plan)
-    covered_tokens = _criterion_tokens(combined_plan) | _criterion_tokens(" ".join(str(d) for d in (revised_plan.get("deferred") or [])))
+        rev_reqs = {
+            str(r.get("id")): r
+            for r in (revised_spec.get("functional_requirements") or [])
+            if isinstance(r, dict) and r.get("id")
+        }
+        for r in base_reqs:
+            if not isinstance(r, dict) or not r.get("id"):
+                continue
+            rid = str(r["id"])
+            if rid in waived_ids:
+                continue
+            if rid not in rev_reqs:
+                violations.append(f"Approved requirement {rid} was dropped during replanning: '{r.get('text') or ''}'")
+            else:
+                reason = _meaning_weakened(str(r.get("text") or ""), str(rev_reqs[rid].get("text") or ""))
+                if reason:
+                    violations.append(f"Requirement {rid} retained its ID but changed/weakened its meaning ({reason}).")
 
-    # 1. Explicit acceptance criteria must still be represented (at least half of their meaningful tokens covered)
-    for item in original_spec.get("acceptance_criteria") or []:
+    # Requirements deferred without an assigned part or approved/waived reason.
+    assigned_part_reqs = {
+        str(cid)
+        for p in ((job or {}).get("parts") or [])
+        if isinstance(p, dict)
+        for cid in (p.get("covers") or [])
+    } | {str(cid) for cid in (((job or {}).get("story") or {}).get("covers") or [])}
+    for def_item in (revised_plan.get("deferred") or []):
+        def_str = str(def_item.get("id") or def_item.get("text") or def_item) if isinstance(def_item, dict) else str(def_item)
+        for r in base_reqs:
+            if not isinstance(r, dict):
+                continue
+            rid = str(r.get("id") or "")
+            if rid and rid not in waived_ids and rid not in assigned_part_reqs:
+                if rid in def_str or (len(_criterion_tokens(str(r.get("text") or "")) & _criterion_tokens(def_str)) >= 2):
+                    violations.append(f"Requirement {rid} was deferred without an assigned part or approved reason.")
+
+    # Substitution of a simpler deliverable (e.g., report-only / mockup-only / tests-only when baseline requires implementation).
+    rev_scope = str(revised_plan.get("execution_scope") or "").strip().lower()
+    base_scope = str((original_spec or {}).get("execution_scope") or "").strip().lower()
+    if rev_scope in ("report-only", "mockup-only", "tests-only", "read-only") and base_scope not in ("report-only", "mockup-only", "tests-only", "read-only"):
+        if base_reqs:
+            violations.append(f"Revised plan substitutes a simpler deliverable ({rev_scope}) instead of delivering the requested outcome.")
+
+    combined_plan = _plan_text(revised_plan)
+    covered_tokens = _criterion_tokens(combined_plan)
+
+    # 1. Explicit acceptance criteria must still be represented and not weakened.
+    rev_acs = [
+        (ac.get("id") if isinstance(ac, dict) else None, ac.get("text") if isinstance(ac, dict) else str(ac))
+        for ac in (revised_plan.get("acceptance_criteria") or (revised_spec or {}).get("acceptance_criteria") or [])
+    ]
+    for item in base_acs:
         if not isinstance(item, dict) or item.get("provenance") != "explicit":
             continue
         req_text = str(item.get("text") or "").strip()
+        req_id = str(item.get("id") or "").strip()
+        if req_id and req_id in waived_ids:
+            continue
         req_tokens = _criterion_tokens(req_text)
         needed = max(1, (len(req_tokens) + 1) // 2)
         if req_tokens and len(req_tokens & covered_tokens) < needed:
-            violations.append(f"Explicit acceptance criterion was dropped during replanning: '{req_text}'")
+            violations.append(f"Explicit acceptance criterion {req_id or ''} was dropped during replanning: '{req_text}'".strip())
+        else:
+            for r_ac_id, r_ac_text in rev_acs:
+                if req_id and r_ac_id == req_id and (w_reason := _meaning_weakened(req_text, str(r_ac_text or ""))):
+                    violations.append(f"Acceptance criterion {req_id} was weakened ({w_reason}).")
 
-    # 2. Explicit non-goals must not be introduced by the revised plan
+    # 2. Explicit non-goals & constraints must not be violated by the revised plan.
     violations += [f"Revised plan introduces excluded non-goal '{text}' (matched '{phrase}')."
-                   for text, phrase in non_goal_violations(original_spec.get("non_goals") or [], revised_plan)]
+                   for text, phrase in non_goal_violations(base_non_goals, revised_plan)]
+    for c in base_constraints:
+        c_text = str(c.get("text") if isinstance(c, dict) else c).strip()
+        if re.search(r"\b(?:no|never|without|do not|must not)\b", c_text, re.I):
+            for phrase in _meaningful_phrases(c_text):
+                if _request_affirmatively_asks_for(combined_plan, phrase):
+                    violations.append(f"Revised plan violates explicit constraint '{c_text}' (matched '{phrase}').")
+                    break
     return violations
 
 

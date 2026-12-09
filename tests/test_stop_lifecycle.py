@@ -759,6 +759,65 @@ class HumanDecisionAndPrerequisiteTests(unittest.TestCase):
             self.assertEqual(resumed_tech, ["j-tech"])
             self.assertEqual(started[0][0], "revise")
 
+    def test_automated_prerequisite_cannot_be_bypassed_and_confirmations_are_scoped(self):
+        from unittest.mock import patch
+        from orchestrator.web import server as srv
+        from orchestrator import blockers
+        from orchestrator.scripts import job_actions, new_job
+
+        ver = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Missing Xcode CLI tool and App Store Connect approval.",
+            "findings": [
+                {"id": "auto-tool", "kind": "external_prerequisite", "summary": "Missing tool: xcodegen is not installed"},
+                {"id": "manual-asc", "kind": "external_prerequisite", "summary": "App Store Connect team access approved"},
+            ],
+        }, "verifier-m")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = root / ".orchestrator" / "jobs"
+            jobs.mkdir(parents=True)
+            jpath = jobs / "j-scoped.json"
+            job_data = {
+                "job_id": "j-scoped",
+                "title": "Build iOS",
+                "status": "human-needed",
+                "verification": ver,
+                "confirmed_prerequisites": ["all", "auto-tool"],  # stale/blanket entries must not bypass failed auto check
+                "plan": {"tasks": [{"title": "T1"}]},
+            }
+            jpath.write_text(json.dumps(job_data), encoding="utf-8")
+
+            # 1. Failed automated check cannot be overridden manually or by "all"
+            with patch.object(blockers, "detect", side_effect=lambda s: {"kind": "tool", "key": "xcodegen", "title": "Install xcodegen"} if "xcodegen" in s else None), \
+                 patch.object(blockers, "is_cleared", return_value=False), \
+                 patch.object(blockers, "steps", return_value=["Install xcodegen"]):
+                st = srv.job_state(job_data, root=root)
+                self.assertEqual(st["label"], "Prerequisite needed")
+                self.assertEqual(st["next"]["label"], "Verify prerequisite")
+                self.assertEqual(st["next"]["params"], {"id": "auto-tool"})
+
+                with patch.object(job_actions, "ROOT", root):
+                    rc_blocked = job_actions.confirm_prerequisite(jpath, "auto-tool")
+                self.assertEqual(rc_blocked, 1)
+
+                # Confirming only the manual prerequisite scopes confirmation to manual-asc, still blocks on auto-tool
+                with patch.object(job_actions, "ROOT", root):
+                    rc_partial = job_actions.confirm_prerequisite(jpath, "manual-asc")
+                self.assertEqual(rc_partial, 1)
+                saved = json.loads(jpath.read_text(encoding="utf-8"))
+                self.assertIn("manual-asc", saved["confirmed_prerequisites"])
+                self.assertNotIn("all", saved["confirmed_prerequisites"])
+
+            # 2. Once automated check passes, recovery proceeds
+            with patch.object(blockers, "detect", side_effect=lambda s: {"kind": "tool", "key": "xcodegen", "title": "Install xcodegen"} if "xcodegen" in s else None), \
+                 patch.object(blockers, "is_cleared", return_value=True), \
+                 patch.object(job_actions, "ROOT", root), \
+                 patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0):
+                rc_ok = job_actions.confirm_prerequisite(jpath)
+            self.assertEqual(rc_ok, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

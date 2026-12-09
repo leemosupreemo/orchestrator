@@ -119,6 +119,11 @@ def complete(path: Path) -> int:
     if quality_gate.completion_blocked(ROOT, job):
         print("Resolve the engineering quality hold before marking this job complete.")
         return 1
+    ov = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict) and r.get("status") in ("unmet", "unverified")]
+    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    if ov or ro.get("unmet_criteria") or ro.get("unverified_criteria") or ro.get("missing_evidence"):
+        print("Cannot mark complete while required outcomes remain unmet or unverified.")
+        return 1
     if job.get("pr_number"):
         print("This job has a pull request; use Merge & complete so the PR is merged.")
         return 1
@@ -199,6 +204,8 @@ def answer(path: Path, text: str) -> int:
         or str(job.get("last_error") or "").startswith("Debugger clarification needed")
     )
     record_clarification(job, question, text)
+    from orchestrator import living_spec
+    living_spec.record_user_intent_amendment(job, kind="clarification", summary=text)
     job["pending_clarification_answer"] = text
     if was_debugger and job.get("clarification_history"):
         job["clarification_history"][-1]["asker"] = "debugger"
@@ -238,25 +245,30 @@ def answer(path: Path, text: str) -> int:
 
 
 def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
-    """Record confirmation for unresolved external prerequisites and resume the appropriate workflow."""
+    """Confirm one un-automatable external prerequisite (or re-verify an automatable one) and resume if all are satisfied."""
     from orchestrator import blockers
     job = read_json(path)
     unresolved = blockers.unresolved_external_prerequisites(job, ROOT)
-    confirmed = [str(x) for x in (job.get("confirmed_prerequisites") or []) if str(x).strip()]
+    confirmed = [str(x) for x in (job.get("confirmed_prerequisites") or []) if str(x).strip() and str(x).strip() != "all"]
+    target = None
     if prereq_id:
-        if prereq_id not in confirmed:
-            confirmed.append(prereq_id)
-    else:
-        for item in unresolved:
-            pid = str(item.get("id") or item.get("summary") or "").strip()
-            if pid and pid not in confirmed:
-                confirmed.append(pid)
-        if not unresolved and "all" not in confirmed:
-            confirmed.append("all")
+        target = next((u for u in unresolved if u.get("id") == prereq_id or u.get("summary") == prereq_id), None)
+    elif unresolved:
+        target = unresolved[0]
+    if target is not None:
+        if not target.get("needs_confirmation"):
+            print(f"Prerequisite '{target['summary']}' is still unresolved (automated check failed).")
+            for step in (target.get("steps") or []):
+                print(f"  - {step}")
+            return 1
+        pid = str(target.get("id") or target.get("summary") or "").strip()
+        if pid and pid not in confirmed:
+            confirmed.append(pid)
     job["confirmed_prerequisites"] = confirmed
-    if blockers.unresolved_external_prerequisites(job, ROOT):
+    remaining = blockers.unresolved_external_prerequisites(job, ROOT)
+    if remaining:
         write_json(path, job)
-        print("Additional external prerequisites still remain unresolved.")
+        print(f"Confirmed prerequisite, but {len(remaining)} prerequisite(s) still remain unresolved: {remaining[0]['summary']}")
         return 1
     if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") == "usage_limit":
         if blockers.is_cleared(job["blocker"], ROOT, job=job):
@@ -839,6 +851,8 @@ def answer_quality_hold(path: Path, job: dict[str, Any], question: str, text: st
     """An answer to the quality gate's hold. "revert ..." asks the builder to undo what blocked it (a re-plan with that
     feedback); anything else accepts it, with the answer as the justification, and carries on from the gate."""
     record_clarification(job, question, text)
+    from orchestrator import living_spec
+    living_spec.record_user_intent_amendment(job, kind="clarification", summary=text)
     job.pop("clarification_asker", None)
     if quality_gate.rejects(text):
         job.pop("quality_hold", None)

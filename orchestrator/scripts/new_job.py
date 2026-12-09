@@ -1752,7 +1752,10 @@ def main(args_override: list[str] | None = None) -> None:
                 if design_context:
                     verifier_prompt = f"{verifier_prompt}\n{design_context}"
                 # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome
-                intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
+                intent_block = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
                 v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
@@ -1877,8 +1880,30 @@ def main(args_override: list[str] | None = None) -> None:
                         if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
                     ]
                     plan["tasks"] = kept_done + remaining_new
-                if existing_job.get("spec") and (done_indices or existing_job.get("approved")):
-                    violations = living_spec.validate_replan_invariants(existing_job.get("spec"), plan, spec)
+                if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                    violations = living_spec.validate_replan_invariants(
+                        existing_job.get("spec"), plan, spec, job=existing_job,
+                    )
+                    if violations and not clarification and yolo_enabled:
+                        print("      - Intent drift detected; automatically revising plan within approved scope...", flush=True)
+                        drift_ver = {
+                            "status": "rejected",
+                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(violations[:4]),
+                            "suggested_additions": violations[:3],
+                            "risks_identified": [],
+                        }
+                        revised = revise_for_architect(drift_ver)
+                        if revised:
+                            plan, llm_output, actual_planner = revised
+                            if done_indices and isinstance(plan.get("tasks"), list):
+                                done_titles = {str(t.get("title", "") if isinstance(t, dict) else t).strip().lower() for t in kept_done}
+                                plan["tasks"] = kept_done + [
+                                    t for t in plan["tasks"]
+                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
+                                ]
+                            violations = living_spec.validate_replan_invariants(
+                                existing_job.get("spec"), plan, spec, job=existing_job,
+                            )
                     if violations and not clarification:
                         plan["replan_violations"] = violations
                         clarification = (
@@ -1995,7 +2020,7 @@ def main(args_override: list[str] | None = None) -> None:
             "pr_number": job.get("pr_number"),
             "created_at": job.get("created_at", now_iso()),
             "updated_at": now_iso(),
-            "raw_input": raw_input_text,
+            "raw_input": (existing_job.get("raw_input") if existing_job and existing_job.get("raw_input") else raw_input_text),
             "spec": spec,
             "risk_assessment": gate_result,
             "auto_passed_gates": bool(gate_result.get("auto_pass") and not clarification),
@@ -2057,6 +2082,14 @@ def main(args_override: list[str] | None = None) -> None:
                 except Exception:
                     pass
 
+        if existing_job and isinstance(existing_job.get("intent_baseline"), dict):
+            job["intent_baseline"] = existing_job["intent_baseline"]
+        living_spec.ensure_intent_baseline(
+            job,
+            raw_input=job.get("raw_input") or raw_input_text,
+            spec=spec,
+            source="spec_generation",
+        )
         if isinstance(plan.get("tasks"), list):
             from orchestrator import job_runs
             job_runs.ensure_task_ids([t for t in plan["tasks"] if isinstance(t, dict)])

@@ -609,7 +609,18 @@ def build_handoff(
             lines.append("Prior workspace-specific file findings were invalidated because the workspace changed.")
 
         try:
-            from orchestrator import acceptance
+            from orchestrator import acceptance, living_spec
+            base = living_spec.effective_intent_baseline(job_data)
+            orig_req = str(base.get("original_request") or "").strip()
+            if orig_req:
+                lines.append(f"Original request (immutable): {orig_req[:400]}")
+            req_items = [
+                f"{r.get('id')}: {r.get('text')}" if r.get("id") else str(r.get("text") or "")
+                for r in (base.get("requirements") or [])[:8]
+                if isinstance(r, dict) and str(r.get("text") or "").strip()
+            ]
+            if req_items:
+                lines.append("Mandatory requirements:\n- " + "\n- ".join(req_items))
             ac_items = acceptance.criteria(job_data, limit=None)
             if ac_items:
                 lines.append("Acceptance criteria to satisfy:\n" + "\n".join(f"- [{c['id']}] {c['text']}" for c in ac_items))

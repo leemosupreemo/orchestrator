@@ -342,7 +342,10 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     brief = brief_file.read_text(encoding="utf-8") if brief_file.exists() else "No brief available"
     brief += reference_context(job)
     # The fix loop's goal is the job's criteria, not green tests: a requirement added after the brief (feedback) must stay in view.
-    from orchestrator import acceptance
+    from orchestrator import acceptance, living_spec
+    intent_block = living_spec.intent_comparison_block(job=job)
+    if intent_block:
+        brief += "\n" + intent_block
     brief += "\n" + acceptance.block(job)
     
     prev_impl = ""

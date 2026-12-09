@@ -191,8 +191,13 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     """Each requirement the job owns (its spec's functional requirements with ids): which part owns it, and whether it's
     fulfilled (that part is complete and its review judged its criteria Met, with no blocker) — `state` is fulfilled,
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
+    from orchestrator import living_spec
+    base = living_spec.effective_intent_baseline(job)
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
-    requirements = [r for r in spec.get("functional_requirements") or [] if isinstance(r, dict) and r.get("id")]
+    requirements = [
+        r for r in (base.get("requirements") or spec.get("functional_requirements") or [])
+        if isinstance(r, dict) and r.get("id")
+    ]
     if not requirements:
         return []
     numbered = numbers(job)
