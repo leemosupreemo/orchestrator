@@ -134,8 +134,8 @@ def lane_context(peers: list[dict[str, Any]], role: str = "builder") -> str:
         return ""
     is_planner = role == "planner"
     lines = [
+        "<!-- ctx:begin priority=relevant category=peer_lanes source=parallel_mece -->",
         "### ACTIVE PARALLEL WORK (SOFT MECE LANES)",
-        "<!-- ctx:priority=relevant category=peer_lanes source=parallel_mece -->",
         (
             "Other jobs are currently open or building in this repository. Keep this plan mutually "
             "exclusive with their claimed files and responsibilities where practical:"
@@ -165,6 +165,7 @@ def lane_context(peers: list[dict[str, Any]], role: str = "builder") -> str:
             "- If you must touch a shared integration file (e.g., route table, exports, manifest), keep the edit strictly additive and minimal.",
             "- Do not duplicate work a sibling job is already building.",
         ])
+    lines.append("<!-- ctx:end -->")
     return "\n".join(lines) + "\n"
 
 

@@ -247,7 +247,12 @@ def context_block(root: Path, audience: str = "planner") -> str:
         listing = "\n".join(f"- {asset_folder(root, 'source') / Path(i['target']).name} ({i['label']})" for i in sources(text))
         attached = ("\n\n### Full source documents\nThe sections above summarise these. Read the part that matters when a detail isn't settled above; "
                     f"if a source and a summary disagree, say so instead of guessing.\n{listing}")
-    return f"\n\n## Product context (source of truth, `{document_path(root)}`)\n<!-- ctx:priority=relevant category=product_requirements source=prd -->\n{cfg['rule']} {CONTEXT_SUFFICIENCY_RULE}\n\n" + "\n\n".join(blocks) + attached + "\n"
+    return (
+        f"\n\n<!-- ctx:begin priority=relevant category=product_requirements source=prd -->\n"
+        f"## Product context (source of truth, `{document_path(root)}`)\n"
+        f"{cfg['rule']} {CONTEXT_SUFFICIENCY_RULE}\n\n" + "\n\n".join(blocks) + attached + "\n"
+        f"<!-- ctx:end -->\n"
+    )
 
 
 # --------------------------------------------------------------------------- the document, its history and settings

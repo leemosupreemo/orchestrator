@@ -119,4 +119,4 @@ def prompt_block(found: list[dict[str, Any]], root: Path | None = None, likely_f
     lines += [f"- `{f['name']}` ({f['path']}:{f['line']})" for f in found]
     if existing:
         lines.append(f"These files the plan names already exist: {', '.join(existing[:8])}. Extend them rather than adding parallel ones.")
-    return "\n".join(lines) + "\n\n"
+    return "<!-- ctx:begin priority=relevant category=reuse_candidates source=reuse_brief -->\n" + "\n".join(lines) + "\n<!-- ctx:end -->\n\n"

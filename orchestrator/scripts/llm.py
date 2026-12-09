@@ -544,7 +544,7 @@ def build_handoff(
     dirty_files = _dirty_workspace_files(cwd)
 
     header = "### HANDOFF ###" if edits_files else "### PRIOR ATTEMPT CONTEXT ###"
-    lines = [f"\n\n{header}\n<!-- ctx:priority=essential category=handoff source=handoff -->"]
+    lines = [f"\n\n<!-- ctx:begin priority=essential category=handoff source=handoff -->\n{header}"]
     if all_errors:
         lines.append(f"Another model ({all_errors[0][0]}) was doing this task and stopped partway ({all_errors[0][1]}).")
         if len(all_errors) > 1:
@@ -628,65 +628,44 @@ def build_handoff(
         )
     else:
         lines.append("Preserve the original objective and constraints, avoid repeating failed approaches, and complete the step.")
+    lines.append("<!-- ctx:end -->")
     return "\n".join(lines) + "\n"
 
 
 _PROMPT_SCOPE_NOTE = (
-    "\n\n### WORKSPACE SCOPE ###\n"
+    "\n\n<!-- ctx:begin priority=essential category=workspace_scope source=workspace_scope -->\n"
+    "### WORKSPACE SCOPE ###\n"
     "Scope repository searches to this active workspace; prefer tracked files (`git ls-files` / `git grep`) "
-    "and skip unrelated worktrees, `.git`, build caches, and generated output unless directly needed."
+    "and skip unrelated worktrees, `.git`, build caches, and generated output unless directly needed.\n"
+    "<!-- ctx:end -->\n"
 )
 
 
-_CTX_TAG_RE = re.compile(r"<!--\s*ctx:([^>]+?)\s*-->")
-_ESSENTIAL_HEADINGS = frozenset({
-    "ORIGINAL REQUEST", "RAW INPUT", "SPECIFICATION", "ACCEPTANCE CRITERIA", "CURRENT TASK",
-    "GENERATED PLAN", "OUTPUT FORMAT", "FORMAT CORRECTION", "TARGETED CORRECTION",
-    "ARCHITECT FEEDBACK", "PREVIOUS PLAN", "PRIOR ATTEMPT CONTEXT", "HANDOFF",
-    "WORKSPACE SCOPE", "UNRESOLVED BLOCKERS", "MANDATORY VERIFICATION", "SAFETY INVARIANTS",
-    "QUICK SCOPE GUARDRAIL", "YOUR PREVIOUS PLAN",
-})
-_RELEVANT_HEADINGS = frozenset({
-    "PRODUCT REQUIREMENTS", "ARCHITECTURE", "MODULE BOUNDARIES", "DESIGN SYSTEM",
-    "SCREEN CONTEXT", "VISUAL GUIDANCE", "REUSE CANDIDATES", "TEST CASES",
-    "ITERATION LEDGER", "PEER LANES", "LINEAGE", "EXECUTION STATE",
-})
-_SUPPLEMENTARY_HEADINGS = frozenset({
-    "PROJECT DOCS", "HISTORICAL LOGS", "TEST INVENTORY", "AVAILABLE TESTS",
-    "UNRELATED FEATURES", "SUPPLEMENTARY", "BACKGROUND",
-})
+_CTX_BLOCK_RE = re.compile(r"<!--\s*ctx:begin\s+([^>]+?)\s*-->\n?(.*?)\n?<!--\s*ctx:end\s*-->", re.DOTALL)
 _ROLE_KEEP_ORDER: dict[str, tuple[str, ...]] = {
-    "planner": ("PRODUCT REQUIREMENTS", "ARCHITECTURE", "REUSE CANDIDATES", "MODULE BOUNDARIES", "DESIGN SYSTEM", "LINEAGE", "PEER LANES"),
-    "verifier": ("ARCHITECTURE", "MODULE BOUNDARIES", "PRODUCT REQUIREMENTS", "TEST CASES", "LINEAGE", "DESIGN SYSTEM"),
-    "builder": ("REUSE CANDIDATES", "TEST CASES", "MODULE BOUNDARIES", "DESIGN SYSTEM", "ITERATION LEDGER", "ARCHITECTURE", "PEER LANES"),
-    "debugger": ("ITERATION LEDGER", "TEST CASES", "MODULE BOUNDARIES", "ARCHITECTURE", "REUSE CANDIDATES", "PRODUCT REQUIREMENTS"),
-    "reviewer": ("TEST CASES", "ARCHITECTURE", "MODULE BOUNDARIES", "PRODUCT REQUIREMENTS", "DESIGN SYSTEM"),
-    "architect": ("LINEAGE", "ARCHITECTURE", "PRODUCT REQUIREMENTS", "MODULE BOUNDARIES", "PEER LANES"),
+    "planner": ("product_requirements", "architecture", "reuse_candidates", "module_boundaries", "design_system", "peer_lanes"),
+    "verifier": ("architecture", "module_boundaries", "product_requirements", "test_cases", "design_system"),
+    "builder": ("reuse_candidates", "test_cases", "module_boundaries", "design_system", "iteration_ledger", "architecture", "peer_lanes"),
+    "debugger": ("iteration_ledger", "test_cases", "module_boundaries", "architecture", "reuse_candidates", "product_requirements"),
+    "reviewer": ("test_cases", "architecture", "module_boundaries", "product_requirements", "design_system"),
+    "architect": ("architecture", "product_requirements", "module_boundaries", "peer_lanes"),
 }
 
 
-def _parse_ctx_meta(block: str, heading: str) -> tuple[str, str, str]:
-    """Return (priority, category, source_id) for a prompt section; unclassified blocks stay essential."""
-    priority = ""
-    category = heading.lower().replace(" ", "_") if heading else "core"
+def _parse_ctx_attrs(attr_str: str) -> tuple[str, str, str]:
+    """Parse canonical (priority, category, source_id) from an explicit `ctx:begin` header."""
+    priority = "essential"
+    category = "core"
     source_id = ""
-    if m := _CTX_TAG_RE.search(block):
-        for kv in m.group(1).split():
-            if "=" in kv:
-                k, v = kv.split("=", 1)
-                if k == "priority" and v in ("essential", "relevant", "supplementary"):
-                    priority = v
-                elif k == "category" and v:
-                    category = v
-                elif k == "source" and v:
-                    source_id = v
-    if not priority:
-        if heading in _SUPPLEMENTARY_HEADINGS:
-            priority = "supplementary"
-        elif heading in _RELEVANT_HEADINGS:
-            priority = "relevant"
-        else:
-            priority = "essential"  # unclassified content is protected by default
+    for kv in attr_str.split():
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            if k == "priority" and v in ("essential", "relevant", "supplementary"):
+                priority = v
+            elif k == "category" and v:
+                category = v.lower()
+            elif k == "source" and v:
+                source_id = v
     return priority, category, source_id
 
 
@@ -702,51 +681,59 @@ def budget_prompt_context(
     complexity: str | None = None,
     correction: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """Prioritize, deduplicate, and budget prompt context by role and model capacity without arbitrary truncation."""
-    combined = prompt + handoff if handoff else prompt
+    """Prioritize, deduplicate, and budget explicit `ctx:begin`/`ctx:end` blocks by role and model capacity.
+    Everything outside explicit context boundaries is treated as unclassified essential content and never removed."""
+    handoff_text = "" if (handoff and handoff.strip() and handoff.strip() in prompt) else handoff
+    combined = prompt + handoff_text if handoff_text else prompt
     if cwd and role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER, ModelRole.ARCHITECT):
         if "### WORKSPACE SCOPE ###" not in combined and "Scope repository searches" not in combined:
             combined += _PROMPT_SCOPE_NOTE
 
     orig_chars = len(combined)
-    parts = re.split(r"(?=\n(?:### [A-Z0-9_ ]+(?: ###)?|## [A-Za-z][^\n]*)\n)", combined)
     seen_blocks: set[str] = set()
     seen_sources: dict[str, str] = {}
     sections: list[dict[str, Any]] = []
     omitted_cats: list[str] = []
     reasons: list[str] = []
 
-    for part in parts:
-        norm = part.strip()
-        heading = ""
-        if norm.startswith("### "):
-            first_ln = norm.splitlines()[0]
-            heading = first_ln.strip("# ").strip().upper()
-            if norm in seen_blocks:
-                reasons.append("deduplicated")
-                continue
-            seen_blocks.add(norm)
-        elif norm.startswith("## "):
-            first_ln = norm.splitlines()[0]
-            heading = first_ln.lstrip("# ").split("(", 1)[0].strip().upper()
-            if norm in seen_blocks:
-                reasons.append("deduplicated")
-                continue
-            seen_blocks.add(norm)
-        priority, category, source_id = _parse_ctx_meta(part, heading)
-        norm_body = _CTX_TAG_RE.sub("", norm).strip()
+    pos = 0
+    for m in _CTX_BLOCK_RE.finditer(combined):
+        if m.start() > pos:
+            sections.append({
+                "text": combined[pos:m.start()],
+                "priority": "essential",
+                "category": "core",
+                "explicit": False,
+                "dropped": False,
+            })
+        pos = m.end()
+        priority, category, source_id = _parse_ctx_attrs(m.group(1))
+        body = m.group(2).strip()
+        full_block = m.group(0)
+        if body in seen_blocks:
+            reasons.append("deduplicated")
+            continue
+        seen_blocks.add(body)
         if source_id:
             prev_body = seen_sources.get(source_id)
-            if prev_body is not None and (norm_body == prev_body or (norm_body and norm_body in prev_body)):
+            if prev_body is not None and (body == prev_body or (body and body in prev_body)):
                 reasons.append("deduplicated_source")
                 continue
             if prev_body is None:
-                seen_sources[source_id] = norm_body
+                seen_sources[source_id] = body
         sections.append({
-            "text": part,
-            "heading": heading,
+            "text": full_block,
             "priority": priority,
             "category": category,
+            "explicit": True,
+            "dropped": False,
+        })
+    if pos < len(combined):
+        sections.append({
+            "text": combined[pos:],
+            "priority": "essential",
+            "category": "core",
+            "explicit": False,
             "dropped": False,
         })
 
@@ -761,12 +748,11 @@ def budget_prompt_context(
             except Exception:
                 is_ui = None
 
-    # Role & task relevance filtering: never remove essential content.
+    # Role & task relevance filtering: never remove essential or unclassified content.
     for sec in sections:
-        if sec["priority"] == "essential":
+        if not sec["explicit"] or sec["priority"] == "essential":
             continue
-        h = sec["heading"]
-        if is_ui is False and (h in ("DESIGN SYSTEM", "SCREEN CONTEXT", "VISUAL GUIDANCE") or sec["category"] == "design_system"):
+        if is_ui is False and sec["category"] == "design_system":
             sec["dropped"] = True
             omitted_cats.append(sec["category"])
             reasons.append("non_ui_job")
@@ -782,19 +768,19 @@ def budget_prompt_context(
         return "".join(s["text"] for s in sections if not s["dropped"])
 
     if isinstance(budget_chars, int) and len(_current_text()) > budget_chars:
-        # 1. Omit supplementary sections first at section boundaries.
+        # 1. Omit supplementary explicit sections first.
         for sec in sections:
-            if not sec["dropped"] and sec["priority"] == "supplementary":
+            if sec["explicit"] and not sec["dropped"] and sec["priority"] == "supplementary":
                 sec["dropped"] = True
                 omitted_cats.append(sec["category"])
                 reasons.append("budget_supplementary")
                 if len(_current_text()) <= budget_chars:
                     break
-        # 2. Omit lower-priority relevant sections for this role if still over budget.
+        # 2. Omit lower-priority relevant explicit sections by canonical category for this role.
         if len(_current_text()) > budget_chars:
             keep_order = _ROLE_KEEP_ORDER.get(str(role or "").lower(), ())
-            rel = [s for s in sections if not s["dropped"] and s["priority"] == "relevant"]
-            rel.sort(key=lambda s: keep_order.index(s["heading"]) if s["heading"] in keep_order else 99, reverse=True)
+            rel = [s for s in sections if s["explicit"] and not s["dropped"] and s["priority"] == "relevant"]
+            rel.sort(key=lambda s: keep_order.index(s["category"]) if s["category"] in keep_order else 99, reverse=True)
             for sec in rel:
                 sec["dropped"] = True
                 omitted_cats.append(sec["category"])
@@ -806,7 +792,7 @@ def budget_prompt_context(
     if role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER, ModelRole.ARCHITECT):
         omitted_set = set(omitted_cats)
         if omitted_set & {"project_docs", "test_inventory"}:
-            ref_note = "\n\n### OMITTED SUPPORTING DOCS ###\n<!-- ctx:priority=essential category=omitted_refs -->\nSupporting docs/test inventories were omitted for brevity; inspect `README.md`, `docs/`, or `tests/` directly if needed.\n"
+            ref_note = "\n\n<!-- ctx:begin priority=essential category=omitted_refs -->\n### OMITTED SUPPORTING DOCS ###\nSupporting docs/test inventories were omitted for brevity; inspect `README.md`, `docs/`, or `tests/` directly if needed.\n<!-- ctx:end -->\n"
             if not isinstance(budget_chars, int) or len(final_prompt) + len(ref_note) <= budget_chars:
                 final_prompt += ref_note
     essential_chars = sum(len(s["text"]) for s in sections if s["priority"] == "essential")

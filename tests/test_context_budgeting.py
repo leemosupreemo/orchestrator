@@ -25,11 +25,16 @@ class ContextBudgetingTests(unittest.TestCase):
             f"### ORIGINAL REQUEST ###\n{request}\n"
             "\n### ACCEPTANCE CRITERIA ###\n- AC1: Must validate input.\n"
             "\n### CURRENT TASK ###\nImplement handler.\n"
-            "\n### PRODUCT REQUIREMENTS ###\n- Req A: API returns 400 on bad input.\n"
-            "\n### ARCHITECTURE ###\n- Server routes in orchestrator/web/server.py.\n"
-            "\n### DESIGN SYSTEM ###\n- Use 12px card radius and primary blue buttons.\n"
-            "\n### PROJECT DOCS ###\n- Large background documentation.\n"
-            "\n### AVAILABLE TESTS ###\n- tests/test_a.py\n- tests/test_b.py\n"
+            "\n<!-- ctx:begin priority=relevant category=product_requirements source=prd -->\n"
+            "### PRODUCT REQUIREMENTS ###\n- Req A: API returns 400 on bad input.\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=relevant category=architecture source=architecture -->\n"
+            "### ARCHITECTURE ###\n- Server routes in orchestrator/web/server.py.\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=relevant category=design_system source=design_system -->\n"
+            "### DESIGN SYSTEM ###\n- Use 12px card radius and primary blue buttons.\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=supplementary category=project_docs source=project_docs -->\n"
+            "### PROJECT DOCS ###\n- Large background documentation.\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=supplementary category=test_inventory source=test_index -->\n"
+            "### AVAILABLE TESTS ###\n- tests/test_a.py\n- tests/test_b.py\n<!-- ctx:end -->\n"
         )
 
     def test_small_jobs_exclude_supplementary_and_large_jobs_retain_essential(self) -> None:
@@ -64,22 +69,32 @@ class ContextBudgetingTests(unittest.TestCase):
     def test_duplicate_and_semantic_source_sections_removed_preserving_unique_reqs(self) -> None:
         prompt = (
             "### ORIGINAL REQUEST ###\nBuild X\n"
-            "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_1 -->\n- Req 1\n"
-            "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_1 -->\n- Req 1\n"
-            "\n### ACCEPTANCE CRITERIA ###\n- AC Unique\n"
-            "\n### ACCEPTANCE CRITERIA ###\n- AC Unique\n"
+            "\n<!-- ctx:begin priority=relevant category=product_requirements source=prd_1 -->\n"
+            "### PRODUCT REQUIREMENTS ###\n- Req 1\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=relevant category=product_requirements source=prd_1 -->\n"
+            "### PRODUCT REQUIREMENTS ###\n- Req 1\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=essential category=acceptance_criteria source=ac -->\n"
+            "### ACCEPTANCE CRITERIA ###\n- AC Unique\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=essential category=acceptance_criteria source=ac -->\n"
+            "### ACCEPTANCE CRITERIA ###\n- AC Unique\n<!-- ctx:end -->\n"
         )
         out, stats = llm_mod.budget_prompt_context(prompt, role=ModelRole.PLANNER)
         self.assertEqual(out.count("AC Unique"), 1)
         self.assertEqual(out.count("Req 1"), 1)
         self.assertIn("deduplicated", stats["reason"])
 
-    def test_unclassified_content_is_protected_even_when_over_budget(self) -> None:
-        unclassified = "Core invariant: never drop user data.\n"
-        supp = "\n### PROJECT DOCS ###\n" + ("X" * 3000) + "\n"
+    def test_unclassified_content_and_nested_headings_are_protected_even_when_over_budget(self) -> None:
+        unclassified = (
+            "Core invariant: never drop user data.\n"
+            "## Design system\nUser-supplied markdown heading inside request.\n"
+            "### PROJECT DOCS ###\nNested heading inside code/docs example.\n"
+        )
+        supp = "\n<!-- ctx:begin priority=supplementary category=project_docs source=docs -->\n### PROJECT DOCS ###\n" + ("X" * 3000) + "\n<!-- ctx:end -->\n"
         with mock.patch.object(llm_mod, "model_context_budget_chars", return_value={"known": True, "budget_chars": 500, "source": "metadata"}):
-            out, stats = llm_mod.budget_prompt_context(unclassified + supp, model_id="fake-small", role=ModelRole.BUILDER)
+            out, stats = llm_mod.budget_prompt_context(unclassified + supp, model_id="fake-small", role=ModelRole.BUILDER, is_ui=False, complexity="small")
         self.assertIn("Core invariant: never drop user data.", out)
+        self.assertIn("User-supplied markdown heading inside request.", out)
+        self.assertIn("Nested heading inside code/docs example.", out)
         self.assertNotIn("XXXX", out)
         self.assertFalse(stats["essential_exceeded"])
 
@@ -103,7 +118,10 @@ class ContextBudgetingTests(unittest.TestCase):
         self.assertLess(corr["budget_chars"], normal["budget_chars"])
 
     def test_fallback_recalculates_budget_and_essential_exceeded_recovers_or_fails_explicitly(self) -> None:
-        essential_prompt = "### ORIGINAL REQUEST ###\n" + ("R" * 4000) + "\n### PROJECT DOCS ###\n" + ("D" * 1000)
+        essential_prompt = (
+            "### ORIGINAL REQUEST ###\n" + ("R" * 4000)
+            + "\n<!-- ctx:begin priority=supplementary category=project_docs -->\n### PROJECT DOCS ###\n" + ("D" * 1000) + "\n<!-- ctx:end -->\n"
+        )
         small_meta = reg.ModelMetadata(id="small-local", family="claude", tier=reg.ModelTier.LOW, required_clis=["claude"], context_tokens=5000)
         large_meta = reg.ModelMetadata(id="large-cloud", family="openai", tier=reg.ModelTier.HIGH, required_clis=["codex"], context_tokens=64000)
 
@@ -154,7 +172,7 @@ class ContextBudgetingTests(unittest.TestCase):
             self.assertEqual(used, "free-m")
 
     def test_real_production_context_blocks_and_edge_cases(self) -> None:
-        from orchestrator import architecture, boundaries, design_system, job_lineage, parallel_mece, prd, project_docs
+        from orchestrator import architecture, boundaries, design_system, job_lineage, parallel_mece, prd, project_docs, reuse_brief
         from model_router import COMPLEX, profile_job
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,31 +204,34 @@ class ContextBudgetingTests(unittest.TestCase):
                 "Update server endpoint",
             )
             lanes_block = parallel_mece.lane_context([{"id": "j2", "title": "Peer", "files": ["a.py"]}], role="builder")
+            reuse_block = reuse_brief.prompt_block([{"name": "helper_fn", "path": "orchestrator/helpers.py", "line": 12}], root, ["orchestrator/web/server.py"])
             lineage_block = job_lineage.delegation_block(
                 runtime,
                 {"job_id": "j1", "plan_approval": {"by": "person"}, "verification": {"status": "concerns", "comments": "Keep atomic writes", "suggested_additions": ["Keep atomic writes"]}},
                 role="builder",
             )
 
-            # Preserve existing human-readable headings while tagging metadata.
+            # Preserve existing human-readable headings while tagging explicit boundaries.
             self.assertIn("## Product context", prd_block)
             self.assertIn("## Architecture (approved", arch_block)
+            self.assertIn("### Approved architectural invariants", arch_block)
             self.assertIn("## Design system", ds_block)
             self.assertIn("## Project documentation", docs_block)
             self.assertIn("## Module boundaries", bounds_block)
             self.assertIn("### ACTIVE PARALLEL WORK", lanes_block)
+            self.assertIn("### EXISTING CODE TO REUSE", reuse_block)
             self.assertIn("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###", lineage_block)
 
             # Backend job containing generic UI instructions must omit optional design_system,
             # while still retaining essential design sections and conflicting source IDs.
             generic_ui_note = "\nEnsure the app at ui_review.url serves this job's changes. If no UI changes, no capture plan is needed.\n"
-            essential_design = "\n### ESSENTIAL DESIGN CONSTRAINT ###\n<!-- ctx:priority=essential category=design_system source=ds_req -->\nPreserve keyboard accessibility.\n"
-            conflict_a = "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_conflict -->\n- Req Alpha\n"
-            conflict_b = "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_conflict -->\n- Req Beta\n"
+            essential_design = "\n<!-- ctx:begin priority=essential category=design_system source=ds_req -->\n### ESSENTIAL DESIGN CONSTRAINT ###\nPreserve keyboard accessibility.\n<!-- ctx:end -->\n"
+            conflict_a = "\n<!-- ctx:begin priority=relevant category=product_requirements source=prd_conflict -->\n### PRODUCT REQUIREMENTS ###\n- Req Alpha\n<!-- ctx:end -->\n"
+            conflict_b = "\n<!-- ctx:begin priority=relevant category=product_requirements source=prd_conflict -->\n### PRODUCT REQUIREMENTS ###\n- Req Beta\n<!-- ctx:end -->\n"
             assembled = (
                 "### ORIGINAL REQUEST ###\nFix server lock timeout.\n"
                 + generic_ui_note
-                + prd_block + arch_block + ds_block + docs_block + bounds_block + lanes_block + lineage_block
+                + prd_block + arch_block + ds_block + docs_block + bounds_block + lanes_block + reuse_block + lineage_block
                 + essential_design + conflict_a + conflict_b
             )
             out, stats = llm_mod.budget_prompt_context(
@@ -224,6 +245,28 @@ class ContextBudgetingTests(unittest.TestCase):
             self.assertIn("Req Alpha", out)
             self.assertIn("Req Beta", out)
             self.assertIn("Keep atomic writes", out)
+            self.assertIn("Atomic writes via private_files", out)
+
+            # Deliberately restrictive budget on reviewer/planner/debugger prompt drops optional context
+            # while keeping original request, acceptance criteria, approved architectural invariants, review diff, and response schema.
+            reviewer_prompt = (
+                "### ORIGINAL REQUEST ###\nFix server lock timeout.\n"
+                "### ACCEPTANCE CRITERIA ###\n- AC-REV-1: Must be atomic.\n"
+                + prd_block + arch_block + ds_block + docs_block + bounds_block + reuse_block +
+                "\n### DIFF TO REVIEW ###\n+ write_json(path, data)\n"
+                "\n### OUTPUT FORMAT ###\nReturn JSON {\"approved\": true}.\n"
+            )
+            with mock.patch.object(llm_mod, "model_context_budget_chars", return_value={"known": True, "budget_chars": 900, "source": "metadata"}):
+                rev_out, rev_stats = llm_mod.budget_prompt_context(
+                    reviewer_prompt, cwd=root, model_id="fake-tight", role=ModelRole.REVIEWER, is_ui=False,
+                )
+            self.assertIn("Fix server lock timeout.", rev_out)
+            self.assertIn("AC-REV-1: Must be atomic.", rev_out)
+            self.assertIn("Atomic writes via private_files", rev_out)
+            self.assertIn("+ write_json(path, data)", rev_out)
+            self.assertIn('Return JSON {"approved": true}.', rev_out)
+            self.assertNotIn("Project overview docs.", rev_out)
+            self.assertFalse(rev_stats["essential_exceeded"])
 
             # Complex single-task classification via profile_job keeps complex jobs out of "small".
             prof = profile_job("feature", "Cross-cutting database migration and authentication security refactor across all modules")

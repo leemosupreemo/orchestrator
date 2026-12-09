@@ -971,15 +971,31 @@ def context_block(root: Path, audience: str = "planner") -> str:
     bounds = _boundaries_of(record)
     if bounds["modules"]:
         lines.append("- Modules: " + "; ".join(f"{m['name']} ({', '.join(m['paths'][:2])})" for m in bounds["modules"][:12]))
-    lines += [f"- Rule: {r}" for r in bounds["rules_text"]] + [f"- Invariant: {i}" for i in bounds["invariants_text"]]
+    binding_lines = [f"- Rule: {r}" for r in bounds["rules_text"]] + [f"- Invariant: {i}" for i in bounds["invariants_text"]]
     if record.get("prd_gaps") and audience == "planner":
         lines.append("- Product needs the architecture doesn't cover yet: " + "; ".join(record["prd_gaps"]))
     if is_approved(record):
-        return f"\n\n## Architecture (approved, `{DOC_PATH}`)\n<!-- ctx:priority=relevant category=architecture source=architecture -->\n{RULES.get(audience, RULES['planner'])}\n\n" + "\n".join(lines) + "\n"
+        desc_block = (
+            f"\n\n<!-- ctx:begin priority=relevant category=architecture source=architecture -->\n"
+            f"## Architecture (approved, `{DOC_PATH}`)\n"
+            f"{RULES.get(audience, RULES['planner'])}\n\n" + "\n".join(lines) + "\n"
+            f"<!-- ctx:end -->\n"
+        )
+        inv_block = (
+            f"\n<!-- ctx:begin priority=essential category=architectural_invariants source=architecture_invariants -->\n"
+            f"### Approved architectural invariants\n" + "\n".join(binding_lines) + "\n"
+            f"<!-- ctx:end -->\n"
+        ) if binding_lines else ""
+        return desc_block + inv_block
     if record.get("origin") == "inferred" and stack.get("language") == "generic":
         return UNDECIDED if audience == "planner" and is_codeless(root) else ""  # a placeholder says nothing worth following
-    return (f"\n\n## Architecture (working assumption, `{DOC_PATH}`)\n<!-- ctx:priority=relevant category=architecture source=architecture -->\n{PROVISIONAL_RULES.get(audience, PROVISIONAL_RULES['planner'])}\n\n"
-            + "\n".join(lines) + "\n")
+    all_lines = lines + binding_lines
+    return (
+        f"\n\n<!-- ctx:begin priority=relevant category=architecture source=architecture -->\n"
+        f"## Architecture (working assumption, `{DOC_PATH}`)\n"
+        f"{PROVISIONAL_RULES.get(audience, PROVISIONAL_RULES['planner'])}\n\n" + "\n".join(all_lines) + "\n"
+        f"<!-- ctx:end -->\n"
+    )
 
 
 def _boundaries_of(record: dict[str, Any]) -> dict[str, Any]:

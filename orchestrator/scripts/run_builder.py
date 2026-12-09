@@ -342,28 +342,32 @@ Screenshot capture is evidence, separate from whether the optional AI review is 
 
         full_prompt = f"""{prompt_template}
 
+<!-- ctx:begin priority=essential category=stack_context source=stack_context -->
 ### MANDATORY STACK CONTEXT ###
-<!-- ctx:priority=essential category=stack_context source=stack_context -->
 {stack_context}
+<!-- ctx:end -->
+<!-- ctx:begin priority=supplementary category=project_docs source=builder_docs -->
 ### PROJECT DOCS ###
-<!-- ctx:priority=supplementary category=project_docs source=builder_docs -->
 Grounding docs to inspect first:
 - AGENTS.md
 - docs/architecture.md
 - docs/coding-standards.md
 - docs/build-test-commands.md
+<!-- ctx:end -->
+<!-- ctx:begin priority=supplementary category=test_inventory source=test_index -->
 ### AVAILABLE TESTS ###
-<!-- ctx:priority=supplementary category=test_inventory source=test_index -->
 Available Tests (use for selecting test_command):
 {test_index}
+<!-- ctx:end -->
+<!-- ctx:begin priority=essential category=current_task source=builder_task -->
 ### CURRENT TASK ###
-<!-- ctx:priority=essential category=current_task source=builder_task -->
 {test_case_block}{debug_context}{continuation_context}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
 {product_context}{delegation_context}
 In your JSON result include unmet_criteria, a list of approved acceptance criteria still unfinished or lacking evidence.
 Use an empty list when all criteria are covered. Preserve completed work on continuation.
+<!-- ctx:end -->
 {peer_lanes}{reuse_context}{ui_screenshot_block}Brief:
 {brief}
 """

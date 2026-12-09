@@ -687,6 +687,8 @@ def run_targeted_or_full_correction(
     spec: dict | None,
     risk_result: dict | None,
     strict_plan_check: Any,
+    is_ui: bool | None = None,
+    complexity: str | None = None,
 ) -> tuple[dict[str, Any], str, str, list[dict]]:
     """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure."""
     sessions: list[dict] = []
@@ -717,6 +719,8 @@ def run_targeted_or_full_correction(
                 planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
                 job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
                 response_problem=patch_problem,
+                **({"is_ui": is_ui} if is_ui is not None else {}),
+                **({"complexity": complexity} if complexity is not None else {}),
             )
             sessions.append({"id": retry_sid, "model": actual_planner})
             patch = json.loads(extract_json_block(retry_raw), strict=False)
@@ -771,6 +775,8 @@ def run_targeted_or_full_correction(
                 planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
                 job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
                 response_problem=strict_plan_check,
+                **({"is_ui": is_ui} if is_ui is not None else {}),
+                **({"complexity": complexity} if complexity is not None else {}),
             )
             sessions.append({"id": retry_sid, "model": actual_planner})
             llm_output = extract_json_block(retry_raw)
@@ -1502,7 +1508,7 @@ def main(args_override: list[str] | None = None) -> None:
                         active_template = spec_prompt_template if is_pass_a_only else prompt_template
                         recursive_input = f"{active_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
                         try:
-                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=spec_or_plan_problem if use_two_pass else None)
+                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=spec_or_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                             llm_sessions.append({"id": sid, "model": actual_planner})
                             llm_output = extract_json_block(new_llm_raw_output)
                             raw_parsed = json.loads(llm_output, strict=False)
@@ -1552,7 +1558,7 @@ def main(args_override: list[str] | None = None) -> None:
                 if clarification_history and not asked_so_far:
                     pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
                 pass_b_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
-                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None)
+                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_planner})
                 llm_output = extract_json_block(llm_raw_output)
                 try:
@@ -1648,6 +1654,8 @@ def main(args_override: list[str] | None = None) -> None:
                         actual_planner=actual_planner,
                         allowed_models=allowed_models,
                         job_type=args.job_type,
+                        is_ui=_plan_ui,
+                        complexity=_plan_comp,
                         active_job_id=active_job_id,
                         prompt_template=prompt_template,
                         raw_input_text=raw_input_text,
@@ -1756,7 +1764,7 @@ def main(args_override: list[str] | None = None) -> None:
                                    "Please update the plan JSON to address the architect's feedback while preserving all original requirements. "
                                    "Never resolve a review concern by reducing requested scope or weakening verification.")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
-                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=strict_plan_check)
+                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": used})
                 try:
                     output = extract_json_block(raw)

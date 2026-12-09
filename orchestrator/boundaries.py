@@ -323,7 +323,6 @@ def context(boundaries: dict[str, Any], text: str, *, likely_files: list[str] | 
     rules = boundaries.get("rules") or []
     owners = [name for _, name in rank_modules(list(modules.values()), text, likely_files)[:2]]
     lines = [f"## Module boundaries ({'approved' if status == 'approved' else 'working assumption'}, `docs/architecture.json`)",
-             "<!-- ctx:priority=relevant category=module_boundaries source=boundaries -->",
              "Put the change in the module that owns the behavior and reuse what exists before adding anything. A change "
              "that needs a new dependency between modules a rule forbids, or a different owner for existing code, is a "
              "boundary change: say so in the plan; a person approves it separately."]
@@ -333,7 +332,8 @@ def context(boundaries: dict[str, Any], text: str, *, likely_files: list[str] | 
         lines.append("\nNo module clearly owns this request. Name the module you choose in the plan, and why.")
     lines += _shared_context(boundaries, modules, owners, reuse or [])
     out = "\n".join(lines)
-    return "\n\n" + (out[:MAX_CONTEXT_CHARS].rsplit("\n", 1)[0] if len(out) > MAX_CONTEXT_CHARS else out) + "\n"
+    body = out[:MAX_CONTEXT_CHARS].rsplit("\n", 1)[0] if len(out) > MAX_CONTEXT_CHARS else out
+    return f"\n\n<!-- ctx:begin priority=relevant category=module_boundaries source=boundaries -->\n{body}\n<!-- ctx:end -->\n"
 
 
 def plan_files(plan: Any) -> list[str]:

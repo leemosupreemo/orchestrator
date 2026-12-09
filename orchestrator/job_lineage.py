@@ -276,12 +276,15 @@ def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") 
     out = ""
     block, _ = context(Path(runtime), job) if parent_id(job) else ("", None)
     if block:
-        out += block + ("Check the change keeps to this: nothing ruled out above is built, and the requirements this part owns are met.\n"
+        body = block + ("Check the change keeps to this: nothing ruled out above is built, and the requirements this part owns are met.\n"
                         if role == "reviewer" else "")
+        out += f"<!-- ctx:begin priority=essential category=delegation source=job_lineage -->\n{body}<!-- ctx:end -->\n"
     notes = architect_notes(job)
     if notes:
-        out += ("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###\n<!-- ctx:priority=essential category=delegation source=job_lineage_concerns -->\nThe person approved this plan over these. "
+        out += ("<!-- ctx:begin priority=essential category=delegation source=job_lineage_concerns -->\n"
+                "### THE SENIOR ARCHITECT'S OPEN CONCERNS ###\nThe person approved this plan over these. "
                 + ("Say whether the change makes any of them worse.\n" if role == "reviewer"
                    else "Don't make them worse, and address them where this task allows.\n")
-                + "".join(f"- {n}\n" for n in notes))
+                + "".join(f"- {n}\n" for n in notes)
+                + "<!-- ctx:end -->\n")
     return out

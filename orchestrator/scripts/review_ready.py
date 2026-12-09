@@ -449,12 +449,18 @@ PR metadata:
             opts = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models, avoid_family=builder_family)
             if opts and getattr(get_model(str(args.reviewer)), "family", None) == builder_family:
                 reviewer_pick = opts[0]
+        from model_router import SIMPLE as _SIMPLE_R, COMPLEX as _COMPLEX_R, profile_job as _profile_job_r
+        from orchestrator import design_system as _ds_r
+        _rev_job = job if (args.job_file and isinstance(job, dict)) else {}
+        _rev_prof = _profile_job_r(_rev_job.get("type", "generic"), _rev_job.get("raw_input", "") or "")
+        _rev_ui = _ds_r.is_ui_job(ROOT, job=_rev_job) if _rev_job else None
+        _rev_comp = "small" if _rev_prof.complexity == _SIMPLE_R else "high" if _rev_prof.complexity == _COMPLEX_R else None
         reviews = []
         for prompt in prompts:
             review, actual_reviewer, session_id = run_llm(
                 reviewer_pick, prompt, cwd=ROOT, timeout=300, role=ModelRole.REVIEWER, allowed_models=allowed_models,
                 raw=True, job_type=(job.get("type") or "generic") if args.job_file else None, job_id=job.get("job_id"),
-                avoid_family=builder_family,
+                avoid_family=builder_family, is_ui=_rev_ui, complexity=_rev_comp,
             )
             reviews.append(review)
             # Track session IDs in the job
