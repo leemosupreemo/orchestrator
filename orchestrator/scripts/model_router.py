@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any
 import re
 from dataclasses import dataclass, field
-from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
+try:
+    from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
+except ImportError:
+    from orchestrator.scripts.model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
 
 class ModelRole:
     INTAKE = "intake"

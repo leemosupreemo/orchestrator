@@ -252,7 +252,16 @@ def main() -> int:
         seen_acs: dict[str, str] = {}
         for cid, txt in re.findall(r"-\s+\[([A-Za-z0-9_-]+)\]\s+([^\n]+)", prompt):
             seen_acs.setdefault(cid, txt.strip())
-        diff_files = re.findall(r"^\+\+\+ b/([^\n]+)", prompt, re.M)
+        raw_files = (
+            re.findall(r"^\+\+\+ b/([^\n]+)", prompt, re.M)
+            + re.findall(r"^diff --git a/\S+ b/([^\n]+)", prompt, re.M)
+            + re.findall(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.(?:py|js|ts|md))\b", prompt)
+        )
+        diff_files = [
+            p for p in raw_files
+            if p != "/dev/null" and ".orchestrator" not in p and "docs/test-cases/" not in p and "review.md" not in p
+            and p.lower().endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".cs", ".go", ".rs", ".json", ".md", ".html", ".css"))
+        ]
         evidence_ref = diff_files[0] if diff_files else "diff and tests"
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
