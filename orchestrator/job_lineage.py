@@ -280,7 +280,7 @@ def delegation_block(runtime: Path, job: dict[str, Any], role: str = "builder") 
                         if role == "reviewer" else "")
     notes = architect_notes(job)
     if notes:
-        out += ("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###\nThe person approved this plan over these. "
+        out += ("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###\n<!-- ctx:priority=essential category=delegation source=job_lineage_concerns -->\nThe person approved this plan over these. "
                 + ("Say whether the change makes any of them worse.\n" if role == "reviewer"
                    else "Don't make them worse, and address them where this task allows.\n")
                 + "".join(f"- {n}\n" for n in notes))

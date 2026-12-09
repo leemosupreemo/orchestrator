@@ -54,15 +54,18 @@ class ContextBudgetingTests(unittest.TestCase):
         self.assertIn("Use 12px card radius", ui_out)
 
         backend_prompt = self._sample_prompt(request="Fix database lock timeout in worker")
-        backend_out, backend_stats = llm_mod.budget_prompt_context(backend_prompt, role=ModelRole.BUILDER)
+        backend_out, backend_stats = llm_mod.budget_prompt_context(backend_prompt, role=ModelRole.BUILDER, is_ui=False)
         self.assertNotIn("Use 12px card radius", backend_out)
         self.assertIn("design_system", backend_stats["omitted"])
+        # When UI applicability is uncertain (is_ui=None and no cwd), retain potentially relevant design context.
+        uncertain_out, _ = llm_mod.budget_prompt_context(backend_prompt, role=ModelRole.BUILDER)
+        self.assertIn("Use 12px card radius", uncertain_out)
 
     def test_duplicate_and_semantic_source_sections_removed_preserving_unique_reqs(self) -> None:
         prompt = (
             "### ORIGINAL REQUEST ###\nBuild X\n"
             "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_1 -->\n- Req 1\n"
-            "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_1 -->\n- Req 1 duplicate\n"
+            "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_1 -->\n- Req 1\n"
             "\n### ACCEPTANCE CRITERIA ###\n- AC Unique\n"
             "\n### ACCEPTANCE CRITERIA ###\n- AC Unique\n"
         )
@@ -149,6 +152,112 @@ class ContextBudgetingTests(unittest.TestCase):
              mock.patch.object(llm_mod, "LOGS_DIR", Path(tempfile.mkdtemp())):
             _out, used, _ = llm_mod.run_llm("paid-m", "### ORIGINAL REQUEST ###\nFree task", role=ModelRole.PLANNER)
             self.assertEqual(used, "free-m")
+
+    def test_real_production_context_blocks_and_edge_cases(self) -> None:
+        from orchestrator import architecture, boundaries, design_system, job_lineage, parallel_mece, prd, project_docs
+        from model_router import COMPLEX, profile_job
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / ".orchestrator"
+            (runtime / "jobs").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "README.md").write_text("# App\nProject overview docs.\n", encoding="utf-8")
+            prd_file = prd.document_path(root)
+            prd_file.parent.mkdir(parents=True, exist_ok=True)
+            prd_file.write_text(f"# Product\n\n## {prd.SECTIONS[0]['title']}\nSupport offline sync.\n", encoding="utf-8")
+            (root / "docs" / "architecture.json").write_text(json.dumps({
+                "status": "approved",
+                "chosen": "Modular Python",
+                "version": "1.0",
+                "stack": {"language": "Python", "framework": "stdlib"},
+                "modules": [{"name": "web", "paths": ["orchestrator/web/"]}],
+                "rules": [],
+                "invariants": [{"text": "Atomic writes via private_files"}],
+            }), encoding="utf-8")
+            (root / "docs" / "design-system.md").write_text("# Design\nUse 12px radius.\n", encoding="utf-8")
+
+            prd_block = prd.context_block(root, "planner")
+            arch_block = architecture.context_block(root, "planner")
+            ds_block = design_system.context_block(root, "planner")
+            docs_block = project_docs.context_block(root)
+            bounds_block = boundaries.context(
+                boundaries.of_record(architecture.load_decision(root)),
+                "Update server endpoint",
+            )
+            lanes_block = parallel_mece.lane_context([{"id": "j2", "title": "Peer", "files": ["a.py"]}], role="builder")
+            lineage_block = job_lineage.delegation_block(
+                runtime,
+                {"job_id": "j1", "plan_approval": {"by": "person"}, "verification": {"status": "concerns", "comments": "Keep atomic writes", "suggested_additions": ["Keep atomic writes"]}},
+                role="builder",
+            )
+
+            # Preserve existing human-readable headings while tagging metadata.
+            self.assertIn("## Product context", prd_block)
+            self.assertIn("## Architecture (approved", arch_block)
+            self.assertIn("## Design system", ds_block)
+            self.assertIn("## Project documentation", docs_block)
+            self.assertIn("## Module boundaries", bounds_block)
+            self.assertIn("### ACTIVE PARALLEL WORK", lanes_block)
+            self.assertIn("### THE SENIOR ARCHITECT'S OPEN CONCERNS ###", lineage_block)
+
+            # Backend job containing generic UI instructions must omit optional design_system,
+            # while still retaining essential design sections and conflicting source IDs.
+            generic_ui_note = "\nEnsure the app at ui_review.url serves this job's changes. If no UI changes, no capture plan is needed.\n"
+            essential_design = "\n### ESSENTIAL DESIGN CONSTRAINT ###\n<!-- ctx:priority=essential category=design_system source=ds_req -->\nPreserve keyboard accessibility.\n"
+            conflict_a = "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_conflict -->\n- Req Alpha\n"
+            conflict_b = "\n### PRODUCT REQUIREMENTS ###\n<!-- ctx:source=prd_conflict -->\n- Req Beta\n"
+            assembled = (
+                "### ORIGINAL REQUEST ###\nFix server lock timeout.\n"
+                + generic_ui_note
+                + prd_block + arch_block + ds_block + docs_block + bounds_block + lanes_block + lineage_block
+                + essential_design + conflict_a + conflict_b
+            )
+            out, stats = llm_mod.budget_prompt_context(
+                assembled, cwd=root, role=ModelRole.BUILDER, job_type="bug", is_ui=False, complexity="small",
+            )
+            self.assertLess(stats["final_chars"], stats["orig_chars"])
+            self.assertNotIn("Use 12px radius.", out)
+            self.assertNotIn("Project overview docs.", out)
+            self.assertIn("inspect `README.md`", out)
+            self.assertIn("Preserve keyboard accessibility.", out)
+            self.assertIn("Req Alpha", out)
+            self.assertIn("Req Beta", out)
+            self.assertIn("Keep atomic writes", out)
+
+            # Complex single-task classification via profile_job keeps complex jobs out of "small".
+            prof = profile_job("feature", "Cross-cutting database migration and authentication security refactor across all modules")
+            self.assertEqual(prof.complexity, COMPLEX)
+
+    def test_correction_overflow_defers_or_fails_without_calling_undersized_model(self) -> None:
+        small_meta = reg.ModelMetadata(id="small-corr", family="claude", tier=reg.ModelTier.LOW, required_clis=["claude"])
+        large_meta = reg.ModelMetadata(id="large-corr", family="openai", tier=reg.ModelTier.HIGH, required_clis=["codex"])
+        prompt = "### ORIGINAL REQUEST ###\n" + ("E" * 1800)
+
+        def fake_budget(mid: str, *, correction: bool = False, **kw):
+            if mid == "small-corr":
+                return {"known": True, "budget_chars": 1500 if correction else 2500, "source": "metadata"}
+            return {"known": True, "budget_chars": 50000, "source": "metadata"}
+
+        invoked: list[tuple[str, bool]] = []
+
+        def fake_single(mid: str, p: str, *a, **kw):
+            invoked.append((mid, "FORMAT CORRECTION" in p))
+            if mid == "small-corr":
+                return "not json"
+            return json.dumps({"ok": True})
+
+        with mock.patch.object(llm_mod, "get_model", side_effect=lambda mid: {"small-corr": small_meta, "large-corr": large_meta}.get(mid)), \
+             mock.patch.object(llm_mod, "get_all_models", return_value=[small_meta, large_meta]), \
+             mock.patch.object(llm_mod, "model_usable", return_value=True), \
+             mock.patch.object(llm_mod, "runnable_here", return_value=True), \
+             mock.patch.object(llm_mod, "get_prioritized_models", return_value=["small-corr", "large-corr"]), \
+             mock.patch.object(llm_mod, "model_context_budget_chars", side_effect=fake_budget), \
+             mock.patch.object(llm_mod, "_run_llm_single", side_effect=fake_single), \
+             mock.patch.object(llm_mod, "LOGS_DIR", Path(tempfile.mkdtemp())):
+            out, used, _ = llm_mod.run_llm("small-corr", prompt, allowed_models=["small-corr", "large-corr"], role=ModelRole.PLANNER)
+        self.assertEqual(used, "large-corr")
+        self.assertNotIn(("small-corr", True), invoked)
 
 
 if __name__ == "__main__":

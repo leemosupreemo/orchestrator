@@ -408,4 +408,4 @@ def context_block(root: Path, *, max_files: int = 12, per_file_chars: int = 2000
             break
     if not parts:
         return ""
-    return "## Project documentation\n\nUse the existing project documentation below as context when planning:\n\n" + "\n\n".join(parts) + "\n"
+    return "## Project documentation\n<!-- ctx:priority=supplementary category=project_docs source=project_docs -->\n\nUse the existing project documentation below as context when planning:\n\n" + "\n\n".join(parts) + "\n"

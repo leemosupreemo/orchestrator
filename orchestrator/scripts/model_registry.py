@@ -89,7 +89,8 @@ MODELS = [
         tier=ModelTier.EXTREME,
         capabilities=[ModelCapability.REASONING, ModelCapability.CODING, ModelCapability.CONTEXT],
         cost_factor=10.0,
-        required_clis=["claude"]
+        required_clis=["claude"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="claude-opus-4-7",
@@ -97,7 +98,8 @@ MODELS = [
         tier=ModelTier.EXTREME,
         capabilities=[ModelCapability.REASONING, ModelCapability.CODING, ModelCapability.CONTEXT],
         cost_factor=10.0,
-        required_clis=["claude"]
+        required_clis=["claude"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="claude-sonnet-4-6",
@@ -106,7 +108,8 @@ MODELS = [
         capabilities=[ModelCapability.CODING, ModelCapability.SPEED, ModelCapability.CONTEXT],
         cost_factor=5.0,
         aliases=["claude"],
-        required_clis=["claude"]
+        required_clis=["claude"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="claude-haiku-4-5",
@@ -114,7 +117,8 @@ MODELS = [
         tier=ModelTier.MEDIUM,
         capabilities=[ModelCapability.SPEED],
         cost_factor=1.0,
-        required_clis=["claude"]
+        required_clis=["claude"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="gemini-3.1-pro-preview",
@@ -124,7 +128,8 @@ MODELS = [
         cost_factor=5.0,
         api_model_id="Gemini 3.1 Pro (High)",
         aliases=["gemini", "antigravity", "agy"],
-        required_clis=["gemini"]
+        required_clis=["gemini"],
+        context_tokens=1000000,
     ),
     ModelMetadata(
         id="gemini-3-flash-preview",
@@ -133,7 +138,8 @@ MODELS = [
         capabilities=[ModelCapability.SPEED, ModelCapability.CONTEXT, ModelCapability.VISION],
         cost_factor=1.0,
         api_model_id="Gemini 3.6 Flash (High)",
-        required_clis=["gemini"]
+        required_clis=["gemini"],
+        context_tokens=1000000,
     ),
     ModelMetadata(
         id="gemini-3.1-flash-lite-preview",
@@ -142,7 +148,8 @@ MODELS = [
         capabilities=[ModelCapability.SPEED, ModelCapability.CONTEXT],
         cost_factor=0.5,
         api_model_id="Gemini 3.6 Flash (Medium)",
-        required_clis=["gemini"]
+        required_clis=["gemini"],
+        context_tokens=1000000,
     ),
     ModelMetadata(
         id="gpt-5.5",
@@ -222,7 +229,8 @@ MODELS = [
         tier=ModelTier.EXTREME,
         capabilities=[ModelCapability.REASONING, ModelCapability.CODING, ModelCapability.CONTEXT],
         cost_factor=8.0,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=128000,
     ),
     ModelMetadata(
         id="gpt-4o",
@@ -230,7 +238,8 @@ MODELS = [
         tier=ModelTier.HIGH,
         capabilities=[ModelCapability.CODING, ModelCapability.SPEED, ModelCapability.VISION],
         cost_factor=3.0,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=128000,
     ),
     ModelMetadata(
         id="gpt-4o-mini",
@@ -238,7 +247,8 @@ MODELS = [
         tier=ModelTier.LOW,
         capabilities=[ModelCapability.CODING, ModelCapability.SPEED],
         cost_factor=0.5,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=128000,
     ),
     ModelMetadata(
         id="o1",
@@ -246,7 +256,8 @@ MODELS = [
         tier=ModelTier.EXTREME,
         capabilities=[ModelCapability.REASONING, ModelCapability.CODING],
         cost_factor=10.0,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="o1-mini",
@@ -254,7 +265,8 @@ MODELS = [
         tier=ModelTier.MEDIUM,
         capabilities=[ModelCapability.REASONING, ModelCapability.SPEED],
         cost_factor=1.5,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=128000,
     ),
     ModelMetadata(
         id="o3-mini",
@@ -262,7 +274,8 @@ MODELS = [
         tier=ModelTier.MEDIUM,
         capabilities=[ModelCapability.REASONING, ModelCapability.CODING, ModelCapability.SPEED],
         cost_factor=1.5,
-        required_clis=["codex"]
+        required_clis=["codex"],
+        context_tokens=200000,
     ),
     ModelMetadata(
         id="deepseek",

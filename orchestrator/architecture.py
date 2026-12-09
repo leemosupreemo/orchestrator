@@ -975,10 +975,10 @@ def context_block(root: Path, audience: str = "planner") -> str:
     if record.get("prd_gaps") and audience == "planner":
         lines.append("- Product needs the architecture doesn't cover yet: " + "; ".join(record["prd_gaps"]))
     if is_approved(record):
-        return f"\n\n## Architecture (approved, `{DOC_PATH}`)\n{RULES.get(audience, RULES['planner'])}\n\n" + "\n".join(lines) + "\n"
+        return f"\n\n## Architecture (approved, `{DOC_PATH}`)\n<!-- ctx:priority=relevant category=architecture source=architecture -->\n{RULES.get(audience, RULES['planner'])}\n\n" + "\n".join(lines) + "\n"
     if record.get("origin") == "inferred" and stack.get("language") == "generic":
         return UNDECIDED if audience == "planner" and is_codeless(root) else ""  # a placeholder says nothing worth following
-    return (f"\n\n## Architecture (working assumption, `{DOC_PATH}`)\n{PROVISIONAL_RULES.get(audience, PROVISIONAL_RULES['planner'])}\n\n"
+    return (f"\n\n## Architecture (working assumption, `{DOC_PATH}`)\n<!-- ctx:priority=relevant category=architecture source=architecture -->\n{PROVISIONAL_RULES.get(audience, PROVISIONAL_RULES['planner'])}\n\n"
             + "\n".join(lines) + "\n")
 
 

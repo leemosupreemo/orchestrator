@@ -544,7 +544,7 @@ def build_handoff(
     dirty_files = _dirty_workspace_files(cwd)
 
     header = "### HANDOFF ###" if edits_files else "### PRIOR ATTEMPT CONTEXT ###"
-    lines = [f"\n\n{header}"]
+    lines = [f"\n\n{header}\n<!-- ctx:priority=essential category=handoff source=handoff -->"]
     if all_errors:
         lines.append(f"Another model ({all_errors[0][0]}) was doing this task and stopped partway ({all_errors[0][1]}).")
         if len(all_errors) > 1:
@@ -709,9 +709,9 @@ def budget_prompt_context(
             combined += _PROMPT_SCOPE_NOTE
 
     orig_chars = len(combined)
-    parts = re.split(r"(?=\n### [A-Z0-9_ ]+ ###\n)", combined)
+    parts = re.split(r"(?=\n(?:### [A-Z0-9_ ]+(?: ###)?|## [A-Za-z][^\n]*)\n)", combined)
     seen_blocks: set[str] = set()
-    seen_sources: set[str] = set()
+    seen_sources: dict[str, str] = {}
     sections: list[dict[str, Any]] = []
     omitted_cats: list[str] = []
     reasons: list[str] = []
@@ -726,12 +726,22 @@ def budget_prompt_context(
                 reasons.append("deduplicated")
                 continue
             seen_blocks.add(norm)
+        elif norm.startswith("## "):
+            first_ln = norm.splitlines()[0]
+            heading = first_ln.lstrip("# ").split("(", 1)[0].strip().upper()
+            if norm in seen_blocks:
+                reasons.append("deduplicated")
+                continue
+            seen_blocks.add(norm)
         priority, category, source_id = _parse_ctx_meta(part, heading)
+        norm_body = _CTX_TAG_RE.sub("", norm).strip()
         if source_id:
-            if source_id in seen_sources:
+            prev_body = seen_sources.get(source_id)
+            if prev_body is not None and (norm_body == prev_body or (norm_body and norm_body in prev_body)):
                 reasons.append("deduplicated_source")
                 continue
-            seen_sources.add(source_id)
+            if prev_body is None:
+                seen_sources[source_id] = norm_body
         sections.append({
             "text": part,
             "heading": heading,
@@ -742,16 +752,21 @@ def budget_prompt_context(
 
     if is_ui is None:
         jt = str(job_type or "").lower()
-        sample = combined[:4000].lower()
-        is_ui = jt in ("design", "ux_review", "ux-review") or bool(re.search(
-            r"\b(?:swiftui|storyboard|viewcontroller|frontend|web ui|html|css|screen|layout|button|modal|stitch)\b",
-            sample,
-        ))
+        if jt in ("design", "ux_review", "ux-review"):
+            is_ui = True
+        elif cwd:
+            try:
+                from orchestrator import design_system
+                is_ui = design_system.is_ui_job(Path(cwd), job={"type": jt} if jt else None)
+            except Exception:
+                is_ui = None
 
-    # Role & task relevance filtering (independent of model window size).
+    # Role & task relevance filtering: never remove essential content.
     for sec in sections:
+        if sec["priority"] == "essential":
+            continue
         h = sec["heading"]
-        if not is_ui and h in ("DESIGN SYSTEM", "SCREEN CONTEXT", "VISUAL GUIDANCE"):
+        if is_ui is False and (h in ("DESIGN SYSTEM", "SCREEN CONTEXT", "VISUAL GUIDANCE") or sec["category"] == "design_system"):
             sec["dropped"] = True
             omitted_cats.append(sec["category"])
             reasons.append("non_ui_job")
@@ -788,6 +803,12 @@ def budget_prompt_context(
                     break
 
     final_prompt = _current_text()
+    if role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER, ModelRole.ARCHITECT):
+        omitted_set = set(omitted_cats)
+        if omitted_set & {"project_docs", "test_inventory"}:
+            ref_note = "\n\n### OMITTED SUPPORTING DOCS ###\n<!-- ctx:priority=essential category=omitted_refs -->\nSupporting docs/test inventories were omitted for brevity; inspect `README.md`, `docs/`, or `tests/` directly if needed.\n"
+            if not isinstance(budget_chars, int) or len(final_prompt) + len(ref_note) <= budget_chars:
+                final_prompt += ref_note
     essential_chars = sum(len(s["text"]) for s in sections if s["priority"] == "essential")
     essential_exceeded = bool(isinstance(budget_chars, int) and essential_chars > budget_chars)
     retained_cats = list(dict.fromkeys(s["category"] for s in sections if not s["dropped"]))
@@ -1186,10 +1207,18 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     if on_chunk:
                         on_chunk(None)
                     try:
-                        corr_prompt, _corr_stats = budget_prompt_context(
+                        corr_prompt, corr_stats = budget_prompt_context(
                             attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""),
                             "", cwd, role, model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity, correction=True,
                         )
+                        if corr_stats["essential_exceeded"]:
+                            err_msg = f"Essential context ({corr_stats['final_chars']} chars) exceeds {current_model} correction budget ({corr_stats['budget_chars']} chars)"
+                            last_error = RuntimeError(f"Error: {err_msg}; split the job or choose a larger allowed model.")
+                            attempt_errors.append((current_model, "essential context exceeds correction window"))
+                            if idx < len(attempts):
+                                print(f"⏭️  {err_msg}; trying larger allowed model...", flush=True)
+                                continue
+                            raise last_error
                         raw_output = _run_llm_single(current_model, corr_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
                         validate_reply(raw_output)
                     except ValueError as exc2:

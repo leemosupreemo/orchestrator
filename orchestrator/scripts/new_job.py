@@ -1378,11 +1378,20 @@ def main(args_override: list[str] | None = None) -> None:
             elif use_two_pass:
                 print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
             initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
+            from model_router import SIMPLE as _SIMPLE_P, COMPLEX as _COMPLEX_P
+            _plan_prof = profile_job(args.job_type, raw_input_text, stitch=args.stitch)
+            _plan_comp = "small" if _plan_prof.complexity == _SIMPLE_P else "high" if _plan_prof.complexity == _COMPLEX_P else None
+            try:
+                from orchestrator import design_system as _ds
+                _plan_ui = _ds.is_ui_job(ROOT, job={"type": args.job_type, "raw_input": raw_input_text, "urls": getattr(args, "urls", None), "files": getattr(args, "files", None)})
+            except Exception:
+                _plan_ui = None
             active_job_id = (existing_job or {}).get("job_id") or f"draft-{os.getpid()}-{int(time.time())}"
             llm_raw_output, actual_planner, sid = run_llm(
                 planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
                 job_type=args.job_type, job_id=active_job_id,
                 response_problem=initial_check if use_two_pass else None,
+                is_ui=_plan_ui, complexity=_plan_comp,
             )
             llm_sessions.append({"id": sid, "model": actual_planner})
 
@@ -1724,7 +1733,7 @@ def main(args_override: list[str] | None = None) -> None:
                 intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
-                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family)
+                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
                 v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_raw_output.replace(v_output, "").strip()).strip()

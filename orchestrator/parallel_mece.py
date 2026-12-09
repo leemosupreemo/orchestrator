@@ -135,6 +135,7 @@ def lane_context(peers: list[dict[str, Any]], role: str = "builder") -> str:
     is_planner = role == "planner"
     lines = [
         "### ACTIVE PARALLEL WORK (SOFT MECE LANES)",
+        "<!-- ctx:priority=relevant category=peer_lanes source=parallel_mece -->",
         (
             "Other jobs are currently open or building in this repository. Keep this plan mutually "
             "exclusive with their claimed files and responsibilities where practical:"

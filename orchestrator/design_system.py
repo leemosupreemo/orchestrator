@@ -239,6 +239,7 @@ def context_block(
     role_rule = _ROLE_RULES.get(audience, _ROLE_RULES["planner"])
     return (
         f"\n\n## Design system (source of truth, `{rel}`)\n"
+        f"<!-- ctx:priority=relevant category=design_system source=design_system -->\n"
         f"{role_rule}\n"
         f"{_CONCISE_COPY_RULES}\n"
         f"Precedence: {precedence_rule}\n\n"

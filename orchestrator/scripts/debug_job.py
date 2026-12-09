@@ -450,13 +450,22 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     print_phase("agent_thinking", subtext="proposing debug fix")
     try:
         repair_started = time.monotonic()
+        from model_router import SIMPLE, COMPLEX, profile_job
+        from orchestrator import design_system as _ds
+        _dbg_prof = profile_job(job.get("type", "bug"), job.get("raw_input", "") or feedback or "")
+        _dbg_ui = _ds.is_ui_job(ROOT, job=job)
+        _dbg_comp = "small" if _dbg_prof.complexity == SIMPLE else "high" if _dbg_prof.complexity == COMPLEX else None
         raw_output, actual_model, session_id = run_llm(
             job["reviewer"], 
             full_prompt, 
             cwd=ROOT, 
             timeout=1200, 
             allowed_models=job.get("allowed_models"),
-            role=ModelRole.DEBUGGER
+            role=ModelRole.DEBUGGER,
+            job_type=job.get("type"),
+            job_id=job.get("job_id"),
+            is_ui=_dbg_ui,
+            complexity=_dbg_comp,
         )
     except Exception as exc:
         # Don't burn an iteration when the model/tool couldn't even run (expired sign-in, quota, env blocker).
