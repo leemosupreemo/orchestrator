@@ -171,6 +171,7 @@ class LLMRunSingleTests(unittest.TestCase):
 
         buf = io.StringIO()
         with patch.object(llm, "get_prioritized_models", return_value=["claude-sonnet-4-6"]), \
+             patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
              patch.object(llm, "model_usable", return_value=True), \
              patch.object(llm, "_run_llm_single", side_effect=RuntimeError("You've hit your weekly limit")):
             with redirect_stdout(buf), self.assertRaises(RuntimeError) as ctx:
@@ -181,6 +182,7 @@ class LLMRunSingleTests(unittest.TestCase):
 
         buf2 = io.StringIO()
         with patch.object(llm, "get_prioritized_models", return_value=["claude-sonnet-4-6", "gemini"]), \
+             patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
              patch.object(llm, "model_usable", return_value=True), \
              patch.object(llm, "_run_llm_single", side_effect=[RuntimeError("You've hit your weekly limit"), "ok"]):
             with redirect_stdout(buf2):

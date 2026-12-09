@@ -593,6 +593,9 @@ def build_handoff(
                 notes = [str(x.get("text") if isinstance(x, dict) else x) for x in (conc_items or fallback_notes)][:6]
                 if notes and not rev_changed:
                     lines.append("Prior model conclusions (unverified — confirm before relying on them):\n- " + "\n- ".join(notes))
+                plan_research = str((job_data.get("plan") or {}).get("research_findings") or "").strip()
+                if plan_research and plan_research not in notes:
+                    lines.append("Plan research findings:\n- " + plan_research[:400])
                 decisions_raw = _invalidate_stale_entries(
                     cp.get("decisions") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
                 )

@@ -709,10 +709,10 @@ class PtySession:
             "id": self.id, "action": self.action, "title": self.title, "summary": summary_text,
             "command": " ".join(_display_argv(self.argv)), "started": self.started,
             "ended": self.ended, "running": self.running, "exit_code": self.exit_code,
-            "stopping": bool(self.running and self.stopping),
+            "stopping": bool(self.running and getattr(self, "stopping", False)),
             "stopped": bool(not self.running and self.stopped),
-            "stop_reason": self.stop_reason,
-            "stop_requested_at": self.stop_requested_at,
+            "stop_reason": getattr(self, "stop_reason", ""),
+            "stop_requested_at": getattr(self, "stop_requested_at", 0.0),
             "job": self.job_id, "job_title": self.job_title, "result_job": self.result_job, "replaced_job": self.replaced_job,
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
             "waiting": self.running and idle > IDLE_PROMPT_SECONDS and self._looks_like_prompt(),

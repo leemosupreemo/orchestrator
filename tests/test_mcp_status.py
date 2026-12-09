@@ -785,7 +785,7 @@ eval(code.slice(start, end));
   const stoppingRuns = new Set();
   const nonAiActions = new Set(['update_local']);
   const runDuration = () => '1s';
-  const runStatusStart = code.indexOf('function runStatus(r, vc = null)');
+  const runStatusStart = code.indexOf('function runStatus(');
   const runStatusEnd = code.indexOf('function wireKeychainUnlock');
   eval(code.slice(runStatusStart, runStatusEnd));
   savePendingUpdateResume({ type: 'import-remote', job: remoteJob });

@@ -107,14 +107,14 @@ class DescribeTests(unittest.TestCase):
             paused_err = web_server.job_state(
                 {"status": "executing", "last_error": "Codex exited with status 1", "plan": {"tasks": ["A", "B"]}},
             )
-            self.assertEqual(paused_err["label"], "Paused")
+            self.assertEqual(paused_err["label"], "Needs attention")
             self.assertEqual(paused_err["tone"], "failed")
             self.assertIn("Codex exited with status 1", paused_err["reason"])
 
             paused_no_err = web_server.job_state(
                 {"status": "executing", "plan": {"tasks": ["A", "B"]}},
             )
-            self.assertEqual(paused_no_err["label"], "Paused")
+            self.assertEqual(paused_no_err["label"], "Interrupted")
             self.assertIn("worker stopped unexpectedly", paused_no_err["reason"])
 
             with patch("orchestrator.blockers.is_cleared", return_value=True):
@@ -214,7 +214,7 @@ class WiringTests(unittest.TestCase):
         clamp_start = app.index("function clamped(")
         clamp_src = app[clamp_start:app.index("document.addEventListener", clamp_start)]
         concise_start = app.index("const conciseReasonText = ")
-        concise_src = app[concise_start:app.index("const architectConcerns =", concise_start)]
+        concise_src = app[concise_start:app.index("const planNeedsCorrection =", concise_start)]
         script = f"""
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 {clamp_src}

@@ -407,6 +407,7 @@ class AutorespondTests(unittest.TestCase):
                 return '{"summary": "done"}'
 
             with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+                 patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
                  patch.object(llm, "get_prioritized_models", return_value=[CLAUDE, OPENAI]):
                 _, used, _ = llm.run_llm(
                     CLAUDE, "BUILD IT", cwd=root, allowed_models=[CLAUDE, OPENAI],
@@ -434,10 +435,11 @@ class AutorespondTests(unittest.TestCase):
 
             def fail_after_chunks(model, prompt, cwd, timeout, on_chunk=None, **_opts):
                 if on_chunk:
-                    on_chunk("Reading src/textures.cs\n")
+                    on_chunk("Edited src/textures.cs\n")
                 raise llm.LLMTimeoutError(model, 30, 30.0, 5, 0, "stalled")
 
             with patch.object(llm, "JOBS_DIR", jobs_dir), \
+                 patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
                  patch.object(llm, "_run_llm_single", side_effect=fail_after_chunks), \
                  patch.object(llm, "get_prioritized_models", return_value=[CLAUDE]):
                 with self.assertRaises(RuntimeError):
@@ -446,7 +448,10 @@ class AutorespondTests(unittest.TestCase):
 
             saved = json.loads(job_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["handoff_checkpoint"]["failed_attempts"][0]["model"], CLAUDE)
-            self.assertIn("Reading src/textures.cs", saved["handoff_checkpoint"]["findings"])
+            self.assertTrue(
+                any("src/textures.cs" in str(e.get("text") or "") for e in saved["handoff_checkpoint"]["tool_evidence"]),
+                saved["handoff_checkpoint"],
+            )
 
             resumed_prompts = []
             def succeed_on_resume(model, prompt, cwd, timeout, **_opts):
@@ -454,6 +459,7 @@ class AutorespondTests(unittest.TestCase):
                 return '{"summary": "done"}'
 
             with patch.object(llm, "JOBS_DIR", jobs_dir), \
+                 patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
                  patch.object(llm, "_run_llm_single", side_effect=succeed_on_resume), \
                  patch.object(llm, "get_prioritized_models", return_value=[OPENAI]):
                 _, used, _ = llm.run_llm(OPENAI, "BUILD IT", cwd=worktree, allowed_models=[OPENAI],
@@ -463,7 +469,7 @@ class AutorespondTests(unittest.TestCase):
             self.assertIn("Completed tasks so far: 1 of 2", resumed_prompts[0])
             self.assertIn("Remaining tasks: Task B", resumed_prompts[0])
             self.assertIn("Latest test status: failing", resumed_prompts[0])
-            self.assertIn("Reading src/textures.cs", resumed_prompts[0])
+            self.assertIn("src/textures.cs", resumed_prompts[0])
 
 
 if __name__ == "__main__":

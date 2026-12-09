@@ -181,7 +181,7 @@ class JobSyncTests(TwoComputers):
         self.assertEqual(tree, ["jobs/job-1.json"])  # _task_1 scratch file is never shared
         with patch.object(web_server, "worker_alive", return_value=False):
             self.assertEqual(self.sync("studio")["outcome"], "pushed")
-            self.assertEqual(self.remote_entry("job-1")["state"]["label"], "Paused")
+            self.assertEqual(self.remote_entry("job-1")["state"]["label"], "Interrupted")
 
     def test_full_job_context_brief_verification_and_runs_sync_through_repo_not_firestore(self):
         from orchestrator import job_runs
