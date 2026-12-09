@@ -1075,6 +1075,7 @@ def record_user_intent_amendment(
     summary: str,
     requirement_ids: list[str] | None = None,
     added_requirements: list[dict[str, Any]] | None = None,
+    modified_requirements: list[dict[str, Any]] | None = None,
     waived_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Record an explicit user clarification or scope change separately from AI revisions."""
@@ -1084,6 +1085,7 @@ def record_user_intent_amendment(
         "summary": str(summary or "").strip(),
         **({"requirement_ids": list(requirement_ids)} if requirement_ids else {}),
         **({"added_requirements": list(added_requirements)} if added_requirements else {}),
+        **({"modified_requirements": list(modified_requirements)} if modified_requirements else {}),
         **({"waived_ids": list(waived_ids)} if waived_ids else {}),
     }
     amendments = baseline.setdefault("user_amendments", [])
@@ -1093,6 +1095,37 @@ def record_user_intent_amendment(
         clar = baseline.setdefault("approved_clarifications", [])
         if not any(isinstance(c, dict) and c.get("answer") == entry["summary"] for c in clar):
             clar.append({"question": "User clarification", "answer": entry["summary"]})
+    return baseline
+
+
+def apply_user_scope_amendment(job: dict[str, Any], new_spec: dict[str, Any], *, summary: str = "") -> dict[str, Any]:
+    """Update effective baseline via `user_amendments` after an explicit user-approved revision/clarification."""
+    baseline = ensure_intent_baseline(job)
+    if not isinstance(new_spec, dict):
+        return baseline
+    eff = effective_intent_baseline(job)
+    old_by_id = {str(r.get("id")): str(r.get("text") or "").strip() for r in (eff.get("requirements") or []) if r.get("id")}
+    new_by_id = {
+        str(r.get("id")): str(r.get("text") or "").strip()
+        for r in (new_spec.get("functional_requirements") or [])
+        if isinstance(r, dict) and r.get("id") and str(r.get("text") or "").strip()
+    }
+    added = [{"id": rid, "text": txt, "provenance": "explicit"} for rid, txt in new_by_id.items() if rid not in old_by_id]
+    modified = [
+        {"id": rid, "text": txt, "provenance": "explicit"}
+        for rid, txt in new_by_id.items()
+        if rid in old_by_id and txt != old_by_id[rid]
+    ]
+    waived = [rid for rid in old_by_id if new_by_id and rid not in new_by_id]
+    if added or modified or waived:
+        record_user_intent_amendment(
+            job,
+            kind="user_approved_scope_change",
+            summary=summary or "User-approved scope change",
+            added_requirements=added or None,
+            modified_requirements=modified or None,
+            waived_ids=waived or None,
+        )
     return baseline
 
 
@@ -1138,7 +1171,7 @@ def effective_intent_baseline(job: dict[str, Any] | None) -> dict[str, Any]:
         if isinstance(amend, dict):
             for wid in (amend.get("waived_ids") or []):
                 waived_ids.add(str(wid))
-            for added in (amend.get("added_requirements") or []):
+            for added in (amend.get("added_requirements") or []) + (amend.get("modified_requirements") or []):
                 if isinstance(added, dict) and added.get("text"):
                     aid = str(added.get("id") or f"FR-{len(base['requirements']) + 1}")
                     existing_ids = {str(r.get("id")) for r in base["requirements"]}
@@ -1200,7 +1233,7 @@ def intent_comparison_block(
         "### INTENT & ASSUMPTIONS CHECK ###",
     ]
     if raw:
-        lines.append(f"Original request (verbatim):\n{raw[:1500]}")
+        lines.append(f"Original request (verbatim):\n{raw}")
     if intent or outcome:
         lines.append("Interpreted outcome:")
         if intent:
@@ -1209,18 +1242,18 @@ def intent_comparison_block(
             lines.append(f"- Expected outcome: {outcome}")
     if reqs:
         lines.append("Mandatory requirements:")
-        for r in reqs[:12]:
+        for r in reqs:
             rid = str(r.get("id") or "").strip()
             rtxt = str(r.get("text") or "").strip()
             if rtxt:
                 lines.append(f"- {rid + ': ' if rid else ''}{rtxt}")
     if constraints:
         lines.append("Explicit constraints:")
-        for c in constraints[:6]:
+        for c in constraints:
             lines.append(f"- {c}")
     if non_goals:
         lines.append("Non-goals (do not build):")
-        for ng in non_goals[:6]:
+        for ng in non_goals:
             lines.append(f"- {ng}")
     if clarifications:
         lines.append("Approved user clarifications:")
@@ -2116,14 +2149,37 @@ _WEAKENING_RE = re.compile(
 _NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
 
 
+_ANTONYM_PAIRS = (
+    ("preserve", "delete"),
+    ("preserve", "remove"),
+    ("keep", "remove"),
+    ("keep", "delete"),
+    ("retain", "purge"),
+    ("retain", "delete"),
+    ("enable", "disable"),
+    ("allow", "block"),
+    ("encrypt", "plaintext"),
+    ("require", "skip"),
+    ("include", "exclude"),
+    ("save", "discard"),
+)
+
+
 def _meaning_weakened(baseline_text: str, revised_text: str) -> str:
-    """Detect when a requirement or criterion retains its ID/topic while weakening or altering its meaning."""
+    """Detect when a requirement or criterion retains its ID/topic while weakening or inverting its meaning."""
     base_clean = str(baseline_text or "").strip()
     rev_clean = str(revised_text or "").strip()
     if not base_clean or not rev_clean:
         return ""
     if base_clean.lower() == rev_clean.lower():
         return ""
+    base_low = base_clean.lower()
+    rev_low = rev_clean.lower()
+    for pos_word, neg_word in _ANTONYM_PAIRS:
+        if (re.search(rf"\b{pos_word}\b", base_low) and re.search(rf"\b{neg_word}\b", rev_low)) or (
+            re.search(rf"\b{neg_word}\b", base_low) and re.search(rf"\b{pos_word}\b", rev_low)
+        ):
+            return f"inverted or contradicted requirement meaning ({pos_word} vs {neg_word})"
     if _WEAKENING_RE.search(rev_clean) and not _WEAKENING_RE.search(base_clean):
         return "introduces optional/stub/best-effort weakening"
     base_nums = set(_NUMBER_RE.findall(base_clean))

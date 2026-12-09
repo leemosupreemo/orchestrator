@@ -92,6 +92,23 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
         else:
             found[key] = {"id": clean_id, "text": clean, "person": person}
 
+    if isinstance(job.get("intent_baseline"), dict):
+        from orchestrator import living_spec
+        base = living_spec.effective_intent_baseline(job)
+        covers = {str(x).strip() for x in ((job.get("story") or {}).get("covers") or []) if str(x).strip()}
+        for item in base.get("requirements") or []:
+            if isinstance(item, dict):
+                rid = str(item.get("id") or "").strip()
+                if covers and rid and rid not in covers:
+                    continue
+                add(item.get("text"), True, rid)
+        for item in base.get("acceptance_criteria") or []:
+            if isinstance(item, dict):
+                rid = str(item.get("id") or "").strip()
+                if covers and rid and rid not in covers and rid.startswith("FR-"):
+                    continue
+                add(item.get("text"), item.get("provenance") == "explicit" or True, rid)
+
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
     for item in spec.get("acceptance_criteria") or []:
         if isinstance(item, dict):
@@ -151,3 +168,59 @@ def diff_warnings(job: dict[str, Any]) -> list[str]:
     shown = ", ".join(files[:4]) + (f" and {len(files) - 4} more" if len(files) > 4 else "")
     return [f"Every file this job changed is a test file ({shown}), but it asks for: {asked}. "
             "Check that the product itself changed to meet it, not only the tests."]
+
+
+def missing_completion_evidence(job: dict[str, Any]) -> list[str]:
+    """Return reasons why `job` lacks positive verified evidence for all mandatory requirements/criteria."""
+    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    if ro.get("unreadable_review"):
+        return ["Review verdict was unreadable; cannot verify outcomes."]
+    if ro.get("missing_evidence"):
+        return ["Acceptance criteria lack verification evidence."]
+    if ro.get("needs_changes"):
+        return ["Review requested changes or found unmet criteria."]
+    if ro.get("unmet_criteria") or ro.get("unverified_criteria"):
+        return ["Some mandatory acceptance criteria remain unmet or unverified."]
+    ov = job.get("outcome_verification")
+    if isinstance(ov, list):
+        ov_gaps = [
+            f"Requirement {r.get('id') or r.get('text')} is {r.get('status') or 'unverified'}."
+            for r in ov if isinstance(r, dict) and str(r.get("status") or "").lower() != "met"
+        ]
+        if ov_gaps:
+            return ov_gaps
+    mandatory = criteria(job, limit=None)
+    if not mandatory:
+        return []
+    if ro.get("criteria"):
+        try:
+            from orchestrator import oversight
+            if oversight.criteria_fingerprint(job) != ro.get("criteria"):
+                return ["Verification is stale because requirements or acceptance criteria changed after review."]
+        except Exception:
+            pass
+    if not isinstance(ov, list) or not ov:
+        return ["Missing outcome verification records for mandatory requirements."]
+    by_id: dict[str, dict[str, Any]] = {}
+    by_text: dict[str, dict[str, Any]] = {}
+    for rec in ov:
+        if not isinstance(rec, dict):
+            continue
+        rid = str(rec.get("id") or "").strip()
+        rtxt = _text(rec.get("text"), max_chars=None).lower()
+        if rid:
+            by_id[rid] = rec
+        if rtxt:
+            by_text[rtxt] = rec
+    gaps: list[str] = []
+    for req in mandatory:
+        rid = str(req.get("id") or "").strip()
+        rtxt = _text(req.get("text"), max_chars=None).lower()
+        rec = by_id.get(rid) or by_text.get(rtxt)
+        if not rec:
+            gaps.append(f"Requirement {rid or req.get('text')} has no verification record.")
+        elif str(rec.get("status") or "").lower() != "met":
+            gaps.append(f"Requirement {rid or req.get('text')} is {rec.get('status') or 'unverified'}.")
+        elif not str(rec.get("evidence") or "").strip():
+            gaps.append(f"Requirement {rid or req.get('text')} is missing supporting evidence.")
+    return gaps

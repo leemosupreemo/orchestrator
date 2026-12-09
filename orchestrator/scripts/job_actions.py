@@ -107,6 +107,10 @@ def merge(path: Path) -> int:
     if quality_gate.completion_blocked(ROOT, job):
         print("Resolve the engineering quality hold before merging this job.")
         return 1
+    from orchestrator import acceptance
+    if gaps := acceptance.missing_completion_evidence(job):
+        print("Cannot merge while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
+        return 1
     drop_worktree(job)
     return 0 if handle_merge_cleanup(job) is not False else 1
 
@@ -119,10 +123,9 @@ def complete(path: Path) -> int:
     if quality_gate.completion_blocked(ROOT, job):
         print("Resolve the engineering quality hold before marking this job complete.")
         return 1
-    ov = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict) and r.get("status") in ("unmet", "unverified")]
-    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
-    if ov or ro.get("unmet_criteria") or ro.get("unverified_criteria") or ro.get("missing_evidence"):
-        print("Cannot mark complete while required outcomes remain unmet or unverified.")
+    from orchestrator import acceptance
+    if gaps := acceptance.missing_completion_evidence(job):
+        print("Cannot mark complete while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
         return 1
     if job.get("pr_number"):
         print("This job has a pull request; use Merge & complete so the PR is merged.")
@@ -219,6 +222,7 @@ def answer(path: Path, text: str) -> int:
         print("Answer recorded. Resuming fix attempt with it...\n")
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
     else:
+        job["user_scope_amendment_pending"] = True
         write_json(path, job)
         print("Answer recorded. Re-planning with it...\n")
         code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
@@ -270,9 +274,21 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
         write_json(path, job)
         print(f"Confirmed prerequisite, but {len(remaining)} prerequisite(s) still remain unresolved: {remaining[0]['summary']}")
         return 1
-    if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") == "usage_limit":
-        if blockers.is_cleared(job["blocker"], ROOT, job=job):
-            job.pop("blocker", None)
+    if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind"):
+        if blockers.is_cleared(job["blocker"], ROOT, job=job) is not True:
+            write_json(path, job)
+            print("Prerequisite confirmed, but an unrelated resource blocker is still active. Saved until eligibility is restored.")
+            return 0
+        job.pop("blocker", None)
+    try:
+        from orchestrator import opencode_providers
+        from orchestrator.scripts import model_router
+        if not model_router.local_machine_permitted(ROOT, job) or not opencode_providers.has_available_route(ROOT, job=job):
+            write_json(path, job)
+            print("Prerequisite confirmed; waiting until an eligible model and machine are available.")
+            return 0
+    except Exception:
+        pass
     ver = job.get("verification") if isinstance(job.get("verification"), dict) else {}
     findings = ver.get("findings") if isinstance(ver.get("findings"), list) else []
     has_tech = any(
@@ -383,12 +399,18 @@ def replan_from_review(path: Path) -> int:
               + "\nKeep the work that is already right; change the approach, not just the code.")
     job.pop("architectural_findings", None)
     write_json(path, job)
-    return revise(path, change, "", "")
+    return revise(path, change, "", "", record_user_scope=False)
 
 
-def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None) -> int:
+def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None,
+           record_user_scope: bool = True) -> int:
     """The console's Revise Plan (handle_tweak_revise) without the prompts."""
     job = read_json(path)
+    if record_user_scope and change.strip() and brief_file is None:
+        from orchestrator import living_spec
+        living_spec.record_user_intent_amendment(job, kind="user_revision", summary=change.strip())
+        job["user_scope_amendment_pending"] = True
+        write_json(path, job)
     args = [replan_type(job), "--no-dispatch", "--update", str(path)]
     if brief_file is not None:
         args += ["--revision-brief-file", str(brief_file)]

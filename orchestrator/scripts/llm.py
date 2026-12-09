@@ -613,11 +613,12 @@ def build_handoff(
             base = living_spec.effective_intent_baseline(job_data)
             orig_req = str(base.get("original_request") or "").strip()
             if orig_req:
-                lines.append(f"Original request (immutable): {orig_req[:400]}")
+                lines.append(f"Original request (immutable): {orig_req}")
+            covers = {str(x).strip() for x in ((job_data.get("story") or {}).get("covers") or []) if str(x).strip()}
             req_items = [
                 f"{r.get('id')}: {r.get('text')}" if r.get("id") else str(r.get("text") or "")
-                for r in (base.get("requirements") or [])[:8]
-                if isinstance(r, dict) and str(r.get("text") or "").strip()
+                for r in (base.get("requirements") or [])
+                if isinstance(r, dict) and str(r.get("text") or "").strip() and (not covers or str(r.get("id") or "") in covers)
             ]
             if req_items:
                 lines.append("Mandatory requirements:\n- " + "\n- ".join(req_items))

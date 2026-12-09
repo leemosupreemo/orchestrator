@@ -810,9 +810,26 @@ class HumanDecisionAndPrerequisiteTests(unittest.TestCase):
                 self.assertIn("manual-asc", saved["confirmed_prerequisites"])
                 self.assertNotIn("all", saved["confirmed_prerequisites"])
 
-            # 2. Once automated check passes, recovery proceeds
+            # 2. Once automated check passes, recovery proceeds (unless an unrelated resource blocker is still active)
+            job_with_quota = json.loads(jpath.read_text(encoding="utf-8"))
+            blockers.record(job_with_quota, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit",
+            }, now=200.0)
+            jpath.write_text(json.dumps(job_with_quota), encoding="utf-8")
+            with patch.object(blockers, "detect", side_effect=lambda s: {"kind": "tool", "key": "xcodegen", "title": "Install xcodegen"} if "xcodegen" in s else None), \
+                 patch.object(blockers, "is_cleared", side_effect=lambda b, *a, **kw: b.get("kind") == "tool"), \
+                 patch.object(job_actions, "ROOT", root), \
+                 patch.object(job_actions, "run_script") as mock_run:
+                rc_saved = job_actions.confirm_prerequisite(jpath)
+            self.assertEqual(rc_saved, 0)
+            mock_run.assert_not_called()
+
+            # Once resource blocker also clears, recovery proceeds
             with patch.object(blockers, "detect", side_effect=lambda s: {"kind": "tool", "key": "xcodegen", "title": "Install xcodegen"} if "xcodegen" in s else None), \
                  patch.object(blockers, "is_cleared", return_value=True), \
+                 patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=True), \
                  patch.object(job_actions, "ROOT", root), \
                  patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0):
                 rc_ok = job_actions.confirm_prerequisite(jpath)

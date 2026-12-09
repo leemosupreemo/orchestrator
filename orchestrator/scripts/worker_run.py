@@ -2368,6 +2368,16 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             )
             return
 
+        from orchestrator import acceptance
+        if evidence_gaps := acceptance.missing_completion_evidence(job):
+            job["status"] = "human-needed"
+            job["last_error"] = "Cannot complete until all mandatory requirements are verified: " + "; ".join(evidence_gaps[:3])
+            job["worker_pid"] = None
+            job["updated_at"] = now_iso()
+            write_json(job_path, job)
+            update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+            return
+
         update_product_requirements(job_path)
         print_status_report(job, True, True, pr_number=pr_number, pr_url=pr_url, distributed_status=distributed_status)
         

@@ -1795,6 +1795,55 @@ def main(args_override: list[str] | None = None) -> None:
                     revised, output, used = enforce_plan_quality(revised, output, used, check_size=False)
                 return revised, output, used
 
+            if existing_job:
+                if existing_job.get("user_scope_amendment_pending"):
+                    living_spec.apply_user_scope_amendment(existing_job, spec)
+                    existing_job.pop("user_scope_amendment_pending", None)
+                done_indices = sorted(plan_edit._done(existing_job))
+                prev_tasks = (existing_job.get("plan") or {}).get("tasks") or []
+                kept_done = [prev_tasks[i] for i in done_indices if 0 <= i < len(prev_tasks)] if (done_indices and isinstance(plan.get("tasks"), list)) else []
+                if kept_done:
+                    done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
+                    plan["tasks"] = kept_done + [
+                        t for t in plan["tasks"]
+                        if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
+                    ]
+                if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                    violations = living_spec.validate_replan_invariants(
+                        existing_job.get("spec"), plan, spec, job=existing_job,
+                    )
+                    if violations and not clarification and yolo_enabled:
+                        print("      - Intent drift detected; automatically revising plan within approved scope...", flush=True)
+                        existing_job.pop("plan_approval", None)
+                        verification = None
+                        drift_ver = {
+                            "status": "rejected",
+                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(violations[:4]),
+                            "suggested_additions": violations[:3],
+                            "risks_identified": [],
+                        }
+                        revised = revise_for_architect(drift_ver)
+                        if revised:
+                            plan, llm_output, actual_planner = revised
+                            if kept_done and isinstance(plan.get("tasks"), list):
+                                done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
+                                plan["tasks"] = kept_done + [
+                                    t for t in plan["tasks"]
+                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
+                                ]
+                            violations = living_spec.validate_replan_invariants(
+                                existing_job.get("spec"), plan, spec, job=existing_job,
+                            )
+                    if violations and not clarification:
+                        existing_job.pop("plan_approval", None)
+                        verification = None
+                        plan["replan_violations"] = violations
+                        clarification = (
+                            "Mid-execution replan cannot silently alter approved product requirements:\n- "
+                            + "\n- ".join(violations)
+                            + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
+                        )
+
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
@@ -1828,6 +1877,20 @@ def main(args_override: list[str] | None = None) -> None:
                             break
                         plan, llm_output, actual_planner = revised
                         verification = None  # invalidate previous verification when plan changes
+                        if existing_job:
+                            existing_job.pop("plan_approval", None)
+                            if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                                rev_drift = living_spec.validate_replan_invariants(
+                                    existing_job.get("spec"), plan, spec, job=existing_job,
+                                )
+                                if rev_drift:
+                                    plan["replan_violations"] = rev_drift
+                                    clarification = (
+                                        "Mid-execution replan cannot silently alter approved product requirements:\n- "
+                                        + "\n- ".join(rev_drift)
+                                        + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
+                                    )
+                                    break
                         architect_round += 1
                         verification = verify_plan(plan, architect_round)
                         new_findings = verification.get("findings") or []
@@ -1880,37 +1943,6 @@ def main(args_override: list[str] | None = None) -> None:
                         if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
                     ]
                     plan["tasks"] = kept_done + remaining_new
-                if existing_job.get("spec") or existing_job.get("intent_baseline"):
-                    violations = living_spec.validate_replan_invariants(
-                        existing_job.get("spec"), plan, spec, job=existing_job,
-                    )
-                    if violations and not clarification and yolo_enabled:
-                        print("      - Intent drift detected; automatically revising plan within approved scope...", flush=True)
-                        drift_ver = {
-                            "status": "rejected",
-                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(violations[:4]),
-                            "suggested_additions": violations[:3],
-                            "risks_identified": [],
-                        }
-                        revised = revise_for_architect(drift_ver)
-                        if revised:
-                            plan, llm_output, actual_planner = revised
-                            if done_indices and isinstance(plan.get("tasks"), list):
-                                done_titles = {str(t.get("title", "") if isinstance(t, dict) else t).strip().lower() for t in kept_done}
-                                plan["tasks"] = kept_done + [
-                                    t for t in plan["tasks"]
-                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                                ]
-                            violations = living_spec.validate_replan_invariants(
-                                existing_job.get("spec"), plan, spec, job=existing_job,
-                            )
-                    if violations and not clarification:
-                        plan["replan_violations"] = violations
-                        clarification = (
-                            "Mid-execution replan cannot silently alter approved product requirements:\n- "
-                            + "\n- ".join(violations)
-                            + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
-                        )
 
             # A part's plan must not build what the job it belongs to rules out.
             lineage_conflicts = job_lineage.conflicts(lineage_inherited, plan) if lineage_inherited else []

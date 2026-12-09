@@ -56,15 +56,28 @@ class UserIntentPreservationTests(unittest.TestCase):
         self.assertTrue(any("FR-2" in v for v in violations), violations)
         self.assertEqual(len(job["intent_baseline"]["requirements"]), 2)
 
+        # 1b. Original acceptance criterion removed from mutable spec remains mandatory in acceptance.criteria & acceptance.block
+        from orchestrator import acceptance
+        job["spec"]["acceptance_criteria"] = [
+            {"id": "AC-1", "text": "Offline edits merge with conflict resolution", "provenance": "explicit"},
+        ]
+        resolved_ids = [c["id"] for c in acceptance.criteria(job, limit=None)]
+        self.assertIn("FR-2", resolved_ids)
+        self.assertIn("AC-2", resolved_ids)
+        block_text = acceptance.block(job, limit=None)
+        for cid in resolved_ids:
+            self.assertIn(f"[{cid}]", block_text)
+
     def test_2_retaining_requirement_id_while_weakening_meaning_is_detected(self):
         from orchestrator import living_spec
 
         job = {
             "job_id": "j-intent-2",
-            "raw_input": "Encrypt user tokens with AES-256 and retry 3 times.",
+            "raw_input": "Encrypt user tokens with AES-256 and preserve offline data after logout.",
             "spec": {
                 "functional_requirements": [
                     {"id": "FR-1", "text": "Encrypt user tokens with AES-256 and retry 3 times", "provenance": "explicit"},
+                    {"id": "FR-2", "text": "Preserve offline data after logout", "provenance": "explicit"},
                 ],
                 "acceptance_criteria": [
                     {"id": "AC-1", "text": "Tokens encrypted with AES-256 and retried 3 times", "provenance": "explicit"},
@@ -76,6 +89,7 @@ class UserIntentPreservationTests(unittest.TestCase):
         weakened_spec = {
             "functional_requirements": [
                 {"id": "FR-1", "text": "Optionally encrypt user tokens as best-effort stub", "provenance": "explicit"},
+                {"id": "FR-2", "text": "Delete offline data after logout", "provenance": "explicit"},
             ],
         }
         weakened_plan = {
@@ -85,6 +99,7 @@ class UserIntentPreservationTests(unittest.TestCase):
         }
         violations = living_spec.validate_replan_invariants(job["spec"], weakened_plan, weakened_spec, job=job)
         self.assertTrue(any("FR-1" in v and "weakened" in v for v in violations), violations)
+        self.assertTrue(any("FR-2" in v and "inverted" in v for v in violations), violations)
 
     def test_3_switching_implementation_approach_without_changing_outcome_is_permitted(self):
         from orchestrator import living_spec
@@ -177,6 +192,16 @@ class UserIntentPreservationTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], ["FR-1", "FR-2"])
         self.assertEqual([r["state"] for r in rows], ["fulfilled", "pending"])
 
+        # Even if spec drops FR-2, parent intent_baseline still requires FR-2 for outcome completion.
+        parent["spec"]["functional_requirements"] = [
+            {"id": "FR-1", "text": "Implement OAuth login", "provenance": "explicit"},
+        ]
+        parts_map["p-2"] = {"job_id": "p-2", "status": "completed", "story": {"covers": []},
+                            "review_outcome": {"verdict": "approve", "criteria_evidence": {"met": ["done"]}}}
+        rows_missing = job_parts.fulfilment(parent, lambda pid: parts_map.get(pid))
+        self.assertEqual([r["state"] for r in rows_missing], ["fulfilled", "unowned"])
+        self.assertFalse(job_parts.outcome_done(parent, lambda pid: parts_map.get(pid)))
+
         # Child part context block scopes to its assigned requirement IDs without duplicating FR-2.
         part1_block = living_spec.intent_comparison_block(job=parent, assigned_requirement_ids=["FR-1"])
         self.assertIn("FR-1: Implement OAuth login", part1_block)
@@ -219,11 +244,25 @@ Approve
                 rc = job_actions.complete(jpath)
             self.assertEqual(rc, 1)
 
+            # Missing outcome_verification records entirely must also block complete() and merge().
+            jpath_missing = Path(tmp) / "j-missing-ov.json"
+            jpath_missing.write_text(json.dumps({
+                "job_id": "j-missing-ov",
+                "status": "review-needed",
+                "test_status": "passed",
+                "spec": {"acceptance_criteria": [{"id": "AC-1", "text": "Export CSV", "provenance": "explicit"}]},
+            }), encoding="utf-8")
+            with patch.object(job_actions.quality_gate, "completion_blocked", return_value=False):
+                self.assertEqual(job_actions.complete(jpath_missing), 1)
+                self.assertEqual(job_actions.merge(jpath_missing), 1)
+
     def test_7_explicit_user_approved_scope_changes_are_respected(self):
         from orchestrator import living_spec
+        from orchestrator.scripts import job_actions
 
         job = {
             "job_id": "j-amend",
+            "status": "planned",
             "raw_input": "Build iOS and Android widgets.",
             "spec": {
                 "functional_requirements": [
@@ -237,31 +276,40 @@ Approve
             },
         }
         living_spec.ensure_intent_baseline(job)
-        living_spec.record_user_intent_amendment(
-            job, kind="scope_change", summary="User waived Android widget for v1", waived_ids=["FR-2", "AC-2"],
-        )
-        # Original request remains immutable, while effective baseline excludes waived FR-2/AC-2.
-        self.assertEqual(job["intent_baseline"]["original_request"], "Build iOS and Android widgets.")
-        revised_spec = {"functional_requirements": [{"id": "FR-1", "text": "Build iOS widget", "provenance": "explicit"}]}
-        revised_plan = {
-            "summary": "iOS widget only per user waiver",
-            "tasks": [{"title": "Build iOS widget", "description": "iOS widget renders"}],
-            "acceptance_criteria": ["iOS widget renders"],
-        }
-        self.assertEqual(living_spec.validate_replan_invariants(job["spec"], revised_plan, revised_spec, job=job), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-amend.json"
+            jpath.write_text(json.dumps(job), encoding="utf-8")
+            with patch.object(job_actions, "run_script", return_value=0):
+                rc = job_actions.revise(jpath, "Drop Android widget and focus on iOS only", "", "")
+            self.assertEqual(rc, 0)
+            saved = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertTrue(saved.get("user_scope_amendment_pending"))
+            revised_spec = {"functional_requirements": [{"id": "FR-1", "text": "Build iOS widget", "provenance": "explicit"}]}
+            living_spec.apply_user_scope_amendment(saved, revised_spec)
+            saved.pop("user_scope_amendment_pending", None)
+            # Original request remains immutable, while effective baseline excludes waived FR-2.
+            self.assertEqual(saved["intent_baseline"]["original_request"], "Build iOS and Android widgets.")
+            revised_plan = {
+                "summary": "iOS widget only per user revision",
+                "tasks": [{"title": "Build iOS widget", "description": "iOS widget renders"}],
+                "acceptance_criteria": ["iOS widget renders"],
+            }
+            self.assertEqual(living_spec.validate_replan_invariants(saved["spec"], revised_plan, revised_spec, job=saved), [])
 
     def test_8_context_budgeting_cannot_silently_remove_mandatory_intent(self):
         from orchestrator import living_spec
         from orchestrator.scripts import llm
 
+        reqs = [{"id": f"FR-{i}", "text": f"Mandatory requirement number {i}", "provenance": "explicit"} for i in range(1, 16)]
         job = {
             "job_id": "j-budget",
             "raw_input": "Never alter auth tokens without re-signing.",
             "spec": {
-                "functional_requirements": [{"id": "FR-1", "text": "Re-sign auth tokens on rotation", "provenance": "explicit"}],
+                "functional_requirements": reqs,
                 "constraints": ["Never log raw tokens"],
             },
         }
+        living_spec.ensure_intent_baseline(job)
         intent_block = living_spec.intent_comparison_block(job=job)
         supplementary = (
             "<!-- ctx:begin priority=supplementary category=project_docs source=docs -->\n"
@@ -274,27 +322,33 @@ Approve
             model_id="qwen2.5-coder",
         )
         self.assertIn("Never alter auth tokens without re-signing.", budgeted)
-        self.assertIn("FR-1: Re-sign auth tokens on rotation", budgeted)
+        self.assertIn("FR-15: Mandatory requirement number 15", budgeted)
         self.assertIn("Never log raw tokens", budgeted)
         self.assertIn("intent", meta["retained"])
 
-    def test_9_intent_drift_triggers_bounded_automatic_correction(self):
-        from orchestrator import living_spec
+    def test_9_intent_drift_triggers_bounded_automatic_correction_and_invalidates_stale_approval(self):
+        from orchestrator import living_spec, oversight
 
-        # Verify bounded drift correction wiring exists in new_job.py and catches drift.
-        new_job_src = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
-        self.assertIn("Intent drift detected; automatically revising plan within approved scope", new_job_src)
         job = {
             "job_id": "j-drift",
             "raw_input": "Deliver working CSV exporter.",
+            "verification_required": True,
             "spec": {
                 "functional_requirements": [{"id": "FR-1", "text": "Deliver working CSV exporter", "provenance": "explicit"}],
+                "acceptance_criteria": [{"id": "AC-1", "text": "Exports valid CSV", "provenance": "explicit"}],
             },
+            "plan": {"summary": "CSV exporter", "tasks": [{"title": "Export CSV"}]},
         }
         living_spec.ensure_intent_baseline(job)
+        oversight.approve(job, "architect", ROOT_DIR, "2026-12-09T00:00:00Z")
+        self.assertEqual(oversight.dispatch_block(job, ROOT_DIR), "")
+
+        # Replacing with report-only plan triggers drift detection and stale approval block.
         report_only_plan = {"summary": "Write report", "execution_scope": "report-only", "tasks": [{"title": "Analyze"}]}
         violations = living_spec.validate_replan_invariants(job["spec"], report_only_plan, job["spec"], job=job)
         self.assertTrue(any("simpler deliverable" in v for v in violations), violations)
+        job["plan"] = report_only_plan
+        self.assertTrue(oversight.dispatch_block(job, ROOT_DIR))
 
     def test_10_optional_improvements_do_not_trigger_extra_correction_cycles(self):
         from orchestrator.scripts import review_ready

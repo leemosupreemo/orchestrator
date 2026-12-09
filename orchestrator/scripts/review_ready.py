@@ -488,15 +488,6 @@ PR metadata:
         print(f"❌ Review failed: {e}")
         sys.exit(1)
     expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
-    if args.job_file and isinstance(job, dict) and isinstance(job.get("intent_baseline"), dict):
-        base = living_spec.effective_intent_baseline(job)
-        seen_ids = {str(c.get("id") or "") for c in expected if isinstance(c, dict) and c.get("id")}
-        seen_texts = {str(c.get("text") or "").strip().lower() for c in expected if isinstance(c, dict)}
-        for req in base.get("requirements") or []:
-            rid = str(req.get("id") or "").strip()
-            rtxt = str(req.get("text") or "").strip()
-            if rtxt and rid not in seen_ids and rtxt.lower() not in seen_texts:
-                expected.append({"id": rid, "text": rtxt, "person": True})
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
     else:
