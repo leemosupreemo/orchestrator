@@ -1126,6 +1126,38 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
     return summary
 
 
+def _summarize_work_remaining(job: dict[str, Any]) -> tuple[list[str], str]:
+    """Translate raw architect/verification concerns into plain-language remaining work + expandable technical details."""
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    raw_items: list[str] = []
+    for key in ("suggested_additions", "risks_identified"):
+        for item in (verification.get(key) or []):
+            txt = str(item or "").strip()
+            if txt and txt not in raw_items:
+                raw_items.append(txt)
+    for item in (job.get("architectural_findings") or []):
+        txt = str(item or "").strip()
+        if txt and txt not in raw_items:
+            raw_items.append(txt)
+    if not raw_items and verification.get("comments"):
+        first = str(verification["comments"]).strip().splitlines()[0].strip()
+        if first:
+            raw_items.append(first)
+    work_remaining: list[str] = []
+    for item in raw_items[:4]:
+        # Strip internal path/marker noise for plain-language display; full text goes in technical_details.
+        clean = re.sub(r"\([^)]*(?:dump-NOT_RUN|IDs/tests)[^)]*\)", "", item).strip()
+        clean = re.sub(r"\s{2,}", " ", clean).rstrip(". ")
+        if clean:
+            work_remaining.append(clean[:140])
+    tech_parts: list[str] = []
+    if verification.get("comments"):
+        tech_parts.append(f"Review notes: {str(verification['comments']).strip()}")
+    if job.get("last_error"):
+        tech_parts.append(f"Error: {str(job['last_error']).strip()}")
+    return work_remaining, "\n\n".join(tech_parts)
+
+
 def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False,
               find: Any = None) -> dict[str, Any]:
     """What the job is waiting on, in plain words, and the one action that moves
@@ -1144,9 +1176,11 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                 res = {
                     **res,
                     "tone": "failed",
-                    "label": "AI usage limit reached",
-                    "reason": "No eligible free AI models are currently available to fix this plan. Wait for usage to reset or configure another AI tool.",
-                    "next": {"action": "resume", "label": "Retry with available AI"},
+                    "label": "Run interrupted",
+                    "blocker_headline": "AI usage limit reached",
+                    "reason": "Connect another AI provider or resume when your limit resets.",
+                    "no_eligible_ai": True,
+                    "next": {"action": "resume", "label": "Resume run"},
                 }
         if root is not None:
             try:
@@ -1156,6 +1190,25 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                     res = {**res, **extra}
             except Exception:
                 pass
+        if res.get("free_ai_exhausted") or res.get("blocker_kind") == "usage_limit" or res.get("no_eligible_ai"):
+            tasks = job_task_list(job)
+            done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
+            work_remaining, technical_details = _summarize_work_remaining(job)
+            res = {
+                **res,
+                "label": "Run interrupted",
+                "tone": "failed",
+                "blocker_headline": "AI usage limit reached",
+                "reason": "Connect another AI provider or resume when your limit resets.",
+                **({"progress_summary": f"Task {min(done + 1, len(tasks))} of {len(tasks)} · Progress saved"} if tasks else {}),
+                **({"work_remaining": work_remaining} if work_remaining else {}),
+                **({"technical_details": technical_details} if technical_details else {}),
+                "issues": [
+                    i for i in (res.get("issues") or [])
+                    if i.get("title") not in ("Architect review concerns", "No free AI models available", "AI usage limit reached")
+                ],
+                "next": {**(res.get("next") or {"action": "resume"}), "label": "Resume run"},
+            }
     return res
 
 
@@ -1257,26 +1310,26 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             "stopping": True,
         }
     paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
-    if paused_meta and not active_run and status not in {"completed", "archived", "discarded"}:
+    active_blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
+    manual_pause_after_blocker = bool(
+        paused_meta and (not active_blocker or float(paused_meta.get("at") or 0) > float(active_blocker.get("at") or 0))
+    )
+    if paused_meta and manual_pause_after_blocker and not active_run and status not in {"completed", "archived", "discarded"}:
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
         total = len(tasks)
         paused_action = str(paused_meta.get("action") or "")
         paused_params = dict(paused_meta.get("params") or {}) if isinstance(paused_meta.get("params"), dict) else {}
         if job.get("human_clarification_question"):
             resume_action = "answer"
-            resume_label = "Resume planning"
             resume_params = paused_params or None
         elif paused_action in {"plan_epic", "splinter"}:
             resume_action = paused_action
-            resume_label = "Resume planning"
             resume_params = paused_params or None
         elif paused_action == "fix" and str(paused_params.get("feedback") or "").strip():
             resume_action = "fix"
-            resume_label = "Resume planning"
             resume_params = paused_params
         elif paused_action in {"revise", "new_job", "fix"} or status in {"planning", "awaiting-plan"}:
             resume_action = "revise"
-            resume_label = "Resume planning"
             if not paused_params.get("from_brief") and not str(paused_params.get("change") or "").strip():
                 paused_params["change"] = (
                     str((job.get("verification") or {}).get("comments") or "").strip()
@@ -1285,16 +1338,14 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             resume_params = paused_params
         elif paused_action == "debug" or status == "debugging":
             resume_action = "debug"
-            resume_label = "Resume debugging"
             resume_params = paused_params or None
         elif paused_action in {"visual_check", "ux_review_job"} or status == "verifying":
             resume_action = paused_action if paused_action in {"visual_check", "ux_review_job"} else "visual_check"
-            resume_label = "Resume verification"
             resume_params = paused_params or None
         else:
             resume_action = "resume"
-            resume_label = "Resume job"
             resume_params = paused_params or None
+        resume_label = "Resume run"
         has_saved = bool(done > 0 or job.get("ai_modified_files") or job.get("ai_untracked_files") or job.get("branch"))
         if total and done > 0:
             interrupted = f" Task {min(done + 1, total)} was interrupted." if done < total else ""
@@ -1322,6 +1373,23 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         return state("working", "working", "Waiting",
                      f"Waiting for “{waiting.get('title') or 'another job'}” to finish. One job works in the project folder at a time; "
                      "this one starts on its own after that.")
+    blocker = job.get("blocker")
+    if status in ("human-needed", "planned", "designing") and isinstance(blocker, dict) and blocker.get("kind"):
+        # Immediate resource blocker takes precedence over earlier review suggestions or pauses.
+        from orchestrator import blockers
+        remote_disk = root is not None and blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)
+        if root is not None and not remote_disk and blockers.is_cleared(blocker, root):
+            return state("needs_you", "attention", "Blocker cleared",
+                         f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.", "resume", "Resume run")
+        blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""), "resume", "Try again")
+        sign_in = {"provider": blocker.get("provider"), "name": blocker.get("name")} if blocker.get("kind") == "sign_in" and blocker.get("provider") != "ai" else None
+        extra_blocker: dict[str, Any] = {}
+        if blocker.get("kind") == "tool":
+            from orchestrator import build_tools
+            tool_info = blocker.get("tool") if isinstance(blocker.get("tool"), dict) else build_tools.describe_tool(str(blocker.get("key") or ""))
+            extra_blocker["tool"] = tool_info
+            extra_blocker["missing_tools"] = blocker.get("missing_tools") if isinstance(blocker.get("missing_tools"), list) and blocker.get("missing_tools") else [tool_info]
+        return {**blocked, "steps": blockers.steps(blocker, root or Path(".")), "sign_in": sign_in, "blocker_kind": blocker.get("kind"), **extra_blocker}
     verification = job.get("verification") or {}
     if status == "human-needed" and job.get("architectural_findings"):  # the review found the approach wrong (oversight slice 4)
         return state("needs_you", "attention", "Approach needs re-planning",
@@ -1384,23 +1452,6 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         return state("needs_you", "attention", f"Task {growth['task'] + 1} grew past its plan",
                      f"{growth.get('text') or ''} Keep going if that's fine, or undo the task and revise the plan to make it smaller.".strip(),
                      "resume", "Keep going")
-    blocker = job.get("blocker")
-    if status in ("human-needed", "planned", "designing") and isinstance(blocker, dict) and blocker.get("kind"):
-        # Stopped by the machine, not the code (blockers.py): say what blocks it, checked now, not when it stopped.
-        from orchestrator import blockers
-        remote_disk = root is not None and blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)
-        if root is not None and not remote_disk and blockers.is_cleared(blocker, root):
-            return state("needs_you", "attention", "Blocker cleared",
-                         f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.", "resume", "Resume")
-        blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""), "resume", "Try again")
-        sign_in = {"provider": blocker.get("provider"), "name": blocker.get("name")} if blocker.get("kind") == "sign_in" and blocker.get("provider") != "ai" else None
-        extra_blocker: dict[str, Any] = {}
-        if blocker.get("kind") == "tool":
-            from orchestrator import build_tools
-            tool_info = blocker.get("tool") if isinstance(blocker.get("tool"), dict) else build_tools.describe_tool(str(blocker.get("key") or ""))
-            extra_blocker["tool"] = tool_info
-            extra_blocker["missing_tools"] = blocker.get("missing_tools") if isinstance(blocker.get("missing_tools"), list) and blocker.get("missing_tools") else [tool_info]
-        return {**blocked, "steps": blockers.steps(blocker, root or Path(".")), "sign_in": sign_in, "blocker_kind": blocker.get("kind"), **extra_blocker}
     if status == "human-needed" and isinstance(job.get("passed_uncommitted"), dict):
         # The work is done and tested; only saving it to git failed (worker_run). Resume commits it without building again.
         files = len(job["passed_uncommitted"].get("files") or [])
@@ -9033,7 +9084,9 @@ class UIServer(ThreadingHTTPServer):
         resumed = []
         for job_id, path, job in blocked_jobs(root):
             blocker = job["blocker"]
-            if job_id in running or job.get("moved_to") or job.get("paused_by_user") or (str(root), job_id) in self._publishing_jobs \
+            paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
+            manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > float(blocker.get("at") or 0))
+            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or (str(root), job_id) in self._publishing_jobs \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
@@ -12381,7 +12434,7 @@ class UIHandler(BaseHTTPRequestHandler):
         started, switched, failed = [], [], []
         for job in list_jobs(root):
             state = job["state"]
-            if not (state["group"] == "working" or state["label"] == "Paused" or job["id"] in running):  # the Home page's In progress list
+            if not (state["group"] == "working" or state["label"] in ("Paused", "Interrupted") or job["id"] in running):  # the Home page's In progress list
                 continue
             path = jobs_dir(root) / f"{job['id']}.json"
             if not path.is_file():

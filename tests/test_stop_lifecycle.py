@@ -81,7 +81,7 @@ class StopLifecycleBackendTests(unittest.TestCase):
             "completed_task_indices": [0],
         })
         self.assertEqual(paused_impl["label"], "Paused by you")
-        self.assertEqual(paused_impl["next"], {"action": "resume", "label": "Resume job"})
+        self.assertEqual(paused_impl["next"], {"action": "resume", "label": "Resume run"})
         self.assertIn("1 of 2 tasks completed", paused_impl["reason"])
         self.assertIn("Saved work is available", paused_impl["reason"])
 
@@ -93,7 +93,7 @@ class StopLifecycleBackendTests(unittest.TestCase):
         })
         self.assertEqual(paused_plan["label"], "Paused by you")
         self.assertEqual(paused_plan["next"]["action"], "revise")
-        self.assertEqual(paused_plan["next"]["label"], "Resume planning")
+        self.assertEqual(paused_plan["next"]["label"], "Resume run")
         self.assertTrue(paused_plan["next"]["params"]["change"])
         self.assertNotIn("Saved work is available", paused_plan["reason"])
 
@@ -103,7 +103,7 @@ class StopLifecycleBackendTests(unittest.TestCase):
             "paused_by_user": {"at": 1700000000.0, "action": "new_job", "reason": "user"},
         })
         self.assertEqual(paused_new_job["next"]["action"], "revise")
-        self.assertEqual(paused_new_job["next"]["label"], "Resume planning")
+        self.assertEqual(paused_new_job["next"]["label"], "Resume run")
         self.assertTrue(paused_new_job["next"]["params"]["change"])
 
         paused_epic = srv.job_state({
@@ -111,21 +111,45 @@ class StopLifecycleBackendTests(unittest.TestCase):
             "status": "backlog",
             "paused_by_user": {"at": 1700000000.0, "action": "plan_epic", "params": {"epic": "epic-1"}, "reason": "user"},
         })
-        self.assertEqual(paused_epic["next"], {"action": "plan_epic", "label": "Resume planning", "params": {"epic": "epic-1"}})
+        self.assertEqual(paused_epic["next"], {"action": "plan_epic", "label": "Resume run", "params": {"epic": "epic-1"}})
 
         paused_debug = srv.job_state({
             "job_id": "j4",
             "status": "debugging",
             "paused_by_user": {"at": 1700000000.0, "action": "debug", "params": {"feedback": "keep"}, "reason": "user"},
         })
-        self.assertEqual(paused_debug["next"], {"action": "debug", "label": "Resume debugging", "params": {"feedback": "keep"}})
+        self.assertEqual(paused_debug["next"], {"action": "debug", "label": "Resume run", "params": {"feedback": "keep"}})
 
         paused_verify = srv.job_state({
             "job_id": "j4b",
             "status": "verifying",
             "paused_by_user": {"at": 1700000000.0, "action": "visual_check", "reason": "user"},
         })
-        self.assertEqual(paused_verify["next"], {"action": "visual_check", "label": "Resume verification"})
+        self.assertEqual(paused_verify["next"], {"action": "visual_check", "label": "Resume run"})
+
+        # Resource blocker after/without manual pause yields single primary status "Run interrupted"
+        # with work_remaining + technical_details instead of contradicting "Paused by you".
+        usage_interrupted = srv.job_state({
+            "job_id": "j6",
+            "status": "human-needed",
+            "paused_by_user": {"at": 1700000000.0, "action": "execute", "reason": "user"},
+            "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "at": 1700000100.0},
+            "plan": {"tasks": [{"title": "T1"}, {"title": "T2"}]},
+            "completed_tasks": ["T1"],
+            "completed_task_indices": [0],
+            "verification": {
+                "status": "concerns",
+                "comments": "Raw dump-NOT_RUN comments here",
+                "suggested_additions": ["Resolve 128 missing textures (IDs/tests/dump-NOT_RUN)", "Verify NPC spawns"],
+            },
+        })
+        self.assertEqual(usage_interrupted["label"], "Run interrupted")
+        self.assertEqual(usage_interrupted["blocker_headline"], "AI usage limit reached")
+        self.assertEqual(usage_interrupted["progress_summary"], "Task 2 of 2 · Progress saved")
+        self.assertEqual(usage_interrupted["next"]["label"], "Resume run")
+        self.assertIn("Resolve 128 missing textures", usage_interrupted["work_remaining"])
+        self.assertIn("Raw dump-NOT_RUN comments here", usage_interrupted["technical_details"])
+        self.assertEqual(usage_interrupted["issues"], [])
 
         interrupted = srv.job_state({
             "job_id": "j5",

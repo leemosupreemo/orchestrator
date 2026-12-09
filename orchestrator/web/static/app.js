@@ -9053,19 +9053,21 @@ pages.job = async ([id]) => {
           ${toolBlockedSteps.map((step) => `<p class="job-hero-reason muted">${esc(step)}</p>`).join("")}
         </div>
         <div class="job-hero-action">${toolBlockedActions}</div>
-      </section>` : (s.state?.free_ai_exhausted && !activeRun) ? `<section id="job-hero" tabindex="-1" class="job-hero tone-failed">
-        ${copyFailureBtnHtml ? `<div class="job-hero-head"><h2 class="job-hero-title">Free AI limit reached</h2>${copyFailureBtnHtml}</div>` : ""}
+      </section>` : ((s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun) ? `<section id="job-hero" tabindex="-1" class="job-hero tone-failed">
+        ${copyFailureBtnHtml ? `<div class="job-hero-head"><h2 class="job-hero-title">${esc(s.state?.label || "Run interrupted")}</h2>${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">
-          ${copyFailureBtnHtml ? "" : `<h2 class="job-hero-title">Free AI limit reached</h2>`}
-          <p class="job-hero-reason">${(s.state?.unconnected_free_providers || []).length
-            ? "Your progress is saved. Connect another provider to continue."
-            : s.state?.auto_resume_enabled
-              ? "Your progress is saved. Orchestrator will retry automatically when your existing limits reset."
-              : "Your progress is saved. Retry once your existing limits reset or configure another AI tool."}</p>
+          ${copyFailureBtnHtml ? "" : `<h2 class="job-hero-title">${esc(s.state?.label || "Run interrupted")}</h2>`}
+          ${s.state?.progress_summary ? `<p class="job-hero-reason muted">${esc(s.state.progress_summary)}</p>` : ""}
+          ${s.state?.blocker_headline ? `<p class="job-hero-reason"><strong>${esc(s.state.blocker_headline)}</strong></p>` : ""}
+          <p class="job-hero-reason">${esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")}</p>
+          ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}
+          ${s.state?.technical_details ? `<details class="fold mt-8"><summary class="linklike muted">Technical details</summary><pre class="hero-error-pre mt-4">${esc(s.state.technical_details)}</pre></details>` : ""}
         </div>
-        ${(s.state?.unconnected_free_providers || []).length || (s.state?.recovery_alternatives || []).length
-          ? `<div class="job-hero-action">${(s.state?.unconnected_free_providers || []).length ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button>` : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${next && !diskBlocked ? `<button type="button" class="btn" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label)}</button>` : ""}${s.state?.auto_resume_enabled ? `<span class="muted">Orchestrator will retry automatically when your existing limits reset.</span>` : ""}</div>`
-          : `<div class="job-hero-action">${next && !diskBlocked ? `<button type="button" class="btn primary" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label)}</button>` : (!s.state?.auto_resume_enabled ? `<button type="button" class="btn primary" ${act("resume", { job: id })}>Retry with available AI</button>` : "")}</div>`}
+        <div class="job-hero-action">${(s.state?.free_ai_exhausted || s.state?.no_eligible_ai)
+          ? ((s.state?.unconnected_free_providers || []).length
+            ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect another AI</button>`
+            : `<a class="btn primary" href="#/config/ai">Connect another AI</a>`)
+          : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${next && !diskBlocked ? `<button type="button" class="btn${(s.state?.free_ai_exhausted || s.state?.no_eligible_ai) ? "" : " primary"}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>` : ""}</div>
       </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
         ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">

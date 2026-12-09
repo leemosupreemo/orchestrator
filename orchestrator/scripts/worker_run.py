@@ -29,6 +29,7 @@ except:
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
 from common import (
+    emit_progress,
     interactive,
     CONFIG_DIR,
     LOGS_DIR,

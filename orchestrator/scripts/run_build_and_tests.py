@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from common import (
+    emit_progress,
     PROJECT_CONFIG,
     DOCS_DIR, 
     OUTPUT_DIR, 

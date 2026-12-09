@@ -5960,7 +5960,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("justify-content: center;", css[css.index(".run-status-guidance-actions {"):css.index(".run-status-guidance-actions {") + 200])
         # visual_check has dedicated failure guidance
         js = self.js
-        guidance = js[js.index("function runFailureGuidance(r) {"):js.index("function runStatus(r, vc = null) {")]
+        guidance = js[js.index("function runFailureGuidance(r) {"):js.index("function runStatus(")]
         self.assertIn('r.action === "visual_check"', guidance)
         self.assertIn("Swift package resolution required", guidance)
 
@@ -7250,11 +7250,11 @@ class BuildingMeansActiveTests(unittest.TestCase):
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         st = self.state(worker_pid=dead.pid, worker_host=socket.gethostname())
-        self.assertEqual((st["label"], st["group"], st["next"]["action"]), ("Paused", "needs_you", "resume"))
+        self.assertEqual((st["label"], st["group"], st["next"]["action"]), ("Interrupted", "needs_you", "resume"))
         self.assertIn("1 of 3 tasks done", st["reason"])
 
     def test_no_worker_recorded_is_not_building(self):
-        self.assertEqual(self.state()["label"], "Paused")
+        self.assertEqual(self.state()["label"], "Interrupted")
 
     def test_a_running_worker_is_building(self):
         self.assertEqual(self.state(worker_pid=os.getpid(), worker_host=socket.gethostname())["label"], "Building")
@@ -8454,14 +8454,15 @@ class RunResultSessionTests(unittest.TestCase):
         self.assertEqual((failed["exit_code"], failed["result"]["headline"], failed["result"]["tone"]), (1, "branches have diverged", "bad"))
         stopped = self.finish("git_pull", "import time; print('working'); time.sleep(30)", stop=True).summary()
         self.assertTrue(stopped["stopped"])
-        self.assertIsNone(stopped["result"])  # someone stopped it: there is no result to report
+        self.assertTrue(stopped["result"]["partial"])
+        self.assertEqual(stopped["result"]["tone"], "attention")
 
     def test_the_run_page_shows_the_result_instead_of_a_bare_exit_code(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         status = app[app.index("function runStatus("):app.index("function wireKeychainUnlock(")]
         for needle in ("run-status-result", "r.result?.headline", '"Completed (exit 0)"'):  # the last is still the fallback when the output says nothing
             self.assertTrue(needle in status, needle)
-        self.assertTrue("r.error_summary, r.last_line, r.result]);" in app, "a late result redraws the container")
+        self.assertTrue("r.error_summary, r.last_line, r.result" in app, "a late result redraws the container")
         self.assertTrue("r.result.headline" in app[app.index("function runItem("):][:700], "and the Activity list says it too")
 
 

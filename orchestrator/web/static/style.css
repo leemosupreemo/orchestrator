@@ -2283,7 +2283,7 @@ dialog h2 {
 .job-table-row:hover {
   background: var(--panel-2);
   border-color: var(--accent);
-  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow);
+  box-shadow: var(--shadow-2);
   z-index: var(--z-raised);
 }
 
@@ -2291,7 +2291,7 @@ dialog h2 {
 .job-table-row:active {
   transform: scale(0.996) translateY(1px);
   background: var(--accent-soft);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: var(--shadow-2);
 }
 
 /* column styles */
@@ -3381,7 +3381,7 @@ dialog h2 {
 /* Highlight flash when jumped to */
 @keyframes highlightGlow {
   0% { box-shadow: 0 0 0 2px var(--accent); }
-  50% { box-shadow: 0 0 16px var(--accent); }
+  50% { box-shadow: var(--shadow-2); }
   100% { box-shadow: none; }
 }
 .highlight-flash {
@@ -6187,7 +6187,7 @@ dialog.ask-ai { width: min(34rem, 100vw); max-width: min(34rem, 100vw); height: 
 .arch-options.single { grid-template-columns: 1fr; }
 .arch-option { display: flex; flex-direction: column; gap: var(--container-sub-gap); padding: var(--container-pad-y) var(--container-pad-x); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); cursor: pointer; min-width: 0; }
 .arch-options.single .arch-option { cursor: default; }
-.arch-option.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.arch-option.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .arch-option input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 .arch-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .arch-option-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

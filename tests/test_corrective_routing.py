@@ -141,7 +141,9 @@ class ActionTests(unittest.TestCase):
                 "last_error": "opencode/qwen is out of usage",
                 "verification": {"status": "rejected", "comments": "Fix it.", "round": 2},
             })
-        self.assertEqual(st_no_ai["label"], "AI usage limit reached")
+        self.assertEqual(st_no_ai["label"], "Run interrupted")
+        self.assertEqual(st_no_ai["blocker_headline"], "AI usage limit reached")
+        self.assertEqual(st_no_ai["next"]["label"], "Resume run")
         self.assertNotEqual(st_no_ai["next"]["action"], "revise")
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
