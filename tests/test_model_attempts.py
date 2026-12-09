@@ -42,8 +42,8 @@ class AttemptAuditTests(unittest.TestCase):
             active = AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/a")
             self.assertIn("flint", active)
             self.assertNotIn("iceman", active)
-            # Different workspace does not inherit /ws/a's cooldown.
-            self.assertEqual(AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/b"), {})
+            # Cooldowns apply across worktrees on the same machine so another worktree doesn't immediately retry a timed-out model.
+            self.assertIn("flint", AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/b"))
             # A later accepted response clears the cooldown.
             audit.record("flint", "response_accepted", 12.0)
             self.assertEqual(AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/a"), {})
@@ -143,6 +143,38 @@ class AttemptAuditTests(unittest.TestCase):
             self.assertIn("Use AttemptAudit cooldown", handoff)
             self.assertIn("Check retry budget", handoff)
 
+            # Git revision change invalidates stale findings BEFORE merging new ones; independent_review omits model_conclusions.
+            with mock.patch.object(llm, "_find_job_file", return_value=job_file), \
+                 mock.patch.object(llm, "_workspace_identity", return_value=(str(root.resolve()), "newrev99")), \
+                 mock.patch.object(llm, "_dirty_workspace_files", return_value=set()):
+                llm._persist_handoff_checkpoint(
+                    "j-handoff",
+                    root,
+                    succeeded_model="opencode/iceman-free",
+                    role="planner",
+                    findings=["Fresh check on newrev99"],
+                )
+                ver_handoff = llm.build_handoff([], cwd=root, job_id="j-handoff", edits_files=False, independent_review=True)
+            self.assertIn("Fresh check on newrev99", ver_handoff)
+            self.assertNotIn("Confirmed root cause in llm.py", ver_handoff)
+            self.assertNotIn("Use AttemptAudit cooldown", ver_handoff)
+
+            # Planning draft checkpoint works before permanent job file exists and is consumed cleanly.
+            draft_id = "draft-test-99"
+            with mock.patch.object(llm, "_workspace_identity", return_value=(str(root.resolve()), "rev1")), \
+                 mock.patch.object(llm, "_dirty_workspace_files", return_value=set()):
+                llm._persist_handoff_checkpoint(
+                    draft_id,
+                    root,
+                    succeeded_model="opencode/iceman-free",
+                    role="planner",
+                    findings=["Inspected tools/zone.py"],
+                )
+                consumed = llm.consume_planning_checkpoint(draft_id, root)
+            self.assertIsInstance(consumed, dict)
+            self.assertEqual(consumed.get("last_success_model"), "opencode/iceman-free")
+            self.assertIsNone(llm.consume_planning_checkpoint(draft_id, root))
+
             # Workspace change invalidates workspace-specific file findings.
             with mock.patch.object(llm, "_find_job_file", return_value=job_file), \
                  mock.patch.object(llm, "_workspace_identity", return_value=("/other/workspace", "def5678")), \
@@ -173,11 +205,61 @@ class AttemptAuditTests(unittest.TestCase):
 
         patched = new_job.apply_targeted_plan_patch(
             plan,
-            {"test_cases": [{"title": "Verify textures", "type": "functionality", "covers": ["AC-1", "AC-2"], "tests": ["tests/test_zone.py"]}]},
+            {"test_cases": [{"title": "Verify textures", "type": "functionality", "expected": "All textures resolve", "covers": ["AC-1", "AC-2"], "tests": ["tests/test_zone.py"]}]},
+            allowed_fields={"test_cases"},
         )
         self.assertEqual(patched["title"], "Fix zone checks")
         self.assertEqual(len(patched["tasks"]), 1)
         self.assertEqual(len(patched["test_cases"]), 1)
+
+        # Unauthorized field (e.g. tasks when only test_cases is allowed) is rejected.
+        with self.assertRaises(ValueError):
+            new_job.apply_targeted_plan_patch(
+                plan,
+                {"tasks": [{"title": "Rewrite"}], "test_cases": patched["test_cases"]},
+                allowed_fields={"test_cases"},
+            )
+
+        # Targeted correction updates canonical llm_output and escalates to bounded replanning if targeted patch fails.
+        calls = []
+
+        def fake_run_llm(model, prompt_text, **kw):
+            calls.append((model, prompt_text))
+            if len(calls) == 1:
+                # Targeted attempt returns unauthorized `tasks` -> triggers bounded escalation
+                return '{"tasks":[{"title":"Bad"}]}', "opencode/iceman-free", "s1"
+            return json.dumps({
+                "title": "Fix zone checks",
+                "acceptance_criteria": ["AC-1: verify textures", "AC-2: verify manifest"],
+                "tasks": [{"title": "Add texture check", "likely_files": ["tools/zone_acceptance_checks.py"]}],
+                "test_cases": [{"title": "Verify textures", "type": "functionality", "expected": "All textures resolve", "covers": ["AC-1", "AC-2"], "tests": ["tests/test_zone.py"]}],
+            }), "opencode/iceman-free", "s2"
+
+        corrected_plan, corrected_output, _planner, _sess = new_job.run_targeted_or_full_correction(
+            plan,
+            llm_output=json.dumps(plan),
+            tc_problems=["AC-1 and AC-2 lack test cases"],
+            unowned_reqs=[],
+            size_reasons=[],
+            slice_problems=[],
+            replan_blocks=["Fix test cases"],
+            run_llm_fn=fake_run_llm,
+            planner="opencode/flint-40b-free",
+            actual_planner="opencode/iceman-free",
+            allowed_models=["opencode/iceman-free"],
+            job_type="feature",
+            active_job_id=None,
+            prompt_template="TEMPLATE",
+            raw_input_text="Fix zone checks",
+            extra_input="",
+            title_input="Fix zone checks",
+            spec=None,
+            risk_result=None,
+            strict_plan_check=lambda _p: "",
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(corrected_plan["test_cases"]), 1)
+        self.assertEqual(len(json.loads(corrected_output)["test_cases"]), 1)
 
     def test_workspace_file_listing_excludes_worktrees_and_prompt_deduplicates_sections(self):
         import sys

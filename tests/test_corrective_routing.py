@@ -115,13 +115,24 @@ class ActionTests(unittest.TestCase):
         st = server.job_state({"job_id": "j", "status": "human-needed", "architectural_findings": ["Duplicates LobbyStore"]})
         self.assertEqual((st["label"], st["next"]["action"]), ("Approach needs re-planning", "replan_review"))
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 2}})
-        self.assertEqual((st["label"], st["next"]["label"]), ("Decision needed", "Fix plan"))
+        self.assertEqual((st["label"], st["next"]["label"]), ("Plan needs correction", "Fix plan"))
+        self.assertEqual(st["next"]["action"], "revise")
         self.assertIn("No.", (st["next"].get("params") or {}).get("change", ""))
+        self.assertIn("Never resolve a review concern by reducing requested scope", st["next"]["params"]["change"])
+        self.assertEqual(st["review_findings"]["comments"], "No.")
 
         # Complete findings (>600 chars) are preserved without truncation in params.change
         long_comment = "A" * 700 + " end_marker"
         st_long = server.job_state({"job_id": "j2", "status": "human-needed", "verification": {"status": "rejected", "comments": long_comment, "round": 2}})
         self.assertIn("end_marker", st_long["next"]["params"]["change"])
+
+        # Remote / moved_to job reports the remote host cleanly without claiming local execution
+        st_remote = server.job_state({
+            "job_id": "j-remote", "status": "human-needed", "moved_to": "Build Mac",
+            "verification": {"status": "concerns", "comments": "Missing fix tasks.", "round": 2},
+        })
+        self.assertIn("Build Mac", st_remote["label"])
+        self.assertIsNone(st_remote["next"])
 
         # When no eligible AI models remain, Fix plan is not recommended into a guaranteed usage error
         with unittest.mock.patch("orchestrator.scripts.model_router.get_prioritized_models", return_value=[]):

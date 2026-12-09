@@ -318,6 +318,60 @@ def _extract_structured_from_output(raw_output: str | None, findings: list[str] 
     }
 
 
+def _checkpoint_storage(job_id: str | None, cwd: Path | str | None = None) -> tuple[Path | None, bool]:
+    """Return (checkpoint_path, is_job_file). Falls back to a planning draft checkpoint when no job file exists yet."""
+    job_path = _find_job_file(job_id, cwd)
+    if job_path:
+        return job_path, True
+    if not job_id:
+        return None, False
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(job_id))[:120]
+    base = Path(cwd) if cwd else ROOT
+    for cand in (base, *base.parents, ROOT):
+        if (cand / ".orchestrator").is_dir():
+            return cand / ".orchestrator" / "state" / "planning_checkpoints" / f"{safe_id}.json", False
+    return base / ".orchestrator" / "state" / "planning_checkpoints" / f"{safe_id}.json", False
+
+
+def consume_planning_checkpoint(job_id: str | None, cwd: Path | str | None = None) -> dict | None:
+    """Read and remove a temporary planning draft checkpoint once the permanent job file is created."""
+    cp_path, is_job = _checkpoint_storage(job_id, cwd)
+    if not cp_path or is_job or not cp_path.exists():
+        return None
+    try:
+        data = json.loads(cp_path.read_text(encoding="utf-8"))
+        cp = data.get("handoff_checkpoint") if isinstance(data, dict) else None
+        cp_path.unlink(missing_ok=True)
+        return cp if isinstance(cp, dict) else None
+    except Exception:
+        return None
+
+
+def _invalidate_stale_entries(
+    entries: list[Any],
+    *,
+    cur_rev: str,
+    dirty_files: set[str],
+    workspace_mismatch: bool,
+) -> list[Any]:
+    """Drop stale checkpoint findings whose workspace, git revision, or referenced files changed."""
+    if workspace_mismatch:
+        return []
+    kept: list[Any] = []
+    for item in entries:
+        if isinstance(item, dict):
+            ev_rev = str(item.get("revision") or "")
+            ev_files = {str(f) for f in (item.get("files") or []) if str(f).strip()}
+            if ev_rev and cur_rev and ev_rev != cur_rev:
+                continue
+            if ev_files & dirty_files:
+                continue
+            kept.append(item)
+        elif isinstance(item, str) and item.strip():
+            kept.append(item)
+    return kept
+
+
 def _persist_handoff_checkpoint(
     job_id: str | None,
     cwd: Path | str | None = None,
@@ -328,50 +382,98 @@ def _persist_handoff_checkpoint(
     role: str | None = None,
     raw_output: str | None = None,
 ) -> None:
-    """Persist structured investigation findings, decisions, and failed attempts onto the job record."""
-    job_path = _find_job_file(job_id, cwd)
-    if not job_path:
+    """Atomically persist structured investigation findings, provenance, and failed attempts."""
+    cp_path, _is_job = _checkpoint_storage(job_id, cwd)
+    if not cp_path:
         return
     try:
-        job_data = json.loads(job_path.read_text(encoding="utf-8"))
-        if not isinstance(job_data, dict):
-            return
-        cp = job_data.get("handoff_checkpoint")
-        if not isinstance(cp, dict):
-            cp = {}
+        from orchestrator import private_files
         ws, rev = _workspace_identity(cwd)
-        if ws:
-            cp["workspace"] = ws
-        if rev:
-            cp["git_revision"] = rev
-        if failed_attempt:
-            mid, reason = failed_attempt
-            attempts = [a for a in (cp.get("failed_attempts") or []) if isinstance(a, dict)]
-            entry = {"model": mid, "reason": reason}
-            if not attempts or attempts[-1] != entry:
-                attempts.append(entry)
-            cp["failed_attempts"] = attempts[-6:]
-        if succeeded_model:
-            cp["last_success_model"] = succeeded_model
-            if role:
-                cp["last_success_role"] = role
+        dirty = _dirty_workspace_files(cwd)
         extracted = _extract_structured_from_output(raw_output, findings)
-        for key, limit in (("files_inspected", 12), ("confirmed_findings", 8), ("decisions", 6), ("unresolved_questions", 6)):
-            vals = extracted.get(key) or []
-            if vals:
-                existing = [str(x) for x in (cp.get(key) or []) if str(x).strip()]
-                for v in vals:
-                    if v not in existing:
-                        existing.append(v)
-                cp[key] = existing[-limit:]
-        if findings:
-            existing = [str(x) for x in (cp.get("findings") or []) if str(x).strip()]
-            for f in findings:
-                if f and f not in existing:
-                    existing.append(f)
-            cp["findings"] = existing[-8:]
-        job_data["handoff_checkpoint"] = cp
-        job_path.write_text(json.dumps(job_data, indent=2), encoding="utf-8")
+        tool_files = extracted.get("files_inspected") or []
+
+        def _mutate(job_data: dict) -> dict:
+            cp = job_data.get("handoff_checkpoint")
+            if not isinstance(cp, dict):
+                cp = {}
+
+            cp_ws = str(cp.get("workspace") or "")
+            ws_mismatch = bool(cp_ws and ws and cp_ws != ws)
+            for key in ("files_inspected", "tool_evidence", "model_conclusions", "confirmed_findings", "findings", "decisions"):
+                if isinstance(cp.get(key), list):
+                    cp[key] = _invalidate_stale_entries(
+                        cp[key], cur_rev=rev, dirty_files=dirty, workspace_mismatch=ws_mismatch,
+                    )
+            if ws_mismatch:
+                cp["unresolved_questions"] = []
+
+            if ws:
+                cp["workspace"] = ws
+            if rev:
+                cp["git_revision"] = rev
+            if failed_attempt:
+                mid, reason = failed_attempt
+                attempts = [a for a in (cp.get("failed_attempts") or []) if isinstance(a, dict)]
+                entry = {"model": mid, "reason": reason}
+                if not attempts or attempts[-1] != entry:
+                    attempts.append(entry)
+                cp["failed_attempts"] = attempts[-6:]
+            if succeeded_model:
+                cp["last_success_model"] = succeeded_model
+                if role:
+                    cp["last_success_role"] = role
+
+            # Record observed tool evidence separately from model conclusions with file/revision provenance.
+            if findings:
+                obs = [x for x in (cp.get("tool_evidence") or []) if isinstance(x, dict)]
+                seen_obs = {str(x.get("text") or "") for x in obs}
+                for f in findings:
+                    txt = str(f or "").strip()[:220]
+                    if txt and txt not in seen_obs:
+                        seen_obs.add(txt)
+                        obs.append({
+                            "text": txt,
+                            "source": "tool_observed",
+                            "revision": rev,
+                            "files": _FILE_PATH_RE.findall(txt)[:6],
+                        })
+                cp["tool_evidence"] = obs[-8:]
+
+            if raw_output:
+                raw_conclusions = _extract_structured_from_output(raw_output, None).get("confirmed_findings") or []
+                if raw_conclusions:
+                    concs = [x for x in (cp.get("model_conclusions") or []) if isinstance(x, dict)]
+                    seen_c = {str(x.get("text") or "") for x in concs}
+                    for c in raw_conclusions:
+                        if c not in seen_c:
+                            seen_c.add(c)
+                            concs.append({
+                                "text": c,
+                                "source": "model_conclusion",
+                                "revision": rev,
+                                "files": tool_files[:6],
+                            })
+                    cp["model_conclusions"] = concs[-6:]
+
+            for key, limit in (("files_inspected", 12), ("confirmed_findings", 8), ("decisions", 6), ("unresolved_questions", 6)):
+                vals = extracted.get(key) or []
+                if vals:
+                    existing = [str(x) for x in (cp.get(key) or []) if str(x).strip()]
+                    for v in vals:
+                        if v not in existing:
+                            existing.append(v)
+                    cp[key] = existing[-limit:]
+            if findings:
+                existing = [str(x) for x in (cp.get("findings") or []) if str(x).strip()]
+                for f in findings:
+                    if f and f not in existing:
+                        existing.append(f)
+                cp["findings"] = existing[-8:]
+            job_data["handoff_checkpoint"] = cp
+            return job_data
+
+        private_files.update_json(cp_path, _mutate)
     except Exception:
         pass
 
@@ -382,13 +484,14 @@ def build_handoff(
     cwd: Path | str | None = None,
     job_id: str | None = None,
     edits_files: bool = True,
+    independent_review: bool = False,
 ) -> str:
     """Build a compact, provider-independent handoff block across fallbacks, corrections, verification, and resume."""
     job_data: dict = {}
-    job_path = _find_job_file(job_id, cwd)
-    if job_path:
+    cp_path, _is_job = _checkpoint_storage(job_id, cwd)
+    if cp_path and cp_path.exists():
         try:
-            parsed = json.loads(job_path.read_text(encoding="utf-8"))
+            parsed = json.loads(cp_path.read_text(encoding="utf-8"))
             if isinstance(parsed, dict):
                 job_data = parsed
         except Exception:
@@ -401,7 +504,9 @@ def build_handoff(
         if isinstance(a, dict) and a.get("model")
     ]
     all_errors = list(dict.fromkeys([*prior_persisted, *attempt_errors]))
-    has_structured = any(cp.get(k) for k in ("confirmed_findings", "findings", "files_inspected", "decisions", "unresolved_questions"))
+    has_structured = any(
+        cp.get(k) for k in ("tool_evidence", "model_conclusions", "confirmed_findings", "findings", "files_inspected", "decisions", "unresolved_questions")
+    )
     if not all_errors and not has_structured:
         return ""
 
@@ -420,7 +525,7 @@ def build_handoff(
             lines.append("Failed approaches (do not repeat):")
             for mid, reason in all_errors[1:][-3:]:
                 lines.append(f"- {mid}: {reason}")
-    elif cp.get("last_success_model"):
+    elif not independent_review and cp.get("last_success_model"):
         lines.append(f"Continuing from prior {cp.get('last_success_role') or 'stage'} work by {cp['last_success_model']}.")
 
     if job_data:
@@ -441,23 +546,33 @@ def build_handoff(
             lines.append(f"Latest test status: {job_data['test_status']}")
 
         if not workspace_mismatch:
-            inspected = [str(f) for f in (cp.get("files_inspected") or []) if str(f).strip()][:8]
-            if inspected:
-                annotated = [
-                    f"{f} (stale — changed since checkpoint)" if (rev_changed or f in dirty_files) else f
-                    for f in inspected
-                ]
-                lines.append("Files/symbols inspected:\n- " + "\n- ".join(annotated))
-            confirmed = [str(f) for f in (cp.get("confirmed_findings") or cp.get("findings") or []) if str(f).strip()][:6]
-            if confirmed:
-                stale_tag = " [stale: git revision changed — re-verify]" if rev_changed else ""
-                lines.append(f"Prior model notes (unverified — confirm before relying on them){stale_tag}:\n- " + "\n- ".join(confirmed))
-            decisions = [str(d) for d in (cp.get("decisions") or []) if str(d).strip()][:4]
-            if decisions:
-                lines.append("Decisions made:\n- " + "\n- ".join(decisions))
-            questions = [str(q) for q in (cp.get("unresolved_questions") or []) if str(q).strip()][:4]
-            if questions:
-                lines.append("Unresolved questions:\n- " + "\n- ".join(questions))
+            inspected = [
+                str(f) for f in (cp.get("files_inspected") or [])
+                if str(f).strip() and str(f) not in dirty_files
+            ][:8]
+            if inspected and not rev_changed:
+                lines.append("Files/symbols inspected:\n- " + "\n- ".join(inspected))
+            obs_items = _invalidate_stale_entries(
+                cp.get("tool_evidence") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+            )
+            if obs_items:
+                lines.append("Observed tool evidence:\n- " + "\n- ".join(str(x.get("text") or x) for x in obs_items[:6]))
+            if not independent_review:
+                conc_items = _invalidate_stale_entries(
+                    cp.get("model_conclusions") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+                )
+                fallback_notes = [] if conc_items else _invalidate_stale_entries(
+                    cp.get("confirmed_findings") or cp.get("findings") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+                )
+                notes = [str(x.get("text") if isinstance(x, dict) else x) for x in (conc_items or fallback_notes)][:6]
+                if notes and not rev_changed:
+                    lines.append("Prior model conclusions (unverified — confirm before relying on them):\n- " + "\n- ".join(notes))
+                decisions = [str(d) for d in (cp.get("decisions") or []) if str(d).strip()][:4]
+                if decisions and not rev_changed:
+                    lines.append("Decisions made:\n- " + "\n- ".join(decisions))
+                questions = [str(q) for q in (cp.get("unresolved_questions") or []) if str(q).strip()][:4]
+                if questions:
+                    lines.append("Unresolved questions:\n- " + "\n- ".join(questions))
         else:
             lines.append("Prior workspace-specific file findings were invalidated because the workspace changed.")
 
@@ -694,17 +809,22 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         if pref_id in attempts:
             attempts.remove(pref_id)
             attempts.insert(0, pref_id)
+            if prompt != PROBE:
+                print(f"ℹ️  Preferring {pref_id} (succeeded in preceding step).", flush=True)
 
     ws_id, _ = _workspace_identity(cwd)
     if prompt != PROBE and attempts:
         cooldowns = AttemptAudit.recent_cooldowns(
-            LOGS_DIR / "model-attempts.jsonl", attempts, workspace=ws_id or None,
+            LOGS_DIR / "model-attempts.jsonl", attempts,
         )
         if cooldowns:
             active_attempts = [mid for mid in attempts if mid not in cooldowns]
             cooled_attempts = [mid for mid in attempts if mid in cooldowns]
             if active_attempts:
+                print(f"⏸️  Deferring cooled-down model(s) ({', '.join(cooled_attempts[:3])}); using {active_attempts[0]} first.", flush=True)
                 attempts = active_attempts + cooled_attempts
+            else:
+                print(f"🔁 All eligible models are on timeout cooldown; retrying {cooled_attempts[0]} within budget.", flush=True)
 
     if response_problem:
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
@@ -720,13 +840,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             raise ValueError(reason)
 
     audit = None
-    if job_type and role:
+    if prompt != PROBE:
         try:
             ready = [candidate for candidate in attempts
                      if (meta := get_model(candidate)) and runnable_here(meta) and not _out_of_usage(candidate)]
         except Exception:
             ready = []  # Availability checks for shadow recommendations are advisory.
-        audit = AttemptAudit(LOGS_DIR / "model-attempts.jsonl", role, job_type, ready,
+        audit = AttemptAudit(LOGS_DIR / "model-attempts.jsonl", role or "general", job_type or "general", ready,
                              job_id=job_id, requested_model=model, workspace=ws_id or None)
 
     def report(result: str) -> None:
@@ -739,7 +859,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     actual_session_id = session_id or str(uuid.uuid4())
 
     edits_files = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
-    handoff = build_handoff([], cwd=cwd, job_id=job_id, edits_files=edits_files) if job_id else ""
+    independent_review = role == ModelRole.VERIFIER
+    handoff = build_handoff([], cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review) if job_id else ""
     failed_auth_clis: set[str] = set()
     retested_sign_ins: set[str] = set()
     attempted_updates: set[str] = set()
@@ -806,7 +927,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if attempt_errors:
                 prev_model, prev_reason = attempt_errors[-1]
                 print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
-                handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files)
+                handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review)
             attempt_prompt = _prepare_attempt_prompt(prompt, handoff, cwd, role)
             raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             
@@ -1283,11 +1404,12 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     partial = {out_fd: "", err_fd: ""}
 
     import time
-    start_time = time.time()
+    start_time = time.monotonic()
+    start_wall = time.time()
     last_activity = start_time
     last_meaningful_activity = start_time
     productive_events = 0
-    last_stderr_line = ""
+    recent_stderr: list[str] = []
     last_heartbeat = start_time
     exited_at = None
     is_dev_console = os.environ.get("AI_REQUEST_SOURCE") == "dev_console"
@@ -1299,7 +1421,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     elif model.startswith("gemini-3.1") or model.startswith("gpt-5.5") or model.startswith("claude-opus") or "qwen" in model.lower():
         thinking_label = "Thinking: Deep Reasoning model active"
     indicator = ProgressIndicator(label=thinking_label, hint="Ctrl-C to cancel")
-    detector = LoopTroubleDetector(start_time=start_time)
+    detector = LoopTroubleDetector(start_time=start_wall)
     stderr_noise = [
         "Ripgrep is not available",
         "MCP issues detected",
@@ -1324,7 +1446,8 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     ]
 
     def handle_line(line: str, from_stdout: bool) -> None:
-        nonlocal last_milestone, last_meaningful_activity, productive_events, last_stderr_line
+        nonlocal last_milestone, last_meaningful_activity, productive_events
+        now_mono = time.monotonic()
         line_notices = detector.record_line(line, now=time.time())
         if line_notices:
             indicator.clear()
@@ -1332,9 +1455,11 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                 print(f"\n{notice}\n", flush=True)
         if from_stdout:
             stdout_chunks.append(line)
-            if line.strip():
-                last_meaningful_activity = time.time()
-                productive_events += 1
+            s_out = line.strip()
+            if s_out:
+                last_meaningful_activity = now_mono
+                if s_out.startswith(("{", "}", "[", "]", "mcp:", "Running:", "Updated ", "Created ", "[progress]")) or len(s_out) >= 24:
+                    productive_events += 1
             indicator.label = f"Generating ({len(stdout_chunks)} lines received)"
             if len(stdout_chunks) % 15 == 0:
                 indicator.clear()
@@ -1345,10 +1470,13 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
         s_line = line.strip()
         is_spinner = bool(re.match(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Thinking|Working|Waiting)|^Ctrl-C to (?:abort|cancel)", s_line))
         if s_line and not is_spinner and not any(n.lower() in s_line.lower() for n in stderr_noise):
-            if s_line != last_stderr_line:
-                last_stderr_line = s_line
-                last_meaningful_activity = time.time()
-                productive_events += 1
+            if s_line not in recent_stderr:
+                recent_stderr.append(s_line)
+                if len(recent_stderr) > 8:
+                    recent_stderr.pop(0)
+                last_meaningful_activity = now_mono
+                if re.search(r"\b(?:mcp:|Running:|Updated |Created |Edited |PASS|FAIL|error:|warning:)", s_line, re.I) or len(s_line) >= 24:
+                    productive_events += 1
             indicator.clear()
             print(f"        [stderr] {colorize_diff_line(s_line)}", flush=True)
             indicator.label = "Thinking (Active stderr)"
@@ -1361,7 +1489,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
         append_log(f"llm-{model}", (
             f"PROMPT:\n{prompt}\n\nMODEL: {model}\nCMD: {cmd}\nSESSION_ID: {actual_session_id}\nRETURN CODE: TIMEOUT\n\n"
             f"STDOUT:\n{full_stdout}\n\nSTDERR:\n{full_stderr}\n"))
-        raise LLMTimeoutError(model=model, timeout=limit, duration=time.time() - start_time, input_chars=prompt_chars,
+        raise LLMTimeoutError(model=model, timeout=limit, duration=time.monotonic() - start_time, input_chars=prompt_chars,
                               output_chars=len(full_stdout), last_milestone=f"{reason} (Last: {last_milestone})")
 
     # Two limits: `timeout` with no output at all, and a hard cap on the whole call (output such as tool chatter on stderr
@@ -1372,7 +1500,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
 
     try:
         while True:
-            now = time.time()
+            now = time.monotonic()
             if now - last_meaningful_activity > idle_limit:
                 give_up(f"Stalled for {int(now - last_meaningful_activity)}s", idle_limit)
             if now - start_time > hard_limit:
@@ -1383,13 +1511,13 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                     give_up(f"Still running after {int((now - start_time) // 60)}m", hard_limit)
 
             # Check time-based loop/stall warnings
-            time_notices = detector.check_time_triggers(now=now, last_output_time=last_activity)
+            time_notices = detector.check_time_triggers(now=time.time(), last_output_time=time.time() - (now - last_meaningful_activity))
             if time_notices:
                 indicator.clear()
                 for notice in time_notices:
                     print(f"\n{notice}\n", flush=True)
 
-            indicator.render(last_activity_time=last_activity)
+            indicator.render(last_activity_time=time.time() - (now - last_activity))
 
             # A line in the log every minute, so a long call visibly isn't frozen.
             if now - last_heartbeat >= 60:
@@ -1409,7 +1537,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                 if not data:
                     sel.unregister(key.fileobj)
                     continue
-                last_activity = time.time()
+                last_activity = time.monotonic()
                 decoded = decoders[fd].decode(data)
                 if fd == out_fd and on_chunk and decoded:
                     on_chunk(decoded)
@@ -1436,7 +1564,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
         if os.path.exists(prompt_file):
             os.remove(prompt_file)
 
-    duration = time.time() - start_time
+    duration = time.monotonic() - start_time
     full_stdout = "".join(stdout_chunks)
     full_stderr = "".join(stderr_chunks)
     

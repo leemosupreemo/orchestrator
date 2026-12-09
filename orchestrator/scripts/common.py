@@ -3090,11 +3090,11 @@ DEFAULT_EXCLUDED_DIRS = (
 
 
 def list_workspace_files(cwd: Path | str, *, include_excluded: bool = False, limit: int = 500) -> list[str]:
-    """List files scoped to the active workspace, preferring tracked git files and skipping unrelated worktrees/caches."""
+    """List workspace files (tracked + untracked changes), pruning excluded dirs before traversal."""
     root = Path(cwd)
     try:
         res = subprocess.run(
-            ["git", "-C", str(root), "ls-files"],
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
             capture_output=True, text=True, timeout=5, check=False,
         )
         if res.returncode == 0:
@@ -3104,19 +3104,25 @@ def list_workspace_files(cwd: Path | str, *, include_excluded: bool = False, lim
                     f for f in files
                     if not any(part in DEFAULT_EXCLUDED_DIRS or f.startswith(ex + "/") for ex in DEFAULT_EXCLUDED_DIRS for part in Path(f).parts)
                 ]
-            return files[:limit]
+            return list(dict.fromkeys(files))[:limit]
     except Exception:
         pass
     out: list[str] = []
-    for p in root.rglob("*"):
-        if not p.is_file():
-            continue
-        rel = str(p.relative_to(root))
-        if not include_excluded and any(ex in p.parts or rel.startswith(ex + "/") for ex in DEFAULT_EXCLUDED_DIRS):
-            continue
-        out.append(rel)
-        if len(out) >= limit:
-            break
+    excluded_names = {ex.split("/")[-1] for ex in DEFAULT_EXCLUDED_DIRS}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        if not include_excluded:
+            dirnames[:] = [
+                d for d in sorted(dirnames)
+                if d not in excluded_names and str(rel_dir / d).lstrip("./") not in DEFAULT_EXCLUDED_DIRS
+            ]
+        else:
+            dirnames.sort()
+        for fname in sorted(filenames):
+            rel = str((rel_dir / fname)) if str(rel_dir) != "." else fname
+            out.append(rel)
+            if len(out) >= limit:
+                return out
     return out
 
 

@@ -1173,7 +1173,7 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], ro
                   confirmed=True, independent=False)
 
     if job.get("architectural_findings") or verification.get("status") in ("rejected", "concerns"):
-        if primary_state.get("label") not in ("Decision needed", "Review suggestions", "Approach needs re-planning"):
+        if primary_state.get("label") not in ("Plan needs correction", "Decision needed", "Review suggestions", "Approach needs re-planning"):
             note = str(verification.get("comments") or "Review concerns remain unresolved.").strip()
             if has_ai_or_resource_failure:
                 note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
@@ -1226,16 +1226,38 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if items:
                 parts.append(f"{prefix}: {'; '.join(items)}")
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
-        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: default to guided recovery
+        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: one-click Fix plan
             full_detail_parts = [str(verification.get("comments") or "").strip()]
-            for key, prefix in (("risks_identified", "Risks"), ("suggested_additions", "Suggestions")):
-                items = [str(x).strip() for x in (verification.get(key) or []) if str(x).strip()]
-                if items:
-                    full_detail_parts.append(f"{prefix}: {'; '.join(items)}")
+            risks = [str(x).strip() for x in (verification.get("risks_identified") or []) if str(x).strip()]
+            suggestions = [str(x).strip() for x in (verification.get("suggested_additions") or []) if str(x).strip()]
+            if risks:
+                full_detail_parts.append(f"Risks: {'; '.join(risks)}")
+            if suggestions:
+                full_detail_parts.append(f"Suggestions: {'; '.join(suggestions)}")
             full_detail = " · ".join(p for p in full_detail_parts if p) or detail
-            return state("needs_you", "attention", "Decision needed",
-                         detail, "revise", "Fix plan",
-                         params={"change": f"Address the Senior Architect's review findings while preserving original requirements: {full_detail}"})
+            first_comment = str(verification.get("comments") or "").strip().splitlines()[0] if verification.get("comments") else ""
+            if len(first_comment) > 180:
+                first_comment = first_comment[:179].rsplit(" ", 1)[0] + "…"
+            summary = (
+                f"{first_comment} " if first_comment else ""
+            ) + "Orchestrator can revise the plan using the review findings while preserving your original requirements."
+            base = state(
+                "needs_you", "attention", "Plan needs correction",
+                summary, "revise", "Fix plan",
+                params={"change": (
+                    "Address all Senior Architect review findings while preserving original requirements. "
+                    "Never resolve a review concern by reducing requested scope or weakening verification: "
+                    f"{full_detail}"
+                )},
+            )
+            return {
+                **base,
+                "review_findings": {
+                    "comments": str(verification.get("comments") or "").strip(),
+                    "risks": risks,
+                    "suggestions": suggestions,
+                },
+            }
         return state("needs_you", "attention", "Review suggestions",
                      detail, "approve", "Accept suggestions")
     growth = job.get("task_growth")

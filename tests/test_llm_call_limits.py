@@ -56,6 +56,12 @@ class ModelCallLimitTests(unittest.TestCase):
         self.assertLess(took, 2.5)  # stalled at idle_limit (1s), not kept alive to hard_limit (3s)
         self.assertIn("Stalled for", str(result.last_milestone))
 
+    def test_alternating_repetitive_stderr_does_not_reset_activity_timer(self):
+        result, took = self.call("while true; do echo alpha >&2; echo beta >&2; sleep 0.2; done", timeout=1)
+        self.assertIsInstance(result, llm.LLMTimeoutError)
+        self.assertLess(took, 2.5)
+        self.assertIn("Stalled for", str(result.last_milestone))
+
     def test_a_normal_answer_comes_back_whole(self):
         result, _ = self.call("printf 'line one\\nline two'; echo 'warn' >&2", timeout=5)
         self.assertEqual(result, "line one\nline two")

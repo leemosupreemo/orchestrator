@@ -124,14 +124,16 @@ class AttemptAudit:
             result = event.get("result")
             if not isinstance(model, str) or model not in candidate_set:
                 continue
-            ev_ws = event.get("workspace")
-            if workspace and ev_ws and ev_ws != workspace:
-                continue
             ts = _parse_iso_ts(event.get("at"))
             if ts is None or (current - ts) > cooldown_seconds:
                 continue
             if result == "response_accepted":
                 latest.pop(model, None)
             elif result == "timeout":
-                latest[model] = {"until": ts + cooldown_seconds, "at": ts, "reason": "timeout"}
+                latest[model] = {
+                    "until": ts + cooldown_seconds,
+                    "at": ts,
+                    "reason": "timeout",
+                    "workspace": str(event.get("workspace") or ""),
+                }
         return {m: info for m, info in latest.items() if info["until"] > current}

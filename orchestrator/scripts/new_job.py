@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sys
+import time
 from pathlib import Path
 
 from common import (
@@ -582,16 +583,174 @@ def build_targeted_correction_prompt(
     return "\n\n".join(sections) + "\n"
 
 
-def apply_targeted_plan_patch(plan: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    """Deterministically apply a targeted JSON patch onto `plan` while preserving unaffected sections."""
+def apply_targeted_plan_patch(
+    plan: dict[str, Any],
+    patch: dict[str, Any],
+    *,
+    allowed_fields: set[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministically apply a restricted, validated JSON patch onto `plan`, preserving unaffected work."""
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("Targeted patch must be a non-empty JSON object.")
+    permitted = set(allowed_fields or ())
+    if not permitted:
+        raise ValueError("No patch fields are permitted for this correction.")
+    unauthorized = set(patch.keys()) - permitted
+    if unauthorized:
+        raise ValueError(f"Targeted patch attempted unauthorized field(s): {', '.join(sorted(unauthorized))}")
+
     updated = dict(plan)
-    if isinstance(patch.get("test_cases"), list) and patch["test_cases"]:
-        updated["test_cases"] = patch["test_cases"]
-    if isinstance(patch.get("stories"), list) and patch["stories"]:
-        updated["stories"] = patch["stories"]
-    if isinstance(patch.get("tasks"), list) and patch["tasks"] and len(patch["tasks"]) >= len(plan.get("tasks") or []):
-        updated["tasks"] = patch["tasks"]
+    changed = False
+
+    if "test_cases" in permitted and "test_cases" in patch:
+        incoming = patch.get("test_cases")
+        if not isinstance(incoming, list) or not incoming:
+            raise ValueError("Targeted patch `test_cases` must be a non-empty list.")
+        # Validate incoming test cases before merging.
+        tc.normalize_cases(incoming, 0)
+        existing = [dict(c) for c in (plan.get("test_cases") or []) if isinstance(c, dict)]
+        by_key: dict[str, int] = {}
+        for idx, c in enumerate(existing):
+            key = str(c.get("id") or c.get("title") or "").strip().lower()
+            if key:
+                by_key[key] = idx
+        merged = list(existing)
+        for c in incoming:
+            if not isinstance(c, dict):
+                continue
+            key = str(c.get("id") or c.get("title") or "").strip().lower()
+            if key and key in by_key:
+                merged[by_key[key]] = {**merged[by_key[key]], **c}
+            else:
+                merged.append(dict(c))
+            changed = True
+        updated["test_cases"] = merged
+
+    if "stories" in permitted and "stories" in patch:
+        incoming_stories = patch.get("stories")
+        if not isinstance(incoming_stories, list) or not incoming_stories:
+            raise ValueError("Targeted patch `stories` must be a non-empty list.")
+        existing_stories = [dict(s) for s in (plan.get("stories") or []) if isinstance(s, dict)]
+        by_key = {}
+        for idx, s in enumerate(existing_stories):
+            key = str(s.get("id") or s.get("title") or "").strip().lower()
+            if key:
+                by_key[key] = idx
+        merged_stories = list(existing_stories)
+        for s in incoming_stories:
+            if not isinstance(s, dict):
+                continue
+            key = str(s.get("id") or s.get("title") or "").strip().lower()
+            if key and key in by_key:
+                merged_stories[by_key[key]] = {**merged_stories[by_key[key]], **s}
+            else:
+                merged_stories.append(dict(s))
+            changed = True
+        updated["stories"] = merged_stories
+
+    if not changed:
+        raise ValueError("Targeted patch made no effective changes.")
     return updated
+
+
+def run_targeted_or_full_correction(
+    plan: dict[str, Any],
+    *,
+    llm_output: str,
+    tc_problems: list[str],
+    unowned_reqs: list[dict],
+    size_reasons: list[str],
+    slice_problems: list[str],
+    replan_blocks: list[str],
+    run_llm_fn: Any,
+    planner: str,
+    actual_planner: str,
+    allowed_models: list | None,
+    job_type: str,
+    active_job_id: str | None,
+    prompt_template: str,
+    raw_input_text: str,
+    extra_input: str,
+    title_input: str,
+    spec: dict | None,
+    risk_result: dict | None,
+    strict_plan_check: Any,
+) -> tuple[dict[str, Any], str, str, list[dict]]:
+    """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure."""
+    sessions: list[dict] = []
+    is_targeted = not size_reasons and not slice_problems
+    allowed_fields: set[str] = set()
+    if tc_problems:
+        allowed_fields.add("test_cases")
+    if unowned_reqs:
+        allowed_fields.add("stories")
+
+    escalate = not is_targeted
+    if is_targeted and allowed_fields:
+        retry_input = build_targeted_correction_prompt(
+            plan, tc_problems=tc_problems, unowned_reqs=unowned_reqs,
+        )
+
+        def patch_problem(payload: object) -> str:
+            if not isinstance(payload, dict) or not payload:
+                return "Return a non-empty JSON object with only the requested patch field(s)."
+            bad = set(payload.keys()) - allowed_fields
+            if bad:
+                return f"Return only {', '.join(sorted(allowed_fields))} (unauthorized: {', '.join(sorted(bad))})."
+            return ""
+
+        try:
+            t0 = time.monotonic()
+            retry_raw, actual_planner, retry_sid = run_llm_fn(
+                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
+                response_problem=patch_problem,
+            )
+            sessions.append({"id": retry_sid, "model": actual_planner})
+            patch = json.loads(extract_json_block(retry_raw), strict=False)
+            candidate = apply_targeted_plan_patch(plan, patch, allowed_fields=allowed_fields)
+            if isinstance(spec, dict):
+                candidate = living_spec.merge_spec_into_plan(candidate, spec, risk_result)
+            # Revalidate full resulting plan before accepting.
+            if tc_problems and tc.plan_problems(candidate):
+                escalate = True
+                print("      - Targeted correction left test case issues; escalating to bounded broader replanning...", flush=True)
+            else:
+                plan = candidate
+                llm_output = json.dumps(plan, indent=2, ensure_ascii=False)
+                print(f"      - Targeted plan correction applied in {time.monotonic() - t0:.1f}s.", flush=True)
+                return plan, llm_output, actual_planner, sessions
+        except Exception as e:
+            escalate = True
+            print(f"\033[1;93m      - Targeted plan correction failed ({e}); escalating to bounded broader replanning...\033[0m", flush=True)
+
+    if escalate:
+        combined_feedback = "\n\n".join(replan_blocks)
+        base_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
+        retry_input = (
+            f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
+            f"### YOUR PREVIOUS PLAN ###\n{base_plan_json}\n\n{combined_feedback}"
+        )
+        try:
+            retry_raw, actual_planner, retry_sid = run_llm_fn(
+                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
+                response_problem=strict_plan_check,
+            )
+            sessions.append({"id": retry_sid, "model": actual_planner})
+            llm_output = extract_json_block(retry_raw)
+            plan = normalize_plan_dict(
+                json.loads(llm_output, strict=False),
+                default_title=title_input,
+                default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
+                job_type=job_type,
+            )
+            if isinstance(spec, dict):
+                plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
+            llm_output = json.dumps(plan, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"\033[1;91m      - Plan quality re-plan failed: {e}\033[0m")
+    return plan, llm_output, actual_planner, sessions
 
 
 def main(args_override: list[str] | None = None) -> None:
@@ -1174,7 +1333,7 @@ def main(args_override: list[str] | None = None) -> None:
             elif use_two_pass:
                 print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
             initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
-            active_job_id = (existing_job or {}).get("job_id")
+            active_job_id = (existing_job or {}).get("job_id") or f"draft-{os.getpid()}-{int(time.time())}"
             llm_raw_output, actual_planner, sid = run_llm(
                 planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
                 job_type=args.job_type, job_id=active_job_id,
@@ -1422,50 +1581,29 @@ def main(args_override: list[str] | None = None) -> None:
                     replan_blocks.append(slice_check.replan_request(slice_problems))
 
                 if replan_blocks:
-                    is_targeted = not size_reasons and not slice_problems
-                    if is_targeted:
-                        retry_input = build_targeted_correction_prompt(
-                            plan, tc_problems=tc_problems, unowned_reqs=unowned_reqs,
-                        )
-                        patch_problem = lambda payload: (
-                            "" if isinstance(payload, dict) and any(k in payload for k in ("test_cases", "stories", "tasks"))
-                            else "Return a JSON object with `test_cases` and/or `stories`."
-                        )
-                        try:
-                            retry_raw, actual_planner, retry_sid = run_llm(
-                                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
-                                job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner,
-                                response_problem=patch_problem,
-                            )
-                            llm_sessions.append({"id": retry_sid, "model": actual_planner})
-                            patch = json.loads(extract_json_block(retry_raw), strict=False)
-                            plan = apply_targeted_plan_patch(plan, patch)
-                            plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
-                        except Exception as e:
-                            print(f"\033[1;91m      - Targeted plan correction failed: {e}\033[0m")
-                    else:
-                        combined_feedback = "\n\n".join(replan_blocks)
-                        retry_input = (
-                            f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
-                            f"### YOUR PREVIOUS PLAN ###\n{llm_output}\n\n{combined_feedback}"
-                        )
-                        try:
-                            retry_raw, actual_planner, retry_sid = run_llm(
-                                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
-                                job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner,
-                                response_problem=strict_plan_check,
-                            )
-                            llm_sessions.append({"id": retry_sid, "model": actual_planner})
-                            llm_output = extract_json_block(retry_raw)
-                            plan = normalize_plan_dict(
-                                json.loads(llm_output, strict=False),
-                                default_title=title_input,
-                                default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
-                                job_type=args.job_type,
-                            )
-                            plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
-                        except Exception as e:
-                            print(f"\033[1;91m      - Plan quality re-plan failed: {e}\033[0m")
+                    plan, llm_output, actual_planner, corr_sessions = run_targeted_or_full_correction(
+                        plan,
+                        llm_output=llm_output,
+                        tc_problems=tc_problems,
+                        unowned_reqs=unowned_reqs,
+                        size_reasons=size_reasons,
+                        slice_problems=slice_problems,
+                        replan_blocks=replan_blocks,
+                        run_llm_fn=run_llm,
+                        planner=planner,
+                        actual_planner=actual_planner,
+                        allowed_models=allowed_models,
+                        job_type=args.job_type,
+                        active_job_id=active_job_id,
+                        prompt_template=prompt_template,
+                        raw_input_text=raw_input_text,
+                        extra_input=extra_input,
+                        title_input=title_input,
+                        spec=spec,
+                        risk_result=risk_result,
+                        strict_plan_check=strict_plan_check,
+                    )
+                    llm_sessions.extend(corr_sessions)
 
                 if needs_test_cases:
                     remaining_tc = tc.plan_problems(plan)
@@ -1515,10 +1653,9 @@ def main(args_override: list[str] | None = None) -> None:
             if not verification_required:
                 print("      - Small, grounded plan: the deterministic Plan Gate covers it, so no Senior Architect call.", flush=True)
 
-            def verify_plan(plan_output: str, round_no: int) -> dict:
-                """One independent Senior Architect review of `plan_output`, by a verifier from another model family than the
-                planner where a capable one is allowed. {"status": "unavailable"} when no verifier can run; raises when its
-                reply can't be read."""
+            def verify_plan(plan_obj: dict[str, Any] | str, round_no: int) -> dict:
+                """One independent Senior Architect review of the canonical normalized `plan_obj`."""
+                plan_output = json.dumps(plan_obj, indent=2, ensure_ascii=False) if isinstance(plan_obj, dict) else str(plan_obj)
                 planner_family = getattr(get_model(actual_planner), "family", None)
                 options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=allowed_models, avoid_family=planner_family)
                 if not options:
@@ -1538,7 +1675,7 @@ def main(args_override: list[str] | None = None) -> None:
                 intent_block = living_spec.intent_comparison_block(raw_input=raw_input_text, spec=spec)
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
                                   f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
-                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, response_problem=review_problem, avoid_family=planner_family)
+                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
                 v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_raw_output.replace(v_output, "").strip()).strip()
@@ -1556,8 +1693,10 @@ def main(args_override: list[str] | None = None) -> None:
                 feedback = f"### ARCHITECT FEEDBACK ({found['status'].upper()}) ###\nComments: {found['comments']}\n"
                 if found.get("suggested_additions"):
                     feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
-                recursive_input = (f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{llm_output}\n\n{feedback}\n\n"
-                                   "Please update the plan JSON to address the architect's feedback while fulfilling the original request.")
+                canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
+                recursive_input = (f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{canonical_plan_json}\n\n{feedback}\n\n"
+                                   "Please update the plan JSON to address the architect's feedback while preserving all original requirements. "
+                                   "Never resolve a review concern by reducing requested scope or weakening verification.")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
                 raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=strict_plan_check)
                 llm_sessions.append({"id": sid, "model": used})
@@ -1565,6 +1704,7 @@ def main(args_override: list[str] | None = None) -> None:
                     output = extract_json_block(raw)
                     revised = normalize_plan_dict(json.loads(output, strict=False), default_title=title_input,
                                                   default_summary=raw_input_text.splitlines()[0] if raw_input_text else "", job_type=args.job_type)
+                    output = json.dumps(revised, indent=2, ensure_ascii=False)
                 except Exception:
                     print("\033[1;91m      - Failed to parse revised plan. The person decides.\033[0m")
                     return None
@@ -1573,15 +1713,17 @@ def main(args_override: list[str] | None = None) -> None:
                 return revised, output, used
 
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
+                verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
-                    verification = verify_plan(llm_output, architect_round)
+                    verification = verify_plan(plan, architect_round)
                     if verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < oversight.MAX_ROUNDS:
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                         revised = revise_for_architect(verification)
                         if revised:
                             plan, llm_output, actual_planner = revised
+                            verification = None  # invalidate previous verification when plan changes
                             architect_round += 1
-                            verification = verify_plan(llm_output, architect_round)
+                            verification = verify_plan(plan, architect_round)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
@@ -1803,6 +1945,19 @@ def main(args_override: list[str] | None = None) -> None:
             model_outcomes.record(job, "planner", planner, actual_planner, "plan_gate_passed")
         if lineage_inherited:
             job["inherited"] = lineage_inherited
+        # Preserve handoff checkpoints written during planning (existing job file or initial draft checkpoint).
+        try:
+            from orchestrator.scripts import llm as _llm_mod
+            draft_cp = _llm_mod.consume_planning_checkpoint(active_job_id, ROOT)
+            disk_cp = None
+            if paths.job_file.exists():
+                disk_cp = (json.loads(paths.job_file.read_text(encoding="utf-8")) or {}).get("handoff_checkpoint")
+            if isinstance(disk_cp, dict):
+                job["handoff_checkpoint"] = disk_cp
+            elif isinstance(draft_cp, dict):
+                job["handoff_checkpoint"] = draft_cp
+        except Exception:
+            pass
         write_json(paths.job_file, job)
         write_text(paths.brief_file, body)
         # Only once the planned job is safely on disk does the waiting one go.

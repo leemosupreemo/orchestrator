@@ -934,9 +934,45 @@ assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes
         filtered = filter_persistent_log_chunk(raw, state).decode("utf-8")
         self.assertNotIn("Thinking (Active stderr)", filtered)
         self.assertNotIn("Ctrl-C to abort", filtered)
-        self.assertEqual(filtered.count("--------------"), 1)
+        sep_lines = [ln for ln in filtered.splitlines() if ln and set(ln) == {"-"}]
+        self.assertEqual(len(sep_lines), 1)
         self.assertIn("Running LLM (opencode/iceman-free", filtered)
         self.assertIn("[stderr] FAIL: test_repository_manifest_resolves", filtered)
+
+        # Lines larger than 16 KB are preserved completely without truncation.
+        long_line = ("x" * 20000).encode("utf-8")
+        part1 = filter_persistent_log_chunk(long_line[:18000], state)
+        part2 = filter_persistent_log_chunk(long_line[18000:] + b"\n", state)
+        self.assertEqual(part1, b"")
+        self.assertEqual(len(part2.decode("utf-8").strip()), 20000)
+
+    def test_run_page_renders_job_lifecycle_stepper_on_top(self):
+        source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
+        html_js = Path(__file__).resolve().parents[1] / "orchestrator/web/static/html.js"
+        script = r"""
+const fs = require("fs"), assert = require("node:assert/strict");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const start = src.indexOf("function renderJobStepperHtml(");
+assert(start >= 0);
+const end = src.indexOf("\npages.job = ", start);
+require(process.argv[2]);
+globalThis.esc = Html.escape;
+globalThis.plural = (n, word, many = `${word}s`) => `${n} ${Number(n) === 1 ? word : many}`;
+eval(src.slice(start, end) + "\nglobalThis.renderJobStepperHtml = renderJobStepperHtml;");
+const html = renderJobStepperHtml({
+  job: { iteration: 3, plan: { tasks: [{ title: "T1" }] } },
+  summary: { status: "human-needed", state: { tone: "failed", label: "AI usage limit reached" } },
+  activeRun: { id: "r1", action: "revise", running: true },
+  onRunPage: true,
+  jobId: "job-99",
+});
+assert(html.includes('class="job-stepper mb-16"'));
+assert(html.includes("Iteration 4"));
+for (const label of ["Plan", "Build", "Verify", "Decide"]) assert(html.includes(label));
+assert(html.includes('href="#/jobs/job-99"'));
+"""
+        res = subprocess.run(["node", "-e", script, str(source), str(html_js)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_timeline_strips_noise_redacts_secrets_and_emits_diagnostics(self):
         from orchestrator.web.run_timeline import RunTimeline
