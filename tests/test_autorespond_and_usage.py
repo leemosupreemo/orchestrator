@@ -88,6 +88,7 @@ class SwitchingTests(StateDirCase):
             return reply
 
         with patch.object(llm, "_run_llm_single", side_effect=fake), \
+             patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
              patch.object(llm, "get_prioritized_models", return_value=[CLAUDE, OTHER_CLAUDE, OPENAI]):
             result = llm.run_llm(CLAUDE, "BUILD IT", allowed_models=[CLAUDE, OTHER_CLAUDE, OPENAI], role=role)
         return result, prompts
