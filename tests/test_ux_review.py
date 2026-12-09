@@ -492,3 +492,25 @@ class DetectedDeviceTests(unittest.TestCase):
         self.assertEqual(len(correctable), 1)
         self.assertEqual(correctable[0]["item"], "ux.control-semantics")
         self.assertEqual(correctable[0]["fix"], "Use a switch")
+
+    def test_correctable_ux_findings_handles_parse_result_severity_shape(self):
+        from orchestrator import ux_review
+        parsed = ux_review.parse_result(json.dumps({
+            "summary": "Needs one label fix.",
+            "checklist": [{"id": "ux.action-labels", "status": "fail", "note": "Button unclear"}],
+            "findings": [
+                {"area": "ux", "item": "ux.action-labels", "severity": 2, "screen": "Job", "element": "Save", "problem": "Ambiguous", "fix": "Use Save"},
+                {"area": "ux", "item": "ux.say-once", "severity": 1, "screen": "Job", "element": "Tag", "problem": "Minor", "fix": "Trim"},
+            ],
+            "limits": "",
+        }))
+        correctable = ux_review.correctable_ux_findings({"ux_review": {"findings": parsed["findings"]}})
+        self.assertEqual(len(correctable), 1)
+        self.assertEqual(correctable[0]["item"], "ux.action-labels")
+
+    def test_ux_reviewer_prompt_includes_surrounding_and_interaction_state_context(self):
+        root = Path(__file__).resolve().parents[1]
+        prompt = (root / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("surrounding screen", prompt)
+        self.assertIn("interaction states", prompt)
+        self.assertIn("spatial placement", prompt)

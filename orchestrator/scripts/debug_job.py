@@ -267,6 +267,15 @@ def run_debug_iteration(
         job["status"] = "debugging"
         job["debug_phase"] = "paused"
         job["debug_pause_reason"] = reason
+        try:
+            from orchestrator import experience_loop
+            experience_loop.record_failure_lesson(
+                ROOT, job,
+                kind=convergence.get("rabbit_hole_kind") or "debug_stall",
+                reason=reason, now_iso=now_iso(),
+            )
+        except Exception:
+            pass
         write_json(job_path, job)
         
         # Send failure notification

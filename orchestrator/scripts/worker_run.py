@@ -2405,6 +2405,16 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 job["last_error"] = f"Stopped rabbit hole (scope runaway): {scope_runaway['reason']}"
                 job["worker_pid"] = None
                 job["updated_at"] = now_iso()
+                try:
+                    from orchestrator import experience_loop
+                    experience_loop.record_failure_lesson(
+                        ROOT, job, kind="scope_runaway",
+                        reason=scope_runaway["reason"],
+                        files=scope_runaway.get("unplanned_files"),
+                        now_iso=now_iso(),
+                    )
+                except Exception:
+                    pass
                 write_json(job_path, job)
                 update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
                 return
@@ -2435,6 +2445,15 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             job["last_error"] = f"Unable to resolve remaining issues ({fix_reason})."
             job["worker_pid"] = None
             job["updated_at"] = now_iso()
+            try:
+                from orchestrator import experience_loop
+                experience_loop.record_failure_lesson(
+                    ROOT, job, kind="correction_exhausted",
+                    reason=str(review_outcome.get("feedback") or fix_reason)[:200],
+                    now_iso=now_iso(),
+                )
+            except Exception:
+                pass
             write_json(job_path, job)
             update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
             send_notifications(

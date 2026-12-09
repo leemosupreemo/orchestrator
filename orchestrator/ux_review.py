@@ -47,7 +47,7 @@ CORRECTABLE_UX_ITEMS = frozenset({
 
 
 def correctable_ux_findings(job: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Return concrete, evidence-backed UX `fail` findings eligible for the bounded review correction loop."""
+    """Return concrete, evidence-backed UX findings eligible for the bounded review correction loop."""
     ux = (job or {}).get("ux_review")
     if not isinstance(ux, dict):
         return []
@@ -55,8 +55,15 @@ def correctable_ux_findings(job: dict[str, Any] | None) -> list[dict[str, Any]]:
     for f in ux.get("findings") or []:
         if not isinstance(f, dict):
             continue
-        if str(f.get("status") or "").lower() != "fail":
-            continue
+        if "status" in f:
+            if str(f.get("status") or "").lower() != "fail":
+                continue
+        else:
+            try:
+                if int(f.get("severity") or 0) < 2:
+                    continue
+            except (TypeError, ValueError):
+                continue
         if str(f.get("item") or "") not in CORRECTABLE_UX_ITEMS:
             continue
         if not str(f.get("fix") or "").strip() or not str(f.get("screen") or "").strip():

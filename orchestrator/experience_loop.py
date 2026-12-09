@@ -660,4 +660,139 @@ def compute_convergence_metrics(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         "rework_regression_rate": rework_rate,
         "total_experience_refinements": total_refinements,
         "avg_interaction_burden": avg_burden,
+        "top_rework_causes": summarize_rework_patterns(jobs),
     }
+
+
+def _lessons_path(root: Path) -> Path:
+    return root / ".orchestrator" / "lessons.json"
+
+
+def record_failure_lesson(
+    root: Path,
+    job: dict[str, Any] | None,
+    *,
+    kind: str,
+    reason: str,
+    files: list[str] | None = None,
+    now_iso: str = "",
+) -> dict[str, Any] | None:
+    """Persist a deduplicated, atomic lesson from an unsuccessful job, stall, or rework regression."""
+    clean_reason = " ".join(str(reason or "").split())[:220]
+    clean_kind = str(kind or "failure").strip()[:40] or "failure"
+    if not clean_reason:
+        return None
+    from orchestrator import private_files
+
+    path = _lessons_path(root)
+    existing: list[dict[str, Any]] = []
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                existing = [x for x in loaded if isinstance(x, dict)]
+        except Exception:
+            existing = []
+
+    norm_key = re.sub(r"[^a-z0-9]+", "_", clean_reason.lower()).strip("_")[:60]
+    pattern_key = f"{clean_kind}:{norm_key}"
+    job_dict = job if isinstance(job, dict) else {}
+    rel_files = list(dict.fromkeys(
+        str(f).strip() for f in (files or job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files") or [])
+        if str(f).strip()
+    ))[:6]
+    stamp = now_iso or datetime.now(timezone.utc).isoformat()
+
+    updated_entry: dict[str, Any] | None = None
+    for entry in existing:
+        if entry.get("pattern_key") == pattern_key:
+            entry["count"] = int(entry.get("count") or 1) + 1
+            entry["last_seen"] = stamp
+            entry["job_id"] = str(job_dict.get("job_id") or entry.get("job_id") or "")
+            if rel_files:
+                entry["files"] = list(dict.fromkeys([*(entry.get("files") or []), *rel_files]))[:6]
+            updated_entry = entry
+            break
+
+    if updated_entry is None:
+        updated_entry = {
+            "pattern_key": pattern_key,
+            "kind": clean_kind,
+            "reason": clean_reason,
+            "files": rel_files,
+            "count": 1,
+            "job_id": str(job_dict.get("job_id") or ""),
+            "last_seen": stamp,
+        }
+        existing.append(updated_entry)
+
+    existing.sort(key=lambda e: (int(e.get("count") or 1), str(e.get("last_seen") or "")), reverse=True)
+    private_files.write_json(path, existing[:30])
+    return updated_entry
+
+
+def relevant_lessons_block(
+    root: Path,
+    *,
+    files: list[str] | None = None,
+    query: str = "",
+    limit: int = 4,
+) -> str:
+    """Return a budgeted context block of prior job failure/rework lessons relevant to the current task."""
+    path = _lessons_path(root)
+    if not path.is_file():
+        return ""
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    if not isinstance(loaded, list) or not loaded:
+        return ""
+
+    target_files = {str(f).strip() for f in (files or []) if str(f).strip()}
+    q_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", str(query or "").lower())}
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for entry in loaded:
+        if not isinstance(entry, dict) or not entry.get("reason"):
+            continue
+        efiles = {str(f).strip() for f in (entry.get("files") or []) if str(f).strip()}
+        file_hits = len(target_files & efiles)
+        r_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", str(entry.get("reason") or "").lower())}
+        tok_hits = len(q_tokens & r_tokens)
+        count = int(entry.get("count") or 1)
+        if file_hits == 0 and tok_hits == 0 and count < 2:
+            continue
+        score = file_hits * 5 + tok_hits * 2 + min(count, 5)
+        scored.append((score, entry))
+
+    if not scored:
+        return ""
+    scored.sort(key=lambda item: item[0], reverse=True)
+    lines = ["### PRIOR FAILURE & REWORK LESSONS (AVOID REPEATING)"]
+    for _, entry in scored[:limit]:
+        fnote = f" [{', '.join(entry['files'][:3])}]" if entry.get("files") else ""
+        cnt = int(entry.get("count") or 1)
+        seen = f" (seen {cnt}x)" if cnt > 1 else ""
+        lines.append(f"- ({entry.get('kind', 'failure')}{seen}){fnote}: {entry['reason']}")
+    return "<!-- ctx:begin priority=relevant category=prior_lessons source=experience_loop -->\n" + "\n".join(lines) + "\n<!-- ctx:end -->\n\n"
+
+
+def summarize_rework_patterns(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate top recurring failure/rework patterns across project job history."""
+    counts: dict[str, int] = {}
+    for j in jobs:
+        if not isinstance(j, dict):
+            continue
+        rh = str(j.get("rabbit_hole_kind") or "").strip()
+        if rh:
+            counts[rh] = counts.get(rh, 0) + 1
+        for v in j.get("experience_versions") or []:
+            if isinstance(v, dict) and (v.get("feedback_type") == "undo" or v.get("regressed") or v.get("refactor_recommended")):
+                key = str(v.get("feedback_type") or "rework")
+                counts[key] = counts.get(key, 0) + 1
+        if j.get("status") in ("failed", "human-needed") and j.get("last_error"):
+            err = str(j.get("last_error") or "")
+            if "budget exhausted" in err.lower() or "unable to resolve" in err.lower():
+                counts["correction_exhausted"] = counts.get("correction_exhausted", 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"kind": k, "count": v} for k, v in ranked[:5]]

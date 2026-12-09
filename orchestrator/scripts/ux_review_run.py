@@ -311,11 +311,18 @@ def product_pass(no_screens: bool, model: str) -> int:
     checklist = (PROMPTS_DIR / "ux_reviewer.md").read_text(encoding="utf-8")
     merged = {"summary": [], "checklist": {}, "findings": [], "limits": set(limits)}
     raws = []
+    conventions = ux.conventions_text(ROOT, cfg["conventions"])
+    try:
+        from orchestrator import design_system
+        if not conventions[0]:
+            conventions = design_system.ensure_standard(ROOT, cfg["conventions"], write=False)
+    except Exception:
+        pass
     for area in ("ux", "design"):  # two focused passes, then one report
         print(f"[{2 if area == 'ux' else 3}/4] {'Check usability' if area == 'ux' else 'Check visual design'}", flush=True)
         prompt = ux.build_prompt(
             checklist, scope=f"A whole-product pass. {AREA_FOCUS[area]}",
-            ask=prd.context_block(ROOT, "reviewer") or "", conventions=ux.conventions_text(ROOT, cfg["conventions"]),
+            ask=prd.context_block(ROOT, "reviewer") or "", conventions=conventions,
             shots=shots, shot_dir=screens_dir,
             code="Interface files in this repository (read the ones you need):\n" + "\n".join(f"- {f}" for f in interface[:400]),
             limits=limits)
@@ -414,12 +421,14 @@ def job_review(job_path: Path) -> int:
     precedence_note = ""
     prd_note = ""
     surrounding_note = ""
+    intent_note = ""
     try:
-        from orchestrator import design_system, prd
+        from orchestrator import design_system, living_spec, prd
         if not conventions[0]:
             conventions = design_system.ensure_standard(ROOT, cfg["conventions"], write=False)
         _, precedence_note = design_system.design_precedence(job)
         prd_note = prd.context_block(ROOT, "ux_reviewer").strip()
+        intent_note = living_spec.intent_comparison_block(job).strip()
         sibling_ui: list[str] = []
         changed_set = set(interface)
         for rel in interface[:6]:
@@ -435,7 +444,7 @@ def job_review(job_path: Path) -> int:
     except Exception:
         pass
     ask_text = brief_file.read_text(encoding="utf-8")[:8000] if brief_file.exists() else job.get("title", "")
-    extras = [p for p in (f"Design precedence: {precedence_note}" if precedence_note else "", surrounding_note, prd_note) if p]
+    extras = [p for p in (intent_note, f"Design precedence: {precedence_note}" if precedence_note else "", surrounding_note, prd_note) if p]
     if extras:
         ask_text = (ask_text + "\n\n" + "\n\n".join(extras)).strip()
     prompt = ux.build_prompt(
@@ -456,7 +465,7 @@ def job_review(job_path: Path) -> int:
     write_outputs(out_dir, result, raw, title=f"UX and design check: {job.get('title', '')}", scope="One change", shots=shots)
     job = read_json(job_path)  # the worker may have written meanwhile
     job["ux_review"] = {**record, "model": used, "counts": ux.counts(result), "summary": result["summary"],
-                        "files": interface, "screens": len(shots)}
+                        "findings": (result.get("findings") or [])[:20], "files": interface, "screens": len(shots)}
     write_json(job_path, job)
     c = ux.counts(result)
     print(f"UX and design check: {c['findings']} findings ({c['major']} major or worse).")

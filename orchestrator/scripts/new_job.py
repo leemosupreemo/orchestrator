@@ -1310,6 +1310,13 @@ def main(args_override: list[str] | None = None) -> None:
             module_context = boundaries.planning_block(ROOT, raw_input_text)
             if module_context:
                 prompt_template = f"{prompt_template}\n{module_context}"
+            try:
+                from orchestrator import experience_loop
+                lessons_context = experience_loop.relevant_lessons_block(ROOT, query=raw_input_text)
+                if lessons_context:
+                    prompt_template = f"{prompt_template}\n{lessons_context}"
+            except Exception:
+                pass
             docs_context = project_docs.context_block(ROOT)
             if docs_context:
                 prompt_template = f"{prompt_template}\n{docs_context}"

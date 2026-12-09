@@ -308,6 +308,15 @@ If you are unsure between two valid approaches, pick the safest, most convention
             except Exception:
                 reuse_found = []
             reuse_context = reuse_brief.prompt_block(reuse_found, ROOT, likely_files)
+        try:
+            from orchestrator import experience_loop
+            lessons_block = experience_loop.relevant_lessons_block(
+                ROOT, files=likely_files, query=str(job.get("title") or ""),
+            )
+            if lessons_block:
+                reuse_context = f"{reuse_context}{lessons_block}"
+        except Exception:
+            pass
         job["reuse_suggested"] = reuse_found  # the job page reports how many of these the finished change used
 
         try:

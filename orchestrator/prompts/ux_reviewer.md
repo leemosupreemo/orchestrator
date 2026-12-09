@@ -9,7 +9,9 @@ the code.
 
 Judge only what you can see or read. Every finding names the screen and the element, says what is wrong, cites the
 item below, and gives a concrete fix. No generic advice. If the project has its own UI conventions (included below),
-they take precedence over general guidance.
+they take precedence over general guidance. Evaluate each change in context: check how it fits the surrounding screen,
+visual hierarchy, and interaction states (loading, empty, error, disabled), and do not demand redundant labels when the
+surrounding card, heading, or spatial placement already makes the control's purpose obvious.
 
 ## Checklist
 
