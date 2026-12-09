@@ -135,7 +135,8 @@ def recorded(runtime: Path, job_id: str | None = None) -> list[dict[str, Any]]:
 
 SYNC_FIELDS = (
     "id", "action", "title", "job", "started", "ended", "exit_code",
-    "stopped", "headline", "tone", "task_refs", "task_attempts", "machine",
+    "stopped", "stop_reason", "stop_requested_at", "resumable_action", "partial",
+    "progress", "headline", "tone", "task_refs", "task_attempts", "machine",
 )
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 

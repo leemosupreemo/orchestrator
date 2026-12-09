@@ -95,12 +95,26 @@ class StopLifecycleBackendTests(unittest.TestCase):
         self.assertEqual(paused_plan["next"], {"action": "revise", "label": "Resume planning"})
         self.assertNotIn("Saved work is available", paused_plan["reason"])
 
-        paused_verify = srv.job_state({
-            "job_id": "j4",
-            "status": "verifying",
-            "paused_by_user": {"at": 1700000000.0, "action": "debug", "reason": "user"},
+        paused_new_job = srv.job_state({
+            "job_id": "j3b",
+            "status": "planning",
+            "paused_by_user": {"at": 1700000000.0, "action": "new_job", "reason": "user"},
         })
-        self.assertEqual(paused_verify["next"], {"action": "debug", "label": "Resume verification"})
+        self.assertEqual(paused_new_job["next"], {"action": "revise", "label": "Resume planning"})
+
+        paused_debug = srv.job_state({
+            "job_id": "j4",
+            "status": "debugging",
+            "paused_by_user": {"at": 1700000000.0, "action": "debug", "params": {"feedback": "keep"}, "reason": "user"},
+        })
+        self.assertEqual(paused_debug["next"], {"action": "debug", "label": "Resume debugging", "params": {"feedback": "keep"}})
+
+        paused_verify = srv.job_state({
+            "job_id": "j4b",
+            "status": "verifying",
+            "paused_by_user": {"at": 1700000000.0, "action": "visual_check", "reason": "user"},
+        })
+        self.assertEqual(paused_verify["next"], {"action": "visual_check", "label": "Resume verification"})
 
         interrupted = srv.job_state({
             "job_id": "j5",
@@ -228,6 +242,76 @@ console.log(html);
         self.assertIn("1/2 tasks", html)
         self.assertIn("#i-pause", html)
         self.assertNotIn("banner failed", html)
+
+    def test_run_status_reads_api_summary_state_and_update_run_status_excludes_stopped_from_run_failed(self) -> None:
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const appSrc = fs.readFileSync(process.argv[1], 'utf8');
+const rpvSrc = fs.readFileSync(process.argv[2], 'utf8');
+
+const ctx = {
+  window: {}, globalThis: {},
+  esc: (s) => String(s ?? ''),
+  act: (a, p) => `data-action="${a}" data-params='${JSON.stringify(p || {})}'`,
+  stoppingRuns: new Set(),
+  planMade: () => false,
+};
+vm.createContext(ctx);
+vm.runInContext(rpvSrc, ctx);
+ctx.RunProgressView = ctx.window.RunProgressView;
+const fnStart = appSrc.indexOf('function runStatus(');
+const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
+vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
+
+const html = ctx.runStatus(
+  { id: 'run-api', action: 'new_job', job: 'job-plan', running: false, stopped: true, stop_reason: 'user' },
+  null,
+  { summary: { state: { label: 'Paused by you', reason: 'Planning paused.', next: { action: 'revise', label: 'Resume planning', params: { change: 'keep' } } } } }
+);
+const updateFn = appSrc.slice(appSrc.indexOf('function updateRunStatus('), appSrc.indexOf('function updateRunStatus(') + 1200);
+console.log(JSON.stringify({ html, hasStoppedGuard: updateFn.includes('r.exit_code !== 0 && !r.stopped') }));
+"""
+        proc = subprocess.run(["node", "-e", script, str(APP_JS), str(RUN_PROGRESS_JS)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        out = json.loads(proc.stdout)
+        self.assertIn("Resume planning", out["html"])
+        self.assertIn("Planning paused.", out["html"])
+        self.assertTrue(out["hasStoppedGuard"])
+
+    def test_sync_payload_includes_stop_metadata_and_parts_tick_skips_paused_jobs(self) -> None:
+        payload = job_runs._clean_sync_run({
+            "id": "20261208-181400-abc123",
+            "action": "execute",
+            "job": "j1",
+            "stopped": True,
+            "stop_reason": "user",
+            "stop_requested_at": 1700000000.0,
+            "partial": True,
+            "progress": {"percent": 40},
+        })
+        self.assertEqual(payload["stop_reason"], "user")
+        self.assertEqual(payload["stop_requested_at"], 1700000000.0)
+        self.assertTrue(payload["partial"])
+        self.assertEqual(payload["progress"]["percent"], 40)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = root / ".orchestrator" / "jobs"
+            jobs.mkdir(parents=True)
+            (jobs / "parent.json").write_text(json.dumps({
+                "job_id": "parent", "title": "Parent", "status": "decomposed",
+                "outcome": {"parts": ["p1"]}, "parts": ["p1"],
+            }), encoding="utf-8")
+            (jobs / "p1.json").write_text(json.dumps({
+                "job_id": "p1", "title": "Part 1", "status": "backlog",
+                "part_of": {"id": "parent", "number": 1},
+                "paused_by_user": {"at": 1.0, "reason": "user"},
+            }), encoding="utf-8")
+            import types
+            fake_server = types.SimpleNamespace(root=root, sessions=srv.SessionManager(), _publishing_jobs=set())
+            started = srv.UIServer.parts_tick(fake_server)
+            self.assertEqual(started, [])
 
 
 if __name__ == "__main__":

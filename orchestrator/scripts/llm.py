@@ -379,6 +379,9 @@ def _invalidate_stale_entries(
                 continue
             kept.append(item)
         elif isinstance(item, str) and item.strip():
+            ev_files = {str(f) for f in _FILE_PATH_RE.findall(item) if str(f).strip()}
+            if ev_files & dirty_files:
+                continue
             kept.append(item)
     return kept
 
@@ -938,10 +941,11 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             s = raw_ln.strip()
             if not s:
                 return False
+            if s.startswith(("{", "[", "mcp:", "[progress]", "[task-run]", "[task-attempt]", "[spec]")):
+                return True
             return bool(re.match(
-                r"^(?:mcp:|Running:|Running\s|Updated\s|Created\s|Edited\s|Deleted\s|Reading\s|Searching\s|\[progress\]|\$\s|PASS\b|FAIL\b|error:|warning:)",
+                r"^(?:Running:|Updated\s|Created\s|Edited\s|Deleted\s|\$\s|PASS\b|FAIL\b|error:)",
                 s,
-                re.I,
             ))
 
         def _capture_chunk(chunk: str | None) -> None:
@@ -1502,9 +1506,16 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
         if from_stdout:
             stdout_chunks.append(line)
             s_out = line.strip()
-            if s_out:
-                last_meaningful_activity = now_mono
-                if s_out.startswith(("{", "}", "[", "]", "mcp:", "Running:", "Updated ", "Created ", "Edited ", "[progress]")):
+            is_spinner_out = bool(re.match(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Thinking|Working|Waiting)|^Ctrl-C to (?:abort|cancel)", s_out))
+            is_structured_out = s_out.startswith(("{", "}", "[", "]", "mcp:", "[progress]", "[task-run]", "[task-attempt]", "[spec]", "Running:", "Updated ", "Created ", "Edited "))
+            if s_out and not is_spinner_out:
+                if is_structured_out or s_out not in recent_stderr:
+                    if not is_structured_out:
+                        recent_stderr.append(s_out)
+                        if len(recent_stderr) > 8:
+                            recent_stderr.pop(0)
+                    last_meaningful_activity = now_mono
+                if is_structured_out:
                     productive_events += 1
             indicator.label = f"Generating ({len(stdout_chunks)} lines received)"
             if len(stdout_chunks) % 15 == 0:

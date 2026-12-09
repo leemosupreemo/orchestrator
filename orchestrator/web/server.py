@@ -317,6 +317,7 @@ class PtySession:
         self.cwd = cwd
         self.job_id: str | None = None
         self.job_title = ""  # what the run page names the job by: its title, not an ID like "job-1"
+        self.action_params: dict[str, Any] | None = None
         self.result_job: str | None = None
         self.replaced_job = None  # a waiting epic job this run's planning swapped for the planned one
         self.started = time.time()
@@ -449,6 +450,7 @@ class PtySession:
                             "requested_at": self.stop_requested_at or self.ended,
                             "run_id": self.id,
                             "action": self.action,
+                            **({"params": self.action_params} if isinstance(self.action_params, dict) and self.action_params else {}),
                             "reason": "user",
                         }
                         return cur
@@ -609,6 +611,7 @@ class PtySession:
                             "requested_at": self.stop_requested_at,
                             "run_id": self.id,
                             "action": self.action,
+                            **({"params": self.action_params} if isinstance(self.action_params, dict) and self.action_params else {}),
                             "reason": "user",
                         }
                         return cur
@@ -1258,11 +1261,15 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
         total = len(tasks)
         paused_action = str(paused_meta.get("action") or "")
+        paused_params = paused_meta.get("params") if isinstance(paused_meta.get("params"), dict) else None
         if paused_action in {"new_job", "fix", "revise", "answer", "plan_epic", "splinter"} or status in {"planning", "awaiting-plan"}:
-            resume_action = "answer" if job.get("human_clarification_question") else ("revise" if job.get("plan") else "execute")
+            resume_action = "answer" if job.get("human_clarification_question") else "revise"
             resume_label = "Resume planning"
-        elif paused_action in {"debug", "visual_check", "ux_review_job"} or status in {"debugging", "verifying"}:
-            resume_action = paused_action if paused_action in {"debug", "visual_check", "ux_review_job"} else "debug"
+        elif paused_action == "debug" or status == "debugging":
+            resume_action = "debug"
+            resume_label = "Resume debugging"
+        elif paused_action in {"visual_check", "ux_review_job"} or status == "verifying":
+            resume_action = paused_action if paused_action in {"visual_check", "ux_review_job"} else "visual_check"
             resume_label = "Resume verification"
         else:
             resume_action = "resume"
@@ -1276,7 +1283,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         else:
             prog = ""
         saved_note = "Saved work is available when you resume." if has_saved else "Resume when you're ready to continue."
-        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label)
+        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=paused_params)
         res["paused_by_user"] = paused_meta
         return res
 
@@ -1317,10 +1324,20 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if suggestions:
                 full_detail_parts.append(f"Suggestions: {'; '.join(suggestions)}")
             full_detail = " · ".join(p for p in full_detail_parts if p) or detail
-            summary = (
-                "The plan needs updates to address the architect's review findings before building. "
-                "Orchestrator can revise it while preserving your original requirements."
-            )
+            unmet_hint = (suggestions[0] if suggestions else (risks[0] if risks else "")).strip()
+            if unmet_hint:
+                unmet_clean = unmet_hint.rstrip(". ")
+                if len(unmet_clean) > 120:
+                    unmet_clean = unmet_clean[:119].rsplit(" ", 1)[0] + "…"
+                summary = (
+                    f"The plan needs updates ({unmet_clean}). "
+                    "Orchestrator can revise it while preserving your original requirements."
+                )
+            else:
+                summary = (
+                    "The plan needs updates to address the architect's review findings before building. "
+                    "Orchestrator can revise it while preserving your original requirements."
+                )
             base = state(
                 "needs_you", "attention", "Plan needs correction",
                 summary, "revise", "Fix plan",
@@ -8897,6 +8914,8 @@ class UIServer(ThreadingHTTPServer):
                     parent = find(parent_id)
                 except UIError:
                     pass
+            if parent and isinstance(parent.get("paused_by_user"), dict):
+                continue
             if parent and oversight.checkpoint_due(parent, find, root=root):
                 # parts finished since the last look: the architect checks them before more are planned on top (slice 3)
                 try:
@@ -8916,7 +8935,7 @@ class UIServer(ThreadingHTTPServer):
                     return started
                 path = jobs_dir(root) / f"{part_id}.json"
                 part = read_json_file(path) if path.is_file() else {}
-                if part.get("status") != "backlog":
+                if part.get("status") != "backlog" or isinstance(part.get("paused_by_user"), dict):
                     continue
                 update_job_file(path, lambda cur: {**cur, "planning_since": time.time(), "auto_planned": True} if cur.get("status") == "backlog" else cur)
                 try:
@@ -12201,6 +12220,7 @@ class UIHandler(BaseHTTPRequestHandler):
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
+            session.action_params = {k: v for k, v in params.items() if k != "job"} or None
         if job_id and not side and key not in ("delete_job", "discard", "export_job"):
             try:
                 jpath = resolve_job_path(root, job_id)

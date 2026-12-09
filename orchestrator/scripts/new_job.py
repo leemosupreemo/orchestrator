@@ -729,7 +729,8 @@ def run_targeted_or_full_correction(
                         if r.get("state") == "unowned"
                     ]
                 except Exception:
-                    remaining_unowned = []
+                    # Fail closed: if requirement ownership cannot be validated, escalate rather than accepting.
+                    remaining_unowned = ["validation_error"]
             if remaining_tc or remaining_unowned:
                 escalate = True
                 why = []
@@ -1336,6 +1337,9 @@ def main(args_override: list[str] | None = None) -> None:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base
 
+            # If re-planning purely to incorporate Senior Architect verification suggestions on Pass B tasks, reuse Pass A spec.
+            reuse_existing_spec = bool(use_two_pass and existing_job and args.architect_round > 1 and isinstance(existing_job.get("spec"), dict))
+
             # Include a compact, pruned workspace file list so planners stay scoped to the active workspace.
             if "Workspace files" not in extra_input and not reuse_existing_spec:
                 try:
@@ -1345,8 +1349,6 @@ def main(args_override: list[str] | None = None) -> None:
                 except Exception:
                     pass
 
-            # If re-planning purely to incorporate Senior Architect verification suggestions on Pass B tasks, reuse Pass A spec.
-            reuse_existing_spec = bool(use_two_pass and existing_job and args.architect_round > 1 and isinstance(existing_job.get("spec"), dict))
             if reuse_existing_spec:
                 spec = dict(existing_job["spec"])
                 risk_result = risk_engine.evaluate(spec, root=ROOT)
@@ -1748,7 +1750,22 @@ def main(args_override: list[str] | None = None) -> None:
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
                     verification = verify_plan(plan, architect_round)
-                    while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < oversight.MAX_ROUNDS:
+                    max_auto_rounds = oversight.MAX_ROUNDS + 1
+                    while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < max_auto_rounds:
+                        # Distinguish genuine human decisions from correctable technical deficiencies.
+                        v_text = " ".join([
+                            str(verification.get("comments") or ""),
+                            *(str(x) for x in (verification.get("risks_identified") or [])),
+                        ])
+                        needs_human_decision = bool(re.search(
+                            r"\b(?:ask the user|confirm with (?:the )?user|human decision|requires user input|clarify with (?:the )?user)\b",
+                            v_text,
+                            re.I,
+                        ))
+                        if needs_human_decision:
+                            break
+                        prev_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
+                        prev_comments = str(verification.get("comments") or "").strip()
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                         revised = revise_for_architect(verification)
                         if not revised:
@@ -1757,6 +1774,11 @@ def main(args_override: list[str] | None = None) -> None:
                         verification = None  # invalidate previous verification when plan changes
                         architect_round += 1
                         verification = verify_plan(plan, architect_round)
+                        new_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
+                        new_comments = str(verification.get("comments") or "").strip()
+                        # Stop bounded extra recovery if no measurable progress was made after standard MAX_ROUNDS.
+                        if architect_round >= oversight.MAX_ROUNDS and new_issues >= prev_issues and new_comments == prev_comments:
+                            break
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,

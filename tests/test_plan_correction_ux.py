@@ -225,6 +225,76 @@ class CheckpointAndEscalationTests(unittest.TestCase):
         self.assertEqual(len(sessions), 2)
         self.assertEqual(updated_plan["stories"][0]["requirements"], ["REQ-1"])
 
+    def test_targeted_correction_fails_closed_when_ownership_validation_errors(self) -> None:
+        plan = {
+            "title": "Feature",
+            "stories": [{"id": "s1", "title": "S1", "requirements": []}],
+            "tasks": [{"title": "Do work", "likely_files": ["a.py"]}],
+            "test_cases": [],
+        }
+        spec = {"functional_requirements": [{"id": "REQ-1", "text": "Must own REQ-1"}]}
+        calls: list[str] = []
+
+        def fake_run_llm(model, prompt, **kwargs):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return json.dumps({"stories": [{"id": "s1", "title": "S1", "requirements": []}]}), "gpt-5.4", "s1"
+            return json.dumps({
+                "title": "Feature",
+                "stories": [{"id": "s1", "title": "S1", "requirements": ["REQ-1"]}],
+                "tasks": [{"title": "Do work", "likely_files": ["a.py"]}],
+                "test_cases": [],
+            }), "gpt-5.4", "s2"
+
+        with mock.patch("orchestrator.job_parts.preview", side_effect=RuntimeError("preview failure")):
+            updated_plan, _raw, _model, sessions = new_job_mod.run_targeted_or_full_correction(
+                plan=plan,
+                llm_output=json.dumps(plan),
+                spec=spec,
+                risk_result={},
+                prompt_template="TEMPLATE",
+                raw_input_text="REQ-1",
+                extra_input="",
+                planner="gpt-5.4",
+                actual_planner="gpt-5.4",
+                allowed_models=["gpt-5.4"],
+                job_type="feature",
+                active_job_id="draft-x",
+                title_input="Feature",
+                tc_problems=[],
+                slice_problems=[],
+                size_reasons=[],
+                unowned_reqs=[{"id": "REQ-1", "text": "Must own REQ-1"}],
+                replan_blocks=["Unowned requirements: REQ-1"],
+                strict_plan_check=lambda _p: "",
+                run_llm_fn=fake_run_llm,
+            )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(sessions), 2)
+        self.assertEqual(updated_plan["stories"][0]["requirements"], ["REQ-1"])
+
+    def test_reuse_existing_spec_initialized_before_workspace_files_in_new_job(self) -> None:
+        src = (SCRIPTS_DIR / "new_job.py").read_text(encoding="utf-8")
+        idx_reuse = src.index("reuse_existing_spec = bool(")
+        idx_ws = src.index('if "Workspace files" not in extra_input and not reuse_existing_spec:')
+        self.assertLess(idx_reuse, idx_ws)
+
+        # Verify both new-job planning and existing-plan revision expressions evaluate without NameError/UnboundLocalError.
+        for use_two_pass, existing_job, architect_round in [
+            (True, None, 1),
+            (True, {"spec": {"functional_requirements": []}}, 2),
+        ]:
+            reuse_existing_spec = bool(use_two_pass and existing_job and architect_round > 1 and isinstance(existing_job.get("spec"), dict))
+            extra_input = ""
+            if "Workspace files" not in extra_input and not reuse_existing_spec:
+                extra_input += "\n\nWorkspace files (active workspace only):\n- orchestrator/scripts/new_job.py"
+            if architect_round == 1:
+                self.assertFalse(reuse_existing_spec)
+                self.assertIn("Workspace files", extra_input)
+            else:
+                self.assertTrue(reuse_existing_spec)
+                self.assertEqual(extra_input, "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19552,11 +19552,14 @@ function runStatus(r, vc = null, jobData = null) {
   }
   if (!r.running && (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130)) {
     const target = r.result_job || r.job;
-    const backendNext = jobData?.state?.next || null;
+    const cachedJob = !jobData && target && typeof runStatus !== "undefined" ? runStatus._jobCache?.get(target) : null;
+    const effectiveJobData = jobData || cachedJob || null;
+    const backendState = effectiveJobData?.state || effectiveJobData?.summary?.state || null;
+    const backendNext = backendState?.next || null;
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
     const planningActions = new Set(["new_job", "fix", "revise", "answer", "plan_epic", "splinter"]);
     const buildActions = new Set(["execute", "resume", "schedule"]);
-    const verifyActions = new Set(["debug", "visual_check", "ux_review_job"]);
+    const verifyActions = new Set(["visual_check", "ux_review_job"]);
     let resumeBtn = "";
     let restartNote = "";
     if (planMade(r) && target) {
@@ -19564,12 +19567,12 @@ function runStatus(r, vc = null, jobData = null) {
     } else if (target && backendNext?.action) {
       resumeBtn = `<button type="button" class="btn small primary" ${act(backendNext.action, { job: target, ...(backendNext.params || {}) })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(backendNext.label)}</button>`;
     } else if (target) {
-      const label = planningActions.has(r.action) ? "Resume planning" : verifyActions.has(r.action) ? "Resume verification" : buildActions.has(r.action) ? "Resume job" : "Run again";
-      const actName = planningActions.has(r.action) ? r.action : verifyActions.has(r.action) ? r.action : "resume";
+      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : buildActions.has(r.action) ? "Resume job" : "Run again";
+      const actName = planningActions.has(r.action) ? "revise" : (r.action === "debug" || verifyActions.has(r.action)) ? r.action : "resume";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(actName, { job: target })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
-      const label = planningActions.has(r.action) ? "Resume planning" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
+      const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     }
@@ -19577,8 +19580,8 @@ function runStatus(r, vc = null, jobData = null) {
     const actions = (resumeBtn || backBtn) ? `<div class="row gap-8">${resumeBtn}${backBtn}</div>` : "";
     const stoppedAt = r.ended || r.stop_requested_at;
     const when = stoppedAt ? ` · Stopped at ${esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}` : "";
-    const heading = r.stop_reason === "user" || jobData?.state?.label === "Paused by you" ? "Paused by you" : "Stopped";
-    const summaryLine = jobData?.state?.reason || restartNote || (r.result?.partial ? "Progress so far is preserved." : "");
+    const heading = r.stop_reason === "user" || backendState?.label === "Paused by you" ? "Paused by you" : "Stopped";
+    const summaryLine = backendState?.reason || restartNote || (r.result?.partial ? "Progress so far is preserved." : "");
     const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails(r, esc) : "";
     return `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pause"/></svg><strong>${esc(heading)}</strong><span class="muted">${when}</span></div>${summaryLine ? `<p>${esc(summaryLine)}</p>` : ""}${details}${actions}</div></div>`;
   }
@@ -20358,15 +20361,30 @@ function updateRunStatus(r) {
       }
       return;
     }
-    const signature = JSON.stringify([r.running, r.exit_code, r.progress, r.summary, r.title, r.error_summary, r.last_line, r.result]);
+    const targetJob = r.result_job || r.job;
+    const cachedJob = targetJob ? runStatus._jobCache?.get(targetJob) : null;
+    const signature = JSON.stringify([r.running, r.exit_code, r.stopped, r.stop_reason, r.progress, r.summary, r.title, r.error_summary, r.last_line, r.result, cachedJob?.summary?.state]);
     if (container.runStatusSignature !== signature) {
-      container.innerHTML = runStatus(r);
+      container.innerHTML = runStatus(r, null, cachedJob);
       container.runStatusSignature = signature;
       wireRunGuidance(container);
       void refreshRunPlanReview(r);
-      if (r.exit_code !== 0) {
+      if (r.exit_code !== 0 && !r.stopped) {
         $("#term-wrap")?.classList?.add("run-failed");
         if (typeof document !== "undefined") document.body?.classList?.add("run-failed");
+      } else if (r.stopped) {
+        $("#term-wrap")?.classList?.remove("run-failed");
+        if (typeof document !== "undefined") document.body?.classList?.remove("run-failed");
+      }
+      if (targetJob && r.stopped && !container._jobRefreshPending) {
+        container._jobRefreshPending = true;
+        api(`jobs/${encodeURIComponent(targetJob)}`).then((fresh) => {
+          if (fresh) {
+            (runStatus._jobCache ||= new Map()).set(targetJob, fresh);
+            container.innerHTML = runStatus(r, null, fresh);
+            wireRunGuidance(container);
+          }
+        }).catch(() => {}).finally(() => { container._jobRefreshPending = false; });
       }
       if ($("#keybar")) $("#keybar").hidden = true;
       if ($("#term-input")) $("#term-input").hidden = true;
@@ -20504,8 +20522,8 @@ async function finishRunStatus(run) {
   hydrateAuthImages(container);
   wireImagePreviews(container);
   wireRunGuidance(container);
-  if (run.exit_code !== 0) {
-    if (!run.stopped) reportRunError(run);
+  if (run.exit_code !== 0 && !run.stopped) {
+    reportRunError(run);
     $("#term-wrap")?.classList?.add("run-failed");
     if (typeof document !== "undefined") document.body?.classList?.add("run-failed");
   }
@@ -20664,6 +20682,7 @@ pages.run = async ([id]) => {
       ])
     : [null, null];
   if (family) (runHeader.families ||= new Map()).set(run.id, family);
+  if (familyOf && jobData) (runStatus._jobCache ||= new Map()).set(familyOf, jobData);
   const runJob = jobData?.job || null;
   const runSummary = jobData?.summary || (typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === familyOf) : null) || null;
   const runTasks = Array.isArray(runJob?.plan?.tasks) ? runJob.plan.tasks : [];
@@ -21163,7 +21182,7 @@ function attachTerminal(id) {
 
   const currentRun = state.runs.find((r) => r.id === id);
   if (currentRun && !currentRun.running) {
-    if (currentRun.exit_code !== 0) {
+    if (currentRun.exit_code !== 0 && !currentRun.stopped) {
       termWrap?.classList.add("run-failed");
       document.body.classList.add("run-failed");
     }
@@ -21255,7 +21274,7 @@ function attachTerminal(id) {
       run = state.runs.find((r) => r.id === id);
     }
     if (!run || current.page !== "run" || current.args[0] !== id) return;
-    if (run.exit_code !== 0) {
+    if (run.exit_code !== 0 && !run.stopped) {
       termWrap?.classList.add("run-failed");
       document.body.classList.add("run-failed");
     }
