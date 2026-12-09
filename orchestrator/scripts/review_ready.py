@@ -192,6 +192,50 @@ def quality_block(job: dict, commit: str) -> str:
     return f"\nQuality gate ({quality_gate.summary(gate)}):\n" + ("\n".join(lines) or "- nothing new") + "\n"
 
 
+def select_pending_criteria(
+    job: dict[str, Any] | None,
+    expected: list[dict[str, Any]],
+    commit: str,
+    reviewed_tree: str = "",
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Return `(reusable_met_by_id, pending_criteria)` reusing evidence ONLY when ID, text, commit, and tree match."""
+    from orchestrator import acceptance
+    expected_by_id = {
+        str(c.get("id") or "").strip(): acceptance._text(c.get("text"), max_chars=None).lower()
+        for c in expected
+        if isinstance(c, dict) and c.get("id")
+    }
+    reusable: dict[str, dict[str, Any]] = {}
+    if isinstance(job, dict) and isinstance(job.get("outcome_verification"), list):
+        for rec in job["outcome_verification"]:
+            if not isinstance(rec, dict):
+                continue
+            rid = str(rec.get("id") or "").strip()
+            rtxt = acceptance._text(rec.get("text"), max_chars=None).lower()
+            if (
+                rid
+                and rid in expected_by_id
+                and rtxt == expected_by_id[rid]
+                and rec.get("status") == "met"
+                and rec.get("evidence_kind") == "observed"
+                and rec.get("reviewed_commit") == commit
+                and (not reviewed_tree or not rec.get("reviewed_tree") or rec.get("reviewed_tree") == reviewed_tree)
+            ):
+                reusable[rid] = rec
+    pending = [c for c in expected if not isinstance(c, dict) or str(c.get("id") or "").strip() not in reusable]
+    return reusable, pending
+
+
+def _format_criteria_block(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return ""
+    lines = [f"- [{c['id']}] {'[asked for by the person] ' if c.get('person') else ''}{c['text']}" for c in items]
+    return (
+        "Acceptance criteria for this job. The work is only done when the change itself meets each one; passing tests "
+        "does not satisfy them:\n" + "\n".join(lines) + "\n"
+    )
+
+
 def stamp(job: dict, commit: str) -> dict[str, Any]:
     """What a review is bound to: the commit it read and the criteria it judged (oversight.review_current checks both)."""
     from orchestrator import oversight
@@ -512,10 +556,18 @@ def main() -> None:
     if ux_findings:
         ux_lines = [f"- [{f.get('item')}] {f.get('screen')}: {f.get('finding') or ''} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
         ux_block = "\nUX Review Violations (correctable, evidence-backed):\n" + "\n".join(ux_lines) + "\n"
+    expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
+    prior_valid_ov, pending_expected = select_pending_criteria(
+        job if isinstance(job, dict) else None,
+        expected,
+        commit,
+        str(reviewed.get("reviewed_tree") or ""),
+    )
+    ac_block_for_prompt = _format_criteria_block(pending_expected) if prior_valid_ov else acceptance.block(job, limit=None)
     head = f"""{reviewer_prompt}
 {prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
-{acceptance.block(job, limit=None)}{warnings_block}{ux_block}{quality_block(job, commit)}
+{ac_block_for_prompt}{warnings_block}{ux_block}{quality_block(job, commit)}
 PR metadata:
 {pr_json}
 """
@@ -554,11 +606,10 @@ PR metadata:
     except Exception as e:
         print(f"❌ Review failed: {e}")
         sys.exit(1)
-    expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
     if len(reviews) == 1:
         review = verdict_text = reviews[0]
     else:
-        verdict_text = merge_reviews(reviews, expected or None)
+        verdict_text = merge_reviews(reviews, pending_expected or None)
         review = verdict_text + "".join(f"\n---\n\n# Section {n} of {len(reviews)}\n\n{r}\n" for n, r in enumerate(reviews, 1))
     if unreviewed:
         review = (f"> Not reviewed in full: {', '.join(unreviewed[:20])}\n\n"
@@ -569,18 +620,6 @@ PR metadata:
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    prior_valid_ov: dict[str, dict[str, Any]] = {}
-    if isinstance(job, dict) and isinstance(job.get("outcome_verification"), list):
-        for rec in job["outcome_verification"]:
-            if (
-                isinstance(rec, dict)
-                and rec.get("status") == "met"
-                and rec.get("evidence_kind") == "observed"
-                and rec.get("reviewed_commit") == commit
-                and rec.get("id")
-            ):
-                prior_valid_ov[str(rec["id"])] = rec
-    pending_expected = [c for c in expected if not isinstance(c, dict) or str(c.get("id") or "") not in prior_valid_ov]
     obs_artifacts = set(diff_files) | set(acceptance.changed_files(job) if isinstance(job, dict) else [])
     for p in ((job or {}).get("output_digests") or {}):
         obs_artifacts.add(str(p))
@@ -596,8 +635,8 @@ PR metadata:
     outcome = parse_review_outcome(
         verdict_text,
         expected_criteria=pending_expected or None,
-        observed_artifacts=obs_artifacts if obs_artifacts else None,
-        verified_tests=ver_tests if ver_tests else None,
+        observed_artifacts=obs_artifacts,
+        verified_tests=ver_tests,
         test_passed=test_ok,
     )
     if prior_valid_ov:
@@ -623,8 +662,11 @@ PR metadata:
         job["actual_reviewer_used"] = actual_reviewer
         ov_list = outcome.get("outcome_verification") or []
         for rec in ov_list:
-            if isinstance(rec, dict) and reviewed.get("reviewed_commit"):
-                rec.setdefault("reviewed_commit", reviewed["reviewed_commit"])
+            if isinstance(rec, dict):
+                if reviewed.get("reviewed_commit"):
+                    rec.setdefault("reviewed_commit", reviewed["reviewed_commit"])
+                if reviewed.get("reviewed_tree"):
+                    rec.setdefault("reviewed_tree", reviewed["reviewed_tree"])
         job["outcome_verification"] = ov_list
         job["review_outcome"] = {
             **outcome,

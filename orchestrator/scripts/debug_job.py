@@ -239,17 +239,21 @@ def run_debug_iteration(
     safety_ceiling = max_iterations if max_iterations is not None else 30
 
     if not human_steered:
-        can_dbg, dbg_why = can_attempt_correction(job, kind="debug")
-        if not can_dbg:
-            reason = f"Shared corrective budget exhausted: {dbg_why}"
-            print(f"\n⚠️  {reason}", flush=True)
-            job["status"] = "human-needed"
-            job["debug_phase"] = "paused"
-            job["debug_pause_reason"] = reason
-            job["last_error"] = reason
-            write_json(job_path, job)
-            return
+        cb = job.get("correction_budget") if isinstance(job.get("correction_budget"), dict) else {}
+        if not isinstance(cb.get("active_attempt"), dict):
+            can_dbg, dbg_why = can_attempt_correction(job, kind="debug")
+            if not can_dbg:
+                reason = f"Shared corrective budget exhausted: {dbg_why}"
+                print(f"\n⚠️  {reason}", flush=True)
+                job["status"] = "human-needed"
+                job["debug_phase"] = "paused"
+                job["debug_pause_reason"] = reason
+                job["last_error"] = reason
+                write_json(job_path, job)
+                return
+        # Participates in active_attempt if already authorized, or starts one logical attempt once.
         start_correction_attempt(job, kind="debug", failing_tests=list(test_summary.get("failing_tests") or []))
+        write_json(job_path, job)
 
     if not (human_steered and was_paused) and (convergence["is_stuck"] or (job["iteration"] >= safety_ceiling and convergence["health"] != "converging")):
         if convergence["is_stuck"]:

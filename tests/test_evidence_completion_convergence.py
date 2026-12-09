@@ -179,6 +179,7 @@ Approve
         can_v, _ = common.can_attempt_correction(job, kind="verification")
         self.assertTrue(can_v)
         common.start_correction_attempt(job, kind="verification", unmet_ids=["FR-1"], verified_ids=[])
+        common.record_correction_iteration(job, kind="verification", unmet_ids=["FR-1"], verified_ids=[])
         self.assertEqual(job["correction_budget"]["verification_retries"], 1)
         self.assertEqual(job["correction_budget"]["correction_attempts"], 0)
         can_v2, _ = common.can_attempt_correction(job, kind="verification")
@@ -302,6 +303,98 @@ Approve
         living_spec.apply_user_scope_amendment(job, drifted_spec, summary="Fix failing tests during automated correction")
         violations = living_spec.validate_replan_invariants(job["spec"], {"summary": "OAuth", "tasks": [{"title": "OAuth"}]}, drifted_spec, job=job)
         self.assertTrue(any("FR-2" in v for v in violations), violations)
+
+    def test_14_worker_authorized_correction_enters_debugging_without_double_charge_or_reject(self):
+        import common
+
+        # Even on attempt #3 (total_attempts reaches 3 when started), debugging joins the same active_attempt.
+        job = {
+            "job_id": "j-ev-14",
+            "correction_budget": {"verification_retries": 0, "correction_attempts": 2, "total_attempts": 2, "history": [
+                {"kind": "implementation", "is_baseline": False, "unmet_ids": ["FR-1", "FR-2", "FR-3"], "blocking_ids": [], "failing_tests": [], "verified_ids": [], "progressed": True},
+            ]},
+        }
+        self.assertTrue(common.can_attempt_correction(job, kind="implementation")[0])
+        common.start_correction_attempt(job, kind="implementation", unmet_ids=["FR-2", "FR-3"], verified_ids=["FR-1"])
+        self.assertEqual(job["correction_budget"]["total_attempts"], 3)
+        self.assertIsNotNone(job["correction_budget"]["active_attempt"])
+
+        # Debugging stage participates in the same authorized attempt without being rejected at total_attempts==3 or charged twice.
+        self.assertTrue(common.can_attempt_correction(job, kind="debug")[0])
+        common.start_correction_attempt(job, kind="debug", failing_tests=["test_x"])
+        self.assertEqual(job["correction_budget"]["total_attempts"], 3)
+        self.assertIn("debug", job["correction_budget"]["active_attempt"]["stages"])
+
+        # Resource interruption during active_attempt preserves active_attempt & budget on resume.
+        common.record_correction_iteration(job, kind="implementation", resource_interrupted=True)
+        self.assertIsNotNone(job["correction_budget"]["active_attempt"])
+        self.assertEqual(job["correction_budget"]["active_attempt"]["resumed_count"], 1)
+        self.assertEqual(job["correction_budget"]["total_attempts"], 3)
+
+        # Post-correction evaluation clears active_attempt and records convergence.
+        res = common.record_correction_iteration(job, kind="implementation", unmet_ids=[], verified_ids=["FR-1", "FR-2", "FR-3"])
+        self.assertTrue(res["progressed"])
+        self.assertIsNone(job["correction_budget"]["active_attempt"])
+
+    def test_15_requirement_wording_change_and_empty_observed_evidence_and_keep_original_answer(self):
+        from orchestrator import acceptance, living_spec
+        from orchestrator.scripts import job_actions, review_ready
+
+        # 1. Empty observed_artifacts + empty verified_tests cannot validate fabricated test/file claims.
+        expected = [{"id": "FR-1", "text": "Sync offline data"}]
+        fab_md = """## Blockers
+None
+
+## Acceptance criteria
+- FR-1: Sync offline data — MET (verified by test_sync_offline in sync.py:44)
+
+## Verdict
+Approve
+"""
+        fab_out = review_ready.parse_review_outcome(
+            fab_md, expected_criteria=expected, observed_artifacts=set(), verified_tests=set(), test_passed=True,
+        )
+        self.assertTrue(fab_out["missing_evidence"])
+        self.assertEqual(fab_out["outcome_verification"][0]["status"], "unverified")
+
+        # 2. Changing requirement wording invalidates prior observed evidence even on the exact same Git commit/tree.
+        job = {
+            "job_id": "j-ev-15",
+            "status": "review-needed",
+            "raw_input": "Sync offline data and encrypt it.",
+            "spec": {"functional_requirements": [{"id": "FR-1", "text": "Sync offline data and encrypt it", "provenance": "explicit"}]},
+            "review_outcome": {"verdict": "approve", "reviewed_commit": "same-commit", "reviewed_tree": "same-tree"},
+            "outcome_verification": [{
+                "id": "FR-1", "text": "Sync offline data", "status": "met",
+                "evidence": "verified by test_sync.py:10", "evidence_kind": "observed",
+                "reviewed_commit": "same-commit", "reviewed_tree": "same-tree",
+            }],
+        }
+        living_spec.ensure_intent_baseline(job)
+        reusable, pending = review_ready.select_pending_criteria(
+            job, acceptance.criteria(job, limit=None), "same-commit", "same-tree",
+        )
+        self.assertEqual(reusable, {})
+        self.assertEqual([c["id"] for c in pending], ["FR-1"])
+        gaps = acceptance.missing_completion_evidence(job, head="same-commit")
+        self.assertTrue(any("wording changed" in g for g in gaps), gaps)
+
+        # 3. Answering "keep the original requirements" cannot authorize their removal.
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-keep.json"
+            jpath.write_text(json.dumps({
+                "job_id": "j-keep",
+                "status": "human-needed",
+                "human_clarification_question": "Confirm whether to change FR-2 or keep the original acceptance criteria.",
+                "plan": {"replan_violations": ["Approved requirement FR-2 was dropped during replanning."]},
+            }), encoding="utf-8")
+            with patch.object(job_actions, "run_script", return_value=0), \
+                 patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0):
+                rc = job_actions.answer(jpath, "Please keep the original requirements and do not drop FR-2.")
+            self.assertEqual(rc, 0)
+            saved = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertFalse(saved.get("user_scope_amendment_pending"))
+            self.assertFalse(saved.get("confirmed_scope_ids"))
 
 
 if __name__ == "__main__":

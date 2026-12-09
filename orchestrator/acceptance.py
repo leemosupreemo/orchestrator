@@ -283,6 +283,8 @@ def missing_completion_evidence(
         rec = by_id.get(rid) or by_text.get(rtxt)
         if not rec:
             gaps.append(f"Requirement {rid or req.get('text')} has no verification record.")
+        elif rtxt and _text(rec.get("text"), max_chars=None).lower() != rtxt:
+            gaps.append(f"Requirement {rid or req.get('text')} wording changed after verification.")
         elif str(rec.get("status") or "").lower() != "met":
             gaps.append(f"Requirement {rid or req.get('text')} is {rec.get('status') or 'unverified'}.")
         elif str(rec.get("evidence_kind") or "").lower() == "unsupported" or not str(rec.get("evidence") or "").strip():

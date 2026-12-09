@@ -2356,8 +2356,19 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                                    f"Verification for {job_label} could not be completed.\nTitle: {job['title']}")
                 return
             break
+        if isinstance((job.get("correction_budget") or {}).get("active_attempt"), dict) and not review_outcome.get("unreadable_review") and not review_outcome.get("missing_evidence"):
+            from common import record_correction_iteration
+            ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+            record_correction_iteration(
+                job,
+                kind=str((job["correction_budget"]["active_attempt"] or {}).get("kind") or "implementation"),
+                unmet_ids=[str(r.get("id")) for r in ov_list if r.get("status") != "met"],
+                blocking_ids=[str(x) for x in (review_outcome.get("unmet_criteria") or [])],
+                verified_ids=[str(r.get("id")) for r in ov_list if r.get("status") == "met"],
+            )
+            write_json(job_path, job)
         if review_outcome.get("needs_changes"):
-            from common import can_attempt_correction, record_correction_iteration, start_correction_attempt
+            from common import can_attempt_correction, start_correction_attempt
             ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
             unmet_ids = [str(r.get("id")) for r in ov_list if r.get("status") != "met"]
             verified_ids = [str(r.get("id")) for r in ov_list if r.get("status") == "met"]
@@ -2374,10 +2385,6 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 write_json(job_path, job)
                 update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
                 return
-            if int((job.get("correction_budget") or {}).get("total_attempts") or 0) > 0:
-                record_correction_iteration(
-                    job, kind="implementation", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
-                )
             can_fix, fix_reason = can_attempt_correction(job, kind="implementation")
             if can_fix:
                 job["review_fix_attempts"] = int(job.get("review_fix_attempts") or 0) + 1

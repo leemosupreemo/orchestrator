@@ -1098,6 +1098,23 @@ def record_user_intent_amendment(
     return baseline
 
 
+def answer_affirms_scope_change(text: str) -> bool:
+    """Return True only when the user explicitly affirms a proposed requirement change (never on 'keep original' or ambiguous replies)."""
+    clean = " ".join(str(text or "").split()).strip().lower()
+    if not clean:
+        return False
+    reject_or_keep = re.search(
+        r"\b(?:keep(?:\s+the)?\s+original|preserve|reject|do\s+not\s+(?:change|remove|drop|waive)|don'?t\s+(?:change|remove|drop|waive)|keep\s+all|keep\s+both|no\b)\b",
+        clean,
+    )
+    if reject_or_keep:
+        return False
+    return bool(re.search(
+        r"\b(?:yes\b|approve(?:\s+the)?\s+(?:change|waiver|removal|amendment)|confirm(?:\s+the)?\s+(?:change|waiver|removal|amendment)|accept\s+the\s+scope\s+change|proceed\s+with\s+(?:removing|dropping|changing))\b",
+        clean,
+    ))
+
+
 def apply_user_scope_amendment(
     job: dict[str, Any],
     new_spec: dict[str, Any],

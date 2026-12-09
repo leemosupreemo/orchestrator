@@ -932,6 +932,7 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
             "correction_attempts": int(job.get("review_fix_attempts") or 0),
             "total_attempts": int(job.get("review_fix_attempts") or 0),
             "strategy_pivot_used": False,
+            "active_attempt": None,
             "history": [],
         }
         job["correction_budget"] = cb
@@ -939,6 +940,7 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     cb.setdefault("correction_attempts", int(job.get("review_fix_attempts") or 0))
     cb.setdefault("total_attempts", int(cb.get("correction_attempts") or 0))
     cb.setdefault("strategy_pivot_used", False)
+    cb.setdefault("active_attempt", None)
     if not isinstance(cb.get("history"), list):
         cb["history"] = []
     return cb
@@ -978,8 +980,14 @@ def start_correction_attempt(
     failing_tests: list[str] | None = None,
     verified_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Record pre-correction baseline and consume one budget slot before executing corrective work."""
+    """Start or join an authorized logical correction attempt (charges budget once per logical attempt)."""
     cb = _correction_budget(job)
+    if isinstance(cb.get("active_attempt"), dict):
+        # Participating in or resuming an already-authorized attempt does not charge another budget slot.
+        stages = cb["active_attempt"].setdefault("stages", [])
+        if kind not in stages:
+            stages.append(kind)
+        return cb
     if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
         record_correction_baseline(
             job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
@@ -992,6 +1000,12 @@ def start_correction_attempt(
             cb["strategy_pivot_used"] = True
         cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
         cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+    cb["active_attempt"] = {
+        "attempt_number": int(cb.get("total_attempts") or 0),
+        "kind": kind,
+        "stages": [kind],
+        "resumed_count": 0,
+    }
     return cb
 
 
@@ -1014,6 +1028,8 @@ def record_correction_iteration(
     cur_ver = sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()})
 
     if resource_interrupted:
+        if isinstance(cb.get("active_attempt"), dict):
+            cb["active_attempt"]["resumed_count"] = int(cb["active_attempt"].get("resumed_count") or 0) + 1
         cb["history"].append({
             "kind": kind,
             "is_baseline": False,
@@ -1050,6 +1066,8 @@ def record_correction_iteration(
             cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
             cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
 
+    # Post-correction result completes the active logical attempt.
+    cb["active_attempt"] = None
     cb["history"].append({
         "kind": kind,
         "is_baseline": False,
@@ -1067,6 +1085,9 @@ def record_correction_iteration(
 def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
     """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across stages)."""
     cb = _correction_budget(job)
+    if isinstance(cb.get("active_attempt"), dict):
+        # An already-authorized logical attempt is in flight across stages/resumes.
+        return True, "active_attempt"
     if kind == "verification":
         if int(cb.get("verification_retries") or 0) < 1:
             return True, "verification_retry"

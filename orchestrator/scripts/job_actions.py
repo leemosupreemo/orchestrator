@@ -249,8 +249,9 @@ def answer(path: Path, text: str) -> int:
         print("Answer recorded. Resuming fix attempt with it...\n")
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
     else:
+        from orchestrator import living_spec
         replan_v = (job.get("plan") or {}).get("replan_violations") or []
-        if replan_v:
+        if replan_v and living_spec.answer_affirms_scope_change(text):
             job["user_scope_amendment_pending"] = True
             job["user_amendment_summary"] = text
             job["confirmed_scope_ids"] = re.findall(r"\b(?:FR|AC)-\d+\b", "\n".join(str(v) for v in replan_v))
