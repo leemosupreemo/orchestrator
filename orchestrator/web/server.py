@@ -1141,20 +1141,49 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
     return summary
 
 
+def _blocker_timestamp(blocker: dict[str, Any] | None) -> float:
+    """Return the canonical blocker timestamp (`detected_at`, falling back to legacy `at`)."""
+    if not isinstance(blocker, dict):
+        return 0.0
+    return float(blocker.get("detected_at") or blocker.get("at") or 0.0)
+
+
+def _verification_requires_human(verification: dict[str, Any] | None) -> bool:
+    """Return True when structured verification output requires a human decision."""
+    if not isinstance(verification, dict):
+        return False
+    if verification.get("needs_human_decision"):
+        return True
+    findings = verification.get("findings")
+    if isinstance(findings, list):
+        return any(isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" for f in findings)
+    return False
+
+
+def _verification_has_only_external_prereq(verification: dict[str, Any] | None) -> bool:
+    """Return True when structured findings only cite external prerequisites (not auto-correctable)."""
+    if not isinstance(verification, dict):
+        return False
+    findings = [f for f in (verification.get("findings") or []) if isinstance(f, dict)]
+    if not findings:
+        return False
+    kinds = {str(f.get("kind") or "").lower() for f in findings}
+    return kinds == {"external_prerequisite"}
+
+
 def _has_saved_progress(job: dict[str, Any]) -> bool:
-    """Return True only when a checkpoint, completed task, or modified workspace artifact exists."""
+    """Return True only when meaningful persisted work or checkpoint evidence exists."""
     done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
     cp = job.get("handoff_checkpoint")
     has_cp = isinstance(cp, dict) and bool(
         cp.get("tool_evidence") or cp.get("model_conclusions") or cp.get("files_inspected")
-        or cp.get("decisions") or cp.get("last_success_model") or cp.get("git_revision")
+        or cp.get("decisions") or cp.get("last_success_model")
     )
     return bool(
         done > 0
         or has_cp
         or job.get("ai_modified_files")
         or job.get("ai_untracked_files")
-        or job.get("branch")
         or job.get("passed_uncommitted")
     )
 
@@ -1171,7 +1200,7 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
     params = dict(meta.get("params") or blocker.get("params") or {}) if isinstance(meta.get("params") or blocker.get("params"), dict) else {}
 
     verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
-    if job.get("human_clarification_question") or verification.get("needs_human_decision"):
+    if job.get("human_clarification_question") or _verification_requires_human(verification):
         return "answer", (params or None)
     if action in {"plan_epic", "splinter"}:
         return action, (params or None)
@@ -1179,7 +1208,11 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
         return "fix", params
     if job.get("architectural_findings"):
         return "replan_review", (params or None)
-    has_actionable_review = verification.get("status") in ("rejected", "concerns") and not verification.get("needs_human_decision")
+    has_actionable_review = (
+        verification.get("status") in ("rejected", "concerns")
+        and not _verification_requires_human(verification)
+        and not _verification_has_only_external_prereq(verification)
+    )
     if action in {"revise", "new_job", "fix"} or status in {"planning", "awaiting-plan"} or (has_actionable_review and status in {"human-needed", "planned"}):
         if not params.get("from_brief") and not str(params.get("change") or "").strip():
             review_notes = str(verification.get("comments") or "").strip()
@@ -1432,7 +1465,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     blocker_cleared = bool(raw_blocker and root is not None and _blockers.is_cleared(raw_blocker, root, job=job))
     active_blocker = None if blocker_cleared else raw_blocker
     manual_pause_after_blocker = bool(
-        paused_meta and (not active_blocker or float(paused_meta.get("at") or 0) > float(active_blocker.get("at") or 0))
+        paused_meta and (not active_blocker or float(paused_meta.get("at") or 0) > _blocker_timestamp(active_blocker))
     )
     if paused_meta and manual_pause_after_blocker and not active_run and status not in {"completed", "archived", "discarded"}:
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
@@ -1494,6 +1527,14 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                      + "; ".join(str(f) for f in job["architectural_findings"][:3]),
                      "replan_review", "Re-plan with these findings")
     if status == "human-needed" and verification.get("status") in ("rejected", "concerns"):
+        if _verification_requires_human(verification):
+            human_items = [
+                str(f.get("summary") or "").strip()
+                for f in (verification.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
+            ]
+            reason = human_items[0] if human_items else (str(verification.get("comments") or "").strip() or "Architect review requires your decision before continuing.")
+            return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")
         from orchestrator import oversight
         parts = [str(verification.get("comments") or "").strip()]
         for key, prefix in (("risks_identified", "Risks"), ("suggested_additions", "Suggestions")):
@@ -9180,15 +9221,17 @@ class UIServer(ThreadingHTTPServer):
         the lock, skips that wait), so a blocker that comes straight back pauses the job again instead of looping. Runs from
         the notifier loop, so it works with no browser open; Home's refresh and Clear the lock call it too."""
         from orchestrator import blockers
+        from orchestrator.scripts import model_router
         running = self.sessions.running_job_ids()
         resumed = []
         for job_id, path, job in blocked_jobs(root):
             blocker = job["blocker"]
             paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
-            manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > float(blocker.get("at") or 0))
+            manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > _blocker_timestamp(blocker))
             verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
-            needs_human = bool(job.get("human_clarification_question") or verification.get("needs_human_decision"))
+            needs_human = bool(job.get("human_clarification_question") or _verification_requires_human(verification))
             if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or (str(root), job_id) in self._publishing_jobs \
+                    or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
@@ -9217,6 +9260,7 @@ class UIServer(ThreadingHTTPServer):
             session = self.sessions.start(resume_action, f"{ACTIONS[resume_action].title} · {title}", ACTIONS[resume_action].build(action_params, root),
                                           root, self.child_env(), runtime_dir(root) / "logs" / "ui")
             session.job_id, session.job_title = job_id, title
+            session.action_params = dict(resume_params) if isinstance(resume_params, dict) and resume_params else None
             self.audit.record("blocked_job_resumed", "Orchestrator", ip="server", job=job_id, blocker=blocker.get("kind"))
             resumed.append(job_id)
         return resumed

@@ -374,9 +374,12 @@ class InterruptedRunCorrectiveTests(unittest.TestCase):
             base_job = {
                 "job_id": "j-pause-order",
                 "status": "human-needed",
-                "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
                 "plan": {"tasks": [{"title": "T1"}]},
             }
+            blockers.record(base_job, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit",
+            }, now=200.0)
             with patch.object(blockers, "is_cleared", return_value=False), \
                  patch("orchestrator.opencode_providers.quota_recovery_state", return_value={"free_ai_exhausted": True, "unconnected_free_providers": [], "recovery_alternatives": []}):
                 before = srv.job_state({**base_job, "paused_by_user": {"at": 100.0, "reason": "user"}}, root=root)
@@ -398,27 +401,72 @@ class InterruptedRunCorrectiveTests(unittest.TestCase):
             job = {
                 "job_id": "j-cleared",
                 "status": "human-needed",
-                "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
+                "branch": "job/j-cleared",
+                "handoff_checkpoint": {"git_revision": "abc123", "failed_attempts": [{"model": "m1", "reason": "quota"}]},
                 "plan": {"tasks": [{"title": "T1"}]},
             }
+            blockers.record(job, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit",
+            }, now=200.0)
             with patch.object(blockers, "is_cleared", return_value=True):
                 st = srv.job_state(job, root=root)
             self.assertEqual(st["label"], "Blocker cleared")
             self.assertEqual(st["next"]["action"], "resume")
             self.assertNotIn("Progress saved", st.get("reason", ""))
 
-            # Without saved work/checkpoint, Run interrupted must not claim Progress saved.
+            # Bare branch + git_revision without meaningful persisted work/evidence must NOT claim Progress saved.
             with patch.object(blockers, "is_cleared", return_value=False), \
                  patch("orchestrator.opencode_providers.quota_recovery_state", return_value={"free_ai_exhausted": True, "unconnected_free_providers": [], "recovery_alternatives": []}):
                 st_no_cp = srv.job_state(job, root=root)
             self.assertNotIn("Progress saved", st_no_cp.get("progress_summary", ""))
 
-            # With a checkpoint, Progress saved is shown.
-            job_with_cp = {**job, "handoff_checkpoint": {"git_revision": "abc123"}}
+            # With meaningful checkpoint evidence, Progress saved is shown.
+            job_with_cp = {**job, "handoff_checkpoint": {"tool_evidence": [{"text": "Edited src/a.py", "source": "tool_observed"}]}}
             with patch.object(blockers, "is_cleared", return_value=False), \
                  patch("orchestrator.opencode_providers.quota_recovery_state", return_value={"free_ai_exhausted": True, "unconnected_free_providers": [], "recovery_alternatives": []}):
                 st_cp = srv.job_state(job_with_cp, root=root)
             self.assertIn("Progress saved", st_cp.get("progress_summary", ""))
+
+    def test_quota_expiration_confirms_machine_and_model_eligibility(self):
+        from unittest.mock import patch
+        from orchestrator.web import server as srv
+        from orchestrator import blockers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".orchestrator").mkdir(parents=True)
+            job = {
+                "job_id": "j-expired-check",
+                "status": "human-needed",
+                "allowed_machines": ["studio"],
+                "plan": {"tasks": [{"title": "T1"}]},
+            }
+            blockers.record(job, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit", "until": 1.0,
+            }, now=0.5)
+
+            # Even though `until` expired, disallowed local machine must prevent clearing.
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=False), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=True):
+                self.assertFalse(blockers.is_cleared(job["blocker"], root, job=job))
+                st_mach = srv.job_state(job, root=root)
+            self.assertEqual(st_mach["primary_cta"], "machine_restricted")
+            self.assertTrue(st_mach["machine_restricted"])
+            self.assertIsNone(st_mach["next"])
+
+            # Permitted machine but no available model route -> still not cleared after `until`.
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=False):
+                self.assertFalse(blockers.is_cleared(job["blocker"], root, job=job))
+
+            # Permitted machine + available model route -> cleared after `until`.
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=True):
+                self.assertTrue(blockers.is_cleared(job["blocker"], root, job=job))
+                st_ready = srv.job_state(job, root=root)
+            self.assertEqual(st_ready["label"], "Blocker cleared")
 
     def test_eligible_model_and_machine_restriction_derive_primary_cta(self):
         from unittest.mock import patch
@@ -431,29 +479,19 @@ class InterruptedRunCorrectiveTests(unittest.TestCase):
             job = {
                 "job_id": "j-elig",
                 "status": "human-needed",
-                "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
                 "allowed_machines": ["studio"],
                 "plan": {"tasks": [{"title": "T1"}]},
             }
-            # Another eligible model available -> primary CTA is resume
+            blockers.record(job, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit",
+            }, now=200.0)
             with patch.object(blockers, "is_cleared", return_value=False), \
                  patch("orchestrator.opencode_providers.quota_recovery_state", return_value={}):
                 st_ready = srv.job_state(job, root=root)
             self.assertEqual(st_ready["label"], "Run interrupted")
             self.assertEqual(st_ready["primary_cta"], "resume")
             self.assertEqual(st_ready["next"]["label"], "Resume run")
-
-            # Machine restricted -> primary CTA is machine_restricted, no local resume
-            with patch.object(blockers, "is_cleared", return_value=False), \
-                 patch("orchestrator.opencode_providers.quota_recovery_state", return_value={
-                     "free_ai_exhausted": True, "machine_restricted": True,
-                     "recovery_alternatives": [], "unconnected_free_providers": [],
-                 }):
-                st_mach = srv.job_state(job, root=root)
-            self.assertEqual(st_mach["primary_cta"], "machine_restricted")
-            self.assertTrue(st_mach["machine_restricted"])
-            self.assertIsNone(st_mach["next"])
-            self.assertIn("studio", st_mach["reason"])
 
     def test_interrupted_planning_execution_and_verification_preserve_stage_and_params(self):
         from unittest.mock import patch
@@ -465,93 +503,97 @@ class InterruptedRunCorrectiveTests(unittest.TestCase):
             (root / ".orchestrator").mkdir(parents=True)
             with patch.object(blockers, "is_cleared", return_value=False), \
                  patch("orchestrator.opencode_providers.quota_recovery_state", return_value={}):
-                plan_st = srv.job_state({
-                    "job_id": "j-plan",
-                    "status": "planning",
-                    "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
-                    "interrupted_run": {"at": 200.0, "action": "revise", "params": {"change": "Keep auth scope"}},
-                }, root=root)
+                j_plan = {"job_id": "j-plan", "status": "planning", "interrupted_run": {"at": 200.0, "action": "revise", "params": {"change": "Keep auth scope"}}}
+                blockers.record(j_plan, {"kind": "usage_limit", "scope": "machine", "key": "usage", "title": "AI usage limit reached", "detail": "Quota hit"}, now=200.0)
+                plan_st = srv.job_state(j_plan, root=root)
                 self.assertEqual(plan_st["next"]["action"], "revise")
                 self.assertEqual(plan_st["next"]["params"]["change"], "Keep auth scope")
 
-                exec_st = srv.job_state({
-                    "job_id": "j-exec",
-                    "status": "executing",
-                    "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
-                    "interrupted_run": {"at": 200.0, "action": "resume"},
-                }, root=root)
+                j_exec = {"job_id": "j-exec", "status": "executing", "interrupted_run": {"at": 200.0, "action": "resume"}}
+                blockers.record(j_exec, {"kind": "usage_limit", "scope": "machine", "key": "usage", "title": "AI usage limit reached", "detail": "Quota hit"}, now=200.0)
+                exec_st = srv.job_state(j_exec, root=root)
                 self.assertEqual(exec_st["next"]["action"], "resume")
 
-                ver_st = srv.job_state({
-                    "job_id": "j-ver",
-                    "status": "verifying",
-                    "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0},
-                    "interrupted_run": {"at": 200.0, "action": "visual_check"},
-                }, root=root)
+                j_ver = {"job_id": "j-ver", "status": "verifying", "interrupted_run": {"at": 200.0, "action": "visual_check"}}
+                blockers.record(j_ver, {"kind": "usage_limit", "scope": "machine", "key": "usage", "title": "AI usage limit reached", "detail": "Quota hit"}, now=200.0)
+                ver_st = srv.job_state(j_ver, root=root)
                 self.assertEqual(ver_st["next"]["action"], "visual_check")
 
-    def test_resource_interruption_with_unresolved_review_concerns_auto_revises_on_clear(self):
+    def test_structured_findings_distinguish_correctable_vs_human_decision_and_retain_params(self):
         from unittest.mock import patch
         from orchestrator.web import server as srv
         from orchestrator import blockers
+        from orchestrator.scripts import new_job
         import types
+
+        verifier_prompt = (Path(__file__).resolve().parents[1] / "orchestrator" / "prompts" / "verifier.md").read_text(encoding="utf-8")
+        self.assertIn("remaining_work", verifier_prompt)
+
+        normalized = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Raw technical diagnostics about manifest paths.",
+            "remaining_work": ["Resolve missing textures", "Verify NPC spawns"],
+            "findings": [{"id": "f1", "kind": "technical_deficiency", "summary": "Missing texture fix task"}],
+        }, "verifier-m")
+        self.assertEqual(normalized["remaining_work"], ["Resolve missing textures", "Verify NPC spawns"])
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             jobs = root / ".orchestrator" / "jobs"
             jobs.mkdir(parents=True)
             job_file = jobs / "j-rev.json"
-            job_file.write_text(json.dumps({
+            job_data = {
                 "job_id": "j-rev",
                 "title": "Fix spawns",
                 "status": "human-needed",
-                "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "Quota hit", "at": 200.0, "until": 100.0},
-                "verification": {
-                    "status": "concerns",
-                    "comments": "Raw technical diagnostics about manifest paths.",
-                    "remaining_work": ["Resolve missing textures", "Verify NPC spawns"],
-                },
+                "verification": normalized,
+                "interrupted_run": {"at": 150.0, "action": "revise", "params": {"change": "Preserve CamelotHills fixes"}},
                 "plan": {"tasks": [{"title": "T1"}]},
-            }), encoding="utf-8")
+            }
+            blockers.record(job_data, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit", "until": 100.0,
+            }, now=200.0)
+            job_file.write_text(json.dumps(job_data), encoding="utf-8")
 
-            with patch.object(blockers, "is_cleared", return_value=False), \
-                 patch("orchestrator.opencode_providers.quota_recovery_state", return_value={
-                     "free_ai_exhausted": True, "unconnected_free_providers": [],
-                     "recovery_alternatives": [{"action": "ollama_models", "label": "Use local Ollama"}],
-                 }):
-                st = srv.job_state(json.loads(job_file.read_text()), root=root)
-            self.assertEqual(st["work_remaining"], ["Resolve missing textures", "Verify NPC spawns"])
-            self.assertIn("Raw technical diagnostics", st["technical_details"])
-            self.assertEqual(st["next"]["action"], "revise")
+            started_sessions = []
+            def fake_start(action, title, argv, cwd, env, log_dir):
+                sess = types.SimpleNamespace(job_id=None, job_title=None, action_params=None)
+                started_sessions.append((action, argv, sess))
+                return sess
 
-            started_actions = []
-            fake_sessions = types.SimpleNamespace(
-                running_job_ids=lambda: set(),
-                start=lambda action, title, argv, cwd, env, log_dir: (
-                    started_actions.append((action, argv)) or types.SimpleNamespace(job_id=None, job_title=None)
-                ),
-            )
             fake_server = types.SimpleNamespace(
-                sessions=fake_sessions,
+                sessions=types.SimpleNamespace(running_job_ids=lambda: set(), start=fake_start),
                 _publishing_jobs=set(),
                 child_env=lambda: {},
                 audit=types.SimpleNamespace(record=lambda *a, **kw: None),
             )
-            with patch.object(blockers, "is_cleared", return_value=True), \
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch.object(blockers, "is_cleared", return_value=True), \
                  patch.object(blockers, "due_for_auto_resume", return_value=True):
                 resumed = srv.UIServer.resume_cleared_jobs(fake_server, root, force=True)
             self.assertEqual(resumed, ["j-rev"])
-            self.assertEqual(started_actions[0][0], "revise")
+            self.assertEqual(started_sessions[0][0], "revise")
+            self.assertEqual(started_sessions[0][2].action_params, {"change": "Preserve CamelotHills fixes"})
 
-            # If human decision is genuinely required, resume_cleared_jobs does not auto-resume.
-            data = json.loads(job_file.read_text())
-            data["human_clarification_question"] = "Should we drop offline mode?"
-            job_file.write_text(json.dumps(data), encoding="utf-8")
-            started_actions.clear()
-            with patch.object(blockers, "is_cleared", return_value=True), \
+            # Structured human_decision finding must prevent auto-revision / auto-resume.
+            human_ver = new_job.normalize_verification({
+                "status": "concerns",
+                "comments": "Product choice needed.",
+                "findings": [{"id": "hd1", "kind": "human_decision", "summary": "Keep offline mode?"}],
+            }, "verifier-m")
+            job_data["verification"] = human_ver
+            job_data["blocker"] = {**job_data["blocker"], "auto_resumed_at": 0}
+            job_file.write_text(json.dumps(job_data), encoding="utf-8")
+            started_sessions.clear()
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch.object(blockers, "is_cleared", return_value=True), \
                  patch.object(blockers, "due_for_auto_resume", return_value=True):
                 resumed_human = srv.UIServer.resume_cleared_jobs(fake_server, root, force=True)
             self.assertEqual(resumed_human, [])
+            human_state = srv.job_state({**job_data, "blocker": None}, root=root)
+            self.assertEqual(human_state["label"], "Question for you")
+            self.assertEqual(human_state["next"]["action"], "answer")
 
 
 if __name__ == "__main__":

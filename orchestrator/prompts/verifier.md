@@ -25,6 +25,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   "comments": "1-2 short, plain-English sentences summarizing the verdict and what needs to change (no file-by-file verification log).",
   "suggested_additions": ["One short, concrete fix or step (at most 3 items)"],
   "risks_identified": ["One short risk grounded in existing code (at most 3 items)"],
+  "remaining_work": ["Short, plain-language action item for what remains unfinished (at most 4 items)"],
   "findings": [
     {
       "id": "short-stable-id",
@@ -34,6 +35,6 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   ]
 }
 ```
-Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. Do not recite every file that checked out.
+Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), put concise, actionable plain-language items in `remaining_work`, and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. Do not recite every file that checked out.
 
 Compare the original request with the job title, concrete work in the tasks, and acceptance criteria. Reject a plan that names or delivers a different outcome, omits a requested outcome, or fails to verify it. Explain what is missing or contradicted.

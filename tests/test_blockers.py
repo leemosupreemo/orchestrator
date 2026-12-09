@@ -135,7 +135,10 @@ class AutoResumeTests(unittest.TestCase):
                 sessions=SimpleNamespace(running_job_ids=lambda: set(),
                                          start=lambda key, title, argv, *a, **k: started.append((key, argv)) or SimpleNamespace()),
                 _publishing_jobs=set(), child_env=lambda: {}, audit=mock.Mock())
-            self.assertEqual(ui.UIServer.resume_cleared_jobs(server, root), ["ready"])
+            with mock.patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 mock.patch("orchestrator.opencode_providers.has_available_route",
+                            side_effect=lambda *a, job=None, **kw: bool(job and float((job.get("blocker") or {}).get("until") or 0) <= time.time())):
+                self.assertEqual(ui.UIServer.resume_cleared_jobs(server, root), ["ready"])
         self.assertEqual([key for key, _ in started], ["resume"])
         server.audit.record.assert_called_once_with("blocked_job_resumed", "Orchestrator", ip="server", job="ready", blocker="usage_limit")
 

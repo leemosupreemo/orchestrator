@@ -195,11 +195,24 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
     if kind == "job_work":  # the other job's files are committed (or put away) now
         return not (dirty_files(root) & set(blocker.get("files") or []))
     if kind == "usage_limit":
-        until = float(blocker.get("until") or 0)
-        if until > 0 and time.time() >= until:
-            return True
         try:
             from orchestrator import opencode_providers
+            from orchestrator.scripts import model_router
+            if job is not None and not model_router.local_machine_permitted(root, job):
+                return False
+            until = float(blocker.get("until") or 0)
+            if until > 0 and time.time() >= until:
+                if job is None:
+                    return True
+                return bool(
+                    opencode_providers.has_available_route(
+                        root,
+                        job=job,
+                        free_only=model_router.job_free_only(job),
+                        allowed_models=job.get("allowed_models") or None,
+                        role=model_router.job_role(job),
+                    )
+                )
             return opencode_providers.has_available_route(
                 root,
                 job=job,
