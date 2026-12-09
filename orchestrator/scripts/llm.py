@@ -414,7 +414,7 @@ def _persist_handoff_checkpoint(
 
             cp_ws = str(cp.get("workspace") or "")
             ws_mismatch = bool(cp_ws and ws and cp_ws != ws)
-            for key in ("files_inspected", "tool_evidence", "model_conclusions", "decisions"):
+            for key in ("files_inspected", "tool_evidence", "model_conclusions", "decisions", "reuse_candidates", "integration_points"):
                 if isinstance(cp.get(key), list):
                     cp[key] = _invalidate_stale_entries(
                         cp[key], cur_rev=rev, dirty_files=dirty, workspace_mismatch=ws_mismatch,

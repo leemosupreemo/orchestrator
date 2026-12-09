@@ -1850,6 +1850,29 @@ def main(args_override: list[str] | None = None) -> None:
                             + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
                         )
 
+            if not clarification:
+                grounding_gaps = living_spec.evaluate_context_grounding(plan, spec, ROOT, job=existing_job)
+                if grounding_gaps and yolo_enabled:
+                    print("      - Context grounding gap detected; running targeted repository inspection revision...", flush=True)
+                    if existing_job:
+                        existing_job.pop("plan_approval", None)
+                    verification = None
+                    grounding_ver = {
+                        "status": "concerns",
+                        "comments": "Inspect the missing repository context and correct affected assumptions while preserving valid tasks: " + "; ".join(grounding_gaps[:3]),
+                        "suggested_additions": grounding_gaps[:3],
+                        "risks_identified": [],
+                    }
+                    revised = revise_for_architect(grounding_ver)
+                    if revised:
+                        plan, llm_output, actual_planner = revised
+                        if existing_job and kept_done and isinstance(plan.get("tasks"), list):
+                            done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
+                            plan["tasks"] = kept_done + [
+                                t for t in plan["tasks"]
+                                if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
+                            ]
+
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
