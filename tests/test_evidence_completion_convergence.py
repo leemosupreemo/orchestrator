@@ -56,6 +56,7 @@ Approve with changes
             jpath = Path(tmp) / "j-ev-1.json"
             jpath.write_text(json.dumps(job), encoding="utf-8")
             with patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+                 patch.object(job_actions, "_current_git_head", return_value="abc123"), \
                  patch.object(job_actions, "drop_worktree"):
                 rc = job_actions.complete(jpath)
             self.assertEqual(rc, 0)
@@ -109,6 +110,27 @@ Approve
         self.assertEqual(outcome["outcome_verification"][0]["status"], "unverified")
         self.assertEqual(outcome["outcome_verification"][0]["evidence_kind"], "unsupported")
 
+        # Fabricated file references or unverified test names must NOT establish observed evidence
+        fabricated_md = """## Blockers
+None
+
+## Acceptance criteria
+- FR-1: Persist queue order — MET (verified by test_fake_queue in nonexistent_queue.py:99)
+
+## Verdict
+Approve
+"""
+        fab_outcome = review_ready.parse_review_outcome(
+            fabricated_md,
+            expected_criteria=expected,
+            observed_artifacts={"orchestrator/scripts/worker_run.py"},
+            verified_tests={"test_real_queue"},
+            test_passed=True,
+        )
+        self.assertTrue(fab_outcome["missing_evidence"])
+        self.assertEqual(fab_outcome["outcome_verification"][0]["status"], "unverified")
+        self.assertEqual(fab_outcome["outcome_verification"][0]["evidence_kind"], "unsupported")
+
     def test_4_stale_code_or_requirement_changes_invalidate_evidence(self):
         from orchestrator import acceptance, living_spec, oversight
 
@@ -132,6 +154,16 @@ Approve
         stale_code_gaps = acceptance.missing_completion_evidence(job, head="commit-new")
         self.assertTrue(any("changed after it was reviewed" in g or "stale" in g for g in stale_code_gaps), stale_code_gaps)
 
+        # Production callers (complete + merge) reject stale evidence using _current_git_head
+        from orchestrator.scripts import job_actions
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-ev-4.json"
+            jpath.write_text(json.dumps(job), encoding="utf-8")
+            with patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+                 patch.object(job_actions, "_current_git_head", return_value="commit-new"):
+                self.assertEqual(job_actions.complete(jpath), 1)
+                self.assertEqual(job_actions.merge(jpath), 1)
+
         # Requirement amendment invalidates previous criteria fingerprint
         living_spec.record_user_intent_amendment(
             job, kind="scope_change", summary="Add FR-2",
@@ -146,7 +178,7 @@ Approve
         job = {"job_id": "j-ev-5", "review_retry_attempts": 0, "review_fix_attempts": 0}
         can_v, _ = common.can_attempt_correction(job, kind="verification")
         self.assertTrue(can_v)
-        common.record_correction_iteration(job, kind="verification", unmet_ids=["FR-1"], verified_ids=[])
+        common.start_correction_attempt(job, kind="verification", unmet_ids=["FR-1"], verified_ids=[])
         self.assertEqual(job["correction_budget"]["verification_retries"], 1)
         self.assertEqual(job["correction_budget"]["correction_attempts"], 0)
         can_v2, _ = common.can_attempt_correction(job, kind="verification")
@@ -157,42 +189,67 @@ Approve
     def test_6_and_7_measurable_progress_permits_retry_while_stagnation_stops(self):
         import common
 
-        # Measurable progress: FR-1 resolved, only FR-2 remains -> permits 2nd attempt
-        job_prog = {"job_id": "j-ev-6"}
-        self.assertTrue(common.can_attempt_correction(job_prog, kind="implementation")[0])
-        common.record_correction_iteration(job_prog, kind="implementation", unmet_ids=["FR-1", "FR-2"], verified_ids=[])
-        common.record_correction_iteration(job_prog, kind="implementation", unmet_ids=["FR-2"], verified_ids=["FR-1"])
-        # Wait: 2 attempts already used -> let's test after 1st attempt makes progress vs stagnates:
-        job_one = {"job_id": "j-ev-6b"}
-        common.record_correction_iteration(job_one, kind="implementation", unmet_ids=["FR-1", "FR-2"], blocking_ids=["b1"], verified_ids=[])
-        # Simulate progress recorded on first attempt by checking 2nd attempt after an initial baseline snapshot
-        job_two = {"job_id": "j-ev-6c"}
-        common.record_correction_iteration(job_two, kind="verification", unmet_ids=["FR-1", "FR-2"], verified_ids=[])
-        res = common.record_correction_iteration(job_two, kind="implementation", unmet_ids=["FR-2"], verified_ids=["FR-1"])
-        self.assertTrue(res["progressed"])
-        can_next, reason = common.can_attempt_correction(job_two, kind="implementation")
-        self.assertTrue(can_next, reason)
-        self.assertEqual(reason, "measurable_progress")
-
-        # Stagnation: rewording a finding without reducing unmet/blocking sets stops further attempts
+        # First correction that accomplishes nothing cannot authorize an identical second attempt.
         job_stall = {"job_id": "j-ev-7"}
-        common.record_correction_iteration(job_stall, kind="verification", unmet_ids=["FR-1"], blocking_ids=["b1"])
-        res_stall = common.record_correction_iteration(job_stall, kind="implementation", unmet_ids=["FR-1"], blocking_ids=["b1-reworded"])
+        self.assertTrue(common.can_attempt_correction(job_stall, kind="implementation")[0])
+        common.start_correction_attempt(job_stall, kind="implementation", unmet_ids=["FR-1"], blocking_ids=["b1"])
+        # Post-correction result shows zero reduction in unmet/blocking sets (only reworded b1)
+        res_stall = common.record_correction_iteration(
+            job_stall, kind="implementation", unmet_ids=["FR-1"], blocking_ids=["b1-reworded"],
+        )
         self.assertFalse(res_stall["progressed"])
         can_more, why_no = common.can_attempt_correction(job_stall, kind="implementation")
         self.assertFalse(can_more, why_no)
+        # Strategy pivot is permitted once after stall within shared ceiling
+        can_pivot, pivot_why = common.can_attempt_correction(job_stall, kind="strategy_pivot")
+        self.assertTrue(can_pivot, pivot_why)
+
+        # Measurable post-correction progress permits another necessary implementation attempt.
+        job_prog = {"job_id": "j-ev-6"}
+        common.start_correction_attempt(job_prog, kind="implementation", unmet_ids=["FR-1", "FR-2"], verified_ids=[])
+        res_prog = common.record_correction_iteration(
+            job_prog, kind="implementation", unmet_ids=["FR-2"], verified_ids=["FR-1"],
+        )
+        self.assertTrue(res_prog["progressed"])
+        can_next, reason = common.can_attempt_correction(job_prog, kind="implementation")
+        self.assertTrue(can_next, reason)
+        self.assertEqual(reason, "measurable_progress")
+
+        # Switching between debugging, replanning, and implementation cannot bypass shared ceiling (3).
+        from orchestrator.scripts import job_actions
+        job_shared = {
+            "job_id": "j-shared",
+            "architectural_findings": ["Wrong layer"],
+            "correction_budget": {"verification_retries": 0, "correction_attempts": 3, "total_attempts": 3, "history": []},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            spath = Path(tmp) / "j-shared.json"
+            spath.write_text(json.dumps(job_shared), encoding="utf-8")
+            self.assertEqual(job_actions.replan_from_review(spath), 1)
+        self.assertFalse(common.can_attempt_correction(job_shared, kind="debug")[0])
 
     def test_8_and_9_budget_persists_across_sync_and_resource_interruption_does_not_consume_it(self):
         import common
         from orchestrator import job_sync
+        from orchestrator.scripts import worker_run
 
         self.assertIn("correction_budget", job_sync.EXTRA_JOB_FIELDS)
-        job = {"job_id": "j-ev-8"}
-        # Resource interruption does not consume correction_attempts or verification_retries
-        common.record_correction_iteration(job, kind="implementation", unmet_ids=["FR-1"], resource_interrupted=True)
-        self.assertEqual(job["correction_budget"]["correction_attempts"], 0)
-        self.assertEqual(job["correction_budget"]["total_attempts"], 0)
-        self.assertTrue(common.can_attempt_correction(job, kind="implementation")[0])
+        job = {"job_id": "j-ev-8", "title": "Quota job", "status": "executing"}
+        # Real resource interruption via worker_run.pause_on_blocker preserves existing budget
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-ev-8.json"
+            jpath.write_text(json.dumps(job), encoding="utf-8")
+            with patch.object(worker_run, "update_issue_status"), \
+                 patch.object(worker_run, "send_notifications"):
+                worker_run.pause_on_blocker(
+                    jpath, job, {"kind": "usage_limit", "scope": "machine", "key": "usage", "title": "Usage limit", "detail": "Quota"},
+                    issue_number=None,
+                )
+            saved = json.loads(jpath.read_text(encoding="utf-8"))
+        self.assertEqual(saved["correction_budget"]["correction_attempts"], 0)
+        self.assertEqual(saved["correction_budget"]["total_attempts"], 0)
+        self.assertTrue(saved["correction_budget"]["history"][-1]["resource_interrupted"])
+        self.assertTrue(common.can_attempt_correction(saved, kind="implementation")[0])
 
     def test_11_child_parts_pass_individually_but_integrated_parent_fails_blocks_completion(self):
         from orchestrator import acceptance, living_spec

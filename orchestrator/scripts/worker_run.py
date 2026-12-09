@@ -1047,6 +1047,8 @@ def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Opt
     print(f"\n⚠️ {blocker['title']}. {blocker['detail']} This isn't a code problem, so no fix attempt is started; "
           "the job resumes once it's cleared.")
     blockers.record(job, blocker)
+    from common import record_correction_iteration
+    record_correction_iteration(job, kind="implementation", resource_interrupted=True)
     job["status"] = "human-needed"
     job["last_error"] = f"{blocker['title']}. {blocker['detail']}"
     job["worker_pid"] = None
@@ -2319,12 +2321,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                                    f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
                 return
             if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
-                from common import can_attempt_correction, record_correction_iteration
+                from common import can_attempt_correction, start_correction_attempt
                 can_retry_ver, _why_v = can_attempt_correction(job, kind="verification")
                 if can_retry_ver:
                     job["review_retry_attempts"] = int(job.get("review_retry_attempts") or 0) + 1
                     ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
-                    record_correction_iteration(
+                    start_correction_attempt(
                         job,
                         kind="verification",
                         unmet_ids=[str(r.get("id")) for r in ov_list if r.get("status") != "met"],
@@ -2355,25 +2357,49 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 return
             break
         if review_outcome.get("needs_changes"):
-            from common import can_attempt_correction, record_correction_iteration
+            from common import can_attempt_correction, record_correction_iteration, start_correction_attempt
             ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
             unmet_ids = [str(r.get("id")) for r in ov_list if r.get("status") != "met"]
             verified_ids = [str(r.get("id")) for r in ov_list if r.get("status") == "met"]
             blocking_ids = [str(x) for x in (review_outcome.get("unmet_criteria") or [])]
+            has_material_blocker = bool(
+                review_outcome.get("has_blockers") or review_outcome.get("unmet_criteria") or review_outcome.get("architectural")
+            )
+            if not has_material_blocker:
+                # Unsupported verdict or optional-only notes must not trigger implementation changes.
+                job["status"] = "human-needed"
+                job["last_error"] = "Review lacked material blocking evidence; retry verification without changing code."
+                job["worker_pid"] = None
+                job["updated_at"] = now_iso()
+                write_json(job_path, job)
+                update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                return
+            if int((job.get("correction_budget") or {}).get("total_attempts") or 0) > 0:
+                record_correction_iteration(
+                    job, kind="implementation", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
+                )
             can_fix, fix_reason = can_attempt_correction(job, kind="implementation")
             if can_fix:
                 job["review_fix_attempts"] = int(job.get("review_fix_attempts") or 0) + 1
-                record_correction_iteration(
-                    job,
-                    kind="implementation",
-                    unmet_ids=unmet_ids,
-                    blocking_ids=blocking_ids,
-                    verified_ids=verified_ids,
+                start_correction_attempt(
+                    job, kind="implementation", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
                 )
                 write_json(job_path, job)
                 feedback = review_outcome.get("feedback") or "Address the blockers and unmet acceptance criteria in review.md."
                 print(f"\n⚠️  Reviewer flagged blockers or unmet acceptance criteria ({fix_reason}). Triggering automated gap-closure fix...")
                 trigger_followup_iteration(job_path, job, feedback)
+                return
+            can_pivot, _pivot_why = can_attempt_correction(job, kind="strategy_pivot")
+            if can_pivot and review_outcome.get("feedback"):
+                start_correction_attempt(
+                    job, kind="strategy_pivot", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
+                )
+                write_json(job_path, job)
+                trigger_followup_iteration(
+                    job_path, job,
+                    "Previous patch stalled. Use a materially different approach within the same approved scope: "
+                    + str(review_outcome["feedback"]),
+                )
                 return
             job["status"] = "human-needed"
             job["last_error"] = f"Unable to resolve remaining issues ({fix_reason})."
@@ -2388,8 +2414,15 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             )
             return
 
-        from orchestrator import acceptance
-        if evidence_gaps := acceptance.missing_completion_evidence(job):
+        from orchestrator import acceptance, job_lineage
+        head_res = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+        cur_head = head_res.stdout.strip() if head_res.returncode == 0 and head_res.stdout.strip() else None
+        if evidence_gaps := acceptance.missing_completion_evidence(
+            job,
+            root=ROOT,
+            head=cur_head,
+            find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+        ):
             job["status"] = "human-needed"
             job["last_error"] = "Cannot complete until all mandatory requirements are verified: " + "; ".join(evidence_gaps[:3])
             job["worker_pid"] = None
@@ -2513,6 +2546,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         job["last_error"] = str(e)
         if blocker := blockers.detect(f"{e}\n{getattr(e, 'stderr', '') or ''}"):
             blockers.record(job, blocker)
+            from common import record_correction_iteration
+            record_correction_iteration(job, kind="implementation", resource_interrupted=True)
         job["worker_pid"] = None
         write_json(job_path, job)
 

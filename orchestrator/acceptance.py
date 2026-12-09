@@ -205,14 +205,22 @@ def missing_completion_evidence(
 ) -> list[str]:
     """Authoritative completion check: return reasons why `job` lacks positive verified evidence."""
     from orchestrator import job_parts, oversight
+    blk = job.get("blocker")
+    if isinstance(blk, dict) and blk.get("kind"):
+        if root is not None:
+            try:
+                from orchestrator import blockers
+                if blockers.is_cleared(blk, root, job=job) is not True:
+                    return [f"Unresolved blocker: {blk.get('title') or blk.get('kind')}."]
+            except Exception:
+                return [f"Unresolved blocker: {blk.get('title') or blk.get('kind')}."]
+        else:
+            return [f"Unresolved blocker: {blk.get('title') or blk.get('kind')}."]
     if root is not None:
         try:
-            from orchestrator import blockers, quality_gate
+            from orchestrator import quality_gate
             if quality_gate.completion_blocked(root, job):
                 return ["Engineering quality gate is holding completion."]
-            blk = job.get("blocker")
-            if isinstance(blk, dict) and blk.get("kind") and blockers.is_cleared(blk, root, job=job) is not True:
-                return [f"Unresolved blocker: {blk.get('title') or blk.get('kind')}."]
         except Exception:
             pass
 

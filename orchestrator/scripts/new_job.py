@@ -1804,6 +1804,7 @@ def main(args_override: list[str] | None = None) -> None:
                     )
                     existing_job.pop("user_scope_amendment_pending", None)
                     existing_job.pop("user_amendment_summary", None)
+                    existing_job.pop("confirmed_scope_ids", None)
                 done_indices = sorted(plan_edit._done(existing_job))
                 prev_tasks = (existing_job.get("plan") or {}).get("tasks") or []
                 kept_done = [prev_tasks[i] for i in done_indices if 0 <= i < len(prev_tasks)] if (done_indices and isinstance(plan.get("tasks"), list)) else []

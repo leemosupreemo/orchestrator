@@ -292,13 +292,27 @@ Approve
                 after_impl["spec"], {"summary": "iOS only", "tasks": [{"title": "iOS"}]}, revised_spec, job=after_impl,
             )))
 
-            # Explicit user-authorized scope change ("Drop Android widget...") updates effective baseline for FR-2 only.
+            # Keyword-containing free text without explicit scope confirmation must NOT waive FR-2.
             with patch.object(job_actions, "run_script", return_value=0):
-                rc = job_actions.revise(jpath, "Drop Android widget and focus on iOS only", "", "")
+                rc_kw = job_actions.revise(jpath, "Drop Android widget without confirmed scope", "", "")
+            self.assertEqual(rc_kw, 0)
+            after_kw = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertFalse(after_kw.get("user_scope_amendment_pending"))
+
+            # Explicit user-authorized scope change (confirmed_scope_ids=["FR-2"]) updates effective baseline for FR-2 only.
+            with patch.object(job_actions, "run_script", return_value=0):
+                rc = job_actions.revise(
+                    jpath, "Drop Android widget and focus on iOS only", "", "",
+                    confirmed_scope_ids=["FR-2"],
+                )
             self.assertEqual(rc, 0)
             saved = json.loads(jpath.read_text(encoding="utf-8"))
             self.assertTrue(saved.get("user_scope_amendment_pending"))
-            living_spec.apply_user_scope_amendment(saved, revised_spec, summary=saved.get("user_amendment_summary", ""))
+            living_spec.apply_user_scope_amendment(
+                saved, revised_spec,
+                summary=saved.get("user_amendment_summary", ""),
+                confirmed_violation_ids=saved.get("confirmed_scope_ids"),
+            )
             saved.pop("user_scope_amendment_pending", None)
             # Original request remains immutable, while effective baseline excludes waived FR-2.
             self.assertEqual(saved["intent_baseline"]["original_request"], "Build iOS and Android widgets.")

@@ -931,14 +931,67 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
             "verification_retries": int(job.get("review_retry_attempts") or 0),
             "correction_attempts": int(job.get("review_fix_attempts") or 0),
             "total_attempts": int(job.get("review_fix_attempts") or 0),
+            "strategy_pivot_used": False,
             "history": [],
         }
         job["correction_budget"] = cb
     cb.setdefault("verification_retries", int(job.get("review_retry_attempts") or 0))
     cb.setdefault("correction_attempts", int(job.get("review_fix_attempts") or 0))
     cb.setdefault("total_attempts", int(cb.get("correction_attempts") or 0))
+    cb.setdefault("strategy_pivot_used", False)
     if not isinstance(cb.get("history"), list):
         cb["history"] = []
+    return cb
+
+
+def record_correction_baseline(
+    job: dict[str, Any],
+    *,
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Record the pre-correction baseline before corrective work starts (never consumes budget or assumes progress)."""
+    cb = _correction_budget(job)
+    entry = {
+        "kind": "baseline",
+        "is_baseline": True,
+        "unmet_ids": sorted({str(x).strip() for x in (unmet_ids or []) if str(x).strip()}),
+        "blocking_ids": sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()}),
+        "failing_tests": sorted({str(x).strip() for x in (failing_tests or []) if str(x).strip()}),
+        "verified_ids": sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()}),
+        "progressed": False,
+        "resource_interrupted": False,
+    }
+    cb["history"].append(entry)
+    cb["history"] = cb["history"][-12:]
+    return entry
+
+
+def start_correction_attempt(
+    job: dict[str, Any],
+    *,
+    kind: str = "implementation",
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Record pre-correction baseline and consume one budget slot before executing corrective work."""
+    cb = _correction_budget(job)
+    if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
+        record_correction_baseline(
+            job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
+            failing_tests=failing_tests, verified_ids=verified_ids,
+        )
+    if kind == "verification":
+        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+    else:
+        if kind in ("replan", "strategy_pivot", "debug_pivot") and int(cb.get("total_attempts") or 0) > 0:
+            cb["strategy_pivot_used"] = True
+        cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+        cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
     return cb
 
 
@@ -951,8 +1004,9 @@ def record_correction_iteration(
     failing_tests: list[str] | None = None,
     verified_ids: list[str] | None = None,
     resource_interrupted: bool = False,
+    count_attempt: bool = False,
 ) -> dict[str, Any]:
-    """Record a verification or corrective iteration in persistent `job['correction_budget']`."""
+    """Record a post-correction verification result and measure progress against the prior baseline/result."""
     cb = _correction_budget(job)
     cur_unmet = sorted({str(x).strip() for x in (unmet_ids or []) if str(x).strip()})
     cur_block = sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()})
@@ -962,6 +1016,7 @@ def record_correction_iteration(
     if resource_interrupted:
         cb["history"].append({
             "kind": kind,
+            "is_baseline": False,
             "unmet_ids": cur_unmet,
             "blocking_ids": cur_block,
             "failing_tests": cur_fail,
@@ -972,10 +1027,10 @@ def record_correction_iteration(
         cb["history"] = cb["history"][-12:]
         return {"progressed": False, "budget": cb}
 
-    substantive_prev = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
+    prior = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
     progressed = False
-    if substantive_prev:
-        prev = substantive_prev[-1]
+    if prior:
+        prev = prior[-1]
         prev_unmet = set(prev.get("unmet_ids") or [])
         prev_block = set(prev.get("blocking_ids") or [])
         prev_fail = set(prev.get("failing_tests") or [])
@@ -987,17 +1042,17 @@ def record_correction_iteration(
             or len(cur_fail) < len(prev_fail)
             or bool(set(cur_ver) - prev_ver)
         )
-    else:
-        progressed = True
 
-    if kind == "verification":
-        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
-    else:
-        cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
-        cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+    if count_attempt:
+        if kind == "verification":
+            cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+        else:
+            cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+            cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
 
     cb["history"].append({
         "kind": kind,
+        "is_baseline": False,
         "unmet_ids": cur_unmet,
         "blocking_ids": cur_block,
         "failing_tests": cur_fail,
@@ -1010,24 +1065,26 @@ def record_correction_iteration(
 
 
 def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
-    """Evaluate bounded MVP corrective budget persisted on `job`."""
+    """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across stages)."""
     cb = _correction_budget(job)
     if kind == "verification":
         if int(cb.get("verification_retries") or 0) < 1:
             return True, "verification_retry"
         return False, "Verification retry budget already used."
     total = int(cb.get("total_attempts") or 0)
-    attempts = int(cb.get("correction_attempts") or 0)
     if total >= 3:
         return False, "Reached hard corrective safety ceiling."
-    if attempts == 0:
+    if total == 0:
         return True, "initial_correction"
-    if attempts == 1:
-        substantive = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
-        if substantive and substantive[-1].get("progressed"):
-            return True, "measurable_progress"
-        return False, "Previous corrective attempt made no measurable progress."
-    return False, "Corrective attempt budget exhausted."
+    post_results = [
+        h for h in cb["history"]
+        if isinstance(h, dict) and not h.get("resource_interrupted") and not h.get("is_baseline") and h.get("kind") != "verification"
+    ]
+    if post_results and post_results[-1].get("progressed"):
+        return True, "measurable_progress"
+    if kind in ("replan", "strategy_pivot", "debug_pivot") and not cb.get("strategy_pivot_used"):
+        return True, "strategy_pivot"
+    return False, "Previous corrective attempt made no measurable progress."
 
 
 

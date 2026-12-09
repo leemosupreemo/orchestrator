@@ -225,7 +225,14 @@ def verification_warnings(job: dict, root: Path) -> list[str]:
     return warnings
 
 
-def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, Any]] | None = None) -> dict[str, Any]:
+def parse_review_outcome(
+    review: str,
+    expected_criteria: list[str | dict[str, Any]] | None = None,
+    *,
+    observed_artifacts: set[str] | None = None,
+    verified_tests: set[str] | None = None,
+    test_passed: bool | None = None,
+) -> dict[str, Any]:
     """Parse structured reviewer markdown (`## Blockers`, `## Acceptance criteria`, `## Verdict`) for gating."""
     text = str(review or "")
     sections = _review_sections(text)
@@ -273,7 +280,7 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
         _norm, _matches = _crit_norm, _crit_matches
 
         def _classify_evidence(cid: str, crit: str, line: str) -> str:
-            """Return 'observed', 'supported_conclusion', or 'unsupported' for a MET line."""
+            """Return 'observed', 'supported_conclusion', or 'unsupported' grounded in real artifacts/tests."""
             rest = _norm(line)
             if cid:
                 rest = re.sub(rf"\b{re.escape(_norm(cid))}\b", " ", rest)
@@ -289,6 +296,35 @@ def parse_review_outcome(review: str, expected_criteria: list[str | dict[str, An
             }
             if not rest or rest in generic_unsupported or len(rest.replace(" ", "")) < 3:
                 return "unsupported"
+            cited_files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", line, re.I)
+            cited_tests = re.findall(r"\btest_[a-zA-Z0-9_]+\b", line)
+            if observed_artifacts is not None:
+                norm_obs = {p.lstrip("./") for p in observed_artifacts}
+                obs_basenames = {Path(p).name for p in norm_obs}
+                for cf in cited_files:
+                    cf_clean = cf.lstrip("./")
+                    if cf_clean not in norm_obs and Path(cf_clean).name not in obs_basenames:
+                        return "unsupported"  # fabricated file reference not in inspected diff/artifacts
+                has_real_file = any(
+                    cf.lstrip("./") in norm_obs or Path(cf.lstrip("./")).name in obs_basenames
+                    for cf in cited_files
+                )
+            else:
+                has_real_file = bool(cited_files)
+            if verified_tests is not None:
+                if cited_tests and test_passed is False:
+                    return "unsupported"
+                if cited_tests and verified_tests and not any(
+                    ct in vt or vt in ct for ct in cited_tests for vt in verified_tests
+                ):
+                    return "unsupported"  # cited test not present in observed test results
+                has_real_test = bool(cited_tests and (test_passed is not False)) or bool(
+                    verified_tests and any(vt in line for vt in verified_tests)
+                )
+            else:
+                has_real_test = bool(cited_tests)
+            if observed_artifacts is not None or verified_tests is not None:
+                return "observed" if (has_real_file or has_real_test) else "unsupported"
             has_concrete_ref = bool(
                 re.search(r"(?:\.\w{1,6}\b|:\d+|\btest_\w+|\bverified by\b|\bline \d+|\bexit 0\b|\(\d+ passed\))", line, re.I)
             )
@@ -533,7 +569,40 @@ PR metadata:
     out_path = out_dir / "review.md"
     write_text(out_path, review)
 
-    outcome = parse_review_outcome(verdict_text, expected_criteria=expected or None)
+    prior_valid_ov: dict[str, dict[str, Any]] = {}
+    if isinstance(job, dict) and isinstance(job.get("outcome_verification"), list):
+        for rec in job["outcome_verification"]:
+            if (
+                isinstance(rec, dict)
+                and rec.get("status") == "met"
+                and rec.get("evidence_kind") == "observed"
+                and rec.get("reviewed_commit") == commit
+                and rec.get("id")
+            ):
+                prior_valid_ov[str(rec["id"])] = rec
+    pending_expected = [c for c in expected if not isinstance(c, dict) or str(c.get("id") or "") not in prior_valid_ov]
+    obs_artifacts = set(diff_files) | set(acceptance.changed_files(job) if isinstance(job, dict) else [])
+    for p in ((job or {}).get("output_digests") or {}):
+        obs_artifacts.add(str(p))
+    ver_tests: set[str] = set()
+    tv = (job or {}).get("test_validation") if isinstance((job or {}).get("test_validation"), dict) else {}
+    for tname in (tv.get("passed_tests") or []):
+        ver_tests.add(str(tname))
+    for ev in ((job or {}).get("handoff_checkpoint") or {}).get("tool_evidence") or []:
+        if isinstance(ev, dict) and ev.get("text"):
+            ver_tests.add(str(ev["text"]))
+    test_ok = None if not job.get("test_status") else (str(job.get("test_status")) == "passed")
+
+    outcome = parse_review_outcome(
+        verdict_text,
+        expected_criteria=pending_expected or None,
+        observed_artifacts=obs_artifacts if obs_artifacts else None,
+        verified_tests=ver_tests if ver_tests else None,
+        test_passed=test_ok,
+    )
+    if prior_valid_ov:
+        merged_ov = list(prior_valid_ov.values()) + list(outcome.get("outcome_verification") or [])
+        outcome["outcome_verification"] = merged_ov
     if unreviewed:  # code nobody read can't be approved: the criteria lack evidence until a person looks
         outcome.update(unreviewed_files=unreviewed[:50], missing_evidence=not outcome.get("needs_changes"),
                        feedback=(outcome.get("feedback") + "\n\n" if outcome.get("feedback") else "")

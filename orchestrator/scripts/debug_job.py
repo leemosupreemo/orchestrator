@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from common import ROOT, OUTPUT_DIR, PROMPTS_DIR, now_iso, read_json, write_json, write_text, run_shell, print_phase, StatusBar, analyze_debug_loop_convergence, get_job_test_summary
+from common import ROOT, OUTPUT_DIR, PROMPTS_DIR, now_iso, read_json, write_json, write_text, run_shell, print_phase, StatusBar, analyze_debug_loop_convergence, get_job_test_summary, can_attempt_correction, start_correction_attempt
 from llm import run_llm, extract_json_block
 from model_router import ModelRole
 from reference_artifacts import reference_context
@@ -237,6 +237,19 @@ def run_debug_iteration(
     test_summary = get_job_test_summary(job)
     convergence = analyze_debug_loop_convergence(job, test_summary)
     safety_ceiling = max_iterations if max_iterations is not None else 30
+
+    if not human_steered:
+        can_dbg, dbg_why = can_attempt_correction(job, kind="debug")
+        if not can_dbg:
+            reason = f"Shared corrective budget exhausted: {dbg_why}"
+            print(f"\n⚠️  {reason}", flush=True)
+            job["status"] = "human-needed"
+            job["debug_phase"] = "paused"
+            job["debug_pause_reason"] = reason
+            job["last_error"] = reason
+            write_json(job_path, job)
+            return
+        start_correction_attempt(job, kind="debug", failing_tests=list(test_summary.get("failing_tests") or []))
 
     if not (human_steered and was_paused) and (convergence["is_stuck"] or (job["iteration"] >= safety_ceiling and convergence["health"] != "converging")):
         if convergence["is_stuck"]:

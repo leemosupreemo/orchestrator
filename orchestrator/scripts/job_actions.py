@@ -100,6 +100,21 @@ def drop_worktree(job: dict, force: bool = False) -> None:
         parallel_jobs.remove(ROOT, job, force=force)
 
 
+def _current_git_head(root: Path, branch: str | None = None) -> str | None:
+    try:
+        ref = str(branch or "HEAD")
+        res = subprocess.run(["git", "-C", str(root), "rev-parse", ref], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+        if branch:
+            res2 = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+            if res2.returncode == 0 and res2.stdout.strip():
+                return res2.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
 def merge(path: Path) -> int:
     from dev_console import handle_merge_cleanup
 
@@ -107,8 +122,14 @@ def merge(path: Path) -> int:
     if quality_gate.completion_blocked(ROOT, job):
         print("Resolve the engineering quality hold before merging this job.")
         return 1
-    from orchestrator import acceptance
-    if gaps := acceptance.missing_completion_evidence(job):
+    from orchestrator import acceptance, job_lineage
+    from orchestrator.project_config import PROJECT_CONFIG
+    if gaps := acceptance.missing_completion_evidence(
+        job,
+        root=ROOT,
+        head=_current_git_head(ROOT, job.get("branch")),
+        find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+    ):
         print("Cannot merge while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
         return 1
     drop_worktree(job)
@@ -123,8 +144,14 @@ def complete(path: Path) -> int:
     if quality_gate.completion_blocked(ROOT, job):
         print("Resolve the engineering quality hold before marking this job complete.")
         return 1
-    from orchestrator import acceptance
-    if gaps := acceptance.missing_completion_evidence(job):
+    from orchestrator import acceptance, job_lineage
+    from orchestrator.project_config import PROJECT_CONFIG
+    if gaps := acceptance.missing_completion_evidence(
+        job,
+        root=ROOT,
+        head=_current_git_head(ROOT, job.get("branch")),
+        find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+    ):
         print("Cannot mark complete while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
         return 1
     if job.get("pr_number"):
@@ -222,11 +249,11 @@ def answer(path: Path, text: str) -> int:
         print("Answer recorded. Resuming fix attempt with it...\n")
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
     else:
-        from orchestrator import living_spec
-        had_replan_violation = bool((job.get("plan") or {}).get("replan_violations"))
-        if had_replan_violation or living_spec.text_authorizes_scope_change(text):
+        replan_v = (job.get("plan") or {}).get("replan_violations") or []
+        if replan_v:
             job["user_scope_amendment_pending"] = True
             job["user_amendment_summary"] = text
+            job["confirmed_scope_ids"] = re.findall(r"\b(?:FR|AC)-\d+\b", "\n".join(str(v) for v in replan_v))
         write_json(path, job)
         print("Answer recorded. Re-planning with it...\n")
         code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
@@ -394,11 +421,17 @@ def fix_part_from_checkpoint(path: Path, job: dict[str, Any], checkpoint: dict[s
 def replan_from_review(path: Path) -> int:
     """Re-plan a job whose review found the approach itself wrong (worker_run: `architectural_findings`): the planner is told
     those findings and re-plans, and the new plan goes through the Senior Architect and approval as any plan does."""
+    from common import can_attempt_correction, start_correction_attempt
     job = read_json(path)
+    allowed, why_no = can_attempt_correction(job, kind="replan")
+    if not allowed:
+        print(f"Corrective budget exhausted: {why_no}")
+        return 1
     findings = [str(f) for f in job.get("architectural_findings") or [] if str(f).strip()]
     if not findings:
         print("The review found no architectural problem to re-plan for.")
         return 1
+    start_correction_attempt(job, kind="replan", blocking_ids=findings[:6])
     change = ("The review found the approach itself is wrong; re-plan so it no longer is:\n" + "\n".join(f"- {f}" for f in findings)
               + "\nKeep the work that is already right; change the approach, not just the code.")
     job.pop("architectural_findings", None)
@@ -407,16 +440,18 @@ def replan_from_review(path: Path) -> int:
 
 
 def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None,
-           record_user_scope: bool = True) -> int:
+           record_user_scope: bool = True, confirmed_scope_ids: list[str] | None = None) -> int:
     """The console's Revise Plan (handle_tweak_revise) without the prompts."""
     job = read_json(path)
-    if record_user_scope and change.strip() and brief_file is None:
+    if record_user_scope and confirmed_scope_ids and change.strip() and brief_file is None:
         from orchestrator import living_spec
-        if living_spec.text_authorizes_scope_change(change):
-            living_spec.record_user_intent_amendment(job, kind="user_revision", summary=change.strip())
-            job["user_scope_amendment_pending"] = True
-            job["user_amendment_summary"] = change.strip()
-            write_json(path, job)
+        living_spec.record_user_intent_amendment(
+            job, kind="user_revision", summary=change.strip(), requirement_ids=list(confirmed_scope_ids),
+        )
+        job["user_scope_amendment_pending"] = True
+        job["user_amendment_summary"] = change.strip()
+        job["confirmed_scope_ids"] = list(confirmed_scope_ids)
+        write_json(path, job)
     args = [replan_type(job), "--no-dispatch", "--update", str(path)]
     if brief_file is not None:
         args += ["--revision-brief-file", str(brief_file)]
