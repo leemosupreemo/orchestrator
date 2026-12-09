@@ -1202,7 +1202,7 @@ const dialogs = {
       : "The job is re-planned with your answer; you'll approve the new plan before anything is built.";
     const values = await formDialog(`Answer the ${asker}`, `
       <p class="question">${esc(question)}</p>
-      <label class="field"><span>Your answer</span><textarea name="answer" required></textarea>
+      <label class="field"><span>Your answer</span><textarea name="answer" required>${esc(job.job?.pending_clarification_answer || "")}</textarea>
         <small>${next}</small></label>`, "Send answer");
     if (values?.answer.trim()) runAction("answer", { job: params.job, answer: values.answer });
   },

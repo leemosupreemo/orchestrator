@@ -1847,7 +1847,14 @@ def main(args_override: list[str] | None = None) -> None:
                 elif verification["status"] in ("rejected", "concerns"):
                     status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
                     print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")
-                    if verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
+                    human_findings = [
+                        str(f.get("summary") or "").strip()
+                        for f in (verification.get("findings") or [])
+                        if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
+                    ]
+                    if human_findings and not clarification:
+                        clarification = human_findings[0]
+                    elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
                         clarification = clarification or (
                             f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
                             "Approve to go ahead with this plan as it is, or Revise it.")

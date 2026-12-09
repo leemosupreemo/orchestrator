@@ -176,6 +176,14 @@ def _maybe_auto_schedule_yolo(path: Path) -> int:
 def answer(path: Path, text: str) -> int:
     job = read_json(path)
     question = job.get("human_clarification_question")
+    if not question and job.get("status") == "human-needed":
+        ver = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+        for f in (ver.get("findings") or []):
+            if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip():
+                question = str(f["summary"]).strip()
+                job["human_clarification_question"] = question
+                job.setdefault("clarification_asker", "architect")
+                break
     if job.get("status") != "human-needed" or not question:
         print("This job isn't waiting on a question.")
         return 1
@@ -191,6 +199,7 @@ def answer(path: Path, text: str) -> int:
         or str(job.get("last_error") or "").startswith("Debugger clarification needed")
     )
     record_clarification(job, question, text)
+    job["pending_clarification_answer"] = text
     if was_debugger and job.get("clarification_history"):
         job["clarification_history"][-1]["asker"] = "debugger"
     job.pop("clarification_asker", None)
@@ -209,18 +218,75 @@ def answer(path: Path, text: str) -> int:
                                          "--feedback", f"### USER CLARIFICATION ###\n{text}"])
         if code == 0:
             code = _maybe_auto_schedule_yolo(path)
+    if code == 0:
+        current = read_json(path)
+        if "pending_clarification_answer" in current:
+            current.pop("pending_clarification_answer", None)
+            write_json(path, current)
     if code != 0:
-        # The follow-up failed. Put the question back so the job isn't left "waiting" on nothing and can be answered again.
+        # The follow-up failed. Preserve both the question and the user's submitted response so they can retry.
         current = read_json(path)
         if not current.get("human_clarification_question") and current.get("status") in ("human-needed", "debugging"):
             current["status"] = "human-needed"
             current["human_clarification_question"] = question
             if original.get("clarification_asker"):
                 current["clarification_asker"] = original["clarification_asker"]
-            current["clarification_history"] = original.get("clarification_history", [])
+            current["pending_clarification_answer"] = text
             write_json(path, current)
-            print("The follow-up failed, so your question is back. Answer it again to retry.")
+            print("The follow-up failed, so your question and answer were kept. Retry when ready.")
     return code
+
+
+def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
+    """Record confirmation for unresolved external prerequisites and resume the appropriate workflow."""
+    from orchestrator import blockers
+    job = read_json(path)
+    unresolved = blockers.unresolved_external_prerequisites(job, ROOT)
+    confirmed = [str(x) for x in (job.get("confirmed_prerequisites") or []) if str(x).strip()]
+    if prereq_id:
+        if prereq_id not in confirmed:
+            confirmed.append(prereq_id)
+    else:
+        for item in unresolved:
+            pid = str(item.get("id") or item.get("summary") or "").strip()
+            if pid and pid not in confirmed:
+                confirmed.append(pid)
+        if not unresolved and "all" not in confirmed:
+            confirmed.append("all")
+    job["confirmed_prerequisites"] = confirmed
+    if blockers.unresolved_external_prerequisites(job, ROOT):
+        write_json(path, job)
+        print("Additional external prerequisites still remain unresolved.")
+        return 1
+    if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") == "usage_limit":
+        if blockers.is_cleared(job["blocker"], ROOT, job=job):
+            job.pop("blocker", None)
+    ver = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    findings = ver.get("findings") if isinstance(ver.get("findings"), list) else []
+    has_tech = any(
+        isinstance(f, dict) and str(f.get("kind") or "").lower() in ("technical_deficiency", "missing_evidence")
+        for f in findings
+    )
+    if job.get("human_clarification_question") or any(
+        isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" for f in findings
+    ):
+        write_json(path, job)
+        print("Prerequisite confirmed; human decision still needed.")
+        return 0
+    if has_tech and ver.get("status") in ("rejected", "concerns"):
+        write_json(path, job)
+        feedback = architect_feedback(job) or str(ver.get("comments") or "Address remaining review findings.")
+        code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path), "--feedback", feedback])
+        return _maybe_auto_schedule_yolo(path) if code == 0 else code
+    interrupted_action = str((job.get("interrupted_run") or {}).get("action") or "")
+    if job.get("completed_task_indices") or job.get("completed_tasks") or interrupted_action in ("resume", "execute"):
+        job["status"] = "executing"
+        write_json(path, job)
+        return run_script("worker_run.py", [str(path), "--resume"])
+    if job.get("plan"):
+        job["status"] = "planned"
+    write_json(path, job)
+    return _maybe_auto_schedule_yolo(path)
 
 
 def approve(path: Path) -> int:
@@ -807,6 +873,9 @@ def main(argv: list[str] | None = None) -> int:
     answer_p = sub.add_parser("answer", help="Answer the planner's clarification question and re-plan")
     answer_p.add_argument("job_file")
     answer_p.add_argument("--answer", required=True)
+    prereq_p = sub.add_parser("confirm-prerequisite", help="Confirm an external prerequisite and resume the workflow")
+    prereq_p.add_argument("job_file")
+    prereq_p.add_argument("--id", default="", help="Optional specific prerequisite ID")
     revise_p = sub.add_parser("revise", help="Re-plan a job with requested changes")
     revise_p.add_argument("job_file")
     revision_input = revise_p.add_mutually_exclusive_group(required=True)
@@ -882,6 +951,8 @@ def main(argv: list[str] | None = None) -> int:
                       brief_file=args.brief_file)
     if args.action == "refine":
         return refine(path, args.feedback.strip())
+    if args.action == "confirm-prerequisite":
+        return confirm_prerequisite(path, (args.id or "").strip())
     return answer(path, args.answer.strip())
 
 

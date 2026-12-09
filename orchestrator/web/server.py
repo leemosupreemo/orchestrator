@@ -1202,6 +1202,9 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
     verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
     if job.get("human_clarification_question") or _verification_requires_human(verification):
         return "answer", (params or None)
+    from orchestrator import blockers as _blockers
+    if _blockers.unresolved_external_prerequisites(job):
+        return "confirm_prerequisite", None
     if action in {"plan_epic", "splinter"}:
         return action, (params or None)
     if action == "fix" and str(params.get("feedback") or "").strip():
@@ -1507,6 +1510,18 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         remote_disk = root is not None and blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)
         resume_action, resume_params = _resolve_interrupted_resume(job)
         if root is not None and not remote_disk and blockers.is_cleared(blocker, root, job=job):
+            prereqs = blockers.unresolved_external_prerequisites(job, root)
+            if prereqs:
+                first_p = prereqs[0]
+                return {
+                    **state(
+                        "needs_you", "attention", "Prerequisite needed",
+                        f"External prerequisite unresolved: {first_p['summary']}.",
+                        "confirm_prerequisite", "Confirm prerequisite",
+                    ),
+                    "steps": first_p.get("steps") or [],
+                    "work_remaining": [p["summary"] for p in prereqs],
+                }
             return state("needs_you", "attention", "Blocker cleared",
                          f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.",
                          resume_action, "Resume run", params=resume_params)
@@ -1535,6 +1550,19 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             ]
             reason = human_items[0] if human_items else (str(verification.get("comments") or "").strip() or "Architect review requires your decision before continuing.")
             return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")
+        from orchestrator import blockers as _blockers
+        prereqs = _blockers.unresolved_external_prerequisites(job, root)
+        if prereqs:
+            first_p = prereqs[0]
+            return {
+                **state(
+                    "needs_you", "attention", "Prerequisite needed",
+                    f"External prerequisite unresolved: {first_p['summary']}.",
+                    "confirm_prerequisite", "Confirm prerequisite",
+                ),
+                "steps": first_p.get("steps") or [],
+                "work_remaining": [p["summary"] for p in prereqs],
+            }
         from orchestrator import oversight
         parts = [str(verification.get("comments") or "").strip()]
         for key, prefix in (("risks_identified", "Risks"), ("suggested_additions", "Suggestions")):
@@ -1900,7 +1928,11 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "base_branch": job.get("base_branch") or "main",
         "issue_number": issue_num,
         "pr_number": job.get("pr_number"),
-        "question": job.get("human_clarification_question") if job.get("status") == "human-needed"
+        "question": (
+            job.get("human_clarification_question")
+            or next((str(f.get("summary") or "").strip() for f in ((job.get("verification") or {}).get("findings") or [])
+                     if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()), None)
+        ) if job.get("status") == "human-needed"
                     and not question_is_blocker(job.get("human_clarification_question")) else None,  # a blocker isn't asked as a question
         "tasks_total": len(tasks) if isinstance(tasks, list) else 0,
         "tasks_done": len(completed) if isinstance(completed, list) else 0,
@@ -8383,6 +8415,14 @@ ACTIONS: dict[str, Action] = {
                      confirm="Starts the job again from where it stopped. Finished work is kept and the AI models run again, which uses your AI quota.", fields=["job"]),
     "debug": Action("Run fix", build_debug, fields=["job", "logs", "feedback"]),
     "answer": Action("Answer", build_answer, fields=["job", "answer"]),
+    "confirm_prerequisite": Action(
+        "Confirm prerequisite",
+        lambda p, r: orchestrator_argv(
+            "script", "job_actions.py", "confirm-prerequisite", _job_path(p, r),
+            *(["--id", _name(p, "id")] if p.get("id") else []),
+        ),
+        fields=["job", "id"],
+    ),
     "approve": Action("Approve", lambda p, r: orchestrator_argv("script", "job_actions.py", "approve", _job_path(p, r)), fields=["job"]),
     "revise": Action("Revise plan", build_revise, fields=["job", "change", "where", "done_when"]),
     "refine": Action("Refine preview", build_refine, fields=["job", "feedback"]),
@@ -9230,7 +9270,8 @@ class UIServer(ThreadingHTTPServer):
             manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > _blocker_timestamp(blocker))
             verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
             needs_human = bool(job.get("human_clarification_question") or _verification_requires_human(verification))
-            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or (str(root), job_id) in self._publishing_jobs \
+            has_prereq = bool(blockers.unresolved_external_prerequisites(job, root))
+            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):

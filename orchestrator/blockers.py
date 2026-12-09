@@ -224,6 +224,47 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
     return None
 
 
+def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
+    """Return unresolved `external_prerequisite` findings from `job.verification.findings`.
+
+    Automatically verifies prerequisites that map to a known `blockers.detect()` check when `root`
+    is provided; otherwise marks them as needing user confirmation unless listed in
+    `job["confirmed_prerequisites"]`.
+    """
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    findings = verification.get("findings") if isinstance(verification.get("findings"), list) else []
+    confirmed = {str(x).strip() for x in (job.get("confirmed_prerequisites") or []) if str(x).strip()}
+    if "all" in confirmed:
+        return []
+    unresolved: list[dict[str, Any]] = []
+    for item in findings:
+        if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "external_prerequisite":
+            continue
+        fid = str(item.get("id") or "").strip()
+        summary = str(item.get("summary") or "").strip()
+        if not summary or (fid and fid in confirmed) or summary in confirmed:
+            continue
+        detected = detect(summary)
+        if detected and root is not None:
+            if is_cleared(detected, root, job=job) is True:
+                continue
+            unresolved.append({
+                "id": fid or summary[:40],
+                "summary": summary,
+                "auto_blocker": detected,
+                "steps": steps(detected, root),
+                "needs_confirmation": False,
+            })
+        else:
+            unresolved.append({
+                "id": fid or summary[:40],
+                "summary": summary,
+                "steps": [f"Satisfy prerequisite: {summary}", "Confirm once satisfied to resume."],
+                "needs_confirmation": True,
+            })
+    return unresolved
+
+
 def steps(blocker: dict[str, Any], root: Path) -> list[str]:
     kind = blocker.get("kind")
     if kind == "git_lock":

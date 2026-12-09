@@ -596,5 +596,169 @@ class InterruptedRunCorrectiveTests(unittest.TestCase):
             self.assertEqual(human_state["next"]["action"], "answer")
 
 
+class HumanDecisionAndPrerequisiteTests(unittest.TestCase):
+    def test_human_decision_finding_answer_resumes_and_preserves_on_failure(self):
+        from unittest.mock import patch
+        from orchestrator.web import server as srv
+        from orchestrator.scripts import job_actions, new_job
+
+        ver = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Needs user decision on offline mode.",
+            "findings": [{"id": "hd-1", "kind": "human_decision", "summary": "Should offline caching be preserved?"}],
+        }, "verifier-m")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = root / ".orchestrator" / "jobs"
+            jobs.mkdir(parents=True)
+            jpath = jobs / "j-hd.json"
+            job_data = {
+                "job_id": "j-hd",
+                "title": "Offline cache",
+                "status": "human-needed",
+                "verification": ver,
+                "requirements": ["Keep offline sync"],
+                "completed_task_indices": [0],
+                "handoff_checkpoint": {"tool_evidence": [{"text": "Edited cache.py", "source": "tool_observed"}]},
+                "plan": {"tasks": [{"title": "T1"}, {"title": "T2"}]},
+            }
+            jpath.write_text(json.dumps(job_data), encoding="utf-8")
+
+            # 1. Produces an answerable question in both job_state and job_summary
+            st = srv.job_state(job_data, root=root)
+            self.assertEqual(st["label"], "Question for you")
+            self.assertEqual(st["next"]["action"], "answer")
+            summary = srv.job_summary(jpath, job_data)
+            self.assertEqual(summary["question"], "Should offline caching be preserved?")
+
+            # 2. Failed recovery preserves both question and submitted response
+            with patch.object(job_actions, "run_script", return_value=1):
+                rc_fail = job_actions.answer(jpath, "Yes, preserve offline caching.")
+            self.assertEqual(rc_fail, 1)
+            after_fail = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertEqual(after_fail["status"], "human-needed")
+            self.assertEqual(after_fail["human_clarification_question"], "Should offline caching be preserved?")
+            self.assertEqual(after_fail["pending_clarification_answer"], "Yes, preserve offline caching.")
+            self.assertEqual(after_fail["clarification_history"][-1]["answer"], "Yes, preserve offline caching.")
+
+            # 3. Successful answer resumes workflow and preserves requirements, completed work, checkpoint & findings
+            calls = []
+            def ok_run(script, argv):
+                calls.append((script, argv))
+                return 0
+            with patch.object(job_actions, "run_script", side_effect=ok_run), \
+                 patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0):
+                rc_ok = job_actions.answer(jpath, "Yes, preserve offline caching.")
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(calls[0][0], "new_job.py")
+            self.assertIn("--feedback", calls[0][1])
+            after_ok = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertNotIn("pending_clarification_answer", after_ok)
+            self.assertEqual(after_ok["requirements"], ["Keep offline sync"])
+            self.assertEqual(after_ok["completed_task_indices"], [0])
+            self.assertTrue(after_ok["handoff_checkpoint"]["tool_evidence"])
+            self.assertEqual(after_ok["verification"]["findings"][0]["id"], "hd-1")
+
+    def test_external_prerequisite_blocks_even_mixed_or_after_quota_reset_and_resumes_when_satisfied(self):
+        from unittest.mock import patch
+        from orchestrator.web import server as srv
+        from orchestrator import blockers
+        from orchestrator.scripts import job_actions, new_job
+        import types
+
+        mixed_ver = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Missing iOS certificate and missing test case.",
+            "findings": [
+                {"id": "ext-1", "kind": "external_prerequisite", "summary": "Provision TestFlight distribution certificate"},
+                {"id": "tech-1", "kind": "technical_deficiency", "summary": "Add unit test for login retry"},
+            ],
+        }, "verifier-m")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = root / ".orchestrator" / "jobs"
+            jobs.mkdir(parents=True)
+            jpath = jobs / "j-ext.json"
+            job_data = {
+                "job_id": "j-ext",
+                "title": "TestFlight deploy",
+                "status": "human-needed",
+                "verification": mixed_ver,
+                "completed_task_indices": [0],
+                "handoff_checkpoint": {"tool_evidence": [{"text": "Edited auth.swift", "source": "tool_observed"}]},
+                "plan": {"tasks": [{"title": "T1"}, {"title": "T2"}]},
+            }
+            blockers.record(job_data, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit", "until": 100.0,
+            }, now=50.0)
+            jpath.write_text(json.dumps(job_data), encoding="utf-8")
+
+            started = []
+            fake_server = types.SimpleNamespace(
+                sessions=types.SimpleNamespace(
+                    running_job_ids=lambda: set(),
+                    start=lambda action, title, argv, cwd, env, log_dir: (
+                        started.append((action, argv)) or types.SimpleNamespace(job_id=None, job_title=None, action_params=None)
+                    ),
+                ),
+                _publishing_jobs=set(),
+                child_env=lambda: {},
+                audit=types.SimpleNamespace(record=lambda *a, **kw: None),
+            )
+
+            # Even when usage_limit resets, mixed external_prerequisite blocks automatic execution & shows Prerequisite needed.
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=True), \
+                 patch.object(blockers, "due_for_auto_resume", return_value=True):
+                resumed = srv.UIServer.resume_cleared_jobs(fake_server, root, force=True)
+                self.assertEqual(resumed, [])
+                st = srv.job_state(job_data, root=root)
+                self.assertEqual(st["label"], "Prerequisite needed")
+                self.assertEqual(st["next"]["action"], "confirm_prerequisite")
+                self.assertIn("Provision TestFlight distribution certificate", st["reason"])
+
+                # Confirming the prerequisite unblocks recovery without discarding progress and runs technical revision.
+                calls = []
+                with patch.object(job_actions, "ROOT", root), \
+                     patch.object(job_actions, "run_script", side_effect=lambda s, a: calls.append((s, a)) or 0), \
+                     patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0):
+                    rc = job_actions.confirm_prerequisite(jpath)
+                self.assertEqual(rc, 0)
+                self.assertEqual(calls[0][0], "new_job.py")
+                updated = json.loads(jpath.read_text(encoding="utf-8"))
+                self.assertIn("ext-1", updated["confirmed_prerequisites"])
+                self.assertEqual(updated["completed_task_indices"], [0])
+                self.assertTrue(updated["handoff_checkpoint"]["tool_evidence"])
+
+            # Technical-only findings continue to support automatic correction.
+            tech_only = {
+                "job_id": "j-tech",
+                "title": "Tech only",
+                "status": "human-needed",
+                "verification": new_job.normalize_verification({
+                    "status": "concerns",
+                    "comments": "Missing unit test.",
+                    "findings": [{"id": "t-1", "kind": "technical_deficiency", "summary": "Add unit test"}],
+                }, "verifier-m"),
+                "plan": {"tasks": [{"title": "T1"}]},
+            }
+            blockers.record(tech_only, {
+                "kind": "usage_limit", "scope": "machine", "key": "usage",
+                "title": "AI usage limit reached", "detail": "Quota hit", "until": 100.0,
+            }, now=50.0)
+            (jobs / "j-tech.json").write_text(json.dumps(tech_only), encoding="utf-8")
+            (jobs / "j-ext.json").unlink()
+            started.clear()
+            with patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                 patch("orchestrator.opencode_providers.has_available_route", return_value=True), \
+                 patch.object(blockers, "due_for_auto_resume", return_value=True):
+                resumed_tech = srv.UIServer.resume_cleared_jobs(fake_server, root, force=True)
+            self.assertEqual(resumed_tech, ["j-tech"])
+            self.assertEqual(started[0][0], "revise")
+
+
 if __name__ == "__main__":
     unittest.main()
