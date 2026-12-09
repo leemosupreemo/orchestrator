@@ -395,6 +395,8 @@ def _persist_handoff_checkpoint(
     succeeded_model: str | None = None,
     role: str | None = None,
     raw_output: str | None = None,
+    reuse_candidates: list[str] | None = None,
+    integration_points: list[str] | None = None,
 ) -> None:
     """Atomically persist structured investigation findings, provenance, and failed attempts."""
     cp_path, _is_job = _checkpoint_storage(job_id, cwd)
@@ -496,6 +498,26 @@ def _persist_handoff_checkpoint(
                         if v not in existing:
                             existing.append(v)
                     cp[key] = existing[-limit:]
+            rc_inputs = list(reuse_candidates or []) + [
+                f"{r.get('name')} ({r.get('path')})"
+                for r in (job_data.get("reuse_suggested") or [])
+                if isinstance(r, dict) and r.get("name") and r.get("path")
+            ]
+            for field, vals in (("reuse_candidates", rc_inputs), ("integration_points", list(integration_points or []))):
+                if vals:
+                    cur_list = [x for x in (cp.get(field) or []) if isinstance(x, dict)]
+                    seen_v = {str(x.get("text") or "") for x in cur_list}
+                    for v in vals:
+                        txt = str(v or "").strip()[:220]
+                        if txt and txt not in seen_v:
+                            seen_v.add(txt)
+                            cur_list.append({
+                                "text": txt,
+                                "source": field,
+                                "revision": rev,
+                                "files": _FILE_PATH_RE.findall(txt)[:6] or tool_files[:4],
+                            })
+                    cp[field] = cur_list[-6:]
             job_data["handoff_checkpoint"] = cp
             return job_data
 
@@ -602,6 +624,16 @@ def build_handoff(
                 decisions = [str(d.get("text") if isinstance(d, dict) else d) for d in decisions_raw if str(d.get("text") if isinstance(d, dict) else d).strip()][:4]
                 if decisions and not rev_changed:
                     lines.append("Decisions made:\n- " + "\n- ".join(decisions))
+                reuse_raw = _invalidate_stale_entries(
+                    cp.get("reuse_candidates") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+                )
+                if reuse_raw and not rev_changed:
+                    lines.append("Reuse candidates:\n- " + "\n- ".join(str(x.get("text") if isinstance(x, dict) else x) for x in reuse_raw[:4]))
+                integ_raw = _invalidate_stale_entries(
+                    cp.get("integration_points") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+                )
+                if integ_raw and not rev_changed:
+                    lines.append("Affected integration points:\n- " + "\n- ".join(str(x.get("text") if isinstance(x, dict) else x) for x in integ_raw[:4]))
                 questions = [str(q) for q in (cp.get("unresolved_questions") or []) if str(q).strip()][:4]
                 if questions:
                     lines.append("Unresolved questions:\n- " + "\n- ".join(questions))

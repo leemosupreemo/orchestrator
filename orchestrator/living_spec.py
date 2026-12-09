@@ -331,7 +331,12 @@ def _find_replacement_candidates(missing_path: str, root: Path, defs: list[tuple
     return candidates
 
 
-def verify_evidence_paths(spec: dict[str, Any], root: Path | None) -> dict[str, Any]:
+def verify_evidence_paths(
+    spec: dict[str, Any],
+    root: Path | None,
+    *,
+    tool_evidence: list[Any] | None = None,
+) -> dict[str, Any]:
     """Verify file paths referenced in the spec/input against the actual repository tree.
 
     Flags outdated/renamed/deleted paths in `spec["stale_references"]` with candidate
@@ -368,13 +373,20 @@ def verify_evidence_paths(spec: dict[str, Any], root: Path | None) -> dict[str, 
             exists = False
         if exists:
             rel = resolved.relative_to(root).as_posix()
+            observed_paths = {
+                str(f)
+                for ev in (tool_evidence or [])
+                for f in ((ev.get("files") or []) if isinstance(ev, dict) else [])
+                if str(f).strip()
+            }
+            ev_inspected = bool(rel in observed_paths or item.get("kind") in ("prd", "architecture", "test"))
             verified_evidence.append({
                 "path": rel,
                 "kind": item.get("kind") if item.get("kind") in EVIDENCE_KINDS else "code",
                 "note": _clean_text(item.get("note"), 240),
                 "exists": True,
-                "status": "observed_fact" if item.get("inspected") or item.get("kind") in ("prd", "architecture", "test") else "discovered_candidate",
-                "inspected": bool(item.get("inspected")),
+                "status": "observed_fact" if ev_inspected else "discovered_candidate",
+                "inspected": ev_inspected,
             })
         elif raw_path not in stale_paths:
             stale_paths.add(raw_path)
@@ -2372,6 +2384,28 @@ def non_goal_violations(non_goals: list[Any], plan: dict[str, Any]) -> list[tupl
     return found
 
 
+def _file_explicitly_declared_new(rel: str, plan: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
+    """Validate new-file declarations individually per path (one new file never excuses another)."""
+    rel_norm = rel.lstrip("/")
+    name_norm = Path(rel_norm).name
+    declared_new = {str(p).strip().lstrip("/") for p in (plan.get("new_files") or []) if isinstance(p, str)}
+    if rel_norm in declared_new:
+        return True
+    create_pat = re.compile(
+        rf"\b(?:create|new file|add file|introduce)\b[^\n]*?(?:{re.escape(rel_norm)}|{re.escape(name_norm)})",
+        re.I,
+    )
+    for t in tasks:
+        creates = {str(p).strip().lstrip("/") for p in (t.get("creates") or []) if isinstance(p, str)}
+        if rel_norm in creates:
+            return True
+        t_files = {str(p).strip().lstrip("/") for p in (t.get("files") or []) if isinstance(p, str)}
+        t_text = f"{t.get('title') or ''} {t.get('description') or ''}"
+        if (rel_norm in t_files or name_norm in t_text) and create_pat.search(t_text):
+            return True
+    return bool(create_pat.search(str(plan.get("summary") or "")))
+
+
 def evaluate_context_grounding(
     plan: dict[str, Any] | None,
     spec: dict[str, Any] | None,
@@ -2381,9 +2415,10 @@ def evaluate_context_grounding(
 ) -> list[str]:
     """Deterministic context-sufficiency check against the actual repository.
 
-    - Flags uninspected stale references or nonexistent paths not explicitly proposed as new files.
-    - Flags high-confidence existing reuse candidates overlooked when creating new files.
-    - Checks affected callers via `import_graph` only for cross-cutting/shared edits (skips exhaustive scans for small localized changes).
+    - Validates each referenced file individually (declared new files don't excuse unrelated missing paths).
+    - Distinguishes discovery/mentioning from actual tool-observed behavior inspection.
+    - Checks affected callers via `import_graph` whenever modifying shared modules, regardless of task count.
+    - Treats `reuse_brief` candidates as hints only when creating duplicate helpers, not mandatory blockers.
     """
     if not isinstance(plan, dict) or root is None or not Path(root).is_dir():
         return []
@@ -2391,7 +2426,17 @@ def evaluate_context_grounding(
     sp = spec if isinstance(spec, dict) else {}
     tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
     plan_txt = _plan_text(plan)
-    explicitly_new = bool(re.search(r"\b(?:create|new file|add file|introduce new)\b", plan_txt, re.I))
+    cp = (job or {}).get("handoff_checkpoint") if isinstance((job or {}).get("handoff_checkpoint"), dict) else {}
+    observed_files = {
+        str(f).strip().lstrip("/")
+        for ev in (cp.get("tool_evidence") or [])
+        if isinstance(ev, dict)
+        for f in (ev.get("files") or [])
+        if str(f).strip()
+    } | {str(f).strip().lstrip("/") for f in (cp.get("files_inspected") or []) if isinstance(f, str) and f.strip()}
+    for ev in (sp.get("evidence") or []):
+        if isinstance(ev, dict) and ev.get("status") == "observed_fact" and ev.get("path"):
+            observed_files.add(str(ev["path"]).strip().lstrip("/"))
 
     referenced_files: list[str] = []
     for f in (plan.get("likely_files") or []):
@@ -2405,15 +2450,17 @@ def evaluate_context_grounding(
     gaps: list[str] = []
     # 1. Stale references / uninspected replacement candidates
     for st in (sp.get("stale_references") or []):
-        if isinstance(st, dict) and st.get("path") and not st.get("inspected"):
+        if isinstance(st, dict) and st.get("path"):
             spath = str(st["path"])
-            if spath in referenced_files or spath in plan_txt:
-                reps = [str(r) for r in (st.get("replacements") or []) if str(r).strip()]
+            reps = [str(r).strip().lstrip("/") for r in (st.get("replacements") or []) if str(r).strip()]
+            rep_observed = bool(reps and any(r in observed_files for r in reps))
+            if not rep_observed and (spath in referenced_files or spath in plan_txt):
                 hint = f" Inspect candidate replacement(s): {', '.join(reps[:2])}." if reps else ""
-                gaps.append(f"Plan references stale path '{spath}' without verifying its replacement.{hint}")
+                gaps.append(f"Plan references stale path '{spath}' without observed inspection of its replacement.{hint}")
 
-    # 2. Referenced files must exist in `root` or be explicitly proposed as new files
+    # 2. Validate every referenced file individually (exists OR explicitly declared new for that specific path)
     missing_refs: list[str] = []
+    new_declared_refs: list[str] = []
     for rel in referenced_files:
         if rel.startswith(("http://", "https://")):
             continue
@@ -2422,34 +2469,39 @@ def evaluate_context_grounding(
             exists = (res == root or root in res.parents) and res.exists()
         except OSError:
             exists = False
-        if not exists and not explicitly_new:
-            missing_refs.append(rel)
+        if not exists:
+            if _file_explicitly_declared_new(rel, plan, tasks):
+                new_declared_refs.append(rel)
+            else:
+                missing_refs.append(rel)
     if missing_refs:
         gaps.append(
-            f"Referenced path(s) not found in repository ({', '.join(missing_refs[:4])}); inspect actual paths or mark as new files."
+            f"Referenced path(s) not found in repository ({', '.join(missing_refs[:4])}); inspect actual paths or explicitly declare new files."
         )
 
-    # 3. High-confidence existing reuse candidates when proposing new code
-    if explicitly_new or missing_refs:
+    # 3. High-confidence existing reuse hints ONLY when proposing a new file/helper with matching name/purpose
+    if new_declared_refs or missing_refs:
         try:
             query_job = {**(job or {}), "plan": plan, "spec": sp}
             found = reuse_brief.candidates(root, query_job)
-            plan_low = plan_txt.lower()
+            plan_tokens = reuse_brief.tokens(plan_txt)
             overlooked = [
                 f"{c['name']} ({c['path']})"
                 for c in found[:3]
-                if c.get("name") and c["name"].lower() not in plan_low and str(c.get("path") or "") not in referenced_files
+                if c.get("name")
+                and str(c.get("path") or "").lstrip("/") not in observed_files
+                and str(c.get("path") or "").lstrip("/") not in referenced_files
+                and len(reuse_brief.tokens(c["name"]) & plan_tokens) >= 2
             ]
-            if overlooked and len(tasks) <= 5:
+            if overlooked:
                 gaps.append(
-                    f"Existing equivalent candidate(s) found ({', '.join(overlooked[:2])}); inspect before introducing new implementations."
+                    f"Existing candidate(s) with matching functionality found ({', '.join(overlooked[:2])}); inspect before creating duplicates."
                 )
         except Exception:
             pass
 
-    # 4. Small localized changes do not trigger exhaustive caller sweeps
-    is_small_localized = len(tasks) <= 2 and len(referenced_files) <= 3
-    if not is_small_localized and referenced_files:
+    # 4. Impact-based caller check: shared modules (>= 2 callers) require caller consideration even on small changes
+    if referenced_files:
         try:
             from orchestrator import import_graph
             py_sources = {

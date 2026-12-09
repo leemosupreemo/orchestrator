@@ -386,8 +386,9 @@ def planning_block(root: Path, text: str, likely_files: list[str] | None = None,
     from orchestrator import architecture
     record = architecture.load_decision(root)
     bounds = of_record(record)
+    reuse = reuse_brief.rank(reuse_brief.index(root), text, likely_files) if with_reuse else []
     if not bounds["modules"]:
-        return ""
+        return reuse_brief.prompt_block(reuse, root=root, likely_files=likely_files) if with_reuse else ""
     edges: dict[tuple[str, str], list[tuple[str, str]]] = {}
     tests: dict[str, list[str]] = {}
     try:
@@ -397,7 +398,6 @@ def planning_block(root: Path, text: str, likely_files: list[str] | None = None,
         tests = tests_by_module(graph, paths, bounds["modules"])
     except Exception as exc:  # the boundaries still reach the prompt without the dependency details
         print(f"      - Note: couldn't read the module dependencies ({exc}).", flush=True)
-    reuse = reuse_brief.rank(reuse_brief.index(root), text, likely_files) if with_reuse else []
     return context(bounds, text, likely_files=likely_files, edges=edges, tests=tests, reuse=reuse,
                    status=str((record or {}).get("status") or "approved"))
 

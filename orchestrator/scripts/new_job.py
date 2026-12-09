@@ -1851,27 +1851,51 @@ def main(args_override: list[str] | None = None) -> None:
                         )
 
             if not clarification:
+                budget_target = existing_job if isinstance(existing_job, dict) else {}
                 grounding_gaps = living_spec.evaluate_context_grounding(plan, spec, ROOT, job=existing_job)
-                if grounding_gaps and yolo_enabled:
-                    print("      - Context grounding gap detected; running targeted repository inspection revision...", flush=True)
-                    if existing_job:
-                        existing_job.pop("plan_approval", None)
-                    verification = None
-                    grounding_ver = {
-                        "status": "concerns",
-                        "comments": "Inspect the missing repository context and correct affected assumptions while preserving valid tasks: " + "; ".join(grounding_gaps[:3]),
-                        "suggested_additions": grounding_gaps[:3],
-                        "risks_identified": [],
-                    }
-                    revised = revise_for_architect(grounding_ver)
-                    if revised:
-                        plan, llm_output, actual_planner = revised
-                        if existing_job and kept_done and isinstance(plan.get("tasks"), list):
-                            done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
-                            plan["tasks"] = kept_done + [
-                                t for t in plan["tasks"]
-                                if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                            ]
+                if grounding_gaps:
+                    from common import can_attempt_correction, record_correction_iteration, start_correction_attempt
+                    can_g, _why_g = can_attempt_correction(budget_target, kind="replan")
+                    if can_g:
+                        print("      - Context grounding gap detected; running targeted repository inspection revision...", flush=True)
+                        if existing_job:
+                            existing_job.pop("plan_approval", None)
+                        verification = None
+                        start_correction_attempt(budget_target, kind="replan", blocking_ids=grounding_gaps[:4])
+                        grounding_ver = {
+                            "status": "concerns",
+                            "comments": "Inspect the missing repository context and correct affected assumptions while preserving valid tasks: " + "; ".join(grounding_gaps[:3]),
+                            "suggested_additions": grounding_gaps[:3],
+                            "risks_identified": [],
+                        }
+                        revised = revise_for_architect(grounding_ver)
+                        if revised:
+                            plan, llm_output, actual_planner = revised
+                            if existing_job and kept_done and isinstance(plan.get("tasks"), list):
+                                done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
+                                plan["tasks"] = kept_done + [
+                                    t for t in plan["tasks"]
+                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
+                                ]
+                        grounding_gaps = living_spec.evaluate_context_grounding(plan, spec, ROOT, job=existing_job)
+                        record_correction_iteration(budget_target, kind="replan", blocking_ids=grounding_gaps[:4])
+                        if existing_job and (existing_job.get("spec") or existing_job.get("intent_baseline")):
+                            g_drift = living_spec.validate_replan_invariants(
+                                existing_job.get("spec"), plan, spec, job=existing_job,
+                            )
+                            if g_drift:
+                                plan["replan_violations"] = g_drift
+                                clarification = (
+                                    "Mid-execution replan cannot silently alter approved product requirements:\n- "
+                                    + "\n- ".join(g_drift)
+                                    + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
+                                )
+                    if grounding_gaps and not clarification:
+                        plan["grounding_gaps"] = grounding_gaps
+                        clarification = (
+                            "Plan has unresolved repository context gaps and cannot start yet:\n- "
+                            + "\n- ".join(grounding_gaps[:4])
+                        )
 
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
                 verification = None  # invalidate any prior verification before verifying the current canonical plan

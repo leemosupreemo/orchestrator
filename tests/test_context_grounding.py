@@ -31,15 +31,37 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
             subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True)
             plan = {
                 "summary": "Create new recovery helper for interrupted jobs",
+                "new_files": ["orchestrator/new_recovery.py"],
                 "likely_files": ["orchestrator/new_recovery.py"],
-                "tasks": [{"title": "Create new file orchestrator/new_recovery.py", "description": "Add helper to recover interrupted job state"}],
+                "tasks": [{"title": "Create orchestrator/new_recovery.py", "creates": ["orchestrator/new_recovery.py"], "description": "Add helper to recover interrupted job state"}],
             }
             spec = {"raw_input": "Add helper to recover interrupted job state"}
-            cands = reuse_brief.candidates(root, {"plan": plan, "spec": spec, "raw_input": "recover interrupted job"})
-            self.assertTrue(any(c["name"] == "recover_interrupted_job" for c in cands), cands)
+            # Planner receives reuse candidates via boundaries.planning_block before material implementation decisions.
+            from orchestrator import boundaries
+            planner_block = boundaries.planning_block(root, "recover interrupted job")
+            self.assertIn("recover_interrupted_job", planner_block)
 
             gaps = living_spec.evaluate_context_grounding(plan, spec, root)
             self.assertTrue(any("recover_interrupted_job" in g for g in gaps), gaps)
+
+            # Unrelated similar name must NOT block an otherwise valid plan editing an existing file.
+            valid_plan = {
+                "summary": "Update orchestrator/recovery_helper.py",
+                "likely_files": ["orchestrator/recovery_helper.py"],
+                "tasks": [{"title": "Extend recover_interrupted_job", "files": ["orchestrator/recovery_helper.py"]}],
+            }
+            self.assertEqual(living_spec.evaluate_context_grounding(valid_plan, spec, root), [])
+
+            # Declaring one legitimate new file must NOT excuse another invalid/missing file reference.
+            mixed_plan = {
+                "summary": "Create new file orchestrator/new_ok.py and edit missing file",
+                "new_files": ["orchestrator/new_ok.py"],
+                "likely_files": ["orchestrator/new_ok.py", "orchestrator/missing_bad.py"],
+                "tasks": [{"title": "Create new_ok.py", "creates": ["orchestrator/new_ok.py"], "files": ["orchestrator/new_ok.py", "orchestrator/missing_bad.py"]}],
+            }
+            mixed_gaps = living_spec.evaluate_context_grounding(mixed_plan, spec, root)
+            self.assertTrue(any("missing_bad.py" in g for g in mixed_gaps), mixed_gaps)
+            self.assertFalse(any("new_ok.py" in g for g in mixed_gaps), mixed_gaps)
 
     def test_2_and_3_file_or_function_name_and_stale_replacement_require_inspection(self):
         from orchestrator import living_spec
@@ -49,21 +71,32 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
             (root / "src").mkdir()
             (root / "src" / "job_recovery.py").write_text("def resume_job():\n    pass\n", encoding="utf-8")
 
+            # Even if model JSON sets inspected=True or mentions candidate name, without tool_evidence it is NOT observed_fact.
             spec = {
-                "evidence": [{"path": "src/old_recovery.py", "kind": "code", "note": "Handles recovery"}],
+                "evidence": [
+                    {"path": "src/old_recovery.py", "kind": "code", "note": "Handles recovery"},
+                    {"path": "src/job_recovery.py", "kind": "code", "note": "Mentioned", "inspected": True},
+                ],
             }
             verified = living_spec.verify_evidence_paths(spec, root)
             self.assertEqual(len(verified["stale_references"]), 1)
             self.assertFalse(verified["stale_references"][0]["inspected"])
-            cand = verified["evidence"][0]
-            self.assertEqual(cand["status"], "discovered_candidate")
-            self.assertFalse(cand["inspected"])
+            self.assertEqual(verified["evidence"][0]["status"], "discovered_candidate")
+            self.assertFalse(verified["evidence"][0]["inspected"])
             self.assertEqual(verified["assumptions"][-1]["status"], "unverified_candidate")
 
-            # Plan referencing stale path without inspecting replacement is flagged.
-            plan = {"summary": "Update src/old_recovery.py", "tasks": [{"title": "Fix src/old_recovery.py", "files": ["src/old_recovery.py"]}]}
+            # Plan mentioning replacement resume_job without tool_evidence is STILL flagged as ungrounded.
+            plan = {"summary": "Replace src/old_recovery.py with resume_job", "tasks": [{"title": "Call resume_job in src/old_recovery.py", "files": ["src/old_recovery.py"]}]}
             gaps = living_spec.evaluate_context_grounding(plan, verified, root)
             self.assertTrue(any("stale path" in g for g in gaps), gaps)
+
+            # Once tool_evidence actually records inspecting src/job_recovery.py, it becomes observed_fact.
+            verified_obs = living_spec.verify_evidence_paths(
+                spec, root, tool_evidence=[{"files": ["src/job_recovery.py"], "text": "Read src/job_recovery.py"}],
+            )
+            obs_entry = next(e for e in verified_obs["evidence"] if e.get("path") == "src/job_recovery.py")
+            self.assertEqual(obs_entry["status"], "observed_fact")
+            self.assertTrue(obs_entry["inspected"])
 
     def test_4_ui_change_retains_surrounding_design_context(self):
         from orchestrator import design_system
@@ -92,15 +125,11 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
             (root / "pkg" / "caller_a.py").write_text("from pkg import shared\n", encoding="utf-8")
             (root / "pkg" / "caller_b.py").write_text("from pkg import shared\n", encoding="utf-8")
 
-            # Cross-cutting plan (>= 3 tasks) touching shared.py without mentioning callers flags caller inspection.
+            # Even a small 1-task, 1-file edit to a shared module (>= 2 callers) flags caller inspection.
             plan = {
-                "summary": "Refactor shared helper",
+                "summary": "Update shared_fn return value",
                 "likely_files": ["pkg/shared.py"],
-                "tasks": [
-                    {"title": "T1", "files": ["pkg/shared.py"]},
-                    {"title": "T2", "files": ["pkg/shared.py"]},
-                    {"title": "T3", "files": ["pkg/shared.py"]},
-                ],
+                "tasks": [{"title": "T1", "files": ["pkg/shared.py"]}],
             }
             gaps = living_spec.evaluate_context_grounding(plan, {}, root)
             self.assertTrue(any("callers" in g for g in gaps), gaps)
@@ -129,10 +158,14 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
                     "j-cg", root,
                     findings=["Edited src/a.py", "Edited src/b.py"],
                     raw_output='{"confirmed_findings": ["Model thinks src/a.py is safe"]}',
+                    reuse_candidates=["helper_b (src/b.py)"],
+                    integration_points=["caller_b imports src/b.py"],
                 )
                 handoff_builder = llm.build_handoff([("m1", "timed out")], cwd=root, job_id="j-cg", edits_files=True, independent_review=False)
                 self.assertIn("Observed tool evidence:", handoff_builder)
                 self.assertIn("Prior model conclusions (unverified", handoff_builder)
+                self.assertIn("Reuse candidates:", handoff_builder)
+                self.assertIn("Affected integration points:", handoff_builder)
 
                 # Independent reviewer does NOT receive unverified model conclusions.
                 handoff_rev = llm.build_handoff([("m1", "timed out")], cwd=root, job_id="j-cg", edits_files=False, independent_review=True)
