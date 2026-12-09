@@ -34,6 +34,7 @@ from common import (
     format_clarification_history,
     auto_answer,
     can_autorespond,
+    list_workspace_files,
 )
 from llm import run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing
 from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, profile_job
@@ -711,10 +712,32 @@ def run_targeted_or_full_correction(
             candidate = apply_targeted_plan_patch(plan, patch, allowed_fields=allowed_fields)
             if isinstance(spec, dict):
                 candidate = living_spec.merge_spec_into_plan(candidate, spec, risk_result)
-            # Revalidate full resulting plan before accepting.
-            if tc_problems and tc.plan_problems(candidate):
+            # Revalidate full resulting plan (both test cases and requirement ownership) before accepting.
+            remaining_tc = tc.plan_problems(candidate) if tc_problems else []
+            remaining_unowned: list[str] = []
+            if unowned_reqs and isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
+                try:
+                    from orchestrator import job_parts
+                    recheck = job_parts.preview({
+                        "job_id": active_job_id or "preview",
+                        "status": "planned",
+                        "spec": spec,
+                        "plan": candidate,
+                    })
+                    remaining_unowned = [
+                        str(r.get("id")) for r in ((recheck or {}).get("requirements") or [])
+                        if r.get("state") == "unowned"
+                    ]
+                except Exception:
+                    remaining_unowned = []
+            if remaining_tc or remaining_unowned:
                 escalate = True
-                print("      - Targeted correction left test case issues; escalating to bounded broader replanning...", flush=True)
+                why = []
+                if remaining_tc:
+                    why.append("test case issues")
+                if remaining_unowned:
+                    why.append("unowned requirements")
+                print(f"      - Targeted correction left {' and '.join(why)}; escalating to bounded broader replanning...", flush=True)
             else:
                 plan = candidate
                 llm_output = json.dumps(plan, indent=2, ensure_ascii=False)
@@ -1313,6 +1336,15 @@ def main(args_override: list[str] | None = None) -> None:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base
 
+            # Include a compact, pruned workspace file list so planners stay scoped to the active workspace.
+            if "Workspace files" not in extra_input and not reuse_existing_spec:
+                try:
+                    ws_files = list_workspace_files(ROOT, limit=60)
+                    if ws_files:
+                        extra_input += "\n\nWorkspace files (active workspace only):\n- " + "\n- ".join(ws_files)
+                except Exception:
+                    pass
+
             # If re-planning purely to incorporate Senior Architect verification suggestions on Pass B tasks, reuse Pass A spec.
             reuse_existing_spec = bool(use_two_pass and existing_job and args.architect_round > 1 and isinstance(existing_job.get("spec"), dict))
             if reuse_existing_spec:
@@ -1716,14 +1748,15 @@ def main(args_override: list[str] | None = None) -> None:
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
                     verification = verify_plan(plan, architect_round)
-                    if verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < oversight.MAX_ROUNDS:
+                    while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < oversight.MAX_ROUNDS:
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                         revised = revise_for_architect(verification)
-                        if revised:
-                            plan, llm_output, actual_planner = revised
-                            verification = None  # invalidate previous verification when plan changes
-                            architect_round += 1
-                            verification = verify_plan(plan, architect_round)
+                        if not revised:
+                            break
+                        plan, llm_output, actual_planner = revised
+                        verification = None  # invalidate previous verification when plan changes
+                        architect_round += 1
+                        verification = verify_plan(plan, architect_round)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
@@ -1946,9 +1979,10 @@ def main(args_override: list[str] | None = None) -> None:
         if lineage_inherited:
             job["inherited"] = lineage_inherited
         # Preserve handoff checkpoints written during planning (existing job file or initial draft checkpoint).
+        _draft_cp_to_clear = False
         try:
             from orchestrator.scripts import llm as _llm_mod
-            draft_cp = _llm_mod.consume_planning_checkpoint(active_job_id, ROOT)
+            draft_cp = _llm_mod.consume_planning_checkpoint(active_job_id, ROOT, unlink=False)
             disk_cp = None
             if paths.job_file.exists():
                 disk_cp = (json.loads(paths.job_file.read_text(encoding="utf-8")) or {}).get("handoff_checkpoint")
@@ -1956,9 +1990,16 @@ def main(args_override: list[str] | None = None) -> None:
                 job["handoff_checkpoint"] = disk_cp
             elif isinstance(draft_cp, dict):
                 job["handoff_checkpoint"] = draft_cp
+            _draft_cp_to_clear = bool(draft_cp is not None)
         except Exception:
             pass
         write_json(paths.job_file, job)
+        if _draft_cp_to_clear:
+            try:
+                from orchestrator.scripts import llm as _llm_mod
+                _llm_mod.clear_planning_checkpoint(active_job_id, ROOT)
+            except Exception:
+                pass
         write_text(paths.brief_file, body)
         # Only once the planned job is safely on disk does the waiting one go.
         if args.replaces and not existing_job and living_spec.replace_waiting_job(PROJECT_CONFIG.runtime_dir, args.replaces, job):

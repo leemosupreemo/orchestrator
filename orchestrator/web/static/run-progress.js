@@ -10,11 +10,12 @@
       && !(r.result?.next?.action && r.result?.next?.label),
     );
     const reported = Number.isFinite(p.percent) ? p.percent : (Number.isFinite(p.pct) ? p.pct : null);
+    const frozen = Boolean(r && (r.stopping || r.stopped));
     const percent = done ? 100 : (reported !== null ? Math.max(0, Math.min(99, Math.round(reported))) : null);
-    const indeterminate = Boolean(r && r.running && percent === null);
+    const indeterminate = Boolean(r && r.running && !frozen && percent === null);
     const stages = Array.isArray(p.stages) ? p.stages : [];
     const metrics = p.metrics && typeof p.metrics === "object" ? p.metrics : {};
-    const retrying = Boolean(r && r.running && p.retrying);
+    const retrying = Boolean(r && r.running && !frozen && p.retrying);
     const retry = p.retry && typeof p.retry === "object" ? p.retry : null;
     return { p, done, percent, indeterminate, stages, metrics, retrying, retry };
   }
@@ -103,8 +104,11 @@
       || (!r && ["completed", "done"].includes(status)),
     );
     if (doneOk) return "complete";
+    if ((r && r.stopping) || /^stopping/.test(label)) {
+      return "stopping";
+    }
     if (
-      (r && (r.stopped || partial || r.stopping))
+      (r && (r.stopped || partial))
       || status === "paused"
       || /paused|stopped/.test(label)
     ) {
@@ -153,9 +157,13 @@
       executing: "Executing",
       verifying: "Verifying",
       waiting: "Waiting for resources",
+      stopping: "Stopping",
       paused: "Paused",
       complete: "Complete",
     };
+    if (state === "paused") {
+      return `<span class="ai-orb is-static" data-orb-state="paused" role="img" aria-label="Paused" title="Paused"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pause"/></svg></span>`;
+    }
     return `<span class="ai-orb" data-orb-state="${state}" role="img" aria-label="${labels[state] || "Active"}" title="${labels[state] || ""}">
       <span class="ai-orb-halo" aria-hidden="true"></span>
       <span class="ai-orb-core" aria-hidden="true"></span>

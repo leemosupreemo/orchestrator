@@ -457,8 +457,11 @@ const jobPill = (j) => j.active_run ? `<span class="pill working">${runningMark}
   : jobIsRunning(j) ? `<span class="pill working">${runningMark}${esc(j.state.label)}</span>` : pill(j.state.tone, j.state.label);
 
 function runPill(r) {
-  if (r.running) return r.waiting ? pill("attention", "Waiting for you") : `<span class="pill working">${runningMark}Running</span>`;
-  if (r.action === "console" || r.stopped) return pill("", "Stopped");
+  if (r.running) {
+    if (r.stopping) return pill("attention", "Stopping…");
+    return r.waiting ? pill("attention", "Waiting for you") : `<span class="pill working">${runningMark}Running</span>`;
+  }
+  if (r.action === "console" || r.stopped) return pill("attention", r.stop_reason === "user" ? "Paused by you" : "Stopped");
   return r.exit_code === 0 ? pill("done", "Finished") : pill("failed", `Failed (exit ${r.exit_code})`);
 }
 
@@ -1472,16 +1475,37 @@ async function stopJob(runId, stopBtn) {
     try { await refreshState(); } catch {}
     run = state.runs.find((r) => r.id === runId);
   }
-  const hasJob = Boolean(run?.job || run?.result_job || (current.page === "job" && current.args[0]));
-  const title = hasJob ? "Stop this job?" : "Stop this run?";
-  const body = "<p>Work stops now. What was done is kept, and you can resume later.</p>";
-  const okLabel = hasJob ? "Stop job" : "Stop run";
+  const targetJobId = run?.job || run?.result_job || (current.page === "job" ? current.args[0] : "") || "";
+  const jobMeta = targetJobId && Array.isArray(state.jobs) ? state.jobs.find((j) => j.id === targetJobId) : null;
+  const hasJob = Boolean(targetJobId);
+  const isMultipart = Boolean(run?.part_of || jobMeta?.part_of || (Array.isArray(jobMeta?.parts) && jobMeta.parts.length));
+  const title = isMultipart ? "Stop this run?" : hasJob ? "Stop this job?" : "Stop this run?";
+  const body = isMultipart
+    ? "<p>Stops this part's current run while other parts stay independent. What was done is kept, and you can resume later.</p>"
+    : "<p>Work stops now. What was done is kept, and you can resume later.</p>";
+  const okLabel = isMultipart || !hasJob ? "Stop run" : "Stop job";
 
   const ok = await formDialog(title, body, okLabel, { danger: true, compact: true });
   if (!ok) return;
 
   stoppingRuns.add(runId);
   if (run) run.stopping = true;
+
+  const heroEl = document.querySelector("#job-hero");
+  if (heroEl && targetJobId && current.page === "job" && current.args[0] === targetJobId) {
+    const heroTitle = heroEl.querySelector(".job-hero-title");
+    const heroReason = heroEl.querySelector(".job-hero-reason");
+    if (heroTitle) {
+      const orb = typeof RunProgressView !== "undefined" ? RunProgressView.renderOrb({ ...(run || {}), stopping: true }, { label: "Stopping…" }) : "";
+      heroTitle.innerHTML = `${orb}Stopping…`;
+    }
+    if (heroReason) heroReason.textContent = "Stopping the AI and saving available progress.";
+  }
+  const nextStepEl = document.querySelector("#next-step");
+  if (nextStepEl && current.page === "run" && current.args[0] === runId) {
+    const frozenDetails = typeof RunProgressView !== "undefined" && run ? RunProgressView.renderDetails({ ...run, stopping: true }, esc) : "";
+    nextStepEl.innerHTML = `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><span class="ai-orb" data-orb-state="stopping" role="img" aria-label="Stopping"></span><strong>Stopping…</strong></div><p class="muted">Stopping the AI and saving available progress.</p>${frozenDetails}</div></div>`;
+  }
 
   const liveRunEl = stopBtn?.closest(".live-run") || Array.from(document.querySelectorAll(".live-run")).find((el) => el.dataset.runId === runId);
   if (liveRunEl) {
@@ -1519,6 +1543,14 @@ async function stopJob(runId, stopBtn) {
     if (stopped) toast(hasJob ? "Job stopped" : "Run stopped");
     else toast("It's still stopping. The page updates when it has.", "info");
   } catch (err) {
+    if (/unknown run/i.test(String(err?.message || "")) || err?.status === 404) {
+      await refreshState().catch(() => {});
+      const stillRunning = state.runs.find((r) => r.id === runId && r.running);
+      if (!stillRunning) {
+        toast(hasJob ? "Job already finished" : "Run already finished", "info");
+        return;
+      }
+    }
     toast(err.message, true);
   } finally {
     stoppingRuns.delete(runId);
@@ -8248,13 +8280,19 @@ pages.job = async ([id]) => {
     || localDiskBlocked
     || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText)));
   const showNextAction = next && !diskBlocked && !(signInAction && next.action === "debug");
+  const stoppedRunForJob = !activeRun && s.state.label === "Paused by you"
+    ? ((data.runs || []).find((r) => !r.running && (r.stopped || r.id === s.state.paused_by_user?.run_id)) || null)
+    : null;
+  const viewStoppedRunAction = stoppedRunForJob
+    ? `<a class="btn small" href="#/runs/${encodeURIComponent(stoppedRunForJob.id)}">View stopped run</a>`
+    : "";
   const heroAction = activeRun
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(activeRun.id)}">View run</a>${isStoppingActive
       ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true"><span class="spinner inline-spinner" aria-hidden="true"></span>Stopping…</button>`
       : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
-    : `${signInAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
+    : `${signInAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
       ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : ""}`;
 
   const envSetup = !s.archived && data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
@@ -8751,7 +8789,7 @@ pages.job = async ([id]) => {
     || (jobRuns || []).find((r) => !r.side && r.status === "failed")
     || (jobRuns || []).find((r) => !r.side)
     || null;
-  const hasJobFailure = !job.moved_to && !activeRun && Boolean(
+  const hasJobFailure = !job.moved_to && !activeRun && s.state.label !== "Paused by you" && Boolean(
     heroReasonDetails
     || problem
     || ["debugging", "failed"].includes(status)
@@ -8761,10 +8799,16 @@ pages.job = async ([id]) => {
   const copyFailureBtnHtml = hasJobFailure
     ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
     : "";
+  const effectiveHeroState = isStoppingActive
+    ? { ...s.state, status: s.status, label: "Stopping…" }
+    : { ...s.state, status: s.status };
   const heroOrbHtml = typeof RunProgressView !== "undefined"
-    ? RunProgressView.renderOrb(activeRun, { ...s.state, status: s.status })
+    ? RunProgressView.renderOrb(activeRun ? { ...activeRun, ...(isStoppingActive ? { stopping: true } : {}) } : null, effectiveHeroState)
     : ((activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? runningMark : "");
-  const heroTitleHtml = `<h2 class="job-hero-title">${heroOrbHtml}${esc(s.state.label || s.status)}</h2>`;
+  const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
+    ? `<span class="muted"> · Stopped at ${esc(new Date(Number(s.state.paused_by_user.at) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>`
+    : "";
+  const heroTitleHtml = `<h2 class="job-hero-title">${heroOrbHtml}${esc(isStoppingActive ? "Stopping…" : (s.state.label || s.status))}${pausedAtNote}</h2>`;
 
   const rawClarifyHistory = Array.isArray(job.clarification_history) ? job.clarification_history : [];
   const runById = new Map((jobRuns || []).map((r) => [r.id, r]));
@@ -9020,8 +9064,8 @@ pages.job = async ([id]) => {
               : "Your progress is saved. Retry once your existing limits reset or configure another AI tool."}</p>
         </div>
         ${(s.state?.unconnected_free_providers || []).length || (s.state?.recovery_alternatives || []).length
-          ? `<div class="job-hero-action">${(s.state?.unconnected_free_providers || []).length ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button>` : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${s.state?.auto_resume_enabled ? `<span class="muted">Orchestrator will retry automatically when your existing limits reset.</span>` : ""}</div>`
-          : (!s.state?.auto_resume_enabled ? `<div class="job-hero-action"><button type="button" class="btn primary" ${act("resume", { job: id })}>Retry with available AI</button></div>` : "")}
+          ? `<div class="job-hero-action">${(s.state?.unconnected_free_providers || []).length ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect more free AI</button>` : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${next && !diskBlocked ? `<button type="button" class="btn" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label)}</button>` : ""}${s.state?.auto_resume_enabled ? `<span class="muted">Orchestrator will retry automatically when your existing limits reset.</span>` : ""}</div>`
+          : `<div class="job-hero-action">${next && !diskBlocked ? `<button type="button" class="btn primary" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label)}</button>` : (!s.state?.auto_resume_enabled ? `<button type="button" class="btn primary" ${act("resume", { job: id })}>Retry with available AI</button>` : "")}</div>`}
       </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
         ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">
@@ -9272,7 +9316,9 @@ pages.job = async ([id]) => {
         } else if (mode === "iterate") { // passed and waits to merge: a change request, not a failure (debug_agent.md rule 0)
           runAction("refine", { job: s.id, feedback: text }, { button: submitBtn });
         } else if (mode === "revise") {
-          runAction("revise", { job: s.id, change: text }, { button: submitBtn });
+          const baseChange = s.state?.next?.action === "revise" ? String(s.state.next.params?.change || "").trim() : "";
+          const change = baseChange ? `Additional guidance: ${text}\n\n${baseChange}` : text;
+          runAction("revise", { job: s.id, change }, { button: submitBtn });
         } else if (mode === "fix") {
           runAction("fix", { job: s.id, feedback: text }, { button: submitBtn });
         }
@@ -19493,26 +19539,48 @@ function runFailureGuidance(r) {
   return null;
 }
 
-function runStatus(r, vc = null) {
+function runStatus(r, vc = null, jobData = null) {
   if (r.action === "console") {
     return `<div class="banner"><p>Console connection was stopped.</p></div>`;
   }
   if (!r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
     return nextStep(r, vc);
   }
+  if (r.running && (stoppingRuns.has(r.id) || r.stopping)) {
+    const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails({ ...r, stopping: true }, esc) : "";
+    return `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><strong>Stopping…</strong></div><p class="muted">Stopping the AI and saving available progress.</p>${details}</div></div>`;
+  }
   if (!r.running && (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130)) {
     const target = r.result_job || r.job;
+    const backendNext = jobData?.state?.next || null;
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
-    const canResume = r.action && r.action !== "console" && r.action !== "new_job" && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name);
-    const resume = planMade(r) && target
-      ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`
-      : target
-      ? `<button type="button" class="btn small primary" ${act(canResume ? r.action : "execute", { job: target })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
-      : canResume
-        ? `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume</button>`
-        : "";
-    const actions = resume ? `<div class="row gap-8">${resume}</div>` : "";
-    return `<div class="banner failed attention run-status"><div class="stack gap-8"><p>Run was stopped.</p>${actions}</div></div>`;
+    const planningActions = new Set(["new_job", "fix", "revise", "answer", "plan_epic", "splinter"]);
+    const buildActions = new Set(["execute", "resume", "schedule"]);
+    const verifyActions = new Set(["debug", "visual_check", "ux_review_job"]);
+    let resumeBtn = "";
+    let restartNote = "";
+    if (planMade(r) && target) {
+      resumeBtn = `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`;
+    } else if (target && backendNext?.action) {
+      resumeBtn = `<button type="button" class="btn small primary" ${act(backendNext.action, { job: target, ...(backendNext.params || {}) })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(backendNext.label)}</button>`;
+    } else if (target) {
+      const label = planningActions.has(r.action) ? "Resume planning" : verifyActions.has(r.action) ? "Resume verification" : buildActions.has(r.action) ? "Resume job" : "Run again";
+      const actName = planningActions.has(r.action) ? r.action : verifyActions.has(r.action) ? r.action : "resume";
+      if (label === "Run again") restartNote = "This step restarts from the beginning.";
+      resumeBtn = `<button type="button" class="btn small primary" ${act(actName, { job: target })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
+    } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
+      const label = planningActions.has(r.action) ? "Resume planning" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
+      if (label === "Run again") restartNote = "This step restarts from the beginning.";
+      resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
+    }
+    const backBtn = target ? `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Back to job</a>` : "";
+    const actions = (resumeBtn || backBtn) ? `<div class="row gap-8">${resumeBtn}${backBtn}</div>` : "";
+    const stoppedAt = r.ended || r.stop_requested_at;
+    const when = stoppedAt ? ` · Stopped at ${esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}` : "";
+    const heading = r.stop_reason === "user" || jobData?.state?.label === "Paused by you" ? "Paused by you" : "Stopped";
+    const summaryLine = jobData?.state?.reason || restartNote || (r.result?.partial ? "Progress so far is preserved." : "");
+    const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails(r, esc) : "";
+    return `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pause"/></svg><strong>${esc(heading)}</strong><span class="muted">${when}</span></div>${summaryLine ? `<p>${esc(summaryLine)}</p>` : ""}${details}${actions}</div></div>`;
   }
   const p = r.progress || {};
   const stopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
@@ -20616,7 +20684,7 @@ pages.run = async ([id]) => {
     ...runHeader(run, family),
     html: `
       ${runStepperHtml}
-      <div id="next-step">${runStatus(run, vc)}</div>
+      <div id="next-step">${runStatus(run, vc, jobData)}</div>
       <div id="run-plan-review"></div>
       <div class="run-stream">
         <div class="run-stream-head">

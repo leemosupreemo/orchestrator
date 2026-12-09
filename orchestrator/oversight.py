@@ -143,6 +143,8 @@ def dispatch_block(job: dict[str, Any], root: Path | None = None, *, resuming: b
     changed since its approval (a consequential revision mid-run) needs approving again too. Jobs that didn't need the
     architect, and a job under way whose approved plan hasn't changed, are unaffected."""
     status = str(job.get("status") or "")
+    if not resuming and status not in TERMINAL and isinstance(job.get("paused_by_user"), dict):
+        return "Paused by you; resume when ready."
     if status not in TERMINAL and (job.get("plan") or {}).get("uncovered_requirements"):
         return "Plan has uncovered requirements; fix the plan before starting."
     if not job.get("verification_required") or status in TERMINAL:

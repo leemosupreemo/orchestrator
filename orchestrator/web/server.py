@@ -323,6 +323,9 @@ class PtySession:
         self.last_output = self.started
         self.ended: float | None = None
         self.exit_code: int | None = None
+        self.stopping: bool = False
+        self.stop_requested_at: float | None = None
+        self.stop_reason: str | None = None
         self.stopped: bool = False
         self.result: dict[str, Any] | None = None  # what it found, read from the output once it ends
         self._buffer = bytearray()
@@ -368,9 +371,9 @@ class PtySession:
                 if self._proc.poll() is not None:
                     break
                 limit = ABANDON_IDLE_SECONDS.get(self.action)
-                if limit and not self.stopped and time.time() - self.last_output > limit:
+                if limit and not self.stopped and not self.stopping and time.time() - self.last_output > limit:
                     self._append(f"\r\n\x1b[90m[Stopped: nobody answered for {limit // 60} minutes. Start it again when you're ready.]\x1b[0m\r\n".encode())
-                    self.stop()
+                    self.stop(reason="timeout")
                 continue
             try:
                 chunk = os.read(self._fd, 65536)
@@ -420,12 +423,38 @@ class PtySession:
                 job_record = read_json_file(jobs_dir(self.cwd) / f"{self.job_id or self.result_job}.json")
             except Exception:
                 pass
-        self.result = None if self.stopped else run_result.summarize(self.action, tail.decode("utf-8", "replace"), code, job_title, job_record, self.cwd)
+        was_stopped = bool(self.stopping or self.stopped)
+        summarized = run_result.summarize(self.action, tail.decode("utf-8", "replace"), code, job_title, job_record, self.cwd)
+        if was_stopped:
+            self.result = {**(summarized or {}), "partial": True, "tone": "attention"}
+        else:
+            self.result = summarized
         with self._cond:
             self.exit_code = code
             self.ended = time.time()
+            if was_stopped:
+                self.stopped = True
+                self.stopping = False
+                if not self.stop_reason:
+                    self.stop_reason = "user"
             self._timeline.finish(code)
             self._cond.notify_all()
+        if was_stopped and self.stop_reason == "user" and (self.job_id or self.result_job):
+            try:
+                jpath = resolve_job_path(self.cwd, self.job_id or self.result_job)
+                if jpath.is_file():
+                    def _mark_stopped(cur: dict[str, Any]) -> dict[str, Any]:
+                        cur["paused_by_user"] = {
+                            "at": self.ended,
+                            "requested_at": self.stop_requested_at or self.ended,
+                            "run_id": self.id,
+                            "action": self.action,
+                            "reason": "user",
+                        }
+                        return cur
+                    update_job_file(jpath, _mark_stopped)
+            except Exception:
+                pass
         if self.action in {"install_tool", "setup_environment", "server_install_docker", "server_start"}:
             _PREFLIGHT_CACHE.pop(str(self.cwd), None)
         if self.job_id or self.result_job:  # so the job still lists this run after it's dropped from memory or the app restarts
@@ -564,10 +593,28 @@ class PtySession:
                 except OSError:
                     pass
 
-    def stop(self) -> None:
+    def stop(self, *, reason: str = "user") -> None:
         if not self.running:
             return
-        self.stopped = True
+        self.stopping = True
+        self.stop_requested_at = self.stop_requested_at or time.time()
+        self.stop_reason = self.stop_reason or reason
+        if reason == "user" and (self.job_id or self.result_job):
+            try:
+                jpath = resolve_job_path(self.cwd, self.job_id or self.result_job)
+                if jpath.is_file():
+                    def _mark_stopping(cur: dict[str, Any]) -> dict[str, Any]:
+                        cur["paused_by_user"] = {
+                            "at": self.stop_requested_at,
+                            "requested_at": self.stop_requested_at,
+                            "run_id": self.id,
+                            "action": self.action,
+                            "reason": "user",
+                        }
+                        return cur
+                    update_job_file(jpath, _mark_stopping)
+            except Exception:
+                pass
         others = self._descendants()
         self._signal_all(signal.SIGTERM, others)
 
@@ -659,7 +706,10 @@ class PtySession:
             "id": self.id, "action": self.action, "title": self.title, "summary": summary_text,
             "command": " ".join(_display_argv(self.argv)), "started": self.started,
             "ended": self.ended, "running": self.running, "exit_code": self.exit_code,
-            "stopped": self.stopped,
+            "stopping": bool(self.running and self.stopping),
+            "stopped": bool(not self.running and self.stopped),
+            "stop_reason": self.stop_reason,
+            "stop_requested_at": self.stop_requested_at,
             "job": self.job_id, "job_title": self.job_title, "result_job": self.result_job, "replaced_job": self.replaced_job,
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
             "waiting": self.running and idle > IDLE_PROMPT_SECONDS and self._looks_like_prompt(),
@@ -796,7 +846,7 @@ class SessionManager:
         with self._lock:
             sessions = list(self._sessions.values())
         for session in sessions:
-            session.stop()
+            session.stop(reason="shutdown")
 
 
 # --------------------------------------------------------------------------- project state
@@ -1198,6 +1248,38 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             nxt["params"] = params
         return {"group": group, "tone": tone, "label": label, "reason": reason, "next": nxt}
 
+    if active_run and active_run.get("running") and active_run.get("stopping"):
+        return {
+            **state("working", "attention", "Stopping…", "Stopping the AI and saving available progress."),
+            "stopping": True,
+        }
+    paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
+    if paused_meta and not active_run and status not in {"completed", "archived", "discarded"}:
+        done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
+        total = len(tasks)
+        paused_action = str(paused_meta.get("action") or "")
+        if paused_action in {"new_job", "fix", "revise", "answer", "plan_epic", "splinter"} or status in {"planning", "awaiting-plan"}:
+            resume_action = "answer" if job.get("human_clarification_question") else ("revise" if job.get("plan") else "execute")
+            resume_label = "Resume planning"
+        elif paused_action in {"debug", "visual_check", "ux_review_job"} or status in {"debugging", "verifying"}:
+            resume_action = paused_action if paused_action in {"debug", "visual_check", "ux_review_job"} else "debug"
+            resume_label = "Resume verification"
+        else:
+            resume_action = "resume"
+            resume_label = "Resume job"
+        has_saved = bool(done > 0 or job.get("ai_modified_files") or job.get("ai_untracked_files") or job.get("branch"))
+        if total and done > 0:
+            interrupted = f" Task {min(done + 1, total)} was interrupted." if done < total else ""
+            prog = f"{done} of {total} tasks completed.{interrupted} "
+        elif total:
+            prog = f"Task 1 of {total} was interrupted. "
+        else:
+            prog = ""
+        saved_note = "Saved work is available when you resume." if has_saved else "Resume when you're ready to continue."
+        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label)
+        res["paused_by_user"] = paused_meta
+        return res
+
     if archived or status == "archived":
         if status == "completed":
             return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")
@@ -1235,12 +1317,10 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if suggestions:
                 full_detail_parts.append(f"Suggestions: {'; '.join(suggestions)}")
             full_detail = " · ".join(p for p in full_detail_parts if p) or detail
-            first_comment = str(verification.get("comments") or "").strip().splitlines()[0] if verification.get("comments") else ""
-            if len(first_comment) > 180:
-                first_comment = first_comment[:179].rsplit(" ", 1)[0] + "…"
             summary = (
-                f"{first_comment} " if first_comment else ""
-            ) + "Orchestrator can revise the plan using the review findings while preserving your original requirements."
+                "The plan needs updates to address the architect's review findings before building. "
+                "Orchestrator can revise it while preserving your original requirements."
+            )
             base = state(
                 "needs_you", "attention", "Plan needs correction",
                 summary, "revise", "Fix plan",
@@ -1491,8 +1571,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         progress = f": {done} of {len(tasks)} tasks done" if tasks else ""
         error = active_error()
         if error:
-            return state("needs_you", "failed", "Paused", f"Previous work is saved. Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
-        return state("needs_you", "attention", "Paused", f"Previous work is saved. The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
+            return state("needs_you", "failed", "Needs attention", f"Previous work is saved. Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
+        return state("needs_you", "attention", "Interrupted", f"Previous work is saved. The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
     if status == "decomposed":  # split into parts: it coordinates them and never builds itself
         return state("working", "working", "In progress", "Its parts are being planned and built.")
     if status in {"executing", "running", "in-progress"}:
@@ -2426,7 +2506,9 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
         known = jobs_of.get(rid) or {}
         runs.append({
             "id": rid, "action": action, "job": known.get("job"), "exit_code": known.get("exit_code"),
-            "stopped": bool(known.get("stopped")), "ended": known.get("ended"),
+            "stopped": bool(known.get("stopped")), "stop_reason": known.get("stop_reason"),
+            "stop_requested_at": known.get("stop_requested_at"), "resumable_action": known.get("resumable_action"),
+            "ended": known.get("ended"), "progress": known.get("progress"),
             "headline": known.get("headline") or "", "tone": known.get("tone") or "",
             "machine": known.get("machine") or "",
             "title": known.get("title") or (ACTIONS[action].title if action in ACTIONS else action.replace("_", " ").capitalize()),
@@ -2439,7 +2521,9 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
         action = str(known.get("action") or "")
         runs.append({
             "id": rid, "action": action, "job": known.get("job"), "exit_code": known.get("exit_code"),
-            "stopped": bool(known.get("stopped")), "ended": known.get("ended"),
+            "stopped": bool(known.get("stopped")), "stop_reason": known.get("stop_reason"),
+            "stop_requested_at": known.get("stop_requested_at"), "resumable_action": known.get("resumable_action"),
+            "ended": known.get("ended"), "progress": known.get("progress"),
             "headline": known.get("headline") or "", "tone": known.get("tone") or "",
             "machine": known.get("machine") or "",
             "title": known.get("title") or (ACTIONS[action].title if action in ACTIONS else action.replace("_", " ").capitalize() or "Run"),
@@ -8891,6 +8975,8 @@ class UIServer(ThreadingHTTPServer):
             for job_id in decision["approve"]:
                 if job_id in running:
                     continue
+                if read_json_file(resolve_job_path(root, job_id)).get("paused_by_user"):
+                    continue
                 session = self.sessions.start("approve", "Approve · plan run", ACTIONS["approve"].build({"job": job_id}, root),
                                               root, self.child_env(), runtime / "logs" / "ui")
                 session.job_id = job_id
@@ -8907,7 +8993,7 @@ class UIServer(ThreadingHTTPServer):
         resumed = []
         for job_id, path, job in blocked_jobs(root):
             blocker = job["blocker"]
-            if job_id in running or job.get("moved_to") or (str(root), job_id) in self._publishing_jobs \
+            if job_id in running or job.get("moved_to") or job.get("paused_by_user") or (str(root), job_id) in self._publishing_jobs \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
@@ -12115,6 +12201,13 @@ class UIHandler(BaseHTTPRequestHandler):
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
+        if job_id and not side and key not in ("delete_job", "discard", "export_job"):
+            try:
+                jpath = resolve_job_path(root, job_id)
+                if jpath.is_file():
+                    update_job_file(jpath, lambda cur: {k: v for k, v in cur.items() if k != "paused_by_user"})
+            except Exception:
+                pass
         self._audit("run_started", action=key, job=job_id)
         if request is not None:  # kept until the job exists, so a planning run that dies doesn't take the request along
             from orchestrator import pending_requests
@@ -12354,6 +12447,13 @@ class UIHandler(BaseHTTPRequestHandler):
             else:
                 self._json({"step": step, "lines": timeline.lines(step)} if step is not None else timeline.view(running=False))
             return
+        if method == "POST" and op == "stop" and not self.server.sessions.has(sid):
+            # A run that already finished and was evicted (or predates a server restart) is already stopped.
+            root = root or self.server.root
+            if any(r["id"] == sid for r in run_history(root, limit=500)):
+                self._body()
+                self._json({"ok": True, "already_stopped": True})
+                return
         session = self.server.sessions.get(sid)
         if session.action in OWNER_ONLY_ACTIONS:
             self._require_owner(f"access {ACTIONS[session.action].title.lower()} output")
@@ -12383,7 +12483,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif method == "POST" and op == "stop":
             self._body()
-            session.stop()
+            session.stop(reason="user")
             self._json({"ok": True})
         else:
             self._error(HTTPStatus.NOT_FOUND, "Not found")

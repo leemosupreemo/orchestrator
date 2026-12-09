@@ -9767,9 +9767,13 @@ class SetupActionEndpointTests(ServerTestCase):
             mock_pub.assert_called_once()
 
     def test_ptysession_records_stopped(self):
-        sess = ui.PtySession("test", "console", "Interactive console", ["echo", "1"], self.root, {})
+        sess = ui.PtySession("test", "console", "Interactive console", [sys.executable, "-c", "import time; time.sleep(5)"], self.root, {})
         self.assertFalse(sess.stopped)
         sess.stop()
+        self.assertTrue(sess.stopping)
+        deadline = time.time() + 5
+        while sess.running and time.time() < deadline:
+            time.sleep(0.05)
         self.assertTrue(sess.stopped)
         self.assertTrue(sess.summary()["stopped"])
 

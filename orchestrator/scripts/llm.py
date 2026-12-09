@@ -333,18 +333,29 @@ def _checkpoint_storage(job_id: str | None, cwd: Path | str | None = None) -> tu
     return base / ".orchestrator" / "state" / "planning_checkpoints" / f"{safe_id}.json", False
 
 
-def consume_planning_checkpoint(job_id: str | None, cwd: Path | str | None = None) -> dict | None:
-    """Read and remove a temporary planning draft checkpoint once the permanent job file is created."""
+def consume_planning_checkpoint(job_id: str | None, cwd: Path | str | None = None, *, unlink: bool = True) -> dict | None:
+    """Read (and optionally remove) a temporary planning draft checkpoint."""
     cp_path, is_job = _checkpoint_storage(job_id, cwd)
     if not cp_path or is_job or not cp_path.exists():
         return None
     try:
         data = json.loads(cp_path.read_text(encoding="utf-8"))
         cp = data.get("handoff_checkpoint") if isinstance(data, dict) else None
-        cp_path.unlink(missing_ok=True)
+        if unlink:
+            cp_path.unlink(missing_ok=True)
         return cp if isinstance(cp, dict) else None
     except Exception:
         return None
+
+
+def clear_planning_checkpoint(job_id: str | None, cwd: Path | str | None = None) -> None:
+    """Remove a temporary planning draft checkpoint after the permanent job file is safely written."""
+    cp_path, is_job = _checkpoint_storage(job_id, cwd)
+    if cp_path and not is_job:
+        try:
+            cp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def _invalidate_stale_entries(
@@ -400,11 +411,14 @@ def _persist_handoff_checkpoint(
 
             cp_ws = str(cp.get("workspace") or "")
             ws_mismatch = bool(cp_ws and ws and cp_ws != ws)
-            for key in ("files_inspected", "tool_evidence", "model_conclusions", "confirmed_findings", "findings", "decisions"):
+            for key in ("files_inspected", "tool_evidence", "model_conclusions", "decisions"):
                 if isinstance(cp.get(key), list):
                     cp[key] = _invalidate_stale_entries(
                         cp[key], cur_rev=rev, dirty_files=dirty, workspace_mismatch=ws_mismatch,
                     )
+            # Remove legacy un-provenanced string lists once superseded by provenance-aware entries.
+            cp.pop("confirmed_findings", None)
+            cp.pop("findings", None)
             if ws_mismatch:
                 cp["unresolved_questions"] = []
 
@@ -441,7 +455,7 @@ def _persist_handoff_checkpoint(
                 cp["tool_evidence"] = obs[-8:]
 
             if raw_output:
-                raw_conclusions = _extract_structured_from_output(raw_output, None).get("confirmed_findings") or []
+                raw_conclusions = extracted.get("confirmed_findings") or []
                 if raw_conclusions:
                     concs = [x for x in (cp.get("model_conclusions") or []) if isinstance(x, dict)]
                     seen_c = {str(x.get("text") or "") for x in concs}
@@ -456,7 +470,22 @@ def _persist_handoff_checkpoint(
                             })
                     cp["model_conclusions"] = concs[-6:]
 
-            for key, limit in (("files_inspected", 12), ("confirmed_findings", 8), ("decisions", 6), ("unresolved_questions", 6)):
+                raw_decisions = extracted.get("decisions") or []
+                if raw_decisions:
+                    decs = [x for x in (cp.get("decisions") or []) if isinstance(x, dict)]
+                    seen_d = {str(x.get("text") or "") for x in decs}
+                    for d in raw_decisions:
+                        if d not in seen_d:
+                            seen_d.add(d)
+                            decs.append({
+                                "text": d,
+                                "source": "model_decision",
+                                "revision": rev,
+                                "files": tool_files[:6],
+                            })
+                    cp["decisions"] = decs[-6:]
+
+            for key, limit in (("files_inspected", 12), ("unresolved_questions", 6)):
                 vals = extracted.get(key) or []
                 if vals:
                     existing = [str(x) for x in (cp.get(key) or []) if str(x).strip()]
@@ -464,12 +493,6 @@ def _persist_handoff_checkpoint(
                         if v not in existing:
                             existing.append(v)
                     cp[key] = existing[-limit:]
-            if findings:
-                existing = [str(x) for x in (cp.get("findings") or []) if str(x).strip()]
-                for f in findings:
-                    if f and f not in existing:
-                        existing.append(f)
-                cp["findings"] = existing[-8:]
             job_data["handoff_checkpoint"] = cp
             return job_data
 
@@ -567,7 +590,10 @@ def build_handoff(
                 notes = [str(x.get("text") if isinstance(x, dict) else x) for x in (conc_items or fallback_notes)][:6]
                 if notes and not rev_changed:
                     lines.append("Prior model conclusions (unverified — confirm before relying on them):\n- " + "\n- ".join(notes))
-                decisions = [str(d) for d in (cp.get("decisions") or []) if str(d).strip()][:4]
+                decisions_raw = _invalidate_stale_entries(
+                    cp.get("decisions") or [], cur_rev=cur_rev, dirty_files=dirty_files, workspace_mismatch=False,
+                )
+                decisions = [str(d.get("text") if isinstance(d, dict) else d) for d in decisions_raw if str(d.get("text") if isinstance(d, dict) else d).strip()][:4]
                 if decisions and not rev_changed:
                     lines.append("Decisions made:\n- " + "\n- ".join(decisions))
                 questions = [str(q) for q in (cp.get("unresolved_questions") or []) if str(q).strip()][:4]
@@ -813,6 +839,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 print(f"ℹ️  Preferring {pref_id} (succeeded in preceding step).", flush=True)
 
     ws_id, _ = _workspace_identity(cwd)
+    cooldowns: dict = {}
     if prompt != PROBE and attempts:
         cooldowns = AttemptAudit.recent_cooldowns(
             LOGS_DIR / "model-attempts.jsonl", attempts,
@@ -907,6 +934,16 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         format_retry = False
         fallback_note = "Attempting fallback..." if idx < len(attempts) else "No fallback models remain."
         captured_findings: list[str] = []
+        def _is_genuine_tool_event(raw_ln: str) -> bool:
+            s = raw_ln.strip()
+            if not s:
+                return False
+            return bool(re.match(
+                r"^(?:mcp:|Running:|Running\s|Updated\s|Created\s|Edited\s|Deleted\s|Reading\s|Searching\s|\[progress\]|\$\s|PASS\b|FAIL\b|error:|warning:)",
+                s,
+                re.I,
+            ))
+
         def _capture_chunk(chunk: str | None) -> None:
             if on_chunk:
                 on_chunk(chunk)
@@ -915,6 +952,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             try:
                 from orchestrator.web.run_progress import summarize_activity_line
                 for ln in chunk.splitlines():
+                    if not _is_genuine_tool_event(ln):
+                        continue
                     if summary := summarize_activity_line(ln):
                         if summary not in captured_findings:
                             captured_findings.append(summary)
@@ -974,6 +1013,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
             # Return the full raw output so callers see research/thoughts
             report("response_accepted")
+            if prompt != PROBE:
+                print(
+                    f"        [efficiency] model={current_model} attempts={len(attempted_models)} "
+                    f"prompt_chars={len(attempt_prompt)} duration={time.monotonic() - started:.1f}s "
+                    f"cooldown_deferred={len(cooldowns) if cooldowns else 0}",
+                    flush=True,
+                )
             if job_id:
                 _persist_handoff_checkpoint(
                     job_id, cwd, succeeded_model=current_model, role=role,
@@ -1458,7 +1504,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             s_out = line.strip()
             if s_out:
                 last_meaningful_activity = now_mono
-                if s_out.startswith(("{", "}", "[", "]", "mcp:", "Running:", "Updated ", "Created ", "[progress]")) or len(s_out) >= 24:
+                if s_out.startswith(("{", "}", "[", "]", "mcp:", "Running:", "Updated ", "Created ", "Edited ", "[progress]")):
                     productive_events += 1
             indicator.label = f"Generating ({len(stdout_chunks)} lines received)"
             if len(stdout_chunks) % 15 == 0:
@@ -1475,7 +1521,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
                 if len(recent_stderr) > 8:
                     recent_stderr.pop(0)
                 last_meaningful_activity = now_mono
-                if re.search(r"\b(?:mcp:|Running:|Updated |Created |Edited |PASS|FAIL|error:|warning:)", s_line, re.I) or len(s_line) >= 24:
+                if re.search(r"\b(?:mcp:|Running:|Updated |Created |Edited |PASS|FAIL|error:|warning:)", s_line, re.I):
                     productive_events += 1
             indicator.clear()
             print(f"        [stderr] {colorize_diff_line(s_line)}", flush=True)

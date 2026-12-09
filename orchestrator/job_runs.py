@@ -85,6 +85,19 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
         data["task_refs"] = run["task_refs"]
     if run.get("task_attempts"):
         data["task_attempts"] = run["task_attempts"]
+    if run.get("stop_reason"):
+        data["stop_reason"] = str(run["stop_reason"])[:40]
+    if run.get("stop_requested_at"):
+        data["stop_requested_at"] = run["stop_requested_at"]
+    if run.get("resumable_action"):
+        data["resumable_action"] = str(run["resumable_action"])[:40]
+    if isinstance(result, dict) and result.get("partial"):
+        data["partial"] = True
+    if isinstance(run.get("progress"), dict):
+        p = run["progress"]
+        snap = {k: p[k] for k in ("stage", "label", "percent", "pct", "stages", "metrics", "step", "total") if k in p}
+        if snap:
+            data["progress"] = snap
     if run.get("machine"):
         data["machine"] = str(run["machine"])[:120]
     if run.get("remote_log"):
