@@ -67,7 +67,8 @@ class JobActionsTests(unittest.TestCase):
                 self.assertEqual(job_actions.main(["answer", str(path), "--answer", "No"]), 1)
             job = json.loads(path.read_text())
             self.assertEqual(job["human_clarification_question"], "Count punctuation?")
-            self.assertEqual(job.get("clarification_history", []), [])
+            self.assertEqual(job.get("pending_clarification_answer"), "No")
+            self.assertEqual(len(job.get("clarification_history", [])), 1)
             with patch("job_actions.subprocess.call", return_value=0):  # and it can be answered again
                 self.assertEqual(job_actions.main(["answer", str(path), "--answer", "No"]), 0)
 

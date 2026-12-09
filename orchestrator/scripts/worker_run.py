@@ -2464,13 +2464,18 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             return
 
         from orchestrator import acceptance, job_lineage
-        head_res = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
-        cur_head = head_res.stdout.strip() if head_res.returncode == 0 and head_res.stdout.strip() else None
+        cur_head = None
+        try:
+            head_res = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+            if getattr(head_res, "returncode", 1) == 0:
+                cur_head = str(getattr(head_res, "stdout", "") or "").strip() or None
+        except Exception:
+            cur_head = None
         if evidence_gaps := acceptance.missing_completion_evidence(
             job,
             root=ROOT,
             head=cur_head,
-            find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+            find=job_lineage.finder(getattr(PROJECT_CONFIG, "runtime_dir", None) or job_path.parent.parent),
         ):
             job["status"] = "human-needed"
             job["last_error"] = "Cannot complete until all mandatory requirements are verified: " + "; ".join(evidence_gaps[:3])

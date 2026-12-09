@@ -193,9 +193,10 @@ def fulfilment(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]
     pending (its part isn't complete), unevidenced (complete without that evidence) or unowned (no part owns it)."""
     from orchestrator import living_spec
     base = living_spec.effective_intent_baseline(job)
+    raw_base = job.get("intent_baseline") if isinstance(job.get("intent_baseline"), dict) else {}
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
     requirements = [
-        r for r in (base.get("requirements") or spec.get("functional_requirements") or [])
+        r for r in (raw_base.get("requirements") or spec.get("functional_requirements") or base.get("requirements") or [])
         if isinstance(r, dict) and r.get("id")
     ]
     if not requirements:

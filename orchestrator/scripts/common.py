@@ -956,7 +956,7 @@ def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
             "verification_retries": int(job.get("review_retry_attempts") or 0),
             "correction_attempts": int(job.get("review_fix_attempts") or 0),
             "total_attempts": int(job.get("review_fix_attempts") or 0),
-            "strategy_pivot_used": False,
+            "strategy_pivot_used": int(job.get("review_fix_attempts") or 0) >= 1,
             "active_attempt": None,
             "history": [],
         }

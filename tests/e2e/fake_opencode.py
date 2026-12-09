@@ -250,11 +250,13 @@ def main() -> int:
         print(prd_reply(prompt))
     elif role == "reviewer":
         seen_acs: dict[str, str] = {}
-        for cid, txt in re.findall(r"-\s+\[(AC-\d+)\]\s+([^\n]+)", prompt):
+        for cid, txt in re.findall(r"-\s+\[([A-Za-z0-9_-]+)\]\s+([^\n]+)", prompt):
             seen_acs.setdefault(cid, txt.strip())
-        ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in diff and tests)\n" for cid, txt in seen_acs.items())
+        diff_files = re.findall(r"^\+\+\+ b/([^\n]+)", prompt, re.M)
+        evidence_ref = diff_files[0] if diff_files else "diff and tests"
+        ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
-            ac_lines = "- Brief requirement: MET (verified in diff and tests)\n"
+            ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"
         print(
             "## Blockers\nNone\n\n"
             f"## Acceptance criteria\n{ac_lines}\n"
