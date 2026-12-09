@@ -222,7 +222,11 @@ def answer(path: Path, text: str) -> int:
         print("Answer recorded. Resuming fix attempt with it...\n")
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
     else:
-        job["user_scope_amendment_pending"] = True
+        from orchestrator import living_spec
+        had_replan_violation = bool((job.get("plan") or {}).get("replan_violations"))
+        if had_replan_violation or living_spec.text_authorizes_scope_change(text):
+            job["user_scope_amendment_pending"] = True
+            job["user_amendment_summary"] = text
         write_json(path, job)
         print("Answer recorded. Re-planning with it...\n")
         code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
@@ -408,9 +412,11 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
     job = read_json(path)
     if record_user_scope and change.strip() and brief_file is None:
         from orchestrator import living_spec
-        living_spec.record_user_intent_amendment(job, kind="user_revision", summary=change.strip())
-        job["user_scope_amendment_pending"] = True
-        write_json(path, job)
+        if living_spec.text_authorizes_scope_change(change):
+            living_spec.record_user_intent_amendment(job, kind="user_revision", summary=change.strip())
+            job["user_scope_amendment_pending"] = True
+            job["user_amendment_summary"] = change.strip()
+            write_json(path, job)
     args = [replan_type(job), "--no-dispatch", "--update", str(path)]
     if brief_file is not None:
         args += ["--revision-brief-file", str(brief_file)]

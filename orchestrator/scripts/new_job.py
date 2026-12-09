@@ -1797,8 +1797,13 @@ def main(args_override: list[str] | None = None) -> None:
 
             if existing_job:
                 if existing_job.get("user_scope_amendment_pending"):
-                    living_spec.apply_user_scope_amendment(existing_job, spec)
+                    living_spec.apply_user_scope_amendment(
+                        existing_job,
+                        spec,
+                        summary=str(existing_job.get("user_amendment_summary") or ""),
+                    )
                     existing_job.pop("user_scope_amendment_pending", None)
+                    existing_job.pop("user_amendment_summary", None)
                 done_indices = sorted(plan_edit._done(existing_job))
                 prev_tasks = (existing_job.get("plan") or {}).get("tasks") or []
                 kept_done = [prev_tasks[i] for i in done_indices if 0 <= i < len(prev_tasks)] if (done_indices and isinstance(plan.get("tasks"), list)) else []
@@ -1908,24 +1913,25 @@ def main(args_override: list[str] | None = None) -> None:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
                                     "verifier_model": "verification failed", "suggested_additions": [], "risks_identified": []}
-                if verification["status"] == "unavailable":
-                    clarification = clarification or f"Plan ready · AI review couldn’t finish: {verification['comments']}"
-                elif verification["status"] in ("rejected", "concerns"):
-                    status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
-                    print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")
-                    human_findings = [
-                        str(f.get("summary") or "").strip()
-                        for f in (verification.get("findings") or [])
-                        if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
-                    ]
-                    if human_findings and not clarification:
-                        clarification = human_findings[0]
-                    elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
-                        clarification = clarification or (
-                            f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
-                            "Approve to go ahead with this plan as it is, or Revise it.")
-                    else:
-                        clarification = clarification or f"Architect {status_str.replace(' it', '')}: {verification['comments']}"
+                if isinstance(verification, dict):
+                    if verification.get("status") == "unavailable":
+                        clarification = clarification or f"Plan ready · AI review couldn’t finish: {verification['comments']}"
+                    elif verification.get("status") in ("rejected", "concerns"):
+                        status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
+                        print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")
+                        human_findings = [
+                            str(f.get("summary") or "").strip()
+                            for f in (verification.get("findings") or [])
+                            if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
+                        ]
+                        if human_findings and not clarification:
+                            clarification = human_findings[0]
+                        elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
+                            clarification = clarification or (
+                                f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
+                                "Approve to go ahead with this plan as it is, or Revise it.")
+                        else:
+                            clarification = clarification or f"Architect {status_str.replace(' it', '')}: {verification['comments']}"
 
             last_manual_logs = [] # Initialized but handled inside bug block above if needed
 

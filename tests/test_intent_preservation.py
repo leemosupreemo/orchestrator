@@ -279,13 +279,26 @@ Approve
         with tempfile.TemporaryDirectory() as tmp:
             jpath = Path(tmp) / "j-amend.json"
             jpath.write_text(json.dumps(job), encoding="utf-8")
+
+            # Ordinary implementation revision ("Simplify the implementation approach") must NOT authorize dropping FR-2.
+            with patch.object(job_actions, "run_script", return_value=0):
+                rc_impl = job_actions.revise(jpath, "Simplify the implementation approach", "", "")
+            self.assertEqual(rc_impl, 0)
+            after_impl = json.loads(jpath.read_text(encoding="utf-8"))
+            self.assertFalse(after_impl.get("user_scope_amendment_pending"))
+            revised_spec = {"functional_requirements": [{"id": "FR-1", "text": "Build iOS widget", "provenance": "explicit"}]}
+            living_spec.apply_user_scope_amendment(after_impl, revised_spec, summary="Simplify the implementation approach")
+            self.assertTrue(any("FR-2" in v for v in living_spec.validate_replan_invariants(
+                after_impl["spec"], {"summary": "iOS only", "tasks": [{"title": "iOS"}]}, revised_spec, job=after_impl,
+            )))
+
+            # Explicit user-authorized scope change ("Drop Android widget...") updates effective baseline for FR-2 only.
             with patch.object(job_actions, "run_script", return_value=0):
                 rc = job_actions.revise(jpath, "Drop Android widget and focus on iOS only", "", "")
             self.assertEqual(rc, 0)
             saved = json.loads(jpath.read_text(encoding="utf-8"))
             self.assertTrue(saved.get("user_scope_amendment_pending"))
-            revised_spec = {"functional_requirements": [{"id": "FR-1", "text": "Build iOS widget", "provenance": "explicit"}]}
-            living_spec.apply_user_scope_amendment(saved, revised_spec)
+            living_spec.apply_user_scope_amendment(saved, revised_spec, summary=saved.get("user_amendment_summary", ""))
             saved.pop("user_scope_amendment_pending", None)
             # Original request remains immutable, while effective baseline excludes waived FR-2.
             self.assertEqual(saved["intent_baseline"]["original_request"], "Build iOS and Android widgets.")
@@ -349,6 +362,10 @@ Approve
         self.assertTrue(any("simpler deliverable" in v for v in violations), violations)
         job["plan"] = report_only_plan
         self.assertTrue(oversight.dispatch_block(job, ROOT_DIR))
+
+        # Verify new_job.py handles verification=None after breaking out of architect revision loop on drift (no TypeError).
+        new_job_src = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
+        self.assertIn("if isinstance(verification, dict):", new_job_src)
 
     def test_10_optional_improvements_do_not_trigger_extra_correction_cycles(self):
         from orchestrator.scripts import review_ready

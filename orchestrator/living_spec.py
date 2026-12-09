@@ -1098,11 +1098,57 @@ def record_user_intent_amendment(
     return baseline
 
 
-def apply_user_scope_amendment(job: dict[str, Any], new_spec: dict[str, Any], *, summary: str = "") -> dict[str, Any]:
-    """Update effective baseline via `user_amendments` after an explicit user-approved revision/clarification."""
+_SCOPE_WAIVE_RE = re.compile(
+    r"\b(?:drop|remove|waive|omit|skip|exclude|defer|without|no longer|only|replace)\b",
+    re.I,
+)
+_SCOPE_ADD_RE = re.compile(
+    r"\b(?:add|include|also support|new requirement|expand scope)\b",
+    re.I,
+)
+
+
+def text_authorizes_scope_change(text: str) -> bool:
+    """Return True only when a user instruction explicitly asks to add, remove, waive, or replace requirements."""
+    clean = str(text or "").strip()
+    if not clean:
+        return False
+    return bool(_SCOPE_WAIVE_RE.search(clean) or _SCOPE_ADD_RE.search(clean))
+
+
+def _instruction_targets_requirement(instruction: str, rid: str, req_text: str) -> bool:
+    """Return True if the user's instruction explicitly names `rid` or shares core terms with `req_text`."""
+    inst = str(instruction or "").strip()
+    if not inst:
+        return False
+    if rid and re.search(rf"\b{re.escape(rid)}\b", inst, re.I):
+        return True
+    inst_tokens = _criterion_tokens(inst)
+    req_tokens = _criterion_tokens(req_text)
+    if not inst_tokens or not req_tokens:
+        return False
+    overlap = inst_tokens & req_tokens
+    return len(overlap) >= min(2, len(req_tokens))
+
+
+def apply_user_scope_amendment(
+    job: dict[str, Any],
+    new_spec: dict[str, Any],
+    *,
+    summary: str = "",
+    confirmed_violation_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Update effective baseline via `user_amendments` ONLY for requirements specifically authorized by `summary`."""
     baseline = ensure_intent_baseline(job)
     if not isinstance(new_spec, dict):
         return baseline
+    instruction = str(summary or job.get("user_amendment_summary") or "").strip()
+    confirmed_ids = {str(x).strip() for x in (confirmed_violation_ids or []) if str(x).strip()}
+    if not instruction and not confirmed_ids:
+        return baseline
+    allows_waive = bool(confirmed_ids or _SCOPE_WAIVE_RE.search(instruction))
+    allows_add = bool(_SCOPE_ADD_RE.search(instruction))
+
     eff = effective_intent_baseline(job)
     old_by_id = {str(r.get("id")): str(r.get("text") or "").strip() for r in (eff.get("requirements") or []) if r.get("id")}
     new_by_id = {
@@ -1110,18 +1156,26 @@ def apply_user_scope_amendment(job: dict[str, Any], new_spec: dict[str, Any], *,
         for r in (new_spec.get("functional_requirements") or [])
         if isinstance(r, dict) and r.get("id") and str(r.get("text") or "").strip()
     }
-    added = [{"id": rid, "text": txt, "provenance": "explicit"} for rid, txt in new_by_id.items() if rid not in old_by_id]
+    added = (
+        [{"id": rid, "text": txt, "provenance": "explicit"} for rid, txt in new_by_id.items() if rid not in old_by_id]
+        if allows_add else []
+    )
     modified = [
         {"id": rid, "text": txt, "provenance": "explicit"}
         for rid, txt in new_by_id.items()
         if rid in old_by_id and txt != old_by_id[rid]
+        and (rid in confirmed_ids or (allows_waive and _instruction_targets_requirement(instruction, rid, old_by_id[rid])))
     ]
-    waived = [rid for rid in old_by_id if new_by_id and rid not in new_by_id]
+    waived = [
+        rid for rid in old_by_id
+        if new_by_id and rid not in new_by_id
+        and (rid in confirmed_ids or (allows_waive and _instruction_targets_requirement(instruction, rid, old_by_id[rid])))
+    ]
     if added or modified or waived:
         record_user_intent_amendment(
             job,
             kind="user_approved_scope_change",
-            summary=summary or "User-approved scope change",
+            summary=instruction or "User-approved scope change",
             added_requirements=added or None,
             modified_requirements=modified or None,
             waived_ids=waived or None,
