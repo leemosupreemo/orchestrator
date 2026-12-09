@@ -9062,12 +9062,25 @@ pages.job = async ([id]) => {
           <p class="job-hero-reason">${esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")}</p>
           ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}
           ${s.state?.technical_details ? `<details class="fold mt-8"><summary class="linklike muted">Technical details</summary><pre class="hero-error-pre mt-4">${esc(s.state.technical_details)}</pre></details>` : ""}
+          ${(() => {
+            const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
+            const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
+            if (needAiPrimary && next && !diskBlocked && !s.state?.machine_restricted) {
+              alts.push(`<button type="button" class="btn small" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>`);
+            }
+            return alts.length ? `<details class="fold mt-8"><summary class="linklike muted">Other recovery options</summary><div class="row gap-8 mt-8">${alts.join("")}</div></details>` : "";
+          })()}
         </div>
-        <div class="job-hero-action">${(s.state?.free_ai_exhausted || s.state?.no_eligible_ai)
-          ? ((s.state?.unconnected_free_providers || []).length
-            ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect another AI</button>`
-            : `<a class="btn primary" href="#/config/ai">Connect another AI</a>`)
-          : ""}${(s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn" href="#/config/ai">${esc(alt.label)}</a>`).join("")}${next && !diskBlocked ? `<button type="button" class="btn${(s.state?.free_ai_exhausted || s.state?.no_eligible_ai) ? "" : " primary"}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>` : ""}</div>
+        <div class="job-hero-action">${(() => {
+          if (s.state?.machine_restricted) return "";
+          const needAiPrimary = s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai;
+          if (needAiPrimary) {
+            return (s.state?.unconnected_free_providers || []).length
+              ? `<button type="button" class="btn primary" data-connect-more-free-ai data-job="${esc(id)}">Connect another AI</button>`
+              : `<a class="btn primary" href="#/config/ai">Connect another AI</a>`;
+          }
+          return next && !diskBlocked ? `<button type="button" class="btn primary" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>` : "";
+        })()}</div>
       </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
         ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">

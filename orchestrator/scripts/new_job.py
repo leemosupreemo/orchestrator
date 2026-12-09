@@ -156,11 +156,24 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     kind = "technical_deficiency"
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
                 structured_findings.append({"id": fid, "kind": kind, "summary": str(item.get("summary") or "").strip()[:280]})
+    raw_remaining = _list_items(payload.get("remaining_work"))
+    if not raw_remaining:
+        raw_remaining = [
+            f["summary"] for f in structured_findings if f.get("summary")
+        ] + _list_items(payload.get("suggested_additions")) + _list_items(payload.get("risks_identified"))
+    remaining_work: list[str] = []
+    for item in raw_remaining:
+        txt = " ".join(str(item or "").split()).strip().rstrip(".")
+        if txt and txt not in remaining_work:
+            remaining_work.append(txt[:160])
+        if len(remaining_work) >= 4:
+            break
     return {
         "status": status,
         "comments": comments,
         "suggested_additions": payload.get("suggested_additions") or [],
         "risks_identified": payload.get("risks_identified") or [],
+        **({"remaining_work": remaining_work} if remaining_work else {}),
         **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
     }

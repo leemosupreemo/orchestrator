@@ -143,8 +143,9 @@ class ActionTests(unittest.TestCase):
             })
         self.assertEqual(st_no_ai["label"], "Run interrupted")
         self.assertEqual(st_no_ai["blocker_headline"], "AI usage limit reached")
+        self.assertEqual(st_no_ai["primary_cta"], "connect_ai")
         self.assertEqual(st_no_ai["next"]["label"], "Resume run")
-        self.assertNotEqual(st_no_ai["next"]["action"], "revise")
+        self.assertEqual(st_no_ai["next"]["action"], "revise")
         st = server.job_state({"job_id": "j", "status": "human-needed", "verification": {"status": "rejected", "comments": "No.", "round": 1}})
         self.assertEqual(st["next"]["label"], "Accept suggestions")
         from orchestrator import job_sync
@@ -224,11 +225,11 @@ class ActionTests(unittest.TestCase):
             "free_only": True,
             "last_error": "claude-opus-4-8 is out of usage for now.",
         })
-        self.assertEqual(st["label"], "AI usage limit reached")
+        self.assertEqual(st["label"], "Run interrupted")
+        self.assertEqual(st["blocker_headline"], "AI usage limit reached")
         self.assertEqual(st["tone"], "failed")
         self.assertEqual(st["next"]["action"], "resume")
         relationships = {i["relationship"] for i in st.get("issues") or []}
-        self.assertIn("primary_failure", relationships)
         self.assertIn("recovery_constraint", relationships)
 
         app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"

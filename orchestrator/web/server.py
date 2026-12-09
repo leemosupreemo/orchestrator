@@ -457,6 +457,21 @@ class PtySession:
                     update_job_file(jpath, _mark_stopped)
             except Exception:
                 pass
+        elif not was_stopped and code not in (0, None) and (self.job_id or self.result_job):
+            try:
+                jpath = resolve_job_path(self.cwd, self.job_id or self.result_job)
+                if jpath.is_file():
+                    def _mark_interrupted(cur: dict[str, Any]) -> dict[str, Any]:
+                        cur["interrupted_run"] = {
+                            "at": self.ended,
+                            "run_id": self.id,
+                            "action": self.action,
+                            **({"params": self.action_params} if isinstance(self.action_params, dict) and self.action_params else {}),
+                        }
+                        return cur
+                    update_job_file(jpath, _mark_interrupted)
+            except Exception:
+                pass
         if self.action in {"install_tool", "setup_environment", "server_install_docker", "server_start"}:
             _PREFLIGHT_CACHE.pop(str(self.cwd), None)
         if self.job_id or self.result_job:  # so the job still lists this run after it's dropped from memory or the app restarts
@@ -1126,30 +1141,92 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
     return summary
 
 
+def _has_saved_progress(job: dict[str, Any]) -> bool:
+    """Return True only when a checkpoint, completed task, or modified workspace artifact exists."""
+    done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
+    cp = job.get("handoff_checkpoint")
+    has_cp = isinstance(cp, dict) and bool(
+        cp.get("tool_evidence") or cp.get("model_conclusions") or cp.get("files_inspected")
+        or cp.get("decisions") or cp.get("last_success_model") or cp.get("git_revision")
+    )
+    return bool(
+        done > 0
+        or has_cp
+        or job.get("ai_modified_files")
+        or job.get("ai_untracked_files")
+        or job.get("branch")
+        or job.get("passed_uncommitted")
+    )
+
+
+def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """Resolve the authoritative stage action and preserved parameters for resuming an interrupted job."""
+    status = str(job.get("status") or "unknown")
+    paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else {}
+    interrupted_meta = job.get("interrupted_run") if isinstance(job.get("interrupted_run"), dict) else {}
+    blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) else {}
+    # Prefer the most recent interrupted stage metadata when available.
+    meta = paused_meta if float(paused_meta.get("at") or 0) >= float(interrupted_meta.get("at") or 0) and paused_meta else (interrupted_meta or paused_meta)
+    action = str(meta.get("action") or blocker.get("action") or "")
+    params = dict(meta.get("params") or blocker.get("params") or {}) if isinstance(meta.get("params") or blocker.get("params"), dict) else {}
+
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    if job.get("human_clarification_question") or verification.get("needs_human_decision"):
+        return "answer", (params or None)
+    if action in {"plan_epic", "splinter"}:
+        return action, (params or None)
+    if action == "fix" and str(params.get("feedback") or "").strip():
+        return "fix", params
+    if job.get("architectural_findings"):
+        return "replan_review", (params or None)
+    has_actionable_review = verification.get("status") in ("rejected", "concerns") and not verification.get("needs_human_decision")
+    if action in {"revise", "new_job", "fix"} or status in {"planning", "awaiting-plan"} or (has_actionable_review and status in {"human-needed", "planned"}):
+        if not params.get("from_brief") and not str(params.get("change") or "").strip():
+            review_notes = str(verification.get("comments") or "").strip()
+            additions = [str(x).strip() for x in (verification.get("remaining_work") or verification.get("suggested_additions") or []) if str(x).strip()]
+            detail = " ".join(part for part in (review_notes, ("; ".join(additions[:4]) if additions else "")) if part).strip()
+            params["change"] = (
+                f"Address all review findings while preserving original requirements: {detail}"
+                if detail
+                else "Resume and complete the plan while preserving all original requirements."
+            )
+        return "revise", params
+    if action == "debug" or status == "debugging":
+        return "debug", (params or None)
+    if action in {"visual_check", "ux_review_job"} or status == "verifying":
+        return (action if action in {"visual_check", "ux_review_job"} else "visual_check"), (params or None)
+    return "resume", (params or None)
+
+
 def _summarize_work_remaining(job: dict[str, Any]) -> tuple[list[str], str]:
-    """Translate raw architect/verification concerns into plain-language remaining work + expandable technical details."""
+    """Read structured remaining-work items from review outputs alongside expandable technical details."""
     verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
     raw_items: list[str] = []
-    for key in ("suggested_additions", "risks_identified"):
-        for item in (verification.get(key) or []):
-            txt = str(item or "").strip()
-            if txt and txt not in raw_items:
-                raw_items.append(txt)
+    for item in (verification.get("remaining_work") or []):
+        txt = " ".join(str(item or "").split()).strip().rstrip(".")
+        if txt and txt not in raw_items:
+            raw_items.append(txt)
+    if not raw_items:
+        for item in (verification.get("findings") or []):
+            if isinstance(item, dict) and str(item.get("summary") or "").strip():
+                txt = " ".join(str(item["summary"]).split()).strip().rstrip(".")
+                if txt and txt not in raw_items:
+                    raw_items.append(txt)
+    if not raw_items:
+        for key in ("suggested_additions", "risks_identified"):
+            for item in (verification.get(key) or []):
+                txt = " ".join(str(item or "").split()).strip().rstrip(".")
+                if txt and txt not in raw_items:
+                    raw_items.append(txt)
     for item in (job.get("architectural_findings") or []):
-        txt = str(item or "").strip()
+        txt = " ".join(str(item or "").split()).strip().rstrip(".")
         if txt and txt not in raw_items:
             raw_items.append(txt)
     if not raw_items and verification.get("comments"):
-        first = str(verification["comments"]).strip().splitlines()[0].strip()
+        first = str(verification["comments"]).strip().splitlines()[0].strip().rstrip(".")
         if first:
             raw_items.append(first)
-    work_remaining: list[str] = []
-    for item in raw_items[:4]:
-        # Strip internal path/marker noise for plain-language display; full text goes in technical_details.
-        clean = re.sub(r"\([^)]*(?:dump-NOT_RUN|IDs/tests)[^)]*\)", "", item).strip()
-        clean = re.sub(r"\s{2,}", " ", clean).rstrip(". ")
-        if clean:
-            work_remaining.append(clean[:140])
+    work_remaining = [item[:140] for item in raw_items[:4]]
     tech_parts: list[str] = []
     if verification.get("comments"):
         tech_parts.append(f"Review notes: {str(verification['comments']).strip()}")
@@ -1165,6 +1242,13 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     attention (amber) = your move, working (blue), done (green), failed (red).
     `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
     res = _job_state_core(job, root=root, active_run=active_run, archived=archived, find=find)
+    authoritative_preserve = (
+        res.get("group") in ("working", "done")
+        or bool(res.get("stopping"))
+        or res.get("label") in ("Paused by you", "Blocker cleared", "Stopping…")
+    )
+    if authoritative_preserve:
+        return res
     if res.get("group") == "needs_you" or res.get("tone") == "failed" or job.get("blocker") or job.get("architectural_findings"):
         issues = _interpret_job_issues(job, res, root=root)
         if issues:
@@ -1180,7 +1264,6 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                     "blocker_headline": "AI usage limit reached",
                     "reason": "Connect another AI provider or resume when your limit resets.",
                     "no_eligible_ai": True,
-                    "next": {"action": "resume", "label": "Resume run"},
                 }
         if root is not None:
             try:
@@ -1190,24 +1273,57 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                     res = {**res, **extra}
             except Exception:
                 pass
-        if res.get("free_ai_exhausted") or res.get("blocker_kind") == "usage_limit" or res.get("no_eligible_ai"):
+        has_quota_interruption = bool(
+            res.get("free_ai_exhausted")
+            or res.get("no_eligible_ai")
+            or res.get("blocker_kind") == "usage_limit"
+            or res.get("label") == "AI usage limit reached"
+        )
+        if has_quota_interruption:
             tasks = job_task_list(job)
             done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
+            saved = _has_saved_progress(job)
             work_remaining, technical_details = _summarize_work_remaining(job)
+            resume_action, resume_params = _resolve_interrupted_resume(job)
+            allowed_machines = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
+            if res.get("machine_restricted"):
+                primary_cta = "machine_restricted"
+                headline = "Machine eligibility restricted"
+                reason = (
+                    f"Limited to: {', '.join(allowed_machines)}. Open on an allowed machine to resume."
+                    if allowed_machines else "This machine is not permitted to resume this job."
+                )
+                next_step = None
+            elif res.get("free_ai_exhausted") or res.get("no_eligible_ai"):
+                primary_cta = "connect_ai"
+                headline = "AI usage limit reached"
+                reason = "Connect another AI provider or resume when your limit resets."
+                next_step = {"action": resume_action, "label": "Resume run", **({"params": resume_params} if resume_params else {})}
+            else:
+                primary_cta = "resume"
+                headline = "AI usage limit reached"
+                reason = "Another eligible AI model is available. Resume run to continue."
+                next_step = {"action": resume_action, "label": "Resume run", **({"params": resume_params} if resume_params else {})}
+            progress_summary = ""
+            if tasks:
+                progress_summary = f"Task {min(done + 1, len(tasks))} of {len(tasks)}" + (" · Progress saved" if saved else "")
+            elif saved:
+                progress_summary = "Progress saved"
             res = {
                 **res,
                 "label": "Run interrupted",
                 "tone": "failed",
-                "blocker_headline": "AI usage limit reached",
-                "reason": "Connect another AI provider or resume when your limit resets.",
-                **({"progress_summary": f"Task {min(done + 1, len(tasks))} of {len(tasks)} · Progress saved"} if tasks else {}),
+                "blocker_headline": headline,
+                "reason": reason,
+                "primary_cta": primary_cta,
+                **({"progress_summary": progress_summary} if progress_summary else {}),
                 **({"work_remaining": work_remaining} if work_remaining else {}),
                 **({"technical_details": technical_details} if technical_details else {}),
                 "issues": [
                     i for i in (res.get("issues") or [])
                     if i.get("title") not in ("Architect review concerns", "No free AI models available", "AI usage limit reached")
                 ],
-                "next": {**(res.get("next") or {"action": "resume"}), "label": "Resume run"},
+                "next": next_step,
             }
     return res
 
@@ -1234,13 +1350,14 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], ro
             "independent": independent,
         })
 
+    saved_note_plain = " Previous work is saved." if _has_saved_progress(job) else ""
     if primary_state.get("tone") == "failed":
-        plain = "The AI provider hit its usage limit. Previous work is saved." if is_quota else str(primary_state.get("reason") or "")
+        plain = f"The AI provider hit its usage limit.{saved_note_plain}" if is_quota else str(primary_state.get("reason") or "")
         add_issue("primary_failure", str(primary_state.get("label") or "Failed"),
                   plain, confirmed=bool(err_text or blocker))
     elif is_quota:
         add_issue("primary_failure", "AI usage limit reached",
-                  "The AI provider hit its usage limit. Previous work is saved.", confirmed=True)
+                  f"The AI provider hit its usage limit.{saved_note_plain}", confirmed=True)
 
     if isinstance(blocker, dict) and blocker.get("kind"):
         add_issue("additional_blocker", str(blocker.get("title") or "Blocked"),
@@ -1309,44 +1426,20 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             **state("working", "attention", "Stopping…", "Stopping the AI and saving available progress."),
             "stopping": True,
         }
+    from orchestrator import blockers as _blockers
     paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
-    active_blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
+    raw_blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
+    blocker_cleared = bool(raw_blocker and root is not None and _blockers.is_cleared(raw_blocker, root, job=job))
+    active_blocker = None if blocker_cleared else raw_blocker
     manual_pause_after_blocker = bool(
         paused_meta and (not active_blocker or float(paused_meta.get("at") or 0) > float(active_blocker.get("at") or 0))
     )
     if paused_meta and manual_pause_after_blocker and not active_run and status not in {"completed", "archived", "discarded"}:
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
         total = len(tasks)
-        paused_action = str(paused_meta.get("action") or "")
-        paused_params = dict(paused_meta.get("params") or {}) if isinstance(paused_meta.get("params"), dict) else {}
-        if job.get("human_clarification_question"):
-            resume_action = "answer"
-            resume_params = paused_params or None
-        elif paused_action in {"plan_epic", "splinter"}:
-            resume_action = paused_action
-            resume_params = paused_params or None
-        elif paused_action == "fix" and str(paused_params.get("feedback") or "").strip():
-            resume_action = "fix"
-            resume_params = paused_params
-        elif paused_action in {"revise", "new_job", "fix"} or status in {"planning", "awaiting-plan"}:
-            resume_action = "revise"
-            if not paused_params.get("from_brief") and not str(paused_params.get("change") or "").strip():
-                paused_params["change"] = (
-                    str((job.get("verification") or {}).get("comments") or "").strip()
-                    or "Resume and complete the plan while preserving all original requirements."
-                )
-            resume_params = paused_params
-        elif paused_action == "debug" or status == "debugging":
-            resume_action = "debug"
-            resume_params = paused_params or None
-        elif paused_action in {"visual_check", "ux_review_job"} or status == "verifying":
-            resume_action = paused_action if paused_action in {"visual_check", "ux_review_job"} else "visual_check"
-            resume_params = paused_params or None
-        else:
-            resume_action = "resume"
-            resume_params = paused_params or None
+        resume_action, resume_params = _resolve_interrupted_resume(job)
         resume_label = "Resume run"
-        has_saved = bool(done > 0 or job.get("ai_modified_files") or job.get("ai_untracked_files") or job.get("branch"))
+        has_saved = _has_saved_progress(job)
         if total and done > 0:
             interrupted = f" Task {min(done + 1, total)} was interrupted." if done < total else ""
             prog = f"{done} of {total} tasks completed.{interrupted} "
@@ -1374,14 +1467,18 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                      f"Waiting for “{waiting.get('title') or 'another job'}” to finish. One job works in the project folder at a time; "
                      "this one starts on its own after that.")
     blocker = job.get("blocker")
-    if status in ("human-needed", "planned", "designing") and isinstance(blocker, dict) and blocker.get("kind"):
+    blocker_statuses = ("human-needed", "planned", "designing", "planning", "awaiting-plan", "executing", "debugging", "verifying")
+    if status in blocker_statuses and isinstance(blocker, dict) and blocker.get("kind") and not active_run and worker_alive(job) is not True:
         # Immediate resource blocker takes precedence over earlier review suggestions or pauses.
         from orchestrator import blockers
         remote_disk = root is not None and blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)
-        if root is not None and not remote_disk and blockers.is_cleared(blocker, root):
+        resume_action, resume_params = _resolve_interrupted_resume(job)
+        if root is not None and not remote_disk and blockers.is_cleared(blocker, root, job=job):
             return state("needs_you", "attention", "Blocker cleared",
-                         f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.", "resume", "Resume run")
-        blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""), "resume", "Try again")
+                         f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.",
+                         resume_action, "Resume run", params=resume_params)
+        blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""),
+                        resume_action, "Try again", params=resume_params)
         sign_in = {"provider": blocker.get("provider"), "name": blocker.get("name")} if blocker.get("kind") == "sign_in" and blocker.get("provider") != "ai" else None
         extra_blocker: dict[str, Any] = {}
         if blocker.get("kind") == "tool":
@@ -1492,9 +1589,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         error = str(job.get("last_error") or "").strip()
         if error:
             if re.search(r"out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage", error, re.I):
+                resume_action, resume_params = _resolve_interrupted_resume(job)
+                saved_prefix = "Previous work is saved. " if _has_saved_progress(job) else ""
                 return state("needs_you", "failed", "AI usage limit reached",
-                             f"Previous work is saved. The AI provider hit its usage limit (not a code or planning failure): {error}.",
-                             "resume", "Retry with available AI")
+                             f"{saved_prefix}The AI provider hit its usage limit (not a code or planning failure): {error}.",
+                             resume_action, "Retry with available AI", params=resume_params)
             from orchestrator import blockers, disk_space as _disk_space
             if _disk_space.is_disk_error(error):
                 disk_blocker = {"kind": "disk_full", "title": "Low disk space", "detail": error}
@@ -1659,9 +1758,10 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         done = len(tasks) - remaining if tasks else 0
         progress = f": {done} of {len(tasks)} tasks done" if tasks else ""
         error = active_error()
+        saved_prefix = "Previous work is saved. " if _has_saved_progress(job) else ""
         if error:
-            return state("needs_you", "failed", "Needs attention", f"Previous work is saved. Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
-        return state("needs_you", "attention", "Interrupted", f"Previous work is saved. The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
+            return state("needs_you", "failed", "Needs attention", f"{saved_prefix}Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
+        return state("needs_you", "attention", "Interrupted", f"{saved_prefix}The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
     if status == "decomposed":  # split into parts: it coordinates them and never builds itself
         return state("working", "working", "In progress", "Its parts are being planned and built.")
     if status in {"executing", "running", "in-progress"}:
@@ -9086,7 +9186,9 @@ class UIServer(ThreadingHTTPServer):
             blocker = job["blocker"]
             paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
             manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > float(blocker.get("at") or 0))
-            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or (str(root), job_id) in self._publishing_jobs \
+            verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+            needs_human = bool(job.get("human_clarification_question") or verification.get("needs_human_decision"))
+            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or (str(root), job_id) in self._publishing_jobs \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
                 continue
@@ -9108,7 +9210,11 @@ class UIServer(ThreadingHTTPServer):
             if not claimed:
                 continue
             title = job_summary(path, job)["title"]
-            session = self.sessions.start("resume", f"{ACTIONS['resume'].title} · {title}", ACTIONS["resume"].build({"job": job_id}, root),
+            resume_action, resume_params = _resolve_interrupted_resume(job)
+            if resume_action not in ACTIONS or resume_action == "answer":
+                resume_action, resume_params = "resume", None
+            action_params = {"job": job_id, **(resume_params or {})}
+            session = self.sessions.start(resume_action, f"{ACTIONS[resume_action].title} · {title}", ACTIONS[resume_action].build(action_params, root),
                                           root, self.child_env(), runtime_dir(root) / "logs" / "ui")
             session.job_id, session.job_title = job_id, title
             self.audit.record("blocked_job_resumed", "Orchestrator", ip="server", job=job_id, blocker=blocker.get("kind"))
