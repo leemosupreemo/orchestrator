@@ -1261,19 +1261,40 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
         total = len(tasks)
         paused_action = str(paused_meta.get("action") or "")
-        paused_params = paused_meta.get("params") if isinstance(paused_meta.get("params"), dict) else None
-        if paused_action in {"new_job", "fix", "revise", "answer", "plan_epic", "splinter"} or status in {"planning", "awaiting-plan"}:
-            resume_action = "answer" if job.get("human_clarification_question") else "revise"
+        paused_params = dict(paused_meta.get("params") or {}) if isinstance(paused_meta.get("params"), dict) else {}
+        if job.get("human_clarification_question"):
+            resume_action = "answer"
             resume_label = "Resume planning"
+            resume_params = paused_params or None
+        elif paused_action in {"plan_epic", "splinter"}:
+            resume_action = paused_action
+            resume_label = "Resume planning"
+            resume_params = paused_params or None
+        elif paused_action == "fix" and str(paused_params.get("feedback") or "").strip():
+            resume_action = "fix"
+            resume_label = "Resume planning"
+            resume_params = paused_params
+        elif paused_action in {"revise", "new_job", "fix"} or status in {"planning", "awaiting-plan"}:
+            resume_action = "revise"
+            resume_label = "Resume planning"
+            if not paused_params.get("from_brief") and not str(paused_params.get("change") or "").strip():
+                paused_params["change"] = (
+                    str((job.get("verification") or {}).get("comments") or "").strip()
+                    or "Resume and complete the plan while preserving all original requirements."
+                )
+            resume_params = paused_params
         elif paused_action == "debug" or status == "debugging":
             resume_action = "debug"
             resume_label = "Resume debugging"
+            resume_params = paused_params or None
         elif paused_action in {"visual_check", "ux_review_job"} or status == "verifying":
             resume_action = paused_action if paused_action in {"visual_check", "ux_review_job"} else "visual_check"
             resume_label = "Resume verification"
+            resume_params = paused_params or None
         else:
             resume_action = "resume"
             resume_label = "Resume job"
+            resume_params = paused_params or None
         has_saved = bool(done > 0 or job.get("ai_modified_files") or job.get("ai_untracked_files") or job.get("branch"))
         if total and done > 0:
             interrupted = f" Task {min(done + 1, total)} was interrupted." if done < total else ""
@@ -1283,7 +1304,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         else:
             prog = ""
         saved_note = "Saved work is available when you resume." if has_saved else "Resume when you're ready to continue."
-        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=paused_params)
+        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=resume_params)
         res["paused_by_user"] = paused_meta
         return res
 

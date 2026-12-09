@@ -19556,13 +19556,22 @@ function runStatus(r, vc = null, jobData = null) {
     const effectiveJobData = jobData || cachedJob || null;
     const backendState = effectiveJobData?.state || effectiveJobData?.summary?.state || null;
     const backendNext = backendState?.next || null;
+    const currentPauseRunId = backendState?.paused_by_user?.run_id || effectiveJobData?.job?.paused_by_user?.run_id || "";
+    const isHistoricalStaleRun = Boolean(
+      target && effectiveJobData && (
+        backendState?.label !== "Paused by you"
+        || (currentPauseRunId && currentPauseRunId !== r.id)
+      )
+    );
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
     const planningActions = new Set(["new_job", "fix", "revise", "answer", "plan_epic", "splinter"]);
     const buildActions = new Set(["execute", "resume", "schedule"]);
     const verifyActions = new Set(["visual_check", "ux_review_job"]);
     let resumeBtn = "";
     let restartNote = "";
-    if (planMade(r) && target) {
+    if (isHistoricalStaleRun) {
+      resumeBtn = "";
+    } else if (planMade(r) && target) {
       resumeBtn = `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">Review plan</a>`;
     } else if (target && backendNext?.action) {
       resumeBtn = `<button type="button" class="btn small primary" ${act(backendNext.action, { job: target, ...(backendNext.params || {}) })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(backendNext.label)}</button>`;
@@ -19571,17 +19580,21 @@ function runStatus(r, vc = null, jobData = null) {
       const actName = planningActions.has(r.action) ? "revise" : (r.action === "debug" || verifyActions.has(r.action)) ? r.action : "resume";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(actName, { job: target })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
+    } else if (!target && r.action === "new_job") {
+      resumeBtn = `<button type="button" class="btn small primary" data-unfinished-plan="${esc(r.id)}" data-op="restart"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> Resume planning</button>`;
     } else if (r.action && (!["test_suite", "test_plan", "test_command"].includes(r.action) || named?.name)) {
       const label = planningActions.has(r.action) ? "Resume planning" : r.action === "debug" ? "Resume debugging" : verifyActions.has(r.action) ? "Resume verification" : "Run again";
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     }
-    const backBtn = target ? `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Back to job</a>` : "";
+    const backBtn = target ? `<a class="btn small${isHistoricalStaleRun ? " primary" : ""}" href="#/jobs/${encodeURIComponent(target)}">${isHistoricalStaleRun ? "View job" : "Back to job"}</a>` : "";
     const actions = (resumeBtn || backBtn) ? `<div class="row gap-8">${resumeBtn}${backBtn}</div>` : "";
     const stoppedAt = r.ended || r.stop_requested_at;
     const when = stoppedAt ? ` · Stopped at ${esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}` : "";
-    const heading = r.stop_reason === "user" || backendState?.label === "Paused by you" ? "Paused by you" : "Stopped";
-    const summaryLine = backendState?.reason || restartNote || (r.result?.partial ? "Progress so far is preserved." : "");
+    const heading = isHistoricalStaleRun ? "Stopped" : (r.stop_reason === "user" || backendState?.label === "Paused by you" ? "Paused by you" : "Stopped");
+    const summaryLine = isHistoricalStaleRun
+      ? "This run was stopped earlier; the job has since moved on."
+      : (backendState?.reason || restartNote || (r.result?.partial ? "Progress so far is preserved." : ""));
     const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails(r, esc) : "";
     return `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pause"/></svg><strong>${esc(heading)}</strong><span class="muted">${when}</span></div>${summaryLine ? `<p>${esc(summaryLine)}</p>` : ""}${details}${actions}</div></div>`;
   }

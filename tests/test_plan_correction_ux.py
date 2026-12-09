@@ -295,6 +295,19 @@ class CheckpointAndEscalationTests(unittest.TestCase):
                 self.assertTrue(reuse_existing_spec)
                 self.assertEqual(extra_input, "")
 
+    def test_normalize_verification_preserves_structured_findings(self) -> None:
+        v = new_job_mod.normalize_verification({
+            "status": "concerns",
+            "comments": "Missing repair task.",
+            "findings": [
+                {"id": "f-repair", "kind": "technical_deficiency", "summary": "Add texture repair task"},
+                {"id": "f-scope", "kind": "human_decision", "summary": "Confirm target quality level"},
+            ],
+        }, "gpt-5.4")
+        self.assertEqual(len(v["findings"]), 2)
+        self.assertEqual(v["findings"][0]["id"], "f-repair")
+        self.assertEqual(v["findings"][1]["kind"], "human_decision")
+
 
 if __name__ == "__main__":
     unittest.main()

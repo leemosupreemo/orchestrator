@@ -342,14 +342,17 @@ Screenshot capture is evidence, separate from whether the optional AI review is 
 
         full_prompt = f"""{prompt_template}
 
+### PROJECT DOCS ###
 Grounding docs to inspect first:
 - AGENTS.md
 - docs/architecture.md
 - docs/coding-standards.md
 - docs/build-test-commands.md
 {stack_context}
+### AVAILABLE TESTS ###
 Available Tests (use for selecting test_command):
 {test_index}
+### CURRENT TASK ###
 {test_case_block}{debug_context}{continuation_context}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
@@ -364,6 +367,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         status_bar.render()
         tree_before = builder_check.tree_fingerprint(ROOT)
         ai_started = time.monotonic()
+        is_small_job = job.get("type") == "quick-fix" or len((job.get("plan") or {}).get("tasks") or []) <= 1
         output, actual_builder, session_id = run_llm(
             resolve_builder_model(job), 
             full_prompt, 
@@ -372,6 +376,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
             allowed_models=job.get("allowed_models"),
             role=ModelRole.BUILDER,
             job_type=job["type"], job_id=job.get("job_id"),
+            complexity="small" if is_small_job else None,
         )
 
         if builder_check.writes_blocked(output) and not builder_check.changed(tree_before, builder_check.tree_fingerprint(ROOT)):

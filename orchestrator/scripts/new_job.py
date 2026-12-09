@@ -146,11 +146,22 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     comments = payload.get("comments")
     if status not in VERIFICATION_STATUSES or not isinstance(comments, str):
         return None
+    raw_findings = payload.get("findings")
+    structured_findings: list[dict[str, str]] = []
+    if isinstance(raw_findings, list):
+        for idx_f, item in enumerate(raw_findings[:8]):
+            if isinstance(item, dict) and str(item.get("summary") or "").strip():
+                kind = str(item.get("kind") or "technical_deficiency").strip().lower()
+                if kind not in ("technical_deficiency", "missing_evidence", "external_prerequisite", "human_decision"):
+                    kind = "technical_deficiency"
+                fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
+                structured_findings.append({"id": fid, "kind": kind, "summary": str(item.get("summary") or "").strip()[:280]})
     return {
         "status": status,
         "comments": comments,
         "suggested_additions": payload.get("suggested_additions") or [],
         "risks_identified": payload.get("risks_identified") or [],
+        **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
     }
 
@@ -1667,8 +1678,12 @@ def main(args_override: list[str] | None = None) -> None:
                             plan["uncovered_requirements"] = still_unowned
                         else:
                             plan.pop("uncovered_requirements", None)
-                    except Exception:
-                        pass
+                        plan.pop("verification_incomplete", None)
+                    except Exception as exc:
+                        # Fail closed: inability to validate requirement coverage must not silently pass.
+                        print(f"\033[1;93m      - Verification incomplete: requirement coverage check failed ({exc}).\033[0m")
+                        plan["uncovered_requirements"] = ["validation_error"]
+                        plan["verification_incomplete"] = f"Requirement coverage validation failed: {exc}"
                 return plan, llm_output, actual_planner
 
             if (needs_test_cases or slices_matter or (isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")))) and not clarification:
@@ -1752,18 +1767,25 @@ def main(args_override: list[str] | None = None) -> None:
                     verification = verify_plan(plan, architect_round)
                     max_auto_rounds = oversight.MAX_ROUNDS + 1
                     while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < max_auto_rounds:
-                        # Distinguish genuine human decisions from correctable technical deficiencies.
-                        v_text = " ".join([
-                            str(verification.get("comments") or ""),
-                            *(str(x) for x in (verification.get("risks_identified") or [])),
-                        ])
-                        needs_human_decision = bool(re.search(
-                            r"\b(?:ask the user|confirm with (?:the )?user|human decision|requires user input|clarify with (?:the )?user)\b",
-                            v_text,
-                            re.I,
-                        ))
+                        structured_findings = verification.get("findings") or []
+                        if structured_findings:
+                            needs_human_decision = any(
+                                f.get("kind") in ("human_decision", "external_prerequisite")
+                                for f in structured_findings if isinstance(f, dict)
+                            )
+                        else:
+                            v_text = " ".join([
+                                str(verification.get("comments") or ""),
+                                *(str(x) for x in (verification.get("risks_identified") or [])),
+                            ])
+                            needs_human_decision = bool(re.search(
+                                r"\b(?:ask the user|confirm with (?:the )?user|human decision|requires user input|clarify with (?:the )?user)\b",
+                                v_text,
+                                re.I,
+                            ))
                         if needs_human_decision:
                             break
+                        prev_finding_ids = {f.get("id") for f in structured_findings if isinstance(f, dict) and f.get("id")}
                         prev_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
                         prev_comments = str(verification.get("comments") or "").strip()
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
@@ -1774,11 +1796,17 @@ def main(args_override: list[str] | None = None) -> None:
                         verification = None  # invalidate previous verification when plan changes
                         architect_round += 1
                         verification = verify_plan(plan, architect_round)
+                        new_findings = verification.get("findings") or []
+                        new_finding_ids = {f.get("id") for f in new_findings if isinstance(f, dict) and f.get("id")}
                         new_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
                         new_comments = str(verification.get("comments") or "").strip()
-                        # Stop bounded extra recovery if no measurable progress was made after standard MAX_ROUNDS.
-                        if architect_round >= oversight.MAX_ROUNDS and new_issues >= prev_issues and new_comments == prev_comments:
-                            break
+                        # After standard MAX_ROUNDS, allow the bounded extra round only if measurable progress was made.
+                        if architect_round >= oversight.MAX_ROUNDS:
+                            if prev_finding_ids:
+                                if not (prev_finding_ids - new_finding_ids):
+                                    break
+                            elif new_issues >= prev_issues and new_comments == prev_comments:
+                                break
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,

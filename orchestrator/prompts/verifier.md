@@ -24,7 +24,14 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   "status": "approved",
   "comments": "1-2 short, plain-English sentences summarizing the verdict and what needs to change (no file-by-file verification log).",
   "suggested_additions": ["One short, concrete fix or step (at most 3 items)"],
-  "risks_identified": ["One short risk grounded in existing code (at most 3 items)"]
+  "risks_identified": ["One short risk grounded in existing code (at most 3 items)"],
+  "findings": [
+    {
+      "id": "short-stable-id",
+      "kind": "technical_deficiency",
+      "summary": "Optional structured finding (`technical_deficiency`, `missing_evidence`, `external_prerequisite`, or `human_decision`)."
+    }
+  ]
 }
 ```
 Write for a human skimming a card: lead with the bottom line, keep `comments` brief (under 280 characters), and put specific file/test fixes as crisp one-sentence bullets in `suggested_additions`. Do not recite every file that checked out.

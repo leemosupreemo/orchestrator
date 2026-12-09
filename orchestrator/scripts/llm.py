@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
-from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files
+from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files, model_context_budget_chars
 from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import usage_limits, ai_tool_updates
 from orchestrator.model_attempts import AttemptAudit
@@ -638,30 +638,201 @@ _PROMPT_SCOPE_NOTE = (
 )
 
 
-def _prepare_attempt_prompt(prompt: str, handoff: str, cwd: Path | str | None, role: str | None) -> str:
-    """Deduplicate repeated sections, scope workspace searches, and log category breakdown for large prompts."""
+_CTX_TAG_RE = re.compile(r"<!--\s*ctx:([^>]+?)\s*-->")
+_ESSENTIAL_HEADINGS = frozenset({
+    "ORIGINAL REQUEST", "RAW INPUT", "SPECIFICATION", "ACCEPTANCE CRITERIA", "CURRENT TASK",
+    "GENERATED PLAN", "OUTPUT FORMAT", "FORMAT CORRECTION", "TARGETED CORRECTION",
+    "ARCHITECT FEEDBACK", "PREVIOUS PLAN", "PRIOR ATTEMPT CONTEXT", "HANDOFF",
+    "WORKSPACE SCOPE", "UNRESOLVED BLOCKERS", "MANDATORY VERIFICATION", "SAFETY INVARIANTS",
+    "QUICK SCOPE GUARDRAIL", "YOUR PREVIOUS PLAN",
+})
+_RELEVANT_HEADINGS = frozenset({
+    "PRODUCT REQUIREMENTS", "ARCHITECTURE", "MODULE BOUNDARIES", "DESIGN SYSTEM",
+    "SCREEN CONTEXT", "VISUAL GUIDANCE", "REUSE CANDIDATES", "TEST CASES",
+    "ITERATION LEDGER", "PEER LANES", "LINEAGE", "EXECUTION STATE",
+})
+_SUPPLEMENTARY_HEADINGS = frozenset({
+    "PROJECT DOCS", "HISTORICAL LOGS", "TEST INVENTORY", "AVAILABLE TESTS",
+    "UNRELATED FEATURES", "SUPPLEMENTARY", "BACKGROUND",
+})
+_ROLE_KEEP_ORDER: dict[str, tuple[str, ...]] = {
+    "planner": ("PRODUCT REQUIREMENTS", "ARCHITECTURE", "REUSE CANDIDATES", "MODULE BOUNDARIES", "DESIGN SYSTEM", "LINEAGE", "PEER LANES"),
+    "verifier": ("ARCHITECTURE", "MODULE BOUNDARIES", "PRODUCT REQUIREMENTS", "TEST CASES", "LINEAGE", "DESIGN SYSTEM"),
+    "builder": ("REUSE CANDIDATES", "TEST CASES", "MODULE BOUNDARIES", "DESIGN SYSTEM", "ITERATION LEDGER", "ARCHITECTURE", "PEER LANES"),
+    "debugger": ("ITERATION LEDGER", "TEST CASES", "MODULE BOUNDARIES", "ARCHITECTURE", "REUSE CANDIDATES", "PRODUCT REQUIREMENTS"),
+    "reviewer": ("TEST CASES", "ARCHITECTURE", "MODULE BOUNDARIES", "PRODUCT REQUIREMENTS", "DESIGN SYSTEM"),
+    "architect": ("LINEAGE", "ARCHITECTURE", "PRODUCT REQUIREMENTS", "MODULE BOUNDARIES", "PEER LANES"),
+}
+
+
+def _parse_ctx_meta(block: str, heading: str) -> tuple[str, str, str]:
+    """Return (priority, category, source_id) for a prompt section; unclassified blocks stay essential."""
+    priority = ""
+    category = heading.lower().replace(" ", "_") if heading else "core"
+    source_id = ""
+    if m := _CTX_TAG_RE.search(block):
+        for kv in m.group(1).split():
+            if "=" in kv:
+                k, v = kv.split("=", 1)
+                if k == "priority" and v in ("essential", "relevant", "supplementary"):
+                    priority = v
+                elif k == "category" and v:
+                    category = v
+                elif k == "source" and v:
+                    source_id = v
+    if not priority:
+        if heading in _SUPPLEMENTARY_HEADINGS:
+            priority = "supplementary"
+        elif heading in _RELEVANT_HEADINGS:
+            priority = "relevant"
+        else:
+            priority = "essential"  # unclassified content is protected by default
+    return priority, category, source_id
+
+
+def budget_prompt_context(
+    prompt: str,
+    handoff: str = "",
+    cwd: Path | str | None = None,
+    role: str | None = None,
+    *,
+    model_id: str | None = None,
+    job_type: str | None = None,
+    is_ui: bool | None = None,
+    complexity: str | None = None,
+    correction: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Prioritize, deduplicate, and budget prompt context by role and model capacity without arbitrary truncation."""
     combined = prompt + handoff if handoff else prompt
     if cwd and role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER, ModelRole.ARCHITECT):
         if "### WORKSPACE SCOPE ###" not in combined and "Scope repository searches" not in combined:
             combined += _PROMPT_SCOPE_NOTE
-    # Deduplicate repeated ### SECTION ### blocks while preserving order.
+
+    orig_chars = len(combined)
     parts = re.split(r"(?=\n### [A-Z0-9_ ]+ ###\n)", combined)
     seen_blocks: set[str] = set()
-    deduped: list[str] = []
+    seen_sources: set[str] = set()
+    sections: list[dict[str, Any]] = []
+    omitted_cats: list[str] = []
+    reasons: list[str] = []
+
     for part in parts:
         norm = part.strip()
-        if norm.startswith("### ") and norm in seen_blocks:
-            continue
+        heading = ""
         if norm.startswith("### "):
+            first_ln = norm.splitlines()[0]
+            heading = first_ln.strip("# ").strip().upper()
+            if norm in seen_blocks:
+                reasons.append("deduplicated")
+                continue
             seen_blocks.add(norm)
-        deduped.append(part)
-    result = "".join(deduped)
-    if len(result) >= 20000:
+        priority, category, source_id = _parse_ctx_meta(part, heading)
+        if source_id:
+            if source_id in seen_sources:
+                reasons.append("deduplicated_source")
+                continue
+            seen_sources.add(source_id)
+        sections.append({
+            "text": part,
+            "heading": heading,
+            "priority": priority,
+            "category": category,
+            "dropped": False,
+        })
+
+    if is_ui is None:
+        jt = str(job_type or "").lower()
+        sample = combined[:4000].lower()
+        is_ui = jt in ("design", "ux_review", "ux-review") or bool(re.search(
+            r"\b(?:swiftui|storyboard|viewcontroller|frontend|web ui|html|css|screen|layout|button|modal|stitch)\b",
+            sample,
+        ))
+
+    # Role & task relevance filtering (independent of model window size).
+    for sec in sections:
+        h = sec["heading"]
+        if not is_ui and h in ("DESIGN SYSTEM", "SCREEN CONTEXT", "VISUAL GUIDANCE"):
+            sec["dropped"] = True
+            omitted_cats.append(sec["category"])
+            reasons.append("non_ui_job")
+        elif complexity == "small" and sec["priority"] == "supplementary":
+            sec["dropped"] = True
+            omitted_cats.append(sec["category"])
+            reasons.append("small_job")
+
+    budget_info = model_context_budget_chars(model_id, role=role, correction=correction) if model_id else {"known": False, "budget_chars": None, "source": "unknown"}
+    budget_chars = budget_info.get("budget_chars")
+
+    def _current_text() -> str:
+        return "".join(s["text"] for s in sections if not s["dropped"])
+
+    if isinstance(budget_chars, int) and len(_current_text()) > budget_chars:
+        # 1. Omit supplementary sections first at section boundaries.
+        for sec in sections:
+            if not sec["dropped"] and sec["priority"] == "supplementary":
+                sec["dropped"] = True
+                omitted_cats.append(sec["category"])
+                reasons.append("budget_supplementary")
+                if len(_current_text()) <= budget_chars:
+                    break
+        # 2. Omit lower-priority relevant sections for this role if still over budget.
+        if len(_current_text()) > budget_chars:
+            keep_order = _ROLE_KEEP_ORDER.get(str(role or "").lower(), ())
+            rel = [s for s in sections if not s["dropped"] and s["priority"] == "relevant"]
+            rel.sort(key=lambda s: keep_order.index(s["heading"]) if s["heading"] in keep_order else 99, reverse=True)
+            for sec in rel:
+                sec["dropped"] = True
+                omitted_cats.append(sec["category"])
+                reasons.append("budget_relevant")
+                if len(_current_text()) <= budget_chars:
+                    break
+
+    final_prompt = _current_text()
+    essential_chars = sum(len(s["text"]) for s in sections if s["priority"] == "essential")
+    essential_exceeded = bool(isinstance(budget_chars, int) and essential_chars > budget_chars)
+    retained_cats = list(dict.fromkeys(s["category"] for s in sections if not s["dropped"]))
+    omitted_unique = list(dict.fromkeys(omitted_cats))
+    reason_str = ",".join(dict.fromkeys(reasons)) or "none"
+    stats = {
+        "model": model_id or "unknown",
+        "role": role or "general",
+        "orig_chars": orig_chars,
+        "final_chars": len(final_prompt),
+        "est_tokens": max(1, (len(final_prompt) + 2) // 3),
+        "budget_chars": budget_chars,
+        "known_budget": bool(budget_info.get("known")),
+        "budget_source": budget_info.get("source", "unknown"),
+        "retained": retained_cats,
+        "omitted": omitted_unique,
+        "reason": reason_str,
+        "essential_exceeded": essential_exceeded,
+    }
+    return final_prompt, stats
+
+
+def _prepare_attempt_prompt(
+    prompt: str,
+    handoff: str,
+    cwd: Path | str | None,
+    role: str | None,
+    *,
+    model_id: str | None = None,
+    job_type: str | None = None,
+    is_ui: bool | None = None,
+    complexity: str | None = None,
+    correction: bool = False,
+) -> str:
+    """Backward-compatible wrapper around `budget_prompt_context`."""
+    final_prompt, stats = budget_prompt_context(
+        prompt, handoff, cwd, role,
+        model_id=model_id, job_type=job_type, is_ui=is_ui, complexity=complexity, correction=correction,
+    )
+    if len(final_prompt) >= 20000:
         print(
-            f"        [input] Context breakdown: base={len(prompt)} chars, handoff={len(handoff)} chars, total={len(result)} chars",
+            f"        [input] Context breakdown: base={len(prompt)} chars, handoff={len(handoff)} chars, total={len(final_prompt)} chars",
             flush=True,
         )
-    return result
+    return final_prompt
 
 
 def _out_of_usage(model_id: str) -> dict | None:
@@ -793,7 +964,7 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None) -> tuple[str, str, str]:
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer."""
     from orchestrator.project_chat import PROBE
     requested_allowlist = allowed_models
@@ -941,7 +1112,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             s = raw_ln.strip()
             if not s:
                 return False
-            if s.startswith(("{", "[", "mcp:", "[progress]", "[task-run]", "[task-attempt]", "[spec]")):
+            if s.startswith(("mcp:", "[progress]", "[task-run]", "[task-attempt]", "[spec]")):
                 return True
             return bool(re.match(
                 r"^(?:Running:|Updated\s|Created\s|Edited\s|Deleted\s|\$\s|PASS\b|FAIL\b|error:)",
@@ -971,7 +1142,29 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 prev_model, prev_reason = attempt_errors[-1]
                 print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
                 handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review)
-            attempt_prompt = _prepare_attempt_prompt(prompt, handoff, cwd, role)
+            attempt_prompt, ctx_stats = budget_prompt_context(
+                prompt, handoff, cwd, role,
+                model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity,
+            )
+            if prompt != PROBE:
+                budget_label = str(ctx_stats["budget_chars"]) if ctx_stats["known_budget"] else "unknown"
+                print(
+                    f"        [context] model={current_model} role={ctx_stats['role']} "
+                    f"orig_chars={ctx_stats['orig_chars']} final_chars={ctx_stats['final_chars']} "
+                    f"est_tokens=~{ctx_stats['est_tokens']} budget_chars={budget_label} "
+                    f"retained={','.join(ctx_stats['retained'][:6]) or 'none'} "
+                    f"omitted={','.join(ctx_stats['omitted'][:6]) or 'none'} "
+                    f"reason={ctx_stats['reason']} essential_exceeded={ctx_stats['essential_exceeded']}",
+                    flush=True,
+                )
+            if ctx_stats["essential_exceeded"]:
+                err_msg = f"Essential context ({ctx_stats['final_chars']} chars) exceeds {current_model} context budget ({ctx_stats['budget_chars']} chars)"
+                last_error = RuntimeError(f"Error: {err_msg}; split the job or choose a larger allowed model.")
+                attempt_errors.append((current_model, "essential context exceeds window"))
+                if idx < len(attempts):
+                    print(f"⏭️  {err_msg}; trying larger allowed model...", flush=True)
+                    continue
+                raise last_error
             raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
@@ -993,7 +1186,11 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     if on_chunk:
                         on_chunk(None)
                     try:
-                        raw_output = _run_llm_single(current_model, attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""), cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
+                        corr_prompt, _corr_stats = budget_prompt_context(
+                            attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""),
+                            "", cwd, role, model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity, correction=True,
+                        )
+                        raw_output = _run_llm_single(current_model, corr_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
                         validate_reply(raw_output)
                     except ValueError as exc2:
                         reason = f"returned an unusable {role} response" if response_problem else "produced invalid JSON"

@@ -33,6 +33,7 @@ class ModelMetadata:
     required_clis: list[str] = field(default_factory=list)
     api_model_id: str | None = None
     reasoning_effort: str | None = None
+    context_tokens: int | None = None
 
 # What the agent a model runs in can do, for matching work to models (compute placement design, "Model capabilities").
 # Quality tiers rank only the models able to do the work.
@@ -889,6 +890,34 @@ def get_model(model_id: str) -> ModelMetadata | None:
         if model_id == m.id or model_id in m.aliases:
             return m
     return None
+
+
+def model_context_budget_chars(model_id: str, *, role: str | None = None, correction: bool = False) -> dict[str, Any]:
+    """Return known prompt character budget for `model_id` (reusing `ollama_api.window_chars` for local models).
+    Returns `budget_chars: None` when capacity is unknown (never inferred from tier or pricing)."""
+    from orchestrator import ollama_api
+    meta = get_model(model_id)
+    req_clis = meta.required_clis if meta else ()
+    family = meta.family if meta else ""
+    ollama_name = ollama_api.model_for(meta.id if meta else model_id, req_clis, family)
+    if ollama_name:
+        win_chars = ollama_api.window_chars(ollama_name)
+        if isinstance(win_chars, int) and win_chars > 0:
+            reserve_chars = 3000 if correction else 0
+            return {
+                "known": True,
+                "budget_chars": max(1500, win_chars - reserve_chars),
+                "source": "ollama",
+            }
+    if meta and isinstance(meta.context_tokens, int) and meta.context_tokens > 0:
+        reserve_tokens = 4096 + (1500 if correction else 0) + (1500 if role in ("planner", "architect", "debugger", "builder") else 0)
+        usable_tokens = max(512, meta.context_tokens - reserve_tokens)
+        return {
+            "known": True,
+            "budget_chars": usable_tokens * ollama_api.CHARS_PER_TOKEN,
+            "source": "metadata",
+        }
+    return {"known": False, "budget_chars": None, "source": "unknown"}
 
 def get_free_models() -> list[ModelMetadata]:
     """Returns all available models with cost_factor == 0.0 (e.g. Ollama local models, OpenCode free models, GitHub Copilot)."""

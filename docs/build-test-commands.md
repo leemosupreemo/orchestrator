@@ -17,7 +17,7 @@ python3 -m unittest discover -s tests
 For model outcome recording, fallback and shadow comparisons, Git sync, and the offline job pipeline, run:
 
 ```bash
-python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.test_plan_correction_ux tests.test_stop_lifecycle tests.e2e.test_pipeline_offline
+python3 -m unittest tests.test_model_attempts tests.test_model_outcomes tests.test_llm_json_retry tests.test_auth_fallback_order tests.test_job_sync tests.test_plan_correction_ux tests.test_stop_lifecycle tests.test_context_budgeting tests.e2e.test_pipeline_offline
 ```
 
 For email Alerts, run the provider, credential and web UI tests. The provider requests are mocked.

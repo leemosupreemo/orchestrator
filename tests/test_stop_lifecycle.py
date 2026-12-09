@@ -92,7 +92,9 @@ class StopLifecycleBackendTests(unittest.TestCase):
             "plan": {"tasks": [{"title": "T1"}]},
         })
         self.assertEqual(paused_plan["label"], "Paused by you")
-        self.assertEqual(paused_plan["next"], {"action": "revise", "label": "Resume planning"})
+        self.assertEqual(paused_plan["next"]["action"], "revise")
+        self.assertEqual(paused_plan["next"]["label"], "Resume planning")
+        self.assertTrue(paused_plan["next"]["params"]["change"])
         self.assertNotIn("Saved work is available", paused_plan["reason"])
 
         paused_new_job = srv.job_state({
@@ -100,7 +102,16 @@ class StopLifecycleBackendTests(unittest.TestCase):
             "status": "planning",
             "paused_by_user": {"at": 1700000000.0, "action": "new_job", "reason": "user"},
         })
-        self.assertEqual(paused_new_job["next"], {"action": "revise", "label": "Resume planning"})
+        self.assertEqual(paused_new_job["next"]["action"], "revise")
+        self.assertEqual(paused_new_job["next"]["label"], "Resume planning")
+        self.assertTrue(paused_new_job["next"]["params"]["change"])
+
+        paused_epic = srv.job_state({
+            "job_id": "j3c",
+            "status": "backlog",
+            "paused_by_user": {"at": 1700000000.0, "action": "plan_epic", "params": {"epic": "epic-1"}, "reason": "user"},
+        })
+        self.assertEqual(paused_epic["next"], {"action": "plan_epic", "label": "Resume planning", "params": {"epic": "epic-1"}})
 
         paused_debug = srv.job_state({
             "job_id": "j4",
@@ -264,19 +275,32 @@ const fnStart = appSrc.indexOf('function runStatus(');
 const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
 vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
 
-const html = ctx.runStatus(
-  { id: 'run-api', action: 'new_job', job: 'job-plan', running: false, stopped: true, stop_reason: 'user' },
-  null,
-  { summary: { state: { label: 'Paused by you', reason: 'Planning paused.', next: { action: 'revise', label: 'Resume planning', params: { change: 'keep' } } } } }
-);
-const updateFn = appSrc.slice(appSrc.indexOf('function updateRunStatus('), appSrc.indexOf('function updateRunStatus(') + 1200);
-console.log(JSON.stringify({ html, hasStoppedGuard: updateFn.includes('r.exit_code !== 0 && !r.stopped') }));
-"""
+        const html = ctx.runStatus(
+          { id: 'run-api', action: 'new_job', job: 'job-plan', running: false, stopped: true, stop_reason: 'user' },
+          null,
+          { summary: { state: { label: 'Paused by you', reason: 'Planning paused.', paused_by_user: { run_id: 'run-api' }, next: { action: 'revise', label: 'Resume planning', params: { change: 'keep' } } } } }
+        );
+        const staleHtml = ctx.runStatus(
+          { id: 'run-old', action: 'execute', job: 'job-done', running: false, stopped: true, stop_reason: 'user' },
+          null,
+          { summary: { state: { label: 'Completed', reason: 'Finished.' } } }
+        );
+        const pendingHtml = ctx.runStatus(
+          { id: 'run-pending', action: 'new_job', running: false, stopped: true, stop_reason: 'user' },
+          null,
+          null
+        );
+        const updateFn = appSrc.slice(appSrc.indexOf('function updateRunStatus('), appSrc.indexOf('function updateRunStatus(') + 1200);
+        console.log(JSON.stringify({ html, staleHtml, pendingHtml, hasStoppedGuard: updateFn.includes('r.exit_code !== 0 && !r.stopped') }));
+        """
         proc = subprocess.run(["node", "-e", script, str(APP_JS), str(RUN_PROGRESS_JS)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         out = json.loads(proc.stdout)
         self.assertIn("Resume planning", out["html"])
         self.assertIn("Planning paused.", out["html"])
+        self.assertIn("View job", out["staleHtml"])
+        self.assertNotIn("Resume job", out["staleHtml"])
+        self.assertIn('data-unfinished-plan="run-pending"', out["pendingHtml"])
         self.assertTrue(out["hasStoppedGuard"])
 
     def test_sync_payload_includes_stop_metadata_and_parts_tick_skips_paused_jobs(self) -> None:
