@@ -226,6 +226,7 @@ def context_block(root: Path, audience: str = "planner") -> str:
         return ""
     parts = split(text)
     blocks = []
+    exclusion_blocks = []
     for s in SECTIONS:
         body = parts.get(s["id"], "")
         if not is_filled(body):
@@ -239,20 +240,36 @@ def context_block(root: Path, audience: str = "planner") -> str:
                 return match.group(0)
             return "](" + str(asset_folder(root, target.parts[0]) / target.name) + ")"
         body = re.sub(r"\]\(((?:designs|source)/[^)\n]+)\)", absolute_asset, body)
-        blocks.append(f"### {s['title']}\n{body}")
-    if not blocks:
+        body = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", body)
+        formatted = f"### {s['title']}\n{body}"
+        if s["id"] == "not":
+            exclusion_blocks.append(formatted)
+        else:
+            blocks.append(formatted)
+    if not blocks and not exclusion_blocks:
         return ""
     attached = ""
     if sources(text):
         listing = "\n".join(f"- {asset_folder(root, 'source') / Path(i['target']).name} ({i['label']})" for i in sources(text))
+        listing = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", listing)
         attached = ("\n\n### Full source documents\nThe sections above summarise these. Read the part that matters when a detail isn't settled above; "
                     f"if a source and a summary disagree, say so instead of guessing.\n{listing}")
-    return (
-        f"\n\n<!-- ctx:begin priority=relevant category=product_requirements source=prd -->\n"
-        f"## Product context (source of truth, `{document_path(root)}`)\n"
-        f"{cfg['rule']} {CONTEXT_SUFFICIENCY_RULE}\n\n" + "\n\n".join(blocks) + attached + "\n"
-        f"<!-- ctx:end -->\n"
-    )
+    out = ""
+    if blocks or attached:
+        out += (
+            f"\n\n<!-- ctx:begin priority=relevant category=product_requirements source=prd -->\n"
+            f"## Product context (source of truth, `{document_path(root)}`)\n"
+            f"{cfg['rule']} {CONTEXT_SUFFICIENCY_RULE}\n\n" + "\n\n".join(blocks) + attached + "\n"
+            f"<!-- ctx:end -->\n"
+        )
+    if exclusion_blocks:
+        out += (
+            f"\n<!-- ctx:begin priority=essential category=product_exclusions source=prd_exclusions -->\n"
+            f"## Product exclusions (mandatory, `{document_path(root)}`)\n"
+            + "\n\n".join(exclusion_blocks) + "\n"
+            f"<!-- ctx:end -->\n"
+        )
+    return out
 
 
 # --------------------------------------------------------------------------- the document, its history and settings

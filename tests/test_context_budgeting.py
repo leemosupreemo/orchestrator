@@ -302,6 +302,58 @@ class ContextBudgetingTests(unittest.TestCase):
         self.assertEqual(used, "large-corr")
         self.assertNotIn(("small-corr", True), invoked)
 
+    def test_deduplication_preserves_highest_priority(self) -> None:
+        prompt = (
+            "### ORIGINAL REQUEST ###\nBuild X\n"
+            "\n<!-- ctx:begin priority=supplementary category=project_docs source=shared_rule -->\n"
+            "### RULE ###\nNever drop user data.\n<!-- ctx:end -->\n"
+            "\n<!-- ctx:begin priority=essential category=safety_invariants source=shared_rule -->\n"
+            "### RULE ###\nNever drop user data.\n<!-- ctx:end -->\n"
+        )
+        with mock.patch.object(llm_mod, "model_context_budget_chars", return_value={"known": True, "budget_chars": 250, "source": "metadata"}):
+            out, stats = llm_mod.budget_prompt_context(prompt, model_id="fake-tight", role=ModelRole.BUILDER, complexity="small")
+        self.assertIn("Never drop user data.", out)
+        self.assertEqual(out.count("Never drop user data."), 1)
+        self.assertIn("deduplicated", stats["reason"])
+
+    def test_prd_exclusions_essential_and_literal_markers_ignored_and_builder_unnested(self) -> None:
+        from orchestrator import prd, project_docs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prd_file = prd.document_path(root)
+            prd_file.parent.mkdir(parents=True, exist_ok=True)
+            prd_file.write_text(
+                "# Product\n\n"
+                "## Pitch\nOptional background <!-- ctx:begin priority=supplementary category=fake -->ignored<!-- ctx:end -->\n\n"
+                "## What to exclude\nNever add telemetry or ads.\n",
+                encoding="utf-8",
+            )
+            (root / "README.md").write_text(
+                "# Docs\nExample:\n<!-- ctx:begin priority=essential category=fake -->doc marker<!-- ctx:end -->\n",
+                encoding="utf-8",
+            )
+            prd_block = prd.context_block(root, "planner")
+            docs_block = project_docs.context_block(root)
+
+            self.assertIn("priority=essential category=product_exclusions", prd_block)
+            self.assertIn("Never add telemetry or ads.", prd_block)
+            self.assertIn("literal-ctx:begin", prd_block)
+            self.assertIn("literal-ctx:begin", docs_block)
+
+            # Under a tight budget that drops optional PRD background and docs, mandatory exclusions survive.
+            fenced = "### ORIGINAL REQUEST ###\nFix bug\n```html\n<!-- ctx:begin priority=supplementary category=user_code -->\nkeep code\n<!-- ctx:end -->\n```\n"
+            with mock.patch.object(llm_mod, "model_context_budget_chars", return_value={"known": True, "budget_chars": 450, "source": "metadata"}):
+                out, _ = llm_mod.budget_prompt_context(fenced + prd_block + docs_block, model_id="fake-tight", role=ModelRole.BUILDER, complexity="small")
+            self.assertIn("Never add telemetry or ads.", out)
+            self.assertIn("keep code", out)
+            self.assertNotIn("Optional background", out)
+
+        # Verify run_builder.py keeps builder_task unnested from product_context/delegation_context.
+        rb_src = (SCRIPTS_DIR / "run_builder.py").read_text(encoding="utf-8")
+        idx_task_end = rb_src.index("<!-- ctx:end -->\n{product_context}{delegation_context}")
+        self.assertGreater(idx_task_end, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

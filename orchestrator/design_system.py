@@ -235,6 +235,7 @@ def context_block(
     trimmed = text[:MAX_CONTEXT_CHARS].rstrip()
     if len(text) > MAX_CONTEXT_CHARS:
         trimmed += "\n...(trimmed)"
+    trimmed = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", trimmed)
     _, precedence_rule = design_precedence(job)
     role_rule = _ROLE_RULES.get(audience, _ROLE_RULES["planner"])
     return (

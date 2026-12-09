@@ -690,14 +690,26 @@ def budget_prompt_context(
             combined += _PROMPT_SCOPE_NOTE
 
     orig_chars = len(combined)
-    seen_blocks: set[str] = set()
-    seen_sources: dict[str, str] = {}
+    _PRIORITY_RANK = {"essential": 3, "relevant": 2, "supplementary": 1}
+    seen_blocks: dict[str, dict[str, Any]] = {}
+    seen_sources: dict[str, tuple[str, dict[str, Any]]] = {}
     sections: list[dict[str, Any]] = []
     omitted_cats: list[str] = []
     reasons: list[str] = []
 
+    def _in_fenced_code(text: str, index: int) -> bool:
+        return text[:index].count("```") % 2 == 1
+
+    def _promote_priority(prev_sec: dict[str, Any], new_priority: str, new_category: str) -> None:
+        if _PRIORITY_RANK.get(new_priority, 0) > _PRIORITY_RANK.get(prev_sec["priority"], 0):
+            prev_sec["priority"] = new_priority
+            if new_priority == "essential" and new_category:
+                prev_sec["category"] = new_category
+
     pos = 0
     for m in _CTX_BLOCK_RE.finditer(combined):
+        if _in_fenced_code(combined, m.start()):
+            continue
         if m.start() > pos:
             sections.append({
                 "text": combined[pos:m.start()],
@@ -711,23 +723,26 @@ def budget_prompt_context(
         body = m.group(2).strip()
         full_block = m.group(0)
         if body in seen_blocks:
+            _promote_priority(seen_blocks[body], priority, category)
             reasons.append("deduplicated")
             continue
-        seen_blocks.add(body)
-        if source_id:
-            prev_body = seen_sources.get(source_id)
-            if prev_body is not None and (body == prev_body or (body and body in prev_body)):
+        if source_id and source_id in seen_sources:
+            prev_body, prev_sec = seen_sources[source_id]
+            if body == prev_body or (body and body in prev_body):
+                _promote_priority(prev_sec, priority, category)
                 reasons.append("deduplicated_source")
                 continue
-            if prev_body is None:
-                seen_sources[source_id] = body
-        sections.append({
+        sec_obj = {
             "text": full_block,
             "priority": priority,
             "category": category,
             "explicit": True,
             "dropped": False,
-        })
+        }
+        seen_blocks[body] = sec_obj
+        if source_id and source_id not in seen_sources:
+            seen_sources[source_id] = (body, sec_obj)
+        sections.append(sec_obj)
     if pos < len(combined):
         sections.append({
             "text": combined[pos:],

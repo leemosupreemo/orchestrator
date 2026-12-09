@@ -399,6 +399,7 @@ def context_block(root: Path, *, max_files: int = 12, per_file_chars: int = 2000
         snippet = raw[:per_file_chars].rstrip()
         if len(raw) > per_file_chars:
             snippet += "\n…(truncated)"
+        snippet = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", snippet)
         section = f"### {rel}\n{snippet}"
         if parts and used + len(section) > max_total_chars:
             break

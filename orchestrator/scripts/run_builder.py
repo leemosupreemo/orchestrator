@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -340,6 +341,7 @@ Screenshot capture is evidence, separate from whether the optional AI review is 
         except Exception:
             ui_screenshot_block = ""
 
+        safe_brief = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", brief)
         full_prompt = f"""{prompt_template}
 
 <!-- ctx:begin priority=essential category=stack_context source=stack_context -->
@@ -364,12 +366,11 @@ Available Tests (use for selecting test_command):
 {test_case_block}{debug_context}{continuation_context}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
-{product_context}{delegation_context}
 In your JSON result include unmet_criteria, a list of approved acceptance criteria still unfinished or lacking evidence.
 Use an empty list when all criteria are covered. Preserve completed work on continuation.
 <!-- ctx:end -->
-{peer_lanes}{reuse_context}{ui_screenshot_block}Brief:
-{brief}
+{product_context}{delegation_context}{peer_lanes}{reuse_context}{ui_screenshot_block}Brief:
+{safe_brief}
 """
 
         print_phase("agent_thinking")

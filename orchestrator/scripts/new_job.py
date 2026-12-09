@@ -1366,15 +1366,16 @@ def main(args_override: list[str] | None = None) -> None:
                 except Exception:
                     pass
 
+            safe_raw_input = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", raw_input_text)
             if reuse_existing_spec:
                 spec = dict(existing_job["spec"])
                 risk_result = risk_engine.evaluate(spec, root=ROOT)
                 pass_b_block = living_spec.pass_b_context(spec, risk_result)
-                llm_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{revision_context}\n"
+                llm_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
             elif use_two_pass:
-                llm_input = living_spec.pass_a_prompt(spec_prompt_template, raw_input_text, extra_input=extra_input, revision_context=revision_context)
+                llm_input = living_spec.pass_a_prompt(spec_prompt_template, safe_raw_input, extra_input=extra_input, revision_context=revision_context)
             else:
-                llm_input = f"{prompt_template}\n\nRaw input:\n{raw_input_text}{extra_input}{revision_context}\n"
+                llm_input = f"{prompt_template}\n\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
         
             llm_sessions = []
         
