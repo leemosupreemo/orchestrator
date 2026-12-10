@@ -46,7 +46,7 @@ from manual_run import capture_logs
 import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
-from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine
+from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
 from orchestrator import model_outcomes, plan_size, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -172,6 +172,13 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
                 summary_txt = str(item.get("summary") or "").strip()[:280]
                 rec: dict[str, Any] = {"id": fid, "kind": kind, "summary": summary_txt}
+                if kind == "human_decision":  # what the person is asked to decide: its options, what they mean, what is recommended
+                    options = [str(o).strip()[:160] for o in (item.get("options") if isinstance(item.get("options"), list) else []) if str(o).strip()][:4]
+                    if options:
+                        rec["options"] = options
+                    for extra in ("consequences", "recommendation"):
+                        if str(item.get(extra) or "").strip():
+                            rec[extra] = str(item[extra]).strip()[:280]
                 if kind in ("nonblocking_concern", "optional_improvement"):
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
@@ -2084,6 +2091,8 @@ def main(args_override: list[str] | None = None) -> None:
                 print(f"      - Verification complete: {result['status'].upper()}")
                 return result
 
+            resource_stop: dict[str, str] = {}   # set when a revision could not run because no allowed AI had usage left
+
             def revise_for_architect(found: dict, strategy: str = "full"):
                 """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None.
                 "targeted" is the change of approach after a revision that resolved nothing: the same prompt would get the same
@@ -2104,7 +2113,16 @@ def main(args_override: list[str] | None = None) -> None:
                                         "criterion or test each concern points at, so that the concern is answered by something a reviewer can "
                                         "read in the plan itself (a concrete, checkable acceptance criterion, file or test).")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
-                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
+                try:
+                    raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
+                except Exception as exc:
+                    if not usage_limits.detect(str(exc)):
+                        raise
+                    # Every AI allowed for this job is out of usage (run_llm already tried the others): the plan improvements are
+                    # known, nothing could apply them. That is a resource problem, not a failed review.
+                    resource_stop["error"] = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else "AI usage limit reached"
+                    print("\033[1;93m      - No eligible AI could apply the revision: its usage limit is reached.\033[0m", flush=True)
+                    return None
                 llm_sessions.append({"id": sid, "model": used})
                 try:
                     output = extract_json_block(raw)
@@ -2265,6 +2283,12 @@ def main(args_override: list[str] | None = None) -> None:
                             nonlocal plan, llm_output, actual_planner, clarification
                             plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                             revised = revise_for_architect(found, strategy)
+                            if not revised and resource_stop:
+                                from common import record_correction_iteration
+                                # the attempt never ran: left open as interrupted, so resuming joins it without charging another
+                                record_correction_iteration(budget_target, kind="replan", blocking_ids=architect_material_keys(found),
+                                                            resource_interrupted=True)
+                                return "resource"
                             if not revised:
                                 return "failed"
                             plan, llm_output, actual_planner = revised
@@ -2296,6 +2320,8 @@ def main(args_override: list[str] | None = None) -> None:
                         verification, architect_round = recovery["verification"], recovery["round"]
                         if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
                             verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
+                            if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:
+                                verification["recovery"]["error"] = resource_stop.get("error", "")
                             recovery_note = architect_recovery.explain_stop(recovery)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
@@ -2413,6 +2439,8 @@ def main(args_override: list[str] | None = None) -> None:
                 final_gate_state = "Plan gate · replan invariant violation"
             elif risk_result.get("conflicts"):
                 final_gate_state = "Intent gate · conflicting requirements"
+            elif ((verification or {}).get("recovery") or {}).get("stopped") == architect_recovery.STOPPED_RESOURCE:
+                final_gate_state = "Plan gate · waiting for an available AI"
             elif verification and verification.get("status") in ("rejected", "concerns"):
                 final_gate_state = "Plan gate · architect review needs attention"
             else:
@@ -2463,6 +2491,14 @@ def main(args_override: list[str] | None = None) -> None:
             "investigation_notes": existing_job.get("investigation_notes", []) if existing_job else job.get("investigation_notes", []),
             **({"correction_budget": budget_target["correction_budget"]} if isinstance(locals().get("budget_target"), dict) and budget_target.get("correction_budget") else {}),
         })
+        # What went wrong last is what is true now: a provider limit that stopped this run's revision is the current error; one
+        # recorded before a review that has since completed is history and is not shown as the blocker.
+        recovery_error = ((verification or {}).get("recovery") or {}) if isinstance(verification, dict) else {}
+        if recovery_error.get("stopped") == architect_recovery.STOPPED_RESOURCE and recovery_error.get("error"):
+            job["last_error"] = recovery_error["error"]
+        elif isinstance(verification, dict) and verification.get("status") in ("approved", "concerns", "rejected") \
+                and usage_limits.detect(str(job.get("last_error") or "")):
+            job["last_error"] = None
         # Recorded as the job is created, so jobs created at the same time each know their own feature.
         if args.feature:
             job["feature"] = args.feature

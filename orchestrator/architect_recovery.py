@@ -31,6 +31,9 @@ _DECISION_TEXT = re.compile(
 STOPPED_DECISION, STOPPED_EXTERNAL, STOPPED_BUDGET = "decision", "external", "budget"
 STOPPED_EXHAUSTED, STOPPED_FAILED, STOPPED_BLOCKED = "exhausted", "revision_failed", "blocked"
 STOPPED_VERIFICATION = "verification_unavailable"
+# No eligible AI could apply the revision (every allowed model is out of usage): a resource problem, not a review problem.
+# The plan improvements are known and kept; the same attempt is retried when an AI is available again.
+STOPPED_RESOURCE = "resource"
 
 
 def classify_findings(verification: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -99,8 +102,9 @@ def recover(
 ) -> Outcome:
     """Correct what can be corrected and verify again, until approved or there is a reason to stop.
 
-    `revise(found, strategy)` replaces the plan and returns "changed", "unchanged", "failed" (no usable revision) or
-    "blocked" (the revision would silently change approved requirements: the caller has put the question to the person).
+    `revise(found, strategy)` replaces the plan and returns "changed", "unchanged", "failed" (no usable revision),
+    "resource" (no eligible AI could make it: its usage is used up) or "blocked" (the revision would silently change
+    approved requirements: the caller has put the question to the person).
     `strategy` is "full" for the first attempt and "targeted" after one that resolved nothing.
     `verify(round, prior)` is one independent architect review of the current plan.
     """
@@ -134,8 +138,8 @@ def recover(
         start_attempt(budget, kind="strategy_pivot" if stalled else "replan", blocking_ids=material_keys(previous))
         log(f"YOLO: revising the plan for {len(groups[CORRECTABLE])} concern(s) ({strategy} approach)...")
         revised = revise(correctable_view(previous), strategy)
-        if revised in ("failed", "blocked"):
-            stopped = STOPPED_FAILED if revised == "failed" else STOPPED_BLOCKED
+        if revised in ("failed", "blocked", "resource"):
+            stopped = {"failed": STOPPED_FAILED, "blocked": STOPPED_BLOCKED, "resource": STOPPED_RESOURCE}[revised]
             break
         round_no += 1
         verification = verify(round_no, previous)
@@ -151,8 +155,39 @@ def recover(
     return Outcome(verification=verification, round=round_no, attempts=attempts, stopped=stopped)
 
 
+# Stops that are about the work or the AI, not about something the person has to decide: the plan can simply be retried.
+RETRYABLE_STOPS = (STOPPED_EXHAUSTED, STOPPED_BUDGET, STOPPED_FAILED, STOPPED_VERIFICATION, STOPPED_RESOURCE)
+
+
+def retryable_stop(verification: dict[str, Any] | None) -> str:
+    """The stop recorded on a job's verification when YOLO ran out of automatic recovery without needing a decision (see
+    RETRYABLE_STOPS); "" otherwise. The job page uses this so such a job reads as "plan couldn't pass review" or "AI usage limit
+    reached", offers Retry planning, and is never turned into a question for the person."""
+    recovery = (verification or {}).get("recovery") if isinstance(verification, dict) else None
+    stopped = str((recovery or {}).get("stopped") or "") if isinstance(recovery, dict) else ""
+    return stopped if stopped in RETRYABLE_STOPS else ""
+
+
 def _bullets(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items)
+
+
+def _decision_text(verification: dict[str, Any], summaries: list[str]) -> str:
+    """The decision, its options, what each means and the recommended choice: whatever the architect gave for each
+    human_decision finding. A decision is only put to the person when it can be stated (the options below stay out when the
+    architect gave none; nothing is invented)."""
+    detail = {str(f.get("summary") or "").strip(): f for f in verification.get("findings") or [] if isinstance(f, dict)}
+    lines = []
+    for text in summaries:
+        lines.append(f"- {text}")
+        found = detail.get(text) or {}
+        options = [str(o).strip() for o in (found.get("options") or []) if str(o).strip()] if isinstance(found.get("options"), list) else []
+        if options:
+            lines.append("  Options: " + "; ".join(options))
+        for key, label in (("consequences", "If you choose differently"), ("recommendation", "Recommended")):
+            if str(found.get(key) or "").strip():
+                lines.append(f"  {label}: {str(found[key]).strip()}")
+    return "\n".join(lines)
 
 
 def explain_stop(outcome: dict[str, Any]) -> str:
@@ -166,7 +201,7 @@ def explain_stop(outcome: dict[str, Any]) -> str:
     groups = classify_findings(verification)
     verdict = "rejected the plan" if verification.get("status") == "rejected" else "raised concerns"
     if stopped == STOPPED_DECISION:
-        return (f"YOLO stopped: the Senior Architect needs a decision only you can make.\n{_bullets(groups[DECISION])}\n"
+        return (f"YOLO stopped: the Senior Architect needs a decision only you can make.\n{_decision_text(verification, groups[DECISION])}\n"
                 "Answer it and the plan carries on from there.")
     tried = ""
     if attempts:
@@ -179,6 +214,12 @@ def explain_stop(outcome: dict[str, Any]) -> str:
     if stopped == STOPPED_EXTERNAL or (groups[EXTERNAL] and not groups[CORRECTABLE]):
         return (f"YOLO stopped: the plan needs something outside Orchestrator first.{tried}\nWaiting on:\n{_bullets(groups[EXTERNAL])}\n"
                 "Do that, then confirm it on the job and the plan carries on.")
+    if stopped == STOPPED_RESOURCE:
+        remaining = groups[CORRECTABLE] or [str(verification.get("comments") or "").strip()]
+        return ("AI usage limit reached: plan improvements are identified, but no eligible AI is available to apply them."
+                f"{tried}\nStill to apply:\n{_bullets(remaining)}\n"
+                "Connect more free AI or wait for the limit to reset, then retry planning. Saved work is reused: the plan keeps these "
+                "findings and nothing is started over.")
     reasons = {
         STOPPED_BUDGET: "its automatic correction allowance is used up",
         STOPPED_FAILED: "the planner could not produce a usable revision",
@@ -187,5 +228,5 @@ def explain_stop(outcome: dict[str, Any]) -> str:
     }
     why = reasons.get(stopped, "the last revision did not clear the remaining concerns")
     remaining = groups[CORRECTABLE] + groups[EXTERNAL] or [str(verification.get("comments") or "").strip()]
-    return (f"YOLO stopped: the Senior Architect still {verdict} and {why}.{tried}\nStill unresolved:\n{_bullets(remaining)}\n"
-            "Approve to build this plan as it is, or Revise it to say how these should be handled.")
+    return (f"Plan couldn't pass review: the Senior Architect still {verdict} and {why}.{tried}\nStill unresolved:\n{_bullets(remaining)}\n"
+            "Retry planning, or Approve to build this plan as it is.")

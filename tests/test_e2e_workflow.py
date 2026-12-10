@@ -131,7 +131,7 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertIsNone(job_data["branch"])
         mock_create_issue.assert_called_once()
 
-    def run_yolo_with_reviews(self, reviews, extra_args=()):
+    def run_yolo_with_reviews(self, reviews, extra_args=(), planner_fails_after=None):
         """One YOLO feature plan whose architect gives `reviews` in turn. Returns (job, planner calls, verifier calls)."""
         plan = json.dumps({"title": "Record fix", "summary": "Fix the record", "assumptions": [], "constraints": [], "risks": [],
             "tasks": [{"title": "Task 1", "description": "Desc", "acceptance_criteria": ["AC"], "likely_files": [], "tests": [], "complexity": "low"}]})
@@ -142,6 +142,8 @@ class E2EWorkflowTests(unittest.TestCase):
                 calls["verifier"] += 1
                 return json.dumps(reviews[min(calls["verifier"], len(reviews)) - 1]), "mock-verifier", f"v{calls['verifier']}"
             calls["planner"] += 1
+            if planner_fails_after is not None and calls["planner"] > planner_fails_after:
+                raise RuntimeError("You have reached your free usage limit for today")
             return plan, "mock-model", f"p{calls['planner']}"
 
         from orchestrator.scripts import new_job
@@ -173,11 +175,26 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertEqual(verifier_calls, 3)                       # bounded: the first review and two revisions
         self.assertEqual(job["status"], "human-needed")
         question = job["human_clarification_question"]
-        self.assertIn("YOLO stopped", question)
+        self.assertIn("Plan couldn't pass review", question)
         self.assertIn("revised the plan 2 times", question)
         self.assertIn("miss stale claims", question)
-        self.assertIn("Approve to build this plan as it is, or Revise it", question)
+        self.assertIn("Retry planning, or Approve to build this plan as it is", question)
         self.assertEqual(job["verification"]["recovery"]["stopped"], "exhausted")
+
+    def test_yolo_with_no_available_ai_stops_as_a_usage_limit_with_the_findings_kept(self):
+        """The architect's concerns are known; the planner can't run because every allowed AI is out of usage."""
+        job, planner_calls, verifier_calls = self.run_yolo_with_reviews([self.CONCERN], planner_fails_after=1)
+        self.assertEqual(verifier_calls, 1)                         # reviewed once; the revision found no AI to run on
+        self.assertEqual(job["status"], "human-needed")
+        recovery = job["verification"]["recovery"]
+        self.assertEqual(recovery["stopped"], "resource")
+        self.assertIn("usage limit", recovery["error"])
+        self.assertEqual(job["last_error"], recovery["error"])      # the limit that stopped this run is the current error
+        self.assertIn("AI usage limit reached", job["human_clarification_question"])
+        self.assertIn("miss stale claims", job["human_clarification_question"])   # nothing is lost: the unresolved concern stays
+        budget = job["correction_budget"]
+        self.assertTrue(budget["active_attempt"])                   # the attempt stays open: resuming joins it, no second charge
+        self.assertTrue(any(h.get("resource_interrupted") for h in budget["history"]))
 
     def test_a_decision_only_the_person_can_make_is_not_guessed_at(self):
         decision = {"status": "concerns", "comments": "Pick one.", "findings": [

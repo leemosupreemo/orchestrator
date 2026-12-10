@@ -1200,7 +1200,11 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
     params = dict(meta.get("params") or blocker.get("params") or {}) if isinstance(meta.get("params") or blocker.get("params"), dict) else {}
 
     verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
-    if job.get("human_clarification_question") or _verification_requires_human(verification):
+    from orchestrator import architect_recovery
+    # YOLO's note about a review it couldn't clear, or an AI it couldn't reach, is saved as the job's question, but it asks
+    # for no decision: retrying the plan is the way on (the branch for an actionable review below).
+    asks_person = bool(job.get("human_clarification_question")) and not architect_recovery.retryable_stop(verification)
+    if asks_person or _verification_requires_human(verification):
         return "answer", (params or None)
     from orchestrator import blockers as _blockers
     if prereqs := _blockers.unresolved_external_prerequisites(job):
@@ -1325,6 +1329,9 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
             saved = _has_saved_progress(job)
             work_remaining, technical_details = _summarize_work_remaining(job)
             resume_action, resume_params = _resolve_interrupted_resume(job)
+            # A plan that was waiting for an AI to apply the architect's findings is retried, not resumed: nothing was started.
+            plan_waiting = res.get("review_stop") == "resource"
+            next_label = "Retry planning" if plan_waiting else "Resume run"
             allowed_machines = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
             if res.get("machine_restricted"):
                 primary_cta = "machine_restricted"
@@ -1337,13 +1344,14 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
             elif res.get("free_ai_exhausted") or res.get("no_eligible_ai"):
                 primary_cta = "connect_ai"
                 headline = "AI usage limit reached"
-                reason = "Connect another AI provider or resume when your limit resets."
-                next_step = {"action": resume_action, "label": "Resume run", **({"params": resume_params} if resume_params else {})}
+                reason = res["reason"] if plan_waiting else "Connect another AI provider or resume when your limit resets."
+                next_step = {"action": resume_action, "label": next_label, **({"params": resume_params} if resume_params else {})}
             else:
                 primary_cta = "resume"
                 headline = "AI usage limit reached"
-                reason = "Another eligible AI model is available. Resume run to continue."
-                next_step = {"action": resume_action, "label": "Resume run", **({"params": resume_params} if resume_params else {})}
+                reason = ("An eligible AI is available again. Retry planning to apply the plan improvements." if plan_waiting
+                          else "Another eligible AI model is available. Resume run to continue.")
+                next_step = {"action": resume_action, "label": next_label, **({"params": resume_params} if resume_params else {})}
             progress_summary = ""
             if tasks:
                 progress_summary = f"Task {min(done + 1, len(tasks))} of {len(tasks)}" + (" · Progress saved" if saved else "")
@@ -1560,6 +1568,14 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
             ]
             reason = human_items[0] if human_items else (str(verification.get("comments") or "").strip() or "Architect review requires your decision before continuing.")
+            first = next((f for f in (verification.get("findings") or []) if isinstance(f, dict)
+                          and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()), {})
+            options = [str(o).strip() for o in (first.get("options") or []) if str(o).strip()] if isinstance(first.get("options"), list) else []
+            if options:  # the decision, then what can be chosen, what it means and what is recommended: only what the architect gave
+                reason += " Options: " + "; ".join(options) + "."
+            for key, label in (("consequences", "What it means"), ("recommendation", "Recommended")):
+                if str(first.get(key) or "").strip():
+                    reason += f" {label}: {str(first[key]).strip()}"
             return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")
         from orchestrator import blockers as _blockers
         prereqs = _blockers.unresolved_external_prerequisites(job, root)
@@ -1583,7 +1599,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if items:
                 parts.append(f"{prefix}: {'; '.join(items)}")
         detail = " · ".join(p for p in parts if p) or f"Architect {verification['status']}."
-        if int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised once already: one-click Fix plan
+        from orchestrator import architect_recovery
+        recovery_stop = architect_recovery.retryable_stop(verification)
+        if recovery_stop or int(verification.get("round") or 1) >= oversight.MAX_ROUNDS:  # revised already: one-click Fix plan
             full_detail_parts = [str(verification.get("comments") or "").strip()]
             risks = [str(x).strip() for x in (verification.get("risks_identified") or []) if str(x).strip()]
             suggestions = [str(x).strip() for x in (verification.get("suggested_additions") or []) if str(x).strip()]
@@ -1598,9 +1616,18 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 "The plan needs updates to address the architect's review findings before building. "
                 "Orchestrator can revise it while preserving your original requirements."
             )
+            title, label, tone = "Plan needs correction", "Fix plan", "attention"
+            if recovery_stop == "resource":
+                # A resource problem, not a review problem: the findings are known, no eligible AI had usage left to apply them.
+                title, label, tone = "AI usage limit reached", "Retry planning", "failed"
+                summary = ("Plan improvements are identified, but no eligible AI provider is available to apply them. "
+                           "Connect more free AI, or wait for the limit to reset. Saved work will be reused when resumed.")
+            elif recovery_stop:
+                title, label = "Plan couldn't pass review", "Retry planning"
+                summary = "Repeated revisions haven't resolved verification gaps in the plan. Retry planning starts from the latest plan and what is still unresolved."
             base = state(
-                "needs_you", "attention", "Plan needs correction",
-                summary, "revise", "Fix plan",
+                "needs_you", tone, title,
+                summary, "revise", label,
                 params={"change": (
                     "Address all Senior Architect review findings while preserving original requirements. "
                     "Never resolve a review concern by reducing requested scope or weakening verification: "
@@ -1609,6 +1636,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             )
             return {
                 **base,
+                **({"review_stop": recovery_stop} if recovery_stop else {}),
                 "review_findings": {
                     "comments": str(verification.get("comments") or "").strip(),
                     "risks": risks,

@@ -33,7 +33,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
     {
       "id": "short-stable-id",
       "kind": "technical_deficiency",
-      "summary": "Optional structured finding (`technical_deficiency`, `missing_evidence`, `external_prerequisite`, `human_decision`, `nonblocking_concern`, or `optional_improvement`)."
+      "summary": "Optional structured finding (`technical_deficiency`, `missing_evidence`, `external_prerequisite`, `human_decision`, `nonblocking_concern`, or `optional_improvement`). Use `human_decision` only for a choice the requester must make (a change of product direction, scope or permission); tightening acceptance criteria or marking a claim unverified is a `technical_deficiency`, which the plan is corrected for without asking anyone. For a `human_decision` also give `options` (short strings), `consequences` and `recommendation` (one sentence each)."
     }
   ]
 }

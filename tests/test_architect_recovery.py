@@ -93,11 +93,11 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(out["round"], oversight_cap())
         self.assertEqual(out["stopped"], ar.STOPPED_EXHAUSTED)
         text = ar.explain_stop(out)
-        self.assertIn("YOLO stopped", text)
+        self.assertIn("Plan couldn't pass review", text)
         self.assertIn("revised the plan 2 times", text)
         self.assertIn("a focused edit of only what was still unresolved", text)
         self.assertIn(STALE["summary"], text)                       # what remains, in the architect's words
-        self.assertIn("Approve to build this plan as it is, or Revise it", text)  # the action
+        self.assertIn("Retry planning, or Approve to build this plan as it is", text)  # the action
 
     def test_a_genuine_decision_stops_immediately_and_says_so(self):
         decision = finding("D-1", "Should the CamelotHills record keep the legacy 2019 texture set?", "human_decision")
@@ -129,7 +129,29 @@ class RegressionTests(unittest.TestCase):
                 h = Harness([], [result])
                 out = h.run(review(findings=[STALE]))
                 self.assertEqual((out["stopped"], len(h.revised)), (stopped, 1))
-                self.assertIn("YOLO stopped", ar.explain_stop(out))
+                self.assertIn("Plan couldn't pass review", ar.explain_stop(out))
+
+    def test_no_available_ai_is_a_resource_stop_not_a_failed_review(self):
+        """The architect's concerns are known and correctable; every allowed AI is out of usage. That says so, and doesn't
+        claim the plan failed review."""
+        h = Harness([], ["resource"])
+        out = h.run(review(findings=[STALE]))
+        self.assertEqual((out["stopped"], len(h.revised)), (ar.STOPPED_RESOURCE, 1))
+        text = ar.explain_stop(out)
+        self.assertIn("AI usage limit reached", text)
+        self.assertIn("no eligible AI is available to apply them", text)
+        self.assertIn(STALE["summary"], text)
+        self.assertIn("Saved work is reused", text)
+        self.assertNotIn("couldn't pass review", text)
+
+    def test_a_decision_says_what_to_choose_between_what_it_means_and_what_is_recommended(self):
+        decision = {**finding("D-1", "Keep the legacy texture set or drop it?", "human_decision"),
+                    "options": ["Keep it", "Drop it"], "consequences": "Dropping it removes 40 MB.", "recommendation": "Keep it for now."}
+        out = Harness([]).run(review(findings=[decision]))
+        text = ar.explain_stop(out)
+        for part in ("Keep the legacy texture set or drop it?", "Options: Keep it; Drop it", "If you choose differently: Dropping it removes 40 MB.",
+                     "Recommended: Keep it for now."):
+            self.assertIn(part, text)
 
     def test_it_does_not_run_past_the_job_correction_ceiling(self):
         h = Harness([review("concerns", [STALE])])
@@ -148,6 +170,54 @@ class RegressionTests(unittest.TestCase):
 def oversight_cap():
     from orchestrator import oversight
     return oversight.MAX_ROUNDS + 1
+
+
+class JobPageCardTests(unittest.TestCase):
+    """What the job page says when YOLO recovery stopped: a review that couldn't be satisfied, a resource problem and a
+    decision are three different things, and only the last is a question."""
+
+    def job(self, stopped, findings=(), **extra):
+        return {"job_id": "j-1", "status": "human-needed", "title": "T", "verification_required": True,
+                "verification": {"status": "concerns", "round": 3, "comments": "Tighten the criteria.", "findings": list(findings),
+                                 "recovery": {"attempts": [], "stopped": stopped}},
+                "human_clarification_question": "YOLO stopped: ...", "clarification_asker": "architect",
+                "plan": {"tasks": [{"title": "A"}]}, **extra}
+
+    def card(self, job):
+        from orchestrator.web import server
+        return server.job_state(job, active_run=None)
+
+    def test_revisions_that_did_not_clear_the_concerns_say_so_and_offer_retry_planning(self):
+        st = self.card(self.job("exhausted", [STALE]))
+        self.assertEqual((st["label"], st["next"]["action"], st["next"]["label"]), ("Plan couldn't pass review", "revise", "Retry planning"))
+        self.assertIn("Repeated revisions haven't resolved verification gaps", st["reason"])
+        self.assertNotEqual(st["label"], "Question for you")
+
+    def test_no_available_ai_is_a_usage_limit_card_and_the_old_limit_error_is_not_the_blocker_when_a_review_followed(self):
+        st = self.card(self.job("resource", [STALE], last_error="out of usage"))
+        self.assertEqual((st["label"], st["blocker_headline"], st["next"]["label"], st["next"]["action"]),
+                         ("Run interrupted", "AI usage limit reached", "Retry planning", "revise"))  # never "answer": nothing is asked
+        self.assertEqual(st["review_stop"], "resource")
+        # a review that completed after an old provider error: the card is about the review, never the old error
+        later = self.card({**self.job("exhausted", [STALE]), "last_error": "You have reached your usage limit"})
+        self.assertEqual(later["label"], "Plan couldn't pass review")
+
+    def test_only_a_decision_is_a_question_and_it_carries_its_options_and_recommendation(self):
+        decision = {**finding("D-1", "Keep the legacy texture set or drop it?", "human_decision"),
+                    "options": ["Keep it", "Drop it"], "consequences": "Dropping it removes 40 MB.", "recommendation": "Keep it for now."}
+        st = self.card(self.job("decision", [decision]))
+        self.assertEqual((st["label"], st["next"]["action"]), ("Question for you", "answer"))
+        for part in ("Keep the legacy texture set or drop it?", "Options: Keep it; Drop it", "What it means: Dropping it removes 40 MB.",
+                     "Recommended: Keep it for now."):
+            self.assertIn(part, st["reason"])
+
+    def test_the_verifier_keeps_the_options_it_gives_for_a_decision(self):
+        _common, new_job = scripts()
+        out = new_job.normalize_verification({"status": "concerns", "comments": "c", "findings": [
+            {"id": "D", "kind": "human_decision", "summary": "Pick one", "options": ["a", "b", ""], "recommendation": "a",
+             "consequences": "x"}]}, "fake-verifier")
+        kept = next(f for f in out["findings"] if f["id"] == "D")
+        self.assertEqual((kept["options"], kept["recommendation"], kept["consequences"]), (["a", "b"], "a", "x"))
 
 
 class ClassificationTests(unittest.TestCase):
