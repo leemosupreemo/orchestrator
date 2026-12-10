@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -179,6 +180,11 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     for extra in ("consequences", "recommendation"):
                         if str(item.get(extra) or "").strip():
                             rec[extra] = str(item[extra]).strip()[:280]
+                if kind == "external_prerequisite":  # which approved requirements it blocks: the one thing that ties a blocker to them
+                    ids = [str(x).strip()[:24] for x in (item.get("requirement_ids") if isinstance(item.get("requirement_ids"), list) else [])
+                           if re.fullmatch(r"[A-Z]{1,4}-\d+", str(x).strip())][:8]
+                    if ids:
+                        rec["requirement_ids"] = ids
                 if kind in ("nonblocking_concern", "optional_improvement"):
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
@@ -1159,6 +1165,9 @@ def main(args_override: list[str] | None = None) -> None:
         if job_path.exists():
             existing_job = read_json(job_path)
             print(f"      - Updating existing job: {existing_job.get('job_id')}")
+    # A re-plan is a candidate: it replaces the job's plan only once the approved requirements still hold (see "the previous plan is kept").
+    replan_stop: dict | None = None
+    previous_state = copy.deepcopy({k: existing_job.get(k) for k in ("plan", "spec", "verification", "plan_approval")}) if existing_job else {}
 
     # A re-plan keeps the job's own choices; only what is passed explicitly changes them.
     # (Otherwise the first re-plan resets a free-only or restricted job to the paid defaults.)
@@ -2189,7 +2198,7 @@ def main(args_override: list[str] | None = None) -> None:
                     )
                     report_replan_violations(violations, restored=restored_reqs)
                     # a requirement blocked by something that isn't available can't be fixed by rewording the plan: it is kept, and named
-                    fixable = [v for v in violations if living_spec.classify_replan_violation(v, existing_job) != "feasibility"]
+                    fixable = [i["text"] for i in living_spec.describe_replan_stop(violations, existing_job)["items"] if i["kind"] != "feasibility"]
                     if violations and not fixable and not clarification:
                         print("      - These requirements are blocked, not dropped: nothing in the plan can supply what they wait on.", flush=True)
                     if fixable and not clarification and yolo_enabled:
@@ -2217,10 +2226,8 @@ def main(args_override: list[str] | None = None) -> None:
                             )
                             report_replan_violations(violations, restored=restored_reqs)
                     if violations and not clarification:
-                        existing_job.pop("plan_approval", None)
-                        verification = None
-                        plan["replan_violations"] = violations
-                        clarification = living_spec.replan_stop_message(violations, existing_job)
+                        replan_stop = living_spec.describe_replan_stop(violations, existing_job)
+                        clarification = living_spec.replan_stop_message(replan_stop)
 
             if not clarification:
                 budget_target = existing_job if isinstance(existing_job, dict) else {}
@@ -2267,8 +2274,8 @@ def main(args_override: list[str] | None = None) -> None:
                             )
                             report_replan_violations(g_drift)
                             if g_drift:
-                                plan["replan_violations"] = g_drift
-                                clarification = living_spec.replan_stop_message(g_drift, existing_job)
+                                replan_stop = living_spec.describe_replan_stop(g_drift, existing_job)
+                                clarification = living_spec.replan_stop_message(replan_stop)
                 # What is still unresolved travels with the plan as unverified, so the architect and builder see the uncertainty.
                 # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
                 plan.pop("grounding_gaps", None)
@@ -2308,7 +2315,7 @@ def main(args_override: list[str] | None = None) -> None:
                     if verification["status"] in ("rejected", "concerns") and yolo_enabled:
                         def attempt_revision(found: dict, strategy: str) -> str:
                             """One revision of the plan for what the architect found: "changed", "unchanged", "failed" or "blocked"."""
-                            nonlocal plan, llm_output, actual_planner, clarification
+                            nonlocal plan, llm_output, actual_planner, clarification, replan_stop
                             plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                             revised = revise_for_architect(found, strategy)
                             if not revised and resource_stop:
@@ -2328,8 +2335,8 @@ def main(args_override: list[str] | None = None) -> None:
                                     )
                                     report_replan_violations(rev_drift)
                                     if rev_drift:
-                                        plan["replan_violations"] = rev_drift
-                                        clarification = living_spec.replan_stop_message(rev_drift, existing_job)
+                                        replan_stop = living_spec.describe_replan_stop(rev_drift, existing_job)
+                                        clarification = living_spec.replan_stop_message(replan_stop)
                                         return "blocked"
                             return "changed" if oversight.fingerprint(plan, spec, ROOT, existing_job) != plan_before_fp else "unchanged"
 
@@ -2402,6 +2409,17 @@ def main(args_override: list[str] | None = None) -> None:
                 clarification = ("This plan includes something the job it is part of rules out:\n- " + "\n- ".join(lineage_conflicts)
                                  + "\nConfirm whether this part should do it anyway, or re-plan it without.")
 
+            if replan_stop and (previous_state.get("plan") or {}).get("tasks") and isinstance(previous_state.get("spec"), dict):
+                # The candidate failed the approved-requirements check, so it does not replace the plan: the job keeps the plan that
+                # was valid, with its spec, review and approval, and the candidate is kept aside (never dispatched) for the record.
+                existing_job["rejected_candidates"] = (list(existing_job.get("rejected_candidates") or []) + [{
+                    "at": now_iso(), "reason": "The re-plan would change approved requirements",
+                    "violations": [i["text"] for i in replan_stop["items"]], "plan": plan}])[-3:]
+                plan, spec, verification = previous_state["plan"], previous_state["spec"], previous_state.get("verification")
+                if previous_state.get("plan_approval"):
+                    existing_job["plan_approval"] = previous_state["plan_approval"]
+                print("      - The previous plan is kept: this re-plan was set aside because it would change approved requirements.", flush=True)
+
             living_spec.name_the_outcome(plan, spec)  # a request in parts keeps its outcome's title; the plan is Part 1 of N
             title, body, labels, job_id_kind, job_type = issue_payload_for_job(
                 args.job_type,
@@ -2460,7 +2478,7 @@ def main(args_override: list[str] | None = None) -> None:
         gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification)
         plan["gate_policy"] = gate_result.get("gate_policy", "human_approval")
         if clarification:
-            if plan.get("replan_violations"):
+            if replan_stop:
                 final_gate_state = "Plan gate · replan invariant violation"
             elif risk_result.get("conflicts"):
                 final_gate_state = "Intent gate · conflicting requirements"
@@ -2576,6 +2594,10 @@ def main(args_override: list[str] | None = None) -> None:
                 except Exception:
                     pass
 
+        if replan_stop:
+            job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
+        else:
+            job.pop("replan_stop", None)
         if existing_job and isinstance(existing_job.get("intent_baseline"), dict):
             job["intent_baseline"] = existing_job["intent_baseline"]
         living_spec.ensure_intent_baseline(

@@ -57,6 +57,7 @@ EXTRA_JOB_FIELDS = (
     "scope_check",  # the planner's "no app change" check and the person's answer (intake.planner_scope_gate)
     "continuations", "builder_stopped_because",  # carrying on after a builder ended early (worker_run.MAX_CONTINUATIONS)
     "verification_required", "plan_approval",  # what the architect had to approve, and the approval of the plan as it is (oversight)
+    "replan_stop", "rejected_candidates",  # a re-plan that would change approved requirements: what it needs, and the candidate set aside
     "checkpoints", "architectural_findings", "intent_baseline", "correction_budget", "outcome_verification",  # the architect's checkpoints between parts; the review's re-plan findings
 )
 

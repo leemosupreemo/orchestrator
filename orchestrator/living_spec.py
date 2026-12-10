@@ -2328,42 +2328,94 @@ def _quoted(text: str) -> str:
     return text[first + 1:last] if 0 <= first < last else text
 
 
-def classify_replan_violation(text: str, job: dict[str, Any] | None) -> str:
-    """What kind of problem a replan violation is, because each one is handled differently:
+_REQUIREMENT_ID_RE = re.compile(r"\b[A-Z]{1,4}-\d+\b")
+REPLAN_KINDS = ("drift", "feasibility", "scope")
 
-    - "feasibility": the requirement stays valid but something it needs isn't available (an unresolved external prerequisite
-      the review recorded, about the same thing). Correcting the plan can't conjure it; the requirement is preserved as
-      blocked and what it waits on is named.
+
+def violation_requirement_ids(text: str) -> list[str]:
+    """The requirement ids a violation message names (before it quotes the requirement's text)."""
+    return list(dict.fromkeys(_REQUIREMENT_ID_RE.findall(str(text).split("'", 1)[0])))
+
+
+def describe_replan_stop(violations: list[str], job: dict[str, Any] | None) -> dict[str, Any]:
+    """A re-plan that still changes approved requirements, as the job records it (`job["replan_stop"]`). Each violation is one of:
+
+    - "feasibility": the requirement stays valid but needs something that isn't available. Only a stated association counts: an
+      unresolved external prerequisite whose review finding names the requirement id (`requirement_ids`, or the id in its text).
+      Correcting the plan can't conjure it, so the requirement is kept, blocked, and what it waits on is named.
     - "scope": the plan reduced or broke what was asked for (a simpler deliverable, a deferral nobody approved, a non-goal).
-      Corrected automatically; if it persists, only the person can authorise it.
-    - "drift": the planner lost or reworded a requirement. Corrected automatically; if it persists, it is retried or restated.
+      Only the person can authorise that.
+    - "drift": the planner lost or reworded a requirement. The plan needs correcting, not the person.
+
+    A prerequisite that merely shares words with the requirement is recorded as `suggested` and decides nothing: two requirements
+    about the same asset can have different blockers.
     """
-    low = text.lower()
-    if any(marker in low for marker in _SCOPE_MARKERS):
-        return "scope"
-    if isinstance(job, dict):
-        from orchestrator import blockers
-        wanted = _criterion_tokens(_quoted(text))
-        for item in blockers.unresolved_external_prerequisites(job):
-            if len(wanted & _criterion_tokens(item["summary"])) >= 2:
-                return "feasibility"
-    return "drift"
-
-
-def replan_stop_message(violations: list[str], job: dict[str, Any] | None) -> str:
-    """The question a job is left with when a re-plan still changes approved requirements: which requirements, then what each
-    kind of problem needs (see classify_replan_violation). Nothing here reduces the job: a blocked requirement stays required."""
     from orchestrator import blockers
-    kinds = {v: classify_replan_violation(v, job) for v in violations}
-    lines = ["Mid-execution replan cannot silently alter approved product requirements:\n- " + "\n- ".join(violations)]
-    if any(k == "feasibility" for k in kinds.values()):
-        waits = "; ".join(p["summary"] for p in blockers.unresolved_external_prerequisites(job or {})[:3])
+    prereqs = blockers.unresolved_external_prerequisites(job) if isinstance(job, dict) else []
+    items: list[dict[str, Any]] = []
+    for violation in violations:
+        text = str(violation)
+        ids = violation_requirement_ids(text)
+        stated = [p for p in prereqs if ids and set(ids) & set(p.get("requirement_ids") or [])]
+        wanted = _criterion_tokens(_quoted(text))
+        suggested = [p for p in prereqs if p not in stated and len(wanted & _criterion_tokens(p["summary"])) >= 2]
+        kind = "feasibility" if stated else "scope" if any(m in text.lower() for m in _SCOPE_MARKERS) else "drift"
+        items.append({"text": text, "requirement_ids": ids, "kind": kind,
+                      "waits_on": [{"id": p["id"], "summary": p["summary"]} for p in stated],
+                      "suggested": [{"id": p["id"], "summary": p["summary"]} for p in suggested]})
+    return {"at": datetime.now().isoformat(timespec="seconds"), "items": items}
+
+
+def replan_stop(job: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The job's re-plan stop as it stands now: what was recorded, with a requirement that waited on a prerequisite counted as
+    drift once that prerequisite is resolved (the plan then needs correcting). A job saved before the stop was structured
+    (`plan.replan_violations`) is read the same way."""
+    if not isinstance(job, dict):
+        return None
+    stop = job.get("replan_stop") if isinstance(job.get("replan_stop"), dict) else None
+    if stop is None:
+        legacy = (job.get("plan") or {}).get("replan_violations") if isinstance(job.get("plan"), dict) else None
+        if not legacy:
+            return None
+        stop = describe_replan_stop([str(v) for v in legacy], job)
+    from orchestrator import blockers
+    open_ids = {p["id"] for p in blockers.unresolved_external_prerequisites(job)}
+    items = []
+    for item in stop.get("items") or []:
+        if isinstance(item, dict):
+            kind = item.get("kind")
+            if kind == "feasibility" and not any(w.get("id") in open_ids for w in item.get("waits_on") or []):
+                kind = "drift"
+            items.append({**item, "kind": kind if kind in REPLAN_KINDS else "drift"})
+    return {**stop, "items": items} if items else None
+
+
+def replan_stop_action(job: dict[str, Any] | None) -> str:
+    """What a re-plan stop needs, which decides the job's state, whether it is a question and the one action offered:
+    "decision" (a scope change only the person can authorise), "prerequisite" (something unavailable must be resolved),
+    "correction" (the plan needs another go: Retry planning) or "" (no stop)."""
+    stop = replan_stop(job)
+    kinds = {item["kind"] for item in (stop or {}).get("items") or []}
+    return "decision" if "scope" in kinds else "prerequisite" if "feasibility" in kinds else "correction" if kinds else ""
+
+
+def replan_stop_message(stop: dict[str, Any]) -> str:
+    """The text a job is left with when a re-plan still changes approved requirements: which requirements, then what each kind
+    needs. Nothing here reduces the job: a blocked requirement stays required."""
+    items = stop.get("items") or []
+    kinds = {item["kind"] for item in items}
+    lines = ["Mid-execution replan cannot silently alter approved product requirements:\n- " + "\n- ".join(i["text"] for i in items)]
+    if "feasibility" in kinds:
+        waits = "; ".join(dict.fromkeys(w["summary"] for i in items for w in i["waits_on"]))
         lines.append("Blocked, not dropped: these requirements are still required and wait on something that isn't available yet"
                      + (f" ({waits})" if waits else "") + ". Nothing was reduced; once it is available, confirm it and planning continues.")
-    if any(k == "scope" for k in kinds.values()):
+    if "scope" in kinds:
         lines.append("The plan reduced what was asked for. Confirm whether to change these requirements or keep the original acceptance criteria.")
-    if any(k == "drift" for k in kinds.values()):
-        lines.append("Planning kept drifting from these after a focused correction. Retry planning, or say how they should be met.")
+    if "drift" in kinds:
+        lines.append("Planning kept drifting from these after a focused correction. The approved requirements are unchanged: Retry planning.")
+        maybe = "; ".join(dict.fromkeys(w["summary"] for i in items if i["kind"] == "drift" for w in i["suggested"]))
+        if maybe:
+            lines.append(f"A review noted something that may be related, but didn't tie it to these requirements: {maybe}.")
     return "\n".join(lines)
 
 

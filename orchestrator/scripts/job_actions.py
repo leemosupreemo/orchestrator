@@ -250,7 +250,7 @@ def answer(path: Path, text: str) -> int:
         code = run_script("debug_job.py", [str(path), "--manual", "--feedback", f"### USER CLARIFICATION ###\n{text}"])
     else:
         from orchestrator import living_spec
-        replan_v = (job.get("plan") or {}).get("replan_violations") or []
+        replan_v = [i["text"] for i in (living_spec.replan_stop(job) or {}).get("items") or [] if i["kind"] == "scope"]
         if replan_v and living_spec.answer_affirms_scope_change(text):
             job["user_scope_amendment_pending"] = True
             job["user_amendment_summary"] = text

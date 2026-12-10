@@ -174,24 +174,27 @@ def review_feedback_only(job: dict[str, Any]) -> bool:
     and its count, Resume, the run summary, the automatic resume): a job that needs more work is not a job that needs a person.
 
     A person is needed for: a decision the architect could not settle (a `human_decision` finding, or prose that asks for the
-    user), a plan that would silently change approved requirements or break what the job it belongs to rules out, conflicting
+    user), a re-plan that would reduce approved requirements (a scope change; one that only lost or reworded a requirement is
+    plan work, and one waiting on a prerequisite is that prerequisite's card), what the job it belongs to rules out, conflicting
     requirements, and anything not raised by the architect at all (the scope check, the builder, a debugger). Exhausted retries
     alone are not a decision. Works on a job saved before this gate existed: it reads what the job recorded, not how it was worded.
     """
     if not str(job.get("human_clarification_question") or "").strip():
         return False
-    if str(job.get("clarification_asker") or "") != "architect":
-        return False
-    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
-    if verification.get("status") not in ("rejected", "concerns"):
-        return False
-    if verification.get("needs_human_decision") or classify_findings(verification)[DECISION]:
-        return False
+    from orchestrator import living_spec
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     risk = job.get("risk_assessment") if isinstance(job.get("risk_assessment"), dict) else {}
-    if plan.get("replan_violations") or plan.get("lineage_violations") or risk.get("conflicts") or risk.get("behavior") == "stop_conflict":
+    if plan.get("lineage_violations") or risk.get("conflicts") or risk.get("behavior") == "stop_conflict":
         return False
-    return True
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    if verification.get("needs_human_decision") or classify_findings(verification)[DECISION]:
+        return False
+    stop = living_spec.replan_stop_action(job)
+    if stop:   # a re-plan that would change approved requirements: only a scope change is the person's to decide
+        return stop != "decision"   # a drift needs the plan corrected (Retry planning); a blocked requirement needs its prerequisite
+    if str(job.get("clarification_asker") or "") != "architect":
+        return False
+    return verification.get("status") in ("rejected", "concerns")
 
 
 def _bullets(items: list[str]) -> str:

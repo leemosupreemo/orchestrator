@@ -1379,6 +1379,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
 
 def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
     """Collect, deduplicate, and classify all materially relevant issues using authoritative model/machine eligibility."""
+    from orchestrator import architect_recovery
     issues: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
     blocker = job.get("blocker")
@@ -1450,7 +1451,7 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], ro
             if has_ai_or_resource_failure:
                 note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
             add_issue("unresolved_decision", "Architect review concerns", note, confirmed=True, independent=True)
-    elif str(job.get("human_clarification_question") or "").strip():
+    elif str(job.get("human_clarification_question") or "").strip() and not architect_recovery.review_feedback_only(job):
         add_issue("unresolved_decision", "Clarification needed",
                   str(job.get("human_clarification_question") or "").strip(), confirmed=True, independent=True)
     return issues
@@ -1679,6 +1680,23 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             blocked = state("needs_you", "failed", "The AI couldn't continue", fix["reason"], fix["action"], fix["label"])
             blocked["next"]["params"] = fix["params"]
             return {**blocked, "steps": fix["steps"], "sign_in": fix["sign_in"], "blocker": question}
+        from orchestrator import living_spec
+        stop = living_spec.replan_stop(job)
+        if stop and living_spec.replan_stop_action(job) == "correction":
+            # The re-plan lost or reworded approved requirements and a focused correction didn't bring them back. Nobody is asked:
+            # the plan in use is the last valid one, the requirements are unchanged, and Retry planning corrects the plan again.
+            lost = [i["text"] for i in stop["items"] if i["kind"] == "drift"]
+            retry = state("needs_you", "attention", "Plan needs correction",
+                          "The latest re-plan would have changed approved requirements, so it was set aside and the previous plan is kept. "
+                          "Retry planning restates them and corrects only that.", "revise", "Retry planning",
+                          params={"change": "Address all review findings while preserving original requirements: " + "; ".join(lost[:6]),
+                                  "corrective": True})
+            return {**retry, "replan_stop": {"action": "correction", "items": stop["items"]}}
+        if stop and living_spec.replan_stop_action(job) == "decision":
+            decide = state("needs_you", "attention", "Decision needed",
+                           "The re-plan would reduce approved requirements. Review the proposed change: keep the originals, or accept it. "
+                           "The previous plan is kept until you decide.", "answer", "Review proposed change")
+            return {**decide, "replan_stop": {"action": "decision", "items": stop["items"]}}
         if question:
             asker = str(job.get("clarification_asker") or "").strip() or (
                 "builder" if str(job.get("last_error") or "").startswith("Builder clarification needed")
@@ -1686,11 +1704,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 else "planner"
             )
             risk = job.get("risk_assessment") if isinstance(job.get("risk_assessment"), dict) else {}
-            plan_obj = job.get("plan") if isinstance(job.get("plan"), dict) else {}
             if risk.get("behavior") == "stop_conflict":
                 reason = f"The {asker} found conflicting requirements and needs an answer to continue."
-            elif plan_obj.get("replan_violations"):
-                reason = f"The {asker} needs confirmation before changing approved requirements."
             else:
                 reason = f"The {asker} needs an answer to continue."
             return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")

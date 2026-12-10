@@ -776,8 +776,15 @@ class JobStateAndDefaultTests(unittest.TestCase):
             "human_clarification_question": "Mid-execution replan cannot silently alter approved product requirements",
             "plan": {"tasks": [], "replan_violations": ["Dropped explicit requirement"]},
         })
-        self.assertEqual(replan_state["label"], "Question for you")
-        self.assertIn("before changing approved requirements", replan_state["reason"])
+        # a job saved before stops were structured is read the same way: a requirement the re-plan lost is plan work, not a question
+        self.assertEqual(replan_state["label"], "Plan needs correction")
+        self.assertEqual(replan_state["next"]["action"], "revise")
+        scope_state = server.job_state({
+            "status": "human-needed",
+            "human_clarification_question": "Mid-execution replan cannot silently alter approved product requirements",
+            "plan": {"tasks": [], "replan_violations": ["Revised plan substitutes a simpler deliverable (report-only) instead of the requested outcome."]},
+        })
+        self.assertEqual((scope_state["label"], scope_state["next"]["action"]), ("Decision needed", "answer"))   # only a scope change is asked
 
     def test_every_feature_has_success_criteria_and_kpi_guardrails_respect_recommend_once_then_ignore(self):
         with tempfile.TemporaryDirectory() as tmp:

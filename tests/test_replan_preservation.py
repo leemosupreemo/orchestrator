@@ -69,38 +69,100 @@ class ApprovedRequirementsTests(unittest.TestCase):
 class ViolationKindTests(unittest.TestCase):
     """Drift, a feasibility limit and a scope reduction are different problems and are handled differently."""
 
-    BLOCKED = {"verification": {"status": "concerns", "findings": [
-        {"id": "E-1", "kind": "external_prerequisite", "summary": "The local spawn dump for the zone is needed so NPCs spawn"}]}}
+    def blocked(self, ids=("R-1",), summary="The local spawn dump for the zone is needed so NPCs spawn", **extra):
+        return {"verification": {"status": "concerns", "findings": [
+            {"id": "E-1", "kind": "external_prerequisite", "summary": summary, "requirement_ids": list(ids)}]}, **extra}
+
     DROPPED = "Approved requirement R-1 was dropped during replanning: 'Working NPCs spawn in the zone from the local spawn dump'"
+    OTHER = "Approved requirement R-2 was dropped during replanning: 'Textures render without missing materials in the zone'"
+    REDUCED = "Revised plan substitutes a simpler deliverable (report-only) instead of delivering the requested outcome. Approved scope: R-3."
+
+    def kinds(self, violations, job):
+        return [i["kind"] for i in ls.describe_replan_stop(violations, job)["items"]]
 
     def test_each_violation_is_one_of_three_kinds(self):
-        reduced = "Revised plan substitutes a simpler deliverable (report-only) instead of delivering the requested outcome."
-        self.assertEqual(ls.classify_replan_violation(reduced, {}), "scope")
-        self.assertEqual(ls.classify_replan_violation("Requirement R-3 was deferred without an assigned part or approved reason.", {}), "scope")
-        self.assertEqual(ls.classify_replan_violation(self.DROPPED, {}), "drift")
-        self.assertEqual(ls.classify_replan_violation(self.DROPPED, self.BLOCKED), "feasibility")      # the dump it needs is unresolved
-        other = "Approved requirement R-2 was dropped during replanning: 'Textures render without missing materials'"
-        self.assertEqual(ls.classify_replan_violation(other, self.BLOCKED), "drift")                     # an unrelated prerequisite is no excuse
+        self.assertEqual(self.kinds([self.REDUCED], {}), ["scope"])
+        self.assertEqual(self.kinds(["Requirement R-3 was deferred without an assigned part or approved reason."], {}), ["scope"])
+        self.assertEqual(self.kinds([self.DROPPED], {}), ["drift"])
+        self.assertEqual(self.kinds([self.DROPPED, self.OTHER], self.blocked()), ["feasibility", "drift"])   # only the one it names
 
-    def test_a_confirmed_prerequisite_no_longer_excuses_a_dropped_requirement(self):
-        job = {**self.BLOCKED, "confirmed_prerequisites": ["E-1"]}
-        self.assertEqual(ls.classify_replan_violation(self.DROPPED, job), "drift")
+    def test_a_prerequisite_that_only_shares_words_never_blocks_a_requirement(self):
+        # R-2 is about the same zone and mentions "spawn"/"dump"-ish words, but the review tied the blocker to R-1 alone
+        stop = ls.describe_replan_stop([self.OTHER], self.blocked(summary="The local spawn dump for the zone textures is needed"))
+        item = stop["items"][0]
+        self.assertEqual(item["kind"], "drift")
+        self.assertEqual([w["id"] for w in item["suggested"]], ["E-1"])        # offered as a hint, decides nothing
+        self.assertIn("may be related", ls.replan_stop_message(stop))
+        # naming no requirement at all is not an association either
+        self.assertEqual(self.kinds([self.DROPPED], self.blocked(ids=())), ["drift"])
+        # an id stated in the finding's own text is
+        self.assertEqual(self.kinds([self.DROPPED], self.blocked(ids=(), summary="R-1 needs the local spawn dump")), ["feasibility"])
+
+    def test_a_resolved_prerequisite_turns_a_blocked_requirement_back_into_plan_work(self):
+        job = {**self.blocked(), "replan_stop": ls.describe_replan_stop([self.DROPPED], self.blocked())}
+        self.assertEqual(ls.replan_stop_action(job), "prerequisite")
+        job["confirmed_prerequisites"] = ["E-1"]
+        self.assertEqual(ls.replan_stop_action(job), "correction")
+
+    def test_what_a_stop_needs_decides_the_action(self):
+        def action(violations, job):
+            return ls.replan_stop_action({**job, "replan_stop": ls.describe_replan_stop(violations, job)})
+        self.assertEqual(action([self.DROPPED], {}), "correction")
+        self.assertEqual(action([self.DROPPED], self.blocked()), "prerequisite")
+        self.assertEqual(action([self.DROPPED, self.REDUCED], self.blocked()), "decision")   # only a scope change is the person's
+        self.assertEqual(ls.replan_stop_action({}), "")
+        # a job saved before the stop was structured is read the same way
+        self.assertEqual(ls.replan_stop_action({"plan": {"replan_violations": [self.DROPPED]}}), "correction")
 
     def test_the_stop_message_says_what_each_kind_needs_and_never_offers_to_reduce_a_blocked_requirement(self):
-        msg = ls.replan_stop_message([self.DROPPED], self.BLOCKED)
+        msg = ls.replan_stop_message(ls.describe_replan_stop([self.DROPPED], self.blocked()))
         self.assertTrue(msg.startswith("Mid-execution replan cannot silently alter approved product requirements:"))
         self.assertIn("Blocked, not dropped", msg)
         self.assertIn("The local spawn dump for the zone is needed", msg)
         self.assertNotIn("Confirm whether to change these requirements", msg)
-        scope = ls.replan_stop_message(["Revised plan substitutes a simpler deliverable (report-only) instead of delivering the requested outcome."], {})
+        scope = ls.replan_stop_message(ls.describe_replan_stop([self.REDUCED], {}))
         self.assertIn("Confirm whether to change these requirements or keep the original acceptance criteria.", scope)
-        self.assertIn("Retry planning", ls.replan_stop_message([self.DROPPED], {}))
+        self.assertIn("Retry planning", ls.replan_stop_message(ls.describe_replan_stop([self.DROPPED], {})))
 
-    def test_the_job_page_names_what_a_blocked_requirement_waits_on(self):
+    def test_the_job_page_has_a_state_for_each_kind_and_asks_only_for_a_decision(self):
         from orchestrator.web import server
-        job = {"job_id": "j", "status": "human-needed", "title": "T", "human_clarification_question": "x", "clarification_asker": "planner",
-               **self.BLOCKED, "plan": {"tasks": [], "replan_violations": [self.DROPPED]}}
-        self.assertIn("The local spawn dump for the zone is needed", server.job_state(job, active_run=None)["reason"])
+        base = {"job_id": "j", "status": "human-needed", "title": "T", "human_clarification_question": "x", "clarification_asker": "planner",
+                "plan": {"tasks": [{"title": "A"}]}}
+        drift = {**base, "replan_stop": ls.describe_replan_stop([self.DROPPED], {})}
+        card = server.job_state(drift, active_run=None)
+        self.assertEqual((card["label"], card["next"]["action"], card["next"]["label"]), ("Plan needs correction", "revise", "Retry planning"))
+        self.assertEqual(card.get("issues", []), [])                       # its explanation isn't also listed as an unresolved decision
+        scope = {**base, "replan_stop": ls.describe_replan_stop([self.REDUCED], {})}
+        card = server.job_state(scope, active_run=None)
+        self.assertEqual((card["label"], card["next"]["action"]), ("Decision needed", "answer"))
+        self.assertEqual([i["title"] for i in card["issues"]], ["Clarification needed"])   # a real decision keeps its detail
+        blocked = {**base, **self.blocked()}
+        blocked["replan_stop"] = ls.describe_replan_stop([self.DROPPED], blocked)
+        self.assertIn("The local spawn dump for the zone is needed", server.job_state(blocked, active_run=None)["reason"])
+
+
+class StopRecordTests(unittest.TestCase):
+    """A stop is recorded once, read from one place, and keeps the job from starting."""
+
+    def test_the_review_names_the_requirements_a_prerequisite_blocks_and_only_valid_ids_are_kept(self):
+        import new_job
+        out = new_job.normalize_verification({"status": "concerns", "comments": "c", "findings": [
+            {"id": "E-1", "kind": "external_prerequisite", "summary": "The dump is needed", "requirement_ids": ["R-1", "not an id", "FR-2"]},
+            {"id": "T-1", "kind": "technical_deficiency", "summary": "Tighten the tests", "requirement_ids": ["R-9"]}]}, "m")
+        by_id = {f["id"]: f for f in out["findings"]}
+        self.assertEqual(by_id["E-1"]["requirement_ids"], ["R-1", "FR-2"])
+        self.assertNotIn("requirement_ids", by_id["T-1"])             # only a prerequisite says what it blocks
+
+    def test_nothing_starts_while_a_replan_is_waiting_on_a_decision_or_a_correction(self):
+        from orchestrator import oversight
+        self.assertEqual(oversight.dispatch_block({"status": "planned", "plan": {"tasks": [{"title": "A"}]}}), "")
+        held = oversight.dispatch_block({"status": "human-needed", "plan": {"tasks": [{"title": "A"}]},
+                                         "replan_stop": ls.describe_replan_stop(["Approved requirement R-1 was dropped: 'x'"], {})})
+        self.assertIn("approved requirements", held)
+
+    def test_a_job_saved_with_a_stop_syncs_it_to_the_other_computers(self):
+        from orchestrator import job_sync
+        self.assertIn("replan_stop", job_sync.EXTRA_JOB_FIELDS)
 
 
 class CorrectiveReplanTests(unittest.TestCase):

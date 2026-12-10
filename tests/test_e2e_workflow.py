@@ -281,10 +281,20 @@ class E2EWorkflowTests(unittest.TestCase):
                                                                                user_amendment_summary="Also add a retry button"))
         self.assertIn("Spec synthesis", printed)                          # the person's own change is the one thing that may rewrite it
 
+    def test_a_good_replan_replaces_the_plan_and_ends_the_stop(self):
+        stop = {"items": [{"text": "Approved requirement R-1 was dropped: 'x'", "requirement_ids": ["R-1"], "kind": "drift",
+                           "waits_on": [], "suggested": []}]}
+        job, printed, _prompts = self.replan_existing_job(
+            self.REQ_PLAN, [self.REQ_PLAN], before=lambda saved: saved.update(replan_stop=stop, rejected_candidates=[{"plan": {}}]))
+        self.assertNotIn("replan_stop", job)
+        self.assertNotIn("The previous plan is kept", printed)
+        self.assertFalse(job.get("human_clarification_question"))
+
     def test_a_requirement_blocked_by_something_unavailable_is_kept_and_named_not_reworded_away(self):
         def reviewed_earlier(saved):
-            saved["verification"] = {"status": "concerns", "round": 1, "comments": "needs the dump", "findings": [
-                {"id": "E-1", "kind": "external_prerequisite", "summary": "The local spawn dump for the zone is needed so NPCs spawn"}]}
+            saved["verification"] = {"status": "concerns", "round": 1, "comments": "needs the dump", "verifier_model": "mock-verifier", "findings": [
+                {"id": "E-1", "kind": "external_prerequisite", "requirement_ids": ["R-1"],
+                 "summary": "The local spawn dump for the zone is needed so NPCs spawn"}]}
         job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan()], before=reviewed_earlier)
         self.assertEqual(len(prompts), 2)                                 # one focused correction, for the textures only
         correction = prompts[1].split("Correct intent drift while preserving completed work and original requirements:")[1][:600]
@@ -294,15 +304,32 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertIn("Blocked, not dropped", question)                   # the dump requirement is kept and its prerequisite named
         self.assertIn("The local spawn dump for the zone is needed", question)
         self.assertIn("Nothing was reduced", question)
+        self.assertEqual({i["requirement_ids"][0]: i["kind"] for i in job["replan_stop"]["items"]}, {"R-1": "feasibility", "R-2": "drift"})
+        # the review's prerequisite survives the stop, so the job page still shows it and confirming it can resume the job
+        from orchestrator import blockers
+        self.assertEqual([p["id"] for p in blockers.unresolved_external_prerequisites(job)], ["E-1"])
 
     def test_a_replan_the_planner_cannot_bring_back_in_scope_stops_with_the_exact_requirements(self):
         job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan()])   # the planner keeps documenting
         self.assertEqual(len(prompts), 2)                                    # one re-plan, one focused correction: no loop
         self.assertEqual(job["status"], "human-needed")
-        listed = job["plan"]["replan_violations"]
+        listed = [i["text"] for i in job["replan_stop"]["items"]]
         self.assertTrue(all("Approved requirement R-" in v for v in listed), listed)
+        self.assertEqual({i["kind"] for i in job["replan_stop"]["items"]}, {"drift"})
         self.assertIn("Working NPCs spawn in the zone from the local spawn dump", job["human_clarification_question"])
         self.assertIn("The re-plan would change approved requirements", printed)
+        # the candidate did not replace the plan: the job keeps the valid one, and the rejected plan is kept aside, never dispatched
+        self.assertEqual([t["title"] for t in job["plan"]["tasks"]], [t["title"] for t in self.REQ_PLAN["tasks"]])
+        self.assertEqual(len(job["rejected_candidates"]), 1)
+        self.assertNotEqual([t["title"] for t in job["rejected_candidates"][0]["plan"]["tasks"]], [t["title"] for t in job["plan"]["tasks"]])
+        self.assertIn("approved requirements", __import__("orchestrator.oversight", fromlist=["x"]).dispatch_block(job))
+        # and it is plan work, not a question for the person: the card offers Retry planning, and the gate agrees
+        from orchestrator import architect_recovery, oversight
+        from orchestrator.web import server
+        self.assertTrue(architect_recovery.review_feedback_only(job))
+        card = server.job_state(job, active_run=None)
+        self.assertEqual((card["label"], card["next"]["action"], card["next"]["params"].get("corrective")),
+                         ("Plan needs correction", "revise", True))
 
     def test_a_decision_only_the_person_can_make_is_not_guessed_at(self):
         decision = {"status": "concerns", "comments": "Pick one.", "findings": [

@@ -237,6 +237,18 @@ class ReviewFeedbackGateTests(unittest.TestCase):
     def gate(self, job):
         return ar.review_feedback_only(job)
 
+    @staticmethod
+    def stop(kind, waits=()):
+        return {"items": [{"text": "Approved requirement R-1 was dropped: 'x'", "requirement_ids": ["R-1"], "kind": kind,
+                           "waits_on": [{"id": w, "summary": "the dump"} for w in waits], "suggested": []}]}
+
+    def test_a_replan_that_lost_a_requirement_is_plan_work_not_a_question(self):
+        self.assertTrue(self.gate(self.paused_job(replan_stop=self.stop("drift"), clarification_asker="planner")))
+        stuck = self.paused_job(replan_stop=self.stop("feasibility", ["E-1"]), clarification_asker="planner",
+                                verification={"status": "concerns", "findings": [finding("E-1", "the dump", "external_prerequisite")]})
+        self.assertTrue(self.gate(stuck))                 # waiting on its prerequisite: that card has its own button, not an answer box
+        self.assertFalse(self.gate(self.paused_job(replan_stop=self.stop("scope"), clarification_asker="planner")))
+
     def test_the_architects_feedback_is_not_a_question_for_the_person(self):
         self.assertTrue(self.gate(self.paused_job()))
 
@@ -244,7 +256,7 @@ class ReviewFeedbackGateTests(unittest.TestCase):
         decision = finding("D", "Keep or drop the legacy textures?", "human_decision")
         cases = {
             "a decision the architect could not settle": self.paused_job(verification={"status": "concerns", "findings": [decision]}),
-            "approved requirements would change": self.paused_job(plan={"tasks": [], "replan_violations": ["dropped AC-3"]}),
+            "the plan would reduce approved requirements": self.paused_job(replan_stop=self.stop("scope")),
             "the job it belongs to rules it out": self.paused_job(plan={"tasks": [], "lineage_violations": ["x"]}),
             "conflicting requirements": self.paused_job(risk_assessment={"behavior": "stop_conflict"}),
             "the scope check asked": self.paused_job(clarification_asker="scope"),
