@@ -333,12 +333,13 @@ def _find_replacement_candidates(missing_path: str, root: Path, defs: list[tuple
 
 def _observed_files(observations: list[Any] | None, root: Path) -> set[str]:
     """Repository-relative files a tool event actually touched. One authoritative reading of "observed" for the spec's
-    evidence and for grounding: an entry counts only when it carries the `tool_observed` source the handoff records for
-    tool events, so a model's list of files it says it looked at, or a plan that names a file, never does."""
+    evidence and for grounding: an entry counts only when the handoff recorded it as a tool event whose success the provider's
+    stream confirmed (`tool_observed`, `result: succeeded`). A command that was merely started or failed, a model's list of
+    files it says it looked at, and a plan that names a file never count."""
     prefix = str(root).rstrip("/") + "/"
     found: set[str] = set()
     for ev in observations or []:
-        if not isinstance(ev, dict) or ev.get("source") != "tool_observed":
+        if not isinstance(ev, dict) or ev.get("source") != "tool_observed" or ev.get("result") != "succeeded":
             continue
         for f in ev.get("files") or []:
             path = str(f).strip()
@@ -2488,6 +2489,21 @@ def _python_consumers(root: Path, rel: str) -> list[str]:
     return sorted(by_module[m] for m, deps in graph.items() if mod in deps and m != mod and m in by_module)
 
 
+def _referenced_files(plan: dict[str, Any], tasks: list[dict[str, Any]]) -> list[str]:
+    """Every file the plan points at: its own `likely_files`, then each task's `likely_files` (where the planner puts them)
+    and `files`, one entry per file however it was written ("./a.py", "/a.py", "a.py")."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for source in [plan.get("likely_files")] + [v for t in tasks for v in (t.get("likely_files"), t.get("files"))]:
+        for f in source if isinstance(source, list) else []:
+            ref = f.strip() if isinstance(f, str) else ""
+            key = re.sub(r"^(?:\./)+", "", ref).lstrip("/")
+            if key and key not in seen:
+                seen.add(key)
+                found.append(ref)
+    return found
+
+
 def grounding_gaps(
     plan: dict[str, Any] | None,
     spec: dict[str, Any] | None,
@@ -2503,8 +2519,9 @@ def grounding_gaps(
     it inspected. A name that matches an existing definition is a hint to go and look, never proof it does the same thing.
 
     kind "path": the plan targets a path that does not exist, or one the spec found renamed (a defect to correct or ask about).
-    kind "inspection": discovery is owed (an existing candidate before a new helper, the callers of shared code) and is
-    carried as an unverified assumption when no inspection evidence turns up.
+    kind "inspection": discovery is owed and is carried as an unverified assumption when no inspection evidence turns up. It is
+    `material` when the affected behavior should not be built on a guess (callers of shared code) and not when it is only a
+    hint (an existing candidate that a new helper might duplicate).
 
     Discovery is proportional: a plan that edits unshared code and introduces nothing new reads nothing beyond its own files.
     """
@@ -2516,19 +2533,12 @@ def grounding_gaps(
     plan_txt = _plan_text(plan)
     observed = _observed_files(observations, root)
 
-    referenced_files: list[str] = []
-    for f in (plan.get("likely_files") or []):
-        if isinstance(f, str) and f.strip():
-            referenced_files.append(f.strip())
-    for t in tasks:
-        for f in (t.get("files") or []):
-            if isinstance(f, str) and f.strip() and f.strip() not in referenced_files:
-                referenced_files.append(f.strip())
-
     gaps: list[dict[str, Any]] = []
 
-    def add(kind: str, text: str, inspect: list[str] | None = None) -> None:
-        gaps.append({"kind": kind, "text": text, "inspect": list(inspect or [])[:4]})
+    def add(kind: str, text: str, inspect: list[str] | None = None, *, material: bool = True) -> None:
+        gaps.append({"kind": kind, "text": text, "inspect": list(inspect or [])[:4], "material": material})
+
+    referenced_files = _referenced_files(plan, tasks)
 
     # 1. Stale references / uninspected replacement candidates
     for st in (sp.get("stale_references") or []):
@@ -2581,6 +2591,7 @@ def grounding_gaps(
                 + ", ".join(f"{c['name']} ({c['path']})" for c in overlooked[:2])
                 + "); inspect before creating duplicates.",
                 [str(c["path"]) for c in overlooked],
+                material=False,  # a lexical hint: worth a look, never a reason to hold work up
             )
 
     # 4. Shared code: the callers' contracts must have been looked at, not just named. Existing, importable files only.
@@ -2596,6 +2607,36 @@ def grounding_gaps(
                 unseen,
             )
     return gaps
+
+
+def grounding_brief_part(plan: dict[str, Any] | None) -> str:
+    """The plan's unresolved grounding gaps as instructions for the builder, for its brief ("" when there are none).
+
+    A gap is something planning could not confirm from the repository, so the builder is told to read exactly what it names
+    before building on it. A material gap (callers of shared code) is checked before the behavior it affects is changed; a hint
+    (a candidate a new helper might duplicate) is looked at only if it bears on the change, and never holds the task up."""
+    raw = plan.get("grounding_gaps") if isinstance(plan, dict) else None
+    entries = []
+    for g in raw if isinstance(raw, list) else []:
+        if isinstance(g, str):
+            g = {"text": g, "material": True}
+        if isinstance(g, dict) and str(g.get("text") or "").strip():
+            read = [str(f).strip() for f in (g.get("inspect") or []) if str(f).strip()][:4]
+            line = " ".join(str(g["text"]).split())[:300] + (f" (read: {', '.join(read)})" if read else "")
+            entries.append((bool(g.get("material", True)), line))
+    if not entries:
+        return ""
+    material = [f"- {line}" for is_material, line in entries if is_material][:6]
+    hints = [f"- {line}" for is_material, line in entries if not is_material][:4]
+    body = ["Planning could not confirm these from the repository: treat each as an unverified assumption, not a fact."]
+    if material:
+        body.append("Before you change the behavior each one affects, read only what it names, and let what you find decide "
+                    "whether to reuse, extend or adjust the plan:\n" + "\n".join(material))
+    if hints:
+        body.append("Hints: look only if one bears on your change. Do not stop or ask a question for these:\n" + "\n".join(hints))
+    body.append("If what you read contradicts the plan, follow the code and say so in your summary. "
+                "Do not survey the repository beyond what is named here.")
+    return "## Check before building\n\n" + "\n\n".join(body) + "\n"
 
 
 def evaluate_context_grounding(

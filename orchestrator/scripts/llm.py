@@ -398,6 +398,61 @@ def _invalidate_stale_entries(
     return kept
 
 
+class ToolEventCapture:
+    """What a provider's stream says its tools did, keeping an attempt apart from a result.
+
+    A command line ("Running: ...", a shell wrapper line, "$ ...") only says something was attempted. It becomes evidence of
+    inspection when the stream then reports that it succeeded (Codex prints ` succeeded in 12ms:` under the command). One that
+    exited non-zero, never reported a result, or comes from a provider whose stream has no result lines proves nothing, so it is
+    dropped and the uncertainty stays. What a command printed, `error:` lines, MCP start events and the model's own narration
+    are never evidence. `reported` is what the handoff may show as observed; `inspected` is the commands whose success the
+    stream confirmed, the only entries grounding accepts."""
+
+    LIMIT = 8
+    _ENDED = re.compile(r"^(?:succeeded|exited\s+\d+|failed|declined|cancell?ed|timed\s+out)\b", re.I)
+    _OK = re.compile(r"^succeeded\s+in\s+[\d.]+\s*m?s\b", re.I)
+    _EDIT_DONE = re.compile(r"^(?:Updated|Created|Edited|Deleted)\s+\S+\.[A-Za-z0-9]{1,8}\b")
+    _MARKERS = ("[progress]", "[task-run]", "[task-attempt]", "[spec]")
+
+    def __init__(self) -> None:
+        self.reported: list[str] = []
+        self.inspected: list[str] = []
+        self._pending: str | None = None
+        self._in_output = False
+
+    def _keep(self, target: list[str], text: str) -> None:
+        if text not in target and len(target) < self.LIMIT:
+            target.append(text)
+
+    def feed(self, chunk: str | None) -> None:
+        if not chunk:
+            return
+        try:
+            from orchestrator.web.run_progress import summarize_activity_line
+        except ImportError:
+            return
+        for ln in chunk.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            if self._pending is not None and self._ENDED.match(s):
+                command, self._pending, self._in_output = self._pending, None, True
+                if self._OK.match(s):
+                    self._keep(self.inspected, command)
+                    self._keep(self.reported, command)
+                continue
+            summary = summarize_activity_line(ln)
+            is_command = bool(summary) and summary.startswith(("Running:", "$ "))
+            if self._in_output and not is_command:
+                continue  # what a command printed is the file's or the tool's text, not an event
+            if is_command:
+                self._pending, self._in_output = summary, False
+            elif summary and not s.lower().startswith(("error:", "mcp:")) and (
+                s.startswith(self._MARKERS) or s.startswith(("PASS", "FAIL")) or self._EDIT_DONE.match(s)
+            ):
+                self._keep(self.reported, summary)
+
+
 def current_tool_observations(job_id: str | None, cwd: Path | str | None = None) -> list[dict]:
     """Tool-observed evidence recorded for this job (or its planning draft) that still describes the workspace as it is now.
 
@@ -416,7 +471,8 @@ def current_tool_observations(job_id: str | None, cwd: Path | str | None = None)
         return []
     ws, rev = _workspace_identity(cwd)
     cp_ws = str(cp.get("workspace") or "")
-    observed = [e for e in (cp.get("tool_evidence") or []) if isinstance(e, dict) and e.get("source") == "tool_observed"]
+    observed = [e for e in (cp.get("tool_evidence") or [])
+                if isinstance(e, dict) and e.get("source") == "tool_observed" and e.get("result") == "succeeded"]
     return _invalidate_stale_entries(
         observed, cur_rev=rev, dirty_files=_dirty_workspace_files(cwd), workspace_mismatch=bool(cp_ws and ws and cp_ws != ws),
     )
@@ -428,6 +484,7 @@ def _persist_handoff_checkpoint(
     *,
     failed_attempt: tuple[str, str] | None = None,
     findings: list[str] | None = None,
+    inspected: list[str] | None = None,
     succeeded_model: str | None = None,
     role: str | None = None,
     raw_output: str | None = None,
@@ -482,17 +539,27 @@ def _persist_handoff_checkpoint(
             # Record observed tool evidence separately from model conclusions with file/revision provenance.
             if findings:
                 obs = [x for x in (cp.get("tool_evidence") or []) if isinstance(x, dict)]
-                seen_obs = {str(x.get("text") or "") for x in obs}
+                by_text = {str(x.get("text") or ""): x for x in obs}
+                confirmed = {str(i or "").strip()[:220] for i in (inspected or [])}
                 for f in findings:
                     txt = str(f or "").strip()[:220]
-                    if txt and txt not in seen_obs:
-                        seen_obs.add(txt)
-                        obs.append({
-                            "text": txt,
-                            "source": "tool_observed",
-                            "revision": rev,
-                            "files": _FILE_PATH_RE.findall(txt)[:6],
-                        })
+                    if not txt:
+                        continue
+                    # "succeeded" only when the stream confirmed the command's success; anything else is reported, not observed.
+                    result = "succeeded" if txt in confirmed else "reported"
+                    if txt in by_text:
+                        if result == "succeeded":
+                            by_text[txt]["result"] = result
+                        continue
+                    entry = {
+                        "text": txt,
+                        "source": "tool_observed",
+                        "result": result,
+                        "revision": rev,
+                        "files": _FILE_PATH_RE.findall(txt)[:6],
+                    }
+                    by_text[txt] = entry
+                    obs.append(entry)
                 cp["tool_evidence"] = obs[-8:]
 
             if raw_output:
@@ -1225,35 +1292,13 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         started = time.monotonic()
         format_retry = False
         fallback_note = "Attempting fallback..." if idx < len(attempts) else "No fallback models remain."
-        captured_findings: list[str] = []
-        def _is_genuine_tool_event(raw_ln: str) -> bool:
-            s = raw_ln.strip()
-            if not s:
-                return False
-            if s.startswith(("mcp:", "[progress]", "[task-run]", "[task-attempt]", "[spec]")):
-                return True
-            return bool(re.match(
-                r"^(?:Running:|Updated\s|Created\s|Edited\s|Deleted\s|\$\s|PASS\b|FAIL\b|error:)",
-                s,
-            ))
+        capture = ToolEventCapture()
+        captured_findings = capture.reported  # same list: what the stream confirmed, filled in as chunks arrive
 
         def _capture_chunk(chunk: str | None) -> None:
             if on_chunk:
                 on_chunk(chunk)
-            if not chunk or len(captured_findings) >= 8:
-                return
-            try:
-                from orchestrator.web.run_progress import summarize_activity_line
-                for ln in chunk.splitlines():
-                    if not _is_genuine_tool_event(ln):
-                        continue
-                    if summary := summarize_activity_line(ln):
-                        if summary not in captured_findings:
-                            captured_findings.append(summary)
-                            if len(captured_findings) >= 8:
-                                break
-            except Exception:
-                pass
+            capture.feed(chunk)
 
         try:
             if attempt_errors:
@@ -1350,7 +1395,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if job_id:
                 _persist_handoff_checkpoint(
                     job_id, cwd, succeeded_model=current_model, role=role,
-                    findings=captured_findings, raw_output=raw_output,
+                    findings=captured_findings, inspected=capture.inspected, raw_output=raw_output,
                 )
             if audit:
                 audit.finish(current_model)
@@ -1358,7 +1403,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         except LLMTimeoutError as exc:
             report("timeout")
             attempt_errors.append((current_model, "timed out"))
-            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             if on_chunk:
                 on_chunk(None)
             print(f"⚠️  {current_model} timed out. {fallback_note}")
@@ -1367,7 +1412,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
         except LLMRabbitHoleError as exc:
             report("error")
             attempt_errors.append((current_model, f"rabbit hole: {exc.reason}"))
-            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             if on_chunk:
                 on_chunk(None)
             print(f"🛑  {current_model} stopped in rabbit hole ({exc.reason}). {fallback_note}")
@@ -1412,7 +1457,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     pass
                 print(f"⏸️  {current_model} is {quota_reason}.", flush=True)
                 attempt_errors.append((current_model, quota_reason))
-                _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+                _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
                 quota_error = exc
                 last_error = exc
                 continue
@@ -1437,14 +1482,14 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                         failed_auth_clis.update(current_meta.required_clis)
             report("auth" if key_rejected else "unavailable" if unusable else "execution_error")
             attempt_errors.append((current_model, summary[:80]))
-            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             print(f"⚠️  {current_model} failed ({summary}). {fallback_note}")
             last_error = exc
             continue
         except Exception as exc:
             report("execution_error")
             attempt_errors.append((current_model, (summarize_cli_error(str(exc)) or str(exc))[:80]))
-            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings)
+            _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             if on_chunk:
                 on_chunk(None)
             print(f"⚠️  {current_model} failed ({exc}). {fallback_note}")

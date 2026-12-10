@@ -65,7 +65,9 @@ def make_brief(job: dict) -> str:
 
     issue = f"#{job['issue_number']}" if job.get("issue_number") else "_No issue linked._"
     head = f"**Issue:** {issue}  \n**Title:** {job.get('title') or '_Untitled_'}\n"
-    extras = "\n".join(x.strip() for x in (clarification_text, investigation_text) if x and x.strip())
+    from orchestrator import living_spec
+    grounding_text = living_spec.grounding_brief_part(plan)
+    extras = "\n".join(x.strip() for x in (clarification_text, investigation_text, grounding_text) if x and x.strip())
     files = part("Likely files", items(plan.get("likely_files"), "None listed yet: the builder works out which files to change."))
     from orchestrator import acceptance
     ac_items = acceptance.criteria(job, limit=None)

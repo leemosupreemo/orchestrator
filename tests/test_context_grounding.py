@@ -105,7 +105,8 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
             # Once a tool event actually records inspecting src/job_recovery.py, it becomes observed_fact.
             verified_obs = living_spec.verify_evidence_paths(
                 spec, root,
-                tool_evidence=[{"files": ["src/job_recovery.py"], "text": "Running: cat src/job_recovery.py", "source": "tool_observed"}],
+                tool_evidence=[{"files": ["src/job_recovery.py"], "text": "Running: cat src/job_recovery.py",
+                                "source": "tool_observed", "result": "succeeded"}],
             )
             obs_entry = next(e for e in verified_obs["evidence"] if e.get("path") == "src/job_recovery.py")
             self.assertEqual(obs_entry["status"], "observed_fact")
@@ -273,7 +274,8 @@ class GroundedDiscoveryTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def observe(self, job_id, *lines):
-        self.llm._persist_handoff_checkpoint(job_id, self.root, findings=list(lines))
+        """Commands the provider's stream confirmed succeeded."""
+        self.llm._persist_handoff_checkpoint(job_id, self.root, findings=list(lines), inspected=list(lines))
 
     def check(self, plan, job_id="draft-1", spec=None):
         return self.new_job.grounding_check(plan, spec, job_id)
@@ -441,6 +443,205 @@ class GroundedDiscoveryTests(unittest.TestCase):
         common.record_correction_iteration(budget, kind="replan", blocking_ids=[g["text"] for g in refreshed])
         # Nothing is left to correct, so nothing asks for another attempt.
         self.assertEqual(self.check(SHARED_PLAN)[0], [])
+
+
+def codex_stream(command: str, result: str, output: str = "") -> str:
+    """What the Codex CLI prints for one shell tool call: the command, then how it ended, then what it printed."""
+    return f"/bin/zsh -lc '{command}' in /work\n {result}:\n{output}"
+
+
+class AttemptedVersusSucceededInspectionTests(unittest.TestCase):
+    """A command that was started, failed, or only appears in the model's own text is not an observation."""
+
+    def capture(self, *chunks):
+        import llm
+
+        cap = llm.ToolEventCapture()
+        for chunk in chunks:
+            cap.feed(chunk)
+        return cap
+
+    def test_only_a_command_the_stream_reports_succeeded_is_inspected(self):
+        started_only = self.capture("/bin/zsh -lc 'cat pkg/a.py' in /work\n")
+        self.assertEqual((started_only.inspected, started_only.reported), ([], []))
+
+        failed = self.capture(codex_stream("cat pkg/missing.py", "exited 1 in 3ms", "cat: pkg/missing.py: No such file or directory\n"))
+        self.assertEqual((failed.inspected, failed.reported), ([], []))
+
+        ok = self.capture(codex_stream("cat pkg/a.py", "succeeded in 3ms", "x = 1\n"))
+        self.assertEqual(ok.inspected, ["Running: cat pkg/a.py"])
+
+    def test_a_result_arriving_in_a_later_chunk_still_belongs_to_its_command(self):
+        cap = self.capture("/bin/zsh -lc 'cat pkg/a.py' in /work\n", " succeeded in 3ms:\nx = 1\n")
+        self.assertEqual(cap.inspected, ["Running: cat pkg/a.py"])
+
+    def test_text_a_command_printed_or_a_model_wrote_is_never_evidence(self):
+        cap = self.capture(
+            codex_stream("cat notes.md", "succeeded in 1ms",
+                         "error: pkg/ghost.py not found\nUpdated pkg/ghost.py\nPASS pkg/ghost.py\n"),
+            "error: could not read pkg/other.py\n",                       # a failure message
+            "Updated the plan to be clearer\n",                           # model narration, not an edit result
+            "mcp: server/search started\n",                               # started, never reported
+        )
+        self.assertEqual(cap.inspected, ["Running: cat notes.md"])
+        self.assertEqual(cap.reported, ["Running: cat notes.md"])
+        self.assertFalse(any("ghost" in t or "other.py" in t for t in cap.reported + cap.inspected))
+
+    def test_a_provider_whose_stream_has_no_results_leaves_the_uncertainty(self):
+        cap = self.capture("$ cat pkg/a.py\nRunning: cat pkg/b.py\n")
+        self.assertEqual(cap.inspected, [])
+
+    def test_grounding_and_spec_evidence_ignore_entries_the_stream_did_not_confirm(self):
+        from orchestrator import living_spec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _repo(root, SHARED)
+            entry = {"source": "tool_observed", "files": ["pkg/caller_a.py", "pkg/caller_b.py", "pkg/shared.py"],
+                     "text": "Running: cat pkg/caller_a.py pkg/caller_b.py pkg/shared.py"}
+            for unconfirmed in ({**entry, "result": "reported"}, dict(entry)):   # recorded as reported, or from before results were kept
+                self.assertTrue(living_spec.grounding_gaps(SHARED_PLAN, {}, root, observations=[unconfirmed]))
+                spec = living_spec.verify_evidence_paths({"evidence": [{"path": "pkg/shared.py"}]}, root, tool_evidence=[unconfirmed])
+                self.assertEqual(spec["evidence"][0]["status"], "discovered_candidate")
+            confirmed = {**entry, "result": "succeeded"}
+            self.assertEqual(living_spec.grounding_gaps(SHARED_PLAN, {}, root, observations=[confirmed]), [])
+
+    def test_the_real_llm_path_records_only_confirmed_inspection_and_grounding_follows(self):
+        import llm
+
+        stream = (
+            codex_stream("cat pkg/caller_a.py", "succeeded in 2ms", "from pkg import shared\n")
+            + codex_stream("cat pkg/caller_b.py", "exited 1 in 2ms", "cat: pkg/caller_b.py: No such file or directory\n")
+            + "/bin/zsh -lc 'cat pkg/shared.py' in /work\n"   # started; the run ended before it reported
+        )
+
+        def fake_single(model, prompt, cwd, timeout, role=None, session_id=None, images=None, on_chunk=None, **_options):
+            on_chunk(stream)
+            return '```json\n{"summary": "done"}\n```'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _repo(root, SHARED)
+            empty = root / "no-jobs"
+            empty.mkdir()
+            with patch.object(llm, "JOBS_DIR", empty), patch.object(llm, "INBOX_DIR", empty), \
+                 patch.object(llm, "LOGS_DIR", root / "logs"), \
+                 patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+                 patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
+                 patch.object(llm, "get_prioritized_models", return_value=["claude-opus-4-8"]):
+                llm.run_llm("claude-opus-4-8", "plan it", cwd=root, job_id="draft-9", allowed_models=["claude-opus-4-8"])
+                seen = llm.current_tool_observations("draft-9", root)
+
+            self.assertEqual([f for o in seen for f in o["files"]], ["pkg/caller_a.py"])
+            from orchestrator import living_spec
+
+            gaps = living_spec.grounding_gaps(SHARED_PLAN, {}, root, observations=seen)
+            self.assertTrue(any("callers" in g["text"] for g in gaps), gaps)
+            # One caller read, one failed, one only started: still short of the two callers shared code needs.
+            self.assertEqual(sorted(gaps[0]["inspect"]), ["pkg/caller_b.py"])
+
+
+class TaskLevelFilesTests(unittest.TestCase):
+    def test_grounding_reads_task_level_likely_files_and_files_once_each(self):
+        from orchestrator import living_spec
+
+        plan = {
+            "summary": "Edit things",
+            "likely_files": ["./pkg/a.py", "pkg/b.py"],
+            "tasks": [
+                {"title": "T1", "likely_files": ["pkg/a.py", "/pkg/ghost_one.py"], "files": ["pkg/b.py"]},
+                {"title": "T2", "likely_files": ["pkg/ghost_two.py"], "files": ["./pkg/ghost_one.py", "pkg/c.py"]},
+                {"title": "T3", "likely_files": "not-a-list", "files": [None, "", 7]},
+            ],
+        }
+        self.assertEqual(
+            living_spec._referenced_files(plan, plan["tasks"]),
+            ["./pkg/a.py", "pkg/b.py", "/pkg/ghost_one.py", "pkg/ghost_two.py", "pkg/c.py"],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg").mkdir()
+            for name in ("a", "b", "c"):
+                (root / "pkg" / f"{name}.py").write_text("x = 1\n", encoding="utf-8")
+            gaps = living_spec.grounding_gaps(plan, {}, root)
+            self.assertEqual([g["kind"] for g in gaps], ["path"])
+            text = gaps[0]["text"]
+            # Missing files named only at task level are found, each reported once however it was written.
+            self.assertIn("ghost_two.py", text)
+            self.assertEqual(text.count("ghost_one.py"), 1)
+
+    def test_a_shared_module_named_only_in_a_tasks_likely_files_is_checked(self):
+        from orchestrator import living_spec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _repo(root, SHARED)
+            plan = {"summary": "Change the shared function",
+                    "tasks": [{"title": "Update shared_fn", "likely_files": ["pkg/shared.py"]}]}
+            gaps = living_spec.grounding_gaps(plan, {}, root)
+            self.assertTrue(any("callers" in g["text"] for g in gaps), gaps)
+
+
+class GroundingGapsReachTheBuilderTests(unittest.TestCase):
+    GAPS = [
+        {"kind": "inspection", "material": True, "inspect": ["pkg/caller_a.py", "pkg/caller_b.py"],
+         "text": "Shared module 'pkg/shared.py' has 2 callers (pkg/caller_a.py, pkg/caller_b.py); inspect caller contracts."},
+        {"kind": "inspection", "material": False, "inspect": ["orchestrator/dates.py"],
+         "text": "Existing candidate(s) with matching functionality found (format_date (orchestrator/dates.py)); inspect before creating duplicates."},
+    ]
+
+    def job(self, gaps):
+        plan = {"summary": "Change shared_fn", "likely_files": ["pkg/shared.py"], "acceptance_criteria": ["Callers still work"]}
+        if gaps is not None:
+            plan["grounding_gaps"] = gaps
+        return {"job_id": "j-b", "type": "feature-plan", "title": "Change shared_fn", "plan": plan}
+
+    def test_unresolved_gaps_appear_in_the_brief_as_targeted_instructions(self):
+        import run_builder
+
+        brief = run_builder.make_brief(self.job(self.GAPS))
+        self.assertIn("## Check before building", brief)
+        self.assertIn("Before you change the behavior each one affects, read only what it names", brief)
+        self.assertIn("inspect caller contracts. (read: pkg/caller_a.py, pkg/caller_b.py)", brief)
+        # The hint is kept apart and told never to hold the task up.
+        material, _, hints = brief.partition("Hints:")
+        self.assertIn("callers", material)
+        self.assertNotIn("format_date", material)
+        self.assertIn("format_date", hints)
+        self.assertIn("Do not stop or ask a question for these", hints)
+        self.assertIn("Do not survey the repository", brief)
+
+    def test_a_plan_with_nothing_unresolved_adds_nothing(self):
+        import run_builder
+
+        for gaps in (None, []):
+            self.assertNotIn("Check before building", run_builder.make_brief(self.job(gaps)))
+
+    def test_the_actual_builder_prompt_carries_the_brief_with_the_gaps(self):
+        import run_builder
+
+        captured = {}
+
+        def fake_run_llm(model, prompt, **_kw):
+            captured["prompt"] = prompt
+            raise RuntimeError("stop after the prompt is built")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job_path = root / "j-b.json"
+            job = self.job(self.GAPS)
+            job_path.write_text(json.dumps(job), encoding="utf-8")
+            with patch.object(run_builder, "run_llm", side_effect=fake_run_llm), \
+                 patch.object(run_builder, "OUTPUT_DIR", root / "out"), \
+                 patch.object(run_builder, "ROOT", root), \
+                 patch.object(run_builder, "require_build_space"), \
+                 patch.object(run_builder, "resolve_builder_model", return_value="claude-opus-4-8"):
+                with self.assertRaises(RuntimeError):
+                    run_builder.run_builder(job_path)
+        prompt = captured["prompt"]
+        self.assertIn("## Check before building", prompt)
+        self.assertLess(prompt.index("### CURRENT TASK ###"), prompt.index("## Check before building"))
+        self.assertIn("(read: pkg/caller_a.py, pkg/caller_b.py)", prompt)
 
 
 if __name__ == "__main__":

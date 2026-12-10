@@ -2214,7 +2214,9 @@ def main(args_override: list[str] | None = None) -> None:
                 # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
                 plan.pop("grounding_gaps", None)
                 if grounding_gaps:
-                    plan["grounding_gaps"] = [g["text"] for g in grounding_gaps]
+                    plan["grounding_gaps"] = [
+                        {k: g[k] for k in ("kind", "text", "inspect", "material")} for g in grounding_gaps
+                    ]
                     unresolved_paths = [g["text"] for g in grounding_gaps if g["kind"] == "path"]
                     if unresolved_paths and not clarification:
                         clarification = (
