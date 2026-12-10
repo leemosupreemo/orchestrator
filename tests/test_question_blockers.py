@@ -78,7 +78,8 @@ class QuestionBlockerTests(unittest.TestCase):
         self.assertIn("if (s.question) {", app)
         # a dialog that can't load its data shows the error, so Answer never seems to do nothing
         self.assertIn("return Promise.resolve().then(() => dialogs[action](params)).catch((err) => toast(", app)
-        self.assertIn("job.summary?.question || job.job?.human_clarification_question", app)
+        # the question is the server's (review feedback the plan is revised for is not one), never the raw saved text
+        self.assertIn('job.summary?.question || ""', app)
         # opened anyway (an old page): Answer does the blocker's fix instead of asking
         self.assertIn("if (job.summary?.state?.blocker && fix) {", app)
         self.assertIn("act(next.action, { job: s.id, ...(next.params || {}) })", app)
