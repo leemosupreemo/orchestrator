@@ -821,6 +821,9 @@ def analyze_debug_loop_convergence(
             elif res.get("tests_ok") is True:
                 failing_counts.append(0)
     
+    # What the attempts themselves recorded: a summary with no failing-test list says nothing about progress.
+    attempt_counts, attempt_sets = list(failing_counts), list(failing_sets)
+
     if current_test_summary and current_test_summary.get("failing_tests") is not None:
         curr_fts = set(current_test_summary["failing_tests"])
         if not failing_sets or failing_sets[-1] != curr_fts:
@@ -855,7 +858,13 @@ def analyze_debug_loop_convergence(
     oscillation_detected = False
     oscillation_detail = ""
     rabbit_hole_kind: str | None = None
-    if len(hypotheses) >= 2:
+    # Coming back to a hypothesis is only a loop when it is not paying off: fewer failing tests (or a strictly smaller set
+    # of them) after the latest attempt means it is making progress, however it is worded.
+    improving = len(attempt_counts) >= 2 and (
+        attempt_counts[-1] < attempt_counts[-2]
+        or (len(attempt_sets) >= 2 and attempt_sets[-1] < attempt_sets[-2])
+    )
+    if len(hypotheses) >= 2 and not improving:
         latest_iter, latest_hyp = hypotheses[-1]
         for prev_iter, prev_h in hypotheses[:-1]:
             if not latest_hyp or len(latest_hyp) <= 10:
@@ -1063,6 +1072,44 @@ def stable_finding_key(text: str, explicit_id: str | None = None) -> str:
     if explicit_id and re.match(r"^(?:FR|NFR|AC|CR|REQ)-\d+$", str(explicit_id).strip(), re.I):
         return f"req:{str(explicit_id).strip().upper()}"
     return f"topic:{clean[:40].lower()}"
+
+
+MAX_STAGNATIONS = 6
+
+
+def record_stagnation(job: dict[str, Any], *, kind: str, reason: str, attempted: list[str] | None = None,
+                      files: list[str] | None = None) -> dict[str, Any]:
+    """Remember an approach that stopped making progress: why, what it kept repeating and which files it left.
+
+    It lives in the correction budget, which travels with the job across resumes, model fallbacks and computers, so a
+    later attempt is told what not to repeat and the history never restarts when the model changes."""
+    cb = _correction_budget(job)
+    entry = {
+        "kind": str(kind)[:40],
+        "reason": str(reason)[:300],
+        "attempted": [str(a)[:160] for a in (attempted or []) if str(a).strip()][:6],
+        "files": [str(f)[:200] for f in (files or []) if str(f).strip()][:10],
+    }
+    items = [x for x in (cb.get("stagnations") or []) if isinstance(x, dict)]
+    if entry not in items:
+        items.append(entry)
+    cb["stagnations"] = items[-MAX_STAGNATIONS:]
+    return entry
+
+
+def stagnation_brief(job: dict[str, Any]) -> str:
+    """The approaches that already stopped making progress, for the next attempt's instructions (empty when none)."""
+    items = [x for x in ((job.get("correction_budget") or {}).get("stagnations") or []) if isinstance(x, dict)] \
+        if isinstance(job, dict) else []
+    if not items:
+        return ""
+    lines = ["Earlier attempts at this job stopped because they were not making progress. Do not repeat them:"]
+    for item in items[-3:]:
+        said = str(item.get("reason") or "").strip()
+        tried = "; ".join(item.get("attempted") or [])
+        lines.append(f"- {said}" + (f" (kept repeating: {tried})" if tried else ""))
+    lines.append("Take a materially different approach, keep the work already done that is correct, and do not restart.")
+    return "\n".join(lines)
 
 
 def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
@@ -3837,28 +3884,68 @@ class LoopTroubleDetector:
 
         # Tracking
         self.upstream_errors: dict[str, int] = {}
-        self.recent_tool_targets: list[str] = []
+        # Operations since the agent last changed or resolved anything, as (kind, target). Cleared on every edit or
+        # resolved failure: re-reading a file after editing it is new work, not a loop.
+        self.recent_ops: list[tuple[str, str]] = []
         self.step_count: int = 0
         self.fired_duration_milestones: set[int] = set()
         self.fired_step_milestones: set[int] = set()
         self.fired_idle_milestones: set[int] = set()
         self.rabbit_hole_reason: str | None = None
+        self.resource_failure_reason: str | None = None
+        self._pending_run: dict[str, Any] | None = None   # a command that has started and not yet reported how it ended
+        self._results_seen = False                        # whether this stream reports results at all (Codex does)
+        self._last_run_ok: dict[str, bool] = {}
+        self._last_failure_count: int | None = None
 
     def reset(self, start_time: float | None = None) -> None:
         self.start_time = start_time if start_time is not None else time.monotonic()
         self.last_output_time = self.start_time
         self.last_notice_time.clear()
         self.upstream_errors.clear()
-        self.recent_tool_targets.clear()
+        self.recent_ops.clear()
         self.step_count = 0
         self.fired_duration_milestones.clear()
         self.fired_step_milestones.clear()
         self.fired_idle_milestones.clear()
         self.rabbit_hole_reason = None
+        self.resource_failure_reason = None
+        self._pending_run = None
+        self._results_seen = False
+        self._last_run_ok.clear()
+        self._last_failure_count = None
 
     def should_stop_rabbit_hole(self) -> str | None:
-        """Return a non-empty reason when intra-run thrashing is severe enough to abort immediately."""
+        """Return a non-empty reason when the agent is repeating equivalent work with nothing changing, severe enough to abort."""
         return self.rabbit_hole_reason
+
+    def should_stop_resource_failure(self) -> str | None:
+        """A reason when the provider keeps failing (overload, rate limits, dropped connections). That is the provider's
+        problem, not a reasoning loop: it goes to model fallback and never counts as the agent's stagnation."""
+        return self.resource_failure_reason
+
+    def stagnation_evidence(self) -> dict[str, Any] | None:
+        """What a stopped rabbit hole looked like: why, and the operations repeated, for the next attempt's handoff."""
+        if not self.rabbit_hole_reason:
+            return None
+        attempted = list(dict.fromkeys(
+            f"{'ran' if kind == 'run' else 'read'} {target}" for kind, target in self.recent_ops
+        ))
+        return {"reason": self.rabbit_hole_reason, "attempted": attempted[-6:]}
+
+    _RESULT_RE = re.compile(r"^(?:(succeeded)|exited\s+(\d+))\s+in\s+[\d.]+\s*m?s\b", re.I)
+    _MUTATING_CMD = re.compile(
+        r"(?:^|[\s;&|])(?:sed\s+-i|perl\s+-pi|git\s+(?:apply|checkout|restore|reset|stash|commit|merge|rebase|cherry-pick)"
+        r"|mv|cp|rm|patch|tee|touch)\b|(?<![0-9&])>>?(?!&)\s*\S"
+    )
+    _FAILURES_RE = re.compile(r"(\d+)\s+failed\b|failures=(\d+)|(\d+)\s+failures?\b", re.I)
+
+    def _progress(self) -> None:
+        """Something changed or got resolved: what was repeated before it no longer counts toward a loop."""
+        self.recent_ops.clear()
+
+    def _changed_workspace(self) -> None:
+        self._progress()
 
     def _should_notify(self, key: str, cooldown: float = 45.0, now: float | None = None) -> bool:
         current_time = now if now is not None else time.monotonic()
@@ -3900,8 +3987,8 @@ class LoopTroubleDetector:
             err_type, err_detail = upstream_match
             self.upstream_errors[err_type] = self.upstream_errors.get(err_type, 0) + 1
             count = self.upstream_errors[err_type]
-            if count >= 5 and not self.rabbit_hole_reason:
-                self.rabbit_hole_reason = f"repeated upstream API error ({err_type}, {count}x)"
+            if count >= 5 and not self.resource_failure_reason:
+                self.resource_failure_reason = f"repeated upstream API error ({err_type}, {count}x)"
 
             # Notify on 2nd occurrence or if 1st severe error and cooldown permits
             if (count >= 2 or "overloaded" in err_type.lower() or "502" in err_type) and self._should_notify(f"upstream_{err_type}", cooldown=35.0, now=current_time):
@@ -3911,52 +3998,45 @@ class LoopTroubleDetector:
                 )
                 notices.append(notice)
 
-        # 2. Detect Tool Calls & Repetitive Action Loops
+        # 2. How a command ended, and test results: confirmed outcomes, not starts or narration.
+        if (res := self._RESULT_RE.match(clean)) and self._pending_run is not None:
+            self._results_seen = True
+            run, self._pending_run = self._pending_run, None
+            ok = bool(res.group(1))
+            if run["counted"]:
+                pass  # counted when it started, before this stream was known to report results
+            else:
+                notices.extend(self._count_op("run", run["target"], current_time))
+            if ok and self._last_run_ok.get(run["target"]) is False:
+                self._progress()   # it failed before and passes now: a resolved failure
+            self._last_run_ok[run["target"]] = ok
+            if ok and run["mutates"]:
+                self._changed_workspace()
+            return notices
+        if (m := self._FAILURES_RE.search(clean)):
+            count = int(next(g for g in m.groups() if g is not None))
+            if self._last_failure_count is not None and count < self._last_failure_count:
+                self._progress()   # fewer failing tests than before
+            self._last_failure_count = count
+
+        # 3. Detect Tool Calls & Repetitive Action Loops
         step_label = extract_step_from_line(clean)
         if step_label:
             self.step_count += 1
-
-            # Extract target identifier (file or command)
             target = self._extract_tool_target(clean, step_label)
             if target:
-                self.recent_tool_targets.append(target)
-                if len(self.recent_tool_targets) > 16:
-                    self.recent_tool_targets.pop(0)
-
-                # Check for repetition of same target (e.g. >= 4 times in recent window)
-                target_occurrences = self.recent_tool_targets.count(target)
-                consecutive = 0
-                for t in reversed(self.recent_tool_targets):
-                    if t == target:
-                        consecutive += 1
-                    else:
-                        break
-                if consecutive >= 5 and not self.rabbit_hole_reason:
-                    self.rabbit_hole_reason = f"repeated identical tool target '{target}' ({consecutive}x consecutively)"
-                elif target_occurrences >= 7 and not self.rabbit_hole_reason:
-                    self.rabbit_hole_reason = f"tool thrashing on '{target}' ({target_occurrences}x in last 16 calls)"
-
-                if target_occurrences >= 4 and self._should_notify(f"loop_target_{target}", cooldown=45.0, now=current_time):
-                    notice = (
-                        f"\033[1;93m⚠️  [Loop Notice] Potential tool loop detected: Repeatedly accessing '{target}' ({target_occurrences} times).\033[0m\n"
-                        f"\033[96m   👉 If the AI agent is looping without making progress, press Ctrl-C to abort and provide guidance or switch models.\033[0m"
-                    )
-                    notices.append(notice)
-
-                # Check for ping-pong alternating pattern (A, B, A, B, A, B)
-                if len(self.recent_tool_targets) >= 6:
-                    r = self.recent_tool_targets[-6:]
-                    if r[0] == r[2] == r[4] and r[1] == r[3] == r[5] and r[0] != r[1]:
-                        if len(self.recent_tool_targets) >= 8:
-                            r8 = self.recent_tool_targets[-8:]
-                            if r8[0] == r8[2] == r8[4] == r8[6] and r8[1] == r8[3] == r8[5] == r8[7] and r8[0] != r8[1] and not self.rabbit_hole_reason:
-                                self.rabbit_hole_reason = f"alternating ping-pong loop between '{r8[0]}' and '{r8[1]}'"
-                        if self._should_notify(f"pingpong_{r[0]}_{r[1]}", cooldown=45.0, now=current_time):
-                            notice = (
-                                f"\033[1;93m⚠️  [Loop Notice] Alternating ping-pong loop detected between '{r[0]}' and '{r[1]}'.\033[0m\n"
-                                f"\033[96m   👉 If the agent is cycling between files without resolution, press Ctrl-C to abort.\033[0m"
-                            )
-                            notices.append(notice)
+                if step_label.startswith("Running: "):
+                    self._pending_run = {
+                        "target": target,
+                        "mutates": bool(self._MUTATING_CMD.search(target)),
+                        "counted": not self._results_seen,
+                    }
+                    if not self._results_seen:   # this stream has shown no results: the start is all there is to go on
+                        notices.extend(self._count_op("run", target, current_time))
+                elif self._is_edit(step_label, clean):
+                    self._changed_workspace()   # an edit changes what every later read or run will see
+                else:
+                    notices.extend(self._count_op("read", target, current_time))
 
             # Check step milestones (15, 25, 40, 60, 80, 100)
             for threshold in [15, 25, 40, 60, 80, 100]:
@@ -3970,6 +4050,54 @@ class LoopTroubleDetector:
                         notices.append(notice)
                         break
 
+        return notices
+
+    @staticmethod
+    def _is_edit(step_label: str, line: str) -> bool:
+        if step_label.startswith(("Editing ", "Writing ")):
+            return True
+        if step_label.startswith(("Reading ", "Compiling ", "Running: ")):
+            return False
+        return bool(re.search(r"\b(?:Edit|Write|Patch|replace_file_content|edit_file|apply_patch)\b", line))
+
+    def _count_op(self, kind: str, target: str, current_time: float) -> list[str]:
+        """Count one completed read or command and say whether it makes a loop. Edits are never counted here: they change
+        the workspace, which is progress of its own."""
+        notices: list[str] = []
+        key = (kind, target)
+        self.recent_ops.append(key)
+        if len(self.recent_ops) > 16:
+            self.recent_ops.pop(0)
+        occurrences = self.recent_ops.count(key)
+        consecutive = 0
+        for op in reversed(self.recent_ops):
+            if op != key:
+                break
+            consecutive += 1
+        if consecutive >= 5 and not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = f"repeated identical tool target '{target}' ({consecutive}x consecutively, nothing changed in between)"
+        elif occurrences >= 7 and not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = f"tool thrashing on '{target}' ({occurrences}x in last 16 calls, nothing changed in between)"
+
+        if occurrences >= 4 and self._should_notify(f"loop_target_{target}", cooldown=45.0, now=current_time):
+            notices.append(
+                f"\033[1;93m⚠️  [Loop Notice] Potential tool loop detected: Repeatedly accessing '{target}' ({occurrences} times).\033[0m\n"
+                f"\033[96m   👉 If the AI agent is looping without making progress, press Ctrl-C to abort and provide guidance or switch models.\033[0m"
+            )
+
+        # Alternating A, B, A, B with nothing changed between them
+        if len(self.recent_ops) >= 6:
+            r = self.recent_ops[-6:]
+            if r[0] == r[2] == r[4] and r[1] == r[3] == r[5] and r[0] != r[1]:
+                if len(self.recent_ops) >= 8:
+                    r8 = self.recent_ops[-8:]
+                    if r8[0] == r8[2] == r8[4] == r8[6] and r8[1] == r8[3] == r8[5] == r8[7] and r8[0] != r8[1] and not self.rabbit_hole_reason:
+                        self.rabbit_hole_reason = f"alternating ping-pong loop between '{r8[0][1]}' and '{r8[1][1]}'"
+                if self._should_notify(f"pingpong_{r[0][1]}_{r[1][1]}", cooldown=45.0, now=current_time):
+                    notices.append(
+                        f"\033[1;93m⚠️  [Loop Notice] Alternating ping-pong loop detected between '{r[0][1]}' and '{r[1][1]}'.\033[0m\n"
+                        f"\033[96m   👉 If the agent is cycling between files without resolution, press Ctrl-C to abort.\033[0m"
+                    )
         return notices
 
     def _match_upstream_error(self, line: str) -> tuple[str, str] | None:

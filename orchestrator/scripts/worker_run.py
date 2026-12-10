@@ -806,6 +806,41 @@ def print_clarification_report(job: dict, question: Optional[str] = None) -> Non
     print("=" * box_width + "\n")
 
 
+def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reason: str, attempted: list[str] | None = None,
+                    files: list[str] | None = None, instructions: str, **baseline) -> bool:
+    """Respond to work that has stopped making progress: record it, then try a materially different approach.
+
+    The finding goes into the correction budget (it travels with the job), and the change of approach spends the one
+    strategy-pivot allowance. True when a new approach was started (the caller returns); False when the allowance is used
+    up: the job is then stopped incomplete with an explanation, and nothing retries it automatically."""
+    from orchestrator import experience_loop, rabbit_hole
+    from common import can_attempt_correction, record_stagnation, start_correction_attempt
+    job["rabbit_hole_kind"] = kind
+    record_stagnation(job, kind=kind, reason=reason, attempted=attempted, files=files)
+    can_pivot, _why = can_attempt_correction(job, kind="strategy_pivot")
+    if can_pivot:
+        start_correction_attempt(job, kind="strategy_pivot", **baseline)
+        job["correction_budget"]["strategy_pivot_used"] = True   # this change of approach is the one allowed
+        write_json(job_path, job)
+        print(f"\n🛑  {rabbit_hole.CHANGING_APPROACH} ({reason})", flush=True)
+        trigger_followup_iteration(job_path, job, rabbit_hole.pivot_prompt(job, instructions))
+        return True
+    job["status"] = "human-needed"
+    job["verification_state"] = "unverified"
+    job["last_error"] = rabbit_hole.exhaustion_message(job, reason)
+    job["completion_summary"] = "Incomplete — stopped because the work wasn't making progress."
+    job["worker_pid"] = None
+    job["updated_at"] = now_iso()
+    try:
+        experience_loop.record_failure_lesson(ROOT, job, kind=kind, reason=reason, files=files, now_iso=now_iso())
+    except Exception:
+        pass
+    write_json(job_path, job)
+    update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+    print(f"\n⏸️  {job['last_error']}", flush=True)
+    return False
+
+
 def trigger_followup_iteration(job_path: Path, job: dict, feedback: str) -> None:
     recent_log = find_latest_runtime_log(job.get("job_id"))
     log_paths = job.get("last_manual_log_paths", [])
@@ -1784,6 +1819,15 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         update_issue_status(issue_number, "status:human-needed", ["status:executing"])
                         send_notifications(job, "Job Paused: a task grew past its plan", f"{said}\nTitle: {job['title']}")
                         return
+                    if i < len(tasks) - 1:
+                        # Everything the job has changed since it started, committed or not, against its approved plan.
+                        from orchestrator import rabbit_hole as _rabbit_hole
+                        runaway = _rabbit_hole.check_workspace_scope_runaway(ROOT, job)
+                        if runaway.get("detected"):
+                            change_approach(job_path, job, issue_number, kind=runaway.get("kind") or "scope_runaway",
+                                            reason=runaway["reason"], files=runaway.get("unplanned_files"),
+                                            instructions=runaway["trim_prompt"])
+                            return
                     if i < len(tasks) - 1 and supervise_code_health(job_path, job, i, tasks, base_branch, issue_number):
                         return
                 elif build_ok and test_ok:
@@ -2407,35 +2451,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             from orchestrator import rabbit_hole as _rabbit_hole
             scope_runaway = _rabbit_hole.check_workspace_scope_runaway(ROOT, job)
             if scope_runaway.get("detected"):
-                job["rabbit_hole_kind"] = scope_runaway.get("kind") or "scope_runaway"
-                can_pivot, _pivot_why = can_attempt_correction(job, kind="strategy_pivot")
-                if can_pivot:
-                    start_correction_attempt(
-                        job, kind="strategy_pivot", unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
-                    )
-                    write_json(job_path, job)
-                    print(f"\n🛑  Rabbit hole detected ({scope_runaway['reason']}). Pivoting to trim back to plan...")
-                    trigger_followup_iteration(
-                        job_path, job,
-                        f"{scope_runaway['trim_prompt']}\n\nReviewer feedback:\n{review_outcome.get('feedback') or ''}".strip(),
-                    )
-                    return
-                job["status"] = "human-needed"
-                job["last_error"] = f"Stopped rabbit hole (scope runaway): {scope_runaway['reason']}"
-                job["worker_pid"] = None
-                job["updated_at"] = now_iso()
-                try:
-                    from orchestrator import experience_loop
-                    experience_loop.record_failure_lesson(
-                        ROOT, job, kind="scope_runaway",
-                        reason=scope_runaway["reason"],
-                        files=scope_runaway.get("unplanned_files"),
-                        now_iso=now_iso(),
-                    )
-                except Exception:
-                    pass
-                write_json(job_path, job)
-                update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+                change_approach(
+                    job_path, job, issue_number, kind=scope_runaway.get("kind") or "scope_runaway",
+                    reason=scope_runaway["reason"], files=scope_runaway.get("unplanned_files"),
+                    instructions=f"{scope_runaway['trim_prompt']}\n\nReviewer feedback:\n{review_outcome.get('feedback') or ''}".strip(),
+                    unmet_ids=unmet_ids, blocking_ids=blocking_ids, verified_ids=verified_ids,
+                )
                 return
             can_fix, fix_reason = can_attempt_correction(job, kind="implementation")
             if can_fix:
@@ -2622,6 +2643,19 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         print(f"\n" + "!"*60)
         print(f"❌ CRITICAL ERROR during execution: {e}")
         print("!"*60 + "\n")
+
+        # Every model stopped in a rabbit hole: the work isn't progressing, which is not a provider problem. Try a
+        # materially different approach once; after that stop incomplete.
+        from orchestrator import rabbit_hole as _rabbit_hole
+        stagnation = None if blockers.detect(f"{e}\n{getattr(e, 'stderr', '') or ''}") else _rabbit_hole.stagnation_from_error(str(e))
+        if stagnation:
+            if change_approach(
+                job_path, job, issue_number, kind="stagnation", reason=stagnation["reason"], attempted=stagnation["attempted"],
+                instructions="The previous attempt kept repeating the same steps without anything changing.",
+            ):
+                return
+            send_notifications(job, "Job Paused: not making progress", f"{job['last_error']}\nTitle: {job['title']}")
+            return
 
         # Mark as human-needed so it's obvious in the console
         job["status"] = "human-needed"

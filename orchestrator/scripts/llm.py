@@ -64,14 +64,24 @@ class LLMTimeoutError(RuntimeError):
 
 class LLMRabbitHoleError(RuntimeError):
     """Raised when an LLM subprocess is stopped early due to a detected rabbit-hole loop."""
-    def __init__(self, model: str, reason: str, duration: float, input_chars: int, output_chars: int, last_milestone: str):
+    def __init__(self, model: str, reason: str, duration: float, input_chars: int, output_chars: int, last_milestone: str,
+                 attempted: list[str] | None = None):
         self.model = model
         self.reason = reason
         self.duration = duration
         self.input_chars = input_chars
         self.output_chars = output_chars
         self.last_milestone = last_milestone
+        self.attempted = list(attempted or [])   # the operations it kept repeating: the next attempt must not
         super().__init__(f"{model} stopped in rabbit hole: {reason}")
+
+    @property
+    def failed_approach(self) -> str:
+        """The reason recorded in the handoff: why it stopped and what it was repeating."""
+        said = f"rabbit hole: {self.reason}"
+        if self.attempted:
+            said += "; kept repeating: " + ", ".join(self.attempted[-3:])
+        return said[:300]
 
 # For backward compatibility with scripts that still expect these
 all_m = get_all_models()
@@ -682,6 +692,9 @@ def build_handoff(
             lines.append("Failed approaches (do not repeat):")
             for mid, reason in all_errors[1:][-3:]:
                 lines.append(f"- {mid}: {reason}")
+        if any(str(reason).startswith("rabbit hole:") for _mid, reason in all_errors):
+            lines.append("That attempt was stopped because it kept repeating steps without anything changing. Do not repeat "
+                         "those steps: take a materially different approach, and keep the work already done that is correct.")
     elif not independent_review and cp.get("last_success_model"):
         lines.append(f"Continuing from prior {cp.get('last_success_role') or 'stage'} work by {cp['last_success_model']}.")
 
@@ -1417,7 +1430,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             continue
         except LLMRabbitHoleError as exc:
             report("error")
-            attempt_errors.append((current_model, f"rabbit hole: {exc.reason}"))
+            attempt_errors.append((current_model, exc.failed_approach))
             _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             if on_chunk:
                 on_chunk(None)
@@ -1898,7 +1911,15 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             raise LLMRabbitHoleError(
                 model=model, reason=rabbit_reason, duration=time.monotonic() - start_time,
                 input_chars=prompt_chars, output_chars=len(full_stdout), last_milestone=last_milestone,
+                attempted=(detector.stagnation_evidence() or {}).get("attempted"),
             )
+        resource_reason = detector.should_stop_resource_failure()
+        if resource_reason:
+            # The provider is failing, not the agent looping: an ordinary provider error, so model fallback handles it
+            # and it never counts as the work's stagnation.
+            indicator.clear()
+            stop_call()
+            raise RuntimeError(f"{model} failed: {resource_reason}")
         if from_stdout:
             stdout_chunks.append(line)
             s_out = line.strip()
