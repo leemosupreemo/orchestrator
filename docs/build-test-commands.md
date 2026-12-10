@@ -74,6 +74,32 @@ For files attached to a new job (uploads and the project's own documents), run:
 python3 -m unittest tests.test_job_context_files tests.test_new_job_form
 ```
 
+For context prioritization and budgeting, including fallback and correction paths, run:
+
+```bash
+python3 -m unittest tests.test_context_budgeting
+```
+
+For original intent preservation through planning, approved amendments, correction, delegation and final verification, run:
+
+```bash
+python3 -m unittest tests.test_intent_preservation
+```
+
+For verification integrity and completion judgment (current evidence, manual and automatic completion paths, optional findings and bounded corrective review), run:
+
+```bash
+python3 -m unittest tests.test_evidence_completion_convergence tests.test_worker_run tests.test_corrective_routing
+```
+
+For learning from unsuccessful jobs (observations, verified recovery and remedies, lesson identity, synchronization, model routing and execution measures), run:
+
+```bash
+python3 -m unittest tests.test_experience_loop_lessons tests.test_job_sync tests.test_model_stats tests.test_execution_measures tests.test_adaptive_planning tests.test_worker_run tests.test_rabbit_hole tests.test_corrective_routing
+```
+
+See the [nine reliability safeguards](ai-workflow.md#ai-reliability-and-quality-safeguards) and [test matrix](test-matrix.md) for the behavior each focused suite is intended to validate. A documented command is not a recorded passing test result.
+
 For grounded discovery (current tool observations, stale-evidence invalidation, caller and reuse checks, proportional scans), run:
 
 ```bash
