@@ -6370,3 +6370,4 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 .ask-ai-error-details { min-width: 0; max-width: 100%; }
 .ask-ai-error-details summary { cursor: pointer; }
 .ask-ai-error-details .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-2); }
+.job-yolo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }

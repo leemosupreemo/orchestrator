@@ -10858,6 +10858,17 @@ class UIHandler(BaseHTTPRequestHandler):
                 _sync_snapshot_async(root)
                 self.server.wake_state_sync()
             self._json({"moved": moved_now})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "yolo":
+            # One job's YOLO switch (jobs/yolo-all is every in-progress job). It takes effect at the job's next step; nothing is
+            # started, stopped or answered by changing it.
+            self._require_owner("change YOLO mode for a job")
+            on = self._body().get("on")
+            if not isinstance(on, bool):
+                raise UIError("on must be true or false.")
+            job_path = resolve_job_path(root, parts[1])  # an archived job isn't found: it doesn't run
+            record = update_job_file(job_path, lambda cur: {**cur, "yolo": on, "is_yolo": on} if cur else cur)
+            self._audit("job_yolo_changed", job=parts[1], on=on)
+            self._json({"id": parts[1], "yolo": bool(record and (record.get("yolo") or record.get("is_yolo")))})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "scope":
             job_path = resolve_job_path(root, parts[1])
             body = self._body()

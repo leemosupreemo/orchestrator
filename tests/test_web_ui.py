@@ -7002,6 +7002,33 @@ class YoloAllTests(ServerTestCase):
             _, data = self.post("/api/jobs/yolo-all")
         self.assertEqual((started, data), ([], {"started": [], "switched": [], "failed": []}))
 
+    def test_one_job_has_its_own_switch_that_starts_and_stops_nothing(self):
+        self.write("waiting", "human-needed", yolo=True, is_yolo=True)
+        self.write("other", "scheduled")
+        started, patcher = self.launcher()
+        with patcher:
+            res, data = self.post("/api/jobs/waiting/yolo", {"on": False})
+            self.assertEqual((res.status, data), (200, {"id": "waiting", "yolo": False}))
+            self.assertFalse(self.read("waiting")["yolo"] or self.read("waiting")["is_yolo"])  # both spellings, as the worker reads
+            _, data = self.post("/api/jobs/waiting/yolo", {"on": True})
+        self.assertTrue(data["yolo"] and self.read("waiting")["is_yolo"])
+        self.assertEqual(started, [])
+        self.assertNotIn("yolo", self.read("other"))  # only that job
+        detail = self.request("GET", "/api/jobs/waiting", headers=UI_HEADERS)[1]
+        self.assertTrue(detail["summary"]["yolo"])  # what the job page shows
+
+    def test_the_one_job_switch_refuses_bad_input_a_missing_job_an_archived_one_and_a_request_without_the_header(self):
+        self.write("job", "scheduled")
+        self.assertEqual(self.request("POST", "/api/jobs/job/yolo", {"on": True})[0].status, 403)
+        self.assertEqual(self.post("/api/jobs/job/yolo", {"on": "yes"})[0].status, 400)
+        self.assertEqual(self.post("/api/jobs/job/yolo", {})[0].status, 400)
+        self.assertEqual(self.post("/api/jobs/nope/yolo", {"on": True})[0].status, 404)
+        archive = ui.jobs_dir(self.root) / "archive"
+        archive.mkdir(parents=True, exist_ok=True)
+        (archive / "old.json").write_text(json.dumps({"job_id": "old", "title": "Old", "type": "feature", "status": "completed"}))
+        self.assertEqual(self.post("/api/jobs/old/yolo", {"on": True})[0].status, 404)  # archived: not found, it does not run
+        self.assertNotIn("yolo", self.read("job"))
+
     def test_turning_it_off_turns_yolo_off_for_in_progress_jobs_and_starts_nothing(self):
         self.write("queued", "scheduled", yolo=True, is_yolo=True)
         self.write("building", "executing", worker_pid=os.getpid(), is_yolo=True)

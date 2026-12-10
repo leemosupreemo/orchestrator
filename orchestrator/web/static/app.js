@@ -8935,6 +8935,14 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
       ${bottomSteps.map((item, pos) => `${renderStepBtn(item)}${pos < bottomSteps.length - 1 ? `<span class="job-oval-arrow is-left ${stepArrowTone(bottomSteps[pos + 1])}" aria-hidden="true">${bottomArrowSvg}</span>` : ""}`).join("")}
     </div>
   </div>`;
+  // This job's own YOLO switch. Shown for any job that can still run; only the owner of a job kept on this computer changes it.
+  const jobYoloOn = Boolean(s.yolo || job.yolo || job.is_yolo);
+  const jobYoloWhy = data.remote ? "Continue on this computer to change this job"
+    : state.you?.role === "member" ? "Only an owner can change this" : "";
+  const jobYoloHtml = s.archived || status === "completed" || status === "archived" ? "" : `<div class="job-yolo">
+    <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(s.id)}"${jobYoloOn ? " checked" : ""}${jobYoloWhy ? ` disabled data-why="${esc(jobYoloWhy)}"` : ""}><span>YOLO</span></label>
+    <span class="muted t-secondary job-yolo-note" data-job-yolo-note>${jobYoloOn ? "On: this job doesn't stop for review or confirmations." : "Off: this job stops for your review and decisions."}</span>
+  </div>`;
   const machineDiskFreeGb = typeof state?.disk_free_bytes === "number" && Number.isFinite(state.disk_free_bytes)
     ? (state.disk_free_bytes / (1024 ** 3)).toFixed(1)
     : "";
@@ -8970,6 +8978,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     actions: jobHeaderActions(summary, links, { canSplinter, planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       abilities: aiAbilities.highlights }),
     html: `<div class="job-layout"><div class="job-top">
+      ${jobYoloHtml}
       ${isAutoImprove ? `
         <div class="banner info improve-banner mb-16 row align-center justify-between">
           <div class="row align-center gap-8">
@@ -9154,6 +9163,16 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
       </div></div>
     `,
     after: () => {
+      view.querySelectorAll("[data-job-yolo]").forEach((input) => input.addEventListener("change", async () => {
+        const on = input.checked, note = input.closest(".job-yolo")?.querySelector("[data-job-yolo-note]");
+        input.disabled = true;
+        try {
+          await api(`jobs/${encodeURIComponent(input.dataset.jobYolo)}/yolo`, { method: "POST", body: { on } });
+          if (note) note.textContent = on ? "On: this job doesn't stop for review or confirmations." : "Off: this job stops for your review and decisions.";
+          toast(on ? "YOLO on: it builds on without stopping, from its next step." : "YOLO off: it stops for review and confirmations from its next step.");
+        } catch (err) { input.checked = !on; toast(err.message, true); }
+        input.disabled = false;
+      }));
       hydrateAuthImages(); // the UX and design check's screenshots
       wireImagePreviews(view);
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
