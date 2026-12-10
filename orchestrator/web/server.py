@@ -1203,7 +1203,7 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
     from orchestrator import architect_recovery
     # YOLO's note about a review it couldn't clear, or an AI it couldn't reach, is saved as the job's question, but it asks
     # for no decision: retrying the plan is the way on (the branch for an actionable review below).
-    asks_person = bool(job.get("human_clarification_question")) and not architect_recovery.retryable_stop(verification)
+    asks_person = bool(job.get("human_clarification_question")) and not architect_recovery.review_feedback_only(job)
     if asks_person or _verification_requires_human(verification):
         return "answer", (params or None)
     from orchestrator import blockers as _blockers
@@ -1496,6 +1496,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         else:
             prog = ""
         saved_note = "Saved work is available when you resume." if has_saved else "Resume when you're ready to continue."
+        from orchestrator import architect_recovery
+        if resume_action == "revise" and (architect_recovery.review_feedback_only(job)
+                                          or architect_recovery.retryable_stop(job.get("verification"))):
+            # what is open is the plan's review, not a question: resuming revises the plan, with nothing for you to answer
+            prog, saved_note = "", "Work is saved. Resuming revises the plan to address the remaining review concerns."
         res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=resume_params)
         res["paused_by_user"] = paused_meta
         return res
@@ -1942,6 +1947,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
     tasks = job_task_list(job)
     completed = job.get("completed_tasks") or job.get("completed_task_indices") or []
     kind = job.get("type") or job.get("job_type")
+    from orchestrator import architect_recovery
     issue_num = job.get("issue_number")
     job_id = job.get("job_id") or path.stem
     display_id = f"#{issue_num} ({job_id})" if issue_num else str(job_id)
@@ -1976,7 +1982,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "issue_number": issue_num,
         "pr_number": job.get("pr_number"),
         "question": (
-            job.get("human_clarification_question")
+            (None if architect_recovery.review_feedback_only(job) else job.get("human_clarification_question"))  # review feedback isn't a question
             or next((str(f.get("summary") or "").strip() for f in ((job.get("verification") or {}).get("findings") or [])
                      if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()), None)
         ) if job.get("status") == "human-needed"
@@ -9335,7 +9341,9 @@ class UIServer(ThreadingHTTPServer):
             paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
             manual_pause_after_blocker = bool(paused_meta and float(paused_meta.get("at") or 0) > _blocker_timestamp(blocker))
             verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
-            needs_human = bool(job.get("human_clarification_question") or _verification_requires_human(verification))
+            from orchestrator import architect_recovery
+            needs_human = bool((job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job))
+                               or _verification_requires_human(verification))
             has_prereq = bool(blockers.unresolved_external_prerequisites(job, root))
             if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \

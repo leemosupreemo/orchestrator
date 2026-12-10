@@ -168,6 +168,32 @@ def retryable_stop(verification: dict[str, Any] | None) -> str:
     return stopped if stopped in RETRYABLE_STOPS else ""
 
 
+def review_feedback_only(job: dict[str, Any]) -> bool:
+    """True when the job's saved "question" is only the architect's review feedback, which the plan is revised for, and nothing
+    the person has to decide. This is the one gate every place that would ask the person goes through (the job page's question
+    and its count, Resume, the run summary, the automatic resume): a job that needs more work is not a job that needs a person.
+
+    A person is needed for: a decision the architect could not settle (a `human_decision` finding, or prose that asks for the
+    user), a plan that would silently change approved requirements or break what the job it belongs to rules out, conflicting
+    requirements, and anything not raised by the architect at all (the scope check, the builder, a debugger). Exhausted retries
+    alone are not a decision. Works on a job saved before this gate existed: it reads what the job recorded, not how it was worded.
+    """
+    if not str(job.get("human_clarification_question") or "").strip():
+        return False
+    if str(job.get("clarification_asker") or "") != "architect":
+        return False
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+    if verification.get("status") not in ("rejected", "concerns"):
+        return False
+    if verification.get("needs_human_decision") or classify_findings(verification)[DECISION]:
+        return False
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    risk = job.get("risk_assessment") if isinstance(job.get("risk_assessment"), dict) else {}
+    if plan.get("replan_violations") or plan.get("lineage_violations") or risk.get("conflicts") or risk.get("behavior") == "stop_conflict":
+        return False
+    return True
+
+
 def _bullets(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items)
 

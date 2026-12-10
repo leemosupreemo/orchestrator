@@ -1196,9 +1196,16 @@ const dialogs = {
       const fixParams = { job: params.job, ...(fix.params || {}) };
       return dialogs[fix.action] ? dialogs[fix.action](fixParams) : runAction(fix.action, fixParams);
     }
-    const question = job.summary?.question || job.job?.human_clarification_question || "";
+    const question = job.summary?.question || "";  // the server's: review feedback the plan is revised for is not a question
+    if (!question && fix && fix.action !== "answer") { // nothing to decide: the way on is the job's own next step (Retry planning, Fix plan)
+      const fixParams = { job: params.job, ...(fix.params || {}) };
+      return dialogs[fix.action] ? dialogs[fix.action](fixParams) : runAction(fix.action, fixParams);
+    }
+    if (!question) { toast("This job isn't waiting for an answer."); return; }
+    const yolo = Boolean(job.job?.yolo || job.job?.is_yolo);
     const asker = job.job?.clarification_asker || (String(job.job?.last_error || "").startsWith("Builder clarification needed") ? "builder" : String(job.job?.last_error || "").startsWith("Debugger clarification needed") ? "debugger" : "planner");
     const next = asker === "debugger" ? "The fix attempt resumes with your answer." // job_actions.answer: only the others re-plan
+      : yolo ? "The job is re-planned with your answer and carries on by itself (YOLO)."
       : "The job is re-planned with your answer; you'll approve the new plan before anything is built.";
     const values = await formDialog(`Answer the ${asker}`, `
       <p class="question">${esc(question)}</p>
@@ -1208,12 +1215,14 @@ const dialogs = {
   },
   async revise(params) {
     if (params?.change) return runAction("revise", { job: params.job, change: params.change }); // a fix that already knows what to say (blocker_fix)
+    let yoloJob = false;
+    try { const j = params?.job ? await api(`jobs/${encodeURIComponent(params.job)}`) : null; yoloJob = Boolean(j?.job?.yolo || j?.job?.is_yolo); } catch (_e) { /* the hint below falls back to the manual wording */ }
     const values = await formDialog("Revise plan", `
       <label class="field"><span>What should change?</span>
         <textarea name="change" required placeholder="e.g. Keep the layout, but show retry details in the failed state"></textarea></label>
       <label class="field"><span>Where does it apply? <span class="muted">(optional)</span></span><input type="text" name="where" placeholder="screen, file or flow"></label>
       <label class="field"><span>Done when <span class="muted">(optional)</span></span><input type="text" name="done_when" placeholder="acceptance criteria"></label>
-      <small class="hint-text">The job is re-planned with this; you approve the new plan before anything is built.</small>`, "Re-plan");
+      <small class="hint-text">${yoloJob ? "The job is re-planned with this and carries on by itself (YOLO)." : "The job is re-planned with this; you approve the new plan before anything is built."}</small>`, "Re-plan");
     if (values?.change.trim()) runAction("revise", { job: params.job, change: values.change, where: values.where, done_when: values.done_when });
   },
   async git_new_branch() {
@@ -8510,7 +8519,8 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
       primary: nextAction === "debug" && !signIn && !diskBlocked,
       hint: "Nothing is running. Leave blank to let the AI try again, or add notes to guide the next fix." }
     : ["planned", "designing", "scheduled"].includes(status) ? { mode: "revise", button: "Re-plan", required: true,
-      hint: "Re-plans the job with this; you approve the new plan before anything is built." }
+      hint: (s.yolo || job.yolo || job.is_yolo) ? "Re-plans the job with this and carries on by itself (YOLO)."
+        : "Re-plans the job with this; you approve the new plan before anything is built." }
     : null;
   const steerHtml = steer ? `<form class="job-steer" id="job-steer" data-mode="${steer.mode}">
       <label class="sr-only" for="job-steer-text">Tell the AI what to change</label>

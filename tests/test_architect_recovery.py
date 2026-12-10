@@ -220,6 +220,86 @@ class JobPageCardTests(unittest.TestCase):
         self.assertEqual((kept["options"], kept["recommendation"], kept["consequences"]), (["a", "b"], "a", "x"))
 
 
+class ReviewFeedbackGateTests(unittest.TestCase):
+    """A job that needs more work is not a job that needs a person. One gate, `review_feedback_only`, decides, and every place
+    that would ask goes through it."""
+
+    def paused_job(self, **extra):
+        """A job as the old code left it: the architect's concerns saved as its question, and the person had pressed Stop."""
+        return {"job_id": "j-1", "status": "human-needed", "title": "Fix CamelotHills", "yolo": True, "verification_required": True,
+                "verification": {"status": "concerns", "round": 2, "comments": "Tighten the acceptance criteria.",
+                                 "findings": [finding("F-1", "Task 2 acceptance criteria keep stale evidence claims.")]},
+                "human_clarification_question": "The Senior Architect still raised concerns after one revision: Tighten the criteria. "
+                                                "Approve to go ahead with this plan as it is, or Revise it.",
+                "clarification_asker": "architect", "plan": {"tasks": [{"title": "A"}, {"title": "B"}]},
+                "paused_by_user": {"at": 1_800_000_000.0, "run_id": "r1", "action": "revise", "reason": "user"}, **extra}
+
+    def gate(self, job):
+        return ar.review_feedback_only(job)
+
+    def test_the_architects_feedback_is_not_a_question_for_the_person(self):
+        self.assertTrue(self.gate(self.paused_job()))
+
+    def test_anything_that_does_need_a_person_still_is_one(self):
+        decision = finding("D", "Keep or drop the legacy textures?", "human_decision")
+        cases = {
+            "a decision the architect could not settle": self.paused_job(verification={"status": "concerns", "findings": [decision]}),
+            "approved requirements would change": self.paused_job(plan={"tasks": [], "replan_violations": ["dropped AC-3"]}),
+            "the job it belongs to rules it out": self.paused_job(plan={"tasks": [], "lineage_violations": ["x"]}),
+            "conflicting requirements": self.paused_job(risk_assessment={"behavior": "stop_conflict"}),
+            "the scope check asked": self.paused_job(clarification_asker="scope"),
+            "the builder asked": self.paused_job(clarification_asker="builder"),
+        }
+        for name, job in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.gate(job))
+        self.assertFalse(self.gate({"status": "human-needed"}))   # no question, nothing to hide
+
+    def test_the_job_page_shows_no_question_and_counts_none_for_review_feedback_but_keeps_a_real_one(self):
+        from orchestrator.web import server
+        path = ROOT / ".orchestrator" / "jobs" / "j-1.json"
+        self.assertIsNone(server.job_summary(path, self.paused_job())["question"])
+        decision = finding("D", "Keep or drop the legacy textures?", "human_decision")
+        real = self.paused_job(verification={"status": "concerns", "findings": [decision]})
+        self.assertEqual(server.job_summary(path, real)["question"], real["human_clarification_question"])
+
+    def test_resume_on_a_paused_yolo_job_revises_the_plan_instead_of_asking_for_an_answer(self):
+        from orchestrator.web import server
+        job = self.paused_job()
+        action, params = server._resolve_interrupted_resume(job)
+        self.assertEqual(action, "revise")
+        self.assertIn("Address all review findings", params["change"])
+        st = server.job_state(job, active_run=None)
+        self.assertEqual((st["label"], st["next"]["action"], st["next"]["label"]), ("Paused by you", "revise", "Resume run"))
+        self.assertIn("Resuming revises the plan to address the remaining review concerns", st["reason"])
+        self.assertNotIn("Task", st["reason"])                    # nothing was interrupted mid-build: no "task 1 of 2" noise
+
+    def test_resume_on_a_job_with_a_real_decision_still_asks(self):
+        from orchestrator.web import server
+        decision = finding("D", "Keep or drop the legacy textures?", "human_decision")
+        action, _ = server._resolve_interrupted_resume(self.paused_job(verification={"status": "concerns", "findings": [decision]}))
+        self.assertEqual(action, "answer")
+
+    def test_the_run_summary_names_what_happened_and_asks_nothing_for_review_feedback(self):
+        from orchestrator import run_result
+        job = self.paused_job(verification={"status": "concerns", "round": 3, "comments": "Tighten.",
+                                            "findings": [finding("F", "x")], "recovery": {"stopped": "exhausted", "attempts": []}})
+        out = run_result.planning_outcome("revise", ["Skipping dispatch (--no-dispatch)"], 0, job=job)
+        self.assertIn("couldn't pass review", out["headline"])
+        limit = self.paused_job(verification={"status": "concerns", "round": 2, "comments": "Tighten.",
+                                              "findings": [finding("F", "x")], "recovery": {"stopped": "resource", "attempts": []}})
+        self.assertIn("AI usage limit reached", run_result.planning_outcome("revise", ["Skipping dispatch (--no-dispatch)"], 0, job=limit)["headline"])
+        self.assertIsNone(run_result.question_outcome(self.paused_job(), ["x"], "answer", 0))
+
+    def test_the_answer_dialog_never_opens_a_free_text_box_for_review_feedback(self):
+        js = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        answer = js[js.index("async answer(params)"):js.index("async revise(params)")]
+        self.assertIn('job.summary?.question || ""', answer)       # only the server's gated question, never the raw field
+        self.assertNotIn("human_clarification_question", answer)
+        self.assertLess(answer.index("!question && fix"), answer.index("formDialog"))   # the way on comes before any form
+        self.assertIn("carries on by itself (YOLO)", js)           # and a YOLO job isn't told it will be asked to approve
+
+
 class ClassificationTests(unittest.TestCase):
     def test_every_kind_lands_in_one_of_the_four_groups(self):
         groups = ar.classify_findings(review(findings=[

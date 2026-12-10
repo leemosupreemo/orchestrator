@@ -290,9 +290,16 @@ def planning_outcome(action: str, lines: list[str], code: int | None, job_title:
             details.append(f"Architect review: {comments}")
         headline = ("Plan updated — architect raised concerns (nothing built yet)"
                     if is_update else "Plan created — architect raised concerns (nothing built yet)")
+        from orchestrator import architect_recovery
+        stopped = architect_recovery.retryable_stop(verification)
+        if stopped == architect_recovery.STOPPED_RESOURCE:  # nothing was wrong with the plan's review: no AI could apply it
+            headline = "AI usage limit reached — plan improvements are identified but not applied (nothing built yet)"
+        elif stopped:
+            headline = "Plan couldn't pass review after automatic revisions (nothing built yet)"
         return _result(headline, details, "warn")
 
-    if (job or {}).get("status") == "human-needed" and question:
+    from orchestrator import architect_recovery
+    if (job or {}).get("status") == "human-needed" and question and not architect_recovery.review_feedback_only(job or {}):
         details.append(f"Question: {' '.join(question.split())}")
         details.append("Open the job to answer so planning can continue.")
         return _result("Plan paused — waiting on your answer (nothing built yet)", details, "warn")
@@ -532,7 +539,8 @@ def general(lines: list[str], code: int | None) -> dict[str, Any] | None:
 def question_outcome(job: dict[str, Any], lines: list[str], action: str, code: int | None) -> dict[str, Any] | None:
     """A run that stopped because the AI asked something. Say so and offer the answer, instead of leading with the log's
     last line (a note that no email was sent). Planning runs have their own wording (planning_outcome)."""
-    question = " ".join(str(job.get("human_clarification_question") or "").split())
+    from orchestrator import architect_recovery
+    question = "" if architect_recovery.review_feedback_only(job) else " ".join(str(job.get("human_clarification_question") or "").split())
     if (code or action not in FIX_RUNS | {"answer"} or job.get("status") != "human-needed" or not question
             or not job.get("job_id") or any("Skipping dispatch" in l for l in lines)):
         return None
