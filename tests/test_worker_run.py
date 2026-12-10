@@ -821,7 +821,8 @@ class WorkerRunTests(unittest.TestCase):
             self.assertEqual(job.get('review_retry_attempts'), 1)
             self.assertEqual(job.get('completion_summary'), 'Verification incomplete — evidence still needed.')
 
-    def test_review_gate_optional_improvements_completes_without_extra_fix(self):
+    def verified_job_fields(self):
+        """The fields of a job whose review and outcome verification are complete, with optional improvements only."""
         from orchestrator import living_spec, oversight
 
         base_job = {
@@ -849,7 +850,10 @@ class WorkerRunTests(unittest.TestCase):
             'evidence_kind': 'observed',
             'reviewed_commit': 'abc123',
         }]
-        extra = {**base_job, 'review_outcome': outcome, 'outcome_verification': ov}
+        return {**base_job, 'review_outcome': outcome, 'outcome_verification': ov}
+
+    def test_review_gate_optional_improvements_completes_without_extra_fix(self):
+        extra = self.verified_job_fields()
         with self.pipeline(extra) as (path, calls):
             with patch.object(worker, 'trigger_followup_iteration') as follow, \
                  patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='abc123\n')):
@@ -859,6 +863,50 @@ class WorkerRunTests(unittest.TestCase):
             self.assertEqual(job['status'], 'review-needed')
             self.assertEqual(job.get('completion_summary'), 'Complete with optional improvements.')
             calls['print_status_report'].assert_called_once()
+
+    def finishes_verified(self, extra, seed=None):
+        """Run a job that completes verified; returns the project's lessons afterwards. `seed(root)` records lessons first."""
+        from orchestrator import experience_loop
+        with self.pipeline(extra) as (path, calls):
+            if seed:
+                seed(worker.ROOT)
+            with patch.object(worker, 'trigger_followup_iteration'), \
+                 patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='abc123\n')):
+                worker.execute_job(path)
+            self.assertEqual(worker.read_json(path).get('completion_summary'), 'Complete with optional improvements.')
+            return experience_loop.stored_lessons(worker.ROOT)
+
+    def test_completing_verified_marks_the_lessons_the_job_recorded_as_recovered_and_no_others(self):
+        from orchestrator import experience_loop
+
+        def seed(root):
+            for job_id, test in (('job-1', 'test_theme'), ('job-other', 'test_cart')):
+                experience_loop.record_failure_lesson(
+                    root, {'job_id': job_id, 'correction_budget': {'history': [
+                        {'kind': 'baseline', 'is_baseline': True, 'failing_tests': [test]}]}},
+                    kind='no_op_loop', reason=f'Edits left {test} failing', files=[f'src/{test}.py'], now_iso='2026-12-09T10:00:00+00:00')
+
+        lessons = {e['jobs'][0]: e for e in self.finishes_verified(self.verified_job_fields(), seed)}
+        self.assertEqual(lessons['job-1']['resolution']['status'], 'recovered')       # it finished verified; no correction showed a remedy
+        self.assertEqual(lessons['job-1']['resolution']['job'], 'job-1')
+        self.assertIsNone(lessons['job-other']['resolution'])
+
+    def test_completing_verified_records_the_remedy_the_correction_history_supports(self):
+        from orchestrator import experience_loop
+
+        def step(kind, tests, baseline=False):
+            return {'kind': kind, 'is_baseline': baseline, 'failing_tests': tests, 'progressed': True}
+
+        def seed(root):
+            experience_loop.record_failure_lesson(
+                root, {'job_id': 'job-1', 'correction_budget': {'history': [step('baseline', ['test_theme'], True)]}}, kind='no_op_loop',
+                reason='Edits left test_theme failing', files=['src/theme.py'], now_iso='2026-12-09T10:00:00+00:00')
+
+        extra = {**self.verified_job_fields(), 'correction_budget': {'total_attempts': 1, 'history': [
+            step('baseline', ['test_theme'], True), step('implementation', [])]}}
+        (lesson,) = self.finishes_verified(extra, seed)
+        self.assertEqual(lesson['resolution']['status'], 'remedied')
+        self.assertEqual((lesson['resolution']['remedy']['action'], lesson['resolution']['remedy']['resolved']), ('implementation', ['test_theme']))
 
     def test_review_gate_tracks_stable_blocker_ids_across_reworded_rounds(self):
         reworded_outcome = {

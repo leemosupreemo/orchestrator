@@ -33,7 +33,7 @@ class MeasureTests(unittest.TestCase):
             "jobs": 3, "pauses_avoided": 1, "yolo_answers": 1, "person_interventions": 3, "continuations": 3,
             "architect_second_rounds": 1, "outcomes_verified": 1, "final_checks_failed": 1,
             "median_hours_to_verified": 6.0, "median_interventions_per_verified": 3.0,   # mp: an answer and an approval; p2: one answer
-            "verified_first_pass": 1, "corrections_per_verified": 0.0, "jobs_needing_rework": 0, "lessons": 0, "lessons_verified": 0,
+            "verified_first_pass": 1, "corrections_per_verified": 0.0, "jobs_needing_rework": 0, "lessons": 0, "lessons_recovered": 0, "lessons_with_remedy": 0,
             "problems_that_came_back": 0, "fixes_that_did_not_hold": 0, "trend": None})
 
     def verified(self, n, corrections, hour):
@@ -61,10 +61,16 @@ class MeasureTests(unittest.TestCase):
         self.assertIn("not shown to be caused by the lessons", got["note"])
 
     def test_lessons_that_came_back_and_fixes_that_did_not_hold_are_reported(self):
-        lessons = [{"jobs": ["a", "b", "c"], "resolution": {"status": "verified"}},
+        lessons = [{"jobs": ["a", "b", "c"], "resolution": {"status": "remedied"}}, {"jobs": ["g"], "resolution": {"status": "recovered"}},
                    {"jobs": ["d"], "resolution": {"status": "recurred"}}, {"jobs": ["e", "f"]}]
         got = em.measures([], lessons)
-        self.assertEqual((got["lessons"], got["lessons_verified"], got["problems_that_came_back"], got["fixes_that_did_not_hold"]), (3, 1, 3, 1))
+        self.assertEqual((got["lessons"], got["lessons_with_remedy"], got["lessons_recovered"], got["problems_that_came_back"], got["fixes_that_did_not_hold"]), (4, 1, 1, 3, 1))
+
+    def test_times_may_be_numbers_text_or_garbage_and_a_looping_family_is_read_once(self):
+        self.assertEqual((em._when(5), em._when("2026-12-01T08:00:00") is not None, em._when("garbage"), em._when(None)), (5.0, True, None, None))
+        jobs = [{"job_id": "a", "parent_job_id": "b"}, {"job_id": "b", "parent_job_id": "a"},
+                {**self.verified(1, 0, 9), "job_id": "a", "parent_job_id": "b"}]
+        self.assertEqual(em.measures(jobs)["outcomes_verified"], 1)                    # no endless walk
 
     def test_nothing_yet(self):
         got = em.measures([])

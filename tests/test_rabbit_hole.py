@@ -346,6 +346,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(job["correction_budget"]["stagnations"][0]["attempted"], ["ran pytest x"])
         self.assertTrue(job["correction_budget"]["strategy_pivot_used"])
 
+    def test_a_confirmed_stall_becomes_a_lesson_once_per_attempt_even_when_recovery_is_exhausted(self):
+        from orchestrator import experience_loop
+        worker_run, patches = self.worker_patches()
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.enterContext(patch.object(worker_run, "ROOT", Path(tmp)))
+            job = {"job_id": "j-9", "title": "Fix auth", "status": "executing", "plan": {"summary": "Fix auth", "likely_files": ["src/auth.py"]}}
+
+            def stall(reason):
+                with contextlib_redirect():
+                    return worker_run.change_approach(Path("job.json"), job, 7, kind="stagnation", reason=reason, files=["src/auth.py"],
+                                                      instructions="It kept repeating steps.")
+
+            self.assertTrue(stall("Repeated edits to src/auth.py changed nothing"))
+            (lesson,) = experience_loop.stored_lessons(Path(tmp))
+            self.assertEqual((lesson["category"], lesson["files"], lesson["count"], lesson["resolution"]), ("ineffective_attempts", ["src/auth.py"], 1, None))
+            job["correction_budget"]["active_attempt"] = None
+            self.assertFalse(stall("Repeated edits to src/auth.py changed nothing"))     # the one allowance is spent: stopped
+            self.assertFalse(stall("Repeated edits to src/auth.py changed nothing"))     # replayed: the same attempt again
+            (lesson,) = experience_loop.stored_lessons(Path(tmp))
+            self.assertEqual((lesson["count"], lesson["jobs"]), (2, ["j-9"]))            # two distinct attempts of one job, not three
+
     def test_exhausted_recovery_stops_incomplete_without_another_retry(self):
         job = {"title": "Fix auth", "plan": {"summary": "Fix auth"}, "status": "executing"}
         started, followup = self.run_change(job)

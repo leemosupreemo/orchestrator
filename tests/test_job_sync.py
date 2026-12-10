@@ -486,6 +486,37 @@ class LessonSyncTests(TwoComputers):
         self.sync("laptop")
         self.assertEqual(self.remote_head(), again)                    # nothing new: nothing pushed
 
+    def learn_with(self, name, job_id, tests, reason, steps=None):
+        from orchestrator import experience_loop
+        history = [{"kind": "baseline", "is_baseline": True, "unmet_ids": ["R-2"], "blocking_ids": [], "failing_tests": tests}]
+        job = {"job_id": job_id, "touched_files": ["src/auth.py"], "correction_budget": {"total_attempts": 1, "history": history}}
+        experience_loop.record_failure_lesson(self.root[name], job, kind="no_op_loop", reason=reason, files=["src/auth.py"],
+                                              now_iso="2026-12-09T10:00:00+00:00")
+        return job
+
+    def test_different_problems_that_share_a_file_and_a_requirement_number_stay_apart_across_computers(self):
+        self.learn_with("studio", "j-1", ["test_login"], "Edits to src/auth.py left test_login failing")
+        self.learn_with("laptop", "j-2", ["test_logout"], "Edits to src/auth.py left test_logout failing")
+        for name in ("studio", "laptop", "studio"):
+            self.sync(name)
+        for name in ("studio", "laptop"):
+            self.assertEqual(sorted(e["symbols"] for e in self.lessons(name)), [["test_login"], ["test_logout"]], name)
+
+    def test_a_remedy_found_on_one_computer_reaches_the_other_without_becoming_a_claim_about_other_jobs(self):
+        from orchestrator import experience_loop
+        job = self.learn_with("studio", "j-1", ["test_login"], "Edits to src/auth.py left test_login failing")
+        self.learn_with("laptop", "j-2", ["test_login"], "Edits to src/auth.py left test_login failing")
+        job["correction_budget"]["history"].append({"kind": "debug", "is_baseline": False, "unmet_ids": [], "blocking_ids": [],
+                                                    "failing_tests": [], "verified_ids": ["R-2"], "progressed": True})
+        experience_loop.confirm_recovery(self.root["studio"], job, now_iso="2026-12-10T09:00:00+00:00")
+        experience_loop.confirm_recovery(self.root["laptop"], {"job_id": "j-2"}, now_iso="2026-12-11T09:00:00+00:00")   # recovered, no remedy
+        for name in ("studio", "laptop", "studio", "laptop"):
+            self.sync(name)
+        for name in ("studio", "laptop"):
+            (entry,) = self.lessons(name)
+            self.assertEqual((entry["resolution"]["status"], entry["resolution"]["job"]), ("remedied", "j-1"), name)
+            self.assertEqual(entry["local"], {"j-1": ["R-2"], "j-2": ["R-2"]}, name)
+
     def test_syncing_does_not_inflate_counts_or_lose_what_the_other_side_already_had(self):
         self.learn("studio", "j-1")
         self.learn("laptop", "j-9", kind="scope_runaway", reason="Touched nine unplanned files", files=["web/app.css"])
@@ -495,6 +526,19 @@ class LessonSyncTests(TwoComputers):
         for name in ("studio", "laptop"):
             self.assertEqual(sorted((e["category"], e["count"]) for e in self.lessons(name)),
                              [("ineffective_attempts", 1), ("unnecessary_complexity", 1)], name)
+
+    def test_damaged_shared_lessons_do_not_stop_the_round_and_are_repaired_by_the_next_push(self):
+        from orchestrator import experience_loop
+        self.learn("studio", "j-1")
+        for raw in (b"{not json", b'{"lessons": "nope"}', b"[1, 2]", b"\xff\xfe"):
+            self.assertEqual(job_sync._remote_lessons(self.root["studio"], None), [])
+            base = Path(self.tmp.name) / "scratch"
+            base.mkdir(exist_ok=True)
+            head = state_ref.commit(self.root["studio"], None, {job_sync.LESSONS: raw}, "damaged", "Test")
+            self.assertEqual(job_sync._remote_lessons(self.root["studio"], head), [], raw)
+        self.assertEqual(self.sync("studio")["outcome"], "pushed")
+        self.assertEqual([e["jobs"] for e in experience_loop.merge_lessons(json.loads(git(self.remote, "show", f"{state_ref.REF}:lessons.json"))["lessons"])],
+                         [["j-1"]])
 
     def test_only_the_lesson_fields_are_shared_never_logs_or_secrets(self):
         self.learn("studio", "j-1", reason="Retried with token=abcdefghijklmnop1234 against src/auth.py")

@@ -125,6 +125,17 @@ class WorkerTests(unittest.TestCase):
         self.assertIn("the approach itself is wrong", job["last_error"])
         self.assertEqual(calls["send_notifications"].call_args.args[1], "Job Paused: the approach needs re-planning")
 
+    def test_a_rejected_approach_is_remembered_so_the_planner_can_avoid_it(self):
+        from orchestrator import experience_loop
+        outcome = {**review_ready.parse_review_outcome(REVIEW)}
+        with self.pipeline({"review_outcome": outcome, "yolo": True, "architectural_replan_attempts": 1}) as (path, calls):
+            with patch.object(worker, "trigger_followup_iteration"):
+                worker.execute_job(path)
+            (lesson,) = experience_loop.stored_lessons(worker.ROOT)
+        self.assertEqual((lesson["category"], lesson["kind"], lesson["jobs"]), ("unnecessary_complexity", "approach_rejected", ["job-1"]))
+        self.assertEqual(lesson["what"][:20], outcome["architectural"][0][:20])
+        self.assertIsNone(lesson["resolution"])                                 # nothing was resolved: the job went back to the person
+
     def test_an_implementation_defect_still_goes_to_the_fix_loop(self):
         outcome = {"verdict": "request_changes", "needs_changes": True, "has_blockers": True, "architectural": [], "feedback": "Fix X"}
         with self.pipeline({"review_outcome": outcome}) as (path, calls):

@@ -18518,7 +18518,7 @@ function executionMeasuresHtml(m) {
     ["Verified without any correction", m.outcomes_verified ? `${m.verified_first_pass} of ${m.outcomes_verified}` : "—"],
     ["Corrections per verified outcome", m.corrections_per_verified ?? "—"],
     ["Jobs that needed rework or hit a regression", m.jobs_needing_rework],
-    ["Lessons kept (with a verified fix)", `${m.lessons} (${m.lessons_verified})`],
+    ["Lessons kept (recovered, with an established remedy)", `${m.lessons} (${m.lessons_recovered}, ${m.lessons_with_remedy})`],
     ["Problems that came back", m.problems_that_came_back],
     ["Verified fixes that did not hold", m.fixes_that_did_not_hold],
   ];

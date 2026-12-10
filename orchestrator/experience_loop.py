@@ -25,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -747,6 +748,25 @@ def _topic(text: str) -> str:
     return stable_finding_key(text)
 
 
+_LOCAL_ID = re.compile(r"^(?:R|FR|NFR|AC|CR|REQ)-\d+$", re.I)
+
+
+def _is_stable_key(key: str) -> bool:
+    """A finding identity that means the same thing in any job: a topic key (`common.stable_finding_key`). Requirement numbers
+    (`R-2`, `req:FR-1`) are numbered per job, and a bare file name only says where, so neither identifies a problem."""
+    return "topic:" in key and "req:" not in key and not _LOCAL_ID.match(key)
+
+
+def _upgrade_resolution(resolution: Any) -> dict[str, Any] | None:
+    """A stored resolution in the current vocabulary. Before remedies were told apart from recoveries, "verified" meant only that
+    the job finished verified, so it is read as that and claims no remedy."""
+    if not isinstance(resolution, dict):
+        return None
+    status = resolution.get("status")
+    status = "recovered" if status == "verified" else status
+    return {**resolution, "status": status} if status in _RESOLUTION_RANK else None
+
+
 def _upgrade(entry: Any) -> dict[str, Any] | None:
     """A stored lesson in the current shape; entries written before attempts were tracked keep their count as distinct attempts."""
     if not isinstance(entry, dict):
@@ -759,12 +779,19 @@ def _upgrade(entry: Any) -> dict[str, Any] | None:
     if not attempts:
         attempts = [f"legacy:{entry.get('job_id') or 'unknown'}:{n}" for n in range(min(int(entry.get("count") or 1), 5))]
     files = _refs(entry.get("files"))
-    resolution = entry.get("resolution") if isinstance(entry.get("resolution"), dict) else None
+    resolution = _upgrade_resolution(entry.get("resolution"))
+    raw_ids = _refs(entry.get("ids"), MAX_REFS * 2)
+    local = {str(j)[:80]: _refs(v) for j, v in (entry.get("local") or {}).items()} if isinstance(entry.get("local"), dict) else {}
+    loose = [i for i in raw_ids if not _is_stable_key(i)]
+    if loose:                                           # job-local ids belong to the job that recorded them
+        owner = (_refs(entry.get("jobs") or [entry.get("job_id")], 1) or [""])[0]
+        local[owner] = _refs([*local.get(owner, []), *loose])
     out = {
         "id": str(entry.get("id") or entry.get("pattern_key") or f"{kind}:{_topic(what)}")[:120],
         "category": entry.get("category") if entry.get("category") in CATEGORIES else KIND_CATEGORY.get(kind, "other"),
         "kind": kind, "what": what, "why": _clean(entry.get("why"), 200), "files": files, "symbols": _refs(entry.get("symbols")),
-        "ids": _refs(entry.get("ids")), "subsystem": str(entry.get("subsystem") or _subsystem(files))[:200],
+        "ids": [i for i in raw_ids if _is_stable_key(i)][:MAX_REFS], "local": dict(sorted(local.items())[:MAX_JOBS]),
+        "subsystem": str(entry.get("subsystem") or _subsystem(files))[:200],
         "attempts": attempts, "jobs": _refs(entry.get("jobs") or [entry.get("job_id")], MAX_JOBS),
         "first_seen": str(entry.get("first_seen") or entry.get("last_seen") or ""), "last_seen": str(entry.get("last_seen") or ""),
         "resolution": resolution, "file_state": entry.get("file_state") if isinstance(entry.get("file_state"), dict) else {},
@@ -780,25 +807,40 @@ def stored_lessons(root: Path) -> list[dict[str, Any]]:
     except (OSError, ValueError):
         return []
     items = data.get("lessons") if isinstance(data, dict) else data
-    return [e for e in (_upgrade(x) for x in items if isinstance(items, list)) if e]
+    if not isinstance(items, list):
+        return []
+    return [e for e in (_upgrade(x) for x in items) if e]
+
+
+def _strong_evidence(entry: dict[str, Any]) -> set[str]:
+    """What identifies a problem in any job: the failing tests and the stable finding keys."""
+    return set(entry["symbols"]) | set(entry["ids"])
 
 
 def _same_problem(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """The same underlying problem: one category, and shared requirement or finding ids, failing tests or files; the topic of the
-    wording only decides when neither lesson says where it happened. Similar words alone never merge two lessons."""
+    """The same underlying problem: one category, and either the same failing test or stable finding, or, when a lesson names
+    neither, the same described behavior in the same place. Sharing a file, or a requirement number that only means something
+    inside one job, never makes two lessons one; two lessons that each name different tests or findings are different
+    problems however alike their wording."""
     if a["category"] != b["category"]:
         return False
-    for key in ("ids", "symbols", "files"):
-        if a[key] and b[key]:
-            return bool(set(a[key]) & set(b[key]))
-    return _topic(a["what"]) == _topic(b["what"])
+    strong_a, strong_b = _strong_evidence(a), _strong_evidence(b)
+    if strong_a and strong_b:
+        return bool(strong_a & strong_b)
+    placed = bool(set(a["files"]) & set(b["files"])) if (a["files"] and b["files"]) else not (a["files"] or b["files"])
+    return placed and _topic(a["what"]) == _topic(b["what"])
 
 
-_RESOLUTION_RANK = {"recurred": 2, "verified": 1}
+# recovered: the job finished verified, nothing more is claimed; remedied: the correction history shows what resolved this
+# specific failure; recurred: a remedy was recorded and the problem came back in a later attempt.
+_RESOLUTION_RANK = {"recovered": 1, "remedied": 2, "recurred": 3}
 
 
-def _resolution_order(resolution: dict[str, Any]) -> tuple[str, int, str]:
-    return (str(resolution.get("at")), _RESOLUTION_RANK.get(resolution.get("status"), 0), str(resolution.get("job")))
+def _resolution_order(resolution: dict[str, Any]) -> tuple[int, str, int, str]:
+    """Which resolution to keep: anything that carries a remedy (remedied, or recurred after one) outranks a bare recovery, since
+    a recovery claims nothing and must never wipe out what was established; otherwise the newest."""
+    status = resolution.get("status")
+    return (0 if status == "recovered" else 1, str(resolution.get("at")), _RESOLUTION_RANK.get(status, 0), str(resolution.get("job")))
 
 
 def _fold(into: dict[str, Any], other: dict[str, Any]) -> None:
@@ -808,6 +850,8 @@ def _fold(into: dict[str, Any], other: dict[str, Any]) -> None:
     into["kind"] = min(into["kind"], other["kind"])
     for key, cap in (("attempts", MAX_ATTEMPTS), ("jobs", MAX_JOBS), ("files", MAX_REFS), ("symbols", MAX_REFS), ("ids", MAX_REFS)):
         into[key] = _refs(sorted({*into[key], *other[key]}), cap)
+    into["local"] = dict(sorted({j: _refs(sorted({*into["local"].get(j, []), *other["local"].get(j, [])}))
+                                 for j in {*into["local"], *other["local"]}}.items())[:MAX_JOBS])
     firsts = [x for x in (into["first_seen"], other["first_seen"]) if x]
     into["first_seen"] = min(firsts) if firsts else ""
     if (other["last_seen"], json.dumps(other["file_state"], sort_keys=True)) > (into["last_seen"], json.dumps(into["file_state"], sort_keys=True)):
@@ -824,7 +868,7 @@ def _fold(into: dict[str, Any], other: dict[str, Any]) -> None:
 def merge_lessons(*stores: Any) -> list[dict[str, Any]]:
     """The union of lessons from several computers' stores, the same problem folded into one. Order of the stores does not matter."""
     items = sorted((e for store in stores for e in (_upgrade(x) for x in (store if isinstance(store, list) else [])) if e),
-                   key=lambda e: (e["first_seen"], e["id"]))
+                   key=lambda e: (e["first_seen"], e["id"], json.dumps(e, sort_keys=True)))
     merged: list[dict[str, Any]] = []
     for entry in items:
         match = next((m for m in merged if _same_problem(m, entry)), None)
@@ -839,7 +883,18 @@ def merge_lessons(*stores: Any) -> list[dict[str, Any]]:
 def _update(root: Path, mutate) -> None:
     """Change the lessons under the file lock, so two writers on one computer never overwrite each other."""
     from orchestrator import private_files
-    private_files.update_json(_lessons_path(root), lambda _current: {"version": LESSON_VERSION, "lessons": mutate(stored_lessons(root))})
+    path = _lessons_path(root)
+
+    def write() -> None:
+        private_files.update_json(path, lambda _current: {"version": LESSON_VERSION, "lessons": mutate(stored_lessons(root))})
+
+    try:
+        write()
+    except ValueError:                                  # the file is not JSON: keep it for diagnosis and start afresh, rather than
+        kept = path.with_name(path.name + ".damaged")   # failing every later recording (callers do not stop a job over a lesson)
+        os.replace(path, kept)
+        print(f"  Lessons file was unreadable and was kept as {kept.name}; lessons start afresh.", file=sys.stderr, flush=True)
+        write()
 
 
 def sync_lessons(root: Path, remote: Any) -> list[dict[str, Any]]:
@@ -874,6 +929,7 @@ def job_evidence(job: dict[str, Any]) -> dict[str, Any]:
     history = [h for h in cb.get("history") or [] if isinstance(h, dict) and not h.get("resource_interrupted")]
     last = history[-1] if history else {}
     ids = sorted({*(last.get("unmet_ids") or []), *(last.get("blocking_ids") or [])})
+    stable = [i for i in ids if _is_stable_key(i)]
     regression = any((set(cur.get("blocking_ids") or []) | set(cur.get("unmet_ids") or []))
                      - (set(prev.get("blocking_ids") or []) | set(prev.get("unmet_ids") or []))
                      for prev, cur in zip(history, history[1:]) if not cur.get("is_baseline"))
@@ -882,7 +938,7 @@ def job_evidence(job: dict[str, Any]) -> dict[str, Any]:
         bits.append(f"{int(cb['total_attempts'])} correction attempt(s) were used")
     if ids or last.get("failing_tests"):
         bits.append(f"{len(ids)} finding(s) or requirement(s) and {len(last.get('failing_tests') or [])} failing test(s) were still open")
-    return {"ids": ids, "symbols": sorted(last.get("failing_tests") or []), "regression": regression, "why": "; ".join(bits),
+    return {"ids": stable, "local_ids": [i for i in ids if i not in stable], "symbols": sorted(last.get("failing_tests") or []), "regression": regression, "why": "; ".join(bits),
             "attempt": int(cb.get("total_attempts") or job.get("iteration") or 0)}
 
 
@@ -931,6 +987,7 @@ def record_failure_lesson(
     candidate = _upgrade({
         "id": f"{category}:{_topic(what)}", "category": category, "kind": clean_kind, "what": what,
         "why": why or evidence["why"], "files": rel_files, "symbols": evidence["symbols"], "ids": evidence["ids"],
+        "local": {job_id: evidence["local_ids"]} if job_id and evidence["local_ids"] else {},
         "attempts": [attempt or f"{job_id}:{clean_kind}:{evidence['attempt']}"], "jobs": [job_id] if job_id else [],
         "first_seen": stamp, "last_seen": stamp, "file_state": {f: _digest(root, f) for f in rel_files},
     })
@@ -942,9 +999,9 @@ def record_failure_lesson(
             stored.append(candidate)
             kept.append(candidate)
         else:
-            resolved = (match.get("resolution") or {}).get("status") == "verified"
-            if resolved and candidate["attempts"][0] not in match["attempts"]:
-                match["resolution"] = {**match["resolution"], "status": "recurred", "at": stamp}  # the verified fix didn't hold
+            remedied = (match.get("resolution") or {}).get("status") == "remedied"
+            if remedied and candidate["attempts"][0] not in match["attempts"]:
+                match["resolution"] = {**match["resolution"], "status": "recurred", "at": stamp}  # the remedy didn't hold
             _fold(match, candidate)
             kept.append(match)
         return merge_lessons(stored)
@@ -953,10 +1010,40 @@ def record_failure_lesson(
     return next((e for e in stored_lessons(Path(root)) if e["id"] == kept[0]["id"] or _same_problem(e, kept[0])), kept[0])
 
 
+def _open_items(entry: dict[str, Any]) -> set[str]:
+    return set(entry.get("unmet_ids") or []) | set(entry.get("blocking_ids") or []) | set(entry.get("failing_tests") or [])
+
+
+def established_remedy(job: dict[str, Any], lesson: dict[str, Any], touched: list[str]) -> dict[str, Any] | None:
+    """What resolved this lesson's specific failure in this job, from the job's own correction history: the failing tests,
+    findings and requirements the lesson recorded were open, a later corrective step (not a plain re-check) made them disappear
+    and counted as progress, and they stayed gone through the last check. Without all of that nothing is claimed, since a job can
+    finish verified for reasons that have nothing to do with the failure (a different fix, a changed requirement, a retry)."""
+    job_id = str(job.get("job_id") or "")
+    history = [h for h in ((job.get("correction_budget") or {}).get("history") or []) if isinstance(h, dict) and not h.get("resource_interrupted")]
+    evidence = _strong_evidence(lesson) | set((lesson.get("local") or {}).get(job_id, []))
+    first = next((i for i, h in enumerate(history) if evidence & _open_items(h)), None)
+    if first is None or len(history) < 2:
+        return None
+    failing = evidence & _open_items(history[first])
+    if failing & _open_items(history[-1]):
+        return None                                      # still failing at the last check
+    step = next((h for h in history[first + 1:] if not h.get("is_baseline") and h.get("kind") != "verification"
+                 and not (failing & _open_items(h))), None)
+    if step is None or not step.get("progressed"):
+        return None
+    action = str(step.get("kind") or "correction")[:40]
+    shown = ", ".join(sorted(failing)[:3])
+    files = ", ".join(touched[:3])
+    guidance = _clean(f"A {action.replace('_', ' ')} correction resolved {shown}, and the job then verified"
+                      + (f"; its changes touched {files}" if files else "") + ". Try that approach first.", 240)
+    return {"action": action, "resolved": sorted(failing)[:MAX_REFS], "guidance": guidance}
+
+
 def confirm_recovery(root: Path, job: dict[str, Any] | None, *, now_iso: str = "") -> int:
-    """A job finished with every mandatory outcome verified: the lessons it recorded on the way are now known to have been recovered
-    from. What is recorded as having worked is only what is established here: the job, when, the files it changed and that
-    verification passed. Returns how many lessons it resolved."""
+    """A job finished with every mandatory outcome verified. Each lesson it recorded is marked recovered, which claims only that.
+    When the job's correction history shows what resolved that lesson's specific failure (`established_remedy`) the lesson also
+    gets that remedy and short guidance, and becomes advice instead of a warning. Returns how many lessons it resolved."""
     job_dict = job if isinstance(job, dict) else {}
     job_id = str(job_dict.get("job_id") or "")
     if not job_id:
@@ -967,11 +1054,16 @@ def confirm_recovery(root: Path, job: dict[str, Any] | None, *, now_iso: str = "
 
     def mutate(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for entry in stored:
-            if job_id in entry["jobs"] and (entry.get("resolution") or {}).get("status") != "verified":
-                entry["resolution"] = {"status": "verified", "job": job_id, "at": stamp, "files": touched,
-                                       "verified_by": "every mandatory outcome verified"}
-                entry["file_state"] = {f: _digest(root, f) for f in {*entry["files"], *touched}}
-                resolved.append(entry["id"])
+            current = entry.get("resolution") or {}
+            if job_id not in entry["jobs"] or current.get("job") == job_id:
+                continue                                 # not this job's lesson, or already settled by it
+            remedy = established_remedy(job_dict, entry, touched)
+            if current.get("status") in ("remedied", "recurred") and not remedy:
+                continue                                 # a recorded remedy (or the fact that it failed) is never replaced by a bare recovery
+            entry["resolution"] = {"status": "remedied" if remedy else "recovered", "job": job_id, "at": stamp, "files": touched,
+                                   "verified_by": "every mandatory outcome verified", **({"remedy": remedy} if remedy else {})}
+            entry["file_state"] = {f: _digest(root, f) for f in {*entry["files"], *touched}}
+            resolved.append(entry["id"])
         return stored
 
     _update(Path(root), mutate)
@@ -1004,11 +1096,12 @@ def _lesson_line(entry: dict[str, Any], currency: str) -> str:
     resolution = entry.get("resolution") or {}
     if currency == "changed":
         tail = "Historical: the code has changed since; check it against the code as it is now before relying on this."
-    elif resolution.get("status") == "verified":
-        fixed = f"the fix touched {', '.join(resolution['files'][:3])}" if resolution.get("files") else "the fix is in that job"
-        tail = f"Recovered and verified in job {resolution.get('job')}: {fixed}."
+    elif resolution.get("status") == "remedied":
+        tail = f"Resolved in job {resolution.get('job')}: {(resolution.get('remedy') or {}).get('guidance', '')}"
+    elif resolution.get("status") == "recovered":
+        tail = f"Job {resolution.get('job')} later completed verified, but what resolved this was not established: a warning, not a rule."
     elif resolution.get("status") == "recurred":
-        tail = "An earlier fix did not prevent it from happening again."
+        tail = "An earlier remedy did not prevent it from happening again."
     else:
         tail = "Cause and remedy not established: a warning, not a rule."
     return f"- ({entry['category'].replace('_', ' ')}){files} {entry['what']} {tail}{seen}"[:420]
@@ -1047,7 +1140,7 @@ def relevant_lessons_block(
         if currency == "retired":
             continue
         resolution = (entry.get("resolution") or {}).get("status")
-        score = (relevance + (3 if resolution == "verified" and currency == "current" else 0) + min(len(entry["jobs"]), 3)
+        score = (relevance + (3 if resolution == "remedied" and currency == "current" else 0) + min(len(entry["jobs"]), 3)
                  + min(entry["count"], 5) * 0.5 + _age_bonus(entry["last_seen"])
                  + (2 if entry["category"] in ROLE_CATEGORIES.get(role, ()) else 0))
         scored.append((score, entry, currency))

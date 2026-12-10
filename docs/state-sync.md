@@ -71,7 +71,7 @@ Each kind of state has its own rule, so a merge never silently drops someone's w
 | Design and source files | The union: a file one computer has is copied to the others; a file is never overwritten or deleted |
 | Job records (phase 2) | The copy with the higher ownership number (`owner_epoch`, raised by Continue here) wins, the fencing rule the control plane uses today |
 | Archive and restore events (phase 2) | The newest event per job |
-| Lessons (`lessons.json`) | Merged by underlying problem (same category and shared requirement or finding ids, failing tests, or files), never overwritten: every distinct attempt and job is kept, so counts add up without double counting a replay; the newest resolution wins, and a recurrence after a verified fix shows as "recurred". The merge is the same whichever computer does it, so two computers settle on identical bytes and an idle round pushes nothing |
+| Lessons (`lessons.json`) | Merged by underlying problem (same category and a shared failing test or stable finding key; a shared file or a job-local requirement number alone never merges two lessons), never overwritten: every distinct attempt and job is kept, so counts add up without double counting a replay; a resolution that carries a remedy outranks a bare recovery and otherwise the newest wins, and a recurrence after a remedy shows as "recurred". The merge is the same whichever computer does it, so two computers settle on identical bytes and an idle round pushes nothing |
 
 Every change that arrives is written as a version in that computer's own history and announced; see
 [Product requirements](product-requirements.md#across-your-computers).
