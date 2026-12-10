@@ -131,9 +131,9 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertIsNone(job_data["branch"])
         mock_create_issue.assert_called_once()
 
-    def run_yolo_with_reviews(self, reviews, extra_args=(), planner_fails_after=None):
+    def run_yolo_with_reviews(self, reviews, extra_args=(), planner_fails_after=None, plan_override=None):
         """One YOLO feature plan whose architect gives `reviews` in turn. Returns (job, planner calls, verifier calls)."""
-        plan = json.dumps({"title": "Record fix", "summary": "Fix the record", "assumptions": [], "constraints": [], "risks": [],
+        plan = json.dumps(plan_override or {"title": "Record fix", "summary": "Fix the record", "assumptions": [], "constraints": [], "risks": [],
             "tasks": [{"title": "Task 1", "description": "Desc", "acceptance_criteria": ["AC"], "likely_files": [], "tests": [], "complexity": "low"}]})
         calls = {"planner": 0, "verifier": 0}
 
@@ -195,6 +195,114 @@ class E2EWorkflowTests(unittest.TestCase):
         budget = job["correction_budget"]
         self.assertTrue(budget["active_attempt"])                   # the attempt stays open: resuming joins it, no second charge
         self.assertTrue(any(h.get("resource_interrupted") for h in budget["history"]))
+
+    REQ_PLAN = {"title": "Zone textures", "summary": "Deliver working textures and NPCs for the zone", "assumptions": [], "constraints": [], "risks": [],
+                "functional_requirements": [{"id": "FR-1", "text": "Working NPCs spawn in the zone from the local spawn dump"},
+                                            {"id": "FR-2", "text": "Textures render without missing materials in the zone"}],
+                "acceptance_criteria": ["NPCs spawn in the zone", "Textures render without missing materials"],
+                "tasks": [{"title": "Fix NPC spawns", "description": "Spawn NPCs from the dump", "acceptance_criteria": ["NPCs spawn in the zone"],
+                           "likely_files": [], "tests": [], "complexity": "low"},
+                          {"title": "Fix textures", "description": "Repair materials", "acceptance_criteria": ["Textures render without missing materials"],
+                           "likely_files": [], "tests": [], "complexity": "low"}],
+                "test_cases": [{"title": "NPCs spawn", "type": "functionality", "expected": "NPCs present", "covers": ["NPCs spawn in the zone"], "tests": ["test_npcs"]},
+                               {"title": "Textures render", "type": "functionality", "expected": "no missing materials",
+                                "covers": ["Textures render without missing materials"], "tests": ["test_textures"]}]}
+
+    def test_the_first_plan_of_a_job_records_its_requirements_as_the_baseline(self):
+        job, _p, _v = self.run_yolo_with_reviews([{"status": "approved", "comments": "ok"}], plan_override=self.REQ_PLAN)
+        ids = [r.get("id") for r in (job.get("intent_baseline") or {}).get("requirements") or []]
+        self.assertTrue(ids, job.get("intent_baseline"))
+
+    def replan_existing_job(self, first_plan, planner_replies, feedback="Fix the documentation gaps the architect found", extra_args=(),
+                            before=None):
+        """Create a YOLO job from `first_plan`, then re-plan it (`--update`) with the planner answering `planner_replies` in turn.
+        Returns (job after the re-plan, what the run printed, the prompts the planner was given)."""
+        self.run_yolo_with_reviews([{"status": "approved", "comments": "ok"}], plan_override=first_plan)
+        job_path = next((self.root / ".orchestrator" / "jobs").glob("*.json"))
+        if before:   # change the saved job first, as an earlier review or the person would have
+            saved = json.loads(job_path.read_text())
+            before(saved)
+            job_path.write_text(json.dumps(saved))
+        prompts, replies = [], list(planner_replies)
+
+        def llm(*a, **k):
+            if k.get("role") == "verifier":
+                return json.dumps({"status": "approved", "comments": "ok"}), "mock-verifier", "v"
+            prompts.append(str(a[1]) if len(a) > 1 else "")
+            return json.dumps(replies.pop(0) if len(replies) > 1 else replies[0]), "mock-model", f"p{len(prompts)}"
+
+        from orchestrator.scripts import new_job
+        with patch("orchestrator.scripts.new_job.run_llm", side_effect=llm), \
+             patch("orchestrator.scripts.new_job.create_issue", return_value=126), \
+             patch("orchestrator.scripts.new_job.ROOT", self.root), \
+             patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths), \
+             patch("orchestrator.scripts.new_job.gh_text", return_value=""), \
+             patch("sys.stdin", io.StringIO("")), patch("sys.stdout", new_callable=io.StringIO) as out:
+            new_job.main(["feature", "--update", str(job_path), "--feedback", feedback, "--branch-mode", "manual", "--no-dispatch", "--yolo", *extra_args])
+        return json.loads(job_path.read_text()), out.getvalue(), prompts
+
+    def drifted_plan(self):
+        """The re-plan of the reported run: it turns the work into documentation, and drops a requirement's tests with it."""
+        plan = json.loads(json.dumps(self.REQ_PLAN))
+        plan["summary"] = "Document why NPCs and textures are not delivered"
+        plan["functional_requirements"] = [{"id": "FR-1", "text": "Document that NPC spawns are unverified"}]
+        plan["acceptance_criteria"] = ["NPC spawn counts are marked unverified"]
+        plan["tasks"] = [{"title": "Write the report", "description": "Document", "acceptance_criteria": ["NPC spawn counts are marked unverified"],
+                          "likely_files": [], "tests": [], "complexity": "low"}]
+        plan["test_cases"] = [{"title": "Report written", "type": "functionality", "expected": "report", "covers": ["NPC spawn counts are marked unverified"],
+                               "tests": ["test_report"]}]
+        return plan
+
+    def test_a_replan_that_drops_a_requirement_says_which_one_and_is_corrected_by_a_focused_edit(self):
+        job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan(), self.REQ_PLAN])
+        self.assertIn("The re-plan would change approved requirements", printed)       # what the gate saw is in the log, not only its state
+        self.assertIn("R-2", printed)
+        self.assertIn("Textures render without missing materials", printed)             # with the approved text
+        self.assertTrue(any("Do not rewrite the plan" in p for p in prompts))          # the correction was a focused edit
+        self.assertFalse((job.get("plan") or {}).get("replan_violations"), job.get("plan", {}).get("replan_violations"))
+
+    def test_a_correction_that_forgets_the_tests_does_not_cost_a_second_coverage_fix(self):
+        """The reported run fixed test coverage, re-planned for drift, and then had to fix coverage again. The cases that were
+        already accepted come back with the correction, so the planner is asked twice (re-plan, correction), not three times."""
+        no_tests = {k: v for k, v in self.REQ_PLAN.items() if k != "test_cases"}
+        job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan(), no_tests])
+        self.assertEqual(len(prompts), 2, printed[-1500:])
+        self.assertEqual(sorted(c["title"] for c in job["plan"]["test_cases"]), ["NPCs spawn", "Textures render"])
+        self.assertIn("Kept 2 test case(s)", printed)
+
+    def test_a_correction_keeps_the_approved_spec_but_a_persons_own_change_may_rewrite_it(self):
+        job, printed, _prompts = self.replan_existing_job(self.REQ_PLAN, [self.REQ_PLAN], extra_args=("--corrective",))
+        self.assertIn("Pass B", printed)
+        self.assertNotIn("Spec synthesis", printed)                       # the approved spec was kept, not synthesised again
+        self.assertEqual([r["text"] for r in job["spec"]["functional_requirements"][:2]],
+                         [r["text"] for r in job["intent_baseline"]["requirements"][:2]])
+        _job, printed, _p = self.replan_existing_job(self.REQ_PLAN, [self.REQ_PLAN], extra_args=("--corrective",),
+                                                     before=lambda j: j.update(user_scope_amendment_pending=True,
+                                                                               user_amendment_summary="Also add a retry button"))
+        self.assertIn("Spec synthesis", printed)                          # the person's own change is the one thing that may rewrite it
+
+    def test_a_requirement_blocked_by_something_unavailable_is_kept_and_named_not_reworded_away(self):
+        def reviewed_earlier(saved):
+            saved["verification"] = {"status": "concerns", "round": 1, "comments": "needs the dump", "findings": [
+                {"id": "E-1", "kind": "external_prerequisite", "summary": "The local spawn dump for the zone is needed so NPCs spawn"}]}
+        job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan()], before=reviewed_earlier)
+        self.assertEqual(len(prompts), 2)                                 # one focused correction, for the textures only
+        correction = prompts[1].split("Correct intent drift while preserving completed work and original requirements:")[1][:600]
+        self.assertIn("Textures render without missing materials", correction)
+        self.assertNotIn("local spawn dump", correction)                  # rewording the plan can't supply a dump: it isn't "fixed"
+        question = job["human_clarification_question"]
+        self.assertIn("Blocked, not dropped", question)                   # the dump requirement is kept and its prerequisite named
+        self.assertIn("The local spawn dump for the zone is needed", question)
+        self.assertIn("Nothing was reduced", question)
+
+    def test_a_replan_the_planner_cannot_bring_back_in_scope_stops_with_the_exact_requirements(self):
+        job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [self.drifted_plan()])   # the planner keeps documenting
+        self.assertEqual(len(prompts), 2)                                    # one re-plan, one focused correction: no loop
+        self.assertEqual(job["status"], "human-needed")
+        listed = job["plan"]["replan_violations"]
+        self.assertTrue(all("Approved requirement R-" in v for v in listed), listed)
+        self.assertIn("Working NPCs spawn in the zone from the local spawn dump", job["human_clarification_question"])
+        self.assertIn("The re-plan would change approved requirements", printed)
 
     def test_a_decision_only_the_person_can_make_is_not_guessed_at(self):
         decision = {"status": "concerns", "comments": "Pick one.", "findings": [

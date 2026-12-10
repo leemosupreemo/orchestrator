@@ -1509,10 +1509,57 @@ def plan_notes(job: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"label": label, "items": notes} for label, notes in ordered if notes]
 
 
+_ABSENT_RE = re.compile(
+    r"\b(?:absent|missing|does not exist|doesn't exist|do not exist|don't exist|not exist|not present|unavailable|not available|"
+    r"no such|not found|not installed|isn't present|isn't available|is not present|is not available)\b", re.I)
+_PRESENT_RE = re.compile(r"\b(?:exists?|is present|are present|present|available|found|installed|is there|are there)\b", re.I)
+
+
+def _existence(text: str) -> str:
+    """"absent" or "present" when an assumption says whether something exists; "" when it says neither."""
+    if _ABSENT_RE.search(text):
+        return "absent"
+    return "present" if _PRESENT_RE.search(text) else ""
+
+
+def _contradicts(a: str, b: str) -> bool:
+    """True when two assumptions are about the same thing and one says it exists while the other says it doesn't."""
+    ea, eb = _existence(a), _existence(b)
+    if not ea or not eb or ea == eb:
+        return False
+    drop = _criterion_tokens(" ".join(m.group(0) for r in (_ABSENT_RE, _PRESENT_RE) for m in r.finditer(f"{a} {b}")))
+    ta, tb = _criterion_tokens(a) - drop, _criterion_tokens(b) - drop
+    shared = ta & tb
+    return len(shared) >= 2 and len(shared) / max(1, min(len(ta), len(tb))) >= 0.6
+
+
+def supersede_assumptions(newer: Any, older: Any) -> tuple[list[Any], list[str]]:
+    """`older` without the assumptions that `newer` contradicts, and the texts left out. A re-plan states what it now knows
+    (a file it found, a tool it ran); an assumption carried over from before that says the opposite is out of date, and
+    keeping both leaves the plan arguing with itself."""
+    entries = older if isinstance(older, list) else ([older] if older else [])
+    current = [n["text"] for n in _plan_note_items(newer)]
+    kept: list[Any] = []
+    left_out: list[str] = []
+    for raw in entries:
+        notes = _plan_note_items(raw)
+        text = notes[0]["text"] if notes else ""
+        if text and any(_contradicts(c, text) for c in current):
+            left_out.append(text)
+        else:
+            kept.append(raw)
+    return kept, left_out
+
+
 def merge_spec_into_plan(plan: dict[str, Any], spec: dict[str, Any], risk_result: dict[str, Any]) -> dict[str, Any]:
     """Ensure the Pass B plan carries the Living Feature Spec's assumptions, constraints, deferred slices, and metadata."""
+    spec_assumptions, superseded = supersede_assumptions(plan.get("assumptions"), spec.get("assumptions"))
+    if superseded:
+        plan["superseded_assumptions"] = superseded
+    else:
+        plan.pop("superseded_assumptions", None)
     for field in ("assumptions", "constraints"):
-        if notes := _plan_note_items(plan.get(field), spec.get(field)):
+        if notes := _plan_note_items(plan.get(field), spec_assumptions if field == "assumptions" else spec.get(field)):
             plan[field] = [_note_with_reason(note) if field == "assumptions" else note["text"] for note in notes]
 
     existing_deferred = [str(d).strip() for d in (plan.get("deferred") or []) if str(d).strip()]
@@ -2270,6 +2317,99 @@ def _meaning_weakened(baseline_text: str, revised_text: str) -> str:
     return ""
 
 
+# Violations that are the plan reducing or breaking what was asked for (as opposed to losing a requirement along the way).
+_SCOPE_MARKERS = ("substitutes a simpler deliverable", "deferred without an assigned part", "introduces excluded non-goal",
+                  "violates explicit constraint")
+
+
+def _quoted(text: str) -> str:
+    """The requirement text a violation message quotes (between its first and last quote), or the whole message."""
+    first, last = text.find("'"), text.rfind("'")
+    return text[first + 1:last] if 0 <= first < last else text
+
+
+def classify_replan_violation(text: str, job: dict[str, Any] | None) -> str:
+    """What kind of problem a replan violation is, because each one is handled differently:
+
+    - "feasibility": the requirement stays valid but something it needs isn't available (an unresolved external prerequisite
+      the review recorded, about the same thing). Correcting the plan can't conjure it; the requirement is preserved as
+      blocked and what it waits on is named.
+    - "scope": the plan reduced or broke what was asked for (a simpler deliverable, a deferral nobody approved, a non-goal).
+      Corrected automatically; if it persists, only the person can authorise it.
+    - "drift": the planner lost or reworded a requirement. Corrected automatically; if it persists, it is retried or restated.
+    """
+    low = text.lower()
+    if any(marker in low for marker in _SCOPE_MARKERS):
+        return "scope"
+    if isinstance(job, dict):
+        from orchestrator import blockers
+        wanted = _criterion_tokens(_quoted(text))
+        for item in blockers.unresolved_external_prerequisites(job):
+            if len(wanted & _criterion_tokens(item["summary"])) >= 2:
+                return "feasibility"
+    return "drift"
+
+
+def replan_stop_message(violations: list[str], job: dict[str, Any] | None) -> str:
+    """The question a job is left with when a re-plan still changes approved requirements: which requirements, then what each
+    kind of problem needs (see classify_replan_violation). Nothing here reduces the job: a blocked requirement stays required."""
+    from orchestrator import blockers
+    kinds = {v: classify_replan_violation(v, job) for v in violations}
+    lines = ["Mid-execution replan cannot silently alter approved product requirements:\n- " + "\n- ".join(violations)]
+    if any(k == "feasibility" for k in kinds.values()):
+        waits = "; ".join(p["summary"] for p in blockers.unresolved_external_prerequisites(job or {})[:3])
+        lines.append("Blocked, not dropped: these requirements are still required and wait on something that isn't available yet"
+                     + (f" ({waits})" if waits else "") + ". Nothing was reduced; once it is available, confirm it and planning continues.")
+    if any(k == "scope" for k in kinds.values()):
+        lines.append("The plan reduced what was asked for. Confirm whether to change these requirements or keep the original acceptance criteria.")
+    if any(k == "drift" for k in kinds.values()):
+        lines.append("Planning kept drifting from these after a focused correction. Retry planning, or say how they should be met.")
+    return "\n".join(lines)
+
+
+def restore_canonical_requirements(spec: dict[str, Any] | None, job: dict[str, Any] | None) -> list[str]:
+    """Put an approved requirement back to its approved text when a re-planned spec dropped or weakened it.
+
+    The requirements the person approved are the job's intent baseline, and a correction to the plan changes how the work is
+    done, not what was asked for. A spec that was re-synthesised from scratch can lose or reword one; that is repaired here
+    in place, so only a plan that really fails to deliver the requirement is held back: a restored requirement is remembered on
+    the spec (`restored_requirement_ids`), and `validate_replan_invariants` still reports it until the plan itself addresses it.
+    Waived requirements are left as they are. Returns one line per requirement restored, for the run log."""
+    if not isinstance(spec, dict) or not isinstance(job, dict):
+        return []
+    base = effective_intent_baseline(job)
+    base_reqs = [r for r in (base.get("requirements") or []) if isinstance(r, dict) and r.get("id")]
+    if not base_reqs:
+        return []
+    waived = {str(x) for x in (base.get("waived_ids") or [])}
+    current = spec.setdefault("functional_requirements", [])
+    if not isinstance(current, list):
+        return []
+    by_id = {str(r.get("id")): r for r in current if isinstance(r, dict) and r.get("id")}
+    restored: list[str] = []
+    for approved in base_reqs:
+        rid, text = str(approved["id"]), str(approved.get("text") or "")
+        if rid in waived:
+            continue
+        now = by_id.get(rid)
+        if now is None:
+            current.append(dict(approved))
+            restored.append(f"{rid}: put back, it was dropped. Approved: '{text}'")
+            _remember_restored(spec, rid)
+        elif _meaning_weakened(text, str(now.get("text") or "")):
+            was = str(now.get("text") or "")
+            now["text"] = text
+            restored.append(f"{rid}: restored to its approved text. Approved: '{text}' Re-planned as: '{was}'")
+            _remember_restored(spec, rid)
+    return restored
+
+
+def _remember_restored(spec: dict[str, Any], rid: str) -> None:
+    ids = [str(x) for x in (spec.get("restored_requirement_ids") or [])]
+    if rid not in ids:
+        spec["restored_requirement_ids"] = [*ids, rid]
+
+
 def validate_replan_invariants(
     original_spec: dict[str, Any] | None,
     revised_plan: dict[str, Any],
@@ -2321,7 +2461,8 @@ def validate_replan_invariants(
             else:
                 reason = _meaning_weakened(str(r.get("text") or ""), str(rev_reqs[rid].get("text") or ""))
                 if reason:
-                    violations.append(f"Requirement {rid} retained its ID but changed/weakened its meaning ({reason}).")
+                    violations.append(f"Requirement {rid} retained its ID but changed/weakened its meaning ({reason}). "
+                                      f"Approved: '{r.get('text') or ''}' Proposed: '{rev_reqs[rid].get('text') or ''}'")
 
     # Requirements deferred without an assigned part or approved/waived reason.
     assigned_part_reqs = {
@@ -2345,10 +2486,22 @@ def validate_replan_invariants(
     base_scope = str((original_spec or {}).get("execution_scope") or "").strip().lower()
     if rev_scope in ("report-only", "mockup-only", "tests-only", "read-only") and base_scope not in ("report-only", "mockup-only", "tests-only", "read-only"):
         if base_reqs:
-            violations.append(f"Revised plan substitutes a simpler deliverable ({rev_scope}) instead of delivering the requested outcome.")
+            violations.append(f"Revised plan substitutes a simpler deliverable ({rev_scope}) instead of delivering the requested outcome "
+                              f"(approved scope: {base_scope or 'implementation'}; requirements: "
+                              + ", ".join(str(r.get("id")) for r in base_reqs if isinstance(r, dict) and r.get("id"))[:160] + ").")
 
     combined_plan = _plan_text(revised_plan)
     covered_tokens = _criterion_tokens(combined_plan)
+
+    # A requirement put back in the spec (restore_canonical_requirements) is only safe if the plan sets out to deliver it.
+    restored_ids = {str(x) for x in ((revised_spec or {}).get("restored_requirement_ids") or [])}
+    for r in base_reqs:
+        rid = str(r.get("id") or "") if isinstance(r, dict) else ""
+        if rid and rid in restored_ids and rid not in waived_ids:
+            text = str(r.get("text") or "")
+            tokens = _criterion_tokens(text)
+            if tokens and len(tokens & covered_tokens) < max(1, (len(tokens) + 1) // 2):
+                violations.append(f"Approved requirement {rid} is not delivered by the revised plan: '{text}'")
 
     # 1. Explicit acceptance criteria must still be represented and not weakened.
     rev_acs = [
@@ -2369,7 +2522,8 @@ def validate_replan_invariants(
         else:
             for r_ac_id, r_ac_text in rev_acs:
                 if req_id and r_ac_id == req_id and (w_reason := _meaning_weakened(req_text, str(r_ac_text or ""))):
-                    violations.append(f"Acceptance criterion {req_id} was weakened ({w_reason}).")
+                    violations.append(f"Acceptance criterion {req_id} was weakened ({w_reason}). "
+                                      f"Approved: '{req_text}' Proposed: '{r_ac_text or ''}'")
 
     # 2. Explicit non-goals & constraints must not be violated by the revised plan.
     violations += [f"Revised plan introduces excluded non-goal '{text}' (matched '{phrase}')."

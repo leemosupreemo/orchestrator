@@ -178,6 +178,35 @@ def uncovered_criteria(plan: dict[str, Any]) -> list[str]:
     return missing
 
 
+def carry_over_cases(previous: dict[str, Any] | None, revised: dict[str, Any]) -> list[str]:
+    """Put back the test cases a revision lost, when they still cover a criterion the revised plan has and nothing else does.
+
+    A revision that fixes one thing often regenerates the whole plan and leaves out test cases that had already been written
+    and accepted, so the coverage check fails again and the planner is asked for the same fix twice. A case is restored only
+    for a criterion that is uncovered now, so a case whose criterion was changed or removed on purpose stays gone. Returns the
+    titles restored."""
+    old = [c for c in ((previous or {}).get("test_cases") or []) if isinstance(c, dict)]
+    if not old:
+        return []
+    cases = revised.get("test_cases")
+    cases = cases if isinstance(cases, list) else []
+    have = {_norm(str(c.get("title") or "")) for c in cases if isinstance(c, dict)}
+    restored: list[str] = []
+    for case in old:
+        title = str(case.get("title") or "")
+        if not title or _norm(title) in have:
+            continue
+        uncovered = [_norm(c) for c in uncovered_criteria({**revised, "test_cases": cases})]
+        covers = [_norm(c) for c in _list(case.get("covers"))]
+        if any(u == c or (len(c) >= 12 and (c in u or u in c)) for u in uncovered for c in covers):
+            cases.append(dict(case))
+            have.add(_norm(title))
+            restored.append(title)
+    if restored:
+        revised["test_cases"] = cases
+    return restored
+
+
 def plan_problems(plan: dict[str, Any]) -> list[str]:
     """Why a plan's test cases aren't acceptable yet; empty when they are."""
     raw = plan.get("test_cases")

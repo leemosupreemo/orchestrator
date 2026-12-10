@@ -313,6 +313,17 @@ def format_architect_feedback(found: dict) -> str:
     return feedback
 
 
+def report_replan_violations(violations: list[str], *, restored: list[str] | None = None) -> None:
+    """Say in the run log exactly which approved requirement a re-plan would change, with its approved text and the proposed
+    replacement: the gate's state alone ("replan invariant violation") never told anyone what to look at."""
+    for line in restored or []:
+        print(f"      - Requirement {line}", flush=True)
+    if violations:
+        print(f"\033[1;93m      - The re-plan would change approved requirements ({len(violations)}):\033[0m", flush=True)
+        for violation in violations:
+            print(f"        · {violation}", flush=True)
+
+
 def architect_material_keys(ver: dict[str, Any] | None) -> list[str]:
     """Extract canonical stable finding keys for material architect findings, risks, and additions."""
     from common import stable_finding_key
@@ -1124,6 +1135,7 @@ def main(args_override: list[str] | None = None) -> None:
     # Set by "Build the plan" (orchestrator/plan_run.py): the run this job belongs to.
     parser.add_argument("--plan-run", help=argparse.SUPPRESS)
     parser.add_argument("--summary", help="Summary or area of focus for the job (skips interactive input prompt if provided)")
+    parser.add_argument("--corrective", action="store_true", help="This re-plan only corrects the plan against review findings: the job's approved spec is kept, not synthesised again")
     parser.add_argument("--architect-round", type=int, default=1, help="Which round of the Senior Architect's review this plan is (2: re-planned with its suggestions, verified once more; oversight.MAX_ROUNDS)")
     args = parser.parse_args(args_override)
 
@@ -1664,7 +1676,11 @@ def main(args_override: list[str] | None = None) -> None:
                 pass_b_prompt_template = pass_b_base
 
             # If re-planning purely to incorporate Senior Architect verification suggestions on Pass B tasks, reuse Pass A spec.
-            reuse_existing_spec = bool(use_two_pass and existing_job and args.architect_round > 1 and isinstance(existing_job.get("spec"), dict))
+            # A re-plan that only corrects the plan (an architect round, or a system-made correction: --corrective) keeps the approved
+            # spec as it is; a person's own change is the one thing that may rewrite it.
+            reuse_existing_spec = bool(use_two_pass and existing_job and (args.architect_round > 1 or args.corrective)
+                                       and not existing_job.get("user_scope_amendment_pending")
+                                       and isinstance(existing_job.get("spec"), dict))
 
             # Include a compact, pruned workspace file list so planners stay scoped to the active workspace.
             if "Workspace files" not in extra_input and not reuse_existing_spec:
@@ -2132,6 +2148,15 @@ def main(args_override: list[str] | None = None) -> None:
                 except Exception:
                     print("\033[1;91m      - Failed to parse revised plan. The person decides.\033[0m")
                     return None
+                if isinstance(plan.get("test_cases"), list):
+                    # test cases already written and accepted are kept when the revision left them out and still needs them:
+                    # the plan is asked to fix coverage once, not again after each regeneration
+                    carried = tc.carry_over_cases(plan, revised)
+                    if existing_job:  # the last accepted plan too: the plan being revised may already have lost them
+                        carried += tc.carry_over_cases(existing_job.get("plan"), revised)
+                    if carried:
+                        print(f"      - Kept {len(carried)} test case(s) from the plan being revised: {'; '.join(carried[:3])}", flush=True)
+                        output = json.dumps(revised, indent=2, ensure_ascii=False)
                 if needs_test_cases or slices_matter:
                     revised, output, used = enforce_plan_quality(revised, output, used, check_size=False)
                 return revised, output, used
@@ -2156,20 +2181,28 @@ def main(args_override: list[str] | None = None) -> None:
                         if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
                     ]
                 if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                    # The approved requirements are canonical: a spec re-synthesised for this re-plan gets them back as approved,
+                    # so only a plan that doesn't deliver them is held up.
+                    restored_reqs = living_spec.restore_canonical_requirements(spec, existing_job)
                     violations = living_spec.validate_replan_invariants(
                         existing_job.get("spec"), plan, spec, job=existing_job,
                     )
-                    if violations and not clarification and yolo_enabled:
+                    report_replan_violations(violations, restored=restored_reqs)
+                    # a requirement blocked by something that isn't available can't be fixed by rewording the plan: it is kept, and named
+                    fixable = [v for v in violations if living_spec.classify_replan_violation(v, existing_job) != "feasibility"]
+                    if violations and not fixable and not clarification:
+                        print("      - These requirements are blocked, not dropped: nothing in the plan can supply what they wait on.", flush=True)
+                    if fixable and not clarification and yolo_enabled:
                         print("      - Intent drift detected; automatically revising plan within approved scope...", flush=True)
                         existing_job.pop("plan_approval", None)
                         verification = None
                         drift_ver = {
                             "status": "rejected",
-                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(violations[:4]),
-                            "suggested_additions": violations[:3],
+                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(fixable[:6]),
+                            "suggested_additions": fixable[:6],
                             "risks_identified": [],
                         }
-                        revised = revise_for_architect(drift_ver)
+                        revised = revise_for_architect(drift_ver, "targeted")  # a focused edit: the rest of the plan was fine
                         if revised:
                             plan, llm_output, actual_planner = revised
                             if kept_done and isinstance(plan.get("tasks"), list):
@@ -2178,18 +2211,16 @@ def main(args_override: list[str] | None = None) -> None:
                                     t for t in plan["tasks"]
                                     if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
                                 ]
+                            restored_reqs = living_spec.restore_canonical_requirements(spec, existing_job)
                             violations = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
                             )
+                            report_replan_violations(violations, restored=restored_reqs)
                     if violations and not clarification:
                         existing_job.pop("plan_approval", None)
                         verification = None
                         plan["replan_violations"] = violations
-                        clarification = (
-                            "Mid-execution replan cannot silently alter approved product requirements:\n- "
-                            + "\n- ".join(violations)
-                            + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
-                        )
+                        clarification = living_spec.replan_stop_message(violations, existing_job)
 
             if not clarification:
                 budget_target = existing_job if isinstance(existing_job, dict) else {}
@@ -2234,13 +2265,10 @@ def main(args_override: list[str] | None = None) -> None:
                             g_drift = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
                             )
+                            report_replan_violations(g_drift)
                             if g_drift:
                                 plan["replan_violations"] = g_drift
-                                clarification = (
-                                    "Mid-execution replan cannot silently alter approved product requirements:\n- "
-                                    + "\n- ".join(g_drift)
-                                    + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
-                                )
+                                clarification = living_spec.replan_stop_message(g_drift, existing_job)
                 # What is still unresolved travels with the plan as unverified, so the architect and builder see the uncertainty.
                 # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
                 plan.pop("grounding_gaps", None)
@@ -2298,13 +2326,10 @@ def main(args_override: list[str] | None = None) -> None:
                                     rev_drift = living_spec.validate_replan_invariants(
                                         existing_job.get("spec"), plan, spec, job=existing_job,
                                     )
+                                    report_replan_violations(rev_drift)
                                     if rev_drift:
                                         plan["replan_violations"] = rev_drift
-                                        clarification = (
-                                            "Mid-execution replan cannot silently alter approved product requirements:\n- "
-                                            + "\n- ".join(rev_drift)
-                                            + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
-                                        )
+                                        clarification = living_spec.replan_stop_message(rev_drift, existing_job)
                                         return "blocked"
                             return "changed" if oversight.fingerprint(plan, spec, ROOT, existing_job) != plan_before_fp else "unchanged"
 

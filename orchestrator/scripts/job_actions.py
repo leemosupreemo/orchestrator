@@ -438,12 +438,13 @@ def replan_from_review(path: Path) -> int:
               + "\nKeep the work that is already right; change the approach, not just the code.")
     job.pop("architectural_findings", None)
     write_json(path, job)
-    return revise(path, change, "", "", record_user_scope=False)
+    return revise(path, change, "", "", record_user_scope=False, corrective=True)
 
 
 def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None,
-           record_user_scope: bool = True, confirmed_scope_ids: list[str] | None = None) -> int:
-    """The console's Revise Plan (handle_tweak_revise) without the prompts."""
+           record_user_scope: bool = True, confirmed_scope_ids: list[str] | None = None, corrective: bool = False) -> int:
+    """The console's Revise Plan (handle_tweak_revise) without the prompts. `corrective`: the change is Orchestrator's own
+    correction against review findings, so the approved spec is kept and only the plan is revised."""
     job = read_json(path)
     if record_user_scope and confirmed_scope_ids and change.strip() and brief_file is None:
         from orchestrator import living_spec
@@ -459,6 +460,8 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
         args += ["--revision-brief-file", str(brief_file)]
     else:
         args += ["--feedback", revision_feedback(change, where, done_when)]
+    if corrective:
+        args.append("--corrective")
     # Keep the job's own choices, so re-planning never stops to ask for models, machines or a branch mode.
     if job.get("allowed_models"):
         args += ["--allowed-models", ",".join(job["allowed_models"])]
@@ -964,6 +967,7 @@ def main(argv: list[str] | None = None) -> int:
     revision_input.add_argument("--brief-file", type=Path)
     revise_p.add_argument("--where", default="")
     revise_p.add_argument("--done-when", default="")
+    revise_p.add_argument("--corrective", action="store_true")
     refine_p = sub.add_parser("refine", help="Refine a working preview from user experience feedback")
     refine_p.add_argument("job_file")
     refine_p.add_argument("--feedback", required=True)
@@ -1029,7 +1033,7 @@ def main(argv: list[str] | None = None) -> int:
         return discard(path, keep_changes=bool(getattr(args, "keep_changes", False)))
     if args.action == "revise":
         return revise(path, (args.change or "").strip(), args.where.strip(), args.done_when.strip(),
-                      brief_file=args.brief_file)
+                      brief_file=args.brief_file, corrective=args.corrective)
     if args.action == "refine":
         return refine(path, args.feedback.strip())
     if args.action == "confirm-prerequisite":

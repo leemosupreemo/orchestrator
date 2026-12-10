@@ -1214,7 +1214,8 @@ const dialogs = {
     if (values?.answer.trim()) runAction("answer", { job: params.job, answer: values.answer });
   },
   async revise(params) {
-    if (params?.change) return runAction("revise", { job: params.job, change: params.change }); // a fix that already knows what to say (blocker_fix)
+    // a fix that already knows what to say (blocker_fix, Retry planning): `corrective` keeps the job's approved spec
+    if (params?.change) return runAction("revise", { job: params.job, change: params.change, ...(params.corrective === true ? { corrective: true } : {}) });
     let yoloJob = false;
     try { const j = params?.job ? await api(`jobs/${encodeURIComponent(params.job)}`) : null; yoloJob = Boolean(j?.job?.yolo || j?.job?.is_yolo); } catch (_e) { /* the hint below falls back to the manual wording */ }
     const values = await formDialog("Revise plan", `

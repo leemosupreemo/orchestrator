@@ -1230,6 +1230,7 @@ def _resolve_interrupted_resume(job: dict[str, Any]) -> tuple[str, dict[str, Any
                 if detail
                 else "Resume and complete the plan while preserving all original requirements."
             )
+            params["corrective"] = True   # our own words, not the person's change: the approved spec stays
         return "revise", params
     if action == "debug" or status == "debugging":
         return "debug", (params or None)
@@ -1637,7 +1638,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                     "Address all Senior Architect review findings while preserving original requirements. "
                     "Never resolve a review concern by reducing requested scope or weakening verification: "
                     f"{full_detail}"
-                )},
+                ), "corrective": True},
             )
             return {
                 **base,
@@ -6776,9 +6777,11 @@ def build_revise(params: dict[str, Any], root: Path) -> list[str]:
         if not brief.is_file():
             raise UIError("Save the brief before revising the plan.")
         return argv + ["--brief-file", str(brief)]
-    return argv + ["--change", _text(params, "change", required=True, limit=4000),
-                   "--where", _text(params, "where", limit=1000),
-                   "--done-when", _text(params, "done_when", limit=1000)]
+    argv += ["--change", _text(params, "change", required=True, limit=4000),
+             "--where", _text(params, "where", limit=1000),
+             "--done-when", _text(params, "done_when", limit=1000)]
+    # Orchestrator's own correction against review findings (Fix plan, Retry planning, Resume): the approved spec is kept.
+    return argv + ["--corrective"] if params.get("corrective") is True else argv
 
 
 def _name(params: dict[str, Any], key: str) -> str:
