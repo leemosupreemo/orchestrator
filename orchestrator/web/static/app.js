@@ -10810,10 +10810,32 @@ document.addEventListener("click", (e) => {
   }
   const logAction = e.target.closest("[data-run-log]");
   if (logAction) {
-    logAction.closest("details")?.removeAttribute("open");
+    const shareDetails = logAction.closest("details");
+    const shareSummary = shareDetails?.querySelector("summary");
+    shareDetails?.removeAttribute("open");
     const { runLog: action, path, name } = logAction.dataset;
     logAction.disabled = true;
     activeLogTransfers += 1;
+    if (shareSummary) {
+      const count = Number(shareSummary.dataset.busyCount || 0) + 1;
+      shareSummary.dataset.busyCount = String(count);
+      if (!shareSummary.dataset.origHtml) shareSummary.dataset.origHtml = shareSummary.innerHTML;
+      shareSummary.setAttribute("aria-busy", "true");
+      shareSummary.innerHTML = '<span class="spinner inline-spinner" aria-hidden="true"></span>';
+    }
+    const finishLogTransfer = () => {
+      activeLogTransfers = Math.max(0, activeLogTransfers - 1);
+      logAction.disabled = false;
+      if (shareSummary) {
+        const next = Math.max(0, Number(shareSummary.dataset.busyCount || 1) - 1);
+        shareSummary.dataset.busyCount = String(next);
+        if (next === 0 && shareSummary.dataset.origHtml) {
+          shareSummary.innerHTML = shareSummary.dataset.origHtml;
+          delete shareSummary.dataset.origHtml;
+          shareSummary.removeAttribute("aria-busy");
+        }
+      }
+    };
     if (action === "diagnostics") {
       const runId = logAction.dataset.runId || "";
       api(`runs/${encodeURIComponent(runId)}/timeline?view=diagnostics`)
@@ -10822,7 +10844,7 @@ document.addEventListener("click", (e) => {
           downloadText(file, JSON.stringify(diag, null, 2), "application/json");
         })
         .catch((err) => toast(err.message, true))
-        .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
+        .finally(finishLogTransfer);
       return;
     }
     const fetched = api(`file?path=${encodeURIComponent(path)}`).then(({ text }) => plainLog(text));
@@ -10834,7 +10856,7 @@ document.addEventListener("click", (e) => {
       Promise.all([fetched, copied])
         .then(([log]) => toast(log.trim() ? "Log copied" : "This log is empty so far."))
         .catch((err) => toast(err?.status === 404 ? "No saved log for this run yet." : "Couldn't copy here. Use Export instead.", true))
-        .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
+        .finally(finishLogTransfer);
       return;
     }
     fetched
@@ -10846,7 +10868,7 @@ document.addEventListener("click", (e) => {
         }
       })
       .catch((err) => toast(err?.status === 404 ? "No saved log for this run yet." : err.message, true))
-      .finally(() => { activeLogTransfers = Math.max(0, activeLogTransfers - 1); logAction.disabled = false; });
+      .finally(finishLogTransfer);
     return;
   }
   const clearLock = e.target.closest("[data-clear-git-lock]");

@@ -8856,7 +8856,10 @@ class UIServer(ThreadingHTTPServer):
                     sync_health.record("unfinished", not record.get("error"), str(record.get("error") or ""))
                     def save_backup(current: dict[str, Any]) -> dict[str, Any]:
                         if not current.get("moved_to") and current.get("updated_at") == job.get("updated_at"):
-                            return {**current, "wip_backup": record}
+                            updated = {**current, "wip_backup": record}
+                            if record.get("commit"):
+                                updated["wip_restored"] = {"commit": record["commit"], "at": time.time(), "machine": str(name)}
+                            return updated
                         return current
 
                     try:
@@ -11353,7 +11356,12 @@ class UIHandler(BaseHTTPRequestHandler):
             job_path = resolve_job_path(root, result["id"])
             job = read_json_file(job_path)
             backup = job.get("wip_backup") if isinstance(job.get("wip_backup"), dict) else {}
-            if backup.get("commit") and (job.get("wip_restored") or {}).get("commit") != backup["commit"] \
+            local_machine = (account.load_machine() or {}).get("name") or socket.gethostname()
+            if backup.get("commit") and backup.get("machine") == local_machine and (job.get("wip_restored") or {}).get("commit") != backup["commit"]:
+                update_job_file(job_path, lambda current: {
+                    **current, "wip_restored": {"commit": backup["commit"], "at": time.time(), "machine": local_machine},
+                })
+            elif backup.get("commit") and (job.get("wip_restored") or {}).get("commit") != backup["commit"] \
                     and result["id"] not in self.server.sessions.running_job_ids():
                 repo = Path(job["worktree"]) if job.get("worktree") and Path(job["worktree"]).is_dir() else root
                 try:

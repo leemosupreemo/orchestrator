@@ -246,6 +246,12 @@ console.log(JSON.stringify({{
         self.assertIn('"Replace local files"', app)
         self.assertIn('body: { overwrite: true }', app)
 
+    def test_same_machine_backup_is_marked_restored_and_skipped_on_import(self):
+        from orchestrator.web import server
+        source = Path(server.__file__).read_text(encoding="utf-8")
+        self.assertIn('updated["wip_restored"] = {"commit": record["commit"]', source)
+        self.assertIn('backup.get("machine") == local_machine', source)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1003,3 +1003,52 @@ assert(html.includes('href="#/jobs/job-99"'));
         llm_start = next(e for e in diag["events"] if e["action"] == "llm_start")
         self.assertEqual(llm_start["provider"], "opencode")
         self.assertEqual(llm_start["role"], "builder")
+
+    def test_share_button_shows_spinner_while_copying_log(self):
+        app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+        start = app_js.index("  const logAction = e.target.closest(\"[data-run-log]\");")
+        end = app_js.index("  const clearLock = e.target.closest(\"[data-clear-git-lock]\");", start)
+        snippet = app_js[start:end]
+        script = r"""
+const assert = require('assert');
+let resolveFetch;
+let activeLogTransfers = 0;
+const api = () => new Promise((res) => { resolveFetch = res; });
+const plainLog = (t) => t;
+const toast = () => {};
+const navigator = { clipboard: { writeText: async () => {} } };
+const window = {};
+const summary = {
+  innerHTML: '<svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>',
+  dataset: {},
+  attrs: {},
+  setAttribute(k, v) { this.attrs[k] = v; },
+  removeAttribute(k) { delete this.attrs[k]; },
+};
+const details = {
+  removedOpen: false,
+  removeAttribute(k) { if (k === 'open') this.removedOpen = true; },
+  querySelector(sel) { return sel === 'summary' ? summary : null; },
+};
+const btn = {
+  disabled: false,
+  dataset: { runLog: 'copy', path: 'logs/run.log' },
+  closest(sel) { return sel === '[data-run-log]' ? btn : sel === 'details' ? details : null; },
+};
+const e = { target: btn };
+(function() {
+""" + snippet + r"""
+})();
+assert(summary.innerHTML.includes('inline-spinner'), 'expected spinner during copy');
+assert.strictEqual(summary.attrs['aria-busy'], 'true');
+assert.strictEqual(btn.disabled, true);
+(async () => {
+  resolveFetch({ text: 'hello log' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert(summary.innerHTML.includes('#i-share'), 'expected share icon restored after copy');
+  assert.strictEqual(summary.attrs['aria-busy'], undefined);
+  assert.strictEqual(btn.disabled, false);
+})();
+"""
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
