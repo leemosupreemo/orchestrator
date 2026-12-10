@@ -580,16 +580,19 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 /* A job page's banner while it runs: a bar that sweeps along its bottom edge (no overflow clipping, so menus still show). */
 .job-hero.is-running { position: relative; }
 .job-hero.is-running::after {
-  content: ""; position: absolute; left: var(--radius); right: var(--radius); bottom: 0; height: 3px; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat; background-size: 35% 100%;
-  animation: run-sweep 1.6s ease-in-out infinite;
+  /* A bar that slides along the edge by transform (compositor-only, so it stays smooth); it turns back at either end instead of running past it. */
+  content: ""; position: absolute; left: var(--radius); width: 35%; bottom: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  will-change: transform;
+  animation: run-sweep 1.6s ease-in-out infinite alternate;
 }
 .job-hero.is-running .job-hero-title { display: inline-flex; align-items: center; }
 .job-hero.is-running .job-hero-title .run-spin { color: var(--accent); }
-@keyframes run-sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+/* The bar is 35% of the hero wide, so 170% of its own width carries it to just short of the far end. */
+@keyframes run-sweep { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(170%, 0, 0); } }
 @media (prefers-reduced-motion: reduce) {
   .run-spin { animation: none; border-color: currentColor; border-right-color: transparent; }
-  .job-hero.is-running::after { animation: none; background: var(--accent); opacity: .4; }
+  .job-hero.is-running::after { animation: none; width: auto; right: var(--radius); background: var(--accent); opacity: .4; will-change: auto; }
 }
 
 /* State-aware breathing AI orb (36px) for top status cards */
@@ -732,9 +735,9 @@ a.item:hover { background: var(--panel-2); }
 .run-status { display: flex; flex-direction: column; gap: var(--container-title-gap); padding: var(--container-pad-y) var(--container-pad-x); }
 .banner.run-status { align-items: stretch; flex-wrap: nowrap; }
 .run-status.working { border-color: var(--accent); background: var(--accent-soft); }
-.run-status-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--container-sub-gap); width: 100%; min-width: 0; max-width: 100%; }
+.run-status-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: nowrap; gap: var(--container-sub-gap); width: 100%; min-width: 0; max-width: 100%; } /* the status pill stays top right however long the stage text is */
 .run-status-heading-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--container-sub-gap); min-width: 0; flex: 1 1 auto; }
-.run-status-heading .pill { flex-shrink: 0; }
+.run-status-heading .pill { flex-shrink: 0; margin-left: auto; white-space: nowrap; }
 .run-status-step { font-size: var(--type-secondary); font-weight: var(--weight-bold); color: var(--muted); font-variant-numeric: tabular-nums; }
 .run-status-stage { font-size: var(--type-section); font-weight: var(--weight-bold); line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .run-status-step ~ .run-status-stage { flex-basis: 100%; }
@@ -4565,7 +4568,7 @@ body[data-page="run"] .topbar-actions {
 
   body[data-page="run"] .run-stream {
     flex: 1 1 0;
-    min-height: 0;
+    min-height: 200px; /* never squeezed to nothing: the page scrolls instead (#view), so the log is always reachable */
   }
 
   body[data-page="run"] .term-wrap {
@@ -5818,9 +5821,9 @@ input.package-find { width: 12rem; max-width: 100%; min-height: var(--control-sm
 .skeleton-line { height: var(--space-4); }
 .skeleton-w-30 { width: 30%; } .skeleton-w-70 { width: 70%; } .skeleton-w-90 { width: 90%; }
 .skeleton-title { color: transparent; border-radius: var(--r-sm, 6px); background: linear-gradient(90deg, var(--panel-2) 25%, var(--border) 50%, var(--panel-2) 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite; width: min(14em, 60%); }
-body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: var(--z-toast, 1000); background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: route-bar 1s ease-in-out infinite; }
+body.route-loading::before { content: ""; position: fixed; top: 0; left: 0; width: 50%; height: 3px; z-index: var(--z-toast, 1000); background: linear-gradient(90deg, transparent, var(--accent), transparent); will-change: transform; animation: route-bar 1s ease-in-out infinite; }
 @keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-@keyframes route-bar { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+@keyframes route-bar { from { transform: translate3d(-100%, 0, 0); } to { transform: translate3d(200%, 0, 0); } }
 @media (prefers-reduced-motion: reduce) { .skeleton, .skeleton-title, body.route-loading::before { animation: none; } }
 .skeleton-flush { padding: 0; gap: 0; overflow: hidden; }
 .skeleton-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--container-title-gap); padding: var(--container-header-y) var(--container-pad-x); border-bottom: 1px solid var(--border); }
@@ -6076,7 +6079,8 @@ dialog.ask-ai { width: min(34rem, 100vw); max-width: min(34rem, 100vw); height: 
 .job-hero-disk { flex: 1 0 100%; margin: var(--space-1) 0 0; padding-top: var(--container-title-gap); border-top: 1px solid var(--border); color: var(--muted); font-size: var(--type-secondary); }
 .job-hero-disk.is-low { color: var(--bad); }
 .run-step-output { margin: var(--space-2) 0 0; max-height: 320px; overflow: auto; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--term-bg); color: var(--term-text); font-size: var(--type-secondary); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 760px) { .run-timeline { max-height: none; padding: var(--container-pad-y) var(--container-pad-x); } .run-step-head { flex-direction: column; gap: 2px; } }
+/* On a phone the run page is one screen tall: the timeline is the part that scrolls, inside the run card. */
+@media (max-width: 760px) { .run-timeline { flex: 1 1 0; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: var(--container-pad-y) var(--container-pad-x); } .run-step-head { flex-direction: column; gap: 2px; } }
 
 /* The preview frame's "Already running on this computer?" field. */
 .preview-url-form { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); width: 100%; }

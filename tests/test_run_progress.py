@@ -946,33 +946,44 @@ assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes
         self.assertEqual(part1, b"")
         self.assertEqual(len(part2.decode("utf-8").strip()), 20000)
 
-    def test_run_page_renders_job_lifecycle_stepper_on_top(self):
+    def test_run_page_does_not_render_the_job_lifecycle_stepper(self):
+        # The Plan / Build / Verify / Decide loop belongs to the job page; the run page is the run's own status and logs.
+        source = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text(encoding="utf-8")
+        run_page = source[source.index("pages.run = async"):source.index("async function loadSavedRun(")]
+        self.assertNotIn("job-stepper", run_page)
+        self.assertNotIn("job-oval", run_page)
+        self.assertNotIn("renderJobStepperHtml", source)  # it only existed for the run page
+        self.assertIn('<nav class="job-stepper"', source[source.index("pages.job = "):])  # the job page has its own
+
+    def test_a_live_refresh_keeps_the_readers_scroll_position(self):
         source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
-        html_js = Path(__file__).resolve().parents[1] / "orchestrator/web/static/html.js"
         script = r"""
 const fs = require("fs"), assert = require("node:assert/strict");
 const src = fs.readFileSync(process.argv[1], "utf8");
-const start = src.indexOf("function renderJobStepperHtml(");
+const start = src.indexOf("function applyInPlace(");
 assert(start >= 0);
-const end = src.indexOf("\npages.job = ", start);
-require(process.argv[2]);
-globalThis.esc = Html.escape;
-globalThis.plural = (n, word, many = `${word}s`) => `${n} ${Number(n) === 1 ? word : many}`;
-eval(src.slice(start, end) + "\nglobalThis.renderJobStepperHtml = renderJobStepperHtml;");
-const html = renderJobStepperHtml({
-  job: { iteration: 3, plan: { tasks: [{ title: "T1" }] } },
-  summary: { status: "human-needed", state: { tone: "failed", label: "AI usage limit reached" } },
-  activeRun: { id: "r1", action: "revise", running: true },
-  onRunPage: true,
-  jobId: "job-99",
-});
-assert(html.includes('class="job-stepper mb-16"'));
-assert(html.includes("Iteration 4"));
-for (const label of ["Plan", "Build", "Verify", "Decide"]) assert(html.includes(label));
-assert(html.includes('href="#/jobs/job-99"'));
+const end = src.indexOf("\n}\n", start) + 3;
+const page = { scrollTop: 640 }, view = { scrollTop: 90 };
+globalThis.document = { scrollingElement: page };
+globalThis.$ = () => view;
+// the redraw drops both to the top, as replacing the page's content can
+globalThis.apply = () => { page.scrollTop = 0; view.scrollTop = 0; };
+eval(src.slice(start, end) + "\nglobalThis.applyInPlace = applyInPlace;");
+applyInPlace({});
+assert.equal(page.scrollTop, 640);
+assert.equal(view.scrollTop, 90);
 """
-        res = subprocess.run(["node", "-e", script, str(source), str(html_js)], capture_output=True, text=True)
+        res = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_run_page_logs_can_be_scrolled_to_on_a_phone(self):
+        css = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/style.css").read_text(encoding="utf-8")
+        phone = css[css.index('@media (max-width: 760px) { .run-timeline'):]
+        phone = phone[:phone.index("\n")]
+        # the timeline is the scrolling area inside the fixed-height run card, not clipped by it
+        for rule in ("overflow-y: auto", "flex: 1 1 0", "min-height: 0"):
+            self.assertIn(rule, phone)
+        self.assertRegex(css, r'body\[data-page="run"\] \.run-stream \{[^}]*min-height: 200px')
 
     def test_timeline_strips_noise_redacts_secrets_and_emits_diagnostics(self):
         from orchestrator.web.run_timeline import RunTimeline

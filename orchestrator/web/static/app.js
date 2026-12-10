@@ -8007,142 +8007,6 @@ function architectLineHtml(o) {
 }
 // ---- end job page links
 
-function renderJobStepperHtml({
-  job = {},
-  summary = {},
-  activeRun = null,
-  runRel = null,
-  allFiles = [],
-  tasksDone = 0,
-  tasksTotal = 0,
-  diskBlocked = false,
-  testSummary = null,
-  reviewingPlan = false,
-  phaseTargets = [],
-  onRunPage = false,
-  jobId = "",
-  extraHtml = "",
-} = {}) {
-  const s = summary || {};
-  const status = s.status || job.status || "";
-  const docFilesChanged = allFiles.filter((f) => /(?:^|\/)(?:readme|contributing|changelog|architecture|agents|claude)\.md$/i.test(f) || /^docs\/.*\.md$/i.test(f));
-  const fixRuns = (runRel?.per_phase?.build || 0) + (runRel?.per_phase?.verify || 0) > 0
-    ? Math.max(0, Number(job.iteration || 0), (job.debug_history || []).length)
-    : Math.max(Number(job.iteration || 0), (job.debug_history || []).length);
-  const planRevisions = Math.max(0, (runRel?.per_phase?.plan || 0) - 1);
-  const debugIterations = Math.max(Number(job.iteration || 0), (job.debug_history || []).length);
-  const iterationNum = 1 + debugIterations + planRevisions;
-  const activeAction = activeRun?.action || "";
-  const isIterating = iterationNum > 1 && !["completed", "archived"].includes(status);
-
-  let currentPhase = "plan";
-  if (["revise", "plan", "new_job", "plan_epic", "answer"].includes(activeAction)) {
-    currentPhase = "plan";
-  } else if (activeAction === "debug" || activeAction === "fix") {
-    currentPhase = job.debug_phase === "verify" ? "verify" : "build";
-  } else if (activeAction === "execute" || activeAction === "resume") {
-    currentPhase = "build";
-  } else if (activeAction === "merge" || activeAction === "complete") {
-    currentPhase = "review";
-  } else if (status === "completed" || status === "archived") {
-    currentPhase = "review";
-  } else if (status === "review-needed" || ["merge", "complete"].includes(s.state?.next?.action)) {
-    currentPhase = "review";
-  } else if (status === "debugging") {
-    currentPhase = ["propose", "implement"].includes(job.debug_phase) ? "build" : "verify";
-  } else if (tasksTotal > 0 && tasksDone >= tasksTotal && !["planned", "designing", "human-needed"].includes(status)) {
-    currentPhase = "verify";
-  } else if (status === "scheduled" || status === "executing" || status === "running" || status === "in-progress" || (tasksDone > 0 && tasksDone < tasksTotal)) {
-    currentPhase = "build";
-  }
-
-  const codeJob = job.type !== "bug-investigate" && job.output_scope !== "tests-only" && !["design", "feature-design", "coverage", "test-audit"].includes(job.type);
-  const filesChanged = new Set([...(job.ai_modified_files || []), ...(job.ai_untracked_files || [])]).size || allFiles.length;
-  const nothingBuilt = codeJob && status !== "completed" && status !== "archived" && !filesChanged
-    && !activeRun && (Boolean(job.build_no_changes) || ["verify", "review"].includes(currentPhase));
-  if (nothingBuilt) currentPhase = "build";
-
-  const phaseOrder = ["plan", "build", "verify", "document", "review"];
-  const currentPhaseIndex = phaseOrder.indexOf(currentPhase);
-  const isJobComplete = status === "completed";
-  const loopingBack = isIterating && currentPhaseIndex > 0 && currentPhaseIndex < 4;
-
-  const getStepState = (idx) => {
-    if (nothingBuilt && idx === 1) return { state: "active failed", icon: "!" };
-    if (isJobComplete || idx < currentPhaseIndex) return { state: "done", icon: "✓" };
-    if (idx === currentPhaseIndex) {
-      const isBlockedOrFailed = s.state?.tone === "failed" || diskBlocked || Boolean(s.state?.blocker) || Boolean(s.state?.blocker_kind);
-      const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state?.next?.action) ? "done" : s.state?.group === "needs_you" ? "attention" : "active";
-      const icon = isBlockedOrFailed ? "!" : (loopingBack ? "↻" : String(idx + 1));
-      return { state: `active ${tone}${loopingBack ? " iterating" : ""}`, icon };
-    }
-    return { state: `upcoming${loopingBack ? " reset" : ""}`, icon: String(idx + 1) };
-  };
-
-  const phasesInfo = [
-    { title: "Plan", subtitle: isJobComplete || currentPhaseIndex > 0 ? "Approved" : s.state?.next?.action === "approve" ? "Needs approval" : status === "human-needed" ? "Clarification" : "Planning", ...getStepState(0) },
-    { title: "Build", subtitle: nothingBuilt ? "No files changed" : loopingBack && currentPhase === "build" ? `Iter ${iterationNum} changes` : isJobComplete || currentPhaseIndex > 1 ? `${tasksTotal || filesChanged || 0} done` : currentPhase === "build" ? (activeRun ? `Building ${tasksDone + 1}/${tasksTotal || 1}` : `${tasksDone}/${tasksTotal || 0} tasks`) : `${tasksTotal || 0} tasks`, ...getStepState(1) },
-    { title: "Verify", subtitle: nothingBuilt ? "Waits for the build" : isJobComplete || (currentPhaseIndex > 2 && s.state?.tone !== "failed") ? "Verified" : testSummary?.status === "passed" ? "Passed" : "Automated tests", ...getStepState(2) },
-    { title: "Document", subtitle: docFilesChanged.length ? `${plural(docFilesChanged.length, "doc")} updated` : isJobComplete || currentPhaseIndex > 3 ? "Checked" : "Project docs", ...getStepState(3) },
-    { title: "Decide", subtitle: isJobComplete ? "Released" : status === "review-needed" ? "Choose next step" : "Next action", ...getStepState(4) },
-  ];
-  ["plan", "build", "verify", "document", "finalize"].forEach((phase, i) => {
-    const n = runRel?.per_phase?.[phase] || 0;
-    if (runRel?.active?.phase === phase) phasesInfo[i].subtitle = `${runRel.active.label} running`;
-    else if (n > 1) phasesInfo[i].subtitle = `${phasesInfo[i].subtitle} · ${n} runs`;
-  });
-
-  const skipDocStep = !docFilesChanged.length && (
-    ["quick-fix", "bug-fix", "bug-investigate", "coverage", "test-audit"].includes(job.type)
-    || job.output_scope === "tests-only"
-  );
-  const stepperItems = phasesInfo
-    .map((p, idx) => ({ p, idx }))
-    .filter(({ idx }) => !(skipDocStep && idx === 3));
-
-  const stepArrowTone = (step) => {
-    const st = step?.p?.state || "";
-    if (st.includes("failed")) return "failed";
-    if (st.includes("attention")) return "attention";
-    if (st.includes("done")) return "done";
-    if (st.includes("active")) return "active";
-    return "";
-  };
-  const renderStepBtn = ({ p, idx }) => onRunPage && jobId
-    ? `<a class="job-step ${p.state}" href="#/jobs/${encodeURIComponent(jobId)}" ${idx === currentPhaseIndex ? 'aria-current="step"' : ""} title="${esc(`${p.title}: ${p.subtitle}`)}"><span class="job-step-title">${esc(p.title)}</span></a>`
-    : `<button type="button" class="job-step ${p.state}" data-scroll-to="${idx === 0 && reviewingPlan ? "#plan-section" : (phaseTargets[idx] || "#job-hero")}" ${idx === currentPhaseIndex ? 'aria-current="step"' : ""} title="${esc(`${p.title}: ${p.subtitle}`)}"><span class="job-step-title">${esc(p.title)}</span></button>`;
-
-  const topSteps = stepperItems.slice(0, stepperItems.length >= 5 ? 3 : 2);
-  const bottomSteps = stepperItems.slice(topSteps.length).reverse();
-  const topArrowSvg = `<svg class="job-oval-arrow-svg" viewBox="0 0 24 14" aria-hidden="true"><path d="M2 7H20M15 2.5L21 7L15 11.5"/></svg>`;
-  const bottomArrowSvg = `<svg class="job-oval-arrow-svg" viewBox="0 0 24 14" aria-hidden="true"><path d="M22 7H4M9 2.5L3 7L9 11.5"/></svg>`;
-  const returnArcSvg = `<svg class="job-oval-arc-svg" viewBox="0 0 32 32" aria-hidden="true"><path class="job-oval-arc-path" d="M20 28C8 23 8 9 20 4"/><path class="job-oval-arc-head" d="M13 3L21 4L16 11"/></svg>`;
-  const forwardArcSvg = `<svg class="job-oval-arc-svg" viewBox="0 0 32 32" aria-hidden="true"><path class="job-oval-arc-path" d="M12 4C24 9 24 23 12 28"/><path class="job-oval-arc-head" d="M19 29L11 28L16 21"/></svg>`;
-  const rightArcTone = stepArrowTone(topSteps[topSteps.length - 1]);
-  const returnArcTone = isIterating || iterationNum > 1 ? "active" : isJobComplete ? "done" : "";
-  const iterSubParts = [
-    fixRuns > 0 ? plural(fixRuns, "fix cycle") : "",
-    planRevisions > 0 ? plural(planRevisions, "re-plan") : "",
-  ].filter(Boolean);
-  const iterSubLabel = iterSubParts.length ? iterSubParts.join(" · ") : isJobComplete ? "Completed" : "First pass";
-  const stepperOvalHtml = `<div class="job-oval" data-steps="${stepperItems.length}">
-    <div class="job-oval-row is-top">
-      ${topSteps.map((item, pos) => `${renderStepBtn(item)}${pos < topSteps.length - 1 ? `<span class="job-oval-arrow is-right ${stepArrowTone(item)}" aria-hidden="true">${topArrowSvg}</span>` : ""}`).join("")}
-    </div>
-    <div class="job-oval-mid">
-      <div class="job-oval-arc is-return ${returnArcTone}" aria-hidden="true" title="Cyclical loop back to Plan / Build">${returnArcSvg}</div>
-      <div class="job-oval-center" aria-label="Iteration ${iterationNum}: ${esc(iterSubLabel)}" title="${esc(iterSubLabel)}">
-        <span class="job-oval-iter">Iteration ${iterationNum}</span>
-      </div>
-      <div class="job-oval-arc is-continue ${rightArcTone}" aria-hidden="true">${forwardArcSvg}</div>
-    </div>
-    <div class="job-oval-row is-bottom">
-      ${bottomSteps.map((item, pos) => `${renderStepBtn(item)}${pos < bottomSteps.length - 1 ? `<span class="job-oval-arrow is-left ${stepArrowTone(bottomSteps[pos + 1])}" aria-hidden="true">${bottomArrowSvg}</span>` : ""}`).join("")}
-    </div>
-  </div>`;
-  return `<nav class="job-stepper${onRunPage ? " mb-16" : ""}" data-iterating="${isIterating ? "1" : "0"}" aria-label="Job lifecycle progress">${stepperOvalHtml}${extraHtml}</nav>`;
-}
-
 pages.job = async ([id]) => {
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
@@ -19930,11 +19794,9 @@ function runStatus(r, vc = null, jobData = null) {
     ? `<div><dt>Disk space</dt><dd data-run-disk class="${state?.disk_low ? "text-bad" : ""}">${esc((freeBytes / (1024 ** 3)).toFixed(1))} GB free</dd></div>`
     : "";
 
-  const runOrbHtml = typeof RunProgressView !== "undefined" ? RunProgressView.renderOrb(r) : "";
   return `<section class="banner ${tone} run-status" aria-label="Run status">
     <div class="run-status-heading" role="status" aria-live="polite">
       <div class="run-status-heading-main">
-        ${runOrbHtml}
         ${stepText ? `<strong class="run-status-step">${esc(stepText)}</strong>` : ""}
         <strong class="run-status-stage">${esc(headerText)}</strong>
       </div>
@@ -20741,26 +20603,9 @@ pages.run = async ([id]) => {
     : [null, null];
   if (family) (runHeader.families ||= new Map()).set(run.id, family);
   if (familyOf && jobData) (runStatus._jobCache ||= new Map()).set(familyOf, jobData);
-  const runJob = jobData?.job || null;
-  const runSummary = jobData?.summary || (typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === familyOf) : null) || null;
-  const runTasks = Array.isArray(runJob?.plan?.tasks) ? runJob.plan.tasks : [];
-  const runTasksDone = new Set(runJob?.completed_task_indices || []).size || (runJob?.completed_tasks || []).length;
-  const runStepperHtml = (runJob || runSummary)
-    ? renderJobStepperHtml({
-        job: runJob || {},
-        summary: runSummary || {},
-        activeRun: run.running ? run : null,
-        runRel: family,
-        tasksDone: runTasksDone,
-        tasksTotal: runTasks.length,
-        onRunPage: true,
-        jobId: familyOf,
-      })
-    : "";
   return {
     ...runHeader(run, family),
     html: `
-      ${runStepperHtml}
       <div id="next-step">${runStatus(run, vc, jobData)}</div>
       <div id="run-plan-review"></div>
       <div class="run-stream">
@@ -21497,6 +21342,13 @@ function apply(result) {
   wireExpandables(view);
 }
 
+// A live refresh swaps the page's content under the reader; it must not move what they are looking at.
+function applyInPlace(result) {
+  const scrollers = [document.scrollingElement, $("#view")].filter(Boolean).map((el) => [el, el.scrollTop]);
+  apply(result);
+  for (const [el, top] of scrollers) if (el.scrollTop !== top) el.scrollTop = top;
+}
+
 // What a page looks like while it loads: its own shape, not a spinner, so tapping something feels like it did something.
 const SKELETON_KINDS = {
   home: "home", job: "job", tests: "tests", run: "run", config: "config",
@@ -21676,7 +21528,7 @@ async function tick() {
     if (current.page !== page || current.args.join() !== args) return;
     if (userBusyReading()) return;
     if (page === "ux-review" && updateUxReviewWhileEditing(result)) return;
-    if (signatureOf(result) !== current.rendered) apply(result);
+    if (signatureOf(result) !== current.rendered) applyInPlace(result);
   } catch { /* keep showing the last good render */ }
 }
 

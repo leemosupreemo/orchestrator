@@ -55,6 +55,44 @@ class PlanNeedsCorrectionServerTests(unittest.TestCase):
         self.assertEqual(st["review_findings"]["risks"], ["Missing NPC textures remain unfixed"])
         self.assertEqual(st["review_findings"]["suggestions"], ["Add asset repair task before verification gate"])
 
+    def stopped_job(self) -> dict:
+        return {
+            "job_id": "job-camelot-2",
+            "status": "human-needed",
+            "title": "Fix CamelotHills textures",
+            "verification_required": True,
+            "verification": {"status": "rejected", "round": 2, "comments": "Plan doesn't satisfy the request.",
+                             "risks_identified": ["Textures stay unfixed"], "suggested_additions": ["Add a repair task"]},
+            "human_clarification_question": "Senior Architect rejected it.",
+            "clarification_asker": "architect",
+            "blocker": {"kind": "usage_limit", "title": "AI usage limit reached", "detail": "The AI provider hit its usage limit."},
+            "plan": {"tasks": [{"title": "Add report"}]},
+        }
+
+    def test_a_running_replan_replaces_the_stopped_state_it_is_fixing(self) -> None:
+        job = self.stopped_job()
+        idle = srv.job_state(job, active_run=None)
+        self.assertEqual(idle["group"], "needs_you")  # the starting point: stopped and waiting on the person
+
+        running = {"id": "r1", "running": True, "waiting": False, "action": "plan", "title": "Re-planning feature"}
+        for status in ("human-needed", "planned", "designing"):
+            with self.subTest(status=status):
+                st = srv.job_state({**job, "status": status}, active_run=running)
+                self.assertEqual((st["group"], st["label"]), ("working", "Working"))
+                self.assertEqual(st["reason"], "Re-planning feature")
+                self.assertIsNone(st["next"])
+                # nothing from the earlier stop is carried into what the page shows
+                self.assertNotIn("issues", st)
+                self.assertNotIn("review_findings", st)
+                self.assertNotIn("blocker_headline", st)
+
+    def test_a_run_that_is_waiting_stopping_or_over_does_not_hide_the_stop(self) -> None:
+        job = self.stopped_job()
+        for run in ({"running": True, "waiting": True}, {"running": False, "exit_code": 1}):
+            with self.subTest(run=run):
+                self.assertEqual(srv.job_state(job, active_run=run)["group"], "needs_you")
+        self.assertEqual(srv.job_state(job, active_run={"running": True, "stopping": True})["label"], "Stopping…")
+
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class PlanNeedsCorrectionJsDomTests(unittest.TestCase):

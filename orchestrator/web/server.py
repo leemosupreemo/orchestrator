@@ -1271,6 +1271,10 @@ def _summarize_work_remaining(job: dict[str, Any]) -> tuple[list[str], str]:
     return work_remaining, "\n\n".join(tech_parts)
 
 
+# Statuses that wait on a person (or stopped on a problem) until a run takes the job up again; a live run replaces what they say.
+LIVE_RUN_OVERRIDES_STATUS = frozenset({"human-needed", "planned", "designing"})
+
+
 def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False,
               find: Any = None) -> dict[str, Any]:
     """What the job is waiting on, in plain words, and the one action that moves
@@ -1497,6 +1501,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         return state("done", "neutral", f"Last worked on {job['moved_to']}",
                      f"Its latest state is on {job['moved_to']}. Open it from Home, signed in to your account, to pick it up here: "
                      "its branch, history and unfinished work come along.")
+    if (active_run and active_run.get("running") and not active_run.get("waiting")
+            and status in LIVE_RUN_OVERRIDES_STATUS):
+        # An AI run is working on it right now (re-planning after a review, say): what stopped it earlier is history,
+        # not the job's state. Showing it beside a running run tells the person to act on something already being handled.
+        return state("working", "working", "Working", str(active_run.get("title") or "").strip() or "An AI run is working on this job.")
     waiting = job.get("waiting_for")
     if isinstance(waiting, dict) and worker_alive(job) is not False:  # see folder_lock: one job works in a project folder at a time
         return state("working", "working", "Waiting",
@@ -11409,7 +11418,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 ),
                 None,
             )
-            if live_run and detail.get("job", {}).get("status") == "debugging":
+            if live_run and detail.get("job", {}).get("status") in LIVE_RUN_OVERRIDES_STATUS | {"debugging"}:
                 detail["summary"]["state"] = job_state(detail["job"], root, active_run=live_run)
                 detail["problem"] = None
             self._json(detail)
