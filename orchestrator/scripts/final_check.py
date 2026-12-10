@@ -223,18 +223,36 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     folder.mkdir(parents=True, exist_ok=True)
     structured = _structured_criteria(job)
     wanted = [c.get("display") or c["text"] for c in structured if c.get("text")]
+    from orchestrator import living_spec
+    parent_copy = json.loads(json.dumps(job))
+    baseline = living_spec.ensure_intent_baseline(parent_copy)
+    parent_spec = parent_copy.get("spec") if isinstance(parent_copy.get("spec"), dict) else {}
+    intent_block = living_spec.intent_comparison_block(job=parent_copy)
     brief = folder / "final_review_brief.md"
     brief.write_text(f"# Final review: {job.get('title')}\n\nEvery part of this job is complete. Review the whole change together: "
                      "parts that each passed can still fail together (stale data between them, a broken contract, a lost "
                      "behaviour). Judge architectural coherence too: logic duplicated between parts, a contract between parts that "
-                     "doesn't hold, and departures from the approved architecture are Blockers.\n\n## Acceptance criteria\n"
+                     "doesn't hold, and departures from the approved architecture are Blockers.\n\n"
+                     f"{intent_block}\n## Acceptance criteria\n"
                      + "".join(f"- {c}\n" for c in wanted), encoding="utf-8")
     review_job = folder / "final_review_job.json"
-    # The job's model limits come along (a free-only job's final review stays free; review_ready reads allowed_models)
-    write_json(review_job, {"job_id": f"{job['job_id']}_final", "title": f"Final review: {job.get('title')}",
-                            "spec": {"acceptance_criteria": [{"id": c["id"], "text": c["text"]} for c in structured]},
-                            "plan": {"acceptance_criteria": [c["text"] for c in structured]},
-                            **({"allowed_models": list(job["allowed_models"])} if job.get("allowed_models") else {})})
+    # The job's model limits and canonical intent baseline come along
+    # (a free-only job's final review stays free; review_ready evaluates the parent's effective intent).
+    inherited_spec = {
+        **parent_spec,
+        "acceptance_criteria": [{"id": c["id"], "text": c["text"]} for c in structured],
+    }
+    write_json(review_job, {
+        "job_id": f"{job['job_id']}_final",
+        "title": f"Final review: {job.get('title')}",
+        "raw_input": parent_copy.get("raw_input") or "",
+        "intent_baseline": baseline,
+        **({"user_intent_amendments": list(parent_copy["user_intent_amendments"])} if isinstance(parent_copy.get("user_intent_amendments"), list) else {}),
+        **({"waived": dict(parent_copy["waived"])} if isinstance(parent_copy.get("waived"), dict) else {}),
+        "spec": inherited_spec,
+        "plan": {"acceptance_criteria": [c["text"] for c in structured]},
+        **({"allowed_models": list(job["allowed_models"])} if job.get("allowed_models") else {}),
+    })
     reviewer = str(job.get("reviewer") or job.get("planner") or "")
     argv = [sys.executable, str(SCRIPTS_DIR / "review_ready.py"), "--branch", commit, "--base", base, "--brief-file", str(brief),
             "--job-file", str(review_job)] + (["--reviewer", reviewer] if reviewer else [])

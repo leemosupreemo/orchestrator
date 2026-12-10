@@ -402,6 +402,57 @@ Approve with changes
         self.assertFalse(outcome["missing_evidence"])
         self.assertEqual(outcome["outcome_verification"][0]["status"], "met")
 
+    def test_11_builder_replan_and_final_check_receive_canonical_intent(self):
+        from orchestrator import living_spec
+        from orchestrator.scripts import final_check
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = {
+                "job_id": "j-parent",
+                "title": "Build export pipeline",
+                "outcome_base": "main",
+                "raw_input": "Export all records as CSV without third-party telemetry.",
+                "spec": {
+                    "functional_requirements": [{"id": "FR-1", "text": "Export all records as CSV", "provenance": "explicit"}],
+                    "acceptance_criteria": [{"id": "AC-1", "text": "CSV file contains all rows", "provenance": "explicit"}],
+                    "constraints": [{"text": "Do not add third-party telemetry", "provenance": "explicit"}],
+                    "non_goals": [{"text": "Do not add Excel export", "provenance": "explicit"}],
+                },
+                "waived": {"FR-2": {"reason": "User deferred"}},
+                "user_intent_amendments": [{"kind": "waive", "summary": "Waived FR-2"}],
+            }
+            living_spec.ensure_intent_baseline(parent)
+
+            seen_job_payload = {}
+
+            def fake_run(argv, **kwargs):
+                jf = Path(argv[argv.index("--job-file") + 1])
+                seen_job_payload.update(json.loads(jf.read_text(encoding="utf-8")))
+                seen_job_payload["review_outcome"] = {"verdict": "approve", "needs_changes": False}
+                jf.write_text(json.dumps(seen_job_payload), encoding="utf-8")
+                return type("Res", (), {"returncode": 0, "stderr": ""})()
+
+            with patch.object(final_check, "OUTPUT_DIR", root):
+                final_check.review(parent, "abc123", run=fake_run)
+
+            self.assertEqual(seen_job_payload["raw_input"], parent["raw_input"])
+            self.assertEqual(seen_job_payload["intent_baseline"]["original_request"], parent["raw_input"])
+            self.assertEqual(seen_job_payload["spec"]["constraints"], parent["spec"]["constraints"])
+            self.assertEqual(seen_job_payload["spec"]["non_goals"], parent["spec"]["non_goals"])
+            self.assertEqual(seen_job_payload["waived"], parent["waived"])
+            self.assertEqual(seen_job_payload["user_intent_amendments"], parent["user_intent_amendments"])
+            brief_text = (root / "j-parent" / "final_review_brief.md").read_text(encoding="utf-8")
+            self.assertIn("Export all records as CSV without third-party telemetry.", brief_text)
+            self.assertIn("Do not add third-party telemetry", brief_text)
+
+        # Verify run_builder.py and new_job.py propagate intent_comparison_block to builder and replanning prompts.
+        rb_src = (ROOT_DIR / "orchestrator" / "scripts" / "run_builder.py").read_text(encoding="utf-8")
+        self.assertIn("intent_context = living_spec.intent_comparison_block(", rb_src)
+        nj_src = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
+        self.assertIn("planner_intent_block = living_spec.intent_comparison_block(", nj_src)
+        self.assertIn("rev_intent = living_spec.intent_comparison_block(", nj_src)
+
 
 if __name__ == "__main__":
     unittest.main()

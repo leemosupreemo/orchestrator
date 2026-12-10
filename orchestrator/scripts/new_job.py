@@ -1387,15 +1387,21 @@ def main(args_override: list[str] | None = None) -> None:
                     pass
 
             safe_raw_input = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", raw_input_text)
+            planner_intent_block = living_spec.intent_comparison_block(
+                raw_input=raw_input_text,
+                spec=(existing_job or {}).get("spec") if existing_job else None,
+                job=existing_job,
+                assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+            )
             if reuse_existing_spec:
                 spec = dict(existing_job["spec"])
                 risk_result = risk_engine.evaluate(spec, root=ROOT)
                 pass_b_block = living_spec.pass_b_context(spec, risk_result)
-                llm_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+                llm_input = f"{pass_b_prompt_template}\n{planner_intent_block}{pass_b_block}\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
             elif use_two_pass:
-                llm_input = living_spec.pass_a_prompt(spec_prompt_template, safe_raw_input, extra_input=extra_input, revision_context=revision_context)
+                llm_input = living_spec.pass_a_prompt(spec_prompt_template, safe_raw_input, extra_input=f"{planner_intent_block}{extra_input}", revision_context=revision_context)
             else:
-                llm_input = f"{prompt_template}\n\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+                llm_input = f"{prompt_template}\n\n{planner_intent_block}Raw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
         
             llm_sessions = []
         
@@ -1578,7 +1584,11 @@ def main(args_override: list[str] | None = None) -> None:
                 pass_b_revision = revision_context
                 if clarification_history and not asked_so_far:
                     pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
-                pass_b_input = f"{pass_b_prompt_template}\n{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
+                pass_b_intent = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
+                pass_b_input = f"{pass_b_prompt_template}\n{pass_b_intent}{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
                 llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_planner})
                 llm_output = extract_json_block(llm_raw_output)
@@ -1784,7 +1794,11 @@ def main(args_override: list[str] | None = None) -> None:
                 if found.get("suggested_additions"):
                     feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
                 canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
-                recursive_input = (f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{canonical_plan_json}\n\n{feedback}\n\n"
+                rev_intent = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
+                recursive_input = (f"{prompt_template}\n\n{rev_intent}### PREVIOUS PLAN ###\n{canonical_plan_json}\n\n{feedback}\n\n"
                                    "Please update the plan JSON to address the architect's feedback while preserving all original requirements. "
                                    "Never resolve a review concern by reducing requested scope or weakening verification.")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)

@@ -288,8 +288,12 @@ If you are unsure between two valid approaches, pick the safest, most convention
 
         from test_cases import prompt_block
         test_case_block = prompt_block(job.get("plan", {}).get("test_cases") or [])
-        from orchestrator import architecture, boundaries, prd
-        product_context = prd.context_block(ROOT, "builder") + architecture.context_block(ROOT, "builder")
+        from orchestrator import architecture, boundaries, living_spec, prd
+        intent_context = living_spec.intent_comparison_block(
+            job=job,
+            assigned_requirement_ids=((job.get("story") or {}).get("covers") if isinstance(job.get("story"), dict) else None),
+        )
+        product_context = intent_context + prd.context_block(ROOT, "builder") + architecture.context_block(ROOT, "builder")
         # The module this task belongs in and what it may depend on; the reuse list has its own section below.
         product_context += boundaries.planning_block(ROOT, reuse_brief.task_text(job), likely_files, with_reuse=False)
         try:
