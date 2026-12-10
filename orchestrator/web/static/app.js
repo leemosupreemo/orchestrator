@@ -21333,7 +21333,8 @@ function slideExpandable(box, limit, opening) {
   setTimeout(finish, ms + 150); // in case the transition never reports its end
 }
 
-function apply(result) {
+function apply(result, { keepScroll = false } = {}) {
+  if (keepScroll) return withScrollKept(() => apply(result));
   setHeader(result);
   view.innerHTML = result.html;
   ConfigurationPages.applyRole(state.you?.role || "owner", document);
@@ -21343,9 +21344,9 @@ function apply(result) {
 }
 
 // A live refresh swaps the page's content under the reader; it must not move what they are looking at.
-function applyInPlace(result) {
+function withScrollKept(redraw) {
   const scrollers = [document.scrollingElement, $("#view")].filter(Boolean).map((el) => [el, el.scrollTop]);
-  apply(result);
+  redraw();
   for (const [el, top] of scrollers) if (el.scrollTop !== top) el.scrollTop = top;
 }
 
@@ -21528,7 +21529,7 @@ async function tick() {
     if (current.page !== page || current.args.join() !== args) return;
     if (userBusyReading()) return;
     if (page === "ux-review" && updateUxReviewWhileEditing(result)) return;
-    if (signatureOf(result) !== current.rendered) applyInPlace(result);
+    if (signatureOf(result) !== current.rendered) apply(result, { keepScroll: true });
   } catch { /* keep showing the last good render */ }
 }
 

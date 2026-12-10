@@ -960,7 +960,7 @@ assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes
         script = r"""
 const fs = require("fs"), assert = require("node:assert/strict");
 const src = fs.readFileSync(process.argv[1], "utf8");
-const start = src.indexOf("function applyInPlace(");
+const start = src.indexOf("function withScrollKept(");
 assert(start >= 0);
 const end = src.indexOf("\n}\n", start) + 3;
 const page = { scrollTop: 640 }, view = { scrollTop: 90 };
@@ -968,8 +968,9 @@ globalThis.document = { scrollingElement: page };
 globalThis.$ = () => view;
 // the redraw drops both to the top, as replacing the page's content can
 globalThis.apply = () => { page.scrollTop = 0; view.scrollTop = 0; };
-eval(src.slice(start, end) + "\nglobalThis.applyInPlace = applyInPlace;");
-applyInPlace({});
+eval(src.slice(start, end) + "\nglobalThis.withScrollKept = withScrollKept;");
+withScrollKept(globalThis.apply);
+assert(src.includes("apply(result, { keepScroll: true })"), "the live refresh uses it");
 assert.equal(page.scrollTop, 640);
 assert.equal(view.scrollTop, 90);
 """
