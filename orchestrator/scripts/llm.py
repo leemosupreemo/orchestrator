@@ -764,6 +764,19 @@ def budget_prompt_context(
             prev_sec["priority"] = new_priority
             if new_priority == "essential" and new_category:
                 prev_sec["category"] = new_category
+            def _rewrite_hdr(hm: re.Match) -> str:
+                attrs = hm.group(1)
+                if re.search(r"\bpriority=\S+", attrs):
+                    attrs = re.sub(r"\bpriority=\S+", f"priority={new_priority}", attrs)
+                else:
+                    attrs = f"{attrs} priority={new_priority}".strip()
+                if new_priority == "essential" and new_category:
+                    if re.search(r"\bcategory=\S+", attrs):
+                        attrs = re.sub(r"\bcategory=\S+", f"category={new_category}", attrs)
+                    else:
+                        attrs = f"{attrs} category={new_category}".strip()
+                return f"<!-- ctx:begin {attrs} -->"
+            prev_sec["text"] = re.sub(r"<!--\s*ctx:begin\s+([^>]*?)-->", _rewrite_hdr, prev_sec["text"], count=1)
 
     pos = 0
     for m in _CTX_BLOCK_RE.finditer(combined):

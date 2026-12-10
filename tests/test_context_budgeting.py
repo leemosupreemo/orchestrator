@@ -354,6 +354,26 @@ class ContextBudgetingTests(unittest.TestCase):
         idx_task_end = rb_src.index("<!-- ctx:end -->\n{product_context}{delegation_context}")
         self.assertGreater(idx_task_end, 0)
 
+    def test_promoted_priority_updates_serialized_marker_for_subsequent_passes(self):
+        # First pass deduplicates a supplementary block with an identical essential block, promoting it.
+        # A subsequent pass (e.g., JSON correction) reparses the serialized marker and must still protect it.
+        first_prompt = (
+            "<!-- ctx:begin priority=supplementary category=project_docs source=dup_doc -->\n"
+            "Critical constraint: never drop user data.\n"
+            "<!-- ctx:end -->\n"
+            "<!-- ctx:begin priority=essential category=intent source=dup_intent -->\n"
+            "Critical constraint: never drop user data.\n"
+            "<!-- ctx:end -->\n"
+        )
+        with mock.patch.object(llm_mod, "model_context_budget_chars", return_value={"known": True, "budget_chars": 500, "source": "metadata"}):
+            pass1_out, _ = llm_mod.budget_prompt_context(first_prompt, model_id="fake", role=ModelRole.BUILDER, complexity="small")
+            self.assertIn("priority=essential", pass1_out)
+            pass2_out, stats2 = llm_mod.budget_prompt_context(
+                pass1_out + "\nReturn valid JSON.", model_id="fake", role=ModelRole.BUILDER, complexity="small", correction=True,
+            )
+        self.assertIn("Critical constraint: never drop user data.", pass2_out)
+        self.assertEqual(stats2["omitted"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
