@@ -42,6 +42,71 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("these go back to planning instead of to another fix of the same code", prompt)
 
 
+class ReviewComplexityConsequenceTests(unittest.TestCase):
+    """The reviewer holds complexity to the same materiality policy as the plan review: an indicator alone is a concern,
+    a demonstrated consequence (or a genuinely redundant implementation) is what triggers corrective work."""
+
+    REVIEW_TEMPLATE = """## Blockers
+{blockers}
+
+## Architectural problems
+None
+
+## Medium-risk concerns
+{concerns}
+
+## Minor suggestions
+None
+
+## Acceptance criteria
+- AC-1: Save label — Met (src/label.py:3)
+
+## Verdict
+{verdict}: reason.
+"""
+
+    def outcome(self, blockers="None", concerns="None", verdict="Approve with changes"):
+        md = self.REVIEW_TEMPLATE.format(blockers=blockers, concerns=concerns, verdict=verdict)
+        return review_ready.parse_review_outcome(
+            md, expected_criteria=[{"id": "AC-1", "text": "Save label"}], observed_artifacts={"src/label.py", "src/dates.py", "src/dates2.py"})
+
+    def test_the_prompt_no_longer_blocks_on_complexity_indicators_alone(self):
+        prompt = (ROOT / "orchestrator" / "prompts" / "reviewer.md").read_text()
+        self.assertNotIn("Flag as a Blocker any new helper", prompt)
+        self.assertNotIn("abstractions with a single user, options nobody asked for", prompt.split("Medium-risk concern, never a Blocker by itself")[0])
+        for part in ("Classify by consequence, not by indicator",
+                     "Medium-risk concern, never a Blocker by itself: a helper with no callers that no requirement depends on, "
+                     "an abstraction with a single user, an option nobody asked for",
+                     "only when you can show a material consequence in this change",
+                     "complexity indicators without a demonstrated material consequence as Blockers",
+                     "report one only when it has a demonstrated consequence"):
+            self.assertIn(part, prompt)
+
+    def test_the_prompt_still_blocks_redundant_implementations_and_genuine_defects(self):
+        prompt = (ROOT / "orchestrator" / "prompts" / "reviewer.md").read_text()
+        blocker = prompt.split("  - Blocker:")[1].split("\n")[0]
+        for part in ("re-implements behavior the repository already has (name the existing one)", "owned in two places",
+                     "nothing calls, so the requirement is not met", "shared state overwritten per loop iteration", "token stub"):
+            self.assertIn(part, blocker)
+        self.assertIn("duplicates an existing subsystem", prompt)        # architectural problems are unchanged
+        self.assertIn("## Architectural problems", prompt)
+
+    def test_a_single_use_abstraction_or_unrequested_option_starts_no_corrective_work(self):
+        concerns = ("- `Formatter` has a single user (src/label.py:10); inline it unless it gains users.\n"
+                    "- An unrequested `--verbose` option was added (src/label.py:20); nothing depends on it.")
+        got = self.outcome(concerns=concerns)
+        self.assertFalse(got["has_blockers"])
+        self.assertFalse(got["needs_changes"])
+
+    def test_a_genuinely_redundant_implementation_still_blocks_however_it_is_worded(self):
+        for wording in ("re-implements", "reimplements", "duplicates", "re-implemented"):
+            blocker = (f"- [B-1] `format_date_v2` (src/dates2.py:4) {wording} `format_date` (src/dates.py:1), so AC-1's label "
+                       "can render two formats; call the existing one.")
+            got = self.outcome(blockers=blocker, verdict="Request changes")
+            self.assertTrue(got["has_blockers"], wording)
+            self.assertTrue(got["needs_changes"], wording)
+
+
 class WorkerTests(unittest.TestCase):
     pipeline = harness.WorkerRunTests.pipeline
 

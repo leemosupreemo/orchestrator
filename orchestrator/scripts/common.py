@@ -964,7 +964,7 @@ _DEFECT_OR_STANDARD_RE = re.compile(
     r"corrupt|regress|regression|unhandled|timeout|overflow|null|none|empty|invalid|mismatch|conflict|"
     r"overwrite|lost|exceeds|infinite|unbounded|stale|unverified|blocked|blocks|cannot|can't|won't|never|"
     r"wrong|requirement|criteria|criterion|acceptance|constraint|non-goal|invariant|standard|quality gate|"
-    r"gate|coupling|duplicate|duplicates|duplication|wrong layer|reimplement|contract|interface|schema|"
+    r"gate|coupling|duplicate|duplicates|duplication|wrong layer|re-?implement(?:s|ed|ing)?|contract|interface|schema|"
     r"atomic|persistence|concurrent|coverage|test|tests|verify|verification|evidence|repair|restore|"
     r"enforce|validate|validation|prevent|breaks|drops|ignores|silently|data loss|untested|false|hang|"
     r"lacks|without|unsupported|unsafe|unprotected|"
