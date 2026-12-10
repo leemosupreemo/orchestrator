@@ -299,6 +299,70 @@ class WorkerRunTests(unittest.TestCase):
             calls['send_notifications'].assert_called_once()
             calls['debug'].assert_not_called()
 
+    RUNAWAY = {'detected': True, 'kind': 'scope_runaway', 'reason': '7 files changed outside the approved plan',
+               'unplanned_files': ['x.py'], 'trim_prompt': 'Trim the change back to its plan.'}
+
+    def test_scope_runaway_at_a_task_boundary_changes_approach_before_the_next_task(self):
+        with self.pipeline(self.two_task_job(), results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None), \
+             patch('orchestrator.rabbit_hole.check_workspace_scope_runaway', return_value=self.RUNAWAY), \
+             patch.object(worker, 'trigger_followup_iteration') as followup:
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            self.assertEqual(calls['run_builder'].call_count, 1)  # Task 2 was not started on top of the sprawl
+            followup.assert_called_once()
+            self.assertIn("Changing approach", followup.call_args.args[2])
+            self.assertIn('Trim the change back to its plan.', followup.call_args.args[2])
+            self.assertEqual(job['correction_budget']['stagnations'][0]['kind'], 'scope_runaway')
+
+    def test_scope_runaway_after_the_one_change_of_approach_stops_incomplete(self):
+        job = self.two_task_job(correction_budget={'strategy_pivot_used': True, 'total_attempts': 1, 'correction_attempts': 1})
+        with self.pipeline(job, results=[self.PATCHED] * 2, states=self.EDITED) as (path, calls), \
+             patch.object(worker, 'checkpoint_task'), patch.object(worker, 'check_task_growth', return_value=None), \
+             patch('orchestrator.rabbit_hole.check_workspace_scope_runaway', return_value=self.RUNAWAY), \
+             patch('orchestrator.experience_loop.record_failure_lesson'), \
+             patch.object(worker, 'trigger_followup_iteration') as followup:
+            worker.execute_job(path)
+            job = worker.read_json(path)
+            followup.assert_not_called()
+            self.assertEqual((job['status'], job['verification_state']), ('human-needed', 'unverified'))
+            self.assertIn('Nothing was marked complete', job['last_error'])
+            self.assertEqual(calls['run_builder'].call_count, 1)
+
+    EXHAUSTED = RuntimeError("No model could answer (tried: m1 (rabbit hole: repeated identical tool target 'a.py'; kept repeating: "
+                             "read a.py), m2 (rabbit hole: loop)). Last error: m2 stopped in rabbit hole: repeated identical tool target 'a.py'")
+
+    def test_every_model_stopping_in_a_rabbit_hole_changes_approach_once_then_stops(self):
+        with self.pipeline(results=[self.EXHAUSTED]) as (path, calls), \
+             patch.object(worker, 'trigger_followup_iteration') as followup:
+            worker.execute_job(path)
+            followup.assert_called_once()
+            self.assertIn("Changing approach", followup.call_args.args[2])
+            job = worker.read_json(path)
+            self.assertEqual(job['correction_budget']['stagnations'][0]['reason'], "repeated identical tool target 'a.py'")
+            self.assertEqual(job['rabbit_hole_kind'], 'stagnation')
+        stopped = {'correction_budget': {'strategy_pivot_used': True, 'total_attempts': 1, 'correction_attempts': 1}}
+        with self.pipeline(stopped, results=[self.EXHAUSTED]) as (path, calls), \
+             patch('orchestrator.experience_loop.record_failure_lesson'), \
+             patch.object(worker, 'trigger_followup_iteration') as followup:
+            worker.execute_job(path)           # stops without raising: an expected outcome, not a crash
+            job = worker.read_json(path)
+            followup.assert_not_called()
+            self.assertEqual((job['status'], job['verification_state']), ('human-needed', 'unverified'))
+            self.assertIn('Nothing was marked complete', job['last_error'])
+            self.assertNotIn('succeeded', [c.kwargs.get('status') for c in calls['analytics'].call_args_list])
+
+    def test_provider_failures_are_not_treated_as_a_rabbit_hole(self):
+        outage = RuntimeError("No model could answer (tried: m1 (repeated upstream API error)). Last error: m1 failed: repeated upstream API error (502, 5x)")
+        with self.pipeline(results=[outage]) as (path, calls), patch.object(worker, 'trigger_followup_iteration') as followup:
+            with self.assertRaises(RuntimeError):
+                worker.execute_job(path)
+            followup.assert_not_called()
+            job = worker.read_json(path)
+            self.assertEqual(job['status'], 'human-needed')
+            self.assertNotIn('stagnations', job.get('correction_budget') or {})
+            self.assertEqual(job['last_error'], str(outage))
+
     def test_single_job_with_unmet_criterion_pauses_after_bounded_retries(self):
         partial = (True, True, Path("summary"), {"action": "patch", "unmet_criteria": ["Handle reconnect"]})
         with self.pipeline(results=[partial] * 3, states=self.EDITED) as (path, calls), \

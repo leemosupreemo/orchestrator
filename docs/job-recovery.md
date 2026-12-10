@@ -174,6 +174,37 @@ Guards, so jobs never step on each other's work:
   backup) and re-add the plugin from the project with `/plugin`. A warning does not stop the call: a sign-in or
   permission that is already in place still works.
 
+## Work that stops making progress (rabbit holes)
+
+A model that keeps going without getting anywhere is stopped and given a different approach once. Activity is not
+progress: edits, tool calls and a growing diff mean nothing on their own, and a model working on the same file over and
+over is left alone while its results improve.
+
+- **What stops an attempt** (`common.LoopTroubleDetector`). The same read or command repeated with nothing changed between
+  (judged on confirmed results, not command starts), two operations alternating, edits that leave the code unchanged or put
+  it back in a state it was already in (read from the workspace's content fingerprint, `builder_check.tree_fingerprint(...,
+  content=True)`, only when an edit has just happened), and repeated edits to one file after failing checks with nothing
+  better. Fewer failing tests, a failure that now passes, or a file not read before starts the count again. Across debug
+  attempts, `common.analyze_debug_loop_convergence` stops a repeated hypothesis only when the results did not improve, and
+  also stops unchanged or reverted code states and file churn.
+- **What never counts.** Provider errors, usage limits, unavailable tools and outages are not the work's fault: repeated
+  upstream errors raise an ordinary provider error, so model fallback and prerequisite recovery handle them and no
+  correction budget is spent (`resource_interrupted`).
+- **Scope** (`rabbit_hole.check_workspace_scope_runaway`). Everything the job changed since it started (its
+  `quality_base`, else `outcome_base`; committed, uncommitted and new files) is compared with the approved plan, without
+  paths a person accepted (`scope_accepted`, `accepted_scope_paths`) or files the plan names. It runs after each task and
+  before a corrective iteration. Only material expansion is flagged; the instruction asks for each extra to be removed or
+  justified.
+- **Recovery** (`worker_run.change_approach`). The next model gets what the stopped one kept repeating and is told to take a
+  materially different approach (`llm.LLMRabbitHoleError.failed_approach`, the handoff). When every model has stopped this
+  way, or the scope ran away, the finding is stored in `correction_budget.stagnations` (it travels with the job to another
+  computer and is not reset when the model changes) and the job gets the single strategy-pivot allowance, announced as
+  "Changing approach — the previous attempt wasn't making progress." Valid work is kept; the job is not restarted.
+  `common.can_initiate_recovery` refuses a second change of approach even while a correction attempt is still active.
+- **When it can't be fixed.** With the allowance used, the job stops as `human-needed`, `unverified` and incomplete, never
+  as successful. `last_error` says what is unresolved, why it stopped and what to do next, in plain words; nothing retries
+  it automatically.
+
 ## Durability
 
 `backup_push` in `worker_run.py` pushes the job's own branch to `origin` after each finished task (`checkpoint_task`) and

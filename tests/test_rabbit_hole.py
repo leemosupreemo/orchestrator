@@ -456,6 +456,165 @@ class EditEvidenceTests(unittest.TestCase):
         self.assertEqual(common.analyze_debug_loop_convergence(churn, {"failing_tests": []})["rabbit_hole_kind"], "file_churn")
 
 
+class StreamLoopTests(unittest.TestCase):
+    """The detector as wired into llm: a real subprocess's output is read line by line and the call is stopped or let finish."""
+
+    def run_script(self, script, cwd=None):
+        import os
+        import llm
+        patches = [
+            patch.object(llm, "get_llm_command", return_value=script),
+            patch.object(llm, "get_llm_env", return_value=dict(os.environ)),
+            patch.object(llm, "_claude_plugin_warnings", return_value=[]),
+            patch.object(llm, "append_log"),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        with contextlib_redirect():
+            return llm._run_llm_single_unlimited("fake-model", "do it", cwd=cwd, timeout=30, raw=True)
+
+    def test_a_provider_that_keeps_failing_raises_an_ordinary_error_not_a_rabbit_hole(self):
+        import llm
+        from orchestrator import rabbit_hole
+        line = "echo '502 Upstream error from Nvidia: Service temporarily overloaded'; "
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_script(line * 6 + "sleep 5")
+        self.assertNotIsInstance(caught.exception, llm.LLMRabbitHoleError)
+        self.assertIn("repeated upstream API error", str(caught.exception))
+        self.assertIsNone(rabbit_hole.stagnation_from_error(str(caught.exception)))
+
+    def test_repeated_reads_stop_the_call_and_report_what_was_repeated(self):
+        import llm
+        with self.assertRaises(llm.LLMRabbitHoleError) as caught:
+            self.run_script("for i in 1 2 3 4 5 6; do echo '→ Read orchestrator/broken.py'; done; sleep 5")
+        self.assertIn("repeated identical tool target", caught.exception.reason)
+        self.assertEqual(caught.exception.attempted, ["read broken.py"])
+        self.assertIn("kept repeating: read broken.py", caught.exception.failed_approach)
+
+    def test_productive_edits_let_the_call_finish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            script = ("for i in 1 2 3 4 5 6 7 8; do echo '→ Read a.py'; sleep 0.15; echo '→ Edit a.py'; sleep 0.15; "
+                      "echo \"v=$i\" > a.py; sleep 0.15; done; echo done")
+            self.assertTrue(self.run_script(script, cwd=root).endswith("done"))   # nothing interrupted it
+
+    def test_editing_back_and_forth_stops_the_call_through_the_real_workspace_fingerprint(self):
+        import llm
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            (root / "a.py").write_text("v=0\n")
+            step = "echo '→ Edit a.py'; sleep 0.4; echo 'v={v}' > a.py; sleep 0.4; "
+            script = "".join(step.format(v=v) for v in (1, 0, 1, 0)) + "echo '→ Edit a.py'; sleep 5"
+            with self.assertRaises(llm.LLMRabbitHoleError) as caught:
+                self.run_script(script, cwd=root)
+        self.assertIn("edit/revert cycle", caught.exception.reason)
+        self.assertTrue(any(a.startswith("edited a.py") for a in caught.exception.attempted))
+
+
+class StagnationRecordTests(unittest.TestCase):
+    def test_findings_persist_deduplicated_bounded_and_reach_the_next_instructions(self):
+        import common
+        from orchestrator import rabbit_hole
+        job = {"title": "Fix auth", "plan": {"summary": "Fix the auth check"}}
+        self.assertEqual(common.stagnation_brief(job), "")
+        for i in range(9):
+            common.record_stagnation(job, kind="stagnation", reason=f"loop {i % 8}", attempted=["ran pytest x"] * 8, files=["a.py"])
+        common.record_stagnation(job, kind="stagnation", reason="loop 8", attempted=["ran pytest x"] * 8, files=["a.py"])  # a repeat
+        stored = job["correction_budget"]["stagnations"]
+        self.assertEqual(len(stored), common.MAX_STAGNATIONS)
+        self.assertEqual(len(set(map(str, stored))), len(stored))
+        self.assertEqual(len(stored[-1]["attempted"]), 6)
+        prompt = rabbit_hole.pivot_prompt(job, "It kept repeating steps.")
+        for part in ("Changing approach — the previous attempt wasn't making progress.", "Do not repeat them", "loop 8",
+                     "Still unresolved: Fix the auth check", "do not start over"):
+            self.assertIn(part, prompt)
+
+    def test_the_stop_message_says_what_is_unresolved_why_and_what_to_do_without_thresholds(self):
+        from orchestrator import rabbit_hole
+        text = rabbit_hole.exhaustion_message({"plan": {"summary": "Fix the auth check"}}, "the same file kept being read")
+        for part in ("Not finished: Fix the auth check", "the same file kept being read", "Next:", "Nothing was marked complete"):
+            self.assertIn(part, text)
+        self.assertNotRegex(text, r"\d+x|threshold|>=")
+
+    def test_the_failed_approach_in_the_handoff_is_bounded(self):
+        import llm
+        error = llm.LLMRabbitHoleError("m1", "x" * 400, 1.0, 1, 1, "step", attempted=["a", "b", "c", "d"])
+        self.assertLessEqual(len(error.failed_approach), 300)
+        short = llm.LLMRabbitHoleError("m1", "loop", 1.0, 1, 1, "step", attempted=["a", "b", "c", "d"])
+        self.assertEqual(short.failed_approach, "rabbit hole: loop; kept repeating: b, c, d")
+
+    def test_new_untracked_files_count_toward_the_job_changes(self):
+        from orchestrator import rabbit_hole
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            (root / "a.py").write_text("x\n")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-qm", "base")
+            (root / "new.py").write_text("1\n2\n3\n")
+            numstat, names = rabbit_hole.job_changes(root, {})
+            self.assertIn("3\t0\tnew.py", numstat)
+            self.assertIn("A\tnew.py", names)
+            self.assertIsNone(rabbit_hole.job_changes(root / "missing", {}))
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_reset_clears_everything_a_stopped_attempt_left_behind(self):
+        import common
+        state = ["A"]
+        d = common.LoopTroubleDetector(start_time=1000.0, fingerprint=lambda: state[0])
+        for i, line in enumerate(["→ Edit a.py"] * 3 + ["Running command: pytest", "exited 1 in 5ms:"] + ["→ Read b.py"] * 6):
+            state[0] = f"S{i % 2}"
+            d.record_line(line, now=1001.0)
+        self.assertTrue(d.should_stop_rabbit_hole())
+        d.reset(start_time=2000.0)
+        for attr in ("rabbit_hole_reason", "resource_failure_reason", "_settled", "_pending_edit", "_pending_run"):
+            self.assertIsNone(getattr(d, attr), attr)
+        self.assertEqual((d.recent_ops, d._seen_states, d._edits_without_gain, d._files_read, d._reverts, d._failing_evidence),
+                         ([], [], {}, set(), 0, False))
+        self.assertIsNone(d.stagnation_evidence())
+
+    def test_an_unreadable_workspace_is_treated_as_new_work_not_a_crash(self):
+        import common
+
+        def broken():
+            raise OSError("git went away")
+        d = common.LoopTroubleDetector(start_time=1000.0, fingerprint=broken)
+        for _ in range(10):
+            d.record_line("→ Edit a.py", now=1001.0)
+        self.assertIsNone(d.should_stop_rabbit_hole())
+
+    def test_scope_checks_say_nothing_when_they_cannot_judge(self):
+        from orchestrator import rabbit_hole
+        plan = {"likely_files": ["src/auth.py"], "tasks": [{}]}
+        with tempfile.TemporaryDirectory() as tmp:       # not a repository
+            self.assertFalse(rabbit_hole.check_workspace_scope_runaway(Path(tmp), {"plan": plan})["detected"])
+        self.assertFalse(rabbit_hole.check_workspace_scope_runaway(Path("."), {"plan": {"summary": "no files named"}})["detected"])
+        self.assertFalse(rabbit_hole.check_workspace_scope_runaway(Path("."), None)["detected"])
+        self.assertFalse(rabbit_hole.assess_scope_runaway({"summary": "x"}, "1\t0\tz.py\n", "A\tz.py\n")["detected"])
+
+    def test_untracked_files_that_are_binary_or_huge_count_as_empty(self):
+        from orchestrator import rabbit_hole
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "blob.bin").write_bytes(b"\xff\xfe\x00\x80")
+            (root / "huge.txt").write_text("x\n" * (rabbit_hole.MAX_UNTRACKED_COUNTED * 4000))
+            self.assertEqual(rabbit_hole._line_count(root / "blob.bin"), 0)
+            self.assertEqual(rabbit_hole._line_count(root / "huge.txt"), 0)
+            self.assertEqual(rabbit_hole._line_count(root / "missing.txt"), 0)
+
+    def test_stopping_still_works_when_the_failure_lesson_cannot_be_recorded(self):
+        import worker_run
+        job = {"title": "Fix", "plan": {"summary": "Fix"}, "correction_budget": {"strategy_pivot_used": True, "total_attempts": 1}}
+        with patch.object(worker_run, "write_json"), patch.object(worker_run, "update_issue_status"), \
+                patch("orchestrator.experience_loop.record_failure_lesson", side_effect=OSError("disk")), contextlib_redirect():
+            self.assertFalse(worker_run.change_approach(Path("j.json"), job, 1, kind="stagnation", reason="loop", instructions="x"))
+        self.assertEqual(job["status"], "human-needed")
+
+
 class PivotAllowanceTests(unittest.TestCase):
     def test_a_second_pivot_is_refused_even_while_an_attempt_is_still_active(self):
         import common

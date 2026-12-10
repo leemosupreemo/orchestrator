@@ -79,6 +79,12 @@ For grounded discovery (current tool observations, stale-evidence invalidation, 
 python3 -m unittest tests.test_context_grounding
 ```
 
+For rabbit-hole detection and recovery (progress-aware loop detection, edit/revert and churn detection through a real model stream, provider failures kept apart, start-revision scope checks, the single change of approach and its bounded stop), run:
+
+```bash
+python3 -m unittest tests.test_rabbit_hole tests.test_worker_run tests.test_corrective_routing tests.test_evidence_completion_convergence
+```
+
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash
