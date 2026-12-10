@@ -2320,7 +2320,11 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 send_notifications(job, "Job Paused: the approach needs re-planning",
                                    f"The review found the approach itself is wrong for {job_label}.\nTitle: {job['title']}")
                 return
-            if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence"):
+            unsupported_verdict = bool(
+                review_outcome.get("needs_changes")
+                and not (review_outcome.get("has_blockers") or review_outcome.get("unmet_criteria") or review_outcome.get("architectural"))
+            )
+            if review_outcome.get("unreadable_review") or review_outcome.get("missing_evidence") or unsupported_verdict:
                 from common import can_attempt_correction, start_correction_attempt
                 can_retry_ver, _why_v = can_attempt_correction(job, kind="verification")
                 if can_retry_ver:
@@ -2333,7 +2337,11 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                         verified_ids=[str(r.get("id")) for r in ov_list if r.get("status") == "met"],
                     )
                     write_json(job_path, job)
-                    why_retry = "missing acceptance criteria evidence" if review_outcome.get("missing_evidence") else "verdict was unreadable"
+                    why_retry = (
+                        "missing acceptance criteria evidence" if review_outcome.get("missing_evidence")
+                        else "lacked material blocking evidence" if unsupported_verdict
+                        else "verdict was unreadable"
+                    )
                     print(f"\n⚠️  Reviewer {why_retry}. Retrying verification without changing code...", flush=True)
                     run_shell(
                         f'{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS_DIR / "review_ready.py"))} {review_target} --reviewer {shlex.quote(job["reviewer"])} --brief-file {shlex.quote(str(brief_file))} --job-file {shlex.quote(str(job_path))}',
@@ -2342,6 +2350,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     job = read_json(job_path)
                     review_outcome = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
                     continue
+                if unsupported_verdict:
+                    break
                 job["status"] = "human-needed"
                 job["last_error"] = (
                     "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."

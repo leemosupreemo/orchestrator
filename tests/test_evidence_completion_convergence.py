@@ -396,6 +396,131 @@ Approve
             self.assertFalse(saved.get("user_scope_amendment_pending"))
             self.assertFalse(saved.get("confirmed_scope_ids"))
 
+    def test_16_verification_loopholes_closed(self):
+        from orchestrator import acceptance, job_parts, living_spec, oversight
+        from orchestrator.scripts import final_check, job_actions, review_ready
+
+        # 1. Skipped integrated review cannot produce a passed parent outcome.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = {
+                "job_id": "p1", "title": "Part 1", "status": "completed",
+                "story": {"covers": ["FR-1"], "acceptance_criteria": ["Export CSV"]},
+                "review_outcome": {"verdict": "approve", "met_criteria": ["Export CSV: Met"], "needs_changes": False},
+            }
+            parent = {
+                "job_id": "mp", "title": "Parent", "status": "completed",
+                "subtask_job_ids": ["p1"],
+                "spec": {"functional_requirements": [{"id": "FR-1", "text": "Export CSV", "provenance": "explicit"}]},
+            }
+            jpath = root / "mp.json"
+            jpath.write_text(json.dumps(parent), encoding="utf-8")
+            with patch.object(final_check, "job_lineage", new=type("JL", (), {"finder": staticmethod(lambda _: lambda i: {"mp": parent, "p1": p1}.get(i))})), \
+                 patch.object(final_check, "integrated_commit", return_value=("deadbeef", "")), \
+                 patch.object(final_check, "reusable_evidence", return_value="mp"), \
+                 patch.object(final_check, "integrated_quality", return_value={"held": False, "blocking": []}):
+                rec = final_check.check(
+                    jpath,
+                    review=lambda j, c: {"skipped": "No starting commit was recorded."},
+                    quality_check=lambda j, ps, c: {"held": False, "blocking": []},
+                )
+            self.assertEqual(rec["result"], "unverified")
+            self.assertIn("fingerprint", rec)
+            self.assertEqual(rec["fingerprint"], rec["requirements"])
+            parent["outcome_verification"] = rec
+            gaps = acceptance.missing_completion_evidence(parent, find=lambda i: {"mp": parent, "p1": p1}.get(i))
+            self.assertTrue(any("not passed" in g for g in gaps), gaps)
+
+            # Parent scope change invalidates both acceptance and job_parts checks via standardized fingerprint.
+            parent_ok = {
+                **parent,
+                "outcome_verification": {
+                    "result": "passed", "requirements": job_parts.fingerprint(parent), "fingerprint": job_parts.fingerprint(parent),
+                    "review": {"verdict": "approve", "met_criteria": ["FR-1: Met"]},
+                },
+            }
+            self.assertEqual(acceptance.missing_completion_evidence(parent_ok, find=lambda i: {"mp": parent_ok, "p1": p1}.get(i)), [])
+            parent_ok["spec"]["functional_requirements"][0]["text"] = "Export JSON instead"
+            self.assertTrue(acceptance.missing_completion_evidence(parent_ok, find=lambda i: {"mp": parent_ok, "p1": p1}.get(i)))
+            self.assertEqual(job_parts.verification(parent_ok)["state"], "stale")
+
+        # 2. Cited test names cannot verify outcomes when verified_tests is empty or tests failed.
+        expected = [{"id": "FR-1", "text": "Persist queue order"}]
+        review_md = """## Blockers
+None
+
+## Acceptance criteria
+- FR-1: Persist queue order — MET (verified by test_queue_order in src/queue.py)
+
+## Verdict
+Approve
+"""
+        empty_tests_outcome = review_ready.parse_review_outcome(
+            review_md, expected_criteria=expected,
+            observed_artifacts={"src/queue.py"}, verified_tests=set(), test_passed=False,
+        )
+        self.assertTrue(empty_tests_outcome["missing_evidence"])
+        self.assertEqual(empty_tests_outcome["outcome_verification"][0]["evidence_kind"], "unsupported")
+
+        empty_set_no_status = review_ready.parse_review_outcome(
+            review_md, expected_criteria=expected,
+            observed_artifacts={"src/queue.py"}, verified_tests=set(), test_passed=None,
+        )
+        self.assertTrue(empty_set_no_status["missing_evidence"])
+
+        # 3. Empty test runs rejected by missing_completion_evidence across auto + manual paths.
+        empty_job = {
+            "job_id": "j-empty-tests", "status": "review-needed", "raw_input": "Add feature.",
+            "spec": {"functional_requirements": [{"id": "FR-1", "text": "Work", "provenance": "explicit"}]},
+            "_test_execution": {"empty_tests": True},
+            "review_outcome": {"verdict": "approve", "reviewed_commit": "c1", "criteria": ""},
+            "outcome_verification": [{"id": "FR-1", "text": "Work", "status": "met", "evidence": "src/a.py", "evidence_kind": "observed", "reviewed_commit": "c1"}],
+        }
+        empty_job["review_outcome"]["criteria"] = oversight.criteria_fingerprint(empty_job)
+        gaps_empty = acceptance.missing_completion_evidence(empty_job, head="c1")
+        self.assertTrue(any("zero tests" in g for g in gaps_empty), gaps_empty)
+
+        # 4. Unbound older review record without reviewed_commit cannot authorize a NEW completion when head is known.
+        unbound = {
+            "job_id": "j-unbound", "status": "review-needed", "raw_input": "Add feature.",
+            "spec": {"functional_requirements": [{"id": "FR-1", "text": "Work", "provenance": "explicit"}]},
+            "review_outcome": {"verdict": "approve"},
+            "outcome_verification": [{"id": "FR-1", "text": "Work", "status": "met", "evidence": "verified by test_work.py:1", "evidence_kind": "observed"}],
+        }
+        living_spec.ensure_intent_baseline(unbound)
+        unbound_gaps = acceptance.missing_completion_evidence(unbound, head="head123")
+        self.assertTrue(any("not bound" in g for g in unbound_gaps), unbound_gaps)
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "j-unbound.json"
+            jpath.write_text(json.dumps(unbound), encoding="utf-8")
+            with patch.object(job_actions.quality_gate, "completion_blocked", return_value=False), \
+                 patch.object(job_actions, "_current_git_head", return_value="head123"):
+                self.assertEqual(job_actions.complete(jpath), 1)
+
+        # 5. Explicitly non-applicable review skip does not block completion.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = {
+                "job_id": "p1", "title": "Part 1", "status": "completed",
+                "story": {"covers": ["FR-1"], "acceptance_criteria": ["Export CSV"]},
+                "review_outcome": {"verdict": "approve", "met_criteria": ["Export CSV: Met"], "needs_changes": False},
+            }
+            parent = {
+                "job_id": "mp-na", "title": "Parent", "status": "completed", "subtask_job_ids": ["p1"],
+                "spec": {"functional_requirements": [{"id": "FR-1", "text": "Export CSV", "provenance": "explicit"}]},
+            }
+            jpath = root / "mp-na.json"
+            jpath.write_text(json.dumps(parent), encoding="utf-8")
+            with patch.object(final_check, "job_lineage", new=type("JL", (), {"finder": staticmethod(lambda _: lambda i: {"mp-na": parent, "p1": p1}.get(i))})), \
+                 patch.object(final_check, "integrated_commit", return_value=("deadbeef", "")), \
+                 patch.object(final_check, "reusable_evidence", return_value="mp-na"):
+                rec_na = final_check.check(
+                    jpath,
+                    review=lambda j, c: {"skipped": "No UI changes in scope", "not_applicable": True},
+                    quality_check=lambda j, ps, c: {"held": False, "blocking": []},
+                )
+            self.assertEqual(rec_na["result"], "passed")
+
 
 if __name__ == "__main__":
     unittest.main()

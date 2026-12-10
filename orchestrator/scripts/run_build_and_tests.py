@@ -250,7 +250,10 @@ def run_build_and_tests(
     build_ok, test_ok = _build_and_tests(job, summary_file, job_owned=job_owned, is_current=is_current)
     execution = job.get("_test_execution") or {}
     # Only the project's own full tests count, or the build alone in a project with no test command.
-    complete = execution.get("full_suite") or (not execution and not extract_commands()[1])
+    complete = (
+        (execution.get("full_suite") or (not execution and not extract_commands()[1]))
+        and not execution.get("empty_tests")
+    )
     owner = job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or ""))
     if build_ok and test_ok and complete and owner:
         record_verified(owner, ROOT)
@@ -512,9 +515,16 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             continue
 
         if test_result.returncode == 0:
-            if not builder_check.no_tests_ran(full_test_output):
-                job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
-                                          "fell_back": fell_back}
+            if builder_check.no_tests_ran(full_test_output):
+                job["_test_execution"] = {
+                    "command": final_test_cmd, "full_suite": full_suite,
+                    "fell_back": fell_back, "empty_tests": True,
+                }
+                print("\n⚠️  No tests ran (empty test run). Cannot count zero executed tests as verified.", flush=True)
+                emit_progress("fail", stage="test", reason="empty test run")
+                return True, False
+            job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
+                                      "fell_back": fell_back}
             print("      - Tests passed.")
             emit_progress("complete", stage="test")
             return True, True

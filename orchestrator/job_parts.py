@@ -281,11 +281,15 @@ def fingerprint(job: dict[str, Any]) -> str:
     passed check for another fingerprint is stale (the scope changed since)."""
     import hashlib
     import json as _json
+    from orchestrator import living_spec
     spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    base = living_spec.effective_intent_baseline(job)
+    reqs = base.get("requirements") or spec.get("functional_requirements") or []
     what = {
-        "requirements": sorted((str(r.get("id")), " ".join(str(r.get("text") or "").split())) for r in spec.get("functional_requirements") or []
+        "requirements": sorted((str(r.get("id")), " ".join(str(r.get("text") or "").split())) for r in reqs
                                if isinstance(r, dict) and r.get("id")),
         "criteria": [" ".join(str(a.get("text") if isinstance(a, dict) else a).split()) for a in spec.get("acceptance_criteria") or []],
+        "constraints": sorted(str(c) for c in (base.get("constraints") or []) if str(c).strip()),
         "parts": part_ids(job),
         "waived": sorted((job.get("waived") or {}).keys()),
         "set_aside": sorted((job.get("parts_set_aside") or {}).keys()),
@@ -306,11 +310,12 @@ def verification(job: dict[str, Any], now: float | None = None, *, latest_part_a
     if result == "running" and now - float(record.get("at") or 0) > VERIFY_STALE:
         result = None
     if result in ("passed", "failed"):
-        if record.get("requirements") and record["requirements"] != fingerprint(job):
+        fp = record.get("requirements") or record.get("fingerprint")
+        if fp and fp != fingerprint(job):
             return {**record, "state": "stale"}   # the scope changed since: it checked something else
         if latest_part_at > 0 and float(record.get("at") or 0) < latest_part_at:
             return {**record, "state": "stale"}   # a part completed after this check ran
-        if result == "passed" and not record.get("requirements"):
+        if result == "passed" and not fp:
             return {**record, "state": "passed", "legacy": True}   # from before checks recorded what they checked
     return {**record, "state": result if result in ("running", "waiting", "passed", "failed") else "none"}
 

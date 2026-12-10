@@ -228,17 +228,30 @@ def missing_completion_evidence(
         ov_parent = job.get("outcome_verification")
         if not isinstance(ov_parent, dict) or ov_parent.get("result") != "passed":
             return ["Integrated parent verification has not passed."]
-        if ov_parent.get("fingerprint") and ov_parent.get("fingerprint") != job_parts.fingerprint(job):
-            return ["Integrated parent verification is stale after parts or requirements changed."]
+        rev_meta = ov_parent.get("review") if isinstance(ov_parent.get("review"), dict) else {}
+        if rev_meta.get("skipped") and not rev_meta.get("not_applicable"):
+            return ["Integrated parent verification review was skipped."]
+        parent_fp = ov_parent.get("fingerprint") or ov_parent.get("requirements")
+        if not parent_fp or parent_fp != job_parts.fingerprint(job):
+            return ["Integrated parent verification is missing or stale after parts or requirements changed."]
         if find is not None and not job_parts.outcome_done(job, find):
             return ["One or more parent requirements or child parts are not yet fulfilled."]
         return []
 
-    current, why_stale = oversight.review_current(job, head=head)
+    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    mandatory = criteria(job, limit=None)
+    # Historical records without commit bindings cannot authorize a *new* completion decision when `head` is known.
+    require_binding = bool(head and str(job.get("status") or "") not in ("completed", "archived") and (ro or mandatory))
+    current, why_stale = oversight.review_current(job, head=head, require_binding=require_binding)
     if not current:
         return [f"Verification is stale ({why_stale})."]
 
-    ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    if str(job.get("test_status") or "").lower() == "failed" or (job.get("_test_execution") or {}).get("empty_tests"):
+        return ["Required tests failed or executed zero tests."]
+    tv = job.get("test_validation") if isinstance(job.get("test_validation"), dict) else None
+    if tv is not None and tv.get("passed") is False:
+        return [f"Required test validation did not pass ({tv.get('kind') or 'failed'})."]
+
     if ro.get("unreadable_review"):
         return ["Review verdict was unreadable; cannot verify outcomes."]
     if ro.get("missing_evidence"):
@@ -255,12 +268,12 @@ def missing_completion_evidence(
             if isinstance(r, dict) and (
                 str(r.get("status") or "").lower() != "met"
                 or str(r.get("evidence_kind") or "").lower() == "unsupported"
+                or (head and not r.get("reviewed_commit") and require_binding)
                 or (head and r.get("reviewed_commit") and r.get("reviewed_commit") != head)
             )
         ]
         if ov_gaps:
             return ov_gaps
-    mandatory = criteria(job, limit=None)
     if not mandatory:
         return []
     if not isinstance(ov, list) or not ov:
@@ -289,6 +302,8 @@ def missing_completion_evidence(
             gaps.append(f"Requirement {rid or req.get('text')} is {rec.get('status') or 'unverified'}.")
         elif str(rec.get("evidence_kind") or "").lower() == "unsupported" or not str(rec.get("evidence") or "").strip():
             gaps.append(f"Requirement {rid or req.get('text')} is missing supporting evidence.")
+        elif head and not rec.get("reviewed_commit") and require_binding:
+            gaps.append(f"Requirement {rid or req.get('text')} evidence is not bound to current commit.")
         elif head and rec.get("reviewed_commit") and rec.get("reviewed_commit") != head:
             gaps.append(f"Requirement {rid or req.get('text')} evidence is stale for current commit.")
     return gaps

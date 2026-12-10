@@ -113,17 +113,19 @@ def criteria_fingerprint(job: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
 
 
-def review_current(job: dict[str, Any], head: str | None = None) -> tuple[bool, str]:
+def review_current(job: dict[str, Any], head: str | None = None, *, require_binding: bool = False) -> tuple[bool, str]:
     """Whether the job's review still describes its code and its criteria: (current, why not). A review is bound to the
     commit it read (`reviewed_commit`) and the criteria it judged (`criteria`). It is stale when the criteria changed,
     when `head` (the code about to be approved, when the caller can see it) is another commit, or when the quality gate
     has since checked other code: every build that passes goes through the gate, so its `tree` is the latest built code.
-    A review recorded before reviews were bound has neither field and is judged as it was then."""
+    When `require_binding=True`, unbound records without `reviewed_commit` do not authorize a new completion decision."""
     review = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
     reviewed = str(review.get("reviewed_commit") or "")
     if "criteria" in review and review.get("criteria") != criteria_fingerprint(job):
         return False, "its acceptance criteria changed after it was reviewed"
     if not reviewed:
+        if require_binding:
+            return False, "its review is not bound to a code revision"
         return True, ""
     if head and head != reviewed:
         return False, f"its code changed after it was reviewed ({reviewed[:7]} reviewed, {head[:7]} now)"

@@ -139,12 +139,30 @@ def part_paths(parts: list[dict[str, Any]]) -> set[str] | None:
     return paths or None
 
 
+def _resolve_outcome_base(job: dict[str, Any], commit: str) -> str:
+    """Return `job['outcome_base']`, or recover it from a diverged merge-base in repository history when missing."""
+    base = str(job.get("outcome_base") or "").strip()
+    if base:
+        return base
+    target_base = str(job.get("base_branch") or getattr(PROJECT_CONFIG, "base_branch", "") or "").strip()
+    branch = str(job.get("branch") or "").strip()
+    if target_base and branch:
+        mb = (_git("merge-base", target_base, branch) or "").strip()
+        if mb and mb != commit:
+            return mb
+    if target_base and commit and job_parts.has_parts(job):
+        mb = (_git("merge-base", target_base, commit) or "").strip()
+        if mb and mb != commit:
+            return mb
+    return ""
+
+
 def integrated_quality(job: dict[str, Any], parts: list[dict[str, Any]], commit: str) -> dict[str, Any]:
     """The quality gate on the integrated result (`outcome_base`..`commit`): parts that each passed it can still fail it
     together (two parts closing an import cycle, a function both made more complex). Judged only on the files the parts
     changed, since the range can also hold other jobs merged meanwhile. Individual job approvals are bound to their own commits."""
     from orchestrator import quality_gate
-    base = str(job.get("outcome_base") or "")
+    base = _resolve_outcome_base(job, commit)
     if not base:
         return {"skipped": "No starting commit was recorded for this job."}
     record = quality_gate.evaluate(ROOT, base, commit, scope=part_paths(parts))
@@ -158,7 +176,14 @@ def reusable_evidence(job_ids: list[str], commit: str) -> str | None:
             evidence = json.loads((OUTPUT_DIR / job_id / "verified.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(evidence, dict) and evidence.get("head") == commit and evidence.get("changes") == CLEAN:
+        if (
+            isinstance(evidence, dict)
+            and evidence.get("head") == commit
+            and evidence.get("changes") == CLEAN
+            and evidence.get("build_ok", True)
+            and evidence.get("test_ok", True)
+            and not evidence.get("empty_tests")
+        ):
             return job_id
     return None
 
@@ -215,10 +240,10 @@ def criteria(job: dict[str, Any]) -> list[str]:
 
 def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
     """One review of the job's criteria against everything its parts changed, kept apart from the job's own review."""
-    base = str(job.get("outcome_base") or "")
+    base = _resolve_outcome_base(job, commit)
     if not base:
-        return {"skipped": "This job was split before the code its parts started from was recorded, so the whole change "
-                           "can't be reviewed in one diff."}
+        return {"skipped": "This job has no starting commit and none could be recovered from repository history; "
+                           "integrated changes are unverified."}
     folder = OUTPUT_DIR / str(job["job_id"])
     folder.mkdir(parents=True, exist_ok=True)
     structured = _structured_criteria(job)
@@ -312,7 +337,8 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     parts = [job] + [p for p in (find(i) for i in job_parts.part_ids(job)) if p and p.get("status") == job_parts.COMPLETE]
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
-    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": job_parts.fingerprint(job)}
+    fp = job_parts.fingerprint(job)
+    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": fp, "fingerprint": fp}
     if not commit:
         record.update(result="waiting", reason=waiting)
     else:
@@ -324,11 +350,24 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         if built:
             verdict["failures"] = review_failures(verdict, criteria(job))
         failed_review = bool(verdict.get("needs_changes") or verdict.get("failures"))
+        skipped_mandatory_review = bool(verdict.get("skipped") and not verdict.get("not_applicable"))
         quality = quality_check(job, parts, commit)
-        record.update(reused=reused, build_ok=bool(results.get("build_ok")), test_ok=bool(results.get("test_ok")),
-                      error=results.get("error"), review=verdict, quality=quality,
-                      result="passed" if results.get("build_ok") and results.get("test_ok") and not failed_review
-                      and not quality.get("held") else "failed")
+        if not results.get("build_ok") or not results.get("test_ok") or failed_review or quality.get("held"):
+            final_result = "failed"
+        elif skipped_mandatory_review:
+            final_result = "unverified"
+        else:
+            final_result = "passed"
+        record.update(
+            reused=reused,
+            build_ok=bool(results.get("build_ok")),
+            test_ok=bool(results.get("test_ok")),
+            error=results.get("error"),
+            review=verdict,
+            quality=quality,
+            result=final_result,
+            **({"reason": str(verdict.get("skipped"))} if final_result == "unverified" else {}),
+        )
     record["finished_at"] = now()
     private_files.update_json(path, lambda latest: {**latest, "outcome_verification": record})
     return record

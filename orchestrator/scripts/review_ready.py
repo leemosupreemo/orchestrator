@@ -356,17 +356,24 @@ def parse_review_outcome(
             else:
                 has_real_file = bool(cited_files)
             if verified_tests is not None:
-                if cited_tests and test_passed is False:
-                    return "unsupported"
-                if cited_tests and verified_tests and not any(
-                    ct in vt or vt in ct for ct in cited_tests for vt in verified_tests
-                ):
-                    return "unsupported"  # cited test not present in observed test results
-                has_real_test = bool(cited_tests and (test_passed is not False)) or bool(
-                    verified_tests and any(vt in line for vt in verified_tests)
+                if cited_tests:
+                    if test_passed is False or (test_passed is None and not verified_tests):
+                        return "unsupported"
+                    if not verified_tests or not any(
+                        ct in vt or vt in ct for ct in cited_tests for vt in verified_tests
+                    ):
+                        return "unsupported"  # cited test not present in observed test results (incl. empty test runs)
+                has_real_test = bool(cited_tests and (test_passed is True or verified_tests)) or bool(
+                    verified_tests and (test_passed is not False) and any(vt in line for vt in verified_tests)
                 )
             else:
                 has_real_test = bool(cited_tests)
+            code_files = [
+                cf for cf in cited_files
+                if cf.lower().endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".cs", ".go", ".rs", ".kt"))
+            ]
+            if test_passed is False and (cited_tests or code_files):
+                return "unsupported"  # failing tests prevent code/test refs from counting as verified
             if observed_artifacts is not None or verified_tests is not None:
                 return "observed" if (has_real_file or has_real_test) else "unsupported"
             has_concrete_ref = bool(
