@@ -630,19 +630,26 @@
     };
   }
 
-  // Slack & chat alerts, shown on Connections with the other apps Orchestrator talks to (owners only).
+  // Slack & chat alerts, for the project owner.
   function chatCard(hook = {}) {
+    const destination = [hook.workspace, hook.channel].filter(Boolean).join(" · ") || hook.host;
     return `<section class="card configuration-card" id="chat-alerts" data-owner-only>
           <div class="card-h"><h2>Slack &amp; chat alerts</h2><div class="row">
-            <button type="button" class="btn small" data-config-action="chat-set">${hook.set ? "Change" : "Add webhook"}</button>
-            ${hook.set ? `<button type="button" class="btn small" data-config-action="${hook.paused ? "chat-resume" : "chat-pause"}">${hook.paused ? "Resume" : "Pause"}</button>
-            <button type="button" class="btn small primary" data-config-action="chat-test">Send test message</button>
-            <button type="button" class="btn small danger" data-config-action="chat-clear">Remove</button>` : ""}
+            ${hook.set ? '<button type="button" class="btn small" data-config-action="chat-test">Send test message</button>' : ""}
+            ${hook.oauth_enabled ? `<button type="button" class="btn small go" data-config-action="chat-connect">${hook.channel ? "Change channel" : "Connect Slack"}</button>` : ""}
           </div></div>
           <div class="card-b stack">
             <strong>${hook.set ? (hook.paused ? "Connected, paused" : "Connected") : "Not set up"}</strong>
-            <span class="configuration-status">${hook.set ? `Sending to ${escapeHtml(hook.host)}. The full address is stored but not shown.` : "Paste a Slack webhook URL."}</span>
-            <span class="muted">${hook.paused ? "Paused: nothing is sent until you resume." : "Sends a message when a job needs you, or when a run finishes or fails."}</span>
+            ${hook.set ? `<span class="configuration-status">Sending to ${escapeHtml(destination)}.</span>` : ""}
+            <span class="muted">${hook.paused ? "Paused. Resume to start sending alerts again." : "Sends a message when a job needs you or when a run finishes or fails."}</span>
+            ${hook.set || hook.manage_url ? `<div class="row wrap">
+              ${hook.set ? `<button type="button" class="btn small" data-config-action="${hook.paused ? "chat-resume" : "chat-pause"}">${hook.paused ? "Resume" : "Pause"}</button>
+                <button type="button" class="btn small danger" data-config-action="chat-clear">Disconnect</button>` : ""}
+              ${hook.manage_url ? `<a class="btn small" href="${escapeHtml(hook.manage_url)}" target="_blank" rel="noopener noreferrer">Manage in Slack</a>` : ""}
+            </div>` : ""}
+            <details class="fold"><summary>Manual setup</summary>
+              <button type="button" class="btn small" data-config-action="chat-set">${hook.set ? "Replace with webhook" : "Add webhook"}</button>
+            </details>
           </div>
         </section>`;
   }

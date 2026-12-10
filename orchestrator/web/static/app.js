@@ -16033,7 +16033,18 @@ async function handleEmailAction(action, button, email) {
 
 // Slack alert actions, on the Alerts page.
 async function handleChatAction(action, button) {
-  if (action === "chat-set") {
+  if (action === "chat-connect") {
+    button.disabled = true;
+    try {
+      const result = await api("config/webhook/authorize", {method: "POST", body: {}});
+      sessionStorage.setItem("orchestrator_slack_return", "alerts");
+      location.assign(result.url);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  } else if (action === "chat-set") {
     const slackManifest = encodeURIComponent(
       "display_information:\n  name: Orchestrator\noauth_config:\n  scopes:\n    bot:\n      - incoming-webhook\nsettings:\n  incoming_webhooks:\n    incoming_webhooks_enabled: true\n"
     );
@@ -16060,7 +16071,7 @@ async function handleChatAction(action, button) {
       },
     );
   } else if (action === "chat-clear") {
-    await runConfigMutation(button, {part: "webhook", body: {op: "clear"}}, "Webhook removed");
+    await runConfigMutation(button, {part: "webhook", body: {op: "clear"}}, "Slack alerts disconnected");
   } else if (action === "chat-test") {
     await runConfigMutation(button, {part: "webhook", body: {op: "test"}}, "Test message sent");
   } else if (action === "chat-pause" || action === "chat-resume") {
@@ -16157,15 +16168,20 @@ function showConfigMutationDialog(title, bodyHtml, okLabel, buildRequest, succes
 pages.config = async (args = []) => {
   const section = args[0];
   if (section === "alerts" || section === "email") {
-    try {
-      const returned = sessionStorage.getItem("orchestrator_email_result");
-      if (returned) {
-        sessionStorage.removeItem("orchestrator_email_result");
-        await api("config/email/complete", {method: "POST", body: JSON.parse(returned)});
-        toast("Email connected.");
+    const connections = section === "alerts" ? [["slack", "webhook", "Slack"], ["email", "email", "Email"]]
+      : [["email", "email", "Email"]];
+    for (const [provider, part, label] of connections) {
+      try {
+        const key = `orchestrator_${provider}_result`;
+        const returned = sessionStorage.getItem(key);
+        if (returned) {
+          sessionStorage.removeItem(key);
+          await api(`config/${part}/complete`, {method: "POST", body: JSON.parse(returned)});
+          toast(`${label} connected.`);
+        }
+      } catch (error) {
+        toast(error.message, true);
       }
-    } catch (error) {
-      toast(error.message, true);
     }
   }
   let config;

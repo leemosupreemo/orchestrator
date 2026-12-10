@@ -1123,6 +1123,22 @@ orchestrator ui --project Thirteen --port 9000 --no-open
 
 Pages refresh themselves every few seconds, but never while you're typing, have a menu open, or have a dialog up. Leaving a page closes any dialog that was open on it.
 
+### Slack alerts
+
+In **Configuration → Alerts**, select **Connect Slack** and pick a channel on Slack’s consent screen. The Slack card
+shows the workspace and channel and lets you pause delivery, send a test message, change channels, or disconnect.
+**Manual setup** accepts an existing webhook URL. **Disconnect** stops Orchestrator from sending and leaves the
+workspace app installation in place. Use **Manage in Slack** to remove the webhook in Slack.
+
+To enable **Connect Slack**, create a [Slack app](https://api.slack.com/apps), enable Incoming Webhooks, and add the
+`incoming-webhook` bot scope. Register your browser-facing HTTPS origin plus `/slack-auth.html` under **OAuth &
+Permissions → Redirect URLs**. Set `ORCHESTRATOR_SLACK_CLIENT_ID`, `ORCHESTRATOR_SLACK_CLIENT_SECRET`, and
+`ORCHESTRATOR_SLACK_REDIRECT_URI` in the Orchestrator server environment, then restart the server. Use the registered
+HTTPS address when connecting, including when the web app is using a remotely accessed computer. Loopback-only setups
+can use **Manual setup**. For installs across workspaces, configure distribution and follow the workspace’s app approval
+rules. The auth exchange runs on the Orchestrator server and the webhook is stored in the server’s private user state.
+If you run a reverse proxy, omit query strings from its access logs for `/slack-auth.html`.
+
 ### Email alerts
 
 Open **Configuration → Alerts**, choose **Configure sender**, and select Gmail or Resend. **Connect** opens the provider’s

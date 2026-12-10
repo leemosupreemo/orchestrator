@@ -2283,6 +2283,16 @@ process.stdout.write(JSON.stringify(page));
         self.assertIn('data-config-action="email-test"', html)
         self.assertIn('data-desktop-toggle><span>Off</span>', html)
 
+    def test_slack_card_shows_oauth_channel_and_manual_setup(self):
+        html = self.run_configuration_script("""
+const html = globalThis.ConfigurationPages.chatCard({oauth_enabled: true, set: true, workspace: 'Workspace',
+  channel: '#builds', manage_url: 'https://workspace.slack.com/services/B456'});
+process.stdout.write(JSON.stringify(html));
+""")
+        for label in ("Workspace · #builds", "Change channel", "Send test message", "Disconnect", "Manage in Slack", "Manual setup"):
+            self.assertIn(label, html)
+        self.assertIn("https://workspace.slack.com/services/B456", html)
+
     def test_registry_exposes_phase_one_native_routes(self):
         entries = self.run_configuration_script("""
 const pages = globalThis.ConfigurationPages;
@@ -4369,6 +4379,44 @@ class WebhookNotificationTests(ServerTestCase):
         self.post_hook({"op": "clear"})
         _, config = self.request("GET", "/api/config")
         self.assertEqual(config["webhook"], {"set": False, "host": "", "paused": False})
+
+    def test_slack_oauth_connects_and_disconnects_the_existing_alert_sender(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        origin = ui.HOSTED_ORIGINS[0]
+        headers = {**UI_HEADERS, "Origin": origin}
+        webhook = "https://hooks.slack.com/services/T123/B456/secret-value"
+        with patch.dict(os.environ, {
+            "ORCHESTRATOR_SLACK_CLIENT_ID": "client",
+            "ORCHESTRATOR_SLACK_CLIENT_SECRET": "client-secret",
+            "ORCHESTRATOR_SLACK_REDIRECT_URI": origin + "/slack-auth.html",
+        }):
+            self.assertNotIn("ORCHESTRATOR_SLACK_CLIENT_SECRET", self.server.child_env())
+            self.assertEqual(self.post_hook({"op": "set", "url": self.URL})[0].status, 200)
+            res, _ = self.request("POST", "/api/config/webhook/authorize", {}, headers=headers, auth=False)
+            self.assertEqual(res.status, 401)
+            res, started = self.request("POST", "/api/config/webhook/authorize", {}, headers=headers)
+            self.assertEqual(res.status, 200, started)
+            state = parse_qs(urlsplit(started["url"]).query)["state"][0]
+            with patch.object(ui.slack_alerts, "_exchange", return_value={
+                "team": {"name": "Workspace"},
+                "incoming_webhook": {"url": webhook, "channel": "#builds",
+                                     "configuration_url": "https://workspace.slack.com/services/B456"},
+            }):
+                res, data = self.request("POST", "/api/config/webhook/complete", {"state": state, "code": "code"}, headers=headers)
+            self.assertEqual(res.status, 200, data)
+            _, config = self.request("GET", "/api/config")
+            self.assertEqual(config["webhook"]["workspace"], "Workspace")
+            self.assertEqual(config["webhook"]["channel"], "#builds")
+            self.assertNotIn("secret-value", json.dumps(config))
+            with patch.object(ui.notifier, "post_webhook") as post:
+                self.assertEqual(self.post_hook({"op": "test"})[0].status, 200)
+            self.assertEqual(post.call_args.args[0], webhook)
+            self.assertEqual(self.post_hook({"op": "clear"})[0].status, 200)
+            _, config = self.request("GET", "/api/config")
+            self.assertFalse(config["webhook"]["set"])
+            self.assertEqual(config["webhook"]["manage_url"], "https://workspace.slack.com/services/B456")
+            self.assertEqual(self.post_hook({"op": "test"})[0].status, 400)
 
     def test_rejects_non_https_and_test_without_a_webhook(self):
         res, _ = self.post_hook({"op": "set", "url": "http://hooks.example/x"})

@@ -87,7 +87,7 @@ from orchestrator import preflight
 from orchestrator import integration_check
 from orchestrator import home_status
 from orchestrator import new_job_form
-from orchestrator import notifier
+from orchestrator import notifier, slack_alerts
 from orchestrator import plan_edit
 from orchestrator import prd as prd_doc
 from orchestrator import project_docs
@@ -7461,8 +7461,7 @@ def config_state(root: Path) -> dict[str, Any]:
         "ollama_host": settings.get("ollama_host", ""),
         "email": email_alerts.view(root, settings),
         "analytics": analytics_state(settings),
-        "webhook": {"set": bool(settings.get("notification_webhook")), "host": notifier.host_of(settings.get("notification_webhook", "")),
-                    "paused": bool(settings.get("notification_webhook_paused"))},
+        "webhook": slack_alerts.public_state(root, settings),
         "desktop_notifications": settings.get("desktop_notifications", True) is not False,
         "free_only": settings.get("free_only") is True,  # the project-wide Use free AI only (project_free_only)
         "archived": archived_jobs(root),
@@ -7605,24 +7604,8 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
             return {"ok": True}
     elif part == "webhook":
         op = _choice(body, "op", ["set", "clear", "test", "pause", "resume"])
-        if op == "set":
-            url = _text(body, "url", required=True, limit=500)
-            if not notifier.valid_webhook(url):
-                raise UIError("The webhook must be an https:// URL")
-            settings["notification_webhook"] = url
-            settings.pop("notification_webhook_paused", None)
-        elif op == "clear":
-            settings.pop("notification_webhook", None)
-            settings.pop("notification_webhook_paused", None)
-        elif op in ("pause", "resume"):
-            if not settings.get("notification_webhook"):
-                raise UIError("Save a webhook first")
-            if op == "pause":
-                settings["notification_webhook_paused"] = True
-            else:
-                settings.pop("notification_webhook_paused", None)
-        else:
-            url = settings.get("notification_webhook", "")
+        if op == "test":
+            url = slack_alerts.connection(root, settings).get("url")
             if not url:
                 raise UIError("Save a webhook first")
             try:
@@ -7630,7 +7613,14 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
                                                             project_display_name(root), PUBLIC_URL.get("url", "")))
             except notifier.NotifyError as exc:
                 raise UIError(str(exc), HTTPStatus.BAD_GATEWAY)
-            return {"ok": True}
+        elif op:
+            try:
+                slack_alerts.configure(root, settings, op, _text(body, "url", limit=500) if op == "set" else "")
+            except slack_alerts.SlackError as exc:
+                raise UIError(str(exc)) from None
+        else:
+            raise UIError("Choose a webhook action.")
+        return {"ok": True}
     elif part == "desktop":
         # A notification on the Mac that runs the worker when a job finishes (scripts/notify.py reads this).
         if body.get("enabled") is False:
@@ -9410,9 +9400,9 @@ class UIServer(ThreadingHTTPServer):
                 account.send_events(machine, events, project_display_name(root))
             except account.AccountError as exc:
                 print(f"  Push notifications: {exc}", flush=True)
-        settings = read_settings(root)
-        url = settings.get("notification_webhook")
-        if url and not settings.get("notification_webhook_paused"):  # paused from the sidebar: connected, but quiet
+        webhook = slack_alerts.connection(root, read_settings(root))
+        url = webhook.get("url")
+        if url and not webhook.get("paused"):  # paused from the sidebar: connected, but quiet
             for event in events:
                 try:
                     notifier.post_webhook(url, notifier.payload(event, project_display_name(root), PUBLIC_URL.get("url", "")))
@@ -9424,6 +9414,7 @@ class UIServer(ThreadingHTTPServer):
         """Environment for what the web app runs. Unless it's a terminal tool (the console), nobody can type into it:
         prompts take their defaults or hand the question to the app (scripts/common.py: interactive())."""
         env = dict(os.environ)
+        env.pop(slack_alerts.CLIENT_SECRET_ENV, None)
         if terminal:
             env.pop("ORCHESTRATOR_NONINTERACTIVE", None)
         else:
@@ -10138,6 +10129,7 @@ class UIHandler(BaseHTTPRequestHandler):
             visible_runs = self._sessions_view()
             disk_report = disk_space.status(root, runtime_dir(root))
             disk_low = bool((disk_report.get("needed_bytes") or 0) > 0)
+            webhook = slack_alerts.connection(root, read_settings(root))
             self._json({"project": project_state(root), "runs": visible_runs, "disk_low": disk_low,
                         "disk_free_bytes": disk_report.get("free_bytes"),
                         "disk_required_bytes": disk_report.get("required_bytes"),
@@ -10146,8 +10138,7 @@ class UIHandler(BaseHTTPRequestHandler):
                         "product_notice": prd_doc.Prd(root, runtime_dir(root)).notice(),
                         "models_notice": models_notice(),
                         "packages_suggested": package_store.suggested_count(runtime_dir(root)),  # waiting for you to accept or reject
-                        "alerts": {"webhook": bool(read_settings(root).get("notification_webhook")),
-                                   "webhook_paused": bool(read_settings(root).get("notification_webhook_paused"))},
+                        "alerts": {"webhook": bool(webhook.get("url")), "webhook_paused": bool(webhook.get("paused"))},
                         "actions": {k: {"title": a.title, "confirm": a.confirm, "fields": a.fields,
                                         "owner_only": k in OWNER_ONLY_ACTIONS}
                                     for k, a in ACTIONS.items()},
@@ -11996,6 +11987,23 @@ class UIHandler(BaseHTTPRequestHandler):
             if not entry:
                 raise UIError("Document not found", HTTPStatus.NOT_FOUND)
             self._json({"name": entry["name"], "text": Path(entry["path"]).read_text(encoding="utf-8", errors="replace")[:MAX_FILE_BYTES]})
+        elif method == "POST" and parts in (["config", "webhook", "authorize"], ["config", "webhook", "complete"]):
+            self._require_owner("connect Slack alerts")
+            body = self._body()
+            origin = self.headers.get("Origin", "")
+            if not origin or not self._origin_allowed(origin):
+                raise UIError("Open Orchestrator at its registered HTTPS address to connect Slack.")
+            session = hashlib.sha256(self._principal["token"].encode()).hexdigest()
+            try:
+                if parts[-1] == "authorize":
+                    self._json({"url": slack_alerts.start(root, origin, session)})
+                else:
+                    slack_alerts.complete(root, origin, session, _text(body, "state", limit=128),
+                                          _text(body, "code", limit=4096), body.get("canceled") is True)
+                    self._json({"ok": True})
+                    self._audit("slack_alerts_connected")
+            except slack_alerts.SlackError as exc:
+                raise UIError(str(exc)) from None
         elif method == "POST" and parts in (["config", "email", "authorize"], ["config", "email", "complete"],
                                               ["config", "email", "test"]):
             self._require_owner("manage email alerts")
