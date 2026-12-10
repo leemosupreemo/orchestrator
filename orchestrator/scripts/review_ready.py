@@ -600,6 +600,24 @@ def parse_review_outcome(
     elif re.search(r"\bapprove\b", verdict_text, re.I) and not re.search(r"\b(?:cannot|can't|do\s+not|don't|not|unable\s+to)\s+approve\b", verdict_text, re.I):
         verdict = "approve"
 
+    all_mandatory_verified = (
+        all(isinstance(r, dict) and r.get("status") == "met" for r in outcome_verification)
+        if expected_criteria else bool(met_criteria)
+    )
+    only_optional_or_stylistic = bool(non_blocking_findings or optional_improvements)
+    # All mandatory outcomes verified with only optional/stylistic notes: normalize to an acceptable verdict.
+    if (
+        verdict == "request_changes"
+        and not has_blockers
+        and not architectural
+        and not unmet_criteria
+        and not unverified_criteria
+        and not unsupported_blockers
+        and all_mandatory_verified
+        and only_optional_or_stylistic
+    ):
+        verdict = "approve_with_changes"
+
     unreadable_review = not bool(verdict)
     missing_evidence = bool(
         (unverified_criteria and not unmet_criteria and not has_blockers and not architectural and verdict != "request_changes")

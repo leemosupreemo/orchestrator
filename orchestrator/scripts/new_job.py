@@ -249,7 +249,17 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         and not suggested_additions
         and not risks_identified
     )
-    resolved_findings = _list_items(payload.get("resolved_findings") or payload.get("resolved_finding_ids"))[:8]
+    raw_resolved = payload.get("resolved_findings") or payload.get("resolved_finding_ids")
+    resolved_findings: list[str] = []
+    if isinstance(raw_resolved, list):
+        for item in raw_resolved[:8]:
+            if isinstance(item, dict):
+                fid = str(item.get("id") or "").strip()
+                ev = str(item.get("evidence") or "").strip()
+                if fid and ("evidence" not in item or ev):
+                    resolved_findings.append(f"{fid}: {ev}" if ev else fid)
+            elif str(item or "").strip():
+                resolved_findings.append(" ".join(str(item).split()).strip())
     raw_remaining = _list_items(payload.get("remaining_work"))
     if not raw_remaining and status != "approved":
         raw_remaining = [
@@ -325,6 +335,53 @@ def architect_material_keys(ver: dict[str, Any] | None) -> list[str]:
     return keys
 
 
+def architect_followup_block(
+    prior_ver: dict[str, Any] | None,
+    budget_target: dict[str, Any] | None = None,
+) -> str:
+    """Provide unresolved material findings to subsequent architect reviews and request evidence-backed resolution."""
+    from common import stable_finding_key
+
+    items: list[str] = []
+    seen_keys: set[str] = set()
+    if isinstance(prior_ver, dict):
+        for f in (prior_ver.get("findings") or []):
+            if isinstance(f, dict):
+                kind = str(f.get("kind") or "")
+                if kind in ("nonblocking_concern", "optional_improvement") or f.get("unsupported_claim"):
+                    continue
+                summary = str(f.get("summary") or "").strip()
+                fid = str(f.get("id") or "finding").strip()
+                key = str(f.get("stable_key") or stable_finding_key(summary, fid))
+                if summary and key not in seen_keys:
+                    seen_keys.add(key)
+                    items.append(f"- [{fid}] {summary} (key: {key})")
+        for extra in list(prior_ver.get("suggested_additions") or []) + list(prior_ver.get("risks_identified") or []):
+            txt = str(extra or "").strip()
+            key = stable_finding_key(txt)
+            if txt and key not in seen_keys:
+                seen_keys.add(key)
+                items.append(f"- {txt} (key: {key})")
+    cb = (budget_target or {}).get("correction_budget") if isinstance(budget_target, dict) else None
+    if not items and isinstance(cb, dict):
+        for h in reversed(cb.get("history") or []):
+            if isinstance(h, dict) and h.get("kind") in ("baseline", "replan") and not h.get("resource_interrupted") and h.get("blocking_ids"):
+                for bid in (h.get("blocking_ids") or []):
+                    if bid not in seen_keys:
+                        seen_keys.add(str(bid))
+                        items.append(f"- Unresolved key: {bid}")
+                break
+    if not items:
+        return ""
+    return (
+        "### PREVIOUS UNRESOLVED MATERIAL ARCHITECT FINDINGS ###\n"
+        + "\n".join(items[:8])
+        + "\nConfirm whether each item is genuinely resolved in the revised plan by listing resolved items with supporting "
+        "evidence in `\"resolved_findings\"` (for example `[\"<id>: <where in the revised plan it is fixed>\"]`). "
+        "Omitting an item without explicit confirmation and evidence does not count as resolution.\n\n"
+    )
+
+
 def evaluate_architect_revision_progress(
     budget_target: dict[str, Any],
     prev_ver: dict[str, Any],
@@ -341,8 +398,19 @@ def evaluate_architect_revision_progress(
     if next_ver.get("status") == "approved":
         resolved_ids = list(prev_keys)
     elif plan_changed:
-        explicit_resolved = {str(x).strip().upper() for x in (next_ver.get("resolved_findings") or []) if str(x).strip()}
-        explicit_resolved_keys = {stable_finding_key(str(x)) for x in (next_ver.get("resolved_findings") or []) if str(x).strip()}
+        explicit_resolved: set[str] = set()
+        explicit_resolved_keys: set[str] = set()
+        for entry in (next_ver.get("resolved_findings") or []):
+            txt = str(entry or "").strip()
+            if not txt:
+                continue
+            explicit_resolved.add(txt.upper())
+            m = re.match(r"^\[?([A-Za-z]{1,6}-?\d+|[A-Za-z]+-[A-Za-z0-9-]+)\]?(?:\s*[:\-–—]\s*(.+))?$", txt)
+            if m:
+                explicit_resolved.add(m.group(1).strip().upper())
+                if m.group(2):
+                    explicit_resolved_keys.add(stable_finding_key(m.group(2).strip()))
+            explicit_resolved_keys.add(stable_finding_key(txt))
         prev_id_to_key = {
             str(f.get("id") or "").strip().upper(): str(f.get("stable_key") or stable_finding_key(str(f.get("summary") or ""), f.get("id")))
             for f in (prev_ver.get("findings") or [])
@@ -1950,7 +2018,8 @@ def main(args_override: list[str] | None = None) -> None:
             if not verification_required:
                 print("      - Small, grounded plan: the deterministic Plan Gate covers it, so no Senior Architect call.", flush=True)
 
-            def verify_plan(plan_obj: dict[str, Any] | str, round_no: int) -> dict:
+            def verify_plan(plan_obj: dict[str, Any] | str, round_no: int, *, prior_verification: dict[str, Any] | None = None,
+                            budget: dict[str, Any] | None = None) -> dict:
                 """One independent Senior Architect review of the canonical normalized `plan_obj`."""
                 plan_output = json.dumps(plan_obj, indent=2, ensure_ascii=False) if isinstance(plan_obj, dict) else str(plan_obj)
                 planner_family = getattr(get_model(actual_planner), "family", None)
@@ -1973,8 +2042,12 @@ def main(args_override: list[str] | None = None) -> None:
                     raw_input=raw_input_text, spec=spec, job=existing_job,
                     assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
                 )
+                prior_ref = prior_verification if isinstance(prior_verification, dict) else (
+                    (existing_job or {}).get("verification") if (existing_job and round_no >= 2 and isinstance((existing_job or {}).get("verification"), dict)) else None
+                )
+                followup_block = architect_followup_block(prior_ref, budget) if round_no >= 2 else ""
                 verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
-                                  f"{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
+                                  f"{followup_block}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
                 v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_verifier})
                 v_output = extract_json_block(v_raw_output)
@@ -2117,10 +2190,26 @@ def main(args_override: list[str] | None = None) -> None:
                         )
 
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
+                prior_job_verification = (
+                    existing_job.get("verification")
+                    if (existing_job and architect_round >= 2 and isinstance(existing_job.get("verification"), dict))
+                    else None
+                )
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
                     from common import can_attempt_correction, start_correction_attempt
-                    verification = verify_plan(plan, architect_round)
+                    verification = verify_plan(plan, architect_round, prior_verification=prior_job_verification, budget=budget_target)
+                    if prior_job_verification:
+                        # Cross-process round 2 (the person's Approve): measure resolution of the stored findings the same way
+                        # the in-process YOLO loop does. No stored fingerprint means no evidence the plan changed.
+                        prior_fp = prior_job_verification.get("fingerprint")
+                        evaluate_architect_revision_progress(
+                            budget_target,
+                            prior_job_verification,
+                            verification,
+                            plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
+                                plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
+                        )
                     max_auto_rounds = oversight.MAX_ROUNDS + 1
                     while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < max_auto_rounds:
                         if verification.get("needs_reverification"):
@@ -2129,7 +2218,7 @@ def main(args_override: list[str] | None = None) -> None:
                                 break
                             start_correction_attempt(budget_target, kind="verification")
                             architect_round += 1
-                            verification = verify_plan(plan, architect_round)
+                            verification = verify_plan(plan, architect_round, prior_verification=verification, budget=budget_target)
                             continue
                         structured_findings = verification.get("findings") or []
                         if structured_findings:
@@ -2178,7 +2267,7 @@ def main(args_override: list[str] | None = None) -> None:
                                     break
                         plan_after_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                         architect_round += 1
-                        verification = verify_plan(plan, architect_round)
+                        verification = verify_plan(plan, architect_round, prior_verification=prev_verification, budget=budget_target)
                         rev_progress = evaluate_architect_revision_progress(
                             budget_target,
                             prev_verification,

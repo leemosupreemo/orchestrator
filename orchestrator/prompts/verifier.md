@@ -28,6 +28,7 @@ Your response MUST be a valid JSON object (`status` must be one of `"approved"`,
   "risks_identified": ["One short material risk grounded in existing code (at most 3 items)"],
   "remaining_work": ["Short, plain-language action item for what remains unfinished (at most 4 items)"],
   "optional_improvements": ["Optional non-blocking polish or future improvement (at most 3 items)"],
+  "resolved_findings": ["finding-id: Brief evidence in the revised plan confirming resolution (when reviewing a revision)"],
   "findings": [
     {
       "id": "short-stable-id",

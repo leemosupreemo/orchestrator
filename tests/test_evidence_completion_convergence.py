@@ -935,6 +935,114 @@ Request changes
         self.assertTrue(prog_confirmed["progressed"])
         self.assertTrue(common.can_attempt_correction(budget_confirmed, kind="replan")[0])
 
+    def test_optional_only_findings_normalize_request_changes_but_keep_real_blockers(self):
+        from orchestrator.scripts import review_ready
+
+        expected = [{"id": "FR-1", "text": "Export synced records to CSV"}]
+        optional_only = """## Blockers
+None
+
+## Medium-risk concerns
+- Consider adding pagination if exports exceed 100k rows later.
+
+## Minor suggestions
+- Rename helper `to_csv` to `serialize_csv` for style.
+
+## Acceptance criteria
+- FR-1: Export synced records to CSV - MET (verified by test_export_csv in tests/test_export.py:42)
+
+## Verdict
+Request changes
+"""
+        out = review_ready.parse_review_outcome(optional_only, expected_criteria=expected)
+        self.assertEqual(out["verdict"], "approve_with_changes")
+        self.assertFalse(out["needs_changes"])
+        self.assertFalse(out["missing_evidence"])
+        self.assertEqual(out["completion_status"], "complete_with_optional_improvements")
+
+        # Missing evidence stays blocking: the MET claim cites nothing concrete, so it is not verified.
+        unsupported_met = optional_only.replace(" (verified by test_export_csv in tests/test_export.py:42)", "")
+        out = review_ready.parse_review_outcome(
+            unsupported_met, expected_criteria=expected,
+            observed_artifacts={"src/export.py"}, verified_tests={"test_export_csv"}, test_passed=True,
+        )
+        self.assertEqual(out["verdict"], "request_changes")
+        self.assertTrue(out["unverified_criteria"])
+
+        # A real blocker keeps the verdict, even with every outcome verified and optional notes present.
+        with_blocker = optional_only.replace(
+            "## Blockers\nNone", "## Blockers\n- Export leaks other users' rows in src/export.py:30"
+        )
+        out = review_ready.parse_review_outcome(with_blocker, expected_criteria=expected)
+        self.assertEqual(out["verdict"], "request_changes")
+        self.assertTrue(out["needs_changes"])
+
+        # An unmet outcome keeps the verdict too.
+        unmet = optional_only.replace(
+            "MET (verified by test_export_csv in tests/test_export.py:42)", "Not met (absent in src/export.py)"
+        )
+        out = review_ready.parse_review_outcome(unmet, expected_criteria=expected)
+        self.assertEqual(out["verdict"], "request_changes")
+        self.assertTrue(out["needs_changes"])
+
+    def test_followup_architect_review_gets_unresolved_findings_and_evidence_backed_resolution(self):
+        import common
+        import new_job
+
+        v1 = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Guards missing.",
+            "findings": [
+                {"id": "F-1", "kind": "technical_deficiency", "summary": "Missing validation check on payload in api.py"},
+                {"id": "F-2", "kind": "technical_deficiency", "summary": "Missing rate limit check in api.py"},
+                {"id": "N-1", "kind": "nonblocking_concern", "summary": "Naming in api.py could be clearer"},
+            ],
+        }, "test-verifier")
+
+        # Round 1 has nothing to follow up; later rounds list only unresolved material findings.
+        self.assertEqual(new_job.architect_followup_block(None), "")
+        block = new_job.architect_followup_block(v1)
+        self.assertIn("[F-1]", block)
+        self.assertIn("[F-2]", block)
+        self.assertNotIn("N-1", block)
+        self.assertIn("resolved_findings", block)
+        self.assertIn("evidence", block)
+
+        # With no stored findings, the correction budget's last replan still names what was unresolved.
+        budget: dict = {}
+        common.start_correction_attempt(budget, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        wrapper = {"correction_budget": budget["correction_budget"]}
+        from_budget = new_job.architect_followup_block({"status": "concerns"}, wrapper)
+        for key in new_job.architect_material_keys(v1):
+            self.assertIn(key, from_budget)
+
+        # Evidence-backed resolutions are kept; an entry that claims evidence but gives none is dropped.
+        v2 = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Validation added.",
+            "resolved_findings": [
+                {"id": "F-1", "evidence": "task 2 validates the payload schema before saving"},
+                {"id": "F-2", "evidence": ""},
+            ],
+            "findings": [
+                {"id": "F-2", "kind": "technical_deficiency", "summary": "Missing rate limit check in api.py"},
+            ],
+        }, "test-verifier")
+        self.assertEqual(v2["resolved_findings"], ["F-1: task 2 validates the payload schema before saving"])
+
+        # String form "<id>: <evidence>" authorizes progress through the correction budget; F-2 stays unresolved.
+        budget2: dict = {}
+        common.start_correction_attempt(budget2, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        progress = new_job.evaluate_architect_revision_progress(budget2, v1, v2, plan_changed=True)
+        self.assertTrue(progress["progressed"])
+        self.assertEqual(len(progress["resolved_ids"]), 1)
+
+        # The same confirmation with an unchanged plan is not progress.
+        budget3: dict = {}
+        common.start_correction_attempt(budget3, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        unchanged = new_job.evaluate_architect_revision_progress(budget3, v1, v2, plan_changed=False)
+        self.assertFalse(unchanged["progressed"])
+
 
 if __name__ == "__main__":
     unittest.main()
