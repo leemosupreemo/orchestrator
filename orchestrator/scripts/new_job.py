@@ -46,7 +46,7 @@ from manual_run import capture_logs
 import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
-from orchestrator import living_spec, new_job_form, oversight, plan_edit, risk_engine
+from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine
 from orchestrator import model_outcomes, plan_size, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -1792,8 +1792,8 @@ def main(args_override: list[str] | None = None) -> None:
 
                 # Inline interactive prompt when running in an interactive terminal; in YOLO mode nobody is waiting, so
                 # Orchestrator answers for the person (common.autorespond), up to MAX_AUTO_RESPONSES times a job.
-                ask_person = interactive() and not getattr(args, "non_interactive", False) and not args.yolo
-                yolo_on = bool(args.yolo or (existing_job or {}).get("yolo") or (existing_job or {}).get("is_yolo"))
+                yolo_on = yolo_enabled
+                ask_person = interactive() and not getattr(args, "non_interactive", False) and not yolo_on
                 auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
                 if ask_person or auto:
                     if auto:
@@ -2084,8 +2084,11 @@ def main(args_override: list[str] | None = None) -> None:
                 print(f"      - Verification complete: {result['status'].upper()}")
                 return result
 
-            def revise_for_architect(found: dict):
-                """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None."""
+            def revise_for_architect(found: dict, strategy: str = "full"):
+                """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None.
+                "targeted" is the change of approach after a revision that resolved nothing: the same prompt would get the same
+                answer, so the planner is told to leave the plan alone except for the named concerns, and isn't held to the
+                model that just failed."""
                 feedback = format_architect_feedback(found)
                 canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
                 rev_intent = living_spec.intent_comparison_block(
@@ -2095,8 +2098,13 @@ def main(args_override: list[str] | None = None) -> None:
                 recursive_input = (f"{prompt_template}\n\n{rev_intent}### PREVIOUS PLAN ###\n{canonical_plan_json}\n\n{feedback}\n\n"
                                    "Please update the plan JSON to address the architect's feedback while preserving all original requirements. "
                                    "Never resolve a review concern by reducing requested scope or weakening verification.")
+                if strategy == "targeted":
+                    recursive_input += ("\n\nA previous revision did not clear these concerns. Do not rewrite the plan. Keep every task, "
+                                        "requirement and test that is not named above exactly as it is, and change only the task, acceptance "
+                                        "criterion or test each concern points at, so that the concern is answered by something a reviewer can "
+                                        "read in the plan itself (a concrete, checkable acceptance criterion, file or test).")
                 print(f"      - Re-planning with {actual_planner}...", flush=True)
-                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
+                raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": used})
                 try:
                     output = extract_json_block(raw)
@@ -2236,6 +2244,7 @@ def main(args_override: list[str] | None = None) -> None:
                     else None
                 )
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
+                recovery_note = ""
                 try:
                     from common import can_attempt_correction, start_correction_attempt
                     verification = verify_plan(plan, architect_round, prior_verification=prior_job_verification, budget=budget_target)
@@ -2250,73 +2259,44 @@ def main(args_override: list[str] | None = None) -> None:
                             plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
                                 plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
                         )
-                    max_auto_rounds = oversight.MAX_ROUNDS + 1
-                    while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < max_auto_rounds:
-                        if verification.get("needs_reverification"):
-                            can_v, _why_v = can_attempt_correction(budget_target, kind="verification")
-                            if not can_v:
-                                break
-                            start_correction_attempt(budget_target, kind="verification")
-                            architect_round += 1
-                            verification = verify_plan(plan, architect_round, prior_verification=verification, budget=budget_target)
-                            continue
-                        structured_findings = verification.get("findings") or []
-                        if structured_findings:
-                            needs_human_decision = any(
-                                f.get("kind") in ("human_decision", "external_prerequisite")
-                                for f in structured_findings if isinstance(f, dict)
-                            )
-                        else:
-                            v_text = " ".join([
-                                str(verification.get("comments") or ""),
-                                *(str(x) for x in (verification.get("risks_identified") or [])),
-                            ])
-                            needs_human_decision = bool(re.search(
-                                r"\b(?:ask the user|confirm with (?:the )?user|human decision|requires user input|clarify with (?:the )?user)\b",
-                                v_text,
-                                re.I,
-                            ))
-                        if needs_human_decision:
-                            break
-                        can_r, _why_r = can_attempt_correction(budget_target, kind="replan")
-                        if not can_r:
-                            break
-                        prev_verification = verification
-                        prev_keys = architect_material_keys(prev_verification)
-                        plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
-                        start_correction_attempt(budget_target, kind="replan", blocking_ids=prev_keys)
-                        print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
-                        revised = revise_for_architect(verification)
-                        if not revised:
-                            break
-                        plan, llm_output, actual_planner = revised
-                        verification = None  # invalidate previous verification when plan changes
-                        if existing_job:
-                            existing_job.pop("plan_approval", None)
-                            if existing_job.get("spec") or existing_job.get("intent_baseline"):
-                                rev_drift = living_spec.validate_replan_invariants(
-                                    existing_job.get("spec"), plan, spec, job=existing_job,
-                                )
-                                if rev_drift:
-                                    plan["replan_violations"] = rev_drift
-                                    clarification = (
-                                        "Mid-execution replan cannot silently alter approved product requirements:\n- "
-                                        + "\n- ".join(rev_drift)
-                                        + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
+                    if verification["status"] in ("rejected", "concerns") and yolo_enabled:
+                        def attempt_revision(found: dict, strategy: str) -> str:
+                            """One revision of the plan for what the architect found: "changed", "unchanged", "failed" or "blocked"."""
+                            nonlocal plan, llm_output, actual_planner, clarification
+                            plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
+                            revised = revise_for_architect(found, strategy)
+                            if not revised:
+                                return "failed"
+                            plan, llm_output, actual_planner = revised
+                            if existing_job:
+                                existing_job.pop("plan_approval", None)
+                                if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                                    rev_drift = living_spec.validate_replan_invariants(
+                                        existing_job.get("spec"), plan, spec, job=existing_job,
                                     )
-                                    break
-                        plan_after_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
-                        architect_round += 1
-                        verification = verify_plan(plan, architect_round, prior_verification=prev_verification, budget=budget_target)
-                        rev_progress = evaluate_architect_revision_progress(
-                            budget_target,
-                            prev_verification,
-                            verification,
-                            plan_changed=(plan_after_fp != plan_before_fp),
+                                    if rev_drift:
+                                        plan["replan_violations"] = rev_drift
+                                        clarification = (
+                                            "Mid-execution replan cannot silently alter approved product requirements:\n- "
+                                            + "\n- ".join(rev_drift)
+                                            + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
+                                        )
+                                        return "blocked"
+                            return "changed" if oversight.fingerprint(plan, spec, ROOT, existing_job) != plan_before_fp else "unchanged"
+
+                        print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
+                        recovery = architect_recovery.recover(
+                            verification, architect_round, budget=budget_target,
+                            verify=lambda round_no, prior: verify_plan(plan, round_no, prior_verification=prior, budget=budget_target),
+                            revise=attempt_revision, material_keys=architect_material_keys,
+                            progress=evaluate_architect_revision_progress,
+                            can_attempt=can_attempt_correction, start_attempt=start_correction_attempt,
+                            log=lambda message: print(f"      - {message}", flush=True),
                         )
-                        # After standard MAX_ROUNDS, allow the bounded extra round only if genuine resolution progress was verified.
-                        if architect_round >= oversight.MAX_ROUNDS and not rev_progress["progressed"]:
-                            break
+                        verification, architect_round = recovery["verification"], recovery["round"]
+                        if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
+                            verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
+                            recovery_note = architect_recovery.explain_stop(recovery)
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
@@ -2338,6 +2318,8 @@ def main(args_override: list[str] | None = None) -> None:
                             clarification = (
                                 f"Verification incomplete: architect claims lacked concrete defect and consequence evidence ({verification['comments']})."
                             )
+                        elif (verification.get("recovery") or {}).get("stopped") and recovery_note:   # YOLO tried and stopped: say why
+                            clarification = clarification or recovery_note
                         elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
                             clarification = clarification or (
                                 f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
@@ -2376,7 +2358,7 @@ def main(args_override: list[str] | None = None) -> None:
                 verification,
                 clarification,
                 args.stitch,
-                yolo=args.yolo,
+                yolo=yolo_enabled,  # the job's mode (a re-plan or Revise run has no --yolo; the saved job does)
             )
 
         if existing_job:

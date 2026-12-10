@@ -1,0 +1,201 @@
+"""YOLO plan-gate recovery: the Senior Architect's correctable concerns are corrected without the person.
+
+Reproduces the run that stopped for planning in YOLO: two architect reviews, each with correctable concerns about acceptance
+criteria. Only the model calls are faked; the correction budget, the progress measure and the finding identities are the real
+ones (common, new_job).
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+from orchestrator import architect_recovery as ar
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))
+
+import common  # noqa: E402
+import new_job  # noqa: E402
+
+
+def finding(fid, summary, kind="technical_deficiency"):
+    return {"id": fid, "kind": kind, "summary": summary}
+
+
+def review(status="concerns", findings=(), resolved=(), comments="Core direction is right."):
+    return {"status": status, "comments": comments, "findings": list(findings), "suggested_additions": [], "risks_identified": [],
+            **({"resolved_findings": list(resolved)} if resolved else {}), "verifier_model": "fake"}
+
+
+STALE = finding("F-1", "Task 2 acceptance criteria miss stale claims in the CamelotHills record.")
+UNBACKED = finding("F-2", "Task 2 acceptance criteria miss unbacked claims about the texture gate.")
+
+
+class Harness:
+    """The model calls of one planning run, scripted: reviews[i] is the architect's i-th review, revisions[i] the outcome of
+    the i-th revision."""
+
+    def __init__(self, reviews, revisions=None):
+        self.reviews, self.revisions = list(reviews), list(revisions or [])
+        self.budget, self.verified, self.revised = {}, [], []
+
+    def verify(self, round_no, prior):
+        self.verified.append(round_no)
+        return {**self.reviews[len(self.verified) - 1], "round": round_no}
+
+    def revise(self, found, strategy):
+        self.revised.append((strategy, [f["summary"] for f in found["findings"]]))
+        return self.revisions[len(self.revised) - 1] if len(self.revised) <= len(self.revisions) else "changed"
+
+    def run(self, first_review, **kw):
+        return ar.recover(
+            {**first_review, "round": 1}, 1, budget=self.budget, verify=self.verify, revise=self.revise,
+            material_keys=new_job.architect_material_keys, progress=new_job.evaluate_architect_revision_progress,
+            can_attempt=common.can_attempt_correction, start_attempt=common.start_correction_attempt, **kw)
+
+
+class RegressionTests(unittest.TestCase):
+    def test_two_reviews_with_correctable_concerns_do_not_immediately_stop_a_yolo_job(self):
+        """The reported run: review 1 and review 2 both have correctable concerns, and the revision between them made no
+        measurable progress. YOLO used to stop for the person there; it now changes its approach and tries once more."""
+        h = Harness([review("concerns", [STALE, finding("F-3", "Task 2 still gives no way to check the record is evidence-true.")]),
+                     review("approved", resolved=["F-1: criterion added", "F-3: criterion added"])])
+        out = h.run(review(findings=[STALE, UNBACKED]))
+        self.assertEqual(out["verification"]["status"], "approved")
+        self.assertEqual(out["stopped"], "")
+        self.assertEqual(h.verified, [2, 3])                        # a third review happened without the person
+        self.assertEqual([s for s, _ in h.revised], ["full", "targeted"])  # and the second revision used a different approach
+
+    def test_the_second_attempt_is_a_focused_edit_not_the_same_prompt_again(self):
+        h = Harness([review("concerns", [STALE]), review("approved")])
+        h.run(review(findings=[STALE, UNBACKED]))
+        self.assertEqual([s for s, _ in h.revised], ["full", "targeted"])
+        self.assertEqual(h.revised[0][1], [STALE["summary"], UNBACKED["summary"]])
+        self.assertEqual(h.revised[1][1], [STALE["summary"]])       # only what is still unresolved
+
+    def test_progress_earns_another_attempt_within_the_same_approach(self):
+        h = Harness([review("concerns", [STALE], resolved=["F-2: fixed"]), review("approved")])
+        out = h.run(review(findings=[STALE, UNBACKED]))
+        self.assertEqual([s for s, _ in h.revised], ["full", "full"])
+        self.assertTrue(out["attempts"][0]["progressed"])
+        self.assertEqual(out["verification"]["status"], "approved")
+
+    def test_it_is_bounded_and_then_explains_itself(self):
+        h = Harness([review("concerns", [STALE]), review("concerns", [STALE])])
+        out = h.run(review(findings=[STALE]))
+        self.assertEqual(len(h.revised), 2)                         # one revision, one change of approach: never an endless loop
+        self.assertEqual(out["round"], oversight_cap())
+        self.assertEqual(out["stopped"], ar.STOPPED_EXHAUSTED)
+        text = ar.explain_stop(out)
+        self.assertIn("YOLO stopped", text)
+        self.assertIn("revised the plan 2 times", text)
+        self.assertIn("a focused edit of only what was still unresolved", text)
+        self.assertIn(STALE["summary"], text)                       # what remains, in the architect's words
+        self.assertIn("Approve to build this plan as it is, or Revise it", text)  # the action
+
+    def test_a_genuine_decision_stops_immediately_and_says_so(self):
+        decision = finding("D-1", "Should the CamelotHills record keep the legacy 2019 texture set?", "human_decision")
+        h = Harness([review("approved")])
+        out = h.run(review(findings=[STALE, decision]))
+        self.assertEqual((out["stopped"], h.revised), (ar.STOPPED_DECISION, []))
+        self.assertIn("needs a decision only you can make", ar.explain_stop(out))
+        self.assertIn(decision["summary"], ar.explain_stop(out))
+
+    def test_an_external_prerequisite_is_not_guessed_but_correctable_concerns_are_fixed_first(self):
+        external = finding("E-1", "A Unity license key is needed to run the texture gate.", "external_prerequisite")
+        h = Harness([review("concerns", [external]), review("approved")])
+        out = h.run(review(findings=[STALE, external]))
+        self.assertEqual(h.revised[0][1], [STALE["summary"]])       # the planner is only asked to fix what a plan can fix
+        self.assertEqual(out["stopped"], ar.STOPPED_EXTERNAL)
+        text = ar.explain_stop(out)
+        self.assertIn("outside Orchestrator", text)
+        self.assertIn(external["summary"], text)
+
+    def test_advisory_notes_never_start_a_revision(self):
+        note = finding("N-1", "Consider renaming the helper.", "nonblocking_concern")
+        out = Harness([]).run(review(findings=[note]))
+        self.assertEqual((out["stopped"], out["attempts"]), (ar.STOPPED_EXHAUSTED, []))
+        self.assertEqual(ar.classify_findings(review(findings=[note]))[ar.ADVISORY], [note["summary"]])
+
+    def test_a_revision_that_cannot_be_made_or_would_change_requirements_is_reported_not_retried(self):
+        for result, stopped in (("failed", ar.STOPPED_FAILED), ("blocked", ar.STOPPED_BLOCKED)):
+            with self.subTest(result=result):
+                h = Harness([], [result])
+                out = h.run(review(findings=[STALE]))
+                self.assertEqual((out["stopped"], len(h.revised)), (stopped, 1))
+                self.assertIn("YOLO stopped", ar.explain_stop(out))
+
+    def test_it_does_not_run_past_the_job_correction_ceiling(self):
+        h = Harness([review("concerns", [STALE])])
+        h.budget["correction_budget"] = {"total_attempts": 3, "correction_attempts": 3, "history": []}
+        out = h.run(review(findings=[STALE]))
+        self.assertEqual((out["stopped"], h.revised), (ar.STOPPED_BUDGET, []))
+        self.assertIn("allowance is used up", ar.explain_stop(out))
+
+    def test_unsupported_claims_are_re_checked_once_before_anything_is_changed(self):
+        claim = {**review("concerns"), "needs_reverification": True}
+        h = Harness([review("approved")])
+        out = h.run(claim)
+        self.assertEqual((h.verified, h.revised, out["verification"]["status"]), ([2], [], "approved"))
+
+
+def oversight_cap():
+    from orchestrator import oversight
+    return oversight.MAX_ROUNDS + 1
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_every_kind_lands_in_one_of_the_four_groups(self):
+        groups = ar.classify_findings(review(findings=[
+            finding("a", "Missing test"), finding("b", "No evidence", "missing_evidence"),
+            finding("c", "Needs a key", "external_prerequisite"), finding("d", "Pick one", "human_decision"),
+            finding("e", "Nice to have", "optional_improvement"), finding("f", "Minor", "nonblocking_concern")]))
+        self.assertEqual({k: len(v) for k, v in groups.items()}, {"correctable": 2, "advisory": 2, "external": 1, "decision": 1})
+
+    def test_unstructured_additions_and_risks_are_correctable_and_prose_asking_the_user_is_a_decision(self):
+        plain = {"status": "concerns", "comments": "x", "suggested_additions": ["Add a test"], "risks_identified": ["Race"]}
+        self.assertEqual(ar.classify_findings(plain)[ar.CORRECTABLE], ["Add a test", "Race"])
+        ask = {"status": "concerns", "comments": "Please confirm with the user which store to keep."}
+        self.assertTrue(ar.classify_findings(ask)[ar.DECISION])
+
+    def test_the_planner_only_sees_what_a_revision_can_fix(self):
+        view = ar.correctable_view(review(findings=[STALE, finding("d", "Pick", "human_decision"), finding("e", "Key", "external_prerequisite"),
+                                                    finding("f", "Minor", "nonblocking_concern")]))
+        self.assertEqual([f["id"] for f in view["findings"]], ["F-1"])
+
+
+class ExecutionModeTests(unittest.TestCase):
+    """The job's mode is the saved job's, in every run that re-plans it."""
+
+    def source(self, name):
+        return (ROOT / "orchestrator" / "scripts" / name).read_text(encoding="utf-8")
+
+    def test_the_issue_and_the_questions_follow_the_jobs_mode_not_only_the_flag(self):
+        src = self.source("new_job.py")
+        self.assertRegex(src, r"yolo_enabled = bool\(args\.yolo or saved\.get\(\"yolo\"\) or saved\.get\(\"is_yolo\"\)\)")
+        self.assertNotRegex(src, r"yolo=args\.yolo")
+        self.assertIn("yolo_on = yolo_enabled", src)
+
+    def test_an_issue_body_says_on_for_a_yolo_job_re_planned_without_the_flag(self):
+        body = new_job.build_feature_issue_body({"title": "t", "summary": "s", "tasks": []}, None, True)
+        self.assertIn("YOLO Mode**: ✅ ON", body)
+
+    def test_the_summary_other_computers_see_reads_both_spellings(self):
+        from orchestrator import account
+        entry = account._job_entry({"job_id": "j", "status": "planned", "is_yolo": True}, "j", ROOT, ROOT, None)
+        self.assertTrue(entry["yolo"])
+
+    def test_every_no_dispatch_revision_hands_back_to_the_yolo_scheduler(self):
+        src = self.source("job_actions.py")
+        for call in ("run_script(\"new_job.py\", [replan_type(job), \"--no-dispatch\"", "run_script(\"new_job.py\", [\"feature\", \"--no-dispatch\"",
+                     "run_script(\"new_job.py\", args)"):
+            self.assertIn(call, src)
+        # every place job_actions runs new_job.py with --no-dispatch is followed by the hand-back (or is the answer path that has it)
+        starts = [i for i in range(len(src)) if src.startswith('run_script("new_job.py"', i)]
+        for i in starts:
+            tail = src[i:i + 700]
+            self.assertIn("_maybe_auto_schedule_yolo", tail, tail[:120])
+
+
+if __name__ == "__main__":
+    unittest.main()

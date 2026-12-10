@@ -445,7 +445,7 @@ def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | No
         "base_branch": jdata.get("base_branch"),
         "branch_mode": jdata.get("branch_mode"),
         "last_error": jdata.get("last_error"),
-        "yolo": bool(jdata.get("yolo")),
+        "yolo": bool(jdata.get("yolo") or jdata.get("is_yolo")),
         "requirements": jdata.get("requirements"),
         "created_at": jdata.get("created_at"),
         "updated_at": jdata.get("updated_at"),

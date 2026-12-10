@@ -131,6 +131,61 @@ class E2EWorkflowTests(unittest.TestCase):
         self.assertIsNone(job_data["branch"])
         mock_create_issue.assert_called_once()
 
+    def run_yolo_with_reviews(self, reviews, extra_args=()):
+        """One YOLO feature plan whose architect gives `reviews` in turn. Returns (job, planner calls, verifier calls)."""
+        plan = json.dumps({"title": "Record fix", "summary": "Fix the record", "assumptions": [], "constraints": [], "risks": [],
+            "tasks": [{"title": "Task 1", "description": "Desc", "acceptance_criteria": ["AC"], "likely_files": [], "tests": [], "complexity": "low"}]})
+        calls = {"planner": 0, "verifier": 0}
+
+        def llm(*a, **k):
+            if k.get("role") == "verifier":
+                calls["verifier"] += 1
+                return json.dumps(reviews[min(calls["verifier"], len(reviews)) - 1]), "mock-verifier", f"v{calls['verifier']}"
+            calls["planner"] += 1
+            return plan, "mock-model", f"p{calls['planner']}"
+
+        from orchestrator.scripts import new_job
+        with patch("orchestrator.scripts.new_job.run_llm", side_effect=llm), \
+             patch("orchestrator.scripts.new_job.create_issue", return_value=126), \
+             patch("orchestrator.scripts.new_job.ROOT", self.root), \
+             patch("orchestrator.scripts.new_job.make_job_paths", side_effect=self.make_job_paths), \
+             patch("sys.stdin", io.StringIO("")):
+            new_job.main(["feature", "--summary", "fix the record", "--branch-mode", "manual", "--no-dispatch", "--yolo", *extra_args])
+        job = json.loads(next((self.root / ".orchestrator" / "jobs").glob("*.json")).read_text())
+        return job, calls["planner"], calls["verifier"]
+
+    CONCERN = {"status": "concerns", "comments": "Acceptance criteria miss stale claims.",
+               "findings": [{"id": "F-1", "kind": "technical_deficiency", "summary": "Task 1 acceptance criteria miss stale claims in the record."}]}
+
+    def test_yolo_plan_with_correctable_concerns_in_two_reviews_is_not_handed_to_the_person(self):
+        """The reported run: the architect raised correctable concerns, then raised them again after a revision. YOLO used to
+        stop for the person there; it changes its approach and gets a third review."""
+        approved = {"status": "approved", "comments": "Resolved.", "resolved_findings": ["F-1: criterion added"]}
+        job, planner_calls, verifier_calls = self.run_yolo_with_reviews([self.CONCERN, self.CONCERN, approved])
+        self.assertEqual(verifier_calls, 3)
+        self.assertEqual(job["status"], "planned")
+        self.assertFalse(job.get("human_clarification_question"))
+        self.assertEqual(job["verification"]["status"], "approved")
+        self.assertTrue(job["yolo"])  # the mode survives into the saved job
+
+    def test_yolo_that_cannot_clear_a_concern_stops_with_what_it_tried_and_what_to_do(self):
+        job, _planner_calls, verifier_calls = self.run_yolo_with_reviews([self.CONCERN])
+        self.assertEqual(verifier_calls, 3)                       # bounded: the first review and two revisions
+        self.assertEqual(job["status"], "human-needed")
+        question = job["human_clarification_question"]
+        self.assertIn("YOLO stopped", question)
+        self.assertIn("revised the plan 2 times", question)
+        self.assertIn("miss stale claims", question)
+        self.assertIn("Approve to build this plan as it is, or Revise it", question)
+        self.assertEqual(job["verification"]["recovery"]["stopped"], "exhausted")
+
+    def test_a_decision_only_the_person_can_make_is_not_guessed_at(self):
+        decision = {"status": "concerns", "comments": "Pick one.", "findings": [
+            {"id": "D-1", "kind": "human_decision", "summary": "Keep the legacy texture set or drop it?"}]}
+        job, planner_calls, verifier_calls = self.run_yolo_with_reviews([decision])
+        self.assertEqual((job["status"], verifier_calls), ("human-needed", 1))
+        self.assertIn("Keep the legacy texture set", job["human_clarification_question"])
+
     @patch("orchestrator.scripts.new_job.run_llm")
     @patch("orchestrator.scripts.new_job.create_issue", return_value=124)
     def test_auto_fills_roles_the_ai_tools_page_leaves_on_auto(self, _issue, mock_llm):

@@ -368,7 +368,8 @@ def approve(path: Path) -> int:
         print("Design approved. Generating implementation tasks from it...\n")
         apply_design_approval(job)
         write_json(path, job)
-        return run_script("new_job.py", ["feature", "--no-dispatch", "--update", str(path)])
+        code = run_script("new_job.py", ["feature", "--no-dispatch", "--update", str(path)])
+        return _maybe_auto_schedule_yolo(path) if code == 0 else code
     if job.get("status") != "planned":
         if oversight.dispatch_block(job, ROOT, resuming=True):  # under way, and its plan changed since it was approved
             oversight.approve(job, "person", ROOT, now_iso())
@@ -467,7 +468,8 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
     if job.get("design_spec") or job.get("status") == "designing" or "design" in str(job.get("type", "")):
         args.append("--stitch")
     print("Revising the plan with your feedback...\n")
-    return run_script("new_job.py", args)
+    code = run_script("new_job.py", args)
+    return _maybe_auto_schedule_yolo(path) if code == 0 else code
 
 
 def refine(path: Path, feedback: str) -> int:
@@ -922,8 +924,9 @@ def answer_quality_hold(path: Path, job: dict[str, Any], question: str, text: st
         job.pop("quality_hold", None)
         write_json(path, job)
         print("Answer recorded. Re-planning to undo what the quality gate stopped...\n")
-        return run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
+        code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path),
                                          "--feedback", f"### QUALITY GATE ###\nUndo these changes: {question}\n{text}"])
+        return _maybe_auto_schedule_yolo(path) if code == 0 else code
     if not quality_gate.accept(job, text, now_iso(), root=ROOT):
         print("Give a reason for accepting the current quality findings.")
         return 1
