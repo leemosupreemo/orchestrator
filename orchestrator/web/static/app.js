@@ -18515,8 +18515,16 @@ function executionMeasuresHtml(m) {
     ["Final checks that failed", m.final_checks_failed],
     ["Typical time to a verified outcome", hrs(m.median_hours_to_verified)],
     ["Your interventions per verified outcome", m.median_interventions_per_verified ?? "—"],
+    ["Verified without any correction", m.outcomes_verified ? `${m.verified_first_pass} of ${m.outcomes_verified}` : "—"],
+    ["Corrections per verified outcome", m.corrections_per_verified ?? "—"],
+    ["Jobs that needed rework or hit a regression", m.jobs_needing_rework],
+    ["Lessons kept (with a verified fix)", `${m.lessons} (${m.lessons_verified})`],
+    ["Problems that came back", m.problems_that_came_back],
+    ["Verified fixes that did not hold", m.fixes_that_did_not_hold],
   ];
-  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>`;
+  const t = m.trend;
+  const trend = t ? `<p class="muted">First-pass rate ${Math.round(t.earlier.first_pass_rate * 100)}% earlier, ${Math.round(t.later.first_pass_rate * 100)}% later; corrections per outcome ${t.earlier.corrections_per_outcome} earlier, ${t.later.corrections_per_outcome} later. ${esc(t.note)}</p>` : "";
+  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>${trend}`;
 }
 
 pages.activity = async () => {

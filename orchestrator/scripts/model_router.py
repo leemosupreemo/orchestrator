@@ -316,11 +316,12 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
             model.id == "opencode/big-pickle" or model.id.endswith("-free")
         )
 
-    def selection_key(model: ModelMetadata) -> tuple[int, float, int, str]:
+    def selection_key(model: ModelMetadata) -> tuple[int, int, float, int, str]:
         free_or_local = is_free_or_local(model)
         known_cost = model.cost_factor if model.cost_factor > 0 else float("inf")
         tier = -int(model.tier) if free_or_local else int(model.tier)
-        return (0 if free_or_local else 1, known_cost, tier, model.id)
+        proven = 0 if model_stats.proven_for(record, model.id, shape["reasoning"]) else 1  # a record of doing tasks like this here comes first
+        return (0 if free_or_local else 1, proven, known_cost, tier, model.id)
 
     selected = min(candidates, key=selection_key)
     return selected.id

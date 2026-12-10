@@ -468,8 +468,8 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
 class SimplicityInPlanningTests(unittest.TestCase):
     """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
 
-    def plan_a_leaderboard(self, likely_files):
-        """Run new_job.main with fake models; (planner prompts, verifier prompts)."""
+    def plan_a_leaderboard(self, likely_files, setup=None):
+        """Run new_job.main with fake models; (planner prompts, verifier prompts). `setup(root)` prepares the project first."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)
             old_env, old_modules = os.environ.copy(), dict(sys.modules)
@@ -484,6 +484,8 @@ class SimplicityInPlanningTests(unittest.TestCase):
                     del sys.modules[mod]
                 from orchestrator import cli
                 cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
+                if setup:
+                    setup(root)
                 for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
                     del sys.modules[mod]
                 from orchestrator.scripts import common, new_job

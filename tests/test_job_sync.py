@@ -444,6 +444,84 @@ class JobSyncTests(TwoComputers):
         self.assertEqual(self.read_job("studio")[0]["moved_to"], "Laptop")
 
 
+class LessonSyncTests(TwoComputers):
+    """What went wrong and what worked travels through the repository with the jobs, merged by problem."""
+
+    def learn(self, name, job_id, **kw):
+        from orchestrator import experience_loop
+        kw.setdefault("kind", "no_op_loop")
+        kw.setdefault("reason", "Repeated edits to src/auth.py left test_login failing")
+        kw.setdefault("files", ["src/auth.py"])
+        job = {"job_id": job_id, "correction_budget": {"total_attempts": 2, "history": [
+            {"is_baseline": True, "unmet_ids": ["R-2"], "blocking_ids": [], "failing_tests": ["test_login"]}]}}
+        return experience_loop.record_failure_lesson(self.root[name], job, now_iso="2026-12-09T10:00:00+00:00", **kw)
+
+    def lessons(self, name):
+        from orchestrator import experience_loop
+        return experience_loop.stored_lessons(self.root[name])
+
+    def test_a_lesson_learned_on_one_computer_reaches_the_other(self):
+        self.learn("studio", "j-1")
+        self.sync("studio")
+        self.assertEqual(self.lessons("laptop"), [])
+        self.sync("laptop")
+        got = self.lessons("laptop")
+        self.assertEqual([(e["category"], e["jobs"], e["files"]) for e in got], [("ineffective_attempts", ["j-1"], ["src/auth.py"])])
+
+    def test_the_same_problem_learned_on_both_computers_is_one_lesson_with_both_jobs_and_the_resolution(self):
+        from orchestrator import experience_loop
+        self.learn("studio", "j-1")
+        self.learn("laptop", "j-2")                                   # before either has synced: neither may overwrite the other
+        experience_loop.confirm_recovery(self.root["laptop"], {"job_id": "j-2", "touched_files": ["src/auth.py"]})
+        self.sync("studio")
+        self.sync("laptop")
+        self.sync("studio")
+        for name in ("studio", "laptop"):
+            got = self.lessons(name)
+            self.assertEqual(len(got), 1, name)
+            self.assertEqual((sorted(got[0]["jobs"]), got[0]["count"]), (["j-1", "j-2"], 2), name)
+            self.assertEqual(got[0]["resolution"]["job"], "j-2", name)
+        again = self.remote_head()
+        self.sync("studio")
+        self.sync("laptop")
+        self.assertEqual(self.remote_head(), again)                    # nothing new: nothing pushed
+
+    def test_syncing_does_not_inflate_counts_or_lose_what_the_other_side_already_had(self):
+        self.learn("studio", "j-1")
+        self.learn("laptop", "j-9", kind="scope_runaway", reason="Touched nine unplanned files", files=["web/app.css"])
+        for _ in range(3):
+            self.sync("studio")
+            self.sync("laptop")
+        for name in ("studio", "laptop"):
+            self.assertEqual(sorted((e["category"], e["count"]) for e in self.lessons(name)),
+                             [("ineffective_attempts", 1), ("unnecessary_complexity", 1)], name)
+
+    def test_only_the_lesson_fields_are_shared_never_logs_or_secrets(self):
+        self.learn("studio", "j-1", reason="Retried with token=abcdefghijklmnop1234 against src/auth.py")
+        path = self.root["studio"] / ".orchestrator" / "lessons.json"
+        data = json.loads(path.read_text())
+        data["lessons"][0]["raw_log"] = "SECRET MODEL CONVERSATION"
+        path.write_text(json.dumps(data))
+        self.sync("studio")
+        shared = git(self.remote, "show", f"{state_ref.REF}:lessons.json")
+        self.assertNotIn("SECRET MODEL CONVERSATION", shared)
+        self.assertNotIn("abcdefghijklmnop1234", shared)
+
+    def test_nothing_is_shared_without_the_projects_consent(self):
+        self.learn("studio", "j-1")
+        state_ref.set_consent(self.root["studio"], False, "jobs")
+        self.sync("studio")
+        self.assertEqual(subprocess.run(["git", "rev-parse", "--verify", state_ref.REF], cwd=self.remote, capture_output=True).returncode != 0, True)
+
+    def test_projects_stay_apart(self):
+        self.learn("studio", "j-1")
+        other = Path(self.tmp.name) / "elsewhere"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        from orchestrator import experience_loop
+        self.assertEqual(experience_loop.stored_lessons(other), [])
+
+
 class SharedJobsApiTests(ServerTestCase):
     def test_the_web_app_can_ask_for_shared_jobs(self):
         res, data = self.request("GET", "/api/shared-jobs")

@@ -318,7 +318,7 @@ If you are unsure between two valid approaches, pick the safest, most convention
         try:
             from orchestrator import experience_loop
             lessons_block = experience_loop.relevant_lessons_block(
-                ROOT, files=likely_files, query=str(job.get("title") or ""),
+                ROOT, files=likely_files, query=reuse_brief.task_text(job), role="builder",
             )
             if lessons_block:
                 reuse_context = f"{reuse_context}{lessons_block}"

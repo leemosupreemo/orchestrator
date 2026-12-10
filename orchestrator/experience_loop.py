@@ -664,8 +664,244 @@ def compute_convergence_metrics(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# ---- lessons: what went wrong, what was shown to work, and when each still applies (`.orchestrator/lessons.json`)
+#
+# A lesson is an observation until a later verified completion shows what worked; only then is it guidance. It is the same problem,
+# not the same wording, that makes two lessons one (category plus shared requirement or finding ids, failing tests, files).
+# Lessons travel with the jobs through the project's state ref (job_sync) and are merged there by `merge_lessons`.
+
+LESSON_VERSION = 2
+MAX_LESSONS = 40
+MAX_ATTEMPTS = 40
+MAX_JOBS = 8
+MAX_REFS = 6
+MAX_BLOCK_CHARS = 1600
+RECENT_DAYS = (30, 90)
+
+CATEGORIES = {
+    "ineffective_attempts": "repeated attempts that changed nothing",
+    "unsupported_verification": "a completion claim without evidence",
+    "unnecessary_complexity": "duplicated or unneeded work",
+    "ux_inconsistency": "a material UX or design inconsistency",
+    "corrective_regression": "a correction that broke something that worked",
+    "misunderstood_intent": "the requested outcome was not delivered",
+    "other": "an unsuccessful job",
+}
+KIND_CATEGORY = {
+    "no_op_loop": "ineffective_attempts", "identical_code_state": "ineffective_attempts", "file_churn": "ineffective_attempts",
+    "oscillating_hypothesis": "ineffective_attempts", "stagnant_failures": "ineffective_attempts", "stagnation": "ineffective_attempts",
+    "debug_stall": "ineffective_attempts", "scope_runaway": "unnecessary_complexity",
+}
+# What each role should be told it can use a lesson for; categories a role cares most about rank a little higher for it.
+ROLE_INTRO = {
+    "planner": "Avoid repeating an approach that already failed here:",
+    "builder": "Reuse what worked here and do not repeat what failed:",
+    "debugger": "Known unsuccessful attempts and verified fixes; do not repeat a failed hypothesis:",
+    "reviewer": "If one applies to this diff, check it:",
+}
+ROLE_CATEGORIES = {
+    "planner": {"unnecessary_complexity", "misunderstood_intent"},
+    "builder": {"unnecessary_complexity", "ux_inconsistency", "corrective_regression"},
+    "debugger": {"ineffective_attempts", "corrective_regression"},
+    "reviewer": {"corrective_regression", "unsupported_verification", "unnecessary_complexity", "ux_inconsistency"},
+}
+_STOP = frozenset("that this with from have been were when into than then them they their there what which while would could should "
+                  "after before again over under about does done only also still same each other more most some such".split())
+
+
 def _lessons_path(root: Path) -> Path:
     return root / ".orchestrator" / "lessons.json"
+
+
+def _words(text: Any) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{4,}", str(text or "").lower()) if w not in _STOP}
+
+
+def _clean(text: Any, limit: int) -> str:
+    """Short single-line text with anything secret-looking removed: lessons are shared between computers."""
+    from orchestrator.project_scan import redact
+    return " ".join(redact(str(text or "")).split())[:limit]
+
+
+def _refs(values: Any, limit: int = MAX_REFS) -> list[str]:
+    return list(dict.fromkeys(str(v).strip()[:200] for v in (values or []) if str(v).strip()))[:limit]
+
+
+def _digest(root: Path, rel: str) -> str:
+    """A short fingerprint of a file as it is now ("" when it is gone): what a lesson's files looked like when it was learned."""
+    import hashlib
+    try:
+        path = Path(root) / rel
+        return hashlib.sha1(path.read_bytes()[:1_000_000]).hexdigest()[:12] if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _subsystem(files: list[str]) -> str:
+    parents = [str(Path(f).parent).replace("\\", "/") for f in files]
+    return max(set(parents), key=parents.count) if parents and parents[0] != "." else ""
+
+
+def _topic(text: str) -> str:
+    from orchestrator.scripts.common import stable_finding_key
+    return stable_finding_key(text)
+
+
+def _upgrade(entry: Any) -> dict[str, Any] | None:
+    """A stored lesson in the current shape; entries written before attempts were tracked keep their count as distinct attempts."""
+    if not isinstance(entry, dict):
+        return None
+    what = _clean(entry.get("what") or entry.get("reason"), 220)
+    if not what:
+        return None
+    kind = str(entry.get("kind") or "failure")[:40]
+    attempts = _refs(entry.get("attempts"), MAX_ATTEMPTS)
+    if not attempts:
+        attempts = [f"legacy:{entry.get('job_id') or 'unknown'}:{n}" for n in range(min(int(entry.get("count") or 1), 5))]
+    files = _refs(entry.get("files"))
+    resolution = entry.get("resolution") if isinstance(entry.get("resolution"), dict) else None
+    out = {
+        "id": str(entry.get("id") or entry.get("pattern_key") or f"{kind}:{_topic(what)}")[:120],
+        "category": entry.get("category") if entry.get("category") in CATEGORIES else KIND_CATEGORY.get(kind, "other"),
+        "kind": kind, "what": what, "why": _clean(entry.get("why"), 200), "files": files, "symbols": _refs(entry.get("symbols")),
+        "ids": _refs(entry.get("ids")), "subsystem": str(entry.get("subsystem") or _subsystem(files))[:200],
+        "attempts": attempts, "jobs": _refs(entry.get("jobs") or [entry.get("job_id")], MAX_JOBS),
+        "first_seen": str(entry.get("first_seen") or entry.get("last_seen") or ""), "last_seen": str(entry.get("last_seen") or ""),
+        "resolution": resolution, "file_state": entry.get("file_state") if isinstance(entry.get("file_state"), dict) else {},
+    }
+    out["count"] = len(attempts)
+    return out
+
+
+def stored_lessons(root: Path) -> list[dict[str, Any]]:
+    """The stored lessons, whichever version wrote them."""
+    try:
+        data = json.loads(_lessons_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = data.get("lessons") if isinstance(data, dict) else data
+    return [e for e in (_upgrade(x) for x in items if isinstance(items, list)) if e]
+
+
+def _same_problem(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """The same underlying problem: one category, and shared requirement or finding ids, failing tests or files; the topic of the
+    wording only decides when neither lesson says where it happened. Similar words alone never merge two lessons."""
+    if a["category"] != b["category"]:
+        return False
+    for key in ("ids", "symbols", "files"):
+        if a[key] and b[key]:
+            return bool(set(a[key]) & set(b[key]))
+    return _topic(a["what"]) == _topic(b["what"])
+
+
+_RESOLUTION_RANK = {"recurred": 2, "verified": 1}
+
+
+def _resolution_order(resolution: dict[str, Any]) -> tuple[str, int, str]:
+    return (str(resolution.get("at")), _RESOLUTION_RANK.get(resolution.get("status"), 0), str(resolution.get("job")))
+
+
+def _fold(into: dict[str, Any], other: dict[str, Any]) -> None:
+    """Merge `other` (the same problem) into `into`: every distinct attempt, job and reference is kept, and every choice between
+    two values is made the same way whichever lesson came first, so two computers folding the same lessons agree byte for byte."""
+    into["id"] = min(into["id"], other["id"])
+    into["kind"] = min(into["kind"], other["kind"])
+    for key, cap in (("attempts", MAX_ATTEMPTS), ("jobs", MAX_JOBS), ("files", MAX_REFS), ("symbols", MAX_REFS), ("ids", MAX_REFS)):
+        into[key] = _refs(sorted({*into[key], *other[key]}), cap)
+    firsts = [x for x in (into["first_seen"], other["first_seen"]) if x]
+    into["first_seen"] = min(firsts) if firsts else ""
+    if (other["last_seen"], json.dumps(other["file_state"], sort_keys=True)) > (into["last_seen"], json.dumps(into["file_state"], sort_keys=True)):
+        into["file_state"] = other["file_state"]
+    into["last_seen"] = max(into["last_seen"], other["last_seen"])
+    into["why"] = min((x for x in (into["why"], other["why"]) if x), default="")
+    into["subsystem"] = min((x for x in (into["subsystem"], other["subsystem"]) if x), default="")
+    mine, theirs = into.get("resolution"), other.get("resolution")
+    if theirs and (not mine or _resolution_order(theirs) > _resolution_order(mine)):
+        into["resolution"] = theirs
+    into["count"] = len(into["attempts"])
+
+
+def merge_lessons(*stores: Any) -> list[dict[str, Any]]:
+    """The union of lessons from several computers' stores, the same problem folded into one. Order of the stores does not matter."""
+    items = sorted((e for store in stores for e in (_upgrade(x) for x in (store if isinstance(store, list) else [])) if e),
+                   key=lambda e: (e["first_seen"], e["id"]))
+    merged: list[dict[str, Any]] = []
+    for entry in items:
+        match = next((m for m in merged if _same_problem(m, entry)), None)
+        if match is None:
+            merged.append(entry)
+        else:
+            _fold(match, entry)
+    merged.sort(key=lambda e: (len(e["jobs"]), e["count"], e["last_seen"]), reverse=True)
+    return merged[:MAX_LESSONS]
+
+
+def _update(root: Path, mutate) -> None:
+    """Change the lessons under the file lock, so two writers on one computer never overwrite each other."""
+    from orchestrator import private_files
+    private_files.update_json(_lessons_path(root), lambda _current: {"version": LESSON_VERSION, "lessons": mutate(stored_lessons(root))})
+
+
+def sync_lessons(root: Path, remote: Any) -> list[dict[str, Any]]:
+    """Fold another computer's lessons into this one's and return the merged set (what job_sync then shares back)."""
+    result: list[list[dict[str, Any]]] = []
+    merged = merge_lessons(stored_lessons(root), remote)
+    if merged == merge_lessons(stored_lessons(root)):
+        return merged                                   # nothing new from the other computer: leave the file alone
+
+    def mutate(local: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        result.append(merge_lessons(local, remote))     # merged again under the lock, in case this computer recorded one meanwhile
+        return result[0]
+
+    _update(root, mutate)
+    return result[0]
+
+
+def not_a_mistake(kind: str, reason: str) -> bool:
+    """Trouble that is not the agent's doing: the person's own feedback or scope change, a provider outage or usage limit, a missing
+    tool, a full disk, a lapsed sign-in. None of these teaches anything about the project."""
+    if kind in FEEDBACK_TYPES or kind in ("scope_change", "user_feedback"):
+        return True
+    from orchestrator import blockers, usage_limits
+    return bool(blockers.detect(reason) or usage_limits.detect(reason)
+                or re.search(r"\b(?:50[234]|service unavailable|bad gateway)\b", reason, re.I))
+
+
+def job_evidence(job: dict[str, Any]) -> dict[str, Any]:
+    """What the job already recorded about its failure: the requirement and finding ids and failing tests of its latest correction
+    result, whether a correction introduced something new, and the facts that say why it mattered. Nothing is inferred."""
+    cb = job.get("correction_budget") if isinstance(job.get("correction_budget"), dict) else {}
+    history = [h for h in cb.get("history") or [] if isinstance(h, dict) and not h.get("resource_interrupted")]
+    last = history[-1] if history else {}
+    ids = sorted({*(last.get("unmet_ids") or []), *(last.get("blocking_ids") or [])})
+    regression = any((set(cur.get("blocking_ids") or []) | set(cur.get("unmet_ids") or []))
+                     - (set(prev.get("blocking_ids") or []) | set(prev.get("unmet_ids") or []))
+                     for prev, cur in zip(history, history[1:]) if not cur.get("is_baseline"))
+    bits = []
+    if int(cb.get("total_attempts") or 0):
+        bits.append(f"{int(cb['total_attempts'])} correction attempt(s) were used")
+    if ids or last.get("failing_tests"):
+        bits.append(f"{len(ids)} finding(s) or requirement(s) and {len(last.get('failing_tests') or [])} failing test(s) were still open")
+    return {"ids": ids, "symbols": sorted(last.get("failing_tests") or []), "regression": regression, "why": "; ".join(bits),
+            "attempt": int(cb.get("total_attempts") or job.get("iteration") or 0)}
+
+
+def _category(kind: str, job: dict[str, Any], evidence: dict[str, Any]) -> str:
+    if kind in KIND_CATEGORY:
+        return KIND_CATEGORY[kind]
+    review = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    ux = [f for f in ((job.get("ux_review") or {}).get("findings") or []) if isinstance(f, dict)]
+    if evidence["regression"]:
+        return "corrective_regression"
+    if review.get("missing_evidence") or review.get("unverified_criteria"):
+        return "unsupported_verification"
+    if review.get("architectural"):
+        return "unnecessary_complexity"
+    if review.get("unmet_criteria"):
+        return "misunderstood_intent"
+    if kind == "correction_exhausted" and ux:
+        return "ux_inconsistency"
+    return "other"
 
 
 def record_failure_lesson(
@@ -676,59 +912,106 @@ def record_failure_lesson(
     reason: str,
     files: list[str] | None = None,
     now_iso: str = "",
+    category: str = "",
+    why: str = "",
+    attempt: str = "",
 ) -> dict[str, Any] | None:
-    """Persist a deduplicated, atomic lesson from an unsuccessful job, stall, or rework regression."""
-    clean_reason = " ".join(str(reason or "").split())[:220]
+    """Record what went wrong in an unsuccessful or stalled job as an observation. The same job attempt recorded again changes
+    nothing; the same problem from another job joins the existing lesson. Not recorded: anything that is not the agent's mistake."""
     clean_kind = str(kind or "failure").strip()[:40] or "failure"
-    if not clean_reason:
+    what = _clean(reason, 220)
+    if not what or not_a_mistake(clean_kind, str(reason or "")):
         return None
-    from orchestrator import private_files
-
-    path = _lessons_path(root)
-    existing: list[dict[str, Any]] = []
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                existing = [x for x in loaded if isinstance(x, dict)]
-        except Exception:
-            existing = []
-
-    norm_key = re.sub(r"[^a-z0-9]+", "_", clean_reason.lower()).strip("_")[:60]
-    pattern_key = f"{clean_kind}:{norm_key}"
     job_dict = job if isinstance(job, dict) else {}
-    rel_files = list(dict.fromkeys(
-        str(f).strip() for f in (files or job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files") or [])
-        if str(f).strip()
-    ))[:6]
+    evidence = job_evidence(job_dict)
+    rel_files = _refs(files or job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files"))
+    job_id = str(job_dict.get("job_id") or "")
     stamp = now_iso or datetime.now(timezone.utc).isoformat()
+    category = category if category in CATEGORIES else _category(clean_kind, job_dict, evidence)
+    candidate = _upgrade({
+        "id": f"{category}:{_topic(what)}", "category": category, "kind": clean_kind, "what": what,
+        "why": why or evidence["why"], "files": rel_files, "symbols": evidence["symbols"], "ids": evidence["ids"],
+        "attempts": [attempt or f"{job_id}:{clean_kind}:{evidence['attempt']}"], "jobs": [job_id] if job_id else [],
+        "first_seen": stamp, "last_seen": stamp, "file_state": {f: _digest(root, f) for f in rel_files},
+    })
+    kept: list[dict[str, Any]] = []
 
-    updated_entry: dict[str, Any] | None = None
-    for entry in existing:
-        if entry.get("pattern_key") == pattern_key:
-            entry["count"] = int(entry.get("count") or 1) + 1
-            entry["last_seen"] = stamp
-            entry["job_id"] = str(job_dict.get("job_id") or entry.get("job_id") or "")
-            if rel_files:
-                entry["files"] = list(dict.fromkeys([*(entry.get("files") or []), *rel_files]))[:6]
-            updated_entry = entry
-            break
+    def mutate(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        match = next((e for e in stored if _same_problem(e, candidate)), None)
+        if match is None:
+            stored.append(candidate)
+            kept.append(candidate)
+        else:
+            resolved = (match.get("resolution") or {}).get("status") == "verified"
+            if resolved and candidate["attempts"][0] not in match["attempts"]:
+                match["resolution"] = {**match["resolution"], "status": "recurred", "at": stamp}  # the verified fix didn't hold
+            _fold(match, candidate)
+            kept.append(match)
+        return merge_lessons(stored)
 
-    if updated_entry is None:
-        updated_entry = {
-            "pattern_key": pattern_key,
-            "kind": clean_kind,
-            "reason": clean_reason,
-            "files": rel_files,
-            "count": 1,
-            "job_id": str(job_dict.get("job_id") or ""),
-            "last_seen": stamp,
-        }
-        existing.append(updated_entry)
+    _update(Path(root), mutate)
+    return next((e for e in stored_lessons(Path(root)) if e["id"] == kept[0]["id"] or _same_problem(e, kept[0])), kept[0])
 
-    existing.sort(key=lambda e: (int(e.get("count") or 1), str(e.get("last_seen") or "")), reverse=True)
-    private_files.write_json(path, existing[:30])
-    return updated_entry
+
+def confirm_recovery(root: Path, job: dict[str, Any] | None, *, now_iso: str = "") -> int:
+    """A job finished with every mandatory outcome verified: the lessons it recorded on the way are now known to have been recovered
+    from. What is recorded as having worked is only what is established here: the job, when, the files it changed and that
+    verification passed. Returns how many lessons it resolved."""
+    job_dict = job if isinstance(job, dict) else {}
+    job_id = str(job_dict.get("job_id") or "")
+    if not job_id:
+        return 0
+    stamp = now_iso or datetime.now(timezone.utc).isoformat()
+    touched = _refs(job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files"))
+    resolved: list[str] = []
+
+    def mutate(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for entry in stored:
+            if job_id in entry["jobs"] and (entry.get("resolution") or {}).get("status") != "verified":
+                entry["resolution"] = {"status": "verified", "job": job_id, "at": stamp, "files": touched,
+                                       "verified_by": "every mandatory outcome verified"}
+                entry["file_state"] = {f: _digest(root, f) for f in {*entry["files"], *touched}}
+                resolved.append(entry["id"])
+        return stored
+
+    _update(Path(root), mutate)
+    return len(resolved)
+
+
+def _currency(root: Path, entry: dict[str, Any]) -> str:
+    """Does the code a lesson was learned on still look the same? current, changed (qualify it), retired (all its files are gone)
+    or unknown (learned before files were fingerprinted)."""
+    state = entry.get("file_state") or {}
+    if not any(state.values()):
+        return "unknown"                               # nothing was fingerprinted: no way to tell whether the code has moved on
+    now = {rel: _digest(root, rel) for rel in state}
+    if not any(now[rel] for rel, digest in state.items() if digest):
+        return "retired"
+    return "current" if all(now[rel] == digest for rel, digest in state.items()) else "changed"
+
+
+def _age_bonus(last_seen: str) -> int:
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(last_seen.replace("Z", "+00:00"))).days
+    except ValueError:
+        return 0
+    return 2 if age <= RECENT_DAYS[0] else 1 if age <= RECENT_DAYS[1] else 0
+
+
+def _lesson_line(entry: dict[str, Any], currency: str) -> str:
+    files = f" [{', '.join(entry['files'][:3])}]" if entry["files"] else ""
+    seen = f" Seen {entry['count']}x in {len(entry['jobs'])} job(s)." if entry["count"] > 1 else ""
+    resolution = entry.get("resolution") or {}
+    if currency == "changed":
+        tail = "Historical: the code has changed since; check it against the code as it is now before relying on this."
+    elif resolution.get("status") == "verified":
+        fixed = f"the fix touched {', '.join(resolution['files'][:3])}" if resolution.get("files") else "the fix is in that job"
+        tail = f"Recovered and verified in job {resolution.get('job')}: {fixed}."
+    elif resolution.get("status") == "recurred":
+        tail = "An earlier fix did not prevent it from happening again."
+    else:
+        tail = "Cause and remedy not established: a warning, not a rule."
+    return f"- ({entry['category'].replace('_', ' ')}){files} {entry['what']} {tail}{seen}"[:420]
 
 
 def relevant_lessons_block(
@@ -737,44 +1020,49 @@ def relevant_lessons_block(
     files: list[str] | None = None,
     query: str = "",
     limit: int = 4,
+    role: str = "builder",
 ) -> str:
-    """Return a budgeted context block of prior job failure/rework lessons relevant to the current task."""
-    path = _lessons_path(root)
-    if not path.is_file():
+    """The few lessons that bear on this task, worded for the role reading them, as a context block the usual budgeting can trim.
+    A lesson is relevant by where it happened (files, subsystem), which findings or tests it names, or the words of the task;
+    how often it happened only orders lessons that are already relevant. Lessons about code that has changed are shown as
+    history, and ones whose files are gone are left out."""
+    stored = stored_lessons(Path(root))
+    if not stored:
         return ""
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return ""
-    if not isinstance(loaded, list) or not loaded:
-        return ""
-
-    target_files = {str(f).strip() for f in (files or []) if str(f).strip()}
-    q_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", str(query or "").lower())}
-    scored: list[tuple[int, dict[str, Any]]] = []
-    for entry in loaded:
-        if not isinstance(entry, dict) or not entry.get("reason"):
+    target = {str(f).strip() for f in (files or []) if str(f).strip()}
+    target_dirs = {str(Path(f).parent).replace("\\", "/") for f in target}
+    text = str(query or "")
+    words = _words(text)
+    scored: list[tuple[float, dict[str, Any], str]] = []
+    for entry in stored:
+        relevance = 6 * len(target & set(entry["files"]))
+        if not relevance and entry["subsystem"] and entry["subsystem"] in target_dirs:
+            relevance += 3
+        relevance += 4 * sum(1 for ref in (*entry["ids"], *entry["symbols"]) if ref and ref.lower() in text.lower())
+        shared = len(words & _words(f"{entry['what']} {entry['why']} {entry['subsystem']}"))
+        relevance += min(shared, 4) if shared >= 2 else 0
+        if not relevance:
             continue
-        efiles = {str(f).strip() for f in (entry.get("files") or []) if str(f).strip()}
-        file_hits = len(target_files & efiles)
-        r_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", str(entry.get("reason") or "").lower())}
-        tok_hits = len(q_tokens & r_tokens)
-        count = int(entry.get("count") or 1)
-        if file_hits == 0 and tok_hits == 0 and count < 2:
+        currency = _currency(Path(root), entry)
+        if currency == "retired":
             continue
-        score = file_hits * 5 + tok_hits * 2 + min(count, 5)
-        scored.append((score, entry))
-
+        resolution = (entry.get("resolution") or {}).get("status")
+        score = (relevance + (3 if resolution == "verified" and currency == "current" else 0) + min(len(entry["jobs"]), 3)
+                 + min(entry["count"], 5) * 0.5 + _age_bonus(entry["last_seen"])
+                 + (2 if entry["category"] in ROLE_CATEGORIES.get(role, ()) else 0))
+        scored.append((score, entry, currency))
     if not scored:
         return ""
-    scored.sort(key=lambda item: item[0], reverse=True)
-    lines = ["### PRIOR FAILURE & REWORK LESSONS (AVOID REPEATING)"]
-    for _, entry in scored[:limit]:
-        fnote = f" [{', '.join(entry['files'][:3])}]" if entry.get("files") else ""
-        cnt = int(entry.get("count") or 1)
-        seen = f" (seen {cnt}x)" if cnt > 1 else ""
-        lines.append(f"- ({entry.get('kind', 'failure')}{seen}){fnote}: {entry['reason']}")
-    return "<!-- ctx:begin priority=relevant category=prior_lessons source=experience_loop -->\n" + "\n".join(lines) + "\n<!-- ctx:end -->\n\n"
+    scored.sort(key=lambda item: (-item[0], item[1]["id"]))
+    lines = ["### PRIOR PROJECT LESSONS (the request, approved requirements and the code as it is now take precedence over these)",
+             ROLE_INTRO.get(role, ROLE_INTRO["builder"])]
+    for _, entry, currency in scored[:limit]:
+        line = _lesson_line(entry, currency)
+        if len("\n".join([*lines, line])) > MAX_BLOCK_CHARS:
+            break                                       # whole lessons only: a cut-off lesson would read as a different instruction
+        lines.append(line)
+    body = "\n".join(lines)
+    return f"<!-- ctx:begin priority=relevant category=prior_lessons source=experience_loop -->\n{body}\n<!-- ctx:end -->\n\n"
 
 
 def summarize_rework_patterns(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:

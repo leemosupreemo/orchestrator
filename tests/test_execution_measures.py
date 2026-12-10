@@ -32,7 +32,39 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(got, {
             "jobs": 3, "pauses_avoided": 1, "yolo_answers": 1, "person_interventions": 3, "continuations": 3,
             "architect_second_rounds": 1, "outcomes_verified": 1, "final_checks_failed": 1,
-            "median_hours_to_verified": 6.0, "median_interventions_per_verified": 3.0})   # mp: an answer and an approval; p2: one answer
+            "median_hours_to_verified": 6.0, "median_interventions_per_verified": 3.0,   # mp: an answer and an approval; p2: one answer
+            "verified_first_pass": 1, "corrections_per_verified": 0.0, "jobs_needing_rework": 0, "lessons": 0, "lessons_verified": 0,
+            "problems_that_came_back": 0, "fixes_that_did_not_hold": 0, "trend": None})
+
+    def verified(self, n, corrections, hour):
+        return {"job_id": f"v{n}", "created_at": f"2026-12-{n:02d}T08:00:00", "correction_budget": {"total_attempts": corrections},
+                "outcome_verification": {"result": "passed", "finished_at": f"2026-12-{n:02d}T{hour:02d}:00:00"}}
+
+    def test_first_pass_corrections_and_rework_are_counted_from_what_jobs_recorded(self):
+        jobs = [self.verified(1, 0, 9), self.verified(2, 3, 9),
+                {**self.verified(3, 1, 9), "experience_versions": [{"feedback_type": "undo", "regressed": True}]}]
+        got = em.measures(jobs)
+        self.assertEqual((got["outcomes_verified"], got["verified_first_pass"], got["corrections_per_verified"]), (3, 1, 1.33))
+        self.assertEqual(got["jobs_needing_rework"], 1)
+        self.assertIsNone(got["trend"])                                              # too few outcomes to compare halves
+
+    def test_a_correction_that_introduced_a_new_problem_counts_as_rework(self):
+        history = [{"is_baseline": True, "blocking_ids": ["a"]}, {"is_baseline": False, "blocking_ids": ["a", "b"]}]
+        self.assertTrue(em.needed_rework({"correction_budget": {"history": history}}))
+        self.assertFalse(em.needed_rework({"correction_budget": {"history": history[:1]}}))
+
+    def test_the_trend_compares_earlier_and_later_outcomes_without_claiming_a_cause(self):
+        jobs = [self.verified(n, 2 if n <= 3 else 0, 9) for n in range(1, 7)]
+        got = em.measures(jobs)["trend"]
+        self.assertEqual((got["earlier"]["first_pass_rate"], got["later"]["first_pass_rate"]), (0.0, 1.0))
+        self.assertEqual((got["earlier"]["corrections_per_outcome"], got["later"]["corrections_per_outcome"]), (2.0, 0.0))
+        self.assertIn("not shown to be caused by the lessons", got["note"])
+
+    def test_lessons_that_came_back_and_fixes_that_did_not_hold_are_reported(self):
+        lessons = [{"jobs": ["a", "b", "c"], "resolution": {"status": "verified"}},
+                   {"jobs": ["d"], "resolution": {"status": "recurred"}}, {"jobs": ["e", "f"]}]
+        got = em.measures([], lessons)
+        self.assertEqual((got["lessons"], got["lessons_verified"], got["problems_that_came_back"], got["fixes_that_did_not_hold"]), (3, 1, 3, 1))
 
     def test_nothing_yet(self):
         got = em.measures([])
@@ -59,6 +91,8 @@ console.log(JSON.stringify([vm.runInContext(process.argv[2], ctx), vm.runInConte
         html, empty = json.loads(out.stdout)
         self.assertIn("<span>Questions answered without stopping</span><strong>1</strong>", html)
         self.assertIn("<span>Typical time to a verified outcome</span><strong>6 h</strong>", html)
+        self.assertIn("<span>Verified without any correction</span><strong>1 of 1</strong>", html)
+        self.assertIn("<span>Problems that came back</span><strong>0</strong>", html)
         self.assertIn("No jobs yet", empty)
         self.assertIn('api("activity/measures")', APP.read_text())
 

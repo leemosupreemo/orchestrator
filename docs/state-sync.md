@@ -14,6 +14,7 @@ function deployed. Phases 3 and 4 are planned.
 |---|---|---|
 | Product requirements, their designs and source documents (`.orchestrator/product/`) | The repository's state ref | **Phase 1, built** |
 | Jobs (`.orchestrator/jobs/`): records, plans, answers, fix history, archive and ownership events | The repository's state ref | **Phase 2, built:** written to both; phase 3 stops the Firestore copy (`account_jobs`, `job_owners`, `job_archives`, `machine_snapshots`) |
+| Lessons from unsuccessful jobs (`lessons.json`: what went wrong, why it mattered, where, and what was verified to work) | The repository's state ref, with the jobs | **Built:** shared under the same `jobs` consent; fields are whitelisted and secret-redacted, never logs or model conversations |
 | Setup profile: the portable parts of `project.json` (build and test commands, prompts), not machine paths | The repository's state ref | Firestore (`master_configs`, `machine_setups`); phase 4 |
 | PRD history, epics, features, project chat | Optional, later | Local |
 | Logs, run output, coverage caches, locks, `config/` | Stay on each computer: per machine or regenerable | Local |
@@ -70,6 +71,7 @@ Each kind of state has its own rule, so a merge never silently drops someone's w
 | Design and source files | The union: a file one computer has is copied to the others; a file is never overwritten or deleted |
 | Job records (phase 2) | The copy with the higher ownership number (`owner_epoch`, raised by Continue here) wins, the fencing rule the control plane uses today |
 | Archive and restore events (phase 2) | The newest event per job |
+| Lessons (`lessons.json`) | Merged by underlying problem (same category and shared requirement or finding ids, failing tests, or files), never overwritten: every distinct attempt and job is kept, so counts add up without double counting a replay; the newest resolution wins, and a recurrence after a verified fix shows as "recurred". The merge is the same whichever computer does it, so two computers settle on identical bytes and an idle round pushes nothing |
 
 Every change that arrives is written as a version in that computer's own history and announced; see
 [Product requirements](product-requirements.md#across-your-computers).
@@ -124,9 +126,9 @@ reply's `state_heads`, and an older control plane ignores the report: both fall 
 ## Code and tests
 
 `orchestrator/state_ref.py` (transport, consent per kind, public-repository check), `orchestrator/product_sync.py` (phase 1),
-`orchestrator/job_sync.py` (phase 2), `UIServer.start_state_sync` (the thread, paired or not), `GET /api/product` (`sharing`),
+`orchestrator/job_sync.py` (phase 2; also shares `lessons.json` through `experience_loop.merge_lessons`), `UIServer.start_state_sync` (the thread, paired or not), `GET /api/product` (`sharing`),
 `POST /api/product/sharing` (`enabled`, `scope`: product or jobs) and `GET /api/shared-jobs`.
-Tests: `tests/test_product_sync.py` and `tests/test_job_sync.py` run two computers against a real bare remote (merges, races,
+Tests: `tests/test_product_sync.py` and `tests/test_job_sync.py` (including `LessonSyncTests`) run two computers against a real bare remote (merges, races,
 ownership hand-over, archives, hooks, clones, consent, files), and `tests/test_wip_backup.py` checks backups ignore pre-push hooks,
 skips identical local files during restore, and enforces explicit `overwrite=True` confirmation (`WipConflictError` / 409 `conflicts`) when local changes differ.
 Sync problems show on Home under the `product` and `shared_jobs` channels, naming the computer (`Sync problems on <Computer Name>`).

@@ -6,7 +6,11 @@ execution-design.md). Read from what jobs already record; nothing new is stored 
 - continuations: times a builder was told to carry on instead of stopping (`continuations`);
 - the Senior Architect's reviews that needed a second round (`verification.round` 2);
 - verified outcomes (`outcome_verification.result` passed) and failed final checks, how long each took from the job's
-  creation, and the person's interventions per verified outcome (their answers and approvals across the job and its parts).
+  creation, and the person's interventions per verified outcome (their answers and approvals across the job and its parts);
+- whether the project is learning from unsuccessful work: verified outcomes that needed no correction (first pass), corrections
+  per verified outcome, jobs that needed rework or hit a regression, how often a problem already in the lessons came back
+  (and whether a verified fix held), and, with enough verified outcomes, how first-pass rate and corrections differ between the
+  earlier and later half. These are observations over time: nothing here shows the lessons caused a change.
 """
 from __future__ import annotations
 
@@ -62,13 +66,35 @@ def _family(root: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> list[dict
     return out
 
 
-def measures(jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
+MIN_FOR_TREND = 6
+
+
+def corrections(job: dict[str, Any]) -> int:
+    """Corrective attempts the job spent (the shared correction budget counts implementation, debug and strategy changes alike)."""
+    return int((job.get("correction_budget") or {}).get("total_attempts") or 0)
+
+
+def needed_rework(job: dict[str, Any]) -> bool:
+    """A refinement that was undone or regressed, or a correction that introduced something new."""
+    from orchestrator import experience_loop
+    versions = [v for v in job.get("experience_versions") or [] if isinstance(v, dict)]
+    return (any(v.get("feedback_type") == "undo" or v.get("regressed") or v.get("refactor_recommended") for v in versions)
+            or experience_loop.job_evidence(job)["regression"])
+
+
+def _rate(rows: list[tuple[float, bool, int]]) -> dict[str, Any]:
+    return {"outcomes": len(rows), "first_pass_rate": round(sum(1 for _, first, _ in rows if first) / len(rows), 2),
+            "corrections_per_outcome": round(sum(n for _, _, n in rows) / len(rows), 2)}
+
+
+def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The summary the Activity page shows, over every job here, active and archived."""
     jobs = [j for j in jobs if isinstance(j, dict)]
     by_id = {str(j.get("job_id") or ""): j for j in jobs}
     routed = sum(1 for j in jobs for e in _history(j) if e.get("routed"))
     yolo = sum(1 for j in jobs for e in _history(j) if e.get("auto") and not e.get("routed"))
     verified, failed, hours, per_outcome = 0, 0, [], []
+    outcomes: list[tuple[float, bool, int]] = []   # (when verified, needed no correction, corrections spent)
     for job in jobs:
         record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
         if record.get("result") == "failed":
@@ -81,6 +107,14 @@ def measures(jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
             hours.append((end - start) / 3600)
         family = _family(job, by_id)
         per_outcome.append(sum(person_interventions(j) for j in family))
+        spent = sum(corrections(j) for j in family)
+        outcomes.append((end if end is not None else 0.0, spent == 0, spent))
+    lessons = [e for e in lessons or [] if isinstance(e, dict)]
+    outcomes.sort(key=lambda row: row[0])
+    half = len(outcomes) // 2
+    trend = ({"earlier": _rate(outcomes[:half]), "later": _rate(outcomes[half:]),
+              "note": "Observed over time; not shown to be caused by the lessons."} if len(outcomes) >= MIN_FOR_TREND else None)
+    resolutions = [(e.get("resolution") or {}).get("status") for e in lessons]
     return {
         "jobs": len(jobs),
         "pauses_avoided": routed,
@@ -92,4 +126,12 @@ def measures(jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "final_checks_failed": failed,
         "median_hours_to_verified": _median(hours),
         "median_interventions_per_verified": _median([float(n) for n in per_outcome]),
+        "verified_first_pass": sum(1 for _, first, _ in outcomes if first),
+        "corrections_per_verified": round(sum(n for _, _, n in outcomes) / len(outcomes), 2) if outcomes else None,
+        "jobs_needing_rework": sum(1 for j in jobs if needed_rework(j)),
+        "lessons": len(lessons),
+        "lessons_verified": resolutions.count("verified"),
+        "problems_that_came_back": sum(max(0, len(e.get("jobs") or []) - 1) for e in lessons),
+        "fixes_that_did_not_hold": resolutions.count("recurred"),
+        "trend": trend,
     }

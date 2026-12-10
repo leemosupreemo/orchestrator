@@ -365,6 +365,14 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     from orchestrator import prd
     from orchestrator import reuse_brief
     prompt_template = f"{prompt_template}\n{prd.context_block(ROOT, 'builder')}{reuse_brief.simplicity_block('debug', job)}"
+    try:  # what already failed or was fixed here, for the files and tests in play
+        from orchestrator import experience_loop
+        failing = [t for h in (job.get("correction_budget") or {}).get("history") or [] if isinstance(h, dict) for t in h.get("failing_tests") or []]
+        prompt_template += experience_loop.relevant_lessons_block(
+            ROOT, files=list(job.get("touched_files") or (job.get("plan") or {}).get("likely_files") or []),
+            query=" ".join([str(job.get("title") or ""), *failing]), role="debugger")
+    except Exception:
+        pass
     
     # Ingest context
     brief_file = OUTPUT_DIR / job["job_id"] / "brief.md"

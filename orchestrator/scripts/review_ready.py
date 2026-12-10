@@ -755,6 +755,13 @@ def main() -> None:
                     f"Consequence: {f.get('consequence')} Evidence: {f.get('evidence')} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
         ux_block = ("\nUX Review Violations (material, evidence-checked against this revision; other UX findings are advisory and never "
                     "blockers):\n" + "\n".join(ux_lines) + "\n")
+    lessons_block = ""
+    try:  # a recurring problem on the files in this diff is worth a look
+        from orchestrator import experience_loop
+        lessons_block = experience_loop.relevant_lessons_block(
+            ROOT, files=re.findall(r"^\+\+\+ b/(.+)$", diff_text, re.M), query=brief[:600], role="reviewer")
+    except Exception:
+        pass
     expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
     prior_valid_ov, pending_expected = select_pending_criteria(
         job if isinstance(job, dict) else None,
@@ -765,7 +772,7 @@ def main() -> None:
     ac_block_for_prompt = _format_criteria_block(pending_expected) if prior_valid_ov else acceptance.block(job, limit=None)
     corrective_focus = build_corrective_review_focus(job if isinstance(job, dict) else None, prior_valid_ov, pending_expected)
     head = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
+{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}{lessons_block}Brief:
 {brief}
 {ac_block_for_prompt}{corrective_focus}{warnings_block}{ux_block}{quality_block(job, commit)}
 PR metadata:

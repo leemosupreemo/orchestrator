@@ -817,6 +817,10 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     from common import can_initiate_recovery, record_stagnation, start_correction_attempt
     job["rabbit_hole_kind"] = kind
     record_stagnation(job, kind=kind, reason=reason, attempted=attempted, files=files)
+    try:  # a confirmed stall is a consequential observation; a verified completion later turns it into guidance
+        experience_loop.record_failure_lesson(ROOT, job, kind=kind, reason=reason, files=files, now_iso=now_iso())
+    except Exception:
+        pass
     can_pivot, _why = can_initiate_recovery(job)
     if can_pivot:
         start_correction_attempt(job, kind="strategy_pivot", **baseline)
@@ -831,10 +835,6 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     job["completion_summary"] = "Incomplete — stopped because the work wasn't making progress."
     job["worker_pid"] = None
     job["updated_at"] = now_iso()
-    try:
-        experience_loop.record_failure_lesson(ROOT, job, kind=kind, reason=reason, files=files, now_iso=now_iso())
-    except Exception:
-        pass
     write_json(job_path, job)
     update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
     print(f"\n⏸️  {job['last_error']}", flush=True)
@@ -2358,6 +2358,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 # The approach is wrong, not just this code (oversight slice 4): another fix of the same code won't help, so it goes
                 # back to planning with the reviewer's findings, and the person decides.
                 job["architectural_findings"] = list(review_outcome["architectural"])
+                try:  # an approach the review rejected: the planner should not choose it again
+                    from orchestrator import experience_loop
+                    experience_loop.record_failure_lesson(ROOT, job, kind="approach_rejected", reason=str(review_outcome["architectural"][0]),
+                                                          now_iso=now_iso())
+                except Exception:
+                    pass
                 job["status"] = "human-needed"
                 job["last_error"] = ("The review found the approach itself is wrong, so it wasn't patched: "
                                      + "; ".join(review_outcome["architectural"][:3]) + ". Re-plan it with these findings.")
@@ -2534,6 +2540,11 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             if has_optional_notes
             else "Complete — all mandatory outcomes verified."
         )
+        try:  # lessons this job recorded on the way are now known to have been recovered from
+            from orchestrator import experience_loop
+            experience_loop.confirm_recovery(ROOT, job, now_iso=now_iso())
+        except Exception:
+            pass
         write_json(job_path, job)
         update_product_requirements(job_path)
         print_status_report(job, True, True, pr_number=pr_number, pr_url=pr_url, distributed_status=distributed_status)

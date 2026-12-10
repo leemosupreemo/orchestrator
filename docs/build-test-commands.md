@@ -64,7 +64,8 @@ For [job-file persistence](job-recovery.md#local-job-file-updates), run the regr
 archive and restore, chat, and imports:
 
 ```bash
-python3 scripts/republish.py --dry-run --only tests.test_corrective_routing tests.test_job_parts tests.test_job_chat tests.test_job_ownership tests.test_job_sync tests.test_mcp_status tests.test_planner_scope_gate tests.test_private_files tests.test_web_ui
+python3 scripts/republish.py --dry-run --only tests.test_corrective_routing tests.test_job_parts tests.test_job_chat
+python3 -m unittest tests.test_experience_loop_lessons tests.test_model_stats tests.test_execution_measures tests.test_job_sync tests.test_adaptive_planning tests.test_job_ownership tests.test_job_sync tests.test_mcp_status tests.test_planner_scope_gate tests.test_private_files tests.test_web_ui
 ```
 
 For files attached to a new job (uploads and the project's own documents), run:

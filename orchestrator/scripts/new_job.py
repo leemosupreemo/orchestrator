@@ -1591,9 +1591,10 @@ def main(args_override: list[str] | None = None) -> None:
             # Which module should own this request, what it may depend on, and what already exists (boundaries.py).
             module_context = boundaries.planning_block(ROOT, raw_input_text) + reuse_brief.simplicity_block("planner", existing_job)
             prompt_template = f"{prompt_template}\n{module_context}"
+            lessons_context = ""
             try:
                 from orchestrator import experience_loop
-                lessons_context = experience_loop.relevant_lessons_block(ROOT, query=raw_input_text)
+                lessons_context = experience_loop.relevant_lessons_block(ROOT, query=raw_input_text, role="planner")
                 if lessons_context:
                     prompt_template = f"{prompt_template}\n{lessons_context}"
             except Exception:
@@ -1645,12 +1646,12 @@ def main(args_override: list[str] | None = None) -> None:
             pass_b_prompt_template = prompt_template
             if use_two_pass:
                 spec_prompt_template = (PROMPTS_DIR / "planner_spec.md").read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, module_context, docs_context, design_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, lessons_context, docs_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         spec_prompt_template = f"{spec_prompt_template}\n{ctx_block}"
                 # Pass B already receives the distilled LivingFeatureSpec in pass_b_block; avoid re-sending full project_docs.
                 pass_b_base = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
-                for ctx_block in (test_case_context, product_context, arch_context, module_context, design_context, peer_lanes, lineage_block):
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, lessons_context, design_context, peer_lanes, lineage_block):
                     if ctx_block:
                         pass_b_base = f"{pass_b_base}\n{ctx_block}"
                 pass_b_prompt_template = pass_b_base

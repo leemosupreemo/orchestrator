@@ -22,12 +22,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator import account, job_runs, model_outcomes, state_ref, sync_health
+from orchestrator import account, experience_loop, job_runs, model_outcomes, state_ref, sync_health
 
 CHECK_SECONDS = 60
 JOBS_DIR = "jobs/"
 PICTURES_DIR = "job-pictures/"
 EVENTS = "job-events.json"
+LESSONS = "lessons.json"   # what went wrong in unsuccessful jobs and what was shown to work (experience_loop), merged by problem
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 MAX_PICTURE_BYTES = 10 * 1024 * 1024
 MAX_PICTURES_PER_JOB = 8
@@ -258,6 +259,20 @@ def _remote_events(root: Path, head: str | None) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
+def _remote_lessons(root: Path, head: str | None) -> list[dict[str, Any]]:
+    raw = state_ref.read(root, head, LESSONS)
+    try:
+        data = json.loads(raw) if raw is not None else {}
+    except ValueError:
+        return []
+    items = data.get("lessons") if isinstance(data, dict) else None
+    return [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
+
+
+def _lessons_bytes(lessons: list[dict[str, Any]]) -> bytes:
+    return json.dumps({"version": experience_loop.LESSON_VERSION, "lessons": lessons}, sort_keys=True).encode("utf-8")
+
+
 def _repo_archive_events(root: Path) -> dict[str, dict[str, Any]]:
     """Repository archive events (`job-events.json`): adds `completed: True` when an archived job finished cleanly,
     so applying the archive event on another computer keeps its `completed` outcome instead of downgrading to `archived`."""
@@ -318,6 +333,10 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
         mine = local_entries(root, name)
         changes: dict[str, bytes | None] = {}
         moves: dict[str, dict[str, Any]] = {}
+        theirs_lessons = _remote_lessons(root, head)   # lessons learned here and elsewhere are merged by problem, never overwritten
+        merged_lessons = experience_loop.sync_lessons(root, theirs_lessons)
+        if merged_lessons and _lessons_bytes(merged_lessons) != _lessons_bytes(experience_loop.merge_lessons(theirs_lessons)):
+            changes[LESSONS] = _lessons_bytes(merged_lessons)
         for job_id, entry in mine.items():
             theirs = _remote_entry(root, head, job_id)
             if theirs is not None:
