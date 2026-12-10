@@ -555,15 +555,48 @@ class CorrectiveFindingEvidenceTests(unittest.TestCase):
         self.assertEqual(self.correctable(job), [])                                     # the code has changed since this was found
         self.assertEqual(len(ux.correctable_ux_findings(job, BASE_REV)), 1)             # still current for the revision it describes
 
-    def test_an_existing_test_is_behavioral_evidence(self):
+    def test_citing_a_test_does_not_establish_its_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "tests").mkdir()
             (Path(tmp) / "tests" / "alerts.test.tsx").write_text("it('toggles')")
             job = reviewed(finding(evidence="tests/alerts.test.tsx toggles both states at once"), shots=[])
-            self.assertEqual(len(self.correctable(job, root=Path(tmp))), 1)
-            self.assertEqual(self.correctable(job), [])                                       # not checkable, so not evidence
-            missing = reviewed(finding(evidence="tests/ghost.test.tsx toggles both states at once"), shots=[])
-            self.assertEqual(self.correctable(missing, root=Path(tmp)), [])
+            self.assertEqual(self.correctable(job, root=Path(tmp)), [])                      # it exists, but nothing here says it ran or passed
+
+    def test_how_something_looks_needs_a_capture_of_that_state_not_just_code(self):
+        for item in ("ux.grouping", "ux.one-primary"):
+            code_only = reviewed(finding(item=item, evidence=f"{CARD}:42 renders two filled buttons"), shots=[])
+            self.assertEqual(self.correctable(code_only), [], item)
+            seen = reviewed(finding(item=item, evidence=f"{SHOT_FILE} shows two filled buttons"))
+            self.assertEqual(len(self.correctable(seen)), 1, item)
+
+    def test_how_something_behaves_needs_the_changed_code_or_a_capture_of_that_state(self):
+        for item in ("ux.control-semantics", "ux.errors", "ux.empty-states", "ux.forms", "ux.destructive", "ux.no-duplicate-actions"):
+            by_code = reviewed(finding(item=item, evidence=f"{CARD}:42 sets the value on click"), shots=[])
+            by_capture = reviewed(finding(item=item, evidence=f"{SHOT_FILE} shows the saved state"))
+            self.assertEqual((len(self.correctable(by_code)), len(self.correctable(by_capture))), (1, 1), item)
+
+    def test_a_capture_of_another_state_does_not_support_a_finding_about_this_one(self):
+        shot = {"file": SHOT_FILE, "route": "/alerts", "width": 390, "dark": False, "revision": REV, "state": "empty"}
+        about_error = reviewed(finding(state="error", evidence=f"{SHOT_FILE} shows the failure message"), shots=[shot])
+        self.assertEqual(self.correctable(about_error), [])
+        about_empty = reviewed(finding(state="empty", evidence=f"{SHOT_FILE} shows nothing to start with"), shots=[shot])
+        self.assertEqual(len(self.correctable(about_empty)), 1)
+        blank = {**shot, "state": ""}                                                      # a configured page is the default state
+        self.assertEqual(len(self.correctable(reviewed(finding(), shots=[blank]))), 1)
+        self.assertEqual(self.correctable(reviewed(finding(state="loading", evidence=f"{SHOT_FILE} shows a spinner"), shots=[blank])), [])
+
+    def test_the_affected_state_must_be_named(self):
+        for state in ("", "glittery"):
+            self.assertEqual(self.correctable(reviewed(finding(state=state))), [], state or "missing")
+
+    def test_code_evidence_must_point_at_a_line_that_exists_in_the_changed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / CARD).parent.mkdir(parents=True)
+            (Path(tmp) / CARD).write_text("one\ntwo\nthree\n")
+            near = reviewed(finding(evidence=f"{CARD}:3 renders both buttons"), shots=[])
+            far = reviewed(finding(evidence=f"{CARD}:300 renders both buttons"), shots=[])
+            self.assertEqual(len(self.correctable(near, root=Path(tmp))), 1)
+            self.assertEqual(self.correctable(far, root=Path(tmp)), [])
 
     def test_the_reviewers_answer_keeps_the_state_the_consequence_and_the_evidence(self):
         parsed = ux.parse_result(json.dumps({"summary": "x", "findings": [
@@ -572,7 +605,7 @@ class CorrectiveFindingEvidenceTests(unittest.TestCase):
             {"area": "ux", "item": "ux.say-once", "severity": 2, "state": "bogus", "screen": "Alerts", "element": "badge", "problem": "Repeats."}]}))
         first, second = parsed["findings"]
         self.assertEqual((first["state"], first["consequence"], first["evidence"]), ("loading", "A new person sees a blank page.", SHOT_FILE))
-        self.assertEqual((second["state"], second["consequence"], second["evidence"]), ("default", "", ""))
+        self.assertEqual((second["state"], second["consequence"], second["evidence"]), ("", "", ""))
         self.assertIn("Why it matters: A new person sees a blank page.", ux.finding_line(first))
 
 
@@ -601,6 +634,11 @@ class CaptureInventoryStatesTests(unittest.TestCase):
                                         {**shots[0], "phase": "before", "revision": BASE_REV, "file": "before.png"}])
         self.assertIn("(/alerts, 390 px, empty state, revision a1b2c3d)", prompt)
         self.assertIn("empty state, BEFORE the change, revision 0f9e8d7)", prompt)
+
+
+def subprocess_ls(root: Path) -> list[str]:
+    import subprocess
+    return subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
 
 
 def make_ui_repo(root: Path) -> None:
@@ -638,11 +676,55 @@ class SurroundingExperienceTests(unittest.TestCase):
         self.assertNotIn("src/pages/Billing.tsx", sum(around.values(), []))
 
     def test_a_name_half_the_app_mentions_does_not_make_every_file_a_parent(self):
-        for n in range(10):                                   # a globally registered component: used by name, never imported
-            (self.root / "src" / "pages" / f"Page{n}.tsx").write_text("export const P = () => <Button>go</Button>;\n")
-        tracked = [f"src/pages/Page{n}.tsx" for n in range(10)] + ["src/components/Button.tsx"]
-        around = ux.surrounding_ui(self.root, tracked, ["src/components/Button.tsx"])
+        tracked = self.add_pages(10, "export const P = () => <Button>go</Button>;\n")   # a globally registered component: used, never imported
+        around = ux.surrounding_ui(self.root, tracked + ["src/components/Button.tsx"], ["src/components/Button.tsx"])
         self.assertEqual(around["parents"], [])
+
+    def add_pages(self, count, body):
+        import subprocess
+        names = [f"src/pages/Page{n}.tsx" for n in range(count)]
+        for rel in names:
+            (self.root / rel).write_text(body)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, capture_output=True)
+        return names
+
+    def reads(self, files, tracked=None, **kw):
+        tracked = tracked or subprocess_ls(self.root)
+        with patch.object(ux, "_read_text", wraps=ux._read_text) as read:
+            around = ux.surrounding_ui(self.root, tracked, files, **kw)
+        return around, {call.args[1] for call in read.call_args_list}
+
+    def test_only_files_the_search_finds_are_read_not_every_interface_file(self):
+        self.add_pages(30, "export const P = () => <main>Unrelated</main>;\n")
+        around, read = self.reads([CARD])
+        self.assertEqual(around["parents"], ["src/pages/Settings.tsx"])
+        self.assertEqual(read, {CARD, "src/pages/Settings.tsx"})                       # not Billing, Badge, Button or the 30 pages
+
+    def test_the_search_is_for_the_changed_files_own_name_and_symbols_only(self):
+        with patch.object(ux, "_files_mentioning", wraps=ux._files_mentioning) as search:
+            ux.surrounding_ui(self.root, subprocess_ls(self.root), [CARD])
+        self.assertEqual({call.args[1] for call in search.call_args_list}, {"AlertsCard"})
+
+    def test_a_generic_file_name_is_searched_by_its_folder(self):
+        import subprocess
+        (self.root / "src/components/alerts").mkdir()
+        (self.root / "src/components/alerts/index.tsx").write_text("export default () => <i/>;\n")
+        (self.root / "src/pages/Home.tsx").write_text('import Alerts from "../components/alerts";\n')
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, capture_output=True)
+        around, read = self.reads(["src/components/alerts/index.tsx"])
+        self.assertEqual(around["parents"], ["src/pages/Home.tsx"])
+        self.assertEqual(read, {"src/components/alerts/index.tsx", "src/pages/Home.tsx"})
+
+    def test_a_name_used_everywhere_reads_a_bounded_number_of_files(self):
+        self.add_pages(40, 'import { Button } from "../components/Button";\nexport const P = () => <Button/>;\n')
+        around, read = self.reads(["src/components/Button.tsx"])
+        self.assertLessEqual(len(read), ux.MAX_CANDIDATES + 1)
+        self.assertLessEqual(len(around["parents"]), ux.MAX_SURROUNDING)
+
+    def test_a_small_change_reads_the_component_and_its_containing_context_only(self):
+        around, read = self.reads([CARD], small=True)
+        self.assertEqual(read, {CARD, "src/pages/Settings.tsx"})
+        self.assertEqual((around["children"], around["siblings"]), ([], []))
 
     def test_a_small_change_only_needs_its_containing_screen(self):
         around = ux.surrounding_ui(self.root, ["src/pages/Settings.tsx", CARD, "src/components/Button.tsx", "src/components/Badge.tsx"], [CARD], small=True)

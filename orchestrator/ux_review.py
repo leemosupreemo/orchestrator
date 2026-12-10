@@ -72,25 +72,41 @@ def _shot_names(shot: dict[str, Any]) -> set[str]:
     return {n for n in (name, _CAPTURE_PREFIX.sub("", name)) if n}
 
 
-def finding_evidence(f: dict[str, Any], record: dict[str, Any], revision: str = "", root: Path | None = None) -> list[str]:
-    """The parts of a finding's `evidence` that check out against this review's own artifacts: a screenshot of the revision under
-    review, or a line in a file this change touched (or an existing test). Anything else the reviewer cites is not evidence."""
-    text = str(f.get("evidence") or "")
-    if not text.strip():
-        return []
-    found = [name for shot in record.get("screen_list") or [] if isinstance(shot, dict) and evidence_current(shot, revision)
-             for name in sorted(_shot_names(shot)) if name in text][:3]
+# What a finding rests on depends on what it claims. How something looks needs a capture that shows it; how something behaves needs
+# the changed code that does it, or a capture of the state where it happens. A test name proves nothing: its result is not here.
+VISUAL_ITEMS = frozenset({"ux.grouping", "ux.one-primary"})
+
+
+def finding_evidence(f: dict[str, Any], record: dict[str, Any], revision: str = "", root: Path | None = None) -> dict[str, list[str]]:
+    """The parts of a finding's `evidence` that check out against this review's own artifacts, by kind: `screens` are captures of
+    the reviewed revision showing the state the finding is about, `code` are lines in files this change touched. Whatever else is
+    cited (another revision or state, untouched code, a test) is not evidence."""
+    text, state = str(f.get("evidence") or ""), state_name(f.get("state"))
+    if not text.strip() or not state:
+        return {"screens": [], "code": []}
+    screens = [name for shot in record.get("screen_list") or []
+               if isinstance(shot, dict) and evidence_current(shot, revision) and (state_name(shot.get("state")) or "default") == state
+               for name in sorted(_shot_names(shot)) if name in text][:3]
     changed = set(record.get("files") or [])
-    for ref in re.findall(r"[\w./@-]+\.[A-Za-z0-9]{1,6}", text):
-        if ref in changed or (root is not None and re.search(r"(?:^|/)tests?/|[._]test\b|\.spec\.", ref) and (Path(root) / ref).is_file()):
-            found.append(ref)
-    return list(dict.fromkeys(found))
+    code = []
+    for ref, line in re.findall(r"([\w./@-]+\.[A-Za-z0-9]{1,6})(?::(\d+))?", text):
+        if ref not in changed:
+            continue
+        if line and root is not None:  # a line that is not in the file points at nothing
+            try:
+                if int(line) > len((Path(root) / ref).read_text(encoding="utf-8", errors="replace").splitlines()):
+                    continue
+            except OSError:
+                pass
+        code.append(ref)
+    return {"screens": screens, "code": list(dict.fromkeys(code))}
 
 
 def correctable_ux_findings(job: dict[str, Any] | None, revision: str = "", root: Path | None = None) -> list[dict[str, Any]]:
-    """The UX findings that may start a bounded correction. A finding is material when it names the screen, element and state, shows a
-    concrete problem with a user-facing consequence and a smallest fix, and its evidence checks out against the capture of the
-    revision under review; a severity alone never makes it so. Findings from another revision are stale and never correct anything."""
+    """The UX findings that may start a bounded correction. A finding is material when it names the screen, element and state,
+    shows a concrete problem with a user-facing consequence and a smallest fix, and its evidence fits its claim (a look needs a
+    capture of that state in the revision under review; behavior needs the changed code or such a capture). A severity alone never
+    qualifies. Findings recorded for another revision are stale and never correct anything."""
     ux = (job or {}).get("ux_review")
     if not isinstance(ux, dict):
         return []
@@ -107,7 +123,8 @@ def correctable_ux_findings(job: dict[str, Any] | None, revision: str = "", root
             continue
         if not all(str(f.get(k) or "").strip() for k in ("screen", "element", "problem", "consequence", "fix")):
             continue
-        if not finding_evidence(f, ux, revision, root):
+        proof = finding_evidence(f, ux, revision, root)
+        if not (proof["screens"] if f["item"] in VISUAL_ITEMS else proof["screens"] or proof["code"]):
             continue
         out.append(f)
     return out
@@ -557,7 +574,7 @@ def parse_result(text: str) -> dict[str, Any]:
             severity = 2
         item = f.get("item") if f.get("item") in CHECK_IDS else ""
         area = "design" if (item or str(f.get("area"))).startswith("design") else "ux"
-        findings.append({"area": area, "item": item, "severity": severity, "state": state_name(f.get("state")) or "default",
+        findings.append({"area": area, "item": item, "severity": severity, "state": state_name(f.get("state")),
                          **{k: str(f.get(k) or "").strip()[:600] for k in ("screen", "element", "problem", "consequence", "evidence", "fix")}})
     findings.sort(key=lambda f: -f["severity"])
     return {"summary": str(raw.get("summary") or "").strip()[:1200], "checklist": checklist, "findings": findings[:60],
@@ -626,7 +643,8 @@ MAX_CHANGED_LOOKED_AT = 3
 SMALL_CHANGE_LINES = 20  # a change this size (and no new screen) is copy or styling: it gets no baseline capture, only its parents
 _IMPORT_SPEC = re.compile(r"""(?:from\s+|import\s+|require\(\s*|import\(\s*)['"](\.{1,2}/[^'"]+)['"]""")
 _COMPONENT_NAME = re.compile(r"^[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+$")  # SettingsPanel: how components are named and used
-_MAX_UI_SCANNED = 600
+MAX_CANDIDATES = 12  # files read per changed file to confirm a relationship; the search, not the reading, does the narrowing
+GENERIC_STEMS = {"index", "main", "app", "mod", "__init__"}
 _MAX_READ = 200_000
 
 
@@ -646,39 +664,46 @@ def _resolve_import(spec: str, importer: str, known: set[str]) -> str:
     return ""
 
 
+def _files_mentioning(root: Path, word: str) -> set[str]:
+    """Tracked files that contain `word` as a whole word: the repository's own search, so no file is read to find out."""
+    done = subprocess.run(["git", "grep", "-l", "-w", "-I", "-F", "-e", word], cwd=root, capture_output=True, text=True, check=False)
+    return set(done.stdout.splitlines()) if done.returncode in (0, 1) else set()
+
+
 def surrounding_ui(root: Path, tracked: list[str], files: list[str], *, small: bool = False,
                    extra_globs: list[str] | None = None) -> dict[str, list[str]]:
     """The interface around changed interface files, from how files actually relate rather than what they are called:
     `parents` use the changed file (its containing screen), `children` are what it imports, `siblings` live beside it and
-    are the nearest comparable controls and screens. A small change only needs its parents."""
+    are the nearest comparable controls and screens. Candidates are narrowed by repository search on the file's name and
+    symbols before anything is read, and only a few are read; a small change only looks for its parents."""
     from orchestrator import gap_brief
-    ui = frontend_files(tracked, extra_globs)[:_MAX_UI_SCANNED]
-    known, changed = set(ui), set(files)
-    texts = {rel: _read_text(root, rel) for rel in ui}
+    known, changed = set(frontend_files(tracked, extra_globs)), set(files)
     parents: dict[str, int] = {}
     children: list[str] = []
     siblings: list[str] = []
     for rel in [f for f in files if f in known or (Path(root) / f).is_file()][:MAX_CHANGED_LOOKED_AT]:
-        text = texts.get(rel) or _read_text(root, rel)
+        text = _read_text(root, rel)
         names = set(gap_brief.describe_file(root, rel)["types"]) if PurePosixPath(rel).suffix in gap_brief.SOURCE_LANGUAGES else set()
         stem = PurePosixPath(rel).stem
         if _COMPONENT_NAME.match(stem):
             names.add(stem)
         names = {n for n in names if len(n) >= 4}
-        uses = {n: sum(1 for t in texts.values() if re.search(rf"\b{re.escape(n)}\b", t)) for n in names}
-        names = {n for n, count in uses.items() if count <= 8}  # a name half the app mentions says nothing about this file
-        for other, other_text in texts.items():
-            if other in changed:
-                continue
+        # The name in an import path finds importers; a generic file name ("index") is searched by its folder instead.
+        path_word = PurePosixPath(rel).parent.name if stem.lower() in GENERIC_STEMS else stem
+        found = {w: _files_mentioning(root, w) & known - changed for w in names | ({path_word} if len(path_word) >= 3 else set())}
+        names = {n for n in names if len(found[n]) <= 8}  # a name half the app mentions says nothing about this file
+        candidates = sorted(set().union(*found.values()) if found else set())[:MAX_CANDIDATES]
+        for other in candidates:
+            other_text = _read_text(root, other)
             imports_it = any(_resolve_import(spec, other, known) == rel for spec in _IMPORT_SPEC.findall(other_text))
-            used = sum(len(re.findall(rf"\b{re.escape(n)}\b", other_text)) for n in names)
+            used = sum(len(re.findall(rf"\b{re.escape(n)}\b", other_text)) for n in names if other in found[n])
             if imports_it or used:
                 parents[other] = parents.get(other, 0) + used + (5 if imports_it else 0)
         if small:
             continue
         children += [t for t in (_resolve_import(spec, rel, known) for spec in _IMPORT_SPEC.findall(text)) if t and t not in changed]
         folder = PurePosixPath(rel).parent
-        siblings += [o for o in ui if o not in changed and PurePosixPath(o).parent == folder]
+        siblings += [o for o in sorted(known) if o not in changed and PurePosixPath(o).parent == folder]
     ranked = sorted(parents, key=lambda p: (-parents[p], p))[:MAX_SURROUNDING]
     taken = set(ranked)
     kids = [c for c in dict.fromkeys(children) if c not in taken][:MAX_SURROUNDING]

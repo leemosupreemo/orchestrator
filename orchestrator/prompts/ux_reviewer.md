@@ -90,7 +90,7 @@ Return only JSON, no prose before or after:
       "state": "default | loading | empty | error | disabled | success | modal | confirmation | navigation (the state the problem shows in)",
       "problem": "What is wrong, in one sentence under 30 words. Name the file and line only when it helps find it.",
       "consequence": "What this costs the person using it, in one sentence (a wrong tap, a missed step, a misread fact). Leave empty for a preference.",
-      "evidence": "What shows it: the screenshot file name as listed above and/or `path/to/file:line` in a file this change touched. Only what you opened.",
+      "evidence": "What shows it: for how something looks, the screenshot file name as listed above, of the same state; for how something behaves, `path/to/file:line` in a file this change touched, or a screenshot of that state. Only what you opened. A test name is not evidence.",
       "fix": "Exact replacement text/deletion for copy findings (`ux.words`, `ux.say-once`, `ux.action-labels`, `ux.disclosure`), or the smallest change that resolves it, under 25 words."
     }
   ],
@@ -98,8 +98,9 @@ Return only JSON, no prose before or after:
 }
 ```
 
-A finding triggers a correction only when it has a consequence, evidence you actually opened or read in this change, and a
-fix. A severity alone never does, and neither does a visual claim without a screenshot you opened. Taste, polish and
+A finding triggers a correction only when it has a state, a consequence, evidence you actually opened or read in this
+change that fits what it claims, and a fix. A severity alone never does; a claim about appearance (`ux.grouping`,
+`ux.one-primary`) needs a screenshot of that state, so say so in `limits` when you have none instead of guessing. Taste, polish and
 problems the change did not cause are fine to report, with a low severity and no consequence.
 
 Severity follows Nielsen: 0 cosmetic, 1 minor, 2 moderate, 3 major, 4 blocker. Report every checklist item. In a
