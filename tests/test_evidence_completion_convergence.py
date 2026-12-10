@@ -590,6 +590,68 @@ Approve
             parent["outcome_base"] = "base123"
             self.assertTrue(job_parts.needs_final_check(parent, find, now=210.0))
 
+    def test_18_unrelated_passing_tests_and_real_missing_outcome_base_recovery(self):
+        from orchestrator import job_parts
+        from orchestrator.scripts import final_check, review_ready
+
+        # 1. Passing unrelated authentication tests cannot authorize NPC spawning (neither via source file nor unrelated test citation).
+        npc_req = [{"id": "FR-1", "text": "Ensure NPC spawning places guards in Camelot Hills"}]
+        src_claim = "## Blockers\nNone\n\n## Acceptance criteria\n- FR-1: Ensure NPC spawning places guards in Camelot Hills — MET (verified in src/npc_spawner.py)\n\n## Verdict\nApprove\n"
+        res_src = review_ready.parse_review_outcome(
+            src_claim, expected_criteria=npc_req,
+            observed_artifacts={"src/npc_spawner.py"}, verified_tests={"test_auth_login"}, test_passed=True,
+        )
+        self.assertTrue(res_src["missing_evidence"])
+        self.assertEqual(res_src["outcome_verification"][0]["evidence_kind"], "unsupported")
+
+        unrelated_test_claim = "## Blockers\nNone\n\n## Acceptance criteria\n- FR-1: Ensure NPC spawning places guards in Camelot Hills — MET (verified by test_auth_login in tests/test_auth.py)\n\n## Verdict\nApprove\n"
+        res_unrelated = review_ready.parse_review_outcome(
+            unrelated_test_claim, expected_criteria=npc_req,
+            observed_artifacts={"src/npc_spawner.py", "tests/test_auth.py"}, verified_tests={"test_auth_login"}, test_passed=True,
+        )
+        self.assertTrue(res_unrelated["missing_evidence"])
+        self.assertEqual(res_unrelated["outcome_verification"][0]["evidence_kind"], "unsupported")
+
+        # Applicable passing test DOES authorize the behavioral requirement.
+        applicable_claim = "## Blockers\nNone\n\n## Acceptance criteria\n- FR-1: Ensure NPC spawning places guards in Camelot Hills — MET (verified by test_npc_spawning in src/npc_spawner.py)\n\n## Verdict\nApprove\n"
+        res_ok = review_ready.parse_review_outcome(
+            applicable_claim, expected_criteria=npc_req,
+            observed_artifacts={"src/npc_spawner.py"}, verified_tests={"test_npc_spawning"}, test_passed=True,
+        )
+        self.assertFalse(res_ok["missing_evidence"])
+        self.assertEqual(res_ok["outcome_verification"][0]["evidence_kind"], "observed")
+
+        # 2. Real final_check.review() + final_check.check() sets missing_outcome_base=True without mocking review().
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = {
+                "job_id": "p1", "title": "Part 1", "status": "completed", "completed_at": 100.0,
+                "story": {"covers": ["FR-1"], "acceptance_criteria": ["Spawn NPCs"]},
+                "review_outcome": {"verdict": "approve", "met_criteria": ["Spawn NPCs: Met"], "needs_changes": False},
+            }
+            parent = {
+                "job_id": "mp-real-base", "title": "Parent", "status": "completed", "subtask_job_ids": ["p1"],
+                "spec": {"functional_requirements": [{"id": "FR-1", "text": "Spawn NPCs", "provenance": "explicit"}]},
+            }
+            jpath = root / "mp-real-base.json"
+            jpath.write_text(json.dumps(parent), encoding="utf-8")
+            find = lambda i: {"mp-real-base": parent, "p1": p1}.get(i)
+            real_verdict = final_check.review(parent, "deadbeef")
+            self.assertTrue(real_verdict.get("missing_outcome_base"), real_verdict)
+            with patch.object(final_check, "job_lineage", new=type("JL", (), {"finder": staticmethod(lambda _: find)})), \
+                 patch.object(final_check, "integrated_commit", return_value=("deadbeef", "")), \
+                 patch.object(final_check, "reusable_evidence", return_value="mp-real-base"):
+                rec = final_check.check(
+                    jpath, now=lambda: 200.0,
+                    quality_check=lambda j, ps, c: {"held": False, "blocking": []},
+                )
+            self.assertEqual(rec["result"], "unverified")
+            self.assertTrue(rec.get("missing_outcome_base"), rec)
+            parent["outcome_verification"] = rec
+            self.assertFalse(job_parts.needs_final_check(parent, find, now=210.0))
+            parent["outcome_base"] = "base123"
+            self.assertTrue(job_parts.needs_final_check(parent, find, now=210.0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -242,8 +242,11 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
     """One review of the job's criteria against everything its parts changed, kept apart from the job's own review."""
     base = _resolve_outcome_base(job, commit)
     if not base:
-        return {"skipped": "This job has no starting commit and none could be recovered from repository history; "
-                           "integrated changes are unverified."}
+        return {
+            "skipped": "This job has no starting commit and none could be recovered from repository history; "
+                       "integrated changes are unverified.",
+            "missing_outcome_base": True,
+        }
     folder = OUTPUT_DIR / str(job["job_id"])
     folder.mkdir(parents=True, exist_ok=True)
     structured = _structured_criteria(job)

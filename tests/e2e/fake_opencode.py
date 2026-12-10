@@ -262,7 +262,11 @@ def main() -> int:
             if p != "/dev/null" and ".orchestrator" not in p and "docs/test-cases/" not in p and "review.md" not in p
             and p.lower().endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".cs", ".go", ".rs", ".json", ".md", ".html", ".css"))
         ]
-        evidence_ref = diff_files[0] if diff_files else "diff and tests"
+        test_diff_files = [
+            p for p in diff_files
+            if p.lower().startswith(("test/", "tests/")) or Path(p).name.lower().startswith("test_")
+        ]
+        evidence_ref = (test_diff_files[0] if test_diff_files else diff_files[0]) if diff_files else "diff and tests"
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"

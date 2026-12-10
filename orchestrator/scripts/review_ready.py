@@ -323,6 +323,12 @@ def parse_review_outcome(
     if expected_criteria:
         _norm, _matches = _crit_norm, _crit_matches
 
+        def _domain_stems(text: str) -> set[str]:
+            stop = {"the", "and", "for", "with", "that", "this", "from", "into", "when", "only", "must", "should", "all",
+                    "test", "tests", "spec", "file", "files", "code", "work", "works", "pass", "passed", "check", "checks",
+                    "verify", "verified", "met", "added", "add", "update", "updated", "ensure", "make", "have", "extra"}
+            return {w[:4] for w in re.findall(r"[a-z]{3,}", (text or "").lower()) if w not in stop}
+
         def _is_static_criterion(crit_text: str, cited: list[str]) -> bool:
             """True only when a criterion can genuinely be verified by static artifact/doc inspection without execution."""
             low = (crit_text or "").lower()
@@ -380,11 +386,30 @@ def parse_review_outcome(
                 cf for cf in cited_files
                 if cf.lower().endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".cs", ".go", ".rs", ".kt"))
             ]
+            cited_test_files = [
+                cf for cf in cited_files
+                if cf.lower().startswith(("test/", "tests/"))
+                or "/tests/" in cf.lower()
+                or "/test/" in cf.lower()
+                or Path(cf).name.lower().startswith("test_")
+                or Path(cf).stem.lower().endswith(("test", "tests", "spec"))
+            ]
+            if cited_tests:
+                crit_stems = _domain_stems(crit)
+                test_stems = _domain_stems(" ".join(t[5:] if t.startswith("test_") else t for t in cited_tests))
+                if crit_stems and test_stems and not (crit_stems & test_stems):
+                    return "unsupported"  # cited test belongs to an unrelated component/domain
             if test_passed is False and (cited_tests or code_files):
                 return "unsupported"  # failing tests prevent code/test refs from counting as verified
             if (observed_artifacts is not None or verified_tests is not None) and code_files and not _is_static_criterion(crit, cited_files):
-                # Existing source files alone cannot establish runtime behavior without supporting passing test evidence.
-                if not has_real_test and test_passed is not True:
+                # General test_passed=True cannot substitute for requirement-specific behavioral evidence;
+                # require an applicable verified test match or an observed test file from a passing run.
+                applicable_test_file = False
+                if cited_test_files and test_passed is True:
+                    crit_stems = _domain_stems(crit)
+                    tf_stems = _domain_stems(" ".join(Path(tf).stem for tf in cited_test_files))
+                    applicable_test_file = not (crit_stems and tf_stems) or bool(crit_stems & tf_stems)
+                if not has_real_test and not applicable_test_file:
                     return "unsupported"
             if observed_artifacts is not None or verified_tests is not None:
                 return "observed" if (has_real_file or has_real_test) else "unsupported"
