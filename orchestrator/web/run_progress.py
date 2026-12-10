@@ -39,6 +39,22 @@ _UNITY_IMPORTED_RE = re.compile(r"^Imported\s+'GUID:\s*[0-9a-f]+'\s*->", re.I)
 _MCP_EVENT_RE = re.compile(r"^mcp:\s*([^/\s]+/)?([^\s(]+)\s+(started|\(completed\))", re.I)
 
 
+def shell_command(raw_line: str) -> str | None:
+    """The whole command a shell-wrapper activity line runs ("/bin/zsh -lc 'cat a.py' in /work" -> "cat a.py"), with the
+    wrapper's quoting undone and nothing cut short; None for any other line."""
+    import shlex
+
+    match = _SHELL_CMD_RE.match(raw_line.strip())
+    if not match:
+        return None
+    arg = match[1].strip()
+    try:
+        parts = shlex.split(arg)
+    except ValueError:
+        parts = []
+    return parts[0] if len(parts) == 1 else arg.strip('"').strip("'").strip()
+
+
 def summarize_activity_line(raw_line: str) -> str | None:
     """Turn a raw worker/agent output line into a short human-readable activity update, or None if it is spinner/noise."""
     line = raw_line.strip()

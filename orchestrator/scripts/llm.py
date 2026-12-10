@@ -402,11 +402,13 @@ class ToolEventCapture:
     """What a provider's stream says its tools did, keeping an attempt apart from a result.
 
     A command line ("Running: ...", a shell wrapper line, "$ ...") only says something was attempted. It becomes evidence of
-    inspection when the stream then reports that it succeeded (Codex prints ` succeeded in 12ms:` under the command). One that
-    exited non-zero, never reported a result, or comes from a provider whose stream has no result lines proves nothing, so it is
+    inspection when the stream then reports that it succeeded (Codex prints ` succeeded in 12ms:` under the command) and the
+    command retrieves what is in the files it names (`command_reads.content_reads`). A command that succeeded without doing
+    that (`test -f`, `ls`, `stat`, a listing) is discovery: the handoff may show it, grounding never counts it. One that exited
+    non-zero, never reported a result, or comes from a provider whose stream has no result lines proves nothing, so it is
     dropped and the uncertainty stays. What a command printed, `error:` lines, MCP start events and the model's own narration
-    are never evidence. `reported` is what the handoff may show as observed; `inspected` is the commands whose success the
-    stream confirmed, the only entries grounding accepts."""
+    are never evidence. `reported` is what the handoff may show; `inspected` is the confirmed content reads, the only entries
+    grounding accepts, each naming only the files that part of the command read."""
 
     LIMIT = 8
     _ENDED = re.compile(r"^(?:succeeded|exited\s+\d+|failed|declined|cancell?ed|timed\s+out)\b", re.I)
@@ -417,7 +419,7 @@ class ToolEventCapture:
     def __init__(self) -> None:
         self.reported: list[str] = []
         self.inspected: list[str] = []
-        self._pending: str | None = None
+        self._pending: tuple[str, str] | None = None   # (summary, the whole command) of a command awaiting its result
         self._in_output = False
 
     def _keep(self, target: list[str], text: str) -> None:
@@ -428,7 +430,8 @@ class ToolEventCapture:
         if not chunk:
             return
         try:
-            from orchestrator.web.run_progress import summarize_activity_line
+            from orchestrator import command_reads
+            from orchestrator.web.run_progress import shell_command, summarize_activity_line
         except ImportError:
             return
         for ln in chunk.splitlines():
@@ -436,17 +439,20 @@ class ToolEventCapture:
             if not s:
                 continue
             if self._pending is not None and self._ENDED.match(s):
-                command, self._pending, self._in_output = self._pending, None, True
+                (summary, whole), self._pending, self._in_output = self._pending, None, True
                 if self._OK.match(s):
-                    self._keep(self.inspected, command)
-                    self._keep(self.reported, command)
+                    self._keep(self.reported, summary)
+                    for read in command_reads.content_reads(whole):
+                        self._keep(self.inspected, read)
+                        self._keep(self.reported, read)
                 continue
             summary = summarize_activity_line(ln)
             is_command = bool(summary) and summary.startswith(("Running:", "$ "))
             if self._in_output and not is_command:
                 continue  # what a command printed is the file's or the tool's text, not an event
             if is_command:
-                self._pending, self._in_output = summary, False
+                whole = shell_command(ln) or re.sub(r"^(?:Running:|\$)\s*", "", s)
+                self._pending, self._in_output = (summary, whole), False
             elif summary and not s.lower().startswith(("error:", "mcp:")) and (
                 s.startswith(self._MARKERS) or s.startswith(("PASS", "FAIL")) or self._EDIT_DONE.match(s)
             ):
@@ -541,11 +547,11 @@ def _persist_handoff_checkpoint(
                 obs = [x for x in (cp.get("tool_evidence") or []) if isinstance(x, dict)]
                 by_text = {str(x.get("text") or ""): x for x in obs}
                 confirmed = {str(i or "").strip()[:220] for i in (inspected or [])}
-                for f in findings:
+                for f in list(findings) + [i for i in (inspected or []) if i not in findings]:
                     txt = str(f or "").strip()[:220]
                     if not txt:
                         continue
-                    # "succeeded" only when the stream confirmed the command's success; anything else is reported, not observed.
+                    # "succeeded" only for a confirmed content read; anything else (discovery, markers) is reported, not observed.
                     result = "succeeded" if txt in confirmed else "reported"
                     if txt in by_text:
                         if result == "succeeded":
@@ -560,7 +566,7 @@ def _persist_handoff_checkpoint(
                     }
                     by_text[txt] = entry
                     obs.append(entry)
-                cp["tool_evidence"] = obs[-8:]
+                cp["tool_evidence"] = obs[-16:]
 
             if raw_output:
                 raw_conclusions = extracted.get("confirmed_findings") or []

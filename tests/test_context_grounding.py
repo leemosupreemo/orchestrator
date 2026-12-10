@@ -487,6 +487,26 @@ class AttemptedVersusSucceededInspectionTests(unittest.TestCase):
         self.assertEqual(cap.reported, ["Running: cat notes.md"])
         self.assertFalse(any("ghost" in t or "other.py" in t for t in cap.reported + cap.inspected))
 
+    def test_a_successful_existence_check_is_discovery_not_inspection(self):
+        for command in ("test -f pkg/a.py", "ls -la pkg/a.py", "stat pkg/a.py", "[ -e pkg/a.py ] && echo yes",
+                        "find . -name a.py", "rg --files | head -100", "rg -l shared pkg/a.py", "git ls-files pkg/a.py",
+                        "git diff --stat pkg/a.py", "wc -l pkg/a.py", "sed -i 's/a/b/' pkg/a.py", "python3 pkg/a.py"):
+            cap = self.capture(codex_stream(command, "succeeded in 1ms"))
+            self.assertEqual(cap.inspected, [], command)
+            self.assertEqual(len(cap.reported), 1, command)   # still shown to the next model as something that was run
+
+    def test_only_the_part_of_a_command_that_reads_content_counts_and_only_for_its_files(self):
+        cap = self.capture(codex_stream("ls pkg/a.py pkg/b.py && test -f pkg/c.py && cat pkg/a.py", "succeeded in 4ms"))
+        self.assertEqual(cap.inspected, ["Running: cat pkg/a.py"])
+        for command, expected in (
+            ("sed -n '1,240p' pkg/a.py", "Running: sed pkg/a.py"),
+            ("head -n 20 pkg/a.py pkg/b.py", "Running: head pkg/a.py pkg/b.py"),
+            ("rg -n shared pkg/a.py", "Running: rg pkg/a.py"),
+            ("git show HEAD:pkg/a.py", "Running: git show pkg/a.py"),
+            ("cd pkg && cat a.py 2>&1", "Running: cat a.py"),
+        ):
+            self.assertEqual(self.capture(codex_stream(command, "succeeded in 1ms")).inspected, [expected], command)
+
     def test_a_provider_whose_stream_has_no_results_leaves_the_uncertainty(self):
         cap = self.capture("$ cat pkg/a.py\nRunning: cat pkg/b.py\n")
         self.assertEqual(cap.inspected, [])
@@ -539,6 +559,51 @@ class AttemptedVersusSucceededInspectionTests(unittest.TestCase):
             self.assertTrue(any("callers" in g["text"] for g in gaps), gaps)
             # One caller read, one failed, one only started: still short of the two callers shared code needs.
             self.assertEqual(sorted(gaps[0]["inspect"]), ["pkg/caller_b.py"])
+
+
+class ExistenceChecksDoNotGroundTests(unittest.TestCase):
+    def run_stream(self, stream, job_id="draft-7"):
+        import llm
+
+        def fake_single(model, prompt, cwd, timeout, role=None, session_id=None, images=None, on_chunk=None, **_options):
+            on_chunk(stream)
+            return '```json\n{"summary": "done"}\n```'
+
+        with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+             patch.object(llm.AttemptAudit, "recent_cooldowns", return_value={}), \
+             patch.object(llm, "get_prioritized_models", return_value=["claude-opus-4-8"]):
+            llm.run_llm("claude-opus-4-8", "plan it", cwd=self.root, job_id=job_id, allowed_models=["claude-opus-4-8"])
+        return llm.current_tool_observations(job_id, self.root)
+
+    def setUp(self):
+        import llm
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        _repo(self.root, SHARED)
+        empty = self.root / "no-jobs"
+        empty.mkdir()
+        for patcher in (patch.object(llm, "JOBS_DIR", empty), patch.object(llm, "INBOX_DIR", empty),
+                        patch.object(llm, "LOGS_DIR", self.root / "logs")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_callers_checked_for_existence_stay_uninspected_until_their_content_is_read(self):
+        from orchestrator import living_spec
+
+        exists = (codex_stream("test -f pkg/caller_a.py && ls -la pkg/caller_a.py pkg/caller_b.py", "succeeded in 1ms")
+                  + codex_stream("stat pkg/caller_b.py", "succeeded in 1ms"))
+        seen = self.run_stream(exists)
+        self.assertEqual(seen, [])
+        gaps = living_spec.grounding_gaps(SHARED_PLAN, {}, self.root, observations=seen)
+        self.assertEqual(sorted(gaps[0]["inspect"]), ["pkg/caller_a.py", "pkg/caller_b.py"])
+
+        # The same callers, actually read: now they are observed and the gap closes.
+        read = codex_stream("sed -n '1,80p' pkg/caller_a.py && cat pkg/caller_b.py", "succeeded in 2ms", "from pkg import shared\n")
+        seen = self.run_stream(read)
+        self.assertEqual(sorted(f for o in seen for f in o["files"]), ["pkg/caller_a.py", "pkg/caller_b.py"])
+        self.assertEqual(living_spec.grounding_gaps(SHARED_PLAN, {}, self.root, observations=seen), [])
 
 
 class TaskLevelFilesTests(unittest.TestCase):
