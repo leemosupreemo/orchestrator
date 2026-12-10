@@ -353,6 +353,6 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Parts of a job: requirement owners, kept stories and order, inherited non-goals, part states, the outcome headline, planning in waves, fulfilment, final verification and fix parts, splitting by outcome and its guards | `tests/test_job_parts.py` |
 | Original intent preservation across planning, clarification, revisions, builder/debugger prompts, child parts, and final check | `tests/test_intent_preservation.py` |
 | Verification integrity, completion judgment materiality, stable blocker IDs, corrective review focus, and bounded convergence | `tests/test_evidence_completion_convergence.py`, `tests/test_worker_run.py` |
-| Context grounding, reuse hints, rabbit-hole detection, and scope-runaway trimming | `tests/test_context_grounding.py`, `tests/test_rabbit_hole.py` |
+| Context grounding (current observations, stale-evidence invalidation, caller and reuse discovery, proportional scans), reuse hints, rabbit-hole detection, and scope-runaway trimming | `tests/test_context_grounding.py`, `tests/test_rabbit_hole.py` |
 
 Git-touching tests run only in temporary repositories with a local bare remote, never in this checkout.

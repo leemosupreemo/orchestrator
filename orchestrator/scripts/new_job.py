@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -36,7 +37,7 @@ from common import (
     can_autorespond,
     list_workspace_files,
 )
-from llm import run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing
+from llm import current_tool_observations, run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing
 from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, profile_job
 from model_registry import get_model, ModelTier
 from probe_machine import load_machines
@@ -435,6 +436,23 @@ def evaluate_architect_revision_progress(
         "resolved_ids": resolved_ids,
         "budget": res.get("budget"),
     }
+
+
+def grounding_check(
+    plan: dict[str, Any],
+    spec: dict[str, Any] | None,
+    job_id: str | None,
+) -> tuple[list[dict[str, Any]], str]:
+    """The plan's grounding gaps judged on what planning has observed so far, and a fingerprint of exactly what that was
+    (the plan and the live observations) so an unchanged snapshot is never evaluated twice. Observations are read fresh on
+    every call, so inspection a corrective revision just did is seen, and anything the repository has since changed is not."""
+    observations = current_tool_observations(job_id, ROOT)
+    if isinstance(spec, dict) and spec.get("evidence"):
+        living_spec.verify_evidence_paths(spec, ROOT, tool_evidence=observations)
+    gaps = living_spec.grounding_gaps(plan, spec, ROOT, observations=observations)
+    judged = [{k: v for k, v in plan.items() if k != "grounding_gaps"},
+              sorted((str(o.get("text")), str(o.get("revision"))) for o in observations)]
+    return gaps, hashlib.sha256(json.dumps(judged, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def normalize_plan_dict(
@@ -2144,7 +2162,7 @@ def main(args_override: list[str] | None = None) -> None:
 
             if not clarification:
                 budget_target = existing_job if isinstance(existing_job, dict) else {}
-                grounding_gaps = living_spec.evaluate_context_grounding(plan, spec, ROOT, job=existing_job)
+                grounding_gaps, grounding_snapshot = grounding_check(plan, spec, active_job_id)
                 if grounding_gaps:
                     from common import can_attempt_correction, record_correction_iteration, start_correction_attempt
                     can_g, _why_g = can_attempt_correction(budget_target, kind="replan")
@@ -2153,11 +2171,18 @@ def main(args_override: list[str] | None = None) -> None:
                         if existing_job:
                             existing_job.pop("plan_approval", None)
                         verification = None
-                        start_correction_attempt(budget_target, kind="replan", blocking_ids=grounding_gaps[:4])
+                        gap_texts = [g["text"] for g in grounding_gaps]
+                        start_correction_attempt(budget_target, kind="replan", blocking_ids=gap_texts[:4])
+                        to_inspect = list(dict.fromkeys(f for g in grounding_gaps for f in g["inspect"]))[:6]
                         grounding_ver = {
                             "status": "concerns",
-                            "comments": "Inspect the missing repository context and correct affected assumptions while preserving valid tasks: " + "; ".join(grounding_gaps[:3]),
-                            "suggested_additions": grounding_gaps[:3],
+                            "comments": (
+                                "Read the repository before deciding; do not guess. "
+                                + (f"Inspect: {', '.join(to_inspect)}. " if to_inspect else "")
+                                + "Keep every task the inspection does not contradict, and change only what it does. Gaps: "
+                                + "; ".join(gap_texts[:3])
+                            ),
+                            "suggested_additions": gap_texts[:3],
                             "risks_identified": [],
                         }
                         revised = revise_for_architect(grounding_ver)
@@ -2169,8 +2194,11 @@ def main(args_override: list[str] | None = None) -> None:
                                     t for t in plan["tasks"]
                                     if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
                                 ]
-                        grounding_gaps = living_spec.evaluate_context_grounding(plan, spec, ROOT, job=existing_job)
-                        record_correction_iteration(budget_target, kind="replan", blocking_ids=grounding_gaps[:4])
+                        # Judge again only on what the revision changed: the inspection it did is in the checkpoint by now.
+                        refreshed_gaps, refreshed_snapshot = grounding_check(plan, spec, active_job_id)
+                        if refreshed_snapshot != grounding_snapshot:
+                            grounding_gaps = refreshed_gaps
+                        record_correction_iteration(budget_target, kind="replan", blocking_ids=[g["text"] for g in grounding_gaps][:4])
                         if existing_job and (existing_job.get("spec") or existing_job.get("intent_baseline")):
                             g_drift = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
@@ -2182,11 +2210,16 @@ def main(args_override: list[str] | None = None) -> None:
                                     + "\n- ".join(g_drift)
                                     + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
                                 )
-                    if grounding_gaps and not clarification:
-                        plan["grounding_gaps"] = grounding_gaps
+                # What is still unresolved travels with the plan as unverified, so the architect and builder see the uncertainty.
+                # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
+                plan.pop("grounding_gaps", None)
+                if grounding_gaps:
+                    plan["grounding_gaps"] = [g["text"] for g in grounding_gaps]
+                    unresolved_paths = [g["text"] for g in grounding_gaps if g["kind"] == "path"]
+                    if unresolved_paths and not clarification:
                         clarification = (
                             "Plan has unresolved repository context gaps and cannot start yet:\n- "
-                            + "\n- ".join(grounding_gaps[:4])
+                            + "\n- ".join(unresolved_paths[:4])
                         )
 
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer

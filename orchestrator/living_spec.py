@@ -331,6 +331,25 @@ def _find_replacement_candidates(missing_path: str, root: Path, defs: list[tuple
     return candidates
 
 
+def _observed_files(observations: list[Any] | None, root: Path) -> set[str]:
+    """Repository-relative files a tool event actually touched. One authoritative reading of "observed" for the spec's
+    evidence and for grounding: an entry counts only when it carries the `tool_observed` source the handoff records for
+    tool events, so a model's list of files it says it looked at, or a plan that names a file, never does."""
+    prefix = str(root).rstrip("/") + "/"
+    found: set[str] = set()
+    for ev in observations or []:
+        if not isinstance(ev, dict) or ev.get("source") != "tool_observed":
+            continue
+        for f in ev.get("files") or []:
+            path = str(f).strip()
+            if path.startswith(prefix):
+                path = path[len(prefix):]
+            path = re.sub(r"^(?:\./)+", "", path).lstrip("/")
+            if path:
+                found.add(path)
+    return found
+
+
 def verify_evidence_paths(
     spec: dict[str, Any],
     root: Path | None,
@@ -373,13 +392,10 @@ def verify_evidence_paths(
             exists = False
         if exists:
             rel = resolved.relative_to(root).as_posix()
-            observed_paths = {
-                str(f)
-                for ev in (tool_evidence or [])
-                for f in ((ev.get("files") or []) if isinstance(ev, dict) else [])
-                if str(f).strip()
-            }
-            ev_inspected = bool(rel in observed_paths or item.get("kind") in ("prd", "architecture", "test"))
+            observed_paths = _observed_files(tool_evidence, root)
+            # Only a tool observation of this path counts. The item's own `kind`, `inspected` flag and note are the model's
+            # words, and a file that exists is only a candidate until something has been seen of it.
+            ev_inspected = rel in observed_paths
             verified_evidence.append({
                 "path": rel,
                 "kind": item.get("kind") if item.get("kind") in EVIDENCE_KINDS else "code",
@@ -387,6 +403,7 @@ def verify_evidence_paths(
                 "exists": True,
                 "status": "observed_fact" if ev_inspected else "discovered_candidate",
                 "inspected": ev_inspected,
+                **({"replaces_stale": item["replaces_stale"]} if item.get("replaces_stale") else {}),
             })
         elif raw_path not in stale_paths:
             stale_paths.add(raw_path)
@@ -2412,19 +2429,84 @@ def _file_explicitly_declared_new(rel: str, plan: dict[str, Any], tasks: list[di
     return bool(create_pat.search(str(plan.get("summary") or "")))
 
 
-def evaluate_context_grounding(
+# A task that brings a new helper, component or abstraction into being, wherever it will live: new file or existing one.
+_INTRODUCES_RE = re.compile(
+    r"\b(?:add|create|introduce|implement|write|build)\b[^.;\n]{0,60}?\b(?:helpers?|utilit(?:y|ies)|utils?|functions?|methods?|"
+    r"class(?:es)?|components?|services?|modules?|abstractions?|wrappers?|managers?|handlers?)\b",
+    re.I,
+)
+_CALLERS_NEEDED = 2        # shared code: a plan has looked at this many of its callers, or all of them if there are fewer
+_CONSUMER_FILE_LIMIT = 60  # candidate files read to confirm who imports a module: narrowed by name first, never the whole tree
+_SKIPPED_DIRS = {"node_modules", "venv", ".venv", "__pycache__", "site-packages", "build", "dist"}
+
+
+def _python_consumers(root: Path, rel: str) -> list[str]:
+    """Project source (not tests) that imports the module at `rel`, found by narrowing on the module's name first and only
+    then reading those few files with the shared import graph. Outside a git checkout it falls back to a bounded walk."""
+    import ast
+    import subprocess
+
+    from orchestrator import cruft_check, import_graph
+
+    mod = import_graph.module_name(rel)
+    if not mod:
+        return []
+    leaf = mod.rsplit(".", 1)[-1]
+    named: list[str] = []
+    try:
+        res = subprocess.run(["git", "grep", "-l", "-w", "-I", "--untracked", "-e", leaf, "--", "*.py"],
+                             cwd=root, capture_output=True, text=True, timeout=5)
+        git_ok = res.returncode in (0, 1)
+        named = res.stdout.splitlines() if git_ok else []
+    except (OSError, subprocess.TimeoutExpired):
+        git_ok = False
+    if not git_ok:
+        word = re.compile(rf"\b{re.escape(leaf)}\b")
+        for p in root.rglob("*.py"):
+            parts = p.relative_to(root).parts
+            if any(part.startswith(".") or part in _SKIPPED_DIRS for part in parts):
+                continue
+            try:
+                if p.stat().st_size < 300_000 and word.search(p.read_text(encoding="utf-8", errors="replace")):
+                    named.append(p.relative_to(root).as_posix())
+            except OSError:
+                continue
+            if len(named) > _CONSUMER_FILE_LIMIT:
+                break
+    sources: dict[str, str] = {}
+    for path in [rel] + [n for n in named if n != rel and cruft_check.existing_source(n)][:_CONSUMER_FILE_LIMIT]:
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            ast.parse(text)
+        except (OSError, SyntaxError, ValueError):
+            continue
+        sources[path] = text
+    if rel not in sources:
+        return []
+    by_module = {import_graph.module_name(p): p for p in sources}
+    graph = import_graph.import_graph(sources)
+    return sorted(by_module[m] for m, deps in graph.items() if mod in deps and m != mod and m in by_module)
+
+
+def grounding_gaps(
     plan: dict[str, Any] | None,
     spec: dict[str, Any] | None,
     root: Path | None,
     *,
-    job: dict[str, Any] | None = None,
-) -> list[str]:
-    """Deterministic context-sufficiency check against the actual repository.
+    observations: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """What a plan still has to look at before its decisions stand on the repository, as {kind, text, inspect}.
 
-    - Validates each referenced file individually (declared new files don't excuse unrelated missing paths).
-    - Distinguishes discovery/mentioning from actual tool-observed behavior inspection.
-    - Checks affected callers via `import_graph` whenever modifying shared modules, regardless of task count.
-    - Treats `reuse_brief` candidates as hints only when creating duplicate helpers, not mandatory blockers.
+    `observations` are the current tool-observed evidence for this planning attempt (the caller supplies them fresh, already
+    checked against the workspace revision and changed files; see `llm.current_tool_observations`). Nothing else counts as
+    having looked: not a file or caller named in the plan, not a path in the spec's evidence, not a list of files a model says
+    it inspected. A name that matches an existing definition is a hint to go and look, never proof it does the same thing.
+
+    kind "path": the plan targets a path that does not exist, or one the spec found renamed (a defect to correct or ask about).
+    kind "inspection": discovery is owed (an existing candidate before a new helper, the callers of shared code) and is
+    carried as an unverified assumption when no inspection evidence turns up.
+
+    Discovery is proportional: a plan that edits unshared code and introduces nothing new reads nothing beyond its own files.
     """
     if not isinstance(plan, dict) or root is None or not Path(root).is_dir():
         return []
@@ -2432,17 +2514,7 @@ def evaluate_context_grounding(
     sp = spec if isinstance(spec, dict) else {}
     tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
     plan_txt = _plan_text(plan)
-    cp = (job or {}).get("handoff_checkpoint") if isinstance((job or {}).get("handoff_checkpoint"), dict) else {}
-    observed_files = {
-        str(f).strip().lstrip("/")
-        for ev in (cp.get("tool_evidence") or [])
-        if isinstance(ev, dict)
-        for f in (ev.get("files") or [])
-        if str(f).strip()
-    } | {str(f).strip().lstrip("/") for f in (cp.get("files_inspected") or []) if isinstance(f, str) and f.strip()}
-    for ev in (sp.get("evidence") or []):
-        if isinstance(ev, dict) and ev.get("status") == "observed_fact" and ev.get("path"):
-            observed_files.add(str(ev["path"]).strip().lstrip("/"))
+    observed = _observed_files(observations, root)
 
     referenced_files: list[str] = []
     for f in (plan.get("likely_files") or []):
@@ -2453,16 +2525,19 @@ def evaluate_context_grounding(
             if isinstance(f, str) and f.strip() and f.strip() not in referenced_files:
                 referenced_files.append(f.strip())
 
-    gaps: list[str] = []
+    gaps: list[dict[str, Any]] = []
+
+    def add(kind: str, text: str, inspect: list[str] | None = None) -> None:
+        gaps.append({"kind": kind, "text": text, "inspect": list(inspect or [])[:4]})
+
     # 1. Stale references / uninspected replacement candidates
     for st in (sp.get("stale_references") or []):
         if isinstance(st, dict) and st.get("path"):
             spath = str(st["path"])
             reps = [str(r).strip().lstrip("/") for r in (st.get("replacements") or []) if str(r).strip()]
-            rep_observed = bool(reps and any(r in observed_files for r in reps))
-            if not rep_observed and (spath in referenced_files or spath in plan_txt):
+            if not any(r in observed for r in reps) and (spath in referenced_files or spath in plan_txt):
                 hint = f" Inspect candidate replacement(s): {', '.join(reps[:2])}." if reps else ""
-                gaps.append(f"Plan references stale path '{spath}' without observed inspection of its replacement.{hint}")
+                add("path", f"Plan references stale path '{spath}' without observed inspection of its replacement.{hint}", reps)
 
     # 2. Validate every referenced file individually (exists OR explicitly declared new for that specific path)
     missing_refs: list[str] = []
@@ -2481,51 +2556,54 @@ def evaluate_context_grounding(
             else:
                 missing_refs.append(rel)
     if missing_refs:
-        gaps.append(
-            f"Referenced path(s) not found in repository ({', '.join(missing_refs[:4])}); inspect actual paths or explicitly declare new files."
-        )
+        add("path", f"Referenced path(s) not found in repository ({', '.join(missing_refs[:4])}); inspect actual paths or explicitly declare new files.")
 
-    # 3. High-confidence existing reuse hints ONLY when proposing a new file/helper with matching name/purpose
-    if new_declared_refs or missing_refs:
+    # 3. Existing functionality before a new helper, component or abstraction, in a new file or an existing one.
+    introducing = [t for t in tasks if _INTRODUCES_RE.search(f"{t.get('title') or ''} {t.get('description') or ''}")]
+    if introducing or new_declared_refs or missing_refs:
+        intro_text = " ".join(f"{t.get('title') or ''} {t.get('description') or ''}" for t in introducing) or plan_txt
         try:
-            query_job = {**(job or {}), "plan": plan, "spec": sp}
-            found = reuse_brief.candidates(root, query_job)
-            plan_tokens = reuse_brief.tokens(plan_txt)
-            overlooked = [
-                f"{c['name']} ({c['path']})"
-                for c in found[:3]
-                if c.get("name")
-                and str(c.get("path") or "").lstrip("/") not in observed_files
-                and str(c.get("path") or "").lstrip("/") not in referenced_files
-                and len(reuse_brief.tokens(c["name"]) & plan_tokens) >= 2
-            ]
-            if overlooked:
-                gaps.append(
-                    f"Existing candidate(s) with matching functionality found ({', '.join(overlooked[:2])}); inspect before creating duplicates."
-                )
-        except Exception:
-            pass
+            found = reuse_brief.rank(reuse_brief.index(root), intro_text, referenced_files)
+        except (OSError, ValueError):
+            found = []
+        wanted = reuse_brief.tokens(intro_text)
+        overlooked = [
+            c for c in found
+            if c.get("name")
+            and str(c.get("path") or "").lstrip("/") not in observed
+            and str(c.get("path") or "").lstrip("/") not in referenced_files
+            and len(reuse_brief.tokens(c["name"]) & wanted) >= 2
+        ][:3]
+        if overlooked:
+            add(
+                "inspection",
+                "Existing candidate(s) with matching functionality found ("
+                + ", ".join(f"{c['name']} ({c['path']})" for c in overlooked[:2])
+                + "); inspect before creating duplicates.",
+                [str(c["path"]) for c in overlooked],
+            )
 
-    # 4. Impact-based caller check: shared modules (>= 2 callers) require caller consideration even on small changes
-    if referenced_files:
-        try:
-            from orchestrator import import_graph
-            py_sources = {
-                p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
-                for p in list(root.rglob("*.py"))[:200]
-                if ".git" not in p.parts and ".orchestrator" not in p.parts
-            }
-            graph = import_graph.import_graph(py_sources)
-            for rel in referenced_files[:5]:
-                mod = import_graph.module_name(rel)
-                if not mod:
-                    continue
-                callers = [src for src, deps in graph.items() if mod in deps and src != mod]
-                if len(callers) >= 2 and not any(c.rsplit(".", 1)[-1].lower() in plan_txt.lower() for c in callers):
-                    gaps.append(
-                        f"Shared module '{rel}' has {len(callers)} callers ({', '.join(callers[:3])}); inspect caller contracts."
-                    )
-                    break
-        except Exception:
-            pass
+    # 4. Shared code: the callers' contracts must have been looked at, not just named. Existing, importable files only.
+    for rel in [r for r in referenced_files if r.endswith(".py")][:5]:
+        if not (root / rel.lstrip("/")).is_file():
+            continue
+        callers = _python_consumers(root, rel.lstrip("/"))
+        if len(callers) >= _CALLERS_NEEDED and sum(c in observed for c in callers) < _CALLERS_NEEDED:
+            unseen = [c for c in callers if c not in observed]
+            add(
+                "inspection",
+                f"Shared module '{rel}' has {len(callers)} callers ({', '.join(callers[:3])}); inspect caller contracts.",
+                unseen,
+            )
     return gaps
+
+
+def evaluate_context_grounding(
+    plan: dict[str, Any] | None,
+    spec: dict[str, Any] | None,
+    root: Path | None,
+    *,
+    observations: list[Any] | None = None,
+) -> list[str]:
+    """`grounding_gaps` as plain messages."""
+    return [g["text"] for g in grounding_gaps(plan, spec, root, observations=observations)]

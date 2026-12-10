@@ -73,6 +73,12 @@ For files attached to a new job (uploads and the project's own documents), run:
 python3 -m unittest tests.test_job_context_files tests.test_new_job_form
 ```
 
+For grounded discovery (current tool observations, stale-evidence invalidation, caller and reuse checks, proportional scans), run:
+
+```bash
+python3 -m unittest tests.test_context_grounding
+```
+
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash

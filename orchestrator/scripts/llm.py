@@ -398,6 +398,30 @@ def _invalidate_stale_entries(
     return kept
 
 
+def current_tool_observations(job_id: str | None, cwd: Path | str | None = None) -> list[dict]:
+    """Tool-observed evidence recorded for this job (or its planning draft) that still describes the workspace as it is now.
+
+    Only entries a tool event produced count: model conclusions, decisions and the self-reported `files_inspected` list are
+    not observations. Entries from another workspace or git revision, or about a file that has changed since, are dropped
+    by the same checks the handoff uses. A provider that reports no tool events yields nothing: the uncertainty stays."""
+    cp_path, _is_job = _checkpoint_storage(job_id, cwd)
+    if not cp_path or not cp_path.exists():
+        return []
+    try:
+        data = json.loads(cp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    cp = data.get("handoff_checkpoint") if isinstance(data, dict) else None
+    if not isinstance(cp, dict):
+        return []
+    ws, rev = _workspace_identity(cwd)
+    cp_ws = str(cp.get("workspace") or "")
+    observed = [e for e in (cp.get("tool_evidence") or []) if isinstance(e, dict) and e.get("source") == "tool_observed"]
+    return _invalidate_stale_entries(
+        observed, cur_rev=rev, dirty_files=_dirty_workspace_files(cwd), workspace_mismatch=bool(cp_ws and ws and cp_ws != ws),
+    )
+
+
 def _persist_handoff_checkpoint(
     job_id: str | None,
     cwd: Path | str | None = None,
