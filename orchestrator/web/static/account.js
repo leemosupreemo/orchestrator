@@ -264,6 +264,9 @@
     const saved = savedWork(m, now);
     const detail = typeof conn.detail === "string" && conn.detail.trim() ? conn.detail.trim().slice(0, 400) : "";
     const openAction = {action: "open", label: "Open"};
+    // An update in progress explains itself, including the stretch where the computer restarts and can't be reached.
+    const updateState = m.update_operation?.state || m.update_state;
+    const progress = UPDATE_PROGRESS[updateState] && updateState !== "current" ? UPDATE_PROGRESS[updateState] : "";
     if (!m.online) {
       const start = m.updatable ? "Wake it and open Orchestrator to use it from here." : "Start `orchestrator ui --tunnel` on it.";
       const seen = m.last_seen ? `Last seen ${ago(m.last_seen, now)}. ` : "";
@@ -278,7 +281,7 @@
       const repairing = m.connection_command_pending || conn.state === "repairing";
       return {id: repairing ? "repairing" : "connecting", label: repairing ? "Repairing connection" : "Checking connection",
         tone: "info", access: saved.has ? "saved" : "none", primary: null,
-        note: m.connection_command_pending ? "Repair requested. This usually takes a minute." : detail};
+        note: progress || (m.connection_command_pending ? "Repair requested. This usually takes a minute." : detail)};
     }
     if (managed && conn.state === "needs_setup") {
       const url = safeFunnelSetupURL(conn.setup_url);
@@ -291,17 +294,15 @@
     // failure to reach it makes that a problem.
     if (browserFailed || stale || (managed && (conn.state === "failed" || !m.reachable))) {
       return {id: "unavailable", label: "Connection unavailable", tone: "warn", access: saved.has ? "saved" : "none",
-        note: browserFailed ? "This browser couldn't reach it. Other connections, such as SSH, may still work."
+        note: progress || (browserFailed ? "This browser couldn't reach it. Other connections, such as SSH, may still work."
           : stale ? "The connection check didn't finish."
-          : detail || "It is online but can't be reached from the web.",
+          : detail || "It is online but can't be reached from the web."),
         primary: managed ? {action: "repair-connection", label: "Fix connection"} : {action: "reset-tunnel", label: "Reconnect"}};
     }
     if (!m.reachable) {
       return {id: "connecting", label: "Connecting", tone: "info", access: saved.has ? "saved" : "none", primary: null,
-        note: detail || "It is online and starting its web connection."};
+        note: progress || detail || "It is online and starting its web connection."};
     }
-    const updateState = m.update_operation?.state || m.update_state;
-    const progress = UPDATE_PROGRESS[updateState] && updateState !== "current" ? UPDATE_PROGRESS[updateState] : "";
     const issue = executionIssue(m, now);
     // Reachable but running an older Orchestrator: still connected; the card says what to do about it.
     const hint = outdated(m.api_version)
@@ -445,8 +446,8 @@
   function machineMenu(m, state) {
     const managed = (m.api_version || 0) >= 4;
     const id = `data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}"`;
-    const item = (action, label, {disabled = false, danger = false} = {}) =>
-      `<button type="button" class="btn small ${danger ? "danger" : "ghost"}" data-account-action="${action}" ${id}${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+    const item = (action, label, {why = "", danger = false} = {}) =>
+      `<button type="button" class="btn small ${danger ? "danger" : "ghost"}" data-account-action="${action}" ${id}${why ? ` disabled data-why="${escapeHtml(why)}"` : ""}>${escapeHtml(label)}</button>`;
     const main = state.primary?.action || "";
     const updateState = m.update_operation?.state || m.update_state;
     const canUpdate = m.updatable && m.online && !UPDATE_BUSY.includes(updateState);
@@ -456,8 +457,8 @@
       item("show-settings", "Computer settings"),
       item("show-details", "Computer details"),
       m.online && main !== "open" ? item("open", m.reachable ? "Open" : m.has_snapshot ? "View saved work" : "Open anyway") : "",
-      m.online && managed && main !== "repair-connection" ? item("repair-connection", "Fix connection", {disabled: pending}) : "",
-      m.online && managed && main !== "setup-funnel" && !state.primary?.href ? item("setup-funnel", "Set up stable connection", {disabled: pending}) : "",
+      m.online && managed && main !== "repair-connection" ? item("repair-connection", "Fix connection", {why: pending ? "A repair is already requested" : ""}) : "",
+      m.online && managed && main !== "setup-funnel" && !state.primary?.href ? item("setup-funnel", "Set up stable connection", {why: pending ? "A repair is already requested" : ""}) : "",
       m.online && !managed && main !== "reset-tunnel" ? item("reset-tunnel", "Reconnect") : "",
       m.online ? item("show-help", "Connection help") : "",
       canUpdate && main !== "update" ? item("update", "Update Orchestrator") : "",

@@ -95,6 +95,7 @@ const fs = require('fs'), vm = require('vm');
 require(process.argv[1] + '/html.js'); require(process.argv[1] + '/account.js');
 const A = globalThis.Account;
 const m = {id: 'mac', name: 'Mac', online: true, reachable: true, api_version: 4, connection: {state: 'connected'}, has_snapshot: true};
+const NOW = Date.now() / 1000;
 const renders = [], timers = [], calls = [], focused = [], entered = [];
 const open = new Set(['mac:more']);
 const details = [{dataset: {accountExpansion: 'mac:more'}, set open(v) { this._open = v; }, get open() { return this._open; }},
@@ -114,7 +115,7 @@ const context = {Account: A, view, accountScreenGeneration: 0, state: {project: 
     querySelector: q => q === '.account-card' ? {} : {classList: {add() {}}}},
   $: () => null, window: {}, getToken: () => 't', getBackendUrl: () => 'b', fetch: async () => ({ok: false}),
   setInterval: cb => { timers.push(cb); return 1; }, location: {hash: '#/computers'}, localStorage: {getItem: () => 'mac'},
-  cpApi: async (path) => { calls.push(path); return {machines: [{...m, connection: {state: 'repairing', checked_at: Date.now() / 1000}, reachable: false}]}; },
+  cpApi: async (path) => { calls.push(path); return {machines: [{...m, connection: {state: 'repairing', checked_at: NOW}, reachable: false}]}; },
   toast() {}, openAccount: async () => {}, enterMachine: async (machine) => entered.push(machine.id),
 };
 vm.createContext(context);
