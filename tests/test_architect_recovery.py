@@ -14,8 +14,13 @@ from orchestrator import architect_recovery as ar
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "orchestrator" / "scripts"))
 
-import common  # noqa: E402
-import new_job  # noqa: E402
+
+def scripts():
+    """common and new_job, imported when a test runs (not at collection): they read the project's config as they load, and
+    other suites expect to be the ones to load them."""
+    import common
+    import new_job
+    return common, new_job
 
 
 def finding(fid, summary, kind="technical_deficiency"):
@@ -48,6 +53,7 @@ class Harness:
         return self.revisions[len(self.revised) - 1] if len(self.revised) <= len(self.revisions) else "changed"
 
     def run(self, first_review, **kw):
+        common, new_job = scripts()
         return ar.recover(
             {**first_review, "round": 1}, 1, budget=self.budget, verify=self.verify, revise=self.revise,
             material_keys=new_job.architect_material_keys, progress=new_job.evaluate_architect_revision_progress,
@@ -177,6 +183,7 @@ class ExecutionModeTests(unittest.TestCase):
         self.assertIn("yolo_on = yolo_enabled", src)
 
     def test_an_issue_body_says_on_for_a_yolo_job_re_planned_without_the_flag(self):
+        _common, new_job = scripts()
         body = new_job.build_feature_issue_body({"title": "t", "summary": "s", "tasks": []}, None, True)
         self.assertIn("YOLO Mode**: ✅ ON", body)
 
