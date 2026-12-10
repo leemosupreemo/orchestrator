@@ -652,6 +652,134 @@ Approve
             parent["outcome_base"] = "base123"
             self.assertTrue(job_parts.needs_final_check(parent, find, now=210.0))
 
+    def test_19_completion_judgment_materiality_stable_ids_and_corrective_review_focus(self):
+        import common
+        from orchestrator.scripts import new_job, review_ready
+
+        # 1. Architect optional/nonblocking suggestions alone normalize to approved; material blockers stay concerns.
+        opt_only = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Plan meets all requirements; one optional rename suggested.",
+            "suggested_additions": [],
+            "risks_identified": [],
+            "optional_improvements": ["Extract a tiny formatting helper later"],
+            "findings": [{"id": "opt-1", "kind": "optional_improvement", "summary": "Could use a helper"}],
+        }, "test-verifier")
+        self.assertEqual(opt_only["status"], "approved")
+        self.assertEqual(opt_only["optional_improvements"], ["Extract a tiny formatting helper later"])
+        self.assertNotIn("remaining_work", opt_only)
+
+        mat_block = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Missing auth check on endpoint.",
+            "suggested_additions": ["Enforce token check in handler"],
+            "risks_identified": [],
+            "optional_improvements": ["Rename variable x"],
+            "findings": [
+                {"id": "B-1", "kind": "technical_deficiency", "summary": "Unauthenticated route"},
+                {"id": "OPT-1", "kind": "optional_improvement", "summary": "Polish log text"},
+            ],
+        }, "test-verifier")
+        self.assertEqual(mat_block["status"], "concerns")
+        self.assertNotIn("Polish log text", " ".join(mat_block.get("remaining_work") or []))
+
+        # 2. Unsupported blockers (fabricated file ref or speculative claim without evidence) fail to count as material blockers.
+        expected = [{"id": "FR-1", "text": "Validate webhook signature"}]
+        fab_blocker_md = """## Blockers
+- [B-1] Missing signature validation in nonexistent_ghost.py:42
+
+## Acceptance criteria
+- FR-1: Validate webhook signature — MET (verified by test_webhook_sig in src/webhook.py:12)
+
+## Verdict
+Request changes
+"""
+        fab_blocker_out = review_ready.parse_review_outcome(
+            fab_blocker_md, expected_criteria=expected,
+            observed_artifacts={"src/webhook.py"}, verified_tests={"test_webhook_sig"}, test_passed=True,
+        )
+        self.assertFalse(fab_blocker_out["has_blockers"])
+        self.assertTrue(fab_blocker_out["unsupported_blockers"])
+        self.assertTrue(fab_blocker_out["missing_evidence"])
+        self.assertEqual(fab_blocker_out["completion_status"], "verification_incomplete")
+
+        # 3. Stable blocker IDs prevent reworded blockers from faking progress across correction iterations.
+        r1_md = """## Blockers
+- [B-1] Missing signature check in src/webhook.py:12
+
+## Acceptance criteria
+- FR-1: Validate webhook signature — **Not met** (missing check in src/webhook.py:12)
+
+## Verdict
+Request changes
+"""
+        r2_reworded_md = """## Blockers
+- [B-1] HMAC signature verification still absent in src/webhook.py lines 10-20
+
+## Acceptance criteria
+- FR-1: Validate webhook signature — **Not met** (verification still absent in src/webhook.py)
+
+## Verdict
+Request changes
+"""
+        out1 = review_ready.parse_review_outcome(
+            r1_md, expected_criteria=expected, observed_artifacts={"src/webhook.py"}, verified_tests=set(), test_passed=False,
+        )
+        out2 = review_ready.parse_review_outcome(
+            r2_reworded_md, expected_criteria=expected, observed_artifacts={"src/webhook.py"}, verified_tests=set(), test_passed=False,
+        )
+        self.assertEqual(out1["blocker_ids"], out2["blocker_ids"])
+        self.assertEqual(out1["completion_status"], "unable_to_complete")
+
+        job = {"job_id": "j-stable-conv"}
+        common.start_correction_attempt(job, kind="implementation", unmet_ids=["FR-1"], blocking_ids=out1["blocker_ids"])
+        res_stalled = common.record_correction_iteration(job, kind="implementation", unmet_ids=["FR-1"], blocking_ids=out2["blocker_ids"])
+        self.assertFalse(res_stalled["progressed"])
+
+        # 4. Subsequent corrective reviews focus on unresolved findings and preserve verified criteria without leaking optional notes.
+        follow_job = {
+            "job_id": "j-followup",
+            "review_fix_attempts": 1,
+            "review_outcome": {
+                "needs_changes": True,
+                "feedback": "Review blockers:\n- [B-1] Missing signature check in src/webhook.py:12",
+                "non_blocking_findings": ["Consider caching parsed headers"],
+                "optional_improvements": ["Rename helper foo to bar"],
+            },
+        }
+        focus = review_ready.build_corrective_review_focus(
+            follow_job,
+            {"FR-2": {"id": "FR-2", "status": "met"}},
+            [{"id": "FR-1", "text": "Validate webhook signature"}],
+        )
+        self.assertIn("Corrective review focus", focus)
+        self.assertIn("FR-2", focus)
+        self.assertIn("[B-1]", focus)
+        self.assertNotIn("caching parsed headers", focus)
+        self.assertNotIn("Rename helper foo to bar", focus)
+
+        # 5. Clean verified outcome reports complete_verified vs complete_with_optional_improvements accurately.
+        clean_md = """## Blockers
+None
+
+## Acceptance criteria
+- FR-1: Validate webhook signature — MET (verified by test_webhook_sig in src/webhook.py:12)
+
+## Verdict
+Approve
+"""
+        clean_out = review_ready.parse_review_outcome(
+            clean_md, expected_criteria=expected, observed_artifacts={"src/webhook.py"}, verified_tests={"test_webhook_sig"}, test_passed=True,
+        )
+        self.assertEqual(clean_out["completion_status"], "complete_verified")
+
+        # 6. format_architect_feedback includes material findings only and drops optional notes/nonblocking concerns.
+        fb = new_job.format_architect_feedback(mat_block)
+        self.assertIn("[B-1] Unauthenticated route", fb)
+        self.assertIn("Enforce token check in handler", fb)
+        self.assertNotIn("Polish log text", fb)
+        self.assertNotIn("Rename variable x", fb)
+
 
 if __name__ == "__main__":
     unittest.main()

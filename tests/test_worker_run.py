@@ -732,7 +732,106 @@ class WorkerRunTests(unittest.TestCase):
             follow.assert_not_called()
             job = worker.read_json(path)
             self.assertEqual(job['status'], 'human-needed')
+            self.assertEqual(job.get('completion_summary'), 'Unable to complete — material unresolved blockers.')
             self.assertEqual(calls['send_notifications'].call_args.args[1], 'Job Paused: Review Requested Changes')
+
+    def test_review_gate_unsupported_blocker_retries_verification_then_marks_incomplete(self):
+        unsupported = {
+            'verdict': 'request_changes',
+            'needs_changes': True,
+            'has_blockers': False,
+            'missing_evidence': True,
+            'unsupported_blockers': ['Ghost issue in nonexistent.py:9'],
+            'completion_status': 'verification_incomplete',
+            'feedback': 'Review listed blockers without concrete supporting evidence; re-verify without changing code.',
+        }
+        with self.pipeline({'review_outcome': unsupported}) as (path, calls):
+            with patch.object(worker, 'trigger_followup_iteration') as follow:
+                worker.execute_job(path)
+            follow.assert_not_called()
+            review_calls = [c for c in calls['run_shell'].call_args_list if 'review_ready.py' in str(c.args[0])]
+            self.assertEqual(len(review_calls), 2)
+            job = worker.read_json(path)
+            self.assertEqual(job['status'], 'human-needed')
+            self.assertEqual(job.get('verification_state'), 'unverified')
+            self.assertEqual(job.get('review_retry_attempts'), 1)
+            self.assertEqual(job.get('completion_summary'), 'Verification incomplete — evidence still needed.')
+
+    def test_review_gate_optional_improvements_completes_without_extra_fix(self):
+        from orchestrator import living_spec, oversight
+
+        base_job = {
+            'raw_input': 'Add dark mode toggle.',
+            'spec': {'functional_requirements': [{'id': 'FR-1', 'text': 'Toggle dark mode', 'provenance': 'explicit'}]},
+        }
+        living_spec.ensure_intent_baseline(base_job)
+        fp = oversight.criteria_fingerprint(base_job)
+        outcome = {
+            'verdict': 'approve_with_changes',
+            'needs_changes': False,
+            'has_blockers': False,
+            'missing_evidence': False,
+            'non_blocking_findings': ['Consider memoizing theme selector'],
+            'optional_improvements': ['Extract color token helper'],
+            'completion_status': 'complete_with_optional_improvements',
+            'criteria': fp,
+            'reviewed_commit': 'abc123',
+        }
+        ov = [{
+            'id': 'FR-1',
+            'text': 'Toggle dark mode',
+            'status': 'met',
+            'evidence': 'verified by test_dark_mode in tests/test_theme.py:10',
+            'evidence_kind': 'observed',
+            'reviewed_commit': 'abc123',
+        }]
+        extra = {**base_job, 'review_outcome': outcome, 'outcome_verification': ov}
+        with self.pipeline(extra) as (path, calls):
+            with patch.object(worker, 'trigger_followup_iteration') as follow, \
+                 patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='abc123\n')):
+                worker.execute_job(path)
+            follow.assert_not_called()
+            job = worker.read_json(path)
+            self.assertEqual(job['status'], 'review-needed')
+            self.assertEqual(job.get('completion_summary'), 'Complete with optional improvements.')
+            calls['print_status_report'].assert_called_once()
+
+    def test_review_gate_tracks_stable_blocker_ids_across_reworded_rounds(self):
+        reworded_outcome = {
+            'verdict': 'request_changes',
+            'needs_changes': True,
+            'has_blockers': True,
+            'blocker_ids': ['B-1'],
+            'unmet_criteria': ['- FR-1: Reworded prose describing the exact same missing validation'],
+            'feedback': 'Review blockers:\n- [B-1] Validation still missing in auth.py',
+        }
+        prior_budget = {
+            'verification_retries': 0,
+            'correction_attempts': 1,
+            'total_attempts': 1,
+            'active_attempt': {'attempt_number': 1, 'kind': 'implementation', 'stages': ['implementation'], 'resumed_count': 0},
+            'history': [
+                {'kind': 'baseline', 'is_baseline': True, 'unmet_ids': ['FR-1'], 'blocking_ids': ['B-1'], 'failing_tests': [], 'verified_ids': []},
+            ],
+        }
+        extra = {
+            'review_outcome': reworded_outcome,
+            'review_fix_attempts': 1,
+            'correction_budget': prior_budget,
+            'outcome_verification': [{'id': 'FR-1', 'text': 'Validate token', 'status': 'unmet'}],
+        }
+        with self.pipeline(extra) as (path, calls):
+            with patch.object(worker, 'trigger_followup_iteration') as follow:
+                worker.execute_job(path)
+            saved = worker.read_json(path)
+            non_base = [h for h in saved['correction_budget']['history'] if not h.get('is_baseline')]
+            self.assertTrue(non_base, (saved.get('status'), saved.get('correction_budget')))
+            self.assertEqual(non_base[0]['blocking_ids'], ['B-1'])
+            self.assertFalse(non_base[0]['progressed'])
+            self.assertTrue(saved['correction_budget'].get('strategy_pivot_used'))
+            self.assertEqual((saved['correction_budget'].get('active_attempt') or {}).get('kind'), 'strategy_pivot')
+            follow.assert_called_once()
+            self.assertIn('materially different approach', follow.call_args.args[2])
 
     def test_yolo_mode_attempts_fix_on_first_blocker_then_pauses_on_repeat(self):
         blocker = {'kind': 'tool', 'scope': 'machine', 'key': 'swiftlint', 'title': "swiftlint isn't installed", 'detail': 'Missing tool'}

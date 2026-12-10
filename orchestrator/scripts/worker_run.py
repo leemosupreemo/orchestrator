@@ -86,7 +86,7 @@ EXTERNAL_JOB_KEYS = (
     "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
     "outcome_verification", "merge_confirmed", "restored_at",
     "discovered_in", "follow_up_to", "supersedes", "intake_measures",
-    "intent_baseline", "correction_budget",
+    "intent_baseline",
 )
 
 
@@ -720,6 +720,8 @@ def print_status_report(job: dict, build_ok: bool, test_ok: bool, pr_number: Opt
         """)
         print(f"  Job ID:      {job['job_id']}")
         print(f"  Status:      {status}")
+        if job.get("completion_summary"):
+            print(f"  Outcome:     {job['completion_summary']}")
         if pr_number:
             print(f"  PR:          #{pr_number}")
         if distributed_status:
@@ -2356,6 +2358,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                     break
                 job["status"] = "human-needed"
                 job["verification_state"] = "unverified"
+                job["completion_summary"] = "Verification incomplete — evidence still needed."
                 job["last_error"] = (
                     "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
                     if review_outcome.get("missing_evidence")
@@ -2372,11 +2375,12 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         if isinstance((job.get("correction_budget") or {}).get("active_attempt"), dict) and not review_outcome.get("unreadable_review") and not review_outcome.get("missing_evidence"):
             from common import record_correction_iteration
             ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
+            stable_blockers = list(review_outcome.get("blocker_ids") or [str(x) for x in (review_outcome.get("unmet_criteria") or [])])
             record_correction_iteration(
                 job,
                 kind=str((job["correction_budget"]["active_attempt"] or {}).get("kind") or "implementation"),
                 unmet_ids=[str(r.get("id")) for r in ov_list if r.get("status") != "met"],
-                blocking_ids=[str(x) for x in (review_outcome.get("unmet_criteria") or [])],
+                blocking_ids=stable_blockers,
                 verified_ids=[str(r.get("id")) for r in ov_list if r.get("status") == "met"],
             )
             write_json(job_path, job)
@@ -2385,13 +2389,15 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             ov_list = [r for r in (job.get("outcome_verification") or []) if isinstance(r, dict)]
             unmet_ids = [str(r.get("id")) for r in ov_list if r.get("status") != "met"]
             verified_ids = [str(r.get("id")) for r in ov_list if r.get("status") == "met"]
-            blocking_ids = [str(x) for x in (review_outcome.get("unmet_criteria") or [])]
+            blocking_ids = list(review_outcome.get("blocker_ids") or [str(x) for x in (review_outcome.get("unmet_criteria") or [])])
             has_material_blocker = bool(
                 review_outcome.get("has_blockers") or review_outcome.get("unmet_criteria") or review_outcome.get("architectural")
             )
             if not has_material_blocker:
                 # Unsupported verdict or optional-only notes must not trigger implementation changes.
                 job["status"] = "human-needed"
+                job["verification_state"] = "unverified"
+                job["completion_summary"] = "Verification incomplete — evidence still needed."
                 job["last_error"] = "Review lacked material blocking evidence; retry verification without changing code."
                 job["worker_pid"] = None
                 job["updated_at"] = now_iso()
@@ -2455,7 +2461,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 )
                 return
             job["status"] = "human-needed"
-            job["last_error"] = f"Unable to resolve remaining issues ({fix_reason})."
+            job["completion_summary"] = "Unable to complete — material unresolved blockers."
+            job["last_error"] = f"Unable to complete — material unresolved blockers ({fix_reason})."
             job["worker_pid"] = None
             job["updated_at"] = now_iso()
             try:
@@ -2491,6 +2498,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             find=job_lineage.finder(getattr(PROJECT_CONFIG, "runtime_dir", None) or job_path.parent.parent),
         ):
             job["status"] = "human-needed"
+            job["completion_summary"] = "Verification incomplete — evidence still needed."
             job["last_error"] = "Cannot complete until all mandatory requirements are verified: " + "; ".join(evidence_gaps[:3])
             job["worker_pid"] = None
             job["updated_at"] = now_iso()
@@ -2498,6 +2506,14 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
             return
 
+        ro_final = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+        has_optional_notes = bool(ro_final.get("non_blocking_findings") or ro_final.get("optional_improvements"))
+        job["completion_summary"] = (
+            "Complete with optional improvements."
+            if has_optional_notes
+            else "Complete — all mandatory outcomes verified."
+        )
+        write_json(job_path, job)
         update_product_requirements(job_path)
         print_status_report(job, True, True, pr_number=pr_number, pr_url=pr_url, distributed_status=distributed_status)
         

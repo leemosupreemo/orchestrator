@@ -148,19 +148,47 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         return None
     raw_findings = payload.get("findings")
     structured_findings: list[dict[str, str]] = []
+    nonblocking_findings: list[str] = []
+    material_findings: list[dict[str, str]] = []
+    valid_kinds = (
+        "technical_deficiency",
+        "missing_evidence",
+        "external_prerequisite",
+        "human_decision",
+        "nonblocking_concern",
+        "optional_improvement",
+    )
     if isinstance(raw_findings, list):
         for idx_f, item in enumerate(raw_findings[:8]):
             if isinstance(item, dict) and str(item.get("summary") or "").strip():
                 kind = str(item.get("kind") or "technical_deficiency").strip().lower()
-                if kind not in ("technical_deficiency", "missing_evidence", "external_prerequisite", "human_decision"):
+                if kind not in valid_kinds:
                     kind = "technical_deficiency"
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
-                structured_findings.append({"id": fid, "kind": kind, "summary": str(item.get("summary") or "").strip()[:280]})
+                summary_txt = str(item.get("summary") or "").strip()[:280]
+                rec = {"id": fid, "kind": kind, "summary": summary_txt}
+                structured_findings.append(rec)
+                if kind in ("nonblocking_concern", "optional_improvement"):
+                    nonblocking_findings.append(summary_txt)
+                else:
+                    material_findings.append(rec)
+    suggested_additions = _list_items(payload.get("suggested_additions"))
+    risks_identified = _list_items(payload.get("risks_identified"))
+    optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
+    # Feasible plans with only optional/nonblocking notes should proceed without triggering replanning cycles.
+    if (
+        status == "concerns"
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+        and (nonblocking_findings or optional_improvements)
+    ):
+        status = "approved"
     raw_remaining = _list_items(payload.get("remaining_work"))
-    if not raw_remaining:
+    if not raw_remaining and status != "approved":
         raw_remaining = [
-            f["summary"] for f in structured_findings if f.get("summary")
-        ] + _list_items(payload.get("suggested_additions")) + _list_items(payload.get("risks_identified"))
+            f["summary"] for f in material_findings if f.get("summary")
+        ] + suggested_additions + risks_identified
     remaining_work: list[str] = []
     for item in raw_remaining:
         txt = " ".join(str(item or "").split()).strip().rstrip(".")
@@ -171,12 +199,31 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     return {
         "status": status,
         "comments": comments,
-        "suggested_additions": payload.get("suggested_additions") or [],
-        "risks_identified": payload.get("risks_identified") or [],
+        "suggested_additions": suggested_additions,
+        "risks_identified": risks_identified,
+        **({"optional_improvements": optional_improvements} if optional_improvements else {}),
+        **({"non_blocking_findings": nonblocking_findings[:4]} if nonblocking_findings else {}),
         **({"remaining_work": remaining_work} if remaining_work else {}),
         **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
     }
+
+
+def format_architect_feedback(found: dict) -> str:
+    """Format only material blocking findings and suggested additions for architect replanning prompts."""
+    feedback = f"### ARCHITECT FEEDBACK ({str(found.get('status') or '').upper()}) ###\nComments: {found.get('comments') or ''}\n"
+    material_items = [
+        f"[{f.get('id')}] {f.get('summary')}"
+        for f in (found.get("findings") or [])
+        if isinstance(f, dict)
+        and str(f.get("kind") or "") not in ("nonblocking_concern", "optional_improvement")
+        and str(f.get("summary") or "").strip()
+    ]
+    if material_items:
+        feedback += "Material Blocking Findings:\n- " + "\n- ".join(material_items) + "\n"
+    if found.get("suggested_additions"):
+        feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
+    return feedback
 
 
 def normalize_plan_dict(
@@ -1800,9 +1847,7 @@ def main(args_override: list[str] | None = None) -> None:
 
             def revise_for_architect(found: dict):
                 """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None."""
-                feedback = f"### ARCHITECT FEEDBACK ({found['status'].upper()}) ###\nComments: {found['comments']}\n"
-                if found.get("suggested_additions"):
-                    feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
+                feedback = format_architect_feedback(found)
                 canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
                 rev_intent = living_spec.intent_comparison_block(
                     raw_input=raw_input_text, spec=spec, job=existing_job,
@@ -1952,7 +1997,11 @@ def main(args_override: list[str] | None = None) -> None:
                             ))
                         if needs_human_decision:
                             break
-                        prev_finding_ids = {f.get("id") for f in structured_findings if isinstance(f, dict) and f.get("id")}
+                        prev_finding_ids = {
+                            f.get("id") for f in structured_findings
+                            if isinstance(f, dict) and f.get("id")
+                            and f.get("kind") not in ("nonblocking_concern", "optional_improvement")
+                        }
                         prev_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
                         prev_comments = str(verification.get("comments") or "").strip()
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
@@ -1978,7 +2027,11 @@ def main(args_override: list[str] | None = None) -> None:
                         architect_round += 1
                         verification = verify_plan(plan, architect_round)
                         new_findings = verification.get("findings") or []
-                        new_finding_ids = {f.get("id") for f in new_findings if isinstance(f, dict) and f.get("id")}
+                        new_finding_ids = {
+                            f.get("id") for f in new_findings
+                            if isinstance(f, dict) and f.get("id")
+                            and f.get("kind") not in ("nonblocking_concern", "optional_improvement")
+                        }
                         new_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
                         new_comments = str(verification.get("comments") or "").strip()
                         # After standard MAX_ROUNDS, allow the bounded extra round only if measurable progress was made.

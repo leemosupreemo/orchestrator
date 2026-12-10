@@ -1007,6 +1007,14 @@ def start_correction_attempt(
 ) -> dict[str, Any]:
     """Start or join an authorized logical correction attempt (charges budget once per logical attempt)."""
     cb = _correction_budget(job)
+    if kind == "verification":
+        if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
+            record_correction_baseline(
+                job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
+                failing_tests=failing_tests, verified_ids=verified_ids,
+            )
+        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+        return cb
     if isinstance(cb.get("active_attempt"), dict):
         # Participating in or resuming an already-authorized attempt does not charge another budget slot.
         stages = cb["active_attempt"].setdefault("stages", [])
@@ -1018,13 +1026,10 @@ def start_correction_attempt(
             job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
             failing_tests=failing_tests, verified_ids=verified_ids,
         )
-    if kind == "verification":
-        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
-    else:
-        if kind in ("replan", "strategy_pivot", "debug_pivot") and int(cb.get("total_attempts") or 0) > 0:
-            cb["strategy_pivot_used"] = True
-        cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
-        cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+    if kind in ("replan", "strategy_pivot", "debug_pivot") and int(cb.get("total_attempts") or 0) > 0:
+        cb["strategy_pivot_used"] = True
+    cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+    cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
     cb["active_attempt"] = {
         "attempt_number": int(cb.get("total_attempts") or 0),
         "kind": kind,
@@ -1110,13 +1115,13 @@ def record_correction_iteration(
 def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
     """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across stages)."""
     cb = _correction_budget(job)
-    if isinstance(cb.get("active_attempt"), dict):
-        # An already-authorized logical attempt is in flight across stages/resumes.
-        return True, "active_attempt"
     if kind == "verification":
         if int(cb.get("verification_retries") or 0) < 1:
             return True, "verification_retry"
         return False, "Verification retry budget already used."
+    if isinstance(cb.get("active_attempt"), dict):
+        # An already-authorized logical attempt is in flight across stages/resumes.
+        return True, "active_attempt"
     total = int(cb.get("total_attempts") or 0)
     if total >= 3:
         return False, "Reached hard corrective safety ceiling."

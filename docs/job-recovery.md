@@ -351,5 +351,8 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Overlap guards: duplicates with typos, shared files, another job's uncommitted work | `tests/test_overlap_guards.py` |
 | A job building alongside another in its own worktree, end to end | `tests/e2e/test_pipeline_offline.py` (`ParallelJobTests`) |
 | Parts of a job: requirement owners, kept stories and order, inherited non-goals, part states, the outcome headline, planning in waves, fulfilment, final verification and fix parts, splitting by outcome and its guards | `tests/test_job_parts.py` |
+| Original intent preservation across planning, clarification, revisions, builder/debugger prompts, child parts, and final check | `tests/test_intent_preservation.py` |
+| Verification integrity, completion judgment materiality, stable blocker IDs, corrective review focus, and bounded convergence | `tests/test_evidence_completion_convergence.py`, `tests/test_worker_run.py` |
+| Context grounding, reuse hints, rabbit-hole detection, and scope-runaway trimming | `tests/test_context_grounding.py`, `tests/test_rabbit_hole.py` |
 
 Git-touching tests run only in temporary repositories with a local bare remote, never in this checkout.

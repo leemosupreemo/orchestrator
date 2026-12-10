@@ -236,6 +236,114 @@ def _format_criteria_block(items: list[dict[str, Any]]) -> str:
     )
 
 
+def _blocker_has_concrete_evidence(line: str, observed_artifacts: set[str] | None) -> bool:
+    """When observed artifacts are known, verify blocking findings cite grounded evidence rather than unsupported speculation."""
+    if observed_artifacts is None:
+        return True
+    cited_files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)", line, re.I)
+    if cited_files:
+        norm_obs = {p.lstrip("./") for p in observed_artifacts}
+        obs_basenames = {Path(p).name for p in norm_obs}
+        return any(
+            cf.lstrip("./") in norm_obs or Path(cf.lstrip("./")).name in obs_basenames
+            for cf in cited_files
+        )
+    return bool(
+        re.search(
+            r"(?::\d+\b|\bline\s+\d+\b|\btest_[a-zA-Z0-9_]+\b|`[^`]+`|\b[a-zA-Z_]\w*\(\)|"
+            r"\b(?:FR|NFR|AC|CR|REQ|C|T)-\d+\b|\b(?:traceback|assertionerror|typeerror|keyerror|valueerror|exit\s+\d+|http\s+[45]\d{2})\b)",
+            line,
+            re.I,
+        )
+    )
+
+
+def _extract_blocker_ids(
+    blockers_lines: list[str],
+    architectural: list[str],
+    unmet_criteria: list[str],
+    outcome_verification: list[dict[str, str]],
+) -> list[str]:
+    """Derive stable finding identifiers so rewording unresolved blockers across rounds does not look like false progress."""
+    ids: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        key = str(val or "").strip()
+        if key and key not in seen:
+            seen.add(key)
+            ids.append(key)
+
+    def _stable_id(prefix: str, text: str) -> str:
+        clean = str(text or "").strip().lstrip("-*• ").strip()
+        m = re.search(r"\[([A-Za-z]{1,6}-?\d+)\]", clean) or re.match(r"^([A-Za-z]{1,6}-\d+)\s*[:\-–]", clean)
+        if m:
+            return m.group(1).upper()
+        files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", clean, re.I)
+        if files:
+            return f"{prefix}:file:{Path(files[0]).name.lower()}"
+        stop = {"the", "and", "for", "with", "that", "this", "from", "into", "when", "only", "must", "should", "still", "missing", "lacks", "need", "needs"}
+        stems = sorted({w[:5] for w in re.findall(r"[a-z]{3,}", clean.lower()) if w not in stop})[:3]
+        return f"{prefix}:{'-'.join(stems)}" if stems else f"{prefix}:{clean[:40].lower()}"
+
+    for line in blockers_lines:
+        clean = line.strip().lstrip("-*• ").strip()
+        if clean and re.sub(r"[\s.*`_-]+", "", clean).lower() not in ("", "none", "na", "n/a"):
+            _add(_stable_id("B", clean))
+    for arch in architectural:
+        if arch:
+            _add(_stable_id("A", arch))
+    if outcome_verification:
+        for rec in outcome_verification:
+            if isinstance(rec, dict) and rec.get("status") == "unmet" and rec.get("id"):
+                _add(str(rec["id"]))
+    else:
+        for uc in unmet_criteria:
+            _add(_stable_id("AC", uc))
+    return ids
+
+
+def build_corrective_review_focus(
+    job: dict[str, Any] | None,
+    prior_valid_ov: dict[str, dict[str, str]],
+    pending_expected: list[dict[str, Any]],
+) -> str:
+    """Direct follow-up reviews toward unresolved material issues, corrective changes, regressions, and missing evidence."""
+    if not isinstance(job, dict) or not job:
+        return ""
+    history = (job.get("correction_budget") or {}).get("history") if isinstance(job.get("correction_budget"), dict) else []
+    has_prior_cycle = bool(
+        prior_valid_ov
+        or int(job.get("review_fix_attempts") or 0) >= 1
+        or any(isinstance(h, dict) and not h.get("is_baseline") and not h.get("resource_interrupted") for h in (history or []))
+        or (isinstance(job.get("review_outcome"), dict) and job["review_outcome"].get("needs_changes"))
+    )
+    if not has_prior_cycle:
+        return ""
+    lines = [
+        "Corrective review focus (follow-up round):",
+        "- Focus on the corrective changes in this diff, previously unresolved blockers/unmet criteria, any regressions introduced, and missing evidence.",
+        "- Do not reopen already-verified criteria without new contradictory evidence, and do not promote non-blocking concerns or optional improvements into blockers.",
+    ]
+    if prior_valid_ov:
+        lines.append("- Already verified (preserve unless contradicted by diff): " + ", ".join(sorted(prior_valid_ov.keys())[:12]))
+    prev = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
+    unresolved = [
+        str(x).strip()
+        for x in (
+            ([prev.get("feedback")] if prev.get("needs_changes") and prev.get("feedback") else [])
+        )
+        if str(x).strip()
+    ]
+    if unresolved:
+        lines.append("- Previously unresolved material findings:\n" + unresolved[0][:600])
+    elif pending_expected:
+        pending_ids = [str(c.get("id") or "") for c in pending_expected if isinstance(c, dict) and c.get("id")]
+        if pending_ids:
+            lines.append("- Pending/unverified criteria requiring evidence: " + ", ".join(pending_ids[:12]))
+    return "\n" + "\n".join(lines) + "\n"
+
+
 def stamp(job: dict, commit: str) -> dict[str, Any]:
     """What a review is bound to: the commit it read and the criteria it judged (oversight.review_current checks both)."""
     from orchestrator import oversight
@@ -281,12 +389,15 @@ def parse_review_outcome(
     text = str(review or "")
     sections = _review_sections(text)
 
-    blockers_lines = [l.strip() for l in sections.get("blockers", []) if l.strip()]
+    raw_blockers_lines = [l.strip() for l in sections.get("blockers", []) if l.strip()]
+    nonempty_blockers = [
+        l for l in raw_blockers_lines
+        if re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
+    ]
+    blockers_lines = [l for l in nonempty_blockers if _blocker_has_concrete_evidence(l, observed_artifacts)]
+    unsupported_blockers = [l.lstrip("-*• ").strip() for l in nonempty_blockers if l not in blockers_lines]
     blockers_body = "\n".join(blockers_lines)
-    has_blockers = bool(
-        blockers_body
-        and re.sub(r"[\s.*`_-]+", "", blockers_body).lower() not in ("", "none", "na", "n/a")
-    )
+    has_blockers = bool(blockers_body)
 
     # Architectural problems: the approach is wrong, so they go back to planning, not to another fix of the same code
     architectural = [l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
@@ -489,8 +600,26 @@ def parse_review_outcome(
         verdict = "approve"
 
     unreadable_review = not bool(verdict)
-    missing_evidence = bool(unverified_criteria and not unmet_criteria and not has_blockers and not architectural and verdict != "request_changes")
+    missing_evidence = bool(
+        (unverified_criteria and not unmet_criteria and not has_blockers and not architectural and verdict != "request_changes")
+        or (unsupported_blockers and not has_blockers and not unmet_criteria and not architectural)
+    )
     needs_changes = bool(verdict == "request_changes" or has_blockers or unmet_criteria or architectural)
+    blocker_ids = _extract_blocker_ids(
+        blockers_lines if has_blockers else [],
+        architectural,
+        unmet_criteria,
+        outcome_verification if expected_criteria else [],
+    )
+    has_material_blocker = bool(has_blockers or unmet_criteria or architectural)
+    if unreadable_review or missing_evidence or (needs_changes and not has_material_blocker):
+        completion_status = "verification_incomplete"
+    elif needs_changes:
+        completion_status = "unable_to_complete"
+    elif non_blocking_findings or optional_improvements:
+        completion_status = "complete_with_optional_improvements"
+    else:
+        completion_status = "complete_verified"
     parts: list[str] = []
     if has_blockers:
         parts.append("Review blockers:\n" + blockers_body[:800])
@@ -500,6 +629,8 @@ def parse_review_outcome(
         parts.append("Architectural problems (re-plan, don't patch):\n" + "\n".join(f"- {a}" for a in architectural)[:800])
     if unreadable_review and not parts:
         parts.append("Review verdict was unrecognizable (fail-closed); re-review required.\n" + text[-600:])
+    elif not parts and unsupported_blockers:
+        parts.append("Review listed blockers without concrete supporting evidence; re-verify without changing code.")
     elif not parts and needs_changes:
         parts.append("Review requested changes:\n" + text[-1000:])
     return {
@@ -507,6 +638,9 @@ def parse_review_outcome(
         "unreadable_review": unreadable_review,
         "missing_evidence": missing_evidence,
         "has_blockers": has_blockers,
+        **({"unsupported_blockers": unsupported_blockers[:8]} if unsupported_blockers else {}),
+        "blocker_ids": blocker_ids,
+        "completion_status": completion_status,
         "architectural": architectural[:8],
         "non_blocking_findings": non_blocking_findings[:8],
         "optional_improvements": optional_improvements[:8],
@@ -608,10 +742,11 @@ def main() -> None:
         str(reviewed.get("reviewed_tree") or ""),
     )
     ac_block_for_prompt = _format_criteria_block(pending_expected) if prior_valid_ov else acceptance.block(job, limit=None)
+    corrective_focus = build_corrective_review_focus(job if isinstance(job, dict) else None, prior_valid_ov, pending_expected)
     head = f"""{reviewer_prompt}
 {prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}Brief:
 {brief}
-{ac_block_for_prompt}{warnings_block}{ux_block}{quality_block(job, commit)}
+{ac_block_for_prompt}{corrective_focus}{warnings_block}{ux_block}{quality_block(job, commit)}
 PR metadata:
 {pr_json}
 """
