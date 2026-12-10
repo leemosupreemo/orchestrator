@@ -368,6 +368,119 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(job["correction_budget"]["stagnations"]), 2)   # history is kept, not reset
 
 
+class EditEvidenceTests(unittest.TestCase):
+    """An edit is progress only if it changed the code to a state not seen before, or an outcome improved."""
+
+    def detector(self):
+        import common
+        self.state = ["S0"]
+        return common.LoopTroubleDetector(start_time=1000.0, fingerprint=lambda: self.state[0])
+
+    def step(self, d, line, state=None):
+        if state is not None:
+            self.state[0] = state     # what the previous edit left behind, as seen when the next step starts
+        d.record_line(line, now=1001.0)
+        return d.should_stop_rabbit_hole()
+
+    def test_edit_revert_cycles_are_detected(self):
+        d = self.detector()
+        self.assertIsNone(self.step(d, "→ Edit a.py"))
+        self.assertIsNone(self.step(d, "→ Edit a.py", "S1"))            # new state: progress
+        self.assertIsNone(self.step(d, "→ Edit a.py", "S0"))            # back to the start: revert 1
+        reason = self.step(d, "→ Edit a.py", "S1")                      # revert 2: the third edit's state was seen before
+        self.assertIn("edit/revert cycle", reason or "")
+        self.assertIn("edited", " ".join(d.stagnation_evidence()["attempted"]))
+
+    def test_an_edit_that_changes_nothing_is_not_progress(self):
+        d = self.detector()
+        reason = None
+        for _ in range(7):
+            reason = self.step(d, "→ Edit a.py") or reason   # the code never moves
+        self.assertIn("nothing changed", reason or "")
+
+    def test_repeated_edits_to_new_states_are_productive_without_failing_checks(self):
+        d = self.detector()
+        for i in range(12):
+            self.assertIsNone(self.step(d, "→ Edit a.py", f"S{i + 1}"))
+
+    def test_ineffective_churn_after_failing_checks_is_detected(self):
+        d = self.detector()
+        reason = None
+        for i in range(6):
+            reason = reason or self.step(d, "→ Edit a.py", f"S{i + 1}")
+            reason = reason or self.step(d, "Running command: pytest tests/test_a.py")
+            reason = reason or self.step(d, "exited 1 in 90ms:")
+        self.assertIn("without the failing check improving", reason or "")
+
+    def test_repeated_edits_with_improving_outcomes_are_allowed(self):
+        d = self.detector()
+        counts = [9, 8, 7, 6, 5, 4, 3, 2]
+        for i, failing in enumerate(counts):
+            self.assertIsNone(self.step(d, "→ Edit a.py", f"S{i + 1}"))
+            self.assertIsNone(self.step(d, "Running command: pytest tests/test_a.py"))
+            self.assertIsNone(self.step(d, "exited 1 in 90ms:"))
+            self.assertIsNone(self.step(d, f"Finished 20 tests ({failing} failures)"))
+
+    def test_new_evidence_forgives_earlier_edits(self):
+        d = self.detector()
+        for i in range(3):
+            self.step(d, "→ Edit a.py", f"S{i + 1}")
+            self.step(d, "Running command: pytest -q")
+            self.step(d, "exited 1 in 90ms:")
+        self.step(d, "→ Read b.py")                                   # a file not looked at before
+        for i in range(3):
+            self.assertIsNone(self.step(d, "→ Edit a.py", f"T{i}"))
+            self.step(d, "Running command: pytest -q")
+            self.assertIsNone(self.step(d, "exited 1 in 90ms:"))
+
+    def test_content_fingerprint_matches_when_the_same_code_is_written_back(self):
+        from orchestrator import builder_check
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            target = root / "a.py"
+            target.write_text("x = 1\n")
+            first = builder_check.tree_fingerprint(root, content=True)
+            target.write_text("x = 2\n")
+            self.assertNotEqual(first, builder_check.tree_fingerprint(root, content=True))
+            target.write_text("x = 1\n")
+            self.assertEqual(first, builder_check.tree_fingerprint(root, content=True))
+
+    def test_file_churn_across_attempts_ignores_a_summary_without_failing_tests(self):
+        import common
+        churn = {"debug_history": [
+            {"iteration": 1, "diff_hash": "h1", "files_touched": ["src/a.py"], "result": {"failing_tests": ["t1", "t2"]}},
+            {"iteration": 2, "diff_hash": "h2", "files_touched": ["src/a.py"], "result": {"failing_tests": ["t1", "t2"]}},
+            {"iteration": 3, "diff_hash": "h3", "files_touched": ["src/a.py"], "result": {"failing_tests": ["t1", "t2"]}},
+        ]}
+        self.assertEqual(common.analyze_debug_loop_convergence(churn, {"failing_tests": []})["rabbit_hole_kind"], "file_churn")
+
+
+class PivotAllowanceTests(unittest.TestCase):
+    def test_a_second_pivot_is_refused_even_while_an_attempt_is_still_active(self):
+        import common
+        import worker_run
+        job = {"title": "Fix auth", "plan": {"summary": "Fix auth"}, "status": "executing"}
+        common.start_correction_attempt(job, kind="implementation")          # a correction is in flight
+        self.assertIsNotNone(job["correction_budget"]["active_attempt"])
+        patches = [patch.object(worker_run, "write_json"), patch.object(worker_run, "update_issue_status"),
+                   patch.object(worker_run, "trigger_followup_iteration")]
+        mocks = [p.start() for p in patches]
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        with patch("orchestrator.experience_loop.record_failure_lesson"), contextlib_redirect():
+            first = worker_run.change_approach(Path("job.json"), job, 7, kind="stagnation", reason="loop one", instructions="a")
+            self.assertIsNotNone(job["correction_budget"]["active_attempt"])  # not cleared by hand
+            second = worker_run.change_approach(Path("job.json"), job, 7, kind="stagnation", reason="loop two", instructions="b")
+        self.assertTrue(first)
+        self.assertFalse(second)
+        mocks[2].assert_called_once()
+        self.assertEqual(job["status"], "human-needed")
+        self.assertEqual(job["correction_budget"]["total_attempts"], 1)       # the pivot joined the active attempt
+        # Carrying on with the authorized recovery is still allowed; starting another is not.
+        self.assertEqual(common.can_attempt_correction(job, kind="strategy_pivot"), (True, "active_attempt"))
+        self.assertFalse(common.can_initiate_recovery(job)[0])
+
+
 def contextlib_redirect():
     import contextlib
     return contextlib.redirect_stdout(io.StringIO())

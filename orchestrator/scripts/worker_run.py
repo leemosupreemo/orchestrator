@@ -814,10 +814,10 @@ def change_approach(job_path: Path, job: dict, issue_number, *, kind: str, reaso
     strategy-pivot allowance. True when a new approach was started (the caller returns); False when the allowance is used
     up: the job is then stopped incomplete with an explanation, and nothing retries it automatically."""
     from orchestrator import experience_loop, rabbit_hole
-    from common import can_attempt_correction, record_stagnation, start_correction_attempt
+    from common import can_initiate_recovery, record_stagnation, start_correction_attempt
     job["rabbit_hole_kind"] = kind
     record_stagnation(job, kind=kind, reason=reason, attempted=attempted, files=files)
-    can_pivot, _why = can_attempt_correction(job, kind="strategy_pivot")
+    can_pivot, _why = can_initiate_recovery(job)
     if can_pivot:
         start_correction_attempt(job, kind="strategy_pivot", **baseline)
         job["correction_budget"]["strategy_pivot_used"] = True   # this change of approach is the one allowed

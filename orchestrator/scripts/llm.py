@@ -1867,7 +1867,11 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     elif model.startswith("gemini-3.1") or model.startswith("gpt-5.5") or model.startswith("claude-opus") or "qwen" in model.lower():
         thinking_label = "Thinking: Deep Reasoning model active"
     indicator = ProgressIndicator(label=thinking_label, hint="Ctrl-C to cancel")
-    detector = LoopTroubleDetector(start_time=start_wall)
+    def _code_state() -> str | None:
+        from orchestrator import builder_check
+        return builder_check.tree_fingerprint(Path(cwd), content=True)
+
+    detector = LoopTroubleDetector(start_time=start_wall, fingerprint=_code_state if cwd else None)
     stderr_noise = [
         "Ripgrep is not available",
         "MCP issues detected",

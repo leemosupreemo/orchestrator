@@ -903,7 +903,7 @@ def analyze_debug_loop_convergence(
         if isinstance(t.get("files_touched"), list) and t.get("files_touched")
     ]
     file_churn_detected = False
-    if not oscillation_detected and len(touched_sets) >= 3 and failing_tests_delta >= 0:
+    if not oscillation_detected and len(touched_sets) >= 3 and not improving:
         if touched_sets[-1] == touched_sets[-2] == touched_sets[-3]:
             file_churn_detected = True
             oscillation_detected = True
@@ -1075,6 +1075,15 @@ def stable_finding_key(text: str, explicit_id: str | None = None) -> str:
 
 
 MAX_STAGNATIONS = 6
+
+
+def can_initiate_recovery(job: dict[str, Any]) -> tuple[bool, str]:
+    """Whether work that stopped making progress may be given a different approach. Unlike carrying on with a recovery
+    already authorized (`can_attempt_correction`), this starts another one, so the single allowance must still be unused
+    even while a correction attempt is active."""
+    if _correction_budget(job).get("strategy_pivot_used"):
+        return False, "The one change of approach has already been used."
+    return can_attempt_correction(job, kind="strategy_pivot")
 
 
 def record_stagnation(job: dict[str, Any], *, kind: str, reason: str, attempted: list[str] | None = None,
@@ -1289,7 +1298,11 @@ def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation")
             return True, "verification_retry"
         return False, "Verification retry budget already used."
     if isinstance(cb.get("active_attempt"), dict):
-        # An already-authorized logical attempt is in flight across stages/resumes.
+        # An already-authorized logical attempt is in flight across stages/resumes. Carrying on with it is not a new
+        # recovery: starting another change of approach is, and the one allowance is spent once taken.
+        if kind in ("strategy_pivot", "debug_pivot") and cb.get("strategy_pivot_used") \
+                and kind not in (cb["active_attempt"].get("stages") or []):
+            return False, "The one change of approach has already been used."
         return True, "active_attempt"
     total = int(cb.get("total_attempts") or 0)
     if total >= 3:
@@ -3877,7 +3890,14 @@ class LoopTroubleDetector:
     Emits clean, formatted notifications advising the user when they may want to abort.
     """
 
-    def __init__(self, start_time: float | None = None):
+    # Edits to one file, each after a failing check with nothing better since, before it reads as churn.
+    CHURN_EDITS = 4
+    REVERTS = 2
+
+    def __init__(self, start_time: float | None = None, fingerprint: Callable[[], str | None] | None = None):
+        """`fingerprint` reads the workspace's content state (builder_check.tree_fingerprint(root, content=True)); with it an
+        edit is judged by what it did to the code, without it every edit is taken as new work."""
+        self._fingerprint = fingerprint
         self.start_time = start_time if start_time is not None else time.monotonic()
         self.last_output_time = self.start_time
         self.last_notice_time: dict[str, float] = {}
@@ -3897,6 +3917,14 @@ class LoopTroubleDetector:
         self._results_seen = False                        # whether this stream reports results at all (Codex does)
         self._last_run_ok: dict[str, bool] = {}
         self._last_failure_count: int | None = None
+        self._settled: str | None = None            # the code state after the last edit took effect
+        self._seen_states: list[str] = []           # every state the code has been in this attempt
+        self._pending_edit: str | None = None       # an edit whose effect hasn't been looked at yet
+        self._reverts = 0
+        self._failing_evidence = False              # a check has failed since the outcome last improved
+        self._edits_without_gain: dict[str, int] = {}
+        self._files_read: set[str] = set()
+        self._evidence_attempted: list[str] = []
 
     def reset(self, start_time: float | None = None) -> None:
         self.start_time = start_time if start_time is not None else time.monotonic()
@@ -3914,6 +3942,14 @@ class LoopTroubleDetector:
         self._results_seen = False
         self._last_run_ok.clear()
         self._last_failure_count = None
+        self._settled = None
+        self._seen_states.clear()
+        self._pending_edit = None
+        self._reverts = 0
+        self._failing_evidence = False
+        self._edits_without_gain.clear()
+        self._files_read.clear()
+        self._evidence_attempted = []
 
     def should_stop_rabbit_hole(self) -> str | None:
         """Return a non-empty reason when the agent is repeating equivalent work with nothing changing, severe enough to abort."""
@@ -3928,8 +3964,9 @@ class LoopTroubleDetector:
         """What a stopped rabbit hole looked like: why, and the operations repeated, for the next attempt's handoff."""
         if not self.rabbit_hole_reason:
             return None
-        attempted = list(dict.fromkeys(
-            f"{'ran' if kind == 'run' else 'read'} {target}" for kind, target in self.recent_ops
+        verbs = {"run": "ran", "edit": "edited"}
+        attempted = self._evidence_attempted or list(dict.fromkeys(
+            f"{verbs.get(kind, 'read')} {target}" for kind, target in self.recent_ops
         ))
         return {"reason": self.rabbit_hole_reason, "attempted": attempted[-6:]}
 
@@ -3947,6 +3984,72 @@ class LoopTroubleDetector:
     def _changed_workspace(self) -> None:
         self._progress()
 
+    def _improved(self) -> None:
+        """An outcome got better (a failure resolved, fewer failing tests): the strongest evidence of progress, which
+        also forgives the edits and reverts that came before it."""
+        self._progress()
+        self._failing_evidence = False
+        self._edits_without_gain.clear()
+        self._reverts = 0
+
+    def _flag(self, reason: str, attempted: list[str] | None = None) -> None:
+        if not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = reason
+            self._evidence_attempted = list(attempted or [])
+
+    def _look_at_code(self) -> str | None:
+        if not self._fingerprint:
+            return None
+        try:
+            return self._fingerprint()
+        except Exception:
+            return None
+
+    def _on_edit(self, target: str, current_time: float) -> list[str]:
+        """An edit is not progress by itself: what it did to the code is looked at once the next step starts."""
+        notices = self._settle_edit(current_time)
+        if self._fingerprint and self._settled is None:
+            self._settled = self._look_at_code()   # the state this edit starts from
+            if self._settled:
+                self._seen_states.append(self._settled)
+        self._pending_edit = target
+        if not self._fingerprint:
+            notices += self._settle_edit(current_time)
+        return notices
+
+    def _settle_edit(self, current_time: float) -> list[str]:
+        target, self._pending_edit = self._pending_edit, None
+        if target is None:
+            return []
+        state = "new"
+        if self._fingerprint:
+            now = self._look_at_code()
+            if now is not None:
+                if now == self._settled:
+                    state = "same"      # the edit changed nothing
+                elif now in self._seen_states:
+                    state = "revert"    # the code is back in a state it was already in
+                self._settled = now
+                if now not in self._seen_states:
+                    self._seen_states.append(now)
+                    del self._seen_states[:-32]
+        notices: list[str] = []
+        if state == "new":
+            self._progress()
+        elif state == "same":
+            notices += self._count_op("edit", target, current_time)
+        else:
+            self._reverts += 1
+            notices += self._count_op("edit", target, current_time)
+            if self._reverts >= self.REVERTS:
+                self._flag(f"edit/revert cycle: the code went back to an earlier state {self._reverts}x (latest edit to '{target}')",
+                           [f"edited {target} back to an earlier state"])
+        if state != "same" and self._failing_evidence:
+            count = self._edits_without_gain[target] = self._edits_without_gain.get(target, 0) + 1
+            if count >= self.CHURN_EDITS:
+                self._flag(f"repeated edits to '{target}' ({count}x) without the failing check improving",
+                           [f"edited {target} {count}x while checks kept failing"])
+        return notices
     def _should_notify(self, key: str, cooldown: float = 45.0, now: float | None = None) -> bool:
         current_time = now if now is not None else time.monotonic()
         last = self.last_notice_time.get(key, 0.0)
@@ -4008,7 +4111,9 @@ class LoopTroubleDetector:
             else:
                 notices.extend(self._count_op("run", run["target"], current_time))
             if ok and self._last_run_ok.get(run["target"]) is False:
-                self._progress()   # it failed before and passes now: a resolved failure
+                self._improved()   # it failed before and passes now: a resolved failure
+            elif not ok:
+                self._failing_evidence = True
             self._last_run_ok[run["target"]] = ok
             if ok and run["mutates"]:
                 self._changed_workspace()
@@ -4016,13 +4121,16 @@ class LoopTroubleDetector:
         if (m := self._FAILURES_RE.search(clean)):
             count = int(next(g for g in m.groups() if g is not None))
             if self._last_failure_count is not None and count < self._last_failure_count:
-                self._progress()   # fewer failing tests than before
+                self._improved()   # fewer failing tests than before
+            elif count:
+                self._failing_evidence = True
             self._last_failure_count = count
 
         # 3. Detect Tool Calls & Repetitive Action Loops
         step_label = extract_step_from_line(clean)
         if step_label:
             self.step_count += 1
+            notices.extend(self._settle_edit(current_time))   # the previous edit has taken effect by now
             target = self._extract_tool_target(clean, step_label)
             if target:
                 if step_label.startswith("Running: "):
@@ -4034,8 +4142,11 @@ class LoopTroubleDetector:
                     if not self._results_seen:   # this stream has shown no results: the start is all there is to go on
                         notices.extend(self._count_op("run", target, current_time))
                 elif self._is_edit(step_label, clean):
-                    self._changed_workspace()   # an edit changes what every later read or run will see
+                    notices.extend(self._on_edit(target, current_time))
                 else:
+                    if target not in self._files_read:
+                        self._files_read.add(target)
+                        self._edits_without_gain.clear()   # looking at something new is new evidence
                     notices.extend(self._count_op("read", target, current_time))
 
             # Check step milestones (15, 25, 40, 60, 80, 100)

@@ -48,9 +48,15 @@ def is_ignored_tool_path(path: str) -> bool:
     return any(norm.startswith(prefix) or norm == prefix.rstrip("/") for prefix in _IGNORED)
 
 
-def tree_fingerprint(root: Path) -> str | None:
+CONTENT_HASH_LIMIT = 1_000_000
+
+
+def tree_fingerprint(root: Path, *, content: bool = False) -> str | None:
     """A hash of every changed or untracked path (git status) with its size and modification time. It moves when the builder edits
-    a file that was already modified, which the status line alone would not show. None when git can't say."""
+    a file that was already modified, which the status line alone would not show. None when git can't say.
+
+    With `content`, the files' bytes replace the modification time, so the same code written back later has the same
+    fingerprint: how an edit that undoes an earlier one is told from new work."""
     try:
         status = subprocess.run(["git", "status", "--porcelain=v1", "-uall"], cwd=root, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -63,8 +69,13 @@ def tree_fingerprint(root: Path) -> str | None:
         if not path or path.startswith(_IGNORED):
             continue
         try:
-            info = (Path(root) / path).stat()
-            digest.update(f"{line}|{info.st_size}|{info.st_mtime_ns}\n".encode())
+            target = Path(root) / path
+            info = target.stat()
+            if content:
+                body = target.read_bytes() if info.st_size <= CONTENT_HASH_LIMIT else f"{info.st_size}".encode()
+                digest.update(f"{line}|".encode() + body + b"\n")
+            else:
+                digest.update(f"{line}|{info.st_size}|{info.st_mtime_ns}\n".encode())
         except OSError:
             digest.update(f"{line}|gone\n".encode())
     return digest.hexdigest()
