@@ -161,7 +161,8 @@ def evaluate(added: Added, defined_elsewhere: Callable[[str], list[str]], mentio
                     ex_name, ex_path = similar[0]
                     findings.append(_finding(
                         "parallel_helper", "medium", f"`{name}` resembles existing `{ex_name}`",
-                        f"Similar helper `{ex_name}` already exists in {ex_path}. Reuse, extend, or replace it rather than keeping a parallel helper.",
+                        f"`{ex_name}` in {ex_path} has a similar name, which doesn't show they do the same thing. If they do, reuse or "
+                        "extend it; if this replaces it, remove the old one and update its callers rather than keeping both.",
                         path, n, name,
                     ))
                 elif not decorated and mentions(name) <= 1:

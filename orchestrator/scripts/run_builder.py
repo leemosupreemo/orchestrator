@@ -314,6 +314,7 @@ If you are unsure between two valid approaches, pick the safest, most convention
             except Exception:
                 reuse_found = []
             reuse_context = reuse_brief.prompt_block(reuse_found, ROOT, likely_files)
+        reuse_context += reuse_brief.simplicity_block("builder", job)   # how to choose between reusing, extending, replacing and adding
         try:
             from orchestrator import experience_loop
             lessons_block = experience_loop.relevant_lessons_block(

@@ -285,5 +285,78 @@ class JobCruftTests(unittest.TestCase):
         self.assertIn("src/recovery.py", parallel[0]["detail"])
 
 
+class ReplacementVersusParallelTests(unittest.TestCase):
+    """A helper the change replaced is not a parallel implementation; one it left in place beside the new one is."""
+
+    def sh(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.root, check=True,
+                       capture_output=True)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.sh("init", "-q", "-b", "main")
+        (self.root / "src").mkdir()
+        (self.root / "src" / "recovery.py").write_text("def recover_interrupted_job(job_id):\n    return job_id\n")
+        (self.root / "src" / "caller.py").write_text("from recovery import recover_interrupted_job\n\nrecover_interrupted_job('1')\n")
+        self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", "base")
+        self.sh("checkout", "-q", "-b", "ai/change")
+        self.job = {"title": "x", "branch": "ai/change", "base_branch": "main"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def commit(self):
+        self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", "change")
+
+    def findings(self, kind):
+        from orchestrator.web import server
+        return [f for f in server.job_cruft(self.root, self.job)["findings"] if f["kind"] == kind]
+
+    def test_replacing_a_helper_and_updating_its_callers_is_not_a_parallel_implementation(self):
+        (self.root / "src" / "recovery.py").write_text("def recover_job_interrupted(job_id):\n    return str(job_id)\n")
+        (self.root / "src" / "caller.py").write_text("from recovery import recover_job_interrupted\n\nrecover_job_interrupted('1')\n")
+        self.commit()
+        self.assertEqual(self.findings("parallel_helper"), [])
+        self.assertEqual(self.findings("duplicate"), [])
+
+    def test_a_helper_moved_to_another_file_is_a_replacement_too(self):
+        (self.root / "src" / "recovery.py").unlink()
+        (self.root / "src" / "jobs.py").write_text("def recover_job_interrupted(job_id):\n    return job_id\n")
+        (self.root / "src" / "caller.py").write_text("from jobs import recover_job_interrupted\n\nrecover_job_interrupted('1')\n")
+        self.commit()
+        self.assertEqual(self.findings("parallel_helper"), [])
+
+    def test_keeping_the_old_helper_beside_the_new_one_is_still_flagged_with_guidance(self):
+        (self.root / "src" / "jobs.py").write_text("def recover_job_interrupted(job_id):\n    return job_id\n")
+        (self.root / "src" / "caller.py").write_text("from jobs import recover_job_interrupted\n\nrecover_job_interrupted('1')\n")
+        self.commit()
+        found = self.findings("parallel_helper")
+        self.assertEqual(len(found), 1)
+        self.assertIn("doesn't show they do the same thing", found[0]["detail"])
+        self.assertIn("remove the old one and update its callers", found[0]["detail"])
+
+    def test_a_necessary_new_abstraction_with_nothing_like_it_is_left_alone(self):
+        (self.root / "src" / "retry_policy.py").write_text("class RetryPolicy:\n    pass\n\n\ndef schedule_backoff_delay(attempt):\n    return attempt * 2\n")
+        (self.root / "src" / "caller.py").write_text("from retry_policy import RetryPolicy, schedule_backoff_delay\n\nRetryPolicy()\nschedule_backoff_delay(1)\n")
+        self.commit()
+        from orchestrator.web import server
+        self.assertTrue(server.job_cruft(self.root, self.job)["clear"])
+
+    def test_the_gate_reports_a_retained_parallel_helper_as_duplication_that_does_not_block(self):
+        from orchestrator import quality_gate
+        (self.root / "src" / "jobs.py").write_text("def recover_job_interrupted(job_id):\n    return job_id\n")
+        self.commit()
+        repo = quality_gate.Repo(self.root)
+        result = quality_gate.cruft_result(repo, "main", "ai/change")
+        gate = quality_gate.cruft_findings(result)
+        parallel = [f for f in gate if f["kind"] == "parallel_helper"]
+        self.assertEqual([(f["dimension"], f["status"], f["severity"]) for f in parallel], [("duplication", "new", "medium")])
+        self.assertIn("if the new one replaces it, remove the old one", parallel[0]["remediation"])
+        self.assertEqual(quality_gate._verdict(gate, [])["blocking"], [])   # name similarity is a hint, never a block
+
+
 if __name__ == "__main__":
     unittest.main()

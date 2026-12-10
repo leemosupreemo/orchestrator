@@ -465,6 +465,101 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
                 os.environ.update(old_env)
 
 
+class SimplicityInPlanningTests(unittest.TestCase):
+    """The real planner and architect-review prompts of a job, with a repository that already has similar code."""
+
+    def plan_a_leaderboard(self, likely_files):
+        """Run new_job.main with fake models; (planner prompts, verifier prompts)."""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
+            root = Path(tmp)
+            old_env, old_modules = os.environ.copy(), dict(sys.modules)
+            try:
+                os.environ.update(ORCHESTRATOR_PROJECT_ROOT=str(root), ORCHESTRATOR_RUNTIME_DIR=".orchestrator",
+                                  ORCHESTRATOR_USER_STATE_DIR=state_tmp)
+                subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
+                (root / "README.md").write_text("# Test")
+                (root / "src").mkdir()
+                (root / "src" / "scoring.py").write_text("def charge_saved_card(card):\n    return card\n")
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                    del sys.modules[mod]
+                from orchestrator import cli
+                cli.main(["init", "--root", str(root), "--project-name", "Test", "--base-branch", "main"])
+                for mod in [m for m in sys.modules if m.startswith("orchestrator") or m in ("common", "new_job")]:
+                    del sys.modules[mod]
+                from orchestrator.scripts import common, new_job
+
+                def make_paths(job_id: str):
+                    jdir, odir = root / ".orchestrator" / "jobs", root / ".orchestrator" / "output" / job_id
+                    jdir.mkdir(parents=True, exist_ok=True)
+                    odir.mkdir(parents=True, exist_ok=True)
+                    return common.JobPaths(job_file=jdir / f"{job_id}.json", brief_file=odir / "brief.md", output_dir=odir)
+
+                replies = [
+                    json.dumps({"pass": "spec", "title": "[Leaderboard] Photo Mode Slice 1", "intent": "Show top 10 photo scores",
+                                "functional_requirements": [{"text": "Display top 10 photo scores", "provenance": "explicit", "source": "user_prompt"}],
+                                "acceptance_criteria": [{"text": "Top 10 scores render in descending order", "provenance": "explicit", "source": "user_prompt"}],
+                                "decisions": [{"question": "Which loading state style should be used?", "proposed_default": "Use existing skeleton loader",
+                                               "confidence": "low", "impact": "low", "reversibility": "easy", "resolvable_by": "default_assumption"}],
+                                "stories": [{"id": "story-1", "title": "Top 10 scores list", "summary": "Show top 10 scores", "slice": "MVP",
+                                             "acceptance_criteria": ["Top 10 scores render in descending order"]},
+                                            {"id": "story-2", "title": "Friends filter", "summary": "Filter by friends", "slice": "Next",
+                                             "acceptance_criteria": ["Friends tab filters list"]}],
+                                "ready_story_id": "story-1"}),
+                    json.dumps({"title": "[Leaderboard] Photo Mode Slice 1", "summary": "Show top 10 photo scores",
+                                "tasks": [{"title": "Render top 10 photo scores on leaderboard screen", "description": "Query top 10 scores and render list",
+                                           "acceptance_criteria": ["Top 10 scores render in descending order"],
+                                           "likely_files": likely_files, "tests": ["test_top_10_scores"], "complexity": "small",
+                                           "creates": [f for f in likely_files if f != "src/scoring.py"]}],
+                                "test_cases": [{"title": "Top 10 scores render descending", "type": "unit", "expected": "10 scores sorted descending",
+                                                "covers": ["Top 10 scores render in descending order"], "tests": ["test_top_10_scores"]}]}),
+                ]
+                planner_prompts, verifier_prompts = [], []
+
+                def fake(model, prompt, *a, **k):
+                    if k.get("role") == "verifier":
+                        verifier_prompts.append(prompt)
+                        return json.dumps({"status": "approved", "comments": "Fits"}), "mock-verifier", "sid-v"
+                    planner_prompts.append(prompt)
+                    return replies[min(len(planner_prompts) - 1, 1)], "mock-model", f"sid-{len(planner_prompts)}"
+
+                with patch.object(new_job, "ROOT", root), patch.object(new_job, "make_job_paths", side_effect=make_paths), \
+                     patch.object(new_job, "run_llm", side_effect=fake), patch("sys.stdin", io.StringIO("")):
+                    new_job.main(["feature", "--summary", "Add a photo leaderboard", "--branch-mode", "manual", "--no-dispatch",
+                                  "--allowed-models", "gemini", "--allowed-machines", "local"])
+                return planner_prompts, verifier_prompts
+            finally:
+                sys.modules.clear()
+                sys.modules.update(old_modules)
+                os.environ.clear()
+                os.environ.update(old_env)
+
+    def test_planners_and_the_architect_review_carry_the_policy_and_the_repository_evidence(self):
+        planner_prompts, verifier_prompts = self.plan_a_leaderboard(["src/payment_gateway.py", "src/feature_flags.py", "package.json"])
+        passes = [p for p in planner_prompts if "### PASS A: LIVING FEATURE SPEC" in p or "### PASS B: EXECUTION PLAN" in p]
+        self.assertEqual(len(passes), 2)
+        for prompt in passes:                     # the planning passes (a targeted JSON patch is not a planning decision)
+            self.assertIn("### SIMPLICITY", prompt)
+            self.assertIn("1. Reuse existing functionality.", prompt)
+            self.assertIn("A *material addition* is", prompt)
+            self.assertIn("An ordinary change inside existing code needs no such sentence", prompt)
+        self.assertGreaterEqual(len(verifier_prompts), 1)
+        review = verifier_prompts[0]
+        self.assertIn("**Unnecessary complexity**", review)
+        self.assertIn("does it already exist in another form?", review)
+        self.assertIn("Raise a `technical_deficiency` only for consequential unnecessary complexity", review)
+        self.assertIn("`optional_improvement` and never blocks an otherwise valid plan", review)
+        self.assertIn("### WHAT THE PLAN ADDS", review)
+        self.assertIn("New dependency or build settings: package.json", review)
+        self.assertIn("New configuration or settings: src/feature_flags.py", review)
+        self.assertIn("New file `src/payment_gateway.py`; nothing with matching names was found", review)
+
+    def test_a_plan_that_changes_existing_code_gets_no_extra_evidence_or_justification_request(self):
+        planner_prompts, verifier_prompts = self.plan_a_leaderboard(["src/scoring.py"])
+        self.assertGreaterEqual(len(planner_prompts), 2)
+        for prompt in planner_prompts + verifier_prompts:   # a small, grounded plan may not even need the architect
+            self.assertNotIn("### WHAT THE PLAN ADDS", prompt)
+
+
 class PlannerBenchmarkEvaluationTests(unittest.TestCase):
     """5-scenario evaluation suite measuring the Adaptive Specification & Planning Pipeline across:
     1) Sparse input

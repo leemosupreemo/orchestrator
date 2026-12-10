@@ -967,7 +967,9 @@ _DEFECT_OR_STANDARD_RE = re.compile(
     r"gate|coupling|duplicate|duplicates|duplication|wrong layer|reimplement|contract|interface|schema|"
     r"atomic|persistence|concurrent|coverage|test|tests|verify|verification|evidence|repair|restore|"
     r"enforce|validate|validation|prevent|breaks|drops|ignores|silently|data loss|untested|false|hang|"
-    r"lacks|without|unsupported|unsafe|unprotected)\b",
+    r"lacks|without|unsupported|unsafe|unprotected|"
+    r"redundant|superseded|source of truth|parallel (?:implementation|state|workflow|store|copy|path)|"
+    r"already (?:exists|decides|handles|owns|implements))\b",
     re.I,
 )
 _STYLISTIC_PREFERENCE_RE = re.compile(

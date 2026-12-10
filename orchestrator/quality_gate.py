@@ -435,6 +435,8 @@ def cruft_findings(cruft: dict[str, Any]) -> list[dict[str, Any]]:
     """cruft_check's findings in the gate's shape. Its checks read only added lines, so everything it says is new."""
     mapping = {"duplicate": ("duplication", "Call the existing definition instead of adding a second."),
                "pasted_block": ("duplication", "Move the repeated code into one function and call it from both places."),
+               "parallel_helper": ("duplication", "Compare what the two do. If they do the same job, reuse or extend the existing one; "
+                                                  "if the new one replaces it, remove the old one and update its callers."),
                "unused": ("dead_code", "Remove it, or wire it in if it was meant to be called."),
                "leftover": ("lint", "Remove it before merging.")}
     out = []
@@ -499,6 +501,9 @@ def cruft_result(repo: Repo, base: str, head: str, accepted: list[str] | None = 
                 continue
             shared = toks & ex_toks
             if len(shared) >= 2 and (len(shared) / min(len(toks), len(ex_toks))) >= 0.75:
+                # A helper the change removed or renamed was replaced, not paralleled: only one still defined after it counts.
+                if ex_path not in defined_at(head, ex_name):
+                    continue
                 matches.append((ex_name, ex_path))
                 if len(matches) >= 3:
                     break

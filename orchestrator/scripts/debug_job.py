@@ -363,7 +363,8 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     # Build prompt
     prompt_template = (PROMPTS_DIR / "debug_agent.md").read_text(encoding="utf-8")
     from orchestrator import prd
-    prompt_template = f"{prompt_template}\n{prd.context_block(ROOT, 'builder')}"
+    from orchestrator import reuse_brief
+    prompt_template = f"{prompt_template}\n{prd.context_block(ROOT, 'builder')}{reuse_brief.simplicity_block('debug', job)}"
     
     # Ingest context
     brief_file = OUTPUT_DIR / job["job_id"] / "brief.md"

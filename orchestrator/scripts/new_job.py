@@ -45,7 +45,7 @@ from orchestrator.run_check import models_machines_can_run
 from manual_run import capture_logs
 import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import architecture, boundaries, prd, project_docs
+from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import living_spec, new_job_form, oversight, plan_edit, risk_engine
 from orchestrator import model_outcomes, plan_size, slice_check
 
@@ -807,7 +807,8 @@ def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: li
     Quick job still starts from the instruction alone."""
     template = (PROMPTS_DIR / "planner_quick.md").read_text(encoding="utf-8")
     context = "\n".join(filter(None, [tc.PLANNER_INSTRUCTIONS, tc.library_index(ROOT), prd.context_block(ROOT),
-                                      architecture.context_block(ROOT, "planner"), project_docs.context_block(ROOT)]))
+                                      architecture.context_block(ROOT, "planner"), project_docs.context_block(ROOT),
+                                      reuse_brief.simplicity_block("planner")]))
     try:
         raw, used, sid = run_llm(planner, f"{template}\n{context}\n\nThe person's request:\n{instructions}\n",
                                  cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type="quick")
@@ -1588,9 +1589,8 @@ def main(args_override: list[str] | None = None) -> None:
             if arch_context:
                 prompt_template = f"{prompt_template}\n{arch_context}"
             # Which module should own this request, what it may depend on, and what already exists (boundaries.py).
-            module_context = boundaries.planning_block(ROOT, raw_input_text)
-            if module_context:
-                prompt_template = f"{prompt_template}\n{module_context}"
+            module_context = boundaries.planning_block(ROOT, raw_input_text) + reuse_brief.simplicity_block("planner", existing_job)
+            prompt_template = f"{prompt_template}\n{module_context}"
             try:
                 from orchestrator import experience_loop
                 lessons_context = experience_loop.relevant_lessons_block(ROOT, query=raw_input_text)
@@ -2053,6 +2053,10 @@ def main(args_override: list[str] | None = None) -> None:
                 verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
                 # the module boundaries for the files this plan names, so the architect can check it puts code in the right place
                 verifier_prompt += boundaries.planning_block(ROOT, raw_input_text, boundaries.plan_files(plan))
+                try:
+                    verifier_prompt += reuse_brief.plan_review_block(ROOT, plan_obj if isinstance(plan_obj, dict) else plan)
+                except Exception:   # evidence for the review, never a reason to skip it
+                    pass
                 if design_context:
                     verifier_prompt = f"{verifier_prompt}\n{design_context}"
                 # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome

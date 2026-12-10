@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from orchestrator import cruft_check
+from orchestrator import cruft_check, scope_check
 
 LIMIT = 8            # suggestions in the prompt: past this it is noise, not help
 PER_FILE = 3         # from any one file, so one big module can't fill the list
@@ -120,3 +120,93 @@ def prompt_block(found: list[dict[str, Any]], root: Path | None = None, likely_f
     if existing:
         lines.append(f"These files the plan names already exist: {', '.join(existing[:8])}. Extend them rather than adding parallel ones.")
     return "<!-- ctx:begin priority=relevant category=reuse_candidates source=reuse_brief -->\n" + "\n".join(lines) + "\n<!-- ctx:end -->\n\n"
+
+
+# ------------------------------------------------------------------------------------------------ the simplicity policy
+# One statement of how to choose between reusing, extending, replacing and adding, for every prompt that decides how
+# something gets built. It is a preference to weigh against the request, never a rule that forces reuse.
+
+SIMPLICITY = """### SIMPLICITY
+Deliver the requested outcome with the simplest sufficiently robust change. Decide from what the repository actually does, not from matching names. Prefer, in order:
+1. Reuse existing functionality.
+2. Extend or modify the implementation that already owns the behavior.
+3. Replace an inadequate implementation: fix it at its source, update its callers, and remove what it supersedes once the replacement is verified.
+4. Create something new only when the options above are insufficient.
+This is a preference, not a rule: don't force reuse that would couple modules across their boundaries, and keep compatibility only for existing consumers, persisted data or supported interfaces. Don't delete behavior just because something else looks similar.
+- Correct the responsible code at its source. Don't layer workarounds, fallbacks or compatibility shims over defective or obsolete logic.
+- Keep one source of truth. Before adding state, configuration or a derived value, find its owner and derive from it. Don't re-implement status, eligibility, validation, configuration, business logic or recovery and routing decisions that already have an owner; unrelated code that merely shares a name is not an owner.
+- In user-facing behavior prefer sensible defaults to settings, the existing controls and flows to new ones, one action per decision, and no internal distinctions the person doesn't care about. Keep optional complexity out of the way, and keep control and accessibility.
+- Simplicity is not a line, file, function or abstraction count: a well-separated module can be simpler than one more responsibility in a large one. Never trade away functionality, tests, security or maintainability for it, and don't clean up or refactor anything the request doesn't touch.
+"""
+
+PLANNING_RULE = """A *material addition* is a new layer or abstraction, a service or dependency, a setting or configuration, persisted state or a second source of truth, a parallel workflow or implementation, or a compatibility layer or fallback. Each one needs a single sentence in the task description or `assumptions` naming the approved requirement or demonstrated engineering need it serves and why extending what exists is not enough. An ordinary change inside existing code needs no such sentence: don't add justification text, a section or a question for it.
+"""
+
+BUILDING_RULE = """If you add a material addition (a new layer or abstraction, dependency, setting, persisted state, parallel implementation, or compatibility fallback) that the plan didn't already justify, say why in your summary. Before you finish, read your own `git diff`: remove additions nothing needs and any code your change superseded.
+"""
+
+CORRECTIVE_RULE = """An earlier attempt at this did not settle it. Don't add another workaround on top of it: reconsider whether the code you keep patching is the right place for the fix, and replace that approach if it is not.
+"""
+
+
+def corrective(job: dict[str, Any] | None) -> bool:
+    """Whether an earlier fix attempt already failed to settle this: a correction whose result was recorded (not one
+    merely started, nor one a provider interrupted), or a second debug iteration."""
+    if not isinstance(job, dict):
+        return False
+    budget = job.get("correction_budget") if isinstance(job.get("correction_budget"), dict) else {}
+    finished = [h for h in budget.get("history") or []
+                if isinstance(h, dict) and not h.get("is_baseline") and not h.get("resource_interrupted")]
+    return bool(finished) or int(job.get("iteration") or 0) >= 2
+
+
+def simplicity_block(role: str, job: dict[str, Any] | None = None) -> str:
+    """The policy for a prompt. `role`: "planner" (adds when a material addition needs its sentence), "builder" (adds the
+    self-review of the diff), or "debug"; a job already being corrected is also told not to pile on workarounds."""
+    body = SIMPLICITY
+    if role == "planner":
+        body += PLANNING_RULE
+    else:
+        body += BUILDING_RULE
+    if role != "planner" and corrective(job):
+        body += CORRECTIVE_RULE
+    return f"\n\n<!-- ctx:begin priority=relevant category=simplicity source=reuse_brief -->\n{body}<!-- ctx:end -->\n\n"
+
+
+CONFIG_WORDS = {"config", "configuration", "setting", "settings", "option", "options", "flag", "flags", "preference", "preferences"}
+MIN_SHARED = 2   # words a new file's task and an existing definition's name must share before it is offered as already there
+
+
+def plan_review_block(root: Path, plan: dict[str, Any] | None, defs: list[Definition] | None = None) -> str:
+    """What the repository says about the plan's additions, for the plan review: the files the plan creates that look like
+    code the project already has, new dependency or configuration files, and nothing at all for a change inside existing
+    files. It is evidence to weigh, not a verdict: matching words are not matching behavior."""
+    from orchestrator import boundaries
+    plan = plan if isinstance(plan, dict) else {}
+    planned = boundaries.plan_files(plan)
+    new_files = [p for p in planned if not (root / p).is_file() and not scope_check._is_test(p) and not scope_check._ignored(p)]
+    if not new_files:
+        return ""
+    tasks = [t for t in plan.get("tasks") or [] if isinstance(t, dict)]
+    lines: list[str] = []
+    manifests = [p for p in new_files if Path(p).name in scope_check.MANIFESTS]
+    configs = [p for p in new_files if set(re.split(r"[^a-z]+", Path(p).stem.lower())) & CONFIG_WORDS]
+    if manifests:
+        lines.append(f"- New dependency or build settings: {', '.join(manifests[:4])}")
+    if configs:
+        lines.append(f"- New configuration or settings: {', '.join(configs[:4])}")
+    if defs is None:
+        defs = index(root)
+    for path in new_files:
+        text = " ".join(f"{t.get('title') or ''} {t.get('description') or ''}" for t in tasks
+                        if path in [str(f) for f in t.get("likely_files") or []]) or str(plan.get("summary") or "")
+        wanted = tokens(f"{Path(path).stem} {text}")
+        near = [d for d in defs if d[0] != path and len(tokens(d[2]) & wanted) >= MIN_SHARED]
+        near.sort(key=lambda d: -len(tokens(d[2]) & wanted))
+        if near:
+            lines.append(f"- New file `{path}`; the project already has " + ", ".join(f"`{n}` ({p}:{ln})" for p, ln, n in near[:3]))
+        else:
+            lines.append(f"- New file `{path}`; nothing with matching names was found")
+    return ("\n\n<!-- ctx:begin priority=relevant category=plan_additions source=reuse_brief -->\n### WHAT THE PLAN ADDS\n"
+            "Found by matching words against the project's own definitions: a hint to read the code, not proof that anything "
+            "duplicates it.\n" + "\n".join(lines[:12]) + "\n<!-- ctx:end -->\n\n")

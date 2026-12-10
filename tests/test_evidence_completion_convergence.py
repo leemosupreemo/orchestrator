@@ -1044,5 +1044,57 @@ Request changes
         self.assertFalse(unchanged["progressed"])
 
 
+class SimplicityFindingsUseTheExistingMaterialityPolicyTests(unittest.TestCase):
+    """Complexity found in the plan review follows the same rules as every other finding: consequential ones are corrected
+    (within the shared budget), preferences never start another round."""
+
+    def verdict(self, findings, **extra):
+        from orchestrator.scripts import new_job
+        return new_job.normalize_verification({"status": "concerns", "comments": "Complexity review.", "suggested_additions": [],
+                                               "risks_identified": [], "findings": findings, **extra}, "test-verifier")
+
+    def test_a_second_source_of_truth_is_a_material_finding_that_reaches_the_replan(self):
+        from orchestrator.scripts import new_job
+        found = self.verdict([{"id": "SIMP-1", "kind": "technical_deficiency",
+                               "summary": "The plan persists job eligibility in a new `eligible` field; orchestrator/eligibility.py already decides it"}])
+        self.assertEqual(found["status"], "concerns")
+        self.assertEqual(len(new_job.architect_material_keys(found)), 1)
+        feedback = new_job.format_architect_feedback(found)
+        self.assertIn("Material Blocking Findings", feedback)
+        self.assertIn("orchestrator/eligibility.py already decides it", feedback)
+
+    def test_an_optional_simplification_neither_blocks_the_plan_nor_starts_a_corrective_round(self):
+        from orchestrator.scripts import new_job
+        found = self.verdict([{"id": "SIMP-2", "kind": "optional_improvement", "summary": "A helper could be inlined"},
+                              {"id": "SIMP-3", "kind": "nonblocking_concern", "summary": "Two similar names for one concept"}],
+                             optional_improvements=["Inline the one-use helper"])
+        self.assertEqual(found["status"], "approved")           # the loop only revises on rejected/concerns
+        self.assertEqual(new_job.architect_material_keys(found), [])
+        self.assertNotIn("Material Blocking Findings", new_job.format_architect_feedback(found))
+
+    def test_a_necessary_new_dependency_with_a_stated_need_is_not_a_finding_at_all(self):
+        found = self.verdict([], status="approved", comments="The new parser dependency serves R-2; nothing existing parses this format.")
+        self.assertEqual(found["status"], "approved")
+
+    def test_complexity_findings_spend_the_shared_correction_budget_like_any_other(self):
+        import common
+        from orchestrator.scripts import new_job
+        first = self.verdict([{"id": "SIMP-1", "kind": "technical_deficiency", "summary": "A parallel settings store duplicates config.json handling"}])
+        budget = {}
+        common.start_correction_attempt(budget, kind="replan", blocking_ids=new_job.architect_material_keys(first))
+        unchanged = new_job.evaluate_architect_revision_progress(budget, first, first, plan_changed=False)
+        self.assertFalse(unchanged["progressed"])               # asking again without removing the duplicate is not progress
+
+    def test_consequential_complexity_is_material_and_taste_is_not(self):
+        import common
+        for text in ("The plan adds a second source of truth for eligibility that orchestrator/rabbit_hole.py already decides",
+                     "A parallel implementation of the retry routing duplicates recovery decisions",
+                     "The new compatibility wrapper is redundant for this feature",
+                     "The superseded loader is kept beside its replacement"):
+            self.assertEqual(common.classify_finding_materiality(text), "material", text)
+        for text in ("Consider extracting this block for clarity", "Prefer a shorter name for readability", "Tidy the docstring wording"):
+            self.assertEqual(common.classify_finding_materiality(text), "stylistic", text)
+
+
 if __name__ == "__main__":
     unittest.main()

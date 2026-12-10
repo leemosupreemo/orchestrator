@@ -85,6 +85,12 @@ For rabbit-hole detection and recovery (progress-aware loop detection, edit/reve
 python3 -m unittest tests.test_rabbit_hole tests.test_worker_run tests.test_corrective_routing tests.test_evidence_completion_convergence
 ```
 
+For simplicity-first planning and implementation (the shared policy in planner, builder, debug and architect prompts, plan-review evidence, replacement versus parallel-helper findings, and the materiality of complexity findings), run:
+
+```bash
+python3 -m unittest tests.test_reuse_brief tests.test_cruft_check tests.test_quality_gate tests.test_adaptive_planning tests.test_evidence_completion_convergence
+```
+
 For decision risk rules, planning gates, and the job page's Plan notes, run the focused planning suite:
 
 ```bash
