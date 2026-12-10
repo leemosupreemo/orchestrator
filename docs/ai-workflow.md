@@ -10,6 +10,28 @@ Recommended flow:
 4. Review generated branches and pull requests before merging.
 5. Keep generated `.orchestrator/jobs/`, `logs/`, `output/`, and `state/` files out of Git.
 
+## AI reliability and quality safeguards
+
+The nine safeguards below work together in the existing job lifecycle. This is a navigation and validation index, not a new workflow or a second set of policies. The implementation details are in [LLM Call & Prompt Efficiency Guardrails](#llm-call--prompt-efficiency-guardrails), [Job recovery](job-recovery.md), and [Architecture](architecture.md). The [test matrix](test-matrix.md) describes the regression scenarios; [Build and test commands](build-test-commands.md) lists how to run them.
+
+| Safeguard | Intended behavior | Primary implementation | Regression coverage |
+| --- | --- | --- | --- |
+| 1. Context prioritization and budgeting | Protect essential intent, constraints and evidence; trim optional context for the actual model, including fallback and correction. | `scripts/llm.py`, `ollama_api.py` | TC-ADAPT-16; `test_context_budgeting.py` |
+| 2. Original intent preservation | Keep the original request immutable; separate interpretation, clarifications and approved amendments; preserve effective intent through replanning, parts and final checks. | `living_spec.py`, `scripts/new_job.py`, `scripts/run_builder.py`, `scripts/final_check.py` | TC-ADAPT-20; `test_intent_preservation.py` |
+| 3. Verification integrity | Require current evidence appropriate to mandatory requirements; do not count skipped checks, unrelated tests or unverified parts as complete. | `acceptance.py`, `oversight.py`, `scripts/review_ready.py`, `scripts/final_check.py` | TC-ADAPT-17; `test_evidence_completion_convergence.py` |
+| 4. Completion judgment and review convergence | Stop when mandatory outcomes are verified and no material blockers remain; bound corrective work and distinguish missing evidence from optional improvements. | `scripts/common.py`, `scripts/new_job.py`, `scripts/review_ready.py`, `scripts/worker_run.py` | TC-ADAPT-18; `test_evidence_completion_convergence.py`, `test_worker_run.py` |
+| 5. Grounded contextual discovery | Distinguish discovery hints and attempted reads from successful current inspection; check affected callers and reuse candidates; carry unresolved material assumptions into the builder. | `living_spec.py`, `reuse_brief.py`, `scripts/llm.py`, `scripts/new_job.py` | TC-ADAPT-21; `test_context_grounding.py` |
+| 6. Rabbit-hole detection and recovery | Detect repeated unproductive operations, edit/revert cycles and material scope growth; preserve valid work and use one bounded strategy pivot, not endless retries. | `rabbit_hole.py`, `scripts/common.py`, `scripts/worker_run.py`, `builder_check.py` | TC-ADAPT-22; `test_rabbit_hole.py`, `test_corrective_routing.py` |
+| 7. Simplicity-first planning | Prefer reuse, modification, replacement, then creation; justify material additions, preserve one source of truth, and distinguish necessary complexity from unnecessary duplication. | `reuse_brief.py`, `cruft_check.py`, `quality_gate.py`, planner/builder/reviewer prompts | TC-ADAPT-23; `test_reuse_brief.py`, `test_cruft_check.py`, `test_quality_gate.py`, `test_adaptive_planning.py` |
+| 8. Contextual UX evaluation | Consider the surrounding screen and interaction, match design conventions, capture comparable states where feasible, and correct only material findings supported by current evidence. | `ux_review.py`, `design_system.py`, `scripts/ux_review_run.py`, `scripts/review_ready.py` | TC-ADAPT-24; `test_ux_review.py`, `test_design_system.py` |
+| 9. Learning from unsuccessful jobs | Retain bounded, relevant observations and evidence-backed remedies; distinguish recovery from a known remedy, merge safely across machines, and measure recurrence. | `experience_loop.py`, `job_sync.py`, `model_stats.py`, `execution_measures.py` | TC-ADAPT-19; `test_experience_loop_lessons.py`, `test_job_sync.py`, `test_model_stats.py`, `test_execution_measures.py` |
+
+Implementation paths are relative to `orchestrator/`; test modules are under `tests/`. Provider-specific inspection, lexical matching, materiality classification, visual capture and lesson identity are bounded heuristics, not guarantees of understanding or successful execution. Optional evidence may be unavailable; required verification must still fail closed. These safeguards do not authorize scope changes or replace user approval for material decisions.
+
+### Evaluating effectiveness
+
+Use the existing Activity measures and representative real jobs (localized fixes, feature work, UI changes and integrated multi-part outcomes) to assess first-pass verified completion, corrections and interventions per verified outcome, recurrence, rework and time to verification. Where usage and diff evidence are available, also inspect AI usage per verified outcome and unnecessary code growth; these are evaluation goals, not claims that every metric is already instrumented. Compare like-for-like jobs, report sample size and missing data, and do not infer that the safeguards caused an improvement from an observational trend. Run applicable regression tests before claiming validation. Prefer fixing demonstrated material failures over introducing additional orchestration stages.
+
 ## Adaptive Specification & Planning Workflow
 
 ### Intake: the New job page
