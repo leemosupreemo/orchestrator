@@ -146,10 +146,14 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
     comments = payload.get("comments")
     if status not in VERIFICATION_STATUSES or not isinstance(comments, str):
         return None
+    from common import classify_finding_materiality, stable_finding_key
+
     raw_findings = payload.get("findings")
-    structured_findings: list[dict[str, str]] = []
+    structured_findings: list[dict[str, Any]] = []
     nonblocking_findings: list[str] = []
-    material_findings: list[dict[str, str]] = []
+    material_findings: list[dict[str, Any]] = []
+    unsupported_findings: list[str] = []
+    optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
     valid_kinds = (
         "technical_deficiency",
         "missing_evidence",
@@ -166,28 +170,90 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                     kind = "technical_deficiency"
                 fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
                 summary_txt = str(item.get("summary") or "").strip()[:280]
-                rec = {"id": fid, "kind": kind, "summary": summary_txt}
-                structured_findings.append(rec)
+                rec: dict[str, Any] = {"id": fid, "kind": kind, "summary": summary_txt}
                 if kind in ("nonblocking_concern", "optional_improvement"):
                     nonblocking_findings.append(summary_txt)
-                else:
+                    structured_findings.append(rec)
+                    continue
+                if kind in ("human_decision", "external_prerequisite"):
                     material_findings.append(rec)
-    suggested_additions = _list_items(payload.get("suggested_additions"))
-    risks_identified = _list_items(payload.get("risks_identified"))
-    optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
-    # Feasible plans with only optional/nonblocking notes should proceed without triggering replanning cycles.
+                    structured_findings.append(rec)
+                    continue
+                mat = classify_finding_materiality(summary_txt, structured=item)
+                if mat == "stylistic":
+                    rec["kind"] = "optional_improvement"
+                    if summary_txt not in optional_improvements:
+                        optional_improvements.append(summary_txt)
+                    nonblocking_findings.append(summary_txt)
+                elif mat == "unsupported":
+                    rec["kind"] = "missing_evidence"
+                    rec["unsupported_claim"] = True
+                    unsupported_findings.append(summary_txt)
+                else:
+                    rec["stable_key"] = stable_finding_key(summary_txt, fid)
+                    material_findings.append(rec)
+                structured_findings.append(rec)
+
+    raw_additions = _list_items(payload.get("suggested_additions"))
+    raw_risks = _list_items(payload.get("risks_identified"))
+    suggested_additions: list[str] = []
+    for add in raw_additions:
+        mat = classify_finding_materiality(add)
+        if mat == "stylistic":
+            if add not in optional_improvements:
+                optional_improvements.append(add)
+        elif mat == "unsupported":
+            unsupported_findings.append(add)
+        else:
+            suggested_additions.append(add)
+    risks_identified: list[str] = []
+    for risk in raw_risks:
+        mat = classify_finding_materiality(risk)
+        if mat == "stylistic":
+            if risk not in optional_improvements:
+                optional_improvements.append(risk)
+        elif mat == "unsupported":
+            unsupported_findings.append(risk)
+        else:
+            risks_identified.append(risk)
+
+    optional_improvements = optional_improvements[:4]
     if (
-        status == "concerns"
+        status in ("concerns", "rejected")
         and not material_findings
         and not suggested_additions
         and not risks_identified
+        and not unsupported_findings
+        and not structured_findings
+    ):
+        comment_mat = classify_finding_materiality(comments)
+        if comment_mat == "stylistic":
+            optional_improvements = (optional_improvements + [comments.strip()])[:4]
+        elif comment_mat == "unsupported":
+            unsupported_findings.append(comments.strip())
+
+    # Feasible plans with only optional/nonblocking notes proceed without triggering replanning cycles.
+    if (
+        status in ("concerns", "rejected")
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+        and not unsupported_findings
         and (nonblocking_findings or optional_improvements)
     ):
         status = "approved"
+    needs_reverification = bool(
+        status in ("concerns", "rejected")
+        and unsupported_findings
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+    )
+    resolved_findings = _list_items(payload.get("resolved_findings") or payload.get("resolved_finding_ids"))[:8]
     raw_remaining = _list_items(payload.get("remaining_work"))
     if not raw_remaining and status != "approved":
         raw_remaining = [
-            f["summary"] for f in material_findings if f.get("summary")
+            str(f["summary"]) for f in material_findings if f.get("summary")
         ] + suggested_additions + risks_identified
     remaining_work: list[str] = []
     for item in raw_remaining:
@@ -203,6 +269,8 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
         "risks_identified": risks_identified,
         **({"optional_improvements": optional_improvements} if optional_improvements else {}),
         **({"non_blocking_findings": nonblocking_findings[:4]} if nonblocking_findings else {}),
+        **({"unsupported_findings": unsupported_findings[:4], "needs_reverification": True} if needs_reverification else {}),
+        **({"resolved_findings": resolved_findings} if resolved_findings else {}),
         **({"remaining_work": remaining_work} if remaining_work else {}),
         **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
@@ -217,6 +285,7 @@ def format_architect_feedback(found: dict) -> str:
         for f in (found.get("findings") or [])
         if isinstance(f, dict)
         and str(f.get("kind") or "") not in ("nonblocking_concern", "optional_improvement")
+        and not f.get("unsupported_claim")
         and str(f.get("summary") or "").strip()
     ]
     if material_items:
@@ -224,6 +293,80 @@ def format_architect_feedback(found: dict) -> str:
     if found.get("suggested_additions"):
         feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
     return feedback
+
+
+def architect_material_keys(ver: dict[str, Any] | None) -> list[str]:
+    """Extract canonical stable finding keys for material architect findings, risks, and additions."""
+    from common import stable_finding_key
+
+    if not isinstance(ver, dict):
+        return []
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(k: str) -> None:
+        val = str(k or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            keys.append(val)
+
+    for f in (ver.get("findings") or []):
+        if isinstance(f, dict):
+            kind = str(f.get("kind") or "")
+            if kind in ("nonblocking_concern", "optional_improvement") or f.get("unsupported_claim"):
+                continue
+            summary = str(f.get("summary") or "").strip()
+            if summary:
+                _add(str(f.get("stable_key") or stable_finding_key(summary, f.get("id"))))
+    for item in list(ver.get("suggested_additions") or []) + list(ver.get("risks_identified") or []):
+        txt = str(item or "").strip()
+        if txt:
+            _add(stable_finding_key(txt))
+    return keys
+
+
+def evaluate_architect_revision_progress(
+    budget_target: dict[str, Any],
+    prev_ver: dict[str, Any],
+    next_ver: dict[str, Any],
+    *,
+    plan_changed: bool,
+) -> dict[str, Any]:
+    """Measure genuine resolution of material architect findings via shared correction_budget without fake ID/wording/omission progress."""
+    from common import record_correction_iteration, stable_finding_key
+
+    prev_keys = architect_material_keys(prev_ver)
+    next_keys = architect_material_keys(next_ver)
+    resolved_ids: list[str] = []
+    if next_ver.get("status") == "approved":
+        resolved_ids = list(prev_keys)
+    elif plan_changed:
+        explicit_resolved = {str(x).strip().upper() for x in (next_ver.get("resolved_findings") or []) if str(x).strip()}
+        explicit_resolved_keys = {stable_finding_key(str(x)) for x in (next_ver.get("resolved_findings") or []) if str(x).strip()}
+        prev_id_to_key = {
+            str(f.get("id") or "").strip().upper(): str(f.get("stable_key") or stable_finding_key(str(f.get("summary") or ""), f.get("id")))
+            for f in (prev_ver.get("findings") or [])
+            if isinstance(f, dict) and f.get("id") and f.get("summary")
+        }
+        confirmed_keys = explicit_resolved_keys | {
+            k for fid, k in prev_id_to_key.items() if fid in explicit_resolved
+        }
+        # Disappearance from the latest review alone does not confirm resolution unless explicitly confirmed.
+        resolved_ids = [k for k in prev_keys if k not in next_keys and k in confirmed_keys]
+
+    res = record_correction_iteration(
+        budget_target,
+        kind="replan",
+        blocking_ids=next_keys,
+        resolved_ids=resolved_ids,
+    )
+    return {
+        "progressed": bool(res.get("progressed")),
+        "prev_keys": prev_keys,
+        "next_keys": next_keys,
+        "resolved_ids": resolved_ids,
+        "budget": res.get("budget"),
+    }
 
 
 def normalize_plan_dict(
@@ -1976,9 +2119,18 @@ def main(args_override: list[str] | None = None) -> None:
             if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
                 verification = None  # invalidate any prior verification before verifying the current canonical plan
                 try:
+                    from common import can_attempt_correction, start_correction_attempt
                     verification = verify_plan(plan, architect_round)
                     max_auto_rounds = oversight.MAX_ROUNDS + 1
                     while verification["status"] in ("rejected", "concerns") and yolo_enabled and architect_round < max_auto_rounds:
+                        if verification.get("needs_reverification"):
+                            can_v, _why_v = can_attempt_correction(budget_target, kind="verification")
+                            if not can_v:
+                                break
+                            start_correction_attempt(budget_target, kind="verification")
+                            architect_round += 1
+                            verification = verify_plan(plan, architect_round)
+                            continue
                         structured_findings = verification.get("findings") or []
                         if structured_findings:
                             needs_human_decision = any(
@@ -1997,13 +2149,13 @@ def main(args_override: list[str] | None = None) -> None:
                             ))
                         if needs_human_decision:
                             break
-                        prev_finding_ids = {
-                            f.get("id") for f in structured_findings
-                            if isinstance(f, dict) and f.get("id")
-                            and f.get("kind") not in ("nonblocking_concern", "optional_improvement")
-                        }
-                        prev_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
-                        prev_comments = str(verification.get("comments") or "").strip()
+                        can_r, _why_r = can_attempt_correction(budget_target, kind="replan")
+                        if not can_r:
+                            break
+                        prev_verification = verification
+                        prev_keys = architect_material_keys(prev_verification)
+                        plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
+                        start_correction_attempt(budget_target, kind="replan", blocking_ids=prev_keys)
                         print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
                         revised = revise_for_architect(verification)
                         if not revised:
@@ -2024,23 +2176,18 @@ def main(args_override: list[str] | None = None) -> None:
                                         + "\nConfirm whether to change these requirements or keep the original acceptance criteria."
                                     )
                                     break
+                        plan_after_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
                         architect_round += 1
                         verification = verify_plan(plan, architect_round)
-                        new_findings = verification.get("findings") or []
-                        new_finding_ids = {
-                            f.get("id") for f in new_findings
-                            if isinstance(f, dict) and f.get("id")
-                            and f.get("kind") not in ("nonblocking_concern", "optional_improvement")
-                        }
-                        new_issues = len(verification.get("risks_identified") or []) + len(verification.get("suggested_additions") or [])
-                        new_comments = str(verification.get("comments") or "").strip()
-                        # After standard MAX_ROUNDS, allow the bounded extra round only if measurable progress was made.
-                        if architect_round >= oversight.MAX_ROUNDS:
-                            if prev_finding_ids:
-                                if not (prev_finding_ids - new_finding_ids):
-                                    break
-                            elif new_issues >= prev_issues and new_comments == prev_comments:
-                                break
+                        rev_progress = evaluate_architect_revision_progress(
+                            budget_target,
+                            prev_verification,
+                            verification,
+                            plan_changed=(plan_after_fp != plan_before_fp),
+                        )
+                        # After standard MAX_ROUNDS, allow the bounded extra round only if genuine resolution progress was verified.
+                        if architect_round >= oversight.MAX_ROUNDS and not rev_progress["progressed"]:
+                            break
                 except Exception as e:
                     print(f"⚠️  Verification failed: {e}")
                     verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
@@ -2058,6 +2205,10 @@ def main(args_override: list[str] | None = None) -> None:
                         ]
                         if human_findings and not clarification:
                             clarification = human_findings[0]
+                        elif verification.get("needs_reverification") and not clarification:
+                            clarification = (
+                                f"Verification incomplete: architect claims lacked concrete defect and consequence evidence ({verification['comments']})."
+                            )
                         elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
                             clarification = clarification or (
                                 f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
@@ -2199,6 +2350,7 @@ def main(args_override: list[str] | None = None) -> None:
             "clarification_history": clarification_history if clarification_history else job.get("clarification_history", []),
             "interactive_investigations": existing_job.get("interactive_investigations", []) if existing_job else job.get("interactive_investigations", []),
             "investigation_notes": existing_job.get("investigation_notes", []) if existing_job else job.get("investigation_notes", []),
+            **({"correction_budget": budget_target["correction_budget"]} if isinstance(locals().get("budget_target"), dict) and budget_target.get("correction_budget") else {}),
         })
         # Recorded as the job is created, so jobs created at the same time each know their own feature.
         if args.feature:

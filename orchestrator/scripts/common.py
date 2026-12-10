@@ -949,6 +949,122 @@ def analyze_debug_loop_convergence(
     }
 
 
+_DEFECT_OR_STANDARD_RE = re.compile(
+    r"\b(?:crash|fail|fails|failed|failure|bug|broken|error|exception|missing|absent|omit|omits|omitted|"
+    r"bypass|inject|injection|security|auth|unauthenticated|unauthorized|permission|leak|race|deadlock|"
+    r"corrupt|regress|regression|unhandled|timeout|overflow|null|none|empty|invalid|mismatch|conflict|"
+    r"overwrite|lost|exceeds|infinite|unbounded|stale|unverified|blocked|blocks|cannot|can't|won't|never|"
+    r"wrong|requirement|criteria|criterion|acceptance|constraint|non-goal|invariant|standard|quality gate|"
+    r"gate|coupling|duplicate|duplicates|duplication|wrong layer|reimplement|contract|interface|schema|"
+    r"atomic|persistence|concurrent|coverage|test|tests|verify|verification|evidence|repair|restore|"
+    r"enforce|validate|validation|prevent|breaks|drops|ignores|silently|data loss|untested|false|hang|"
+    r"lacks|without|unsupported|unsafe|unprotected)\b",
+    re.I,
+)
+_STYLISTIC_PREFERENCE_RE = re.compile(
+    r"\b(?:rename|reformat|formatting|indentation|whitespace|docstring|comment|comments|readability|"
+    r"naming|style|stylistic|nit|nitpick|polish|cosmetic|idiomatic|cleaner|prefer|tidy|reorganize|"
+    r"wording|typo|prose|could extract|consider extracting|consider splitting|for clarity)\b",
+    re.I,
+)
+_STABLE_ID_CHURN_STOP = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "when", "only", "must", "should",
+    "still", "missing", "absent", "lacks", "need", "needs", "check", "checks", "verify", "verification",
+    "ensure", "issue", "problem", "error", "fail", "fails", "failed", "failure", "instead", "currently",
+    "added", "add", "update", "updated", "lines", "line", "found", "reported", "concern", "concerns",
+    "blocker", "blockers", "finding", "findings", "remains", "remaining", "unresolved",
+}
+
+
+def classify_finding_materiality(
+    text: str,
+    *,
+    observed_artifacts: set[str] | None = None,
+    structured: dict[str, Any] | None = None,
+) -> str:
+    """Classify a finding as 'material', 'stylistic', or 'unsupported' without introducing a separate taxonomy."""
+    if isinstance(structured, dict):
+        kind = str(structured.get("kind") or "").strip().lower()
+        if kind in ("nonblocking_concern", "optional_improvement"):
+            return "stylistic"
+    parts = [str(text or "").strip()]
+    if isinstance(structured, dict):
+        for field in ("summary", "affected_requirement", "defect", "evidence", "material_consequence", "smallest_fix"):
+            val = str(structured.get(field) or "").strip()
+            if val and val not in parts[0]:
+                parts.append(val)
+    combined = " ".join(p for p in parts if p).strip()
+    if not combined:
+        return "unsupported"
+
+    cited_files = re.findall(
+        r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)",
+        combined,
+        re.I,
+    )
+    if observed_artifacts is not None and cited_files:
+        norm_obs = {p.lstrip("./") for p in observed_artifacts}
+        obs_basenames = {Path(p).name for p in norm_obs}
+        if not any(
+            cf.lstrip("./") in norm_obs or Path(cf.lstrip("./")).name in obs_basenames
+            for cf in cited_files
+        ):
+            return "unsupported"
+
+    stripped = re.sub(r"\[[A-Za-z]{1,6}-?\d+\]", " ", combined)
+    stripped = re.sub(r"^[A-Za-z]{1,6}-\d+\s*[:\-–]\s*", " ", stripped.lstrip("-*• ").strip())
+    stripped = re.sub(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)(?::\d+)?", " ", stripped, flags=re.I)
+    stripped = re.sub(r"\bline\s+\d+(?:-\d+)?\b", " ", stripped, flags=re.I)
+    stripped = re.sub(r"`[^`]+`", " ", stripped)
+    stripped = re.sub(r"\b[a-zA-Z_]\w*\(\)", " ", stripped)
+    meaningful_words = re.findall(r"[a-z]{2,}", stripped.lower())
+    if len(meaningful_words) < 2:
+        return "unsupported"
+
+    has_material_signal = bool(_DEFECT_OR_STANDARD_RE.search(stripped))
+    if not has_material_signal and isinstance(structured, dict):
+        if str(structured.get("material_consequence") or "").strip() and (
+            str(structured.get("affected_requirement") or "").strip() or str(structured.get("defect") or "").strip()
+        ):
+            has_material_signal = True
+    has_stylistic_signal = bool(_STYLISTIC_PREFERENCE_RE.search(stripped))
+    if has_stylistic_signal and not has_material_signal:
+        return "stylistic"
+    if not has_material_signal:
+        return "unsupported"
+    return "material"
+
+
+def stable_finding_key(text: str, explicit_id: str | None = None) -> str:
+    """Derive a canonical identity invariant to renamed finding IDs and superficial rewording."""
+    clean = str(text or "").strip().lstrip("-*• ").strip()
+    req_ids = sorted({m.upper() for m in re.findall(r"\b(?:FR|NFR|AC|CR|REQ)-\d+\b", clean, re.I)})
+    files = sorted({
+        Path(f).name.lower()
+        for f in re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", clean, re.I)
+    })
+    body = re.sub(r"\[[A-Za-z]{1,6}-?\d+\]", " ", clean)
+    body = re.sub(r"^[A-Za-z]{1,6}-\d+\s*[:\-–]\s*", " ", body)
+    body = re.sub(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)(?::\d+)?", " ", body, flags=re.I)
+    body = re.sub(r"\bline(?:s)?\s+\d+(?:-\d+)?\b", " ", body, flags=re.I)
+    body_tokens = [w[:5] for w in re.findall(r"[a-z]{3,}", body.lower()) if w not in _STABLE_ID_CHURN_STOP]
+    # Keep primary domain stem when bound to req/file so synonym churn or added modifiers keep identity stable.
+    max_stems = 1 if (req_ids or files) else 2
+    stems = sorted(set(body_tokens), key=lambda s: (-len(s), s))[:max_stems]
+    parts: list[str] = []
+    if req_ids:
+        parts.append("req:" + "+".join(req_ids))
+    if files:
+        parts.append("file:" + files[0])
+    if stems and not req_ids:
+        parts.append("topic:" + "-".join(sorted(stems)))
+    if parts:
+        return "|".join(parts)
+    if explicit_id and re.match(r"^(?:FR|NFR|AC|CR|REQ)-\d+$", str(explicit_id).strip(), re.I):
+        return f"req:{str(explicit_id).strip().upper()}"
+    return f"topic:{clean[:40].lower()}"
+
+
 def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
     cb = job.get("correction_budget")
     if not isinstance(cb, dict):
@@ -1047,6 +1163,7 @@ def record_correction_iteration(
     blocking_ids: list[str] | None = None,
     failing_tests: list[str] | None = None,
     verified_ids: list[str] | None = None,
+    resolved_ids: list[str] | None = None,
     resource_interrupted: bool = False,
     count_attempt: bool = False,
 ) -> dict[str, Any]:
@@ -1056,6 +1173,7 @@ def record_correction_iteration(
     cur_block = sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()})
     cur_fail = sorted({str(x).strip() for x in (failing_tests or []) if str(x).strip()})
     cur_ver = sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()})
+    cur_resolved = sorted({str(x).strip() for x in (resolved_ids or []) if str(x).strip()})
 
     if resource_interrupted:
         if isinstance(cb.get("active_attempt"), dict):
@@ -1082,9 +1200,13 @@ def record_correction_iteration(
         prev_fail = set(prev.get("failing_tests") or [])
         prev_ver = set(prev.get("verified_ids") or [])
         no_new_regressions = (len(set(cur_unmet) - prev_unmet) == 0 and len(set(cur_block) - prev_block) == 0)
+        resolved_confirmed = bool(set(cur_ver) - prev_ver) or bool(set(cur_resolved) & (prev_block | prev_unmet))
+        # Disappearance of an issue while other failures remain does not alone establish progress without confirmation.
+        unmet_reduced = len(cur_unmet) < len(prev_unmet) and (not cur_unmet or resolved_confirmed)
+        block_reduced = len(cur_block) < len(prev_block) and ((not cur_block and not cur_unmet) or resolved_confirmed)
         progressed = no_new_regressions and (
-            len(cur_unmet) < len(prev_unmet)
-            or len(cur_block) < len(prev_block)
+            unmet_reduced
+            or block_reduced
             or len(cur_fail) < len(prev_fail)
             or bool(set(cur_ver) - prev_ver)
         )
@@ -1133,7 +1255,10 @@ def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation")
     ]
     if post_results and post_results[-1].get("progressed"):
         return True, "measurable_progress"
-    if kind in ("replan", "strategy_pivot", "debug_pivot") and not cb.get("strategy_pivot_used"):
+    is_stage_switch_pivot = kind in ("strategy_pivot", "debug_pivot") or (
+        kind == "replan" and bool(post_results) and post_results[-1].get("kind") != "replan"
+    )
+    if is_stage_switch_pivot and not cb.get("strategy_pivot_used"):
         return True, "strategy_pivot"
     return False, "Previous corrective attempt made no measurable progress."
 

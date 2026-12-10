@@ -833,6 +833,39 @@ class WorkerRunTests(unittest.TestCase):
             follow.assert_called_once()
             self.assertIn('materially different approach', follow.call_args.args[2])
 
+    def test_review_gate_unsupported_architectural_finding_retries_verification_without_replanning(self):
+        from orchestrator.scripts import review_ready
+
+        review_md = """## Blockers
+None
+
+## Architectural problems
+- [A-1] Look at `AppHandler` in app.py:10
+
+## Acceptance criteria
+- App handles request — MET (verified by test_app_ok in app.py:12)
+
+## Verdict
+Request changes
+"""
+        outcome = review_ready.parse_review_outcome(
+            review_md,
+            expected_criteria=[{'id': 'FR-1', 'text': 'App handles request'}],
+            observed_artifacts={'app.py'},
+            verified_tests={'test_app_ok'},
+            test_passed=True,
+        )
+        self.assertEqual(outcome['architectural'], [])
+        self.assertTrue(outcome['missing_evidence'])
+        with self.pipeline({'yolo': True, 'review_outcome': outcome}) as (path, calls):
+            with patch.object(worker, 'trigger_followup_iteration') as follow:
+                worker.execute_job(path)
+            follow.assert_not_called()
+            job = worker.read_json(path)
+            self.assertNotIn('architectural_findings', job)
+            self.assertEqual(job.get('review_retry_attempts'), 1)
+            self.assertEqual(job.get('completion_summary'), 'Verification incomplete — evidence still needed.')
+
     def test_yolo_mode_attempts_fix_on_first_blocker_then_pauses_on_repeat(self):
         blocker = {'kind': 'tool', 'scope': 'machine', 'key': 'swiftlint', 'title': "swiftlint isn't installed", 'detail': 'Missing tool'}
         with self.pipeline({'is_yolo': True}, results=[(False, False, Path('summary'))]) as (path, calls):

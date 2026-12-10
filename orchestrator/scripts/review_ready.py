@@ -9,7 +9,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from common import OUTPUT_DIR, PROMPTS_DIR, ROOT, gh_text, run, write_text
+from common import (
+    OUTPUT_DIR,
+    PROMPTS_DIR,
+    ROOT,
+    classify_finding_materiality,
+    gh_text,
+    run,
+    stable_finding_key,
+    write_text,
+)
 from llm import run_llm
 from model_router import ModelRole
 from orchestrator import model_outcomes
@@ -237,25 +246,8 @@ def _format_criteria_block(items: list[dict[str, Any]]) -> str:
 
 
 def _blocker_has_concrete_evidence(line: str, observed_artifacts: set[str] | None) -> bool:
-    """When observed artifacts are known, verify blocking findings cite grounded evidence rather than unsupported speculation."""
-    if observed_artifacts is None:
-        return True
-    cited_files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)", line, re.I)
-    if cited_files:
-        norm_obs = {p.lstrip("./") for p in observed_artifacts}
-        obs_basenames = {Path(p).name for p in norm_obs}
-        return any(
-            cf.lstrip("./") in norm_obs or Path(cf.lstrip("./")).name in obs_basenames
-            for cf in cited_files
-        )
-    return bool(
-        re.search(
-            r"(?::\d+\b|\bline\s+\d+\b|\btest_[a-zA-Z0-9_]+\b|`[^`]+`|\b[a-zA-Z_]\w*\(\)|"
-            r"\b(?:FR|NFR|AC|CR|REQ|C|T)-\d+\b|\b(?:traceback|assertionerror|typeerror|keyerror|valueerror|exit\s+\d+|http\s+[45]\d{2})\b)",
-            line,
-            re.I,
-        )
-    )
+    """Verify blocking findings describe a concrete material defect grounded in observed artifacts."""
+    return classify_finding_materiality(line, observed_artifacts=observed_artifacts) == "material"
 
 
 def _extract_blocker_ids(
@@ -264,7 +256,7 @@ def _extract_blocker_ids(
     unmet_criteria: list[str],
     outcome_verification: list[dict[str, str]],
 ) -> list[str]:
-    """Derive stable finding identifiers so rewording unresolved blockers across rounds does not look like false progress."""
+    """Derive stable finding identifiers so rewording or renaming unresolved blockers does not fake progress."""
     ids: list[str] = []
     seen: set[str] = set()
 
@@ -274,32 +266,20 @@ def _extract_blocker_ids(
             seen.add(key)
             ids.append(key)
 
-    def _stable_id(prefix: str, text: str) -> str:
-        clean = str(text or "").strip().lstrip("-*• ").strip()
-        m = re.search(r"\[([A-Za-z]{1,6}-?\d+)\]", clean) or re.match(r"^([A-Za-z]{1,6}-\d+)\s*[:\-–]", clean)
-        if m:
-            return m.group(1).upper()
-        files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", clean, re.I)
-        if files:
-            return f"{prefix}:file:{Path(files[0]).name.lower()}"
-        stop = {"the", "and", "for", "with", "that", "this", "from", "into", "when", "only", "must", "should", "still", "missing", "lacks", "need", "needs"}
-        stems = sorted({w[:5] for w in re.findall(r"[a-z]{3,}", clean.lower()) if w not in stop})[:3]
-        return f"{prefix}:{'-'.join(stems)}" if stems else f"{prefix}:{clean[:40].lower()}"
-
     for line in blockers_lines:
         clean = line.strip().lstrip("-*• ").strip()
         if clean and re.sub(r"[\s.*`_-]+", "", clean).lower() not in ("", "none", "na", "n/a"):
-            _add(_stable_id("B", clean))
+            _add("B:" + stable_finding_key(clean))
     for arch in architectural:
         if arch:
-            _add(_stable_id("A", arch))
+            _add("A:" + stable_finding_key(arch))
     if outcome_verification:
         for rec in outcome_verification:
             if isinstance(rec, dict) and rec.get("status") == "unmet" and rec.get("id"):
                 _add(str(rec["id"]))
     else:
         for uc in unmet_criteria:
-            _add(_stable_id("AC", uc))
+            _add("AC:" + stable_finding_key(uc))
     return ids
 
 
@@ -394,14 +374,35 @@ def parse_review_outcome(
         l for l in raw_blockers_lines
         if re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
     ]
-    blockers_lines = [l for l in nonempty_blockers if _blocker_has_concrete_evidence(l, observed_artifacts)]
-    unsupported_blockers = [l.lstrip("-*• ").strip() for l in nonempty_blockers if l not in blockers_lines]
+    blockers_lines: list[str] = []
+    unsupported_blockers: list[str] = []
+    demoted_stylistic: list[str] = []
+    for l in nonempty_blockers:
+        clean = l.lstrip("-*• ").strip()
+        mat = classify_finding_materiality(clean, observed_artifacts=observed_artifacts)
+        if mat == "material":
+            blockers_lines.append(l)
+        elif mat == "stylistic":
+            demoted_stylistic.append(clean)
+        else:
+            unsupported_blockers.append(clean)
     blockers_body = "\n".join(blockers_lines)
     has_blockers = bool(blockers_body)
 
-    # Architectural problems: the approach is wrong, so they go back to planning, not to another fix of the same code
-    architectural = [l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
-                     if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")]
+    # Architectural problems: require material defect/standard violation grounded in artifacts; demote stylistic or route unsupported to verification.
+    raw_architectural = [
+        l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
+        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
+    ]
+    architectural: list[str] = []
+    for arch in raw_architectural:
+        mat = classify_finding_materiality(arch, observed_artifacts=observed_artifacts)
+        if mat == "material":
+            architectural.append(arch)
+        elif mat == "stylistic":
+            demoted_stylistic.append(arch)
+        else:
+            unsupported_blockers.append(arch)
     non_blocking_findings = [
         l.strip().lstrip("-*• ").strip()
         for l in (sections.get("medium-risk concerns", []) + sections.get("non-blocking", []))
@@ -411,7 +412,7 @@ def parse_review_outcome(
         l.strip().lstrip("-*• ").strip()
         for l in (sections.get("minor suggestions", []) + sections.get("optional improvements", []) + sections.get("suggestions", []))
         if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
-    ]
+    ] + demoted_stylistic
 
     unmet_criteria = [
         l.strip()

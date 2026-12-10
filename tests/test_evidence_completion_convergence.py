@@ -780,6 +780,161 @@ Approve
         self.assertNotIn("Polish log text", fb)
         self.assertNotIn("Rename variable x", fb)
 
+    def test_20_materiality_and_renamed_or_disappeared_architect_findings(self):
+        import common
+        from orchestrator.scripts import new_job, review_ready
+
+        expected = [{"id": "FR-1", "text": "Export synced records to CSV"}]
+
+        # 1. Grounded stylistic suggestions citing real files/identifiers under Blockers or Architectural problems
+        # must NOT justify implementation changes or architectural replanning.
+        stylistic_blocker_md = """## Blockers
+- [B-1] Rename helper `to_csv` to `serialize_csv` in src/export.py:14 for readability
+
+## Architectural problems
+- [A-1] Consider splitting src/export.py into smaller files for cleaner style
+
+## Acceptance criteria
+- FR-1: Export synced records to CSV — MET (verified by test_export_csv in src/export.py:20)
+
+## Verdict
+Approve with changes
+"""
+        sty_out = review_ready.parse_review_outcome(
+            stylistic_blocker_md, expected_criteria=expected,
+            observed_artifacts={"src/export.py"}, verified_tests={"test_export_csv"}, test_passed=True,
+        )
+        self.assertFalse(sty_out["has_blockers"])
+        self.assertEqual(sty_out["architectural"], [])
+        self.assertFalse(sty_out["needs_changes"])
+        self.assertEqual(len(sty_out["optional_improvements"]), 2)
+        self.assertEqual(sty_out["completion_status"], "complete_with_optional_improvements")
+
+        # Architect grounded stylistic suggestion promotes concerns -> approved without replanning.
+        arch_stylistic = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Prefer idiomatic naming in src/export.py.",
+            "suggested_additions": ["Rename `to_csv` to `serialize_csv` in src/export.py:14 for clarity"],
+            "findings": [{"id": "A-1", "kind": "technical_deficiency", "summary": "Polish helper naming in src/export.py"}],
+        }, "test-verifier")
+        self.assertEqual(arch_stylistic["status"], "approved")
+        self.assertEqual(arch_stylistic["suggested_additions"], [])
+        self.assertEqual(len(arch_stylistic["optional_improvements"]), 2)
+
+        # 2. Bare file ref / identifier / blocker label without concrete defect, requirement, standard, or consequence
+        # is unsupported and routes to bounded verification rather than architectural replanning or code edits.
+        unsupported_arch_md = """## Blockers
+- [B-1] src/export.py:14 `to_csv()`
+
+## Architectural problems
+- [A-1] Look at `CsvExporter` in src/export.py:30
+
+## Acceptance criteria
+- FR-1: Export synced records to CSV — MET (verified by test_export_csv in src/export.py:20)
+
+## Verdict
+Request changes
+"""
+        unsup_arch_out = review_ready.parse_review_outcome(
+            unsupported_arch_md, expected_criteria=expected,
+            observed_artifacts={"src/export.py"}, verified_tests={"test_export_csv"}, test_passed=True,
+        )
+        self.assertEqual(unsup_arch_out["architectural"], [])
+        self.assertFalse(unsup_arch_out["has_blockers"])
+        self.assertTrue(unsup_arch_out["missing_evidence"])
+        self.assertEqual(len(unsup_arch_out["unsupported_blockers"]), 2)
+        self.assertEqual(unsup_arch_out["completion_status"], "verification_incomplete")
+
+        # Architect unsupported claims set needs_reverification instead of proven technical_deficiency.
+        arch_unsup = new_job.normalize_verification({
+            "status": "rejected",
+            "comments": "Review AuthManager in src/auth.py",
+            "findings": [{"id": "F-1", "kind": "technical_deficiency", "summary": "Check `AuthManager` in src/auth.py:10"}],
+        }, "test-verifier")
+        self.assertTrue(arch_unsup.get("needs_reverification"))
+        self.assertNotIn("F-1", new_job.format_architect_feedback(arch_unsup))
+
+        # 3. Renamed finding IDs / wording across reviewer rounds produce identical stable blocker_ids.
+        rev_r1 = """## Blockers
+- [B-1] Missing signature check in src/webhook.py:12
+
+## Acceptance criteria
+- FR-1: Validate signature — **Not met** (missing in src/webhook.py:12)
+
+## Verdict
+Request changes
+"""
+        rev_r2_renamed = """## Blockers
+- [SEC-9] HMAC signature verification still absent in src/webhook.py lines 10-20
+
+## Acceptance criteria
+- FR-1: Validate signature — **Not met** (absent in src/webhook.py)
+
+## Verdict
+Request changes
+"""
+        ro1 = review_ready.parse_review_outcome(
+            rev_r1, expected_criteria=[{"id": "FR-1", "text": "Validate signature"}],
+            observed_artifacts={"src/webhook.py"}, verified_tests=set(), test_passed=False,
+        )
+        ro2 = review_ready.parse_review_outcome(
+            rev_r2_renamed, expected_criteria=[{"id": "FR-1", "text": "Validate signature"}],
+            observed_artifacts={"src/webhook.py"}, verified_tests=set(), test_passed=False,
+        )
+        self.assertEqual(ro1["blocker_ids"], ro2["blocker_ids"])
+
+        # 4. Architectural replanning: renamed findings or unconfirmed disappearance cannot authorize extra correction rounds.
+        v1 = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Missing auth and rate limit guards.",
+            "findings": [
+                {"id": "F-1", "kind": "technical_deficiency", "summary": "Missing validation check on payload in api.py"},
+                {"id": "F-2", "kind": "technical_deficiency", "summary": "Missing rate limit check in api.py"},
+            ],
+        }, "test-verifier")
+        v2_renamed = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Guards still missing.",
+            "findings": [
+                {"id": "AUTH-99", "kind": "technical_deficiency", "summary": "Payload validation still absent in api.py"},
+                {"id": "RL-88", "kind": "technical_deficiency", "summary": "Rate limit guard still absent in api.py"},
+            ],
+        }, "test-verifier")
+        budget_renamed: dict = {}
+        common.start_correction_attempt(budget_renamed, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        prog_renamed = new_job.evaluate_architect_revision_progress(budget_renamed, v1, v2_renamed, plan_changed=True)
+        self.assertFalse(prog_renamed["progressed"])
+        self.assertFalse(common.can_attempt_correction(budget_renamed, kind="replan")[0])
+
+        # Disappearance of F-1 from v2 without confirmed resolution in resolved_findings also cannot fake progress.
+        v2_disappeared = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Rate limit guard still missing.",
+            "findings": [
+                {"id": "F-2", "kind": "technical_deficiency", "summary": "Missing rate limit check in api.py"},
+            ],
+        }, "test-verifier")
+        budget_disappear: dict = {}
+        common.start_correction_attempt(budget_disappear, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        prog_disappear = new_job.evaluate_architect_revision_progress(budget_disappear, v1, v2_disappeared, plan_changed=True)
+        self.assertFalse(prog_disappear["progressed"])
+        self.assertFalse(common.can_attempt_correction(budget_disappear, kind="replan")[0])
+
+        # Genuine resolution (plan changed + explicit resolved_findings confirmation + zero regressions) permits continuation.
+        v2_confirmed = new_job.normalize_verification({
+            "status": "concerns",
+            "comments": "Validation added; rate limit still needed.",
+            "resolved_findings": ["F-1"],
+            "findings": [
+                {"id": "F-2", "kind": "technical_deficiency", "summary": "Missing rate limit check in api.py"},
+            ],
+        }, "test-verifier")
+        budget_confirmed: dict = {}
+        common.start_correction_attempt(budget_confirmed, kind="replan", blocking_ids=new_job.architect_material_keys(v1))
+        prog_confirmed = new_job.evaluate_architect_revision_progress(budget_confirmed, v1, v2_confirmed, plan_changed=True)
+        self.assertTrue(prog_confirmed["progressed"])
+        self.assertTrue(common.can_attempt_correction(budget_confirmed, kind="replan")[0])
+
 
 if __name__ == "__main__":
     unittest.main()
