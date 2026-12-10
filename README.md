@@ -173,6 +173,8 @@ orchestrator update --fleet   # Enabled remote machines
 
 - [Getting Started](docs/getting-started.md): What Orchestrator does and the first commands to run.
 - [User Guide](docs/user-guide.md): Comprehensive setup, commands, and troubleshooting.
+- [AI workflow and reliability safeguards](docs/ai-workflow.md#ai-reliability-and-quality-safeguards): How Orchestrator preserves intent, verifies work, avoids unnecessary complexity and learns from failures, with links to regression coverage.
+- [Build and test commands](docs/build-test-commands.md) and [test matrix](docs/test-matrix.md): Validation commands and expected behavior.
 - [Code hosts](docs/code-hosts.md): GitHub, GitLab, Bitbucket, other hosts, or no remote.
 - [Product requirements](docs/product-requirements.md): The one living document every AI reads first: how to start it (write, draft from a project, import), how it keeps itself true, and how to undo it.
 
