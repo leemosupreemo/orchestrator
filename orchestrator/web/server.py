@@ -1592,20 +1592,12 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if suggestions:
                 full_detail_parts.append(f"Suggestions: {'; '.join(suggestions)}")
             full_detail = " · ".join(p for p in full_detail_parts if p) or detail
-            unmet_hint = (suggestions[0] if suggestions else (risks[0] if risks else "")).strip()
-            if unmet_hint:
-                unmet_clean = unmet_hint.rstrip(". ")
-                if len(unmet_clean) > 120:
-                    unmet_clean = unmet_clean[:119].rsplit(" ", 1)[0] + "…"
-                summary = (
-                    f"The plan needs updates ({unmet_clean}). "
-                    "Orchestrator can revise it while preserving your original requirements."
-                )
-            else:
-                summary = (
-                    "The plan needs updates to address the architect's review findings before building. "
-                    "Orchestrator can revise it while preserving your original requirements."
-                )
+            # The architect's own words (risks, suggestions) stay whole under "Review findings"; the explanation here is
+            # ours, never a cut-down copy of them.
+            summary = (
+                "The plan needs updates to address the architect's review findings before building. "
+                "Orchestrator can revise it while preserving your original requirements."
+            )
             base = state(
                 "needs_you", "attention", "Plan needs correction",
                 summary, "revise", "Fix plan",
@@ -3899,7 +3891,21 @@ def _load_job_for_read(root: Path, job_id: str) -> tuple[Path, dict[str, Any]]:
     head = state_ref.fetched(root)
     if head:
         job_sync._pull_pictures(root, head)
-    return jobs_dir(root) / "archive" / f"{job_id}.json", shared
+    # Not an archived job: it just isn't stored here (so it must not read as Archived or Completed). `job_detail` says
+    # where it came from (`_shared_origin`), and the page shows it as the same job page, read-only.
+    archived = bool((shared.get("_shared_origin") or {}).get("archived"))
+    return (jobs_dir(root) / "archive" if archived else jobs_dir(root)) / f"{job_id}.json", shared
+
+
+def remote_job_view(root: Path, origin: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the job page needs to say about a job that is stored on another computer and shown from the project's
+    shared state: which computer, when this copy was written, and whether this computer's own sharing is working. It does
+    not say whether that computer is online (the page asks the account) and never claims the copy is current."""
+    if not isinstance(origin, dict):
+        return None
+    failing = any(p.get("channel") in ("shared_jobs", "jobs") for p in sync_health.problems())
+    return {"machine": str(origin.get("machine") or ""), "synced_at": float(origin.get("synced_at") or 0),
+            "sharing": bool(state_ref.sharing(root, "jobs")), "sync_failing": failing}
 
 
 def elsewhere_overlaps(root: Path, job_id: str, job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -4130,6 +4136,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     shared_brief = str(job.pop("_shared_brief", "") or "")
     job.pop("_shared_runs", None)
     job.pop("_shared_machine", None)
+    remote = remote_job_view(root, job.pop("_shared_origin", None))
     out_parent = runtime_dir(root) / "output"
     out_dir = out_parent / job_id
     out_dirs = [d for d in [out_dir, *(sorted(out_parent.glob(f"{job_id}_task_*")) if out_parent.is_dir() else [])] if d.is_dir()]
@@ -4198,6 +4205,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     return {
         "summary": job_summary(path, job, _feature_names(root)),
         "job": job,
+        "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,

@@ -1413,6 +1413,14 @@ dialog h2 {
 .ai-free-card { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
 .notice.good { border-color: var(--ok); background: var(--ok-soft); }
 .notice .row { margin-top: var(--container-title-gap); }
+/* Where a job kept on another computer is, and how fresh this copy is: a compact strip above the ordinary job page. */
+.remote-notice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--container-sub-gap) var(--container-pad-x); margin-bottom: var(--container-section-gap); }
+.remote-notice:not(.warn) { border-color: var(--border); background: var(--panel-2); }
+.remote-notice-main { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; flex: 1 1 260px; }
+.remote-notice-actions { margin-top: 0; }
+.remote-notice .row { margin-top: 0; }
+.remote-confirm-facts { margin: var(--space-2) 0; padding-left: var(--space-5); }
+@media (max-width: 760px) { .remote-notice-actions, .remote-notice-actions .btn { width: 100%; } }
 
 /* Home only needs a project switcher when the sidebar's picker is hidden. */
 /* Home's branch field: label above the control. */

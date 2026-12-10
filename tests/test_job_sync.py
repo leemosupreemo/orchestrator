@@ -395,6 +395,39 @@ class JobSyncTests(TwoComputers):
             self.assertTrue(resolved.is_file())
         self.assertTrue(shared[0]["archived"])
 
+    def test_a_job_on_another_computer_opens_as_the_same_job_page_with_its_real_state(self):
+        from orchestrator.web import server as web_server
+
+        verification = {"status": "rejected", "round": 2, "comments": "Plan is grounded but " + "x" * 300,
+                        "risks_identified": ["Docs claim a pass that the checks do not show"], "suggested_additions": ["Add a repair task"]}
+        self.job("studio", verification_required=True, verification=verification, human_clarification_question="Senior Architect rejected it.",
+                 clarification_asker="architect", plan={"summary": "Verify textures", "tasks": [{"title": "Add report"}, {"title": "Fix docs"}]})
+        self.sync("studio")
+        self.sync("laptop")
+
+        detail = web_server.job_detail(self.root["laptop"], "job-1")
+        summary = detail["summary"]
+        # one job page: the state is worked out here, by the same rules as for a job stored here
+        self.assertFalse(summary["archived"])
+        self.assertEqual(summary["status"], "human-needed")
+        self.assertEqual((summary["state"]["label"], summary["state"]["next"]["action"]), ("Plan needs correction", "revise"))
+        self.assertEqual(summary["state"]["review_findings"]["comments"], verification["comments"])  # whole, not cut
+        self.assertNotIn("x" * 50, summary["state"]["reason"])  # the explanation is ours, not the architect's words cut short
+        self.assertEqual(len(detail["tasks"]), 2)
+        # and it says where it lives and how fresh the copy is, without claiming it is current
+        remote = detail["remote"]
+        self.assertEqual(remote["machine"], "Studio")
+        self.assertGreater(remote["synced_at"], 0)
+        self.assertTrue(remote["sharing"])
+        self.assertIn("sync_failing", remote)
+        self.assertNotIn("_shared_origin", detail["job"])
+
+    def test_a_job_stored_here_has_no_remote_block(self):
+        from orchestrator.web import server as web_server
+
+        self.job("studio")
+        self.assertIsNone(web_server.job_detail(self.root["studio"], "job-1")["remote"])
+
     def test_restoring_archived_completed_job_on_one_computer_restores_on_other_computer(self):
         from orchestrator.web import server as web_server
 

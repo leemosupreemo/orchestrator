@@ -225,8 +225,10 @@ history. What belongs to one computer (its process, its blockers, uncommitted fi
 - **When.** A `snapshot-sync` thread rebuilds the snapshot every 10 seconds (`SNAPSHOT_CHECK_SECONDS`) and sends it when its
   hash changed. The heartbeat still sends one every 5 minutes as a fallback, and archiving or importing sends one at once.
 - **How it's shown.** Home on another computer uses that `state` as is, with no action button, since a job can only be
-  acted on by the computer that owns it. The remote job page shows the state, the run's step, and the next step to take on
-  that computer.
+  acted on by the computer that owns it. Opening it shows the ordinary job page from the
+  last shared copy (`remote` on `GET jobs/<id>`, set by `job_detail` when the job isn't stored here; see `remote_job_view`),
+  with its state worked out here by the same rules, plus a strip from `remote-job.js`. Only when no shared copy is
+  available does it fall back to the snapshot's summary, labelled "Last known state".
 
 ## One owner per job
 
@@ -241,7 +243,7 @@ history. What belongs to one computer (its process, its blockers, uncommitted fi
    - **From Home.** Home there sees the newer copy in the other computer's snapshot and posts `/api/jobs/<id>/moved`.
 
    Either way, `mark_job_moved` records `moved_to`.
-3. A moved copy reads **Last worked on <computer>** (group `done`, no action, no error details), and opening it goes straight to the latest copy's page (`findJobElsewhere`), where the job's own next step (Merge & complete, Resume, Approve…) takes it over and runs (`takeOverJob`, `TAKE_OVER_THEN_RUN`): the import brings its latest record, fetches its branch and restores its unfinished work automatically when local files are clean or already match the backup (skipping identical files; differing local edits are never overwritten automatically). **Work on it here** does the same without running a step. Only a run going on it there must finish first. Home doesn't file it under Completed: it isn't finished, it lives elsewhere. The owner's row (from its snapshot, with the job's real state) stands in for it among the jobs; when there's no such row, the moved copy itself stays there. `_launch_run` refuses every run on it except
+3. A moved copy reads **Last worked on <computer>** (group `done`, no action, no error details), and opening it goes straight to the latest copy's page (`findJobElsewhere`), where the job's own next step (Merge & complete, Resume, Approve…) takes it over and runs (`takeOverJob`, `TAKE_OVER_THEN_RUN`): the import brings its latest record, fetches its branch and restores its unfinished work automatically when local files are clean or already match the backup (skipping identical files; differing local edits are never overwritten automatically). **Continue on this computer** (the strip above the page) does the same without running a step; pressing any of the job's own actions on that page brings it here first, then runs it (`remoteJobPage` in `app.js`). Only a run going on it there must finish first. Home doesn't file it under Completed: it isn't finished, it lives elsewhere. The owner's row (from its snapshot, with the job's real state) stands in for it among the jobs; when there's no such row, the moved copy itself stays there. `_launch_run` refuses every run on it except
    delete and discard, and `execute_job` returns before touching git or a model.
 4. Continuing it back imports the other copy over the moved one, since that copy is newer. Comparing `imported_at` stops the
    two computers marking each other as moved.
@@ -270,8 +272,10 @@ Moving: once the person agrees for a project, job records and archive events are
 (`refs/orchestrator/state`) with the same ownership rule, and Home reads them from there first (phase 2, built). Phase 3 stops
 the account's copy. See [Sharing project state between computers](state-sync.md).
 
-The remote job page says when the other computer last synced and, offline, that it may have newer work not uploaded yet
-(`remoteFreshnessHtml`). Home's row says "offline, synced 3h ago".
+The remote job page's strip (`RemoteJob.describe`) keeps three things apart: the computer (online, offline, unreachable,
+and whether it was running the job), whether sharing works (off, failing, delayed, unknown; "up to date" only for an online
+computer written to within `FRESH_SECONDS`), and the age of the job record and of the unfinished-file backup. Home's row
+says "offline, synced 3h ago".
 
 **When sync fails** (`orchestrator/sync_health.py`). Each channel records its last success and failure in
 `~/.orchestrator/sync_health.json`: `account` (the heartbeat), `jobs` (snapshot and job record sends,

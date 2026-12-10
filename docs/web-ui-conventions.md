@@ -37,6 +37,12 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   (`data-expandable="<px>"`, wired by `wireExpandables`). No inner scroll boxes; diffs, logs and terminals are the
   exception.
 
+- **Connectivity changes what you can do, not what you can see.** A job (or project, run, requirement, log) kept on another
+  computer opens as the same page, with the same wording and state rules, read-only until it is brought here; one compact
+  strip above it says where it is and how fresh it is (`remote-job.js`). The computer's connection, whether sharing works
+  and how old the copy is are three separate facts and are worded separately. Never promise that a copy is current or that
+  nothing can be lost; say what can be checked. The warning before continuing from an unreachable computer appears only
+  when there is that risk.
 - Group by what things are to the person, not where they came from. A job's context is its **ticket** (a chip in the
   header), its **designs** and **what went wrong**, whatever app or upload each came from. Empty groups don't show. A
   title joined with "&" usually means two groups.

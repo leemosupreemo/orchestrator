@@ -9088,7 +9088,7 @@ const jobStartBlockers = () => '';
 let mockData = null;
 const api = async () => mockData;
 
-const start = source.indexOf('pages.job = async ([id]) => {');
+const start = source.indexOf('pages.job = async ([id]');
 const pageEnd = source.indexOf('\npages.', start + 20);
 eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
 
@@ -9190,7 +9190,7 @@ const jobStartBlockers = () => '';
 let mockData = null;
 const api = async () => mockData;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const start = source.indexOf('pages.job = async ([id]) => {');
+const start = source.indexOf('pages.job = async ([id]');
 const pageEnd = source.indexOf('\npages.', start + 20);
 eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
 

@@ -1186,19 +1186,28 @@ before that computer goes away.
   the move and syncs late. Copies brought over by an old project download never win.
 - **Machine-agnostic switching.** Opening an online, idle job from another computer automatically brings it to the machine
   you're using (latest record, branch and unfinished work) and opens it locally.
-  When the other computer is offline, its page pauses to warn about any unsynced work before you click **Work on it here** (or its
-  next step). When another online computer is actively running the job, you can either **Switch to `<Machine>`** to follow it live or **Stop run & take over here** to stop the remote run and continue locally.
+  A job on another computer is the same job page, read-only until it is brought here: its state, plan, tasks, runs and
+  documents are the last shared copy, with the same wording as for a job kept on this computer (the state is worked out
+  here by the page's own rules, not copied from the other computer's label). A strip above it says where the job is and how
+  fresh the copy is, with one button, **Continue on this computer**. Pressing a job's own next step (Fix plan, Approve,
+  Resume…) does the same and then runs it. When another online computer is actively running the job, you can either
+  **Switch to `<Machine>`** to follow it live or **Stop run & take over here** to stop the remote run and continue locally.
 - **Every job is reachable.** Each computer sends your account a record of every job that changed, not only the newest
   ones, so you can continue any unfinished job from another computer.
 - **Unfinished work.** About once a minute, a paused or failed job's uncommitted files are backed up to GitHub, on a
   hidden ref of the job's own (your files, what's staged and the branch are never touched). Picking the job up elsewhere
   brings them back too, unless that would overwrite files changed there; then the job page offers **Bring the unfinished
   work here** once those are dealt with.
-- **Freshness.** A job on another computer says how fresh it is ("on MacBook Pro (offline, synced 3h ago)"), and its
-  page warns that an offline computer may have newer work it hasn't uploaded, and whether its unfinished files came
-  along.
-- **Nothing is lost on reconnect.** A computer that comes back with commits or files it never uploaded, for a job that
-  moved on without it, saves them to a side branch, `<branch>-from-<computer>`, and the job's page there says where.
+- **Freshness.** The strip says three things apart, because they are different: the computer's connection ("Work was
+  interrupted when Mac went offline", "Mac, which was handling this job, is offline", "Can't connect to Mac"), whether
+  sharing works ("Sync is off", "Sync failed. You're viewing the last saved version", "Some recent work may be missing",
+  "Unable to confirm whether all changes are available", and "All saved work is up to date" only for a computer that is
+  online and was written to within five minutes), and how old the job information and the unfinished-file backup are
+  (shown separately). An offline computer is never described as up to date. **Continue on this computer** asks first
+  when the other computer isn't reachable, showing the age of both, and not at all when it is.
+- **Newer work on a reconnecting computer.** A computer that comes back with commits or files it never uploaded, for a job
+  that moved on without it, tries to save them to a side branch, `<branch>-from-<computer>`, rather than overwrite the
+  newer copy, and the job's page there says where, or that it couldn't. Orchestrator doesn't promise more than that.
 - **Archive and Restore** apply on every computer.
 
 **When syncing fails.** If this computer can't check in with your account, send its job updates, or back up a job's

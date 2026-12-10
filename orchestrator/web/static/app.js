@@ -1658,6 +1658,7 @@ document.addEventListener("click", (e) => {
   const params = el.dataset.params ? JSON.parse(el.dataset.params) : {};
   if (action === "debug" && params.logs === undefined && state.project?.remote_logs) params.logs = "cloud:latest";
   // A dialog that fails to open (its data didn't load) says so, instead of the button seeming to do nothing.
+  if (remoteJobPage && params.job && params.job === remoteJobPage.jobId) return remoteJobPage.run(action, params);
   if (dialogs[action]) return Promise.resolve().then(() => dialogs[action](params)).catch((err) => toast(err?.message || "That didn't open. Try again.", true));
   runAction(action, params, { button: el });
 });
@@ -7321,17 +7322,6 @@ async function setUpFreeAi() {
   if (cancel) cancel.hidden = true; // finished: one button to close it
 }
 
-// How fresh another computer's copy of a job is. Offline, it may hold newer work it hasn't uploaded: say when it last
-// synced, and whether its unfinished files are backed up (wip_backup.py), so Continue here is a choice made knowingly.
-function remoteFreshnessHtml(machine, label, syncedAt, wip) {
-  if (!syncedAt) return "";
-  const synced = `Last synced from ${esc(label)} ${esc(ago(syncedAt))}.`;
-  if (machine?.online) return `<p class="muted">${synced}</p>`;
-  const backed = wip?.commit ? ` Its unfinished files were backed up ${esc(ago(wip.at))} and come with Continue here.` : "";
-  return `<div class="notice warn"><p>${esc(label)} is offline. ${synced} Anything it did after that, or didn't upload, isn't here yet.${backed}</p>
-    <p class="muted">Wait for it to come back online, or Continue here from this copy. If it had newer work, it keeps it on a side branch when it reconnects; nothing is lost.</p></div>`;
-}
-
 // This job's latest work isn't on GitHub (the worker's branch push, or the unfinished-work backup failed): another computer
 // can't continue from it yet. Said on the job, not only in the sync banner, since it's this job that's at risk.
 function backupNote(job) {
@@ -7500,6 +7490,9 @@ async function stopRemoteRunAndTakeOver(machine, machineLabel, rj, jobId, onProg
   return takeOverJob(freshRj, machineLabel);
 }
 
+// Set while the page for a job kept on another computer is open: its buttons bring the job here first (pages["remote-job"]).
+let remoteJobPage = null;
+
 pages["remote-job"] = async ([machineId, jobId]) => {
   const isSharedId = String(machineId || "").startsWith("shared:");
   const accountActive = typeof Account !== "undefined" && Boolean(Account.active?.());
@@ -7544,71 +7537,134 @@ pages["remote-job"] = async ([machineId, jobId]) => {
       return { stale: true };
     }
   }
+  const busy = Boolean(rj.active_run);
+  const canReachPeer = Boolean(machine && (machine.online || machine.reachable));
+  const wip = rj.record?.wip_backup || rj.wip_backup || null;
+  const remoteView = (info = {}) => RemoteJob.describe({
+    machineName: machineLabel, machine, wasRunning: busy, ago,
+    syncedAt: Number(info.synced_at) || syncedAt, wipAt: wip?.commit ? wip.at : 0, wipError: wip?.error || rj.backup_error || "",
+    sharing: info.sharing, syncFailing: Boolean(info.sync_failing),
+  });
+  // Bringing the job here: one place for the warning that applies when this copy may be behind the other computer's.
+  const continueHere = async (view) => {
+    if (view.confirmFirst) {
+      const ok = await formDialog(view.confirm.title, RemoteJob.confirmHtml(view.confirm), "Continue", { compact: true });
+      if (!ok) return "";
+    }
+    return takeOverJob(rj, machineLabel);
+  };
+  const wireMachineActions = (disableAll) => {
+    view.querySelectorAll("[data-switch-machine]").forEach((btn) => btn.addEventListener("click", async () => {
+      if (!machine) return;
+      disableAll();
+      btn.textContent = `Switching to ${machineLabel}…`;
+      await enterMachine(machine, { hash: `#/jobs/${encodeURIComponent(jobId)}` });
+    }));
+    view.querySelectorAll("[data-stop-and-take-over]").forEach((btn) => btn.addEventListener("click", async () => {
+      if (!machine) return;
+      const ok = await formDialog(
+        "Stop remote run?",
+        `<p>Stop the active run on <strong>${esc(machineLabel)}</strong> and bring this job to this computer?</p>`,
+        "Stop & take over",
+        { compact: true },
+      );
+      if (!ok) return;
+      disableAll();
+      btn.textContent = `Stopping run on ${machineLabel}…`;
+      try {
+        const id = await stopRemoteRunAndTakeOver(machine, machineLabel, rj, jobId, (msg) => { btn.textContent = msg; });
+        if (!id) { route(); return; }
+        location.hash = `#/jobs/${encodeURIComponent(id)}`;
+      } catch (err) {
+        toast(err.message || `Could not stop the run on ${machineLabel}`, true);
+        route();
+      }
+    }));
+  };
+  const disableAllRemote = () => view.querySelectorAll("[data-remote-continue], [data-switch-machine], [data-stop-and-take-over]").forEach((b) => { b.disabled = true; });
+
+  // The job page itself, from its last shared copy: the same page, state and wording as for a job kept here. What the other
+  // computer's state means is worked out here by the page's own rules, never taken from the snapshot's label.
+  let jobPage = null;
+  try { jobPage = await pages.job([jobId], null, { asRemote: true }); } catch { jobPage = null; }
+  if (jobPage?.stale) return jobPage;
+  if (jobPage?.remote) {
+    const remoteInfo = jobPage.remote;
+    const remote = remoteView(remoteInfo);
+    return {
+      ...jobPage,
+      html: RemoteJob.bannerHtml(remote, { busy, canReach: canReachPeer, machineName: machineLabel }) + jobPage.html,
+      after: () => {
+        jobPage.after?.();
+        // Reading is free; changing needs the job's authoritative record, which is on the other computer until it is brought here.
+        view.querySelectorAll("#job-hero form, .job-layout form").forEach((form) => form.querySelectorAll("input, textarea, select, button").forEach((c) => {
+          c.disabled = true;
+          c.dataset.why = `Continue on this computer to change this job`;
+        }));
+        view.querySelectorAll("[data-task-op], [data-decide-route], [data-experience-edit], .task-controls button").forEach((c) => {
+          c.disabled = true;
+          c.dataset.why = `Continue on this computer to change this job`;
+        });
+        // A button that would act on the job (Fix plan, Approve, Resume…) brings it here first, then does it.
+        remoteJobPage = {
+          jobId,
+          run: async (action, params) => {
+            const id = await continueHere(remote);
+            if (!id) return;
+            location.hash = `#/jobs/${encodeURIComponent(id)}`;
+            if (dialogs[action]) await dialogs[action]({ ...params, job: id });
+            else runAction(action, { ...params, job: id });
+          },
+        };
+        cleanup.push(() => { remoteJobPage = null; });
+        view.querySelectorAll("[data-remote-continue]").forEach((btn) => btn.addEventListener("click", async () => {
+          disableAllRemote();
+          btn.textContent = "Bringing it here…";
+          const id = await continueHere(remote);
+          if (!id) { route(); return; }
+          location.hash = `#/jobs/${encodeURIComponent(id)}`;
+        }));
+        wireMachineActions(disableAllRemote);
+      },
+    };
+  }
+
+  // No shared copy of the job's record is available here (sharing is off for this project, or it hasn't arrived): only the
+  // other computer's last snapshot, which says less. Say that plainly rather than present it as the whole job.
   const next = rj.state?.next;
   const direct = next && TAKE_OVER_THEN_RUN.has(next.action);
-  const busy = rj.active_run ? `On ${machineLabel} now (${rj.active_run.label}${rj.active_run.step ? ` · ${rj.active_run.step}` : ""}).` : "";
-  const canReachPeer = Boolean(machine && (machine.online || machine.reachable));
-  const actionsHtml = busy
-    ? `<button type="button" class="btn primary" data-switch-machine${!canReachPeer ? ` disabled data-why="${esc(machineLabel)} is offline"` : ""}>Switch to ${esc(machineLabel)}</button>
-       <button type="button" class="btn danger" data-stop-and-take-over${!canReachPeer ? ` disabled data-why="${esc(machineLabel)} is offline"` : ""}>Stop run &amp; take over here</button>`
-    : `${direct ? `<button type="button" class="btn primary" data-take-over="run">${esc(next.label)}</button>` : ""}
-       <button type="button" class="btn ${direct ? "" : "primary"}" data-take-over="open">${direct ? "Open it here" : "Work on it here"}</button>`;
-  const footnote = busy
-    ? `Switch to ${esc(machineLabel)} to follow live, or stop the run to continue here — everything stays completely synced across machines.`
-    : `Everything stays completely synced across machines — switch freely and pick up right where it left off.`;
+  const remote = remoteView({ sharing: undefined });
+  const actionsHtml = busy ? "" : `${direct ? `<button type="button" class="btn primary" data-take-over="run">${esc(next.label)}</button>` : ""}`;
   return {
     title: rj.title || jobId,
     sub: `${jobId}${rj.branch ? ` · ${rj.branch}` : ""} · last worked on ${machineLabel}${reachTag}`,
     back: { href: "#/", label: "Jobs" },
-    html: `<section class="card mb-16 job-hero" id="job-hero">
+    html: `${RemoteJob.bannerHtml(remote, { busy, canReach: canReachPeer, machineName: machineLabel })}
+      <section class="card mb-16 job-hero" id="job-hero">
       <div class="card-b stack gap-12">
-        <h2 class="job-hero-title">${esc(rj.state?.label || rj.status || "")}</h2>
+        <h2 class="job-hero-title">Last known state: ${esc(rj.state?.label || rj.status || "unknown")}</h2>
         ${rj.state?.reason ? `<p class="job-hero-reason">${esc(rj.state.reason)}</p>` : ""}
         ${rj.last_error && !rj.state?.reason ? `<p class="job-hero-reason muted">${esc(rj.last_error)}</p>` : ""}
-        ${busy ? `<p class="job-hero-reason"><span class="pill working">Running</span> ${esc(busy)}</p>` : ""}
-        ${remoteFreshnessHtml(machine, machineLabel, syncedAt, rj.record?.wip_backup)}
-        <div class="row gap-8 wrap">
-          ${actionsHtml}
-        </div>
-        <p class="muted">${footnote}</p>
+        <p class="muted">Only a summary of this job is available here. Continue on this computer to see and change all of it.</p>
+        ${actionsHtml ? `<div class="row gap-8 wrap">${actionsHtml}</div>` : ""}
       </div>
     </section>`,
     after: () => {
-      const disableAll = () => view.querySelectorAll("[data-take-over], [data-switch-machine], [data-stop-and-take-over]").forEach((b) => { b.disabled = true; });
-      view.querySelectorAll("[data-take-over]").forEach((btn) => btn.addEventListener("click", async () => {
-        disableAll();
+      view.querySelectorAll("[data-remote-continue]").forEach((btn) => btn.addEventListener("click", async () => {
+        disableAllRemote();
         btn.textContent = "Bringing it here…";
-        const id = await takeOverJob(rj, machineLabel);
+        const id = await continueHere(remote);
         if (!id) { route(); return; }
         location.hash = `#/jobs/${encodeURIComponent(id)}`;
-        if (btn.dataset.takeOver === "run" && next) runAction(next.action, { job: id, ...(next.params || {}) });
       }));
-      view.querySelectorAll("[data-switch-machine]").forEach((btn) => btn.addEventListener("click", async () => {
-        if (!machine) return;
-        disableAll();
-        btn.textContent = `Switching to ${machineLabel}…`;
-        await enterMachine(machine, { hash: `#/jobs/${encodeURIComponent(jobId)}` });
+      view.querySelectorAll("[data-take-over]").forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const id = await continueHere(remote);
+        if (!id) { route(); return; }
+        location.hash = `#/jobs/${encodeURIComponent(id)}`;
+        if (next) runAction(next.action, { job: id, ...(next.params || {}) });
       }));
-      view.querySelectorAll("[data-stop-and-take-over]").forEach((btn) => btn.addEventListener("click", async () => {
-        if (!machine) return;
-        const ok = await formDialog(
-          "Stop remote run?",
-          `<p>Stop the active run on <strong>${esc(machineLabel)}</strong> and bring this job to this computer?</p>`,
-          "Stop & take over",
-          { compact: true },
-        );
-        if (!ok) return;
-        disableAll();
-        btn.textContent = `Stopping run on ${machineLabel}…`;
-        try {
-          const id = await stopRemoteRunAndTakeOver(machine, machineLabel, rj, jobId, (msg) => { btn.textContent = msg; });
-          if (!id) { route(); return; }
-          location.hash = `#/jobs/${encodeURIComponent(id)}`;
-        } catch (err) {
-          toast(err.message || `Could not stop the run on ${machineLabel}`, true);
-          route();
-        }
-      }));
+      wireMachineActions(disableAllRemote);
     },
   };
 };
@@ -8007,7 +8063,7 @@ function architectLineHtml(o) {
 }
 // ---- end job page links
 
-pages.job = async ([id]) => {
+pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
   try {
@@ -8019,7 +8075,7 @@ pages.job = async ([id]) => {
     return { stale: true };
   }
   const { summary: s, job, outputs, runs, docs, changes, links, test_summary: testSummary, pipeline: pipe, tasks: jobTasks, completed_tasks: jobCompleted, next_task: jobNextTask } = data;
-  if (job.moved_to && !s.archived) { // an older copy: the job lives on where it was last worked on, so show that one (and pick it up from there)
+  if (job.moved_to && !s.archived && !asRemote) { // an older copy: the job lives on where it was last worked on, so show that one (and pick it up from there)
     const owner = await findJobElsewhere(id, job.moved_to);
     if (owner) { location.replace(`#/remote-job/${encodeURIComponent(owner.machineId)}/${encodeURIComponent(id)}`); return { stale: true }; }
   }
@@ -8873,6 +8929,7 @@ pages.job = async ([id]) => {
   })();
 
   return {
+    remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
     title: cleanJobTitle,
     sub: jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
     actions: jobHeaderActions(summary, links, { canSplinter, planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,

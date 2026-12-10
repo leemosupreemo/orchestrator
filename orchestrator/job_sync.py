@@ -466,6 +466,8 @@ def shared_job_record(root: Path, job_id: str) -> dict[str, Any] | None:
     if isinstance(entry.get("runs"), list) and entry["runs"]:
         doc["_shared_runs"] = entry["runs"]
         doc["_shared_machine"] = str(entry.get("machine") or "")
+    doc["_shared_origin"] = {"machine": str(entry.get("machine") or ""), "synced_at": state_ref.committed_at(root, head),
+                             "archived": ev.get("archived") is True or status == "archived"}
     return doc
 
 

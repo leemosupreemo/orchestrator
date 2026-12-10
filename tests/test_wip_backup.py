@@ -213,7 +213,7 @@ class WipBackupTests(unittest.TestCase):
 
 @unittest.skipUnless(__import__("shutil").which("node"), "node is required")
 class NoticeTests(unittest.TestCase):
-    def test_the_job_and_remote_pages_say_what_waits_where(self):
+    def test_the_job_page_says_what_unfinished_work_waits_where(self):
         import json
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         grab = lambda name, end: app[app.index(f"function {name}("):app.index(end, app.index(f"function {name}("))]
@@ -221,15 +221,12 @@ class NoticeTests(unittest.TestCase):
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const ago = () => "2h ago"; const plural = (n, w) => `${{n}} ${{w}}${{n === 1 ? "" : "s"}}`;
 {grab("wipRestoreNote", "document.addEventListener")}
-{grab("remoteFreshnessHtml", "function strandedNote(")}
 {grab("strandedNote", "pages[")}
 const wip = {{ commit: "a".repeat(40), files: ["a", "b"], machine: "Pro", at: 1 }};
 console.log(JSON.stringify({{
   offer: wipRestoreNote({{ job_id: "j", imported_from_machine: "Pro", wip_backup: wip }}, true),
   done: wipRestoreNote({{ job_id: "j", imported_from_machine: "Pro", wip_backup: wip, wip_restored: {{ commit: wip.commit }} }}, true),
   mine: wipRestoreNote({{ job_id: "j", wip_backup: wip }}, true),
-  offline: remoteFreshnessHtml({{ online: false }}, "Pro", 5, wip),
-  online: remoteFreshnessHtml({{ online: true }}, "Pro", 5, wip),
   stranded: strandedNote({{ stranded: {{ branch: "ai/x-from-pro", commits: 2, wip_commit: "c", wip_files: ["f"] }} }}),
 }}));
 """
@@ -238,9 +235,6 @@ console.log(JSON.stringify({{
         self.assertIn(">Bring the unfinished work here</button>", out["offer"])
         self.assertEqual(out["done"], "")
         self.assertEqual(out["mine"], "")  # this computer's own backup: nothing to bring
-        self.assertIn("Pro is offline. Last synced from Pro 2h ago", out["offline"])
-        self.assertIn("come with Continue here", out["offline"])
-        self.assertNotIn("offline", out["online"])
         self.assertIn("2 commits on branch", out["stranded"])
         self.assertIn('formDialog(\n        "Replace local changes?"', app)
         self.assertIn('"Replace local files"', app)
