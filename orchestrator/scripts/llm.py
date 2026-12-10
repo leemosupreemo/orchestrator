@@ -1841,6 +1841,10 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             os.killpg(process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
             process.kill()
+        try:
+            process.wait(timeout=5)   # reap it: a killed child left unwaited stays a zombie until this process exits
+        except subprocess.TimeoutExpired:
+            pass
 
     sel = selectors.DefaultSelector()
     sel.register(process.stdout, selectors.EVENT_READ)
@@ -2039,6 +2043,11 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     finally:
         indicator.clear()
         sel.close()
+        for pipe in (process.stdout, process.stderr):
+            try:
+                pipe.close()
+            except OSError:
+                pass
         if os.path.exists(prompt_file):
             os.remove(prompt_file)
 

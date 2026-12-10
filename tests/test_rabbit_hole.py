@@ -492,6 +492,21 @@ class StreamLoopTests(unittest.TestCase):
         self.assertEqual(caught.exception.attempted, ["read broken.py"])
         self.assertIn("kept repeating: read broken.py", caught.exception.failed_approach)
 
+    def test_a_stopped_call_leaves_no_unreaped_process_or_open_pipes(self):
+        import llm
+        started = []
+        real_popen = llm.subprocess.Popen
+
+        def capture(*args, **kwargs):
+            started.append(real_popen(*args, **kwargs))
+            return started[-1]
+
+        with patch.object(llm.subprocess, "Popen", side_effect=capture), self.assertRaises(llm.LLMRabbitHoleError):
+            self.run_script("for i in 1 2 3 4 5 6; do echo '→ Read orchestrator/broken.py'; done; sleep 30")
+        process = started[0]
+        self.assertIsNotNone(process.returncode)      # waited for: not a zombie
+        self.assertTrue(process.stdout.closed and process.stderr.closed)
+
     def test_productive_edits_let_the_call_finish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
