@@ -349,15 +349,33 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         verdict = review(job, commit) if built else {"skipped": "The build or tests failed first."}
         if built:
             verdict["failures"] = review_failures(verdict, criteria(job))
-        failed_review = bool(verdict.get("needs_changes") or verdict.get("failures"))
         skipped_mandatory_review = bool(verdict.get("skipped") and not verdict.get("not_applicable"))
+        incomplete_review = bool(
+            verdict.get("error")
+            or verdict.get("unreadable_review")
+            or verdict.get("missing_evidence")
+            or verdict.get("unverified_criteria")
+        )
+        explicit_failure = bool(
+            verdict.get("verdict") == "request_changes"
+            or verdict.get("has_blockers")
+            or verdict.get("unmet_criteria")
+        )
+        failed_review = bool(verdict.get("needs_changes") or verdict.get("failures"))
         quality = quality_check(job, parts, commit)
-        if not results.get("build_ok") or not results.get("test_ok") or failed_review or quality.get("held"):
+        if not results.get("build_ok") or not results.get("test_ok") or explicit_failure or quality.get("held"):
             final_result = "failed"
-        elif skipped_mandatory_review:
+        elif skipped_mandatory_review or incomplete_review:
             final_result = "unverified"
+        elif failed_review:
+            final_result = "failed"
         else:
             final_result = "passed"
+        unverified_reason = (
+            str(verdict.get("skipped") or verdict.get("error") or verdict.get("feedback")
+                or "; ".join(verdict.get("failures") or []) or "Verification incomplete")
+            if final_result == "unverified" else ""
+        )
         record.update(
             reused=reused,
             build_ok=bool(results.get("build_ok")),
@@ -366,7 +384,8 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
             review=verdict,
             quality=quality,
             result=final_result,
-            **({"reason": str(verdict.get("skipped"))} if final_result == "unverified" else {}),
+            **({"reason": unverified_reason} if unverified_reason else {}),
+            **({"missing_outcome_base": True} if verdict.get("missing_outcome_base") else {}),
         )
     record["finished_at"] = now()
     private_files.update_json(path, lambda latest: {**latest, "outcome_verification": record})

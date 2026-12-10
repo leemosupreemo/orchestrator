@@ -2244,6 +2244,8 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
         except Exception:
             pass
 
+        if build_ok and test_ok:
+            job["test_status"] = "passed"
         job["updated_at"] = now_iso()
         write_json(job_path, job)
 
@@ -2353,6 +2355,7 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
                 if unsupported_verdict:
                     break
                 job["status"] = "human-needed"
+                job["verification_state"] = "unverified"
                 job["last_error"] = (
                     "Verification incomplete: acceptance criteria lack evidence; retry verification without changing code."
                     if review_outcome.get("missing_evidence")

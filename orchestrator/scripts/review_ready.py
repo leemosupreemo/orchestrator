@@ -323,6 +323,14 @@ def parse_review_outcome(
     if expected_criteria:
         _norm, _matches = _crit_norm, _crit_matches
 
+        def _is_static_criterion(crit_text: str, cited: list[str]) -> bool:
+            """True only when a criterion can genuinely be verified by static artifact/doc inspection without execution."""
+            low = (crit_text or "").lower()
+            has_doc_file = any(cf.lower().endswith((".md", ".rst", ".txt")) or "docs/" in cf.lower() or "readme" in cf.lower() for cf in cited)
+            static_words = any(w in low for w in ("document", "readme", "changelog", "comment", "architecture", "spec", "report"))
+            runtime_words = any(w in low for w in ("test_", "test ", "run", "exec", "return", "score(", "endpoint", "api", "click", "button", "persist", "sync", "login", "bonus", "render", "fail", "crash", "bug", "fix "))
+            return (has_doc_file or static_words) and not runtime_words
+
         def _classify_evidence(cid: str, crit: str, line: str) -> str:
             """Return 'observed', 'supported_conclusion', or 'unsupported' grounded in real artifacts/tests."""
             rest = _norm(line)
@@ -341,7 +349,7 @@ def parse_review_outcome(
             if not rest or rest in generic_unsupported or len(rest.replace(" ", "")) < 3:
                 return "unsupported"
             cited_files = re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", line, re.I)
-            cited_tests = re.findall(r"\btest_[a-zA-Z0-9_]+\b", line)
+            cited_tests = re.findall(r"\btest_[a-zA-Z0-9_]+\b(?!\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|kt|json|md)\b)", line)
             if observed_artifacts is not None:
                 norm_obs = {p.lstrip("./") for p in observed_artifacts}
                 obs_basenames = {Path(p).name for p in norm_obs}
@@ -374,6 +382,10 @@ def parse_review_outcome(
             ]
             if test_passed is False and (cited_tests or code_files):
                 return "unsupported"  # failing tests prevent code/test refs from counting as verified
+            if (observed_artifacts is not None or verified_tests is not None) and code_files and not _is_static_criterion(crit, cited_files):
+                # Existing source files alone cannot establish runtime behavior without supporting passing test evidence.
+                if not has_real_test and test_passed is not True:
+                    return "unsupported"
             if observed_artifacts is not None or verified_tests is not None:
                 return "observed" if (has_real_file or has_real_test) else "unsupported"
             has_concrete_ref = bool(
@@ -632,12 +644,10 @@ PR metadata:
         obs_artifacts.add(str(p))
     ver_tests: set[str] = set()
     tv = (job or {}).get("test_validation") if isinstance((job or {}).get("test_validation"), dict) else {}
-    for tname in (tv.get("passed_tests") or []):
-        ver_tests.add(str(tname))
-    for ev in ((job or {}).get("handoff_checkpoint") or {}).get("tool_evidence") or []:
-        if isinstance(ev, dict) and ev.get("text"):
-            ver_tests.add(str(ev["text"]))
     test_ok = None if not job.get("test_status") else (str(job.get("test_status")) == "passed")
+    if tv.get("passed") is not False and test_ok is not False:
+        for tname in (tv.get("passed_tests") or []):
+            ver_tests.add(str(tname))
 
     outcome = parse_review_outcome(
         verdict_text,

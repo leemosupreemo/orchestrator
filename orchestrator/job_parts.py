@@ -303,13 +303,13 @@ WAIT_RETRY = 10 * 60      # a check waiting for a part to be merged looks again 
 
 def verification(job: dict[str, Any], now: float | None = None, *, latest_part_at: float = 0.0) -> dict[str, Any]:
     """The job's final verification as recorded (`outcome_verification`), with `state`: none, running, waiting (for a
-    part to be merged), passed, failed, or stale."""
+    part to be merged), passed, failed, unverified, or stale."""
     now = time.time() if now is None else now
     record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
     result = record.get("result")
     if result == "running" and now - float(record.get("at") or 0) > VERIFY_STALE:
         result = None
-    if result in ("passed", "failed"):
+    if result in ("passed", "failed", "unverified"):
         fp = record.get("requirements") or record.get("fingerprint")
         if fp and fp != fingerprint(job):
             return {**record, "state": "stale"}   # the scope changed since: it checked something else
@@ -317,7 +317,7 @@ def verification(job: dict[str, Any], now: float | None = None, *, latest_part_a
             return {**record, "state": "stale"}   # a part completed after this check ran
         if result == "passed" and not fp:
             return {**record, "state": "passed", "legacy": True}   # from before checks recorded what they checked
-    return {**record, "state": result if result in ("running", "waiting", "passed", "failed") else "none"}
+    return {**record, "state": result if result in ("running", "waiting", "passed", "failed", "unverified") else "none"}
 
 
 def last_completed_at(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None]) -> float:
@@ -344,6 +344,10 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
         return False
     if check["state"] == "waiting":
         return (time.time() if now is None else now) - float(check.get("at") or 0) >= WAIT_RETRY
+    if check["state"] == "unverified":
+        if check.get("missing_outcome_base") and bool(job.get("outcome_base")):
+            return True  # prerequisite (starting commit) is now available
+        return float(check.get("at") or 0) < last_completed_at(job, find)
     return check["state"] in ("none", "stale") or float(check.get("at") or 0) < last_completed_at(job, find)
 
 
@@ -405,6 +409,8 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
         headline = "All parts complete · requirements changed since final verification: it runs again"
     elif check["state"] == "failed":
         headline = "Final verification failed"
+    elif check["state"] == "unverified":
+        headline = f"Final verification incomplete · {check.get('reason') or 'missing required evidence'}"
     elif check["state"] == "passed":
         headline = "Complete"
     elif check["state"] == "running":

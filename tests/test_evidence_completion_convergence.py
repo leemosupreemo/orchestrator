@@ -521,6 +521,75 @@ Approve
                 )
             self.assertEqual(rec_na["result"], "passed")
 
+    def test_17_runtime_vs_static_evidence_unverified_parent_state_and_bounded_retry(self):
+        from orchestrator import job_parts
+        from orchestrator.scripts import final_check, review_ready
+
+        # 1. Source-file references alone cannot establish runtime behavior when no tests passed.
+        runtime_req = [{"id": "FR-1", "text": "Persist invoice total and return HTTP 201"}]
+        src_only_review = "## Blockers\nNone\n\n## Acceptance criteria\n- FR-1: Persist invoice total and return HTTP 201 — MET (implemented in src/billing.py)\n\n## Verdict\nApprove\n"
+        out_runtime = review_ready.parse_review_outcome(
+            src_only_review, expected_criteria=runtime_req,
+            observed_artifacts={"src/billing.py"}, verified_tests=set(), test_passed=None,
+        )
+        self.assertTrue(out_runtime["missing_evidence"])
+        self.assertEqual(out_runtime["outcome_verification"][0]["evidence_kind"], "unsupported")
+
+        # Static doc inspection DOES establish documentation requirements without test execution.
+        doc_req = [{"id": "DOC-1", "text": "Document CLI flags in docs/cli.md"}]
+        doc_review = "## Blockers\nNone\n\n## Acceptance criteria\n- DOC-1: Document CLI flags in docs/cli.md — MET (documented in docs/cli.md)\n\n## Verdict\nApprove\n"
+        out_doc = review_ready.parse_review_outcome(
+            doc_review, expected_criteria=doc_req,
+            observed_artifacts={"docs/cli.md"}, verified_tests=set(), test_passed=None,
+        )
+        self.assertFalse(out_doc["missing_evidence"])
+        self.assertEqual(out_doc["outcome_verification"][0]["evidence_kind"], "observed")
+
+        # Arbitrary handoff_checkpoint tool_evidence must NOT be promoted into verified_tests in review_ready.py.
+        rr_src = (ROOT_DIR / "orchestrator" / "scripts" / "review_ready.py").read_text(encoding="utf-8")
+        self.assertNotIn("ver_tests.add(str(ev[\"text\"]))", rr_src)
+
+        # 2. Unverified parent outcome is preserved (not converted to 'none') and does not retry indefinitely.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = {
+                "job_id": "p1", "title": "Part 1", "status": "completed", "completed_at": 100.0,
+                "story": {"covers": ["FR-1"], "acceptance_criteria": ["Persist invoice"]},
+                "review_outcome": {"verdict": "approve", "met_criteria": ["Persist invoice: Met"], "needs_changes": False},
+            }
+            parent = {
+                "job_id": "mp-unv", "title": "Parent", "status": "completed", "subtask_job_ids": ["p1"],
+                "spec": {"functional_requirements": [{"id": "FR-1", "text": "Persist invoice", "provenance": "explicit"}]},
+            }
+            jpath = root / "mp-unv.json"
+            jpath.write_text(json.dumps(parent), encoding="utf-8")
+            find = lambda i: {"mp-unv": parent, "p1": p1}.get(i)
+            with patch.object(final_check, "job_lineage", new=type("JL", (), {"finder": staticmethod(lambda _: find)})), \
+                 patch.object(final_check, "integrated_commit", return_value=("deadbeef", "")), \
+                 patch.object(final_check, "reusable_evidence", return_value="mp-unv"):
+                # Unreadable / unavailable verifier produces result='unverified' (NOT 'failed' or 'passed')
+                rec_unreadable = final_check.check(
+                    jpath, now=lambda: 200.0,
+                    review=lambda j, c: {"verdict": "unknown", "unreadable_review": True, "missing_evidence": False},
+                    quality_check=lambda j, ps, c: {"held": False, "blocking": []},
+                )
+                self.assertEqual(rec_unreadable["result"], "unverified")
+
+                # Missing outcome_base prerequisite produces unverified + missing_outcome_base=True
+                rec_missing_base = final_check.check(
+                    jpath, now=lambda: 200.0,
+                    review=lambda j, c: {"skipped": "No starting commit", "missing_outcome_base": True},
+                    quality_check=lambda j, ps, c: {"held": False, "blocking": []},
+                )
+            self.assertEqual(rec_missing_base["result"], "unverified")
+            parent["outcome_verification"] = rec_missing_base
+            self.assertEqual(job_parts.verification(parent, now=210.0, latest_part_at=100.0)["state"], "unverified")
+            # Prerequisite unresolved -> needs_final_check MUST be False (prevents indefinite retry loop).
+            self.assertFalse(job_parts.needs_final_check(parent, find, now=210.0))
+            # Once outcome_base prerequisite is resolved, needs_final_check becomes True.
+            parent["outcome_base"] = "base123"
+            self.assertTrue(job_parts.needs_final_check(parent, find, now=210.0))
+
 
 if __name__ == "__main__":
     unittest.main()
