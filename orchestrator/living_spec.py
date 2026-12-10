@@ -1246,7 +1246,11 @@ def intent_comparison_block(
 ) -> str:
     """Present the canonical intent baseline (Original request, requirements, constraints, clarifications) as essential context."""
     base = effective_intent_baseline(job) if isinstance(job, dict) else {}
-    raw = _clean_raw_request(raw_input or str(base.get("original_request") or (job or {}).get("raw_input") or (job or {}).get("summary") or (job or {}).get("title") or ""))
+    stored_original = _clean_raw_request(str(base.get("original_request") or ""))
+    passed_raw = _clean_raw_request(raw_input)
+    fallback_raw = _clean_raw_request(str((job or {}).get("raw_input") or (job or {}).get("summary") or (job or {}).get("title") or ""))
+    raw = stored_original or passed_raw or fallback_raw
+    subsequent_guidance = passed_raw if (stored_original and passed_raw and passed_raw != stored_original) else ""
     sp = spec if isinstance(spec, dict) else ((job or {}).get("spec") if isinstance((job or {}).get("spec"), dict) else {})
     intent = str(base.get("intent") or sp.get("intent") or "").strip()
     outcome = str(base.get("expected_outcome") or sp.get("expected_outcome") or "").strip()
@@ -1285,6 +1289,8 @@ def intent_comparison_block(
     ]
     if raw:
         lines.append(f"Original request (verbatim):\n{raw}")
+    if subsequent_guidance:
+        lines.append(f"Subsequent guidance:\n{subsequent_guidance}")
     if intent or outcome:
         lines.append("Interpreted outcome:")
         if intent:

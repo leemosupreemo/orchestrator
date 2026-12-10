@@ -702,6 +702,7 @@ def run_targeted_or_full_correction(
     strict_plan_check: Any,
     is_ui: bool | None = None,
     complexity: str | None = None,
+    job: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, str, list[dict]]:
     """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure."""
     sessions: list[dict] = []
@@ -779,8 +780,12 @@ def run_targeted_or_full_correction(
     if escalate:
         combined_feedback = "\n\n".join(replan_blocks)
         base_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
+        fallback_intent = living_spec.intent_comparison_block(
+            raw_input=raw_input_text, spec=spec, job=job,
+            assigned_requirement_ids=((job or {}).get("story") or {}).get("covers") if isinstance(job, dict) else None,
+        )
         retry_input = (
-            f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
+            f"{prompt_template}\n\n{fallback_intent}### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
             f"### YOUR PREVIOUS PLAN ###\n{base_plan_json}\n\n{combined_feedback}"
         )
         try:
@@ -1533,7 +1538,11 @@ def main(args_override: list[str] | None = None) -> None:
                         print(f"\n      - Re-planning with your answer...", flush=True)
                         clarification_feedback = f"### USER CLARIFICATION ###\nQuestion: {clarification}\nAnswer: {user_ans}\n"
                         active_template = spec_prompt_template if is_pass_a_only else prompt_template
-                        recursive_input = f"{active_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
+                        clar_intent = living_spec.intent_comparison_block(
+                            raw_input=raw_input_text, spec=spec, job=existing_job,
+                            assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                        )
+                        recursive_input = f"{active_template}\n\n{clar_intent}### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
                         try:
                             new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=spec_or_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                             llm_sessions.append({"id": sid, "model": actual_planner})
@@ -1695,6 +1704,7 @@ def main(args_override: list[str] | None = None) -> None:
                         spec=spec,
                         risk_result=risk_result,
                         strict_plan_check=strict_plan_check,
+                        job=existing_job,
                     )
                     llm_sessions.extend(corr_sessions)
 

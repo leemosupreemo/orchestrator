@@ -452,6 +452,77 @@ Approve with changes
         nj_src = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
         self.assertIn("planner_intent_block = living_spec.intent_comparison_block(", nj_src)
         self.assertIn("rev_intent = living_spec.intent_comparison_block(", nj_src)
+        self.assertIn("clar_intent = living_spec.intent_comparison_block(", nj_src)
+
+    def test_12_intent_comparison_prioritizes_baseline_and_broader_fallback_and_clarification_prompts(self):
+        from orchestrator import living_spec
+        from orchestrator.scripts import new_job
+
+        job = {
+            "job_id": "j-p12",
+            "raw_input": "Build offline sync for iOS.",
+            "spec": {
+                "functional_requirements": [{"id": "FR-1", "text": "Sync offline queue on reconnect", "provenance": "explicit"}],
+                "constraints": [{"text": "Never delete unsynced local records", "provenance": "explicit"}],
+            },
+        }
+        living_spec.ensure_intent_baseline(job)
+        living_spec.record_user_intent_amendment(job, kind="clarification", summary="Also support manual retry button")
+
+        block = living_spec.intent_comparison_block(
+            raw_input="Simplify retry UX and add manual button",
+            spec=job["spec"],
+            job=job,
+        )
+        self.assertIn("Original request (verbatim):\nBuild offline sync for iOS.", block)
+        self.assertIn("Subsequent guidance:\nSimplify retry UX and add manual button", block)
+        self.assertIn("Approved user scope changes:\n- Also support manual retry button", block)
+        self.assertIn("FR-1: Sync offline queue on reconnect", block)
+        self.assertIn("Never delete unsynced local records", block)
+
+        # Broader corrective planning fallback path in run_targeted_or_full_correction must include canonical intent.
+        seen_prompts: list[str] = []
+
+        def fake_run_llm(model, prompt, **kwargs):
+            seen_prompts.append(prompt)
+            return json.dumps({
+                "summary": "Sync offline queue",
+                "tasks": [{"title": "Sync queue", "description": "Sync", "likely_files": ["sync.py"]}],
+                "test_cases": [{"title": "Sync test", "covers": ["AC-1"]}],
+            }), model, "sess-1"
+
+        new_job.run_targeted_or_full_correction(
+            {"summary": "Old plan", "tasks": [{"title": "Old"}]},
+            llm_output='{"summary":"Old plan"}',
+            tc_problems=[],
+            unowned_reqs=[],
+            size_reasons=["oversized"],
+            slice_problems=[],
+            replan_blocks=["Shrink plan to 1 slice."],
+            run_llm_fn=fake_run_llm,
+            planner="m1",
+            actual_planner="m1",
+            allowed_models=["m1"],
+            job_type="feature",
+            active_job_id="j-p12",
+            prompt_template="TEMPLATE",
+            raw_input_text="Follow-up guidance",
+            extra_input="",
+            title_input="Sync",
+            spec=job["spec"],
+            risk_result={},
+            strict_plan_check=None,
+            job=job,
+        )
+        self.assertEqual(len(seen_prompts), 1)
+        self.assertIn("Original request (verbatim):\nBuild offline sync for iOS.", seen_prompts[0])
+        self.assertIn("FR-1: Sync offline queue on reconnect", seen_prompts[0])
+        self.assertIn("Never delete unsynced local records", seen_prompts[0])
+        self.assertIn("Subsequent guidance:\nFollow-up guidance", seen_prompts[0])
+
+        # Clarification-driven replanning path in new_job.py must also include clar_intent.
+        nj_src = (ROOT_DIR / "orchestrator" / "scripts" / "new_job.py").read_text(encoding="utf-8")
+        self.assertIn('recursive_input = f"{active_template}\\n\\n{clar_intent}### ORIGINAL REQUEST ###', nj_src)
 
 
 if __name__ == "__main__":
