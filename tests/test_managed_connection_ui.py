@@ -20,10 +20,11 @@ if (process.argv[2] === 'render') {
     'https://login.tailscale.com/f/funnel?node=a\nevil', 'https://login.tailscale.com/f/funnel?node=a\n', 'https://login.tailscale.com/f/funnel?node='];
   console.log(JSON.stringify({
     required: A.REQUIRED_RUNNER_API, states: Object.fromEntries(['checking','repairing','needs_setup','connected','failed'].map(state =>
-      [state, render({connection: {state}})])),
+      [state, render({reachable: state === 'connected', connection: {state}})])),
     browserFailure: A.renderMachines([{...machine, reachable: true, connection: {state: 'connected'}}], {troubleshoot: {machine, error: 'Load failed'}}),
     pending: render({connection_command_pending: true}), offline: render({online: false}),
-    legacy: render({api_version: 3, connection: undefined}), escaped: render({}),
+    legacy: render({api_version: 3, connection: undefined}), legacyHelp: A.renderConnectionHelp({...machine, api_version: 3, reachable: true}, null),
+    escaped: render({}),
     setup: render({connection: {state: 'needs_setup', setup_url: safe}}),
     safe: typeof A.safeFunnelSetupURL === 'function' ? A.safeFunnelSetupURL(safe) : null,
     unsafe: unsafe.map(url => render({connection: {state: 'needs_setup', setup_url: url}})),
@@ -68,30 +69,42 @@ class ManagedConnectionUITests(unittest.TestCase):
     def test_actual_cards_show_connection_progress_and_machine_presence_separately(self):
         result = self.run_ui()
         self.assertEqual(result['required'], 4)
-        for state, label in [('checking', 'Checking'), ('repairing', 'Repairing'), ('needs_setup', 'Needs setup'),
+        for state, label in [('checking', 'Checking connection'), ('repairing', 'Repairing connection'), ('needs_setup', 'Setup required'),
                              ('connected', 'Connected'), ('failed', 'Connection unavailable')]:
             with self.subTest(state=state):
                 self.assertIn(label, result['states'][state])
-                self.assertIn('Computer online', result['states'][state])
+        # A check that is still running is not a failure: nothing suggests repairing while it runs.
+        for state in ('checking', 'repairing'):
+            self.assertNotIn('Fix connection', result['states'][state].split('account-machine-menu')[0])
+            self.assertNotIn('class="btn small primary"', result['states'][state])
+        self.assertIn('Repairing connection', result['pending'])
         self.assertIn('Repair requested', result['pending'])
-        self.assertIn('disabled', result['pending'])
-        self.assertIn('data-account-action="repair-connection"', result['states']['failed'])
-        self.assertIn('data-account-action="setup-funnel"', result['states']['failed'])
+        self.assertIn('data-account-action="repair-connection" data-id="mac" data-name="&lt;Mac&gt;" disabled', result['pending'])
         self.assertIn('Offline', result['offline'])
-        self.assertIn('this browser couldn’t reach its web connection', result['browserFailure'])
         self.assertIn('Connection unavailable', result['browserFailure'])
+        self.assertIn('This browser couldn', result['browserFailure'])
         self.assertNotIn('<img', result['escaped'])
         self.assertIn('&lt;img', result['escaped'])
         self.assertIn('data-account-action="reset-tunnel"', result['legacy'])
         self.assertNotIn('data-account-action="repair-connection"', result['legacy'])
+        self.assertIn('pipx install --force', result['legacyHelp'])
+
+    def test_each_state_has_one_primary_action(self):
+        result = self.run_ui()
+        expected = {'failed': 'repair-connection', 'needs_setup': 'setup-funnel', 'connected': 'open'}
+        for state, action in expected.items():
+            with self.subTest(state=state):
+                html = result['states'][state]
+                self.assertEqual(html.count('class="btn small primary"'), 1)
+                self.assertRegex(html, r'class="btn small primary" data-account-action="%s"' % action)
 
     def test_setup_uses_only_exact_owner_url_and_explains_automatic_completion(self):
         result = self.run_ui()
         self.assertEqual(result['safe'], 'https://login.tailscale.com/f/funnel?node=nABC-123')
         self.assertIn('Enable Funnel', result['setup'])
-        self.assertIn('automatically', result['setup'])
+        self.assertIn('by itself', result['setup'])
         self.assertIn('account owner', result['setup'])
-        self.assertIn('https://tailscale.com/download', result['states']['needs_setup'])
+        self.assertIn('Install Tailscale', result['states']['needs_setup'])
         self.assertIn('sign in', result['states']['needs_setup'])
         for html in result['unsafe']:
             self.assertNotIn('Enable Funnel', html)
@@ -105,6 +118,7 @@ class ManagedConnectionUITests(unittest.TestCase):
                 self.assertEqual(result['calls'][0]['path'], 'machines/repair-connection')
                 self.assertEqual(result['calls'][0]['options'], {'method': 'POST', 'body': {'machine_id': 'mac', 'action': command}})
                 self.assertIn('Repair requested', result['afterClick'])
+                self.assertNotIn('class="btn small primary"', result['afterClick'].split('data-machine-state')[1].split('account-machine-menu')[0].split('account-machine-actions')[-1] if 'account-machine-actions' in result['afterClick'] else '')
                 self.assertIn('Connected', result['afterPoll'])
                 self.assertEqual(result['opened'], [])
                 self.assertEqual(result['project'], 'Keep me')

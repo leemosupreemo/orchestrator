@@ -1345,9 +1345,9 @@ process.stdout.write(JSON.stringify([false, true].flatMap(pending =>
       setup_url: 'https://login.tailscale.com/f/funnel?node=abc'}}], {now: 7300})))));
 """)
         for rendered in result:
-            self.assertRegex(rendered, r'class="account-status [^"]*"[^>]*>Offline</span>')
+            self.assertRegex(rendered, r'class="account-status [^"]*"[^>]*>Offline</p>')
             self.assertIn('last seen 2 h ago', rendered.lower())
-            self.assertIn('Wake this Mac', rendered)
+            self.assertIn('Wake it and open Orchestrator', rendered)
             for stale in ('>Checking<', '>Repairing<', '>Connected<', 'Stale connection detail', 'Enable Funnel', 'Repair requested'):
                 self.assertNotIn(stale, rendered)
 
@@ -1439,7 +1439,9 @@ process.stdout.write(JSON.stringify({
   empty: A.renderMachines([], {email: "a@x.com", message: "Run `orchestrator connect`", idea: {pitch: "A word game", name: "", existing: false}}),
   pair: A.renderPair({name: "<Mac>", os: "macOS", version: "1"}, "ABCD2345", {email: "a@x.com"}),
 }));""")
-        self.assertEqual(result["list"].count('data-account-action="open"'), 3)  # Open or Retry, once per computer
+        # One Open as the main action (m1); m2 is still connecting so Open is in its menu; m3 is offline with nothing to open.
+        self.assertEqual(result["list"].count('data-account-action="open"'), 2)
+        self.assertEqual(result["list"].count('class="btn small primary"'), 1)
         self.assertEqual(result["list"].count('data-account-action="remove"'), 3)
         self.assertIn("&lt;Studio&gt;", result["list"])
         self.assertNotIn("<Studio>", result["list"])
@@ -1537,7 +1539,7 @@ process.stdout.write(JSON.stringify({
   offline: A.renderMachines([mk({updatable: true, online: false, reachable: false})], {email: "a@x.com", now: 1000}),
   oldApp: A.renderMachines([mk({updatable: true, api_version: 1})], {email: "a@x.com", now: 160}),
   hostile: A.renderMachines([mk({updatable: true, update_state: "<img src=x>"})], {email: "a@x.com", now: 160}),
-  added: A.renderMachines([mk({added_with_command: true})], {email: "a@x.com", now: 160}),
+  added: A.renderComputerDetails(mk({added_with_command: true}), 160),
 }));""")
         self.assertIn('data-account-action="update"', result["app"])
         self.assertNotIn('data-account-action="update"', result["pipx"])
@@ -1546,7 +1548,7 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('data-account-action="update"', result["offline"])
         self.assertIn("Choose Update", result["oldApp"])
         self.assertNotIn("<img", result["hostile"])
-        self.assertIn("Added with a command", result["added"])
+        self.assertIn("With a command", result["added"])
 
     def test_readiness_warnings_show_their_fixes_and_match_the_mac(self):
         result = self.run_account_script("""
@@ -1555,12 +1557,15 @@ const mk = (readiness) => ({id: "m1", name: "Closet mini", api_version: A.REQUIR
                             last_seen: 100, readiness});
 process.stdout.write(JSON.stringify({
   two: A.renderMachines([mk({auto_login: "off", power_restart: "off", sleep: "ok"})], {email: "a@x.com", now: 160}),
+  twoDialog: A.renderReadiness(mk({auto_login: "off", power_restart: "off", sleep: "ok"})),
   none: A.renderMachines([mk({auto_login: "ok", power_restart: "unknown"})], {email: "a@x.com", now: 160}),
   keys: Object.keys(A.READINESS_FIXES),
 }));""")
-        self.assertIn("2 settings need changing", result["two"])
-        self.assertIn("<code>sudo pmset -a autorestart 1</code>", result["two"])
-        self.assertNotIn("account-readiness", result["none"])
+        self.assertIn('data-account-action="show-readiness"', result["two"])  # in the menu, not on the card
+        self.assertNotIn("sudo pmset", result["two"])
+        self.assertIn("2 settings need changing", result["twoDialog"])
+        self.assertIn("<code>sudo pmset -a autorestart 1</code>", result["twoDialog"])
+        self.assertNotIn("show-readiness", result["none"])
         from orchestrator import mac_readiness
         self.assertEqual(sorted(result["keys"]), sorted(f"{check}:{state}" for check, state in mac_readiness.FIXES))
 
@@ -1704,8 +1709,11 @@ process.stdout.write(JSON.stringify({
         mac_html = result["machines"]
         self.assertNotIn("view-snapshot", mac_html)
         self.assertNotIn("View offline snapshot", mac_html)
-        self.assertEqual(mac_html.count('data-account-action="open"'), 3)
-        self.assertIn("Snapshot cached", mac_html)
+        # Offline with a snapshot: its one main action opens the saved work, labelled as such; without one there is none.
+        self.assertEqual(mac_html.count('data-account-action="open"'), 2)
+        self.assertIn(">View saved work<", mac_html)
+        self.assertEqual(mac_html.count('class="btn small primary"'), 2)
+        self.assertIn("read-only and may be out of date", mac_html)
         self.assertIn("if (!machine.reachable && machine.has_snapshot", js :=(PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text())
 
         # App.js wiring checks

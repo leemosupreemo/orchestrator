@@ -18,7 +18,7 @@
   // its state and its heartbeat. Raise it in the same change that makes the page rely on something newer.
   const REQUIRED_RUNNER_API = 4;
   const UPDATE_HINT = 'When its jobs finish, run `pipx install --force "git+https://github.com/leemosupreemo/orchestrator.git@web-ui"`, then restart Orchestrator.';
-  const APP_UPDATE_HINT = "Choose Update to update it.";
+  const APP_UPDATE_HINT = "Choose Update Orchestrator in its menu.";
   // What a Mac running the Orchestrator app reports about an update this page asked for.
   const UPDATE_PROGRESS = {
     requested: "Update requested. It starts within a minute.",
@@ -81,20 +81,25 @@
     return {offer, problems};
   }
 
-  // How much each computer helps your other computers. Its own jobs are never limited.
+  // When a computer takes jobs from your other computers (its own jobs are never limited). The ids are what the
+  // account and orchestrator/admission.py know; only the words are plain. admission.role_refusal is the rule:
+  // dedicated has no role limit, personal refuses on battery, background waits for 10 idle minutes, disabled refuses.
+  // Whatever the role, a job is only taken when the computer has the memory and disk for it (admission.refusal).
   const ROLES = [
-    {id: "dedicated", label: "Dedicated helper", desc: "Helps whenever it has room."},
-    {id: "personal", label: "Personal computer", desc: "Helps only when plugged in."},
-    {id: "background", label: "Background only", desc: "Helps only after 10 minutes without use."},
-    {id: "disabled", label: "Disabled", desc: "Never takes work from your other computers."},
+    {id: "dedicated", label: "Whenever available", desc: "Takes jobs whenever it has room."},
+    {id: "personal", label: "When plugged in", desc: "Takes jobs only while it is plugged in."},
+    {id: "background", label: "When idle", desc: "Takes jobs only after 10 minutes without keyboard or mouse use."},
+    {id: "disabled", label: "Never", desc: "Never takes jobs from your other computers."},
   ];
+  const roleOf = (m) => ROLES.find((r) => r.id === m.role) || ROLES[1];
+  // The choice itself, shown in Computer settings (not on the card).
   function roleControl(m) {
-    const current = ROLES.some((r) => r.id === m.role) ? m.role : "personal";
-    return `<label class="account-role muted"><span>Helps your other computers:</span>
-      <select data-account-role data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" data-current="${current}" aria-label="How ${escapeHtml(m.name)} helps your other computers">
-        ${ROLES.map((r) => `<option value="${r.id}"${r.id === current ? " selected" : ""} title="${escapeHtml(r.desc)}">${escapeHtml(r.label)}</option>`).join("")}
-      </select>
-      <small>${escapeHtml(ROLES.find((r) => r.id === current).desc)}</small></label>`;
+    const current = roleOf(m).id;
+    return `<label class="field account-role"><span>Take jobs from my other computers</span>
+      <select name="role" data-account-role data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" data-current="${current}">
+        ${ROLES.map((r) => `<option value="${r.id}"${r.id === current ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("")}
+      </select></label>
+      <ul class="account-role-help muted">${ROLES.map((r) => `<li><strong>${escapeHtml(r.label)}</strong>: ${escapeHtml(r.desc)}</li>`).join("")}</ul>`;
   }
 
   // Tools whose subscription the computers couldn't recognise (Antigravity, OpenCode, Poolside, an API key), signed in on two
@@ -236,21 +241,83 @@
 
   const outdated = (apiVersion) => (apiVersion || 0) < REQUIRED_RUNNER_API;
 
-  function machineStatus(m, now) {
-    if (m.reachable && outdated(m.api_version)) return {tone: "warn", text: `Online, but running an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}`};
-    if (m.reachable) return {tone: "good", text: "Online"};
+  // A check or repair that has run this long without finishing is reported as unavailable, not left "checking" for ever.
+  // `connection.checked_at` is when the computer last reported the check (connection_manager `_publish`).
+  const CHECK_TIMEOUT = 180;
+  const FRESH_SNAPSHOT = 30 * 60;
+
+  // Whether there is saved work to look at, and how old it is. A snapshot is a copy: it says when it was taken and never
+  // that it is complete.
+  function savedWork(m, now) {
+    if (!m.has_snapshot) return {has: false, text: ""};
+    const when = m.snapshot_synced_at ? ago(m.snapshot_synced_at, now) : "";
+    return {has: true, at: m.snapshot_synced_at || 0,
+      text: `Saved work${when ? ` from ${when}` : ""} is read-only and may be out of date.`};
+  }
+
+  // The one place that decides what a computer's card says and offers. Three things stay apart: whether it can be
+  // reached (state/label), whether saved work can be read when it can't (access), and whether it is fit to take work
+  // (issue, only when that stops it being useful). `primary` is the single main action, or null while nothing helps.
+  function machineState(m, {now = Date.now() / 1000, browserFailed = false} = {}) {
+    const managed = (m.api_version || 0) >= 4;
     const conn = m.connection || {};
-    const connDetail = typeof conn.detail === "string" && conn.detail.trim() ? conn.detail.trim() : "";
-    if (m.online && (conn.state === "checking" || conn.state === "repairing")) {
-      return {tone: "warn", text: connDetail || (conn.state === "repairing" ? "Repairing web connection…" : "Checking web connection…")};
+    const saved = savedWork(m, now);
+    const detail = typeof conn.detail === "string" && conn.detail.trim() ? conn.detail.trim().slice(0, 400) : "";
+    const openAction = {action: "open", label: "Open"};
+    if (!m.online) {
+      const start = m.updatable ? "Wake it and open Orchestrator to use it from here." : "Start `orchestrator ui --tunnel` on it.";
+      const seen = m.last_seen ? `Last seen ${ago(m.last_seen, now)}. ` : "";
+      return {id: "offline", label: "Offline", tone: "muted", access: saved.has ? "saved" : "none",
+        note: saved.has ? `${seen}${saved.text}` : m.last_seen ? `${seen}${start}` : `Waiting for it to start. ${start}`,
+        primary: saved.has ? {action: "open", label: "View saved work"} : null};
     }
-    if (m.updatable) {
-      if (m.online) return {tone: "warn", text: connDetail || "Connecting for remote access. Check that Remote access is on in the Orchestrator menu on this Mac."};
-      return {tone: "muted", text: "Offline. Wake this Mac and open Orchestrator from Applications. Keep it running to use it from here."};
+    // Only a check that claims to be running can time out; a finished one is simply old.
+    const stale = Boolean(conn.checked_at) && now - conn.checked_at > CHECK_TIMEOUT && (conn.state === "checking" || conn.state === "repairing");
+    const inProgress = managed && !stale && (m.connection_command_pending || conn.state === "checking" || conn.state === "repairing");
+    if (inProgress) {
+      const repairing = m.connection_command_pending || conn.state === "repairing";
+      return {id: repairing ? "repairing" : "connecting", label: repairing ? "Repairing connection" : "Checking connection",
+        tone: "info", access: saved.has ? "saved" : "none", primary: null,
+        note: m.connection_command_pending ? "Repair requested. This usually takes a minute." : detail};
     }
-    if (m.online) return {tone: "warn", text: connDetail ? `Online, but not reachable from the web yet (${connDetail}).` : "Online, but not reachable from the web yet. Restart it with `orchestrator ui --tunnel`."};
-    if (m.last_seen) return {tone: "muted", text: `Offline · last seen ${ago(m.last_seen, now)}. Start \`orchestrator ui --tunnel\` on it.`};
-    return {tone: "muted", text: "Waiting for it to start. Run `orchestrator ui --tunnel` on it."};
+    if (managed && conn.state === "needs_setup") {
+      const url = safeFunnelSetupURL(conn.setup_url);
+      return {id: "setup", label: "Setup required", tone: "warn", access: saved.has ? "saved" : "none",
+        note: url ? "The Tailscale account owner needs to turn on Funnel once. This finishes by itself when it's on."
+          : "Install Tailscale on this computer and sign in, then set up the connection.",
+        primary: url ? {href: url, label: "Enable Funnel"} : {action: "setup-funnel", label: "Set up connection"}};
+    }
+    // An older computer (no connection reports) that is up but not reachable is still connecting; only this browser's own
+    // failure to reach it makes that a problem.
+    if (browserFailed || stale || (managed && (conn.state === "failed" || !m.reachable))) {
+      return {id: "unavailable", label: "Connection unavailable", tone: "warn", access: saved.has ? "saved" : "none",
+        note: browserFailed ? "This browser couldn't reach it. Other connections, such as SSH, may still work."
+          : stale ? "The connection check didn't finish."
+          : detail || "It is online but can't be reached from the web.",
+        primary: managed ? {action: "repair-connection", label: "Fix connection"} : {action: "reset-tunnel", label: "Reconnect"}};
+    }
+    if (!m.reachable) {
+      return {id: "connecting", label: "Connecting", tone: "info", access: saved.has ? "saved" : "none", primary: null,
+        note: detail || "It is online and starting its web connection."};
+    }
+    const updateState = m.update_operation?.state || m.update_state;
+    const progress = UPDATE_PROGRESS[updateState] && updateState !== "current" ? UPDATE_PROGRESS[updateState] : "";
+    const issue = executionIssue(m, now);
+    // Reachable but running an older Orchestrator: still connected; the card says what to do about it.
+    const hint = outdated(m.api_version)
+      ? `Running an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}` : "";
+    return {id: "connected", label: "Connected", tone: "good", access: "live", issue, note: progress || hint, primary: openAction};
+  }
+
+  // Something about the computer itself that makes it little use right now, and so belongs on the card: no AI tool signed
+  // in, or too little disk. Battery, busy builds and the like stay in Computer details: they come and go.
+  function executionIssue(m, now) {
+    const inv = m.inventory;
+    if (!m.online || !inv || !inv.at || now - inv.at > STALE_OFFER) return "";
+    const tools = inv.tools || [];
+    if (!tools.some((t) => t.signed_in)) return "No AI tool is signed in on this computer.";
+    if (inv.disk_free_gb != null && inv.disk_free_gb < MIN_DISK_GB) return `Only ${Math.round(inv.disk_free_gb)} GB of disk is free.`;
+    return "";
   }
 
   function code(text) {
@@ -348,35 +415,7 @@
       /^https:\/\/login\.tailscale\.com\/f\/funnel\?node=[A-Za-z0-9_-]{1,200}$/.test(value) ? value : "";
   }
 
-  function connectionStatus(machine) {
-    if (machine.connection_command_pending) return "Repair requested";
-    const labels = {checking: "Checking", repairing: "Repairing", needs_setup: "Needs setup",
-      connected: "Connected", failed: "Connection unavailable"};
-    return labels[machine.connection?.state] || "";
-  }
-
-  function renderConnectionProgress(machine, now) {
-    if ((machine.api_version || 0) < 4) return "";
-    // Connection progress is the last heartbeat's report, not a live check. Once that heartbeat
-    // expires, old setup links and checking/repairing details must not imply work is still happening.
-    if (!machine.online) return `<div class="account-connection-progress">
-      <p class="muted account-machine-meta">${machine.last_seen ? `Last seen ${ago(machine.last_seen, now)}.` : "This computer hasn't reported yet."}</p>
-      <p class="muted account-machine-meta">${machine.updatable
-        ? "Wake this Mac and open Orchestrator from Applications. Keep it running to use it from here."
-        : "Start <code>orchestrator ui --tunnel</code> on this computer and keep it running."}</p>
-    </div>`;
-    const connection = machine.connection || {};
-    const setupURL = safeFunnelSetupURL(connection.setup_url);
-    const detail = typeof connection.detail === "string" ? connection.detail.slice(0, 400) : "";
-    return `<div class="account-connection-progress">
-      <p class="muted account-machine-meta">${machine.online ? "Computer online" : "Offline"}${connection.provider && ["cloudflare", "funnel", "external"].includes(connection.provider) ? ` · ${escapeHtml(connection.provider === "funnel" ? "Tailscale Funnel" : connection.provider === "cloudflare" ? "Cloudflare" : "External connection")}` : ""}</p>
-      ${detail ? `<p class="muted">${escapeHtml(detail)}</p>` : ""}
-      ${connection.state === "needs_setup" ? setupURL
-        ? `<p class="muted">The Tailscale account owner needs to enable Funnel once. Keep this page open; Orchestrator finishes automatically when it is enabled.</p>
-           <a class="btn small primary" href="${escapeHtml(setupURL)}" target="_blank" rel="noopener noreferrer">Enable Funnel ↗</a>`
-        : `<p class="muted">Install <a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Tailscale</a> on this computer and sign in, then choose Set up stable connection to retry. Orchestrator will show the account owner’s enable link here if needed.</p>` : ""}
-    </div>`;
-  }
+  const PROVIDERS = {funnel: "Tailscale Funnel", cloudflare: "Cloudflare", external: "External connection"};
 
   function renderTroubleshoot(t) {
     if (!t) return "";
@@ -395,61 +434,103 @@
     </div>`;
   }
 
+  function primaryButton(m, primary) {
+    if (!primary) return "";
+    if (primary.href) return `<a class="btn small primary" href="${escapeHtml(primary.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(primary.label)} ↗</a>`;
+    return `<button type="button" class="btn small primary" data-account-action="${primary.action}" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}">${escapeHtml(primary.label)}</button>`;
+  }
+
+  // One flat menu per computer: its settings, its details, the ways to repair or update it, and removing it last. What
+  // the card already offers as its main action is not offered twice.
+  function machineMenu(m, state) {
+    const managed = (m.api_version || 0) >= 4;
+    const id = `data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}"`;
+    const item = (action, label, {disabled = false, danger = false} = {}) =>
+      `<button type="button" class="btn small ${danger ? "danger" : "ghost"}" data-account-action="${action}" ${id}${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+    const main = state.primary?.action || "";
+    const updateState = m.update_operation?.state || m.update_state;
+    const canUpdate = m.updatable && m.online && !UPDATE_BUSY.includes(updateState);
+    const fixes = readinessFixes(m.readiness);
+    const pending = Boolean(m.connection_command_pending);
+    const entries = [
+      item("show-settings", "Computer settings"),
+      item("show-details", "Computer details"),
+      m.online && main !== "open" ? item("open", m.reachable ? "Open" : m.has_snapshot ? "View saved work" : "Open anyway") : "",
+      m.online && managed && main !== "repair-connection" ? item("repair-connection", "Fix connection", {disabled: pending}) : "",
+      m.online && managed && main !== "setup-funnel" && !state.primary?.href ? item("setup-funnel", "Set up stable connection", {disabled: pending}) : "",
+      m.online && !managed && main !== "reset-tunnel" ? item("reset-tunnel", "Reconnect") : "",
+      m.online ? item("show-help", "Connection help") : "",
+      canUpdate && main !== "update" ? item("update", "Update Orchestrator") : "",
+      fixes.length ? item("show-readiness", "Unattended setup") : "",
+    ].filter(Boolean);
+    return `<details class="more account-machine-more" data-account-expansion="${escapeHtml(m.id)}:more">
+      <summary class="btn small ghost icon-only more-icon-btn" aria-label="Options for ${escapeHtml(m.name)}" title="Options"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
+      <div class="more-menu account-machine-menu">${entries.join("")}<hr>${item("remove", "Remove computer", {danger: true})}</div>
+    </details>`;
+  }
+
+  function machineCard(m, {troubleshoot = null, now} = {}) {
+    const browserFailed = troubleshoot?.machine?.id === m.id;
+    const state = machineState(m, {now, browserFailed});
+    const policy = roleOf(m).label;
+    return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}" data-machine-state="${state.id}">
+      <div class="account-machine-heading">
+        <div class="account-machine-title"><svg class="icon account-machine-icon" aria-hidden="true"><use href="#i-terminal"/></svg><strong>${escapeHtml(m.name)}</strong></div>
+        ${machineMenu(m, state)}
+      </div>
+      <p class="account-status ${state.tone}" role="status">${escapeHtml(state.label)}</p>
+      ${state.note ? `<p class="muted account-machine-meta account-machine-note">${code(state.note)}</p>` : ""}
+      ${state.issue ? `<p class="account-machine-problems">${escapeHtml(state.issue)}</p>` : ""}
+      <p class="muted account-machine-meta account-machine-policy">Takes jobs from your other computers: <strong>${escapeHtml(policy)}</strong></p>
+      ${state.primary ? `<div class="account-machine-actions">${primaryButton(m, state.primary)}</div>` : ""}
+    </article>`;
+  }
+
+  // Computer settings (a dialog): the one setting there is, and what it does and doesn't govern.
+  function renderComputerSettings(m) {
+    return `<p class="muted">Choose when <strong>${escapeHtml(m.name)}</strong> may take jobs sent from your other computers.
+      Its own jobs are never limited by this.</p>
+      ${roleControl(m)}
+      <p class="muted">Whichever you choose, it only takes a job when it has enough free memory and disk space.</p>`;
+  }
+
+  // Computer details (a dialog): everything technical, read-only, with how old each part is.
+  function renderComputerDetails(m, now) {
+    const conn = m.connection || {};
+    const {offer, problems} = m.online ? offerLines(m.inventory, now) : {offer: "", problems: []};
+    const saved = savedWork(m, now);
+    const provider = PROVIDERS[conn.provider] || "";
+    const row = (label, value) => value ? `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>` : "";
+    return `<dl class="account-details">
+      ${row("Status", machineState(m, {now}).label)}
+      ${row("Last seen", m.last_seen ? ago(m.last_seen, now) : "")}
+      ${row("Operating system", m.os)}
+      ${row("Orchestrator", m.version ? `Version ${m.version}` : "")}
+      ${row("This computer", offer || (m.online ? "Not reported recently" : "Not available while it is offline"))}
+      ${row("Connection", [provider, conn.detail, conn.checked_at ? `checked ${ago(conn.checked_at, now)}` : ""].filter(Boolean).join(" · "))}
+      ${row("Address", m.endpoint ? hostOf(m.endpoint) : "")}
+      ${row("Saved work", saved.has ? saved.text : "No saved work from this computer yet.")}
+      ${row("Right now", problems.join(" · "))}
+      ${row("Added", m.added_with_command ? "With a command" : "")}
+    </dl>`;
+  }
+
+  function renderReadiness(m) {
+    const fixes = readinessFixes(m.readiness);
+    return `<p class="muted">To run unattended, ${fixes.length === 1 ? "one setting needs" : `${fixes.length} settings need`} changing on this computer:</p>
+      <ul>${fixes.map((fix) => `<li>${code(fix)}</li>`).join("")}</ul>`;
+  }
+
+  function renderConnectionHelp(m, troubleshoot) {
+    const help = troubleshoot?.machine?.id === m.id ? troubleshoot : {machine: m, endpoint: m.endpoint};
+    return `${m.reachable && outdated(m.api_version) ? `<p class="muted">${code(`This computer runs an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}`)}</p>` : ""}${renderTroubleshoot(help)}`;
+  }
+
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
-    const rows = list.map((m) => {
-      const managed = (m.api_version || 0) >= 4;
-      const failed = troubleshoot?.machine?.id === m.id;
-      const status = managed ? (!m.online ? "Offline" : m.connection_command_pending ? "Repair requested"
-        : failed && !["checking", "repairing", "needs_setup"].includes(m.connection?.state) ? "Connection unavailable"
-        : connectionStatus(m) || (m.reachable ? "Connected" : "Checking"))
-        : failed ? "Web connection unavailable" : m.reachable ? "Running" : m.online ? "Connecting" : "Offline";
-      const needsRepair = managed && m.online && (failed || !m.reachable || ["failed", "needs_setup"].includes(m.connection?.state));
-      const commandDisabled = m.connection_command_pending ? " disabled" : "";
-      const repairButton = `<button type="button" class="btn small ghost" data-account-action="repair-connection" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}"${commandDisabled}>Fix connection</button>`;
-      const tone = failed ? "warn" : "muted";
-      const updateState = m.update_operation?.state || m.update_state;
-      const progress = UPDATE_PROGRESS[updateState] || "";
-      const canUpdate = m.updatable && m.online && !UPDATE_BUSY.includes(updateState);
-      const fixes = readinessFixes(m.readiness);
-      const help = failed ? troubleshoot : {machine: m, endpoint: m.endpoint};
-      return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}">
-        <div class="account-machine-heading">
-          <strong>${escapeHtml(m.name)}</strong>
-          <span class="account-status ${tone}" title="${failed ? "This browser could not reach Orchestrator’s web connection. Other connections, such as SSH, may still work." : "Reported by this computer. Open checks the connection from your browser."}">${status}</span>
-        </div>
-        <p class="muted account-machine-meta">${escapeHtml([m.os, m.version && `Orchestrator ${m.version}`, m.added_with_command && "Added with a command", m.has_snapshot && m.snapshot_synced_at && `Snapshot cached ${ago(m.snapshot_synced_at, now)}`].filter(Boolean).join(" · "))}</p>
-        ${(() => { const {offer, problems} = m.online ? offerLines(m.inventory, now) : {offer: "", problems: []};
-          return (offer ? `<p class="muted account-machine-offer">${escapeHtml(offer)}</p>` : "")
-            + (problems.length ? `<p class="account-machine-problems">${escapeHtml(problems.join(" · "))}</p>` : ""); })()}
-        ${roleControl(m)}
-        ${renderConnectionProgress(m, now)}
-        ${failed ? `<p class="account-connection-error" role="alert">${m.online ? "Orchestrator is running, but this browser couldn’t reach its web connection." : "This browser couldn’t reach Orchestrator’s web connection."}</p>` : ""}
-        ${progress && m.update_state !== "current" ? `<p class="muted account-update">${escapeHtml(progress)}</p>` : ""}
-        <div class="account-machine-actions">
-          <button type="button" class="btn small primary" data-account-action="open" data-id="${escapeHtml(m.id)}">Open</button>
-          ${needsRepair ? repairButton : ""}
-          ${needsRepair ? `<button type="button" class="btn small ghost" data-account-action="setup-funnel" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}"${commandDisabled}>Set up stable connection</button>` : ""}
-          <details class="more account-machine-more" data-account-expansion="${escapeHtml(m.id)}:more">
-            <summary class="btn small ghost" aria-label="More options for ${escapeHtml(m.name)}">More</summary>
-            <div class="more-menu account-machine-menu">
-              ${managed ? (m.online && !needsRepair ? repairButton : "") : m.online ? `<button type="button" class="btn small ghost" data-account-action="reset-tunnel" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}">Reconnect</button>` : ""}
-              ${canUpdate ? `<button type="button" class="btn small go" data-account-action="update" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}">Update Orchestrator</button>` : ""}
-              <details class="fold account-help" data-account-expansion="${escapeHtml(m.id)}:help"><summary>Connection help</summary>
-                ${m.reachable && outdated(m.api_version) ? `<p class="muted">${code(`This computer runs an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}`)}</p>` : ""}
-                ${renderTroubleshoot(help)}
-              </details>
-              ${fixes.length ? `<details class="fold account-readiness" data-account-expansion="${escapeHtml(m.id)}:readiness"><summary>To run unattended, ${fixes.length === 1 ? "one setting needs" : `${fixes.length} settings need`} changing</summary>
-                <ul>${fixes.map((fix) => `<li>${code(fix)}</li>`).join("")}</ul></details>` : ""}
-              <hr>
-              <button type="button" class="btn small danger" data-account-action="remove" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}">Remove computer</button>
-            </div>
-          </details>
-        </div>
-      </article>`;
-    }).join("");
+    const rows = list.map((m) => machineCard(m, {troubleshoot, now})).join("");
     const unmatchedTrouble = troubleshoot && !list.some((m) => troubleshoot.machine?.id === m.id);
     return `<div class="signin-wrap"><div class="signin-card account-card">
       <div>
@@ -552,7 +633,7 @@
       </div>
       <div class="notice stack">
         <strong>Saved snapshot</strong>
-        <p>This is a read-only snapshot synced from your Mac. To run new tasks or edit code, reconnect to Orchestrator on your computer.</p>
+        <p>This is a read-only copy of what this computer last shared. It may be out of date or incomplete. To run new tasks or edit code, reconnect to Orchestrator on the computer.</p>
         <div class="account-snapshot-actions">
           <button type="button" class="btn primary" data-account-action="open" data-id="${escapeHtml(snapshot.machine_id)}">Try live connection</button>
         </div>
@@ -590,8 +671,8 @@
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
     enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
-    isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineStatus,
-    safeFunnelSetupURL, connectionStatus, renderConnectionProgress,
+    isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
+    safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import unittest
 from html.parser import HTMLParser
@@ -46,36 +47,50 @@ const machines = [
   {id: 'bad', name: 'Laptop', online: true, reachable: true, api_version: Number(process.argv[3]), endpoint: 'https://old.trycloudflare.com'},
   {id: 'good', name: 'Studio', online: true, reachable: true, api_version: 2},
 ];
-process.stdout.write(JSON.stringify(Account.renderMachines(machines, {
-  email: 'user@example.com', troubleshoot: {machine: machines[0], error: 'Load failed', endpoint: machines[0].endpoint}
-})));
+const troubleshoot = {machine: machines[0], error: 'Load failed', endpoint: machines[0].endpoint};
+process.stdout.write(JSON.stringify({html: Account.renderMachines(machines, {email: 'user@example.com', troubleshoot}),
+  help: Account.renderConnectionHelp(machines[0], troubleshoot)}));
 """
         result = subprocess.run(["node", "-e", script, str(static / "html.js"), str(static / "account.js"), str(api_version)],
                                 check=True, capture_output=True, text=True)
-        return ComputerScreen(json.loads(result.stdout))
+        out = json.loads(result.stdout)
+        self.html, self.help = out["html"], out["help"]
+        return ComputerScreen(self.html)
 
     def test_failed_connection_is_shown_on_only_the_affected_computer(self):
         screen = self.render()
         failed, healthy = screen.cards
-        self.assertIn("Web connection unavailable", " ".join(failed["text"]))
-        self.assertIn("this browser couldn’t reach its web connection", " ".join(failed["text"]))
-        self.assertIn("SSH uses a separate connection", " ".join(failed["all_text"]))
+        self.assertIn("Connection unavailable", " ".join(failed["text"]))
+        self.assertIn("This browser couldn't reach it", " ".join(failed["text"]))
         self.assertNotIn("Make sure Orchestrator is running", " ".join(failed["text"]))
         self.assertNotIn("Online", " ".join(failed["text"]))
-        self.assertIn("Open", " ".join(failed["text"]))  # one button, whatever its state: the status says what's wrong
-        self.assertNotIn("Retry", " ".join(failed["text"]))
-        self.assertIn("Running", " ".join(healthy["text"]))
-        self.assertNotIn("Connected", " ".join(healthy["text"]))
-        self.assertIn("Open", " ".join(healthy["text"]))
+        self.assertIn("Connected", " ".join(healthy["text"]))
+        self.assertNotIn("Connection unavailable", " ".join(healthy["text"]))
+        # Technical help is a dialog away, not on the card.
+        self.assertIn("SSH uses a separate connection", self.help)
+        self.assertNotIn("SSH uses a separate connection", " ".join(failed["all_text"]))
 
-    def test_secondary_actions_are_hidden_until_more_is_opened(self):
-        for card in self.render().cards:
-            self.assertEqual(card["visible_actions"], ["open"])
+    def test_each_card_has_one_primary_action_and_one_flat_menu(self):
+        screen = self.render()
+        failed, healthy = screen.cards
+        self.assertEqual(failed["visible_actions"], ["reset-tunnel"])  # the fix for what the status says
+        self.assertEqual(healthy["visible_actions"], ["open"])
+        for card in screen.cards:
             self.assertIn("remove", card["hidden_actions"])
-            self.assertEqual(card["hidden_actions"].count("reset-tunnel"), 1)
+            self.assertIn("show-settings", card["hidden_actions"])
+            self.assertIn("show-details", card["hidden_actions"])
+            self.assertEqual(card["hidden_actions"].count("remove"), 1)
+        self.assertEqual(failed["hidden_actions"].count("reset-tunnel"), 0)  # not offered twice
+        menus = re.findall(r'account-machine-menu">(.*?)</div>', self.html, re.S)
+        self.assertEqual(len(menus), 2)
+        for menu in menus:
+            self.assertNotIn("<details", menu)  # no menu opens another
+            self.assertNotIn("<summary", menu)
+        self.assertEqual(self.html.count('class="btn small primary"'), 2)  # one per computer, never competing
 
     def test_update_help_does_not_claim_a_failed_connection_is_online(self):
-        failed = self.render(api_version=1).cards[0]
+        screen = self.render(api_version=1)
+        failed = screen.cards[0]
         self.assertNotIn("Online", " ".join(failed["all_text"]))
-        self.assertIn("pipx install --force", " ".join(failed["all_text"]))
-        self.assertIn("@web-ui", " ".join(failed["all_text"]))
+        self.assertIn("pipx install --force", self.help)
+        self.assertIn("@web-ui", self.help)

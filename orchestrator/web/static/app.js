@@ -2613,14 +2613,31 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     const notifications = view.querySelector("[data-profile-notifications]");
     if (notifications) notifications.textContent = `Notifications: ${Notifications.enabled() ? "On" : "Off"}`;
   };
+  // Which control had focus, by what it is rather than where it is, so a redraw can give it back.
+  const accountFocusKey = (el) => {
+    if (!el || !el.matches) return "";
+    if (el.matches("summary")) return `summary:${el.parentElement?.dataset?.accountExpansion || ""}`;
+    if (el.dataset?.accountAction) return `action:${el.dataset.accountAction}:${el.dataset.id || ""}`;
+    return "";
+  };
   const render = (list, msg, tb, errState = false) => {
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
+    const focused = accountFocusKey(document.activeElement);
     view.innerHTML = Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
     const themeSelect = view.querySelector("[data-account-theme]");
     if (themeSelect) themeSelect.value = themePreference();
     updateProfileControls();
     view.querySelectorAll("details[data-account-expansion]").forEach((el) => { el.open = expanded.has(el.dataset.accountExpansion); });
+    if (focused) Array.from(view.querySelectorAll("summary, [data-account-action]")).find((el) => accountFocusKey(el) === focused)?.focus?.({ preventScroll: true });
+  };
+  // A computer's information dialog (settings, details, help): over the page, so the poll redrawing the cards never touches it.
+  const infoDialog = (title, html, onClick) => {
+    const done = formDialog(title, html, "Done", { compact: true });
+    $("#dialog-cancel").hidden = true;
+    const body = $("#dialog-body");
+    if (onClick) body.onclick = onClick;
+    return done.finally(() => { body.onclick = null; $("#dialog-cancel").hidden = false; });
   };
   render(machines, message, troubleshoot, loadError);
   const nearby = view.querySelector("[data-nearby-computers]");
@@ -2699,17 +2716,6 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       document.documentElement.dataset.theme = themeSelect.value === "system" ? (themeMedia.matches ? "dark" : "light") : themeSelect.value;
       return;
     }
-    const select = event.target.closest("[data-account-role]");
-    if (!select) return;
-    const previous = select.dataset.current;
-    select.disabled = true;
-    try {
-      await cpApi("machines/role", { method: "POST", body: { machine_id: select.dataset.id, role: select.value } });
-      machines = machines.map((machine) => machine.id === select.dataset.id ? {...machine, role: select.value} : machine);
-      select.dataset.current = select.value;
-      toast(`${select.dataset.name}: ${select.options[select.selectedIndex].text}`);
-    } catch (err) { select.value = previous; toast(err.message, true); }
-    select.disabled = false;
   };
   view.onclick = async (event) => {
     const button = event.target.closest("[data-account-action]");
@@ -2780,6 +2786,35 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       }
     } else if (action === "back-to-app") {
       returnToApp();
+    } else if (action === "show-settings" || action === "show-details" || action === "show-help" || action === "show-readiness") {
+      const machine = machines.find((m) => m.id === button.dataset.id);
+      if (!machine) return;
+      button.closest("details")?.removeAttribute("open");
+      const now = Date.now() / 1000;
+      if (action === "show-settings") {
+        // How the computer takes jobs from the others: saved from here, only when changed. The card follows on the next poll.
+        const values = await formDialog(`Computer settings · ${machine.name}`, Account.renderComputerSettings(machine), "Save", { compact: true });
+        const current = Account.ROLES.some((r) => r.id === machine.role) ? machine.role : "personal";
+        if (!values?.role || values.role === current) return;
+        try {
+          await cpApi("machines/role", { method: "POST", body: { machine_id: machine.id, role: values.role } });
+          machines = machines.map((m) => m.id === machine.id ? { ...m, role: values.role } : m);
+          last = JSON.stringify(machines);
+          toast(`${machine.name} takes jobs from your other computers: ${Account.ROLES.find((r) => r.id === values.role).label}`);
+          render(machines, message, troubleshoot);
+        } catch (err) { toast(err.message, true); }
+      } else if (action === "show-details") {
+        await infoDialog(`Computer details · ${machine.name}`, Account.renderComputerDetails(machine, now));
+      } else if (action === "show-readiness") {
+        await infoDialog(`Unattended setup · ${machine.name}`, Account.renderReadiness(machine));
+      } else {
+        await infoDialog(`Connection help · ${machine.name}`, Account.renderConnectionHelp(machine, troubleshoot), async (e) => {
+          const copy = e.target.closest("[data-account-action=copy-cmd]");
+          if (!copy) return;
+          const cmd = copy.dataset.cmd || "orchestrator ui --tunnel";
+          try { await navigator.clipboard.writeText(cmd); toast("Copied command"); } catch { toast(cmd, "info"); }
+        });
+      }
     } else if (action === "open") {
       const machine = machines.find((m) => m.id === button.dataset.id);
       if (machine) enterMachine(machine);
