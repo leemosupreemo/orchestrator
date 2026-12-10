@@ -300,7 +300,7 @@ If you are unsure between two valid approaches, pick the safest, most convention
         product_context += boundaries.planning_block(ROOT, reuse_brief.task_text(job), likely_files, with_reuse=False)
         try:
             from orchestrator import design_system
-            product_context += design_system.context_block(ROOT, "builder", job=job)
+            product_context += design_system.context_block(ROOT, "builder", job=job, changed_files=likely_files or None)
         except Exception:
             pass
 
@@ -341,16 +341,16 @@ If you are unsure between two valid approaches, pick the safest, most convention
 
         ui_screenshot_block = ""
         try:
-            from orchestrator import ux_review
-            ux_cfg = ux_review.from_project(ROOT)
-            touches_ui = bool(ux_review.frontend_files(likely_files, ux_cfg.get("paths"))) if likely_files else False
-            if touches_ui or ux_review.has_screens(ux_cfg):
+            from orchestrator import design_system
+            if design_system.is_ui_job(ROOT, job=job, changed_files=likely_files):
                 ui_screenshot_block = f"""### UI screenshot evidence
 For every new screen or visible UI alteration, update `{OUTPUT_DIR / job['job_id'] / 'ux-screens.json'}` before finishing.
-List every changed page and interactive state, preserving entries from earlier tasks in this job. Use this JSON shape:
-{{"routes": ["/changed-page"], "screens": [{{"name": "Dialog open", "route": "/changed-page", "actions": [{{"click": "button.open-dialog"}}]}}], "notes": []}}
+List every changed page and the interaction states this change introduces or materially affects, preserving entries from earlier tasks in this job. Use this JSON shape:
+{{"routes": ["/changed-page"], "screens": [{{"name": "Dialog open", "route": "/changed-page", "state": "modal", "actions": [{{"click": "button.open-dialog"}}]}}], "notes": []}}
+`state` is one of: default, loading, empty, error, disabled, success, modal, confirmation, navigation. Name only the states this change touches, not all of them.
 Routes must be relative to the configured app. Actions support {{"click": "CSS selector"}} and {{"fill": "CSS selector", "value": "non-sensitive test value"}}.
 Use stable selectors and test data. Do not put credentials in the capture plan. For a state that cannot be reached automatically, add a clear explanation under notes.
+A screenshot does not show that an interaction works: cover the behavior with an existing test where the project has one.
 Ensure the app at ui_review.url serves this job's changes; use ui_review.start_command for a local app if needed.
 The runner captures configured pages plus this inventory at the configured phone/desktop widths and colour modes, and saves them in UX review.
 Screenshot capture is evidence, separate from whether the optional AI review is enabled. If no UI changes, no capture plan is needed.

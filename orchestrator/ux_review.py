@@ -46,30 +46,73 @@ CORRECTABLE_UX_ITEMS = frozenset({
 })
 
 
-def correctable_ux_findings(job: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Return concrete, evidence-backed UX findings eligible for the bounded review correction loop."""
+# The interaction states a capture plan can name. A change names only the ones it introduces or materially affects.
+STATES = ("default", "loading", "empty", "error", "disabled", "success", "modal", "confirmation", "navigation")
+STATE_ALIASES = {"in progress": "loading", "in-progress": "loading", "progress": "loading", "unavailable": "disabled",
+                 "completion": "success", "complete": "success", "dialog": "modal", "transition": "navigation"}
+_CAPTURE_PREFIX = re.compile(r"^\d{8}-\d{6}-\d{6}-")
+
+
+def state_name(value: Any) -> str:
+    """A capture or finding state in the shared vocabulary; "" when it names none of them."""
+    text = str(value or "").strip().lower()
+    text = STATE_ALIASES.get(text, text)
+    return text if text in STATES else ""
+
+
+def evidence_current(shot: dict[str, Any], revision: str) -> bool:
+    """Does this capture show the revision under review? A capture of another revision, an unclean working tree or an
+    app whose revision is unknown cannot verify the change; it is context at best."""
+    seen = str(shot.get("revision") or "")
+    return bool(revision) and seen == revision
+
+
+def _shot_names(shot: dict[str, Any]) -> set[str]:
+    name = str(shot.get("file") or "")
+    return {n for n in (name, _CAPTURE_PREFIX.sub("", name)) if n}
+
+
+def finding_evidence(f: dict[str, Any], record: dict[str, Any], revision: str = "", root: Path | None = None) -> list[str]:
+    """The parts of a finding's `evidence` that check out against this review's own artifacts: a screenshot of the revision under
+    review, or a line in a file this change touched (or an existing test). Anything else the reviewer cites is not evidence."""
+    text = str(f.get("evidence") or "")
+    if not text.strip():
+        return []
+    found = [name for shot in record.get("screen_list") or [] if isinstance(shot, dict) and evidence_current(shot, revision)
+             for name in sorted(_shot_names(shot)) if name in text][:3]
+    changed = set(record.get("files") or [])
+    for ref in re.findall(r"[\w./@-]+\.[A-Za-z0-9]{1,6}", text):
+        if ref in changed or (root is not None and re.search(r"(?:^|/)tests?/|[._]test\b|\.spec\.", ref) and (Path(root) / ref).is_file()):
+            found.append(ref)
+    return list(dict.fromkeys(found))
+
+
+def correctable_ux_findings(job: dict[str, Any] | None, revision: str = "", root: Path | None = None) -> list[dict[str, Any]]:
+    """The UX findings that may start a bounded correction. A finding is material when it names the screen, element and state, shows a
+    concrete problem with a user-facing consequence and a smallest fix, and its evidence checks out against the capture of the
+    revision under review; a severity alone never makes it so. Findings from another revision are stale and never correct anything."""
     ux = (job or {}).get("ux_review")
     if not isinstance(ux, dict):
         return []
+    if revision and ux.get("revision") != revision:
+        return []
     out: list[dict[str, Any]] = []
     for f in ux.get("findings") or []:
-        if not isinstance(f, dict):
+        if not isinstance(f, dict) or f.get("item") not in CORRECTABLE_UX_ITEMS:
             continue
-        if "status" in f:
-            if str(f.get("status") or "").lower() != "fail":
+        try:
+            if int(f.get("severity") or 0) < 2:
                 continue
-        else:
-            try:
-                if int(f.get("severity") or 0) < 2:
-                    continue
-            except (TypeError, ValueError):
-                continue
-        if str(f.get("item") or "") not in CORRECTABLE_UX_ITEMS:
+        except (TypeError, ValueError):
             continue
-        if not str(f.get("fix") or "").strip() or not str(f.get("screen") or "").strip():
+        if not all(str(f.get(k) or "").strip() for k in ("screen", "element", "problem", "consequence", "fix")):
+            continue
+        if not finding_evidence(f, ux, revision, root):
             continue
         out.append(f)
     return out
+
+
 STATUSES = ("pass", "fail", "partial", "n/a")
 DEFAULT_WIDTHS = (390, 1440)
 VIEWPORT_HEIGHT = {True: 844, False: 900}  # phone, wider
@@ -246,7 +289,10 @@ def capture_plan(cfg: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any
                 raise ConfigError("Capture actions support click selectors or fill selectors with a value.")
             if not all(isinstance(v, str) and len(v) <= 2000 for v in action.values()):
                 raise ConfigError("Capture selectors and values must be short strings.")
-        clean.append({"route": screen["route"], "name": str(screen.get("name") or screen["route"])[:150], "actions": actions})
+        if screen.get("state") not in (None, "") and not state_name(screen.get("state")):
+            raise ConfigError(f"A capture state must be one of: {', '.join(STATES)}.")
+        clean.append({"route": screen["route"], "name": str(screen.get("name") or screen["route"])[:150], "actions": actions,
+                      "state": state_name(screen.get("state"))})
     combined = list(dict.fromkeys([*cfg["routes"], *routes]))
     if len(combined) > 40:
         raise ConfigError("Configured pages and capture routes exceed the 40-page limit.")
@@ -316,7 +362,8 @@ def capture_web(root: Path, cfg: dict[str, Any], out_dir: Path, *, widths: list[
                         target = out_dir / (shot_name(route, width, is_dark).removesuffix(".png") + suffix + ".png")
                         try:
                             target.write_bytes(page.screenshot(screen_url(base, route), width, is_dark, actions=screen.get("actions")))
-                            shots.append({"file": target.name, "route": route, "name": screen.get("name", ""), "width": width, "dark": is_dark})
+                            shots.append({"file": target.name, "route": route, "name": screen.get("name", ""), "state": screen.get("state", ""),
+                                          "width": width, "dark": is_dark})
                             log(f"  captured {route} at {width}px{' dark' if is_dark else ''}")
                         except BrowserError as exc:
                             failures.append(f"{screen.get('name') or route} at {width}px{' dark' if is_dark else ''}")
@@ -432,10 +479,23 @@ class Browser:
         return base64.b64decode(data)
 
 
+def shot_label(shot: dict[str, Any]) -> str:
+    """What a capture shows, for the reviewer: route, width, theme, the state it was driven into, and before or after."""
+    parts = [str(shot.get("route") or ""), f"{shot['width']} px" if shot.get("width") else ""]
+    if shot.get("dark"):
+        parts.append("dark")
+    if shot.get("state"):
+        parts.append(f"{shot['state']} state")
+    if shot.get("phase") == "before":
+        parts.append("BEFORE the change" + (f", revision {str(shot['revision'])[:7]}" if shot.get("revision") else ""))
+    elif shot.get("revision"):
+        parts.append(f"revision {str(shot['revision'])[:7]}")
+    return ", ".join(p for p in parts if p)
+
+
 def build_prompt(checklist: str, *, scope: str, ask: str, conventions: tuple[str, str], shots: list[dict[str, Any]],
                  shot_dir: Path | None, code: str, limits: list[str]) -> str:
-    shot_lines = "\n".join(f"- {shot_dir / s['file']} ({s['route']}, {s['width']} px{', dark' if s['dark'] else ''})"
-                           for s in shots) if shots and shot_dir else "None."
+    shot_lines = "\n".join(f"- {shot_dir / s['file']} ({shot_label(s)})" for s in shots) if shots and shot_dir else "None."
     conv_path, conv_text = conventions
     return f"""{checklist}
 
@@ -497,8 +557,8 @@ def parse_result(text: str) -> dict[str, Any]:
             severity = 2
         item = f.get("item") if f.get("item") in CHECK_IDS else ""
         area = "design" if (item or str(f.get("area"))).startswith("design") else "ux"
-        findings.append({"area": area, "item": item, "severity": severity,
-                         **{k: str(f.get(k) or "").strip()[:600] for k in ("screen", "element", "problem", "fix")}})
+        findings.append({"area": area, "item": item, "severity": severity, "state": state_name(f.get("state")) or "default",
+                         **{k: str(f.get(k) or "").strip()[:600] for k in ("screen", "element", "problem", "consequence", "evidence", "fix")}})
     findings.sort(key=lambda f: -f["severity"])
     return {"summary": str(raw.get("summary") or "").strip()[:1200], "checklist": checklist, "findings": findings[:60],
             "limits": str(raw.get("limits") or "").strip()[:600]}
@@ -520,7 +580,8 @@ def finding_line(f: dict[str, Any]) -> str:
     where = " · ".join(part for part in (f["screen"] or "all screens", f["element"]) if part)
     item = f" (`{f['item']}`)" if f["item"] else ""
     fix = f" Fix: {f['fix']}" if f["fix"] else ""
-    return f"- [ ] **{SEVERITY[f['severity']]}** · {where}{item}: {f['problem']}{fix}"
+    why = f" Why it matters: {f['consequence']}" if f.get("consequence") else ""
+    return f"- [ ] **{SEVERITY[f['severity']]}** · {where}{item}: {f['problem']}{why}{fix}"
 
 
 def report_markdown(result: dict[str, Any], *, title: str, scope: str, shots: list[dict[str, Any]], when: str) -> str:
@@ -549,6 +610,127 @@ def fix_job_text(findings: list[dict[str, Any]], min_severity: int = 2) -> str:
     return "Fix these UX and design findings:\n" + "\n".join(
         f"- [{SEVERITY[f['severity']]}] {f['screen'] or 'All screens'}: {f['problem']}" + (f" Fix: {f['fix']}" if f["fix"] else "")
         for f in picked[:20])
+
+
+def from_project(root: Path) -> dict[str, Any]:
+    """`ui_review` settings of the project at `root`. Raises ConfigError for values that can't work."""
+    project_file = Path(root) / ".orchestrator" / "project.json"
+    data = json.loads(project_file.read_text(encoding="utf-8")) if project_file.is_file() else {}
+    return settings(data if isinstance(data, dict) else {})
+
+
+# ---- the experience around a change: what contains it, what it contains, and what it should match
+
+MAX_SURROUNDING = 4
+MAX_CHANGED_LOOKED_AT = 3
+SMALL_CHANGE_LINES = 20  # a change this size (and no new screen) is copy or styling: it gets no baseline capture, only its parents
+_IMPORT_SPEC = re.compile(r"""(?:from\s+|import\s+|require\(\s*|import\(\s*)['"](\.{1,2}/[^'"]+)['"]""")
+_COMPONENT_NAME = re.compile(r"^[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+$")  # SettingsPanel: how components are named and used
+_MAX_UI_SCANNED = 600
+_MAX_READ = 200_000
+
+
+def _read_text(root: Path, rel: str) -> str:
+    try:
+        return (Path(root) / rel).read_text(encoding="utf-8", errors="replace")[:_MAX_READ]
+    except OSError:
+        return ""
+
+
+def _resolve_import(spec: str, importer: str, known: set[str]) -> str:
+    base = PurePosixPath(os.path.normpath(str(PurePosixPath(importer).parent / spec)))
+    for candidate in [str(base), *(f"{base}{ext}" for ext in (".tsx", ".ts", ".jsx", ".js", ".vue", ".svelte", ".css", ".html")),
+                      *(f"{base}/index{ext}" for ext in (".tsx", ".ts", ".jsx", ".js", ".vue"))]:
+        if candidate in known:
+            return candidate
+    return ""
+
+
+def surrounding_ui(root: Path, tracked: list[str], files: list[str], *, small: bool = False,
+                   extra_globs: list[str] | None = None) -> dict[str, list[str]]:
+    """The interface around changed interface files, from how files actually relate rather than what they are called:
+    `parents` use the changed file (its containing screen), `children` are what it imports, `siblings` live beside it and
+    are the nearest comparable controls and screens. A small change only needs its parents."""
+    from orchestrator import gap_brief
+    ui = frontend_files(tracked, extra_globs)[:_MAX_UI_SCANNED]
+    known, changed = set(ui), set(files)
+    texts = {rel: _read_text(root, rel) for rel in ui}
+    parents: dict[str, int] = {}
+    children: list[str] = []
+    siblings: list[str] = []
+    for rel in [f for f in files if f in known or (Path(root) / f).is_file()][:MAX_CHANGED_LOOKED_AT]:
+        text = texts.get(rel) or _read_text(root, rel)
+        names = set(gap_brief.describe_file(root, rel)["types"]) if PurePosixPath(rel).suffix in gap_brief.SOURCE_LANGUAGES else set()
+        stem = PurePosixPath(rel).stem
+        if _COMPONENT_NAME.match(stem):
+            names.add(stem)
+        names = {n for n in names if len(n) >= 4}
+        uses = {n: sum(1 for t in texts.values() if re.search(rf"\b{re.escape(n)}\b", t)) for n in names}
+        names = {n for n, count in uses.items() if count <= 8}  # a name half the app mentions says nothing about this file
+        for other, other_text in texts.items():
+            if other in changed:
+                continue
+            imports_it = any(_resolve_import(spec, other, known) == rel for spec in _IMPORT_SPEC.findall(other_text))
+            used = sum(len(re.findall(rf"\b{re.escape(n)}\b", other_text)) for n in names)
+            if imports_it or used:
+                parents[other] = parents.get(other, 0) + used + (5 if imports_it else 0)
+        if small:
+            continue
+        children += [t for t in (_resolve_import(spec, rel, known) for spec in _IMPORT_SPEC.findall(text)) if t and t not in changed]
+        folder = PurePosixPath(rel).parent
+        siblings += [o for o in ui if o not in changed and PurePosixPath(o).parent == folder]
+    ranked = sorted(parents, key=lambda p: (-parents[p], p))[:MAX_SURROUNDING]
+    taken = set(ranked)
+    kids = [c for c in dict.fromkeys(children) if c not in taken][:MAX_SURROUNDING]
+    taken |= set(kids)
+    return {"parents": ranked, "children": kids, "siblings": [x for x in dict.fromkeys(siblings) if x not in taken][:MAX_SURROUNDING]}
+
+
+def surrounding_block(root: Path, files: list[str], *, small: bool = False, tracked: list[str] | None = None,
+                      extra_globs: list[str] | None = None) -> str:
+    """Prompt text pointing at the screens and components around the changed interface files; "" when there are none."""
+    ui_files = frontend_files(files, extra_globs)
+    if not ui_files:
+        return ""
+    if tracked is None:
+        done = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=False)
+        tracked = done.stdout.splitlines() if done.returncode == 0 else []
+    if not tracked:
+        return ""
+    found = surrounding_ui(root, tracked, ui_files, small=small, extra_globs=extra_globs)
+    labels = (("parents", "Contains or uses the changed UI (the screen and region it sits in)"),
+              ("children", "Components it is built from"), ("siblings", "Comparable controls and screens beside it"))
+    lines = [f"- {label}: {', '.join(found[key])}" for key, label in labels if found[key]]
+    if not lines:
+        return ""
+    return ("Surrounding interface (found from imports and usage; open the ones that bear on this change, and match their wording, "
+            "controls and patterns; a copy tweak needs only the containing screen):\n" + "\n".join(lines))
+
+
+def change_is_small(diff: str) -> bool:
+    """A change of a few lines to existing interface files: copy, styling, a label. Anything that adds a file is not small."""
+    if re.search(r"^new file mode", diff, re.M):
+        return False
+    changed = sum(1 for line in diff.splitlines() if line[:1] in "+-" and not line.startswith(("+++", "---")))
+    return changed <= SMALL_CHANGE_LINES
+
+
+def flagged_screens(record: dict[str, Any] | None) -> set[str]:
+    """The screens a previous review corrected, so a re-review looks only at those."""
+    return {str(f.get("screen") or "").strip().lower() for f in (record or {}).get("findings") or []
+            if isinstance(f, dict) and f.get("item") in CORRECTABLE_UX_ITEMS and str(f.get("screen") or "").strip()}
+
+
+def narrow_plan(manifest: dict[str, Any], screens: set[str]) -> dict[str, Any]:
+    """The capture plan reduced to the states whose name or route a previous finding mentions (the finding's screen reads like
+    "Alerts, phone"); unchanged when none match, so a vague finding never hides the change."""
+    def hit(name: str) -> bool:
+        low = name.lower()
+        return bool(low) and any(low in screen or screen.split(",")[0].strip() in low for screen in screens if screen)
+    keep = [x for x in manifest.get("screens") or [] if isinstance(x, dict) and (hit(str(x.get("name") or "")) or hit(str(x.get("route") or "")))]
+    if not keep:
+        return manifest
+    return {**manifest, "screens": keep, "routes": [r for r in manifest.get("routes") or [] if hit(str(r))]}
 
 
 def stamp() -> str:

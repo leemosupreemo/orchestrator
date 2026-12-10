@@ -85,6 +85,12 @@ For rabbit-hole detection and recovery (progress-aware loop detection, edit/reve
 python3 -m unittest tests.test_rabbit_hole tests.test_worker_run tests.test_corrective_routing tests.test_evidence_completion_convergence
 ```
 
+For contextual UX evaluation (surrounding interface in the builder, reviewer and UX prompts, states in the capture inventory, before and after captures tied to revisions, evidence-checked corrective findings), run:
+
+```bash
+python3 -m unittest tests.test_ux_review tests.test_design_system tests.test_ux_review_ui tests.test_builder_check
+```
+
 For simplicity-first planning and implementation (the shared policy in planner, builder, debug and architect prompts, plan-review evidence, replacement versus parallel-helper findings, and the materiality of complexity findings), run:
 
 ```bash

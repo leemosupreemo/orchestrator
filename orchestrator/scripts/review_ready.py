@@ -748,11 +748,13 @@ def main() -> None:
     ux_findings: list[dict[str, Any]] = []
     if args.job_file:
         from orchestrator import ux_review
-        ux_findings = ux_review.correctable_ux_findings(job)
+        ux_findings = ux_review.correctable_ux_findings(job, revision=commit or "", root=ROOT)
     ux_block = ""
     if ux_findings:
-        ux_lines = [f"- [{f.get('item')}] {f.get('screen')}: {f.get('finding') or ''} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
-        ux_block = "\nUX Review Violations (correctable, evidence-backed):\n" + "\n".join(ux_lines) + "\n"
+        ux_lines = [f"- [{f.get('item')}] {f.get('screen')} · {f.get('element')} ({f.get('state') or 'default'} state): {f.get('problem')} "
+                    f"Consequence: {f.get('consequence')} Evidence: {f.get('evidence')} -> Fix: {f.get('fix')}" for f in ux_findings[:5]]
+        ux_block = ("\nUX Review Violations (material, evidence-checked against this revision; other UX findings are advisory and never "
+                    "blockers):\n" + "\n".join(ux_lines) + "\n")
     expected = acceptance.criteria(job, limit=None) if (args.job_file and isinstance(job, dict)) else []
     prior_valid_ov, pending_expected = select_pending_criteria(
         job if isinstance(job, dict) else None,

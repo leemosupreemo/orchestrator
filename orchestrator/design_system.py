@@ -210,10 +210,20 @@ _ROLE_RULES = {
 }
 
 
+_CONTEXT_AUDIENCES = ("builder", "reviewer", "ux_reviewer")
+
 _CONCISE_COPY_RULES = (
     "Concise copy: use the fewest words that communicate the meaning; don't explain what placement, "
     "icons, or surrounding UI already communicate; use established product terminology; default to "
     "progressive disclosure; remove unnecessary headings, descriptions, badges, and helper text."
+)
+
+
+_CONTEXT_RULES = (
+    "In context: judge a UI change against the surrounding experience, using only the levels that bear on it: the product's purpose, the "
+    "user's journey, the screen's hierarchy, the region that groups it, and how the control behaves. Choose a control for its behavior "
+    "(a switch for an immediately applied reversible setting, a selection control for exclusive choices, a button for a discrete or "
+    "confirmed action), and keep a toggle out of anything that needs confirmation or explicit submission."
 )
 
 
@@ -229,9 +239,10 @@ def context_block(
     if job is not None or changed_files is not None:
         if not is_ui_job(root, job=job, changed_files=changed_files):
             return ""
+    around = ux_review.surrounding_block(root, changed_files or []) if changed_files and audience in _CONTEXT_AUDIENCES else ""
     rel, text = ensure_standard(root, configured, write=(audience == "builder"))
     if not rel or not text:
-        return ""
+        return f"\n\n<!-- ctx:begin priority=relevant category=design_system source=design_system -->\n{around}\n<!-- ctx:end -->\n" if around else ""
     trimmed = text[:MAX_CONTEXT_CHARS].rstrip()
     if len(text) > MAX_CONTEXT_CHARS:
         trimmed += "\n...(trimmed)"
@@ -243,7 +254,9 @@ def context_block(
         f"## Design system (source of truth, `{rel}`)\n"
         f"{role_rule}\n"
         f"{_CONCISE_COPY_RULES}\n"
+        f"{_CONTEXT_RULES + chr(10) if audience in _CONTEXT_AUDIENCES else ''}"
         f"Precedence: {precedence_rule}\n\n"
+        f"{around + chr(10) + chr(10) if around else ''}"
         f"{trimmed}\n"
         f"<!-- ctx:end -->\n"
     )

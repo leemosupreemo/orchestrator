@@ -847,6 +847,10 @@ overlap, responsiveness, contrast, dark mode, focus). The checklist is
   Svelte, SwiftUI views, storyboards, scripts in UI folders, or anything matching `ui_review.paths`) gets the same
   checklist on just what it changed. The job page shows a "UX and design check" card, and the hero warns before you
   merge when something major was found. It is a prompt to look, never a gate.
+  It judges the change next to the screens around it, and for a meaningful change to an existing screen it also shows
+  the reviewer how the same screens looked before. Only findings that name the screen, element and state, say what
+  it costs the person using it, and rest on a screenshot of this exact version or on code the job changed can ask for a
+  fix; opinions and polish are listed and left alone.
 
 Screens come from `ui_review` in `.orchestrator/project.json` (or Web UI > UX review > Screens). Until you save them, the
 Screens form starts from what the project says it runs on: the product requirements' "Built for" line and its files (a

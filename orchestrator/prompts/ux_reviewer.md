@@ -13,6 +13,15 @@ they take precedence over general guidance. Evaluate each change in context: che
 visual hierarchy, and interaction states (loading, empty, error, disabled), and do not demand redundant labels when the
 surrounding card, heading, or spatial placement already makes the control's purpose obvious.
 
+Judge at the level the change lives at, and only those: the product's purpose, the user's journey, the screen's
+hierarchy, the region that groups the element, how the control behaves. You do not need to write an assessment of each.
+Order of authority: what the person asked for and any design they supplied, then the project's own conventions, then
+these general heuristics, which are guidance, not law: several entry points, several visible actions or extra
+explanatory text can be right when they serve different needs. Do not redesign an established pattern unless it was
+asked for or it causes a real usability problem. When screenshots marked BEFORE the change are given, compare each with
+the matching later one (same width, theme and state). When none are, say so in `limits` and judge the result against the
+surrounding screens. Screenshots marked with another revision, or none, are context only.
+
 ## Checklist
 
 ### UX (how it works)
@@ -40,7 +49,7 @@ surrounding card, heading, or spatial placement already makes the control's purp
 - `ux.action-labels`: Action labels are short verbs whose object is clear from where they sit ("Edit" in the Brief card's header, not "Edit brief"), and the same action has the same label everywhere.
 - `ux.long-content`: Long text on a busy screen shows a useful first part, then a clear "Show more" that expands it in place. No small inner scroll boxes, and no walls of text pushing the rest of the screen away.
 - `ux.counts`: Counts read as words ("1 job", "3 jobs"), never "job(s)"; numbers agree between screens.
-- `ux.control-semantics`: Choose controls for their behavior—a single labeled switch for an immediately applied reversible binary setting (not opposing On/Off buttons), selection controls for mutually exclusive choices, and buttons for discrete or confirmation-gated actions.
+- `ux.control-semantics`: Choose controls for their behavior, not their look: a single labeled switch for an immediately applied reversible binary setting (not opposing On/Off buttons), selection controls for mutually exclusive choices, and buttons for discrete or confirmation-gated actions. Use the project's existing component for each. Never ask for a switch where the change needs confirmation or an explicit submit.
 
 ### Design (how it looks)
 
@@ -78,13 +87,20 @@ Return only JSON, no prose before or after:
       "severity": 3,
       "screen": "Home, phone",
       "element": "the floating + button",
+      "state": "default | loading | empty | error | disabled | success | modal | confirmation | navigation (the state the problem shows in)",
       "problem": "What is wrong, in one sentence under 30 words. Name the file and line only when it helps find it.",
-      "fix": "Exact replacement text/deletion for copy findings (`ux.words`, `ux.say-once`, `ux.action-labels`, `ux.disclosure`), or what to change, under 25 words."
+      "consequence": "What this costs the person using it, in one sentence (a wrong tap, a missed step, a misread fact). Leave empty for a preference.",
+      "evidence": "What shows it: the screenshot file name as listed above and/or `path/to/file:line` in a file this change touched. Only what you opened.",
+      "fix": "Exact replacement text/deletion for copy findings (`ux.words`, `ux.say-once`, `ux.action-labels`, `ux.disclosure`), or the smallest change that resolves it, under 25 words."
     }
   ],
   "limits": "What you could not check, in one short sentence (no screenshots, could not open images, pages behind sign-in)."
 }
 ```
+
+A finding triggers a correction only when it has a consequence, evidence you actually opened or read in this change, and a
+fix. A severity alone never does, and neither does a visual claim without a screenshot you opened. Taste, polish and
+problems the change did not cause are fine to report, with a low severity and no consequence.
 
 Severity follows Nielsen: 0 cosmetic, 1 minor, 2 moderate, 3 major, 4 blocker. Report every checklist item. In a
 review of one change, mark items the change cannot affect as `n/a`, and report findings only about what the change

@@ -476,41 +476,570 @@ class DetectedDeviceTests(unittest.TestCase):
         self.assertIn("ux.control-semantics", (root / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8"))
         self.assertIn('"ux.control-semantics"', (root / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8"))
 
-    def test_correctable_ux_findings_filters_evidence_backed_violations(self):
-        from orchestrator import ux_review
-        job = {
-            "ux_review": {
-                "findings": [
-                    {"item": "ux.control-semantics", "status": "fail", "screen": "Alerts", "finding": "Two On/Off buttons", "fix": "Use a switch"},
-                    {"item": "ux.control-semantics", "status": "partial", "screen": "Alerts", "finding": "Minor", "fix": "Tweak"},
-                    {"item": "ux.say-once", "status": "fail", "screen": "", "finding": "Repeated", "fix": ""},
-                    {"item": "design.tokens", "status": "fail", "screen": "Alerts", "finding": "Color preference", "fix": "Use accent"},
-                ]
-            }
-        }
-        correctable = ux_review.correctable_ux_findings(job)
-        self.assertEqual(len(correctable), 1)
-        self.assertEqual(correctable[0]["item"], "ux.control-semantics")
-        self.assertEqual(correctable[0]["fix"], "Use a switch")
-
-    def test_correctable_ux_findings_handles_parse_result_severity_shape(self):
-        from orchestrator import ux_review
-        parsed = ux_review.parse_result(json.dumps({
-            "summary": "Needs one label fix.",
-            "checklist": [{"id": "ux.action-labels", "status": "fail", "note": "Button unclear"}],
-            "findings": [
-                {"area": "ux", "item": "ux.action-labels", "severity": 2, "screen": "Job", "element": "Save", "problem": "Ambiguous", "fix": "Use Save"},
-                {"area": "ux", "item": "ux.say-once", "severity": 1, "screen": "Job", "element": "Tag", "problem": "Minor", "fix": "Trim"},
-            ],
-            "limits": "",
-        }))
-        correctable = ux_review.correctable_ux_findings({"ux_review": {"findings": parsed["findings"]}})
-        self.assertEqual(len(correctable), 1)
-        self.assertEqual(correctable[0]["item"], "ux.action-labels")
-
     def test_ux_reviewer_prompt_includes_surrounding_and_interaction_state_context(self):
         root = Path(__file__).resolve().parents[1]
         prompt = (root / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8")
         self.assertIn("surrounding screen", prompt)
         self.assertIn("interaction states", prompt)
         self.assertIn("spatial placement", prompt)
+
+
+
+REV, BASE_REV = "a1b2c3d4e5f6", "0f9e8d7c6b5a"
+SHOT_FILE = "20261210-101010-123456-alerts-390-light--ab12cd34ef56.png"
+CARD = "src/components/AlertsCard.tsx"
+
+
+def reviewed(*findings, revision=REV, shots=None, files=(CARD,)):
+    """A job as the UX review leaves it: what was captured of which revision, and what the reviewer found."""
+    shots = [{"file": SHOT_FILE, "route": "/alerts", "width": 390, "dark": False, "phase": "after", "revision": REV}] if shots is None else shots
+    return {"ux_review": {"revision": revision, "files": list(files), "screen_list": shots, "findings": list(findings),
+                          "capture_status": "captured" if shots else "missing"}}
+
+
+def finding(**over):
+    base = {"area": "ux", "item": "ux.control-semantics", "severity": 3, "state": "default", "screen": "Alerts, phone",
+            "element": "the On and Off buttons", "problem": "Two opposing buttons set one reversible setting.",
+            "consequence": "People tap the wrong one and cannot see which is active.",
+            "evidence": f"{SHOT_FILE} shows both buttons filled; {CARD}:42", "fix": "Use one labelled switch."}
+    return {**base, **over}
+
+
+class CorrectiveFindingEvidenceTests(unittest.TestCase):
+    """A finding starts a bounded correction only when it names where it is, what it costs and what it rests on, and that
+    evidence checks out against the capture of the revision under review. Severity alone never does."""
+
+    def correctable(self, job, **kw):
+        return ux.correctable_ux_findings(job, REV, **kw)
+
+    def test_a_grounded_finding_is_correctable(self):
+        found = self.correctable(reviewed(finding()))
+        self.assertEqual([f["item"] for f in found], ["ux.control-semantics"])
+
+    def test_copy_and_control_findings_can_rest_on_the_changed_code_alone(self):
+        for item in ("ux.say-once", "ux.action-labels", "ux.control-semantics"):
+            job = reviewed(finding(item=item, evidence=f"{CARD}:12 renders the status and a sentence repeating it"), shots=[])
+            self.assertEqual(len(self.correctable(job)), 1, item)
+
+    def test_a_high_severity_alone_is_not_enough(self):
+        for missing in ("consequence", "evidence", "fix", "element", "screen"):
+            self.assertEqual(self.correctable(reviewed(finding(severity=4, **{missing: ""}))), [], missing)
+
+    def test_minor_and_taste_findings_never_correct_anything(self):
+        self.assertEqual(self.correctable(reviewed(finding(severity=1))), [])
+        self.assertEqual(self.correctable(reviewed(finding(item="design.tokens"))), [])      # looks, not behavior
+        self.assertEqual(self.correctable(reviewed(finding(item=""))), [])
+
+    def test_a_visual_claim_needs_a_screenshot_that_exists_in_this_review(self):
+        invented = finding(evidence="alerts-1440-dark.png shows the buttons overlapping")
+        self.assertEqual(self.correctable(reviewed(invented)), [])
+        no_screens = reviewed(finding(evidence="In the screenshot the buttons look cramped"), shots=[])
+        self.assertEqual(self.correctable(no_screens), [])
+
+    def test_screenshots_of_another_revision_cannot_establish_the_current_one(self):
+        for seen in (BASE_REV, REV + "+dirty", ""):
+            shot = {"file": SHOT_FILE, "route": "/alerts", "width": 390, "dark": False, "revision": seen}
+            only_visual = finding(evidence=f"{SHOT_FILE} shows both buttons filled")
+            self.assertEqual(self.correctable(reviewed(only_visual, shots=[shot])), [], seen or "unknown revision")
+            self.assertFalse(ux.evidence_current(shot, REV))
+        self.assertTrue(ux.evidence_current({"revision": REV}, REV))
+        self.assertFalse(ux.evidence_current({"revision": REV}, ""))
+
+    def test_a_pre_existing_problem_in_code_this_change_did_not_touch_is_not_corrective(self):
+        elsewhere = finding(evidence="src/pages/Billing.tsx:9 repeats the status", item="ux.say-once")
+        self.assertEqual(self.correctable(reviewed(elsewhere, shots=[])), [])
+
+    def test_findings_from_an_earlier_revision_are_stale(self):
+        code_only = finding(evidence=f"{CARD}:42 renders two buttons")
+        job = reviewed(code_only, revision=BASE_REV, shots=[])
+        self.assertEqual(self.correctable(job), [])                                     # the code has changed since this was found
+        self.assertEqual(len(ux.correctable_ux_findings(job, BASE_REV)), 1)             # still current for the revision it describes
+
+    def test_an_existing_test_is_behavioral_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "alerts.test.tsx").write_text("it('toggles')")
+            job = reviewed(finding(evidence="tests/alerts.test.tsx toggles both states at once"), shots=[])
+            self.assertEqual(len(self.correctable(job, root=Path(tmp))), 1)
+            self.assertEqual(self.correctable(job), [])                                       # not checkable, so not evidence
+            missing = reviewed(finding(evidence="tests/ghost.test.tsx toggles both states at once"), shots=[])
+            self.assertEqual(self.correctable(missing, root=Path(tmp)), [])
+
+    def test_the_reviewers_answer_keeps_the_state_the_consequence_and_the_evidence(self):
+        parsed = ux.parse_result(json.dumps({"summary": "x", "findings": [
+            {"area": "ux", "item": "ux.empty-states", "severity": 3, "state": "In progress", "screen": "Alerts", "element": "list",
+             "problem": "Nothing says what goes here.", "consequence": "A new person sees a blank page.", "evidence": SHOT_FILE, "fix": "Add one line."},
+            {"area": "ux", "item": "ux.say-once", "severity": 2, "state": "bogus", "screen": "Alerts", "element": "badge", "problem": "Repeats."}]}))
+        first, second = parsed["findings"]
+        self.assertEqual((first["state"], first["consequence"], first["evidence"]), ("loading", "A new person sees a blank page.", SHOT_FILE))
+        self.assertEqual((second["state"], second["consequence"], second["evidence"]), ("default", "", ""))
+        self.assertIn("Why it matters: A new person sees a blank page.", ux.finding_line(first))
+
+
+class CaptureInventoryStatesTests(unittest.TestCase):
+    def cfg(self):
+        return ux.settings({"ui_review": {"url": "http://localhost:3000", "widths": [390], "dark_mode": False}})
+
+    def test_the_capture_inventory_names_the_states_a_change_touches(self):
+        plan = ux.capture_plan(self.cfg(), {"screens": [
+            {"name": "No alerts", "route": "/alerts", "state": "empty", "actions": []},
+            {"name": "Saving", "route": "/alerts", "state": "In progress", "actions": [{"click": "button.save"}]},
+            {"name": "Plain", "route": "/alerts", "actions": []}]})
+        self.assertEqual([s["state"] for s in plan["scenarios"]], ["empty", "loading", ""])
+        with self.assertRaises(ux.ConfigError):
+            ux.capture_plan(self.cfg(), {"screens": [{"route": "/alerts", "state": "glittery", "actions": []}]})
+
+    def test_the_state_reaches_the_screenshot_record_and_the_reviewers_list(self):
+        plan = ux.capture_plan(self.cfg(), {"screens": [{"name": "No alerts", "route": "/alerts", "state": "empty", "actions": []}]})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ux, "find_browser", return_value="fixture"), \
+             patch.object(ux, "reachable", return_value=True), patch.object(ux, "Browser") as browser:
+            browser.return_value.__enter__.return_value.screenshot.return_value = b"fixture PNG"
+            shots, _ = ux.capture_web(Path(tmp), {**plan, "routes": []}, Path(tmp), log=lambda *_: None)
+        self.assertEqual(shots[0]["state"], "empty")
+        prompt = ux.build_prompt("# checklist", scope="s", ask="a", conventions=("", ""), limits=[], code="", shot_dir=Path("/shots"),
+                                 shots=[{**shots[0], "revision": REV},
+                                        {**shots[0], "phase": "before", "revision": BASE_REV, "file": "before.png"}])
+        self.assertIn("(/alerts, 390 px, empty state, revision a1b2c3d)", prompt)
+        self.assertIn("empty state, BEFORE the change, revision 0f9e8d7)", prompt)
+
+
+def make_ui_repo(root: Path) -> None:
+    """A small web app: Settings contains AlertsCard, AlertsCard is built from Button, Badge sits beside it, Billing is unrelated."""
+    import subprocess
+    files = {
+        "src/pages/Settings.tsx": 'import { AlertsCard } from "../components/AlertsCard";\nexport const SettingsPage = () => <AlertsCard />;\n',
+        CARD: 'import { Button } from "./Button";\nexport const AlertsCard = () => <Button>Alerts</Button>;\n',
+        "src/components/Button.tsx": "export const Button = (p) => <button {...p} />;\n",
+        "src/components/Badge.tsx": "export const Badge = (p) => <span {...p} />;\n",
+        "src/pages/Billing.tsx": "export const BillingPage = () => <main>Billing</main>;\n",
+        "docs/design-system.md": "# Design system\nUse the Button component.\n",
+        "src/label.py": "LABEL = 'Save'\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    for args in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+class SurroundingExperienceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        make_ui_repo(self.root)
+
+    def test_the_surrounding_ui_is_found_from_imports_and_usage_not_file_names(self):
+        around = ux.surrounding_ui(self.root, ["src/pages/Settings.tsx", CARD, "src/components/Button.tsx", "src/components/Badge.tsx",
+                                               "src/pages/Billing.tsx"], [CARD])
+        self.assertEqual(around["parents"], ["src/pages/Settings.tsx"])               # contains it: imports and renders it
+        self.assertEqual(around["children"], ["src/components/Button.tsx"])           # what it is built from
+        self.assertEqual(around["siblings"], ["src/components/Badge.tsx"])            # the comparable control beside it
+        self.assertNotIn("src/pages/Billing.tsx", sum(around.values(), []))
+
+    def test_a_name_half_the_app_mentions_does_not_make_every_file_a_parent(self):
+        for n in range(10):                                   # a globally registered component: used by name, never imported
+            (self.root / "src" / "pages" / f"Page{n}.tsx").write_text("export const P = () => <Button>go</Button>;\n")
+        tracked = [f"src/pages/Page{n}.tsx" for n in range(10)] + ["src/components/Button.tsx"]
+        around = ux.surrounding_ui(self.root, tracked, ["src/components/Button.tsx"])
+        self.assertEqual(around["parents"], [])
+
+    def test_a_small_change_only_needs_its_containing_screen(self):
+        around = ux.surrounding_ui(self.root, ["src/pages/Settings.tsx", CARD, "src/components/Button.tsx", "src/components/Badge.tsx"], [CARD], small=True)
+        self.assertEqual(around, {"parents": ["src/pages/Settings.tsx"], "children": [], "siblings": []})
+
+    def test_the_block_says_what_to_do_with_it_and_is_empty_for_non_interface_files(self):
+        block = ux.surrounding_block(self.root, [CARD])
+        self.assertIn("Surrounding interface (found from imports and usage", block)
+        self.assertIn("src/pages/Settings.tsx", block)
+        self.assertEqual(ux.surrounding_block(self.root, ["src/label.py"]), "")
+
+    def test_change_size_separates_copy_tweaks_from_real_changes(self):
+        tweak = "--- a/x.tsx\n+++ b/x.tsx\n@@\n-<b>Edit brief</b>\n+<b>Edit</b>\n"
+        self.assertTrue(ux.change_is_small(tweak))
+        self.assertFalse(ux.change_is_small("new file mode 100644\n+++ b/new.tsx\n+<div/>\n"))
+        self.assertFalse(ux.change_is_small("+++ b/x.tsx\n" + "+<li/>\n" * 40))
+
+
+class ContextReachesBuilderAndReviewerTests(unittest.TestCase):
+    """The prompts as the real code assembles them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        make_ui_repo(self.root)
+
+    def builder_prompt(self, job):
+        import run_builder
+        captured = {}
+
+        def fake_run_llm(model, prompt, **_kw):
+            captured["prompt"] = prompt
+            raise RuntimeError("stop after the prompt is built")
+
+        path = self.root / "j.json"
+        path.write_text(json.dumps(job))
+        with patch.object(run_builder, "run_llm", side_effect=fake_run_llm), patch.object(run_builder, "OUTPUT_DIR", self.root / "out"), \
+             patch.object(run_builder, "ROOT", self.root), patch.object(run_builder, "require_build_space"), \
+             patch.object(run_builder, "resolve_builder_model", return_value="claude-opus-4-8"):
+            with self.assertRaises(RuntimeError):
+                run_builder.run_builder(path)
+        return captured["prompt"]
+
+    def job(self, title, files):
+        return {"job_id": "j-ux", "type": "feature-plan", "title": title,
+                "plan": {"summary": title, "likely_files": files, "acceptance_criteria": ["It works"]}}
+
+    def test_the_builder_sees_the_surrounding_screens_and_the_conventions(self):
+        prompt = self.builder_prompt(self.job("Alerts switch", [CARD]))
+        self.assertIn("Surrounding interface (found from imports and usage", prompt)
+        for path in ("src/pages/Settings.tsx", "src/components/Button.tsx", "src/components/Badge.tsx"):
+            self.assertIn(path, prompt)
+        self.assertNotIn("src/pages/Billing.tsx", prompt)
+        self.assertIn("docs/design-system.md", prompt)
+        self.assertIn("Choose a control for its behavior", prompt)
+        self.assertIn("Precedence:", prompt)
+
+    def test_the_builder_is_asked_for_the_states_it_touches_in_the_existing_inventory(self):
+        prompt = self.builder_prompt(self.job("Alerts switch", [CARD]))
+        self.assertIn("### UI screenshot evidence", prompt)
+        self.assertIn("ux-screens.json", prompt)
+        self.assertIn('"state": "modal"', prompt)
+        self.assertIn("default, loading, empty, error, disabled, success, modal, confirmation, navigation", prompt)
+        self.assertIn("Name only the states this change touches", prompt)
+        self.assertIn("A screenshot does not show that an interaction works", prompt)
+
+    def test_a_job_that_touches_no_interface_gets_no_ux_requirements(self):
+        prompt = self.builder_prompt({**self.job("Rename the label", ["src/label.py"]), "title": "Rename the label"})
+        for text in ("Surrounding interface", "### UI screenshot evidence", "ux-screens.json", "Choose a control for its behavior"):
+            self.assertNotIn(text, prompt)
+
+    def test_the_code_reviewer_sees_the_same_surroundings_for_a_ui_diff_and_nothing_for_other_diffs(self):
+        from orchestrator import design_system
+        ui = design_system.context_block(self.root, "reviewer", job={"title": "Alerts switch"}, changed_files=[CARD])
+        self.assertIn("src/pages/Settings.tsx", ui)
+        self.assertIn("In context:", ui)
+        self.assertEqual(design_system.context_block(self.root, "reviewer", job={"title": "Rename"}, changed_files=["src/label.py"]), "")
+
+    def test_the_ux_reviewer_prompt_states_the_context_and_evidence_rules(self):
+        prompt = (PACKAGE_ROOT / "orchestrator" / "prompts" / "ux_reviewer.md").read_text(encoding="utf-8")
+        for text in ("Judge at the level the change lives at", "guidance, not law", "BEFORE the change", "Screenshots marked with another revision",
+                     "Never ask for a switch where the change needs confirmation", '"consequence"', '"evidence"', '"state"',
+                     "A severity alone never does"):
+            self.assertIn(text, prompt)
+
+
+BIG_DIFF = "+++ b/src/components/AlertsCard.tsx\n" + "+<Switch/>\n-<button>On</button>\n" * 15
+TINY_DIFF = "+++ b/src/components/AlertsCard.tsx\n+<b>Edit</b>\n-<b>Edit brief</b>\n"
+
+
+class ReviewedChangeEvidenceTests(unittest.TestCase):
+    """`job_review` end to end with the browser and the model stubbed: what is captured, of which revision, and what the reviewer
+    is given. Git is answered by a table so each case states its own situation."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        make_ui_repo(self.root)
+        self.job_id = "20261210-feature-1"
+
+    def run_change(self, *, diff=BIG_DIFF, changed=CARD, manifest=None, prior=None, captured_revision=REV, existed=True,
+                   baseline_shots="ok", shots_present=True):
+        import ux_review_run as runner
+        job = {"job_id": self.job_id, "branch": "feature", "base_branch": "main", "title": "Alerts switch"}
+        if prior:
+            job["ux_review"] = prior
+        path = self.root / "job.json"
+        path.write_text(json.dumps(job))
+        if manifest is not None:
+            (self.root / "output" / self.job_id).mkdir(parents=True, exist_ok=True)
+            (self.root / "output" / self.job_id / "ux-screens.json").write_text(json.dumps(manifest))
+        cfg = ux.settings({"ui_review": {"url": "http://localhost:3000", "widths": [390], "dark_mode": False}})
+        revisions = {"feature^{commit}": REV, "main^{commit}": BASE_REV, "HEAD^{commit}": REV}
+
+        def git(*args):
+            if args[0] == "diff" and args[1] == "--name-only":
+                return changed
+            if args[0] == "diff":
+                return diff
+            if args[0] == "rev-parse":
+                return revisions.get(args[-1], "")
+            if args[0] == "ls-files":
+                return "\n".join(p.relative_to(self.root).as_posix() for p in self.root.rglob("*.tsx"))
+            return ""
+
+        seen = {"capture_cfgs": [], "baselines": [], "prompts": []}
+
+        def capture(plan, folder, **_kw):
+            seen["capture_cfgs"].append(plan)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "alerts.png").write_bytes(b"after")
+            return ([{"file": "alerts.png", "route": "/alerts", "name": "Alerts toggle", "state": "default", "width": 390, "dark": False,
+                      "revision": captured_revision}] if shots_present else []), []
+
+        def baseline(plan, out_dir, base, base_rev, job_id):
+            seen["baselines"].append((base, base_rev, plan["routes"]))
+            if baseline_shots != "ok":
+                return [], ["Before screens of the base branch could not be captured; the change was judged on its result and the surrounding interface."]
+            (out_dir / "baseline").mkdir(parents=True, exist_ok=True)
+            (out_dir / "baseline" / "alerts-before.png").write_bytes(b"before")
+            return [{"file": "alerts-before.png", "route": "/alerts", "name": "Alerts toggle", "state": "default", "width": 390, "dark": False,
+                     "revision": base_rev, "phase": "before"}], []
+
+        def review(prompt, shots, folder, **_kw):
+            seen["prompts"].append((prompt, [s["file"] for s in shots]))
+            return ux.parse_result("{}"), "{}", "fixture"
+
+        with patch.object(runner, "ROOT", self.root), patch.object(runner, "OUTPUT_DIR", self.root / "output"), \
+             patch.object(runner, "project_settings", return_value=cfg), patch.object(runner, "git_out", side_effect=git), \
+             patch.object(runner, "existed_at", return_value=existed), patch.object(runner, "capture", side_effect=capture), \
+             patch.object(runner, "baseline", side_effect=baseline), patch.object(runner, "review", side_effect=review), \
+             contextlib.redirect_stdout(io.StringIO()):
+            code = runner.job_review(path)
+        seen["code"] = code
+        seen["job"] = json.loads(path.read_text())
+        return seen
+
+    MANIFEST = {"routes": ["/alerts"], "screens": [
+        {"name": "Alerts toggle", "route": "/alerts", "state": "default", "actions": []},
+        {"name": "Billing dialog", "route": "/billing", "state": "modal", "actions": [{"click": "button.pay"}]}]}
+
+    def test_after_captures_carry_the_revision_they_show_and_the_review_records_it(self):
+        seen = self.run_change(manifest=self.MANIFEST)
+        record = seen["job"]["ux_review"]
+        self.assertEqual((record["revision"], record["base_revision"], record["capture_status"]), (REV, BASE_REV, "captured"))
+        after = [s for s in record["screen_list"] if s.get("phase") != "before"]
+        self.assertEqual([s["revision"] for s in after], [REV])
+        self.assertEqual(seen["code"], 0)
+
+    def test_a_meaningful_change_to_existing_ui_is_also_captured_as_it_was_before(self):
+        seen = self.run_change(manifest=self.MANIFEST)
+        self.assertEqual(seen["baselines"], [("main", BASE_REV, [])])                    # only the states the change names, not the whole app
+        before = [s for s in seen["job"]["ux_review"]["screen_list"] if s.get("phase") == "before"]
+        self.assertEqual([(s["revision"], s["state"]) for s in before], [(BASE_REV, "default")])
+        prompt, opened = seen["prompts"][0]
+        self.assertIn("BEFORE the change, revision 0f9e8d7", prompt)
+        self.assertEqual(len(opened), 2)                                                 # the reviewer opens the before and the after
+        self.assertTrue(all((self.root / "output" / self.job_id / "ux-review" / "screens" / name).is_file() for name in opened))
+        self.assertIn("Surrounding interface", prompt)
+        self.assertIn("src/pages/Settings.tsx", prompt)
+
+    def test_a_small_change_gets_no_baseline_and_only_its_containing_screen(self):
+        seen = self.run_change(diff=TINY_DIFF, manifest=self.MANIFEST)
+        self.assertEqual(seen["baselines"], [])
+        self.assertEqual(len(seen["capture_cfgs"]), 1)                                   # one capture for the change, as before
+        prompt = seen["prompts"][0][0]
+        self.assertIn("src/pages/Settings.tsx", prompt)
+        self.assertNotIn("src/components/Badge.tsx", prompt)                             # no sibling survey for a label tweak
+
+    def test_a_new_screen_is_judged_against_its_neighbours_not_a_baseline_that_cannot_exist(self):
+        seen = self.run_change(manifest=self.MANIFEST, existed=False)
+        self.assertEqual(seen["baselines"], [])
+        self.assertIn("Surrounding interface", seen["prompts"][0][0])
+
+    def test_without_a_capture_plan_there_is_nothing_to_compare_and_nothing_extra_is_captured(self):
+        seen = self.run_change(manifest=None)
+        self.assertEqual(seen["baselines"], [])
+
+    def test_when_the_before_screens_cannot_be_had_the_review_goes_on_and_says_so(self):
+        seen = self.run_change(manifest=self.MANIFEST, baseline_shots="none")
+        record = seen["job"]["ux_review"]
+        self.assertEqual(seen["code"], 0)
+        self.assertTrue(any("Before screens of the base branch could not be captured" in line for line in record["capture_limits"]))
+        self.assertEqual(len(seen["prompts"]), 1)                                        # not a gate: the review still ran
+
+    def test_screens_that_cannot_be_tied_to_the_reviewed_revision_are_context_not_evidence(self):
+        for shown in ("", BASE_REV, REV + "+dirty"):
+            seen = self.run_change(manifest=self.MANIFEST, captured_revision=shown)
+            record = seen["job"]["ux_review"]
+            self.assertEqual(record["capture_status"], "unverified", shown)
+            self.assertTrue(any("can't be tied to the reviewed revision" in line for line in record["capture_limits"]), shown)
+            visual = {**finding(evidence=f"alerts.png shows both buttons filled"), }
+            record = {**seen["job"], "ux_review": {**record, "findings": [visual]}}
+            self.assertEqual(ux.correctable_ux_findings(record, REV), [], shown)
+
+    def test_missing_screenshots_do_not_stop_the_review_or_the_job(self):
+        seen = self.run_change(manifest=self.MANIFEST, shots_present=False)
+        self.assertEqual(seen["code"], 0)
+        self.assertEqual(seen["job"]["ux_review"]["capture_status"], "missing")
+        self.assertEqual(len(seen["prompts"]), 1)
+
+    def test_a_change_without_interface_files_gets_no_ux_review_at_all(self):
+        seen = self.run_change(changed="src/label.py", diff="")
+        self.assertEqual((seen["capture_cfgs"], seen["baselines"], seen["prompts"]), ([], [], []))
+        self.assertEqual(seen["job"]["ux_review"], {"at": seen["job"]["ux_review"]["at"], "skipped": "No interface files changed."})
+
+    def test_after_a_correction_only_the_flagged_screen_is_looked_at_again(self):
+        prior = {"revision": BASE_REV, "files": [CARD], "findings": [finding(screen="Alerts toggle, phone")]}
+        seen = self.run_change(manifest=self.MANIFEST, prior=prior)
+        plan = seen["capture_cfgs"][0]
+        self.assertEqual([s["name"] for s in plan["scenarios"]], ["Alerts toggle"])
+        self.assertEqual(plan["routes"], [])                                             # not the configured pages or the other screens
+        self.assertEqual(seen["baselines"], [])
+        scope = seen["prompts"][0][0]
+        self.assertIn("re-check after a correction", scope)
+        self.assertIn("Reassess only these screens", scope)
+        self.assertIn("Two opposing buttons set one reversible setting.", scope)
+        self.assertEqual(seen["job"]["ux_review"]["reassessed"], ["alerts toggle, phone"])
+
+    def test_a_vague_earlier_finding_never_hides_the_change(self):
+        prior = {"revision": BASE_REV, "files": [CARD], "findings": [finding(screen="Somewhere else")]}
+        seen = self.run_change(manifest=self.MANIFEST, prior=prior)
+        self.assertEqual(len(seen["capture_cfgs"][0]["scenarios"]), 2)
+        self.assertEqual(seen["job"]["ux_review"]["reassessed"], [])
+
+    def test_the_same_revision_is_a_fresh_review_not_a_re_check(self):
+        prior = {"revision": REV, "files": [CARD], "findings": [finding(screen="Alerts toggle, phone")]}
+        seen = self.run_change(manifest=self.MANIFEST, prior=prior)
+        self.assertEqual(len(seen["capture_cfgs"][0]["scenarios"]), 2)
+
+
+class BeforeCaptureTests(unittest.TestCase):
+    """`baseline`: the same states on the base branch, kept with the revision they show and reused while nothing changed."""
+
+    def setUp(self):
+        import ux_review_run as runner
+        self.runner = runner
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+        plan = ux.capture_plan(ux.settings({"ui_review": {"url": "http://localhost:3000", "widths": [390], "dark_mode": False}}),
+                               {"screens": [{"name": "Alerts toggle", "route": "/alerts", "actions": []}]})
+        self.cfg = {**plan, "routes": []}
+        self.calls = []
+
+    def fake_capture(self, revision=BASE_REV):
+        def capture(cfg, folder, **kw):
+            self.calls.append(kw)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "alerts.png").write_bytes(b"before")
+            return [{"file": "alerts.png", "route": "/alerts", "width": 390, "dark": False, "revision": revision}], ["from a preview"]
+        return capture
+
+    def baseline(self, base_rev=BASE_REV, revision=BASE_REV):
+        with patch.object(self.runner, "capture", side_effect=self.fake_capture(revision)):
+            return self.runner.baseline(self.cfg, self.out, "main", base_rev, "job-1")
+
+    def test_the_base_branch_is_captured_with_only_its_own_web_preview(self):
+        shots, limits = self.baseline()
+        self.assertEqual([(s["phase"], s["revision"]) for s in shots], [("before", BASE_REV)])
+        self.assertEqual(self.calls[0]["branch"], "main")
+        self.assertTrue(self.calls[0]["web_only"])
+        self.assertTrue((self.out / "baseline" / "alerts.png").is_file())
+
+    def test_matching_screens_are_reused_instead_of_captured_again(self):
+        self.baseline()
+        shots, _ = self.baseline()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(shots[0]["phase"], "before")
+
+    def test_a_new_base_revision_or_a_different_plan_captures_again(self):
+        self.baseline()
+        self.baseline(base_rev="1111111", revision="1111111")
+        self.assertEqual(len(self.calls), 2)
+        self.cfg = {**self.cfg, "scenarios": []}
+        self.baseline(base_rev="1111111", revision="1111111")
+        self.assertEqual(len(self.calls), 3)
+
+    def test_a_capture_that_does_not_show_the_base_revision_is_discarded(self):
+        shots, limits = self.baseline(revision=REV)                                       # this checkout, not the base branch
+        self.assertEqual(shots, [])
+        self.assertTrue(any("Before screens of the base branch could not be captured" in line for line in limits))
+        self.assertFalse((self.out / "baseline").exists())
+
+
+class CaptureRevisionTests(unittest.TestCase):
+    """`capture` tags each screenshot with the revision it shows and never lets a fixed address stand in for a branch."""
+
+    def setUp(self):
+        import ux_review_run as runner
+        self.runner = runner
+        self.cfg = ux.settings({"ui_review": {"widths": [390], "dark_mode": False}})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def run_capture(self, cfg, *, preview, **kw):
+        shot = {"file": "a.png", "route": "/", "width": 390, "dark": False}
+        with patch.object(self.runner, "preview_web_target", return_value=preview), \
+             patch.object(self.runner, "revision_of", side_effect=lambda ref: {"feature": REV, "main": BASE_REV}.get(ref, "")), \
+             patch.object(self.runner, "working_tree_revision", return_value="wt-rev"), \
+             patch.object(self.runner, "can_auto_preview", return_value=False), \
+             patch.object(ux, "capture_web", return_value=([dict(shot)], "")):
+            return self.runner.capture(cfg, Path(self.tmp.name), dark=None, **kw)
+
+    def test_a_branch_matched_live_preview_shows_that_branch(self):
+        shots, _ = self.run_capture(self.cfg, preview=({**self.cfg, "url": "http://p"}, "live preview"), branch="feature")
+        self.assertEqual(shots[0]["revision"], REV)
+
+    def test_a_configured_address_shows_an_unknown_revision(self):
+        cfg = {**self.cfg, "url": "http://localhost:3000"}
+        shots, _ = self.run_capture(cfg, preview=(cfg, ""), branch="feature")
+        self.assertEqual(shots[0]["revision"], "")
+
+    def test_preview_settings_show_this_checkout(self):
+        shots, _ = self.run_capture(self.cfg, preview=({**self.cfg, "url": "http://p"}, "preview settings"), branch="feature")
+        self.assertEqual(shots[0]["revision"], "wt-rev")
+
+    def test_a_before_capture_refuses_anything_but_a_preview_of_that_branch(self):
+        cfg = {**self.cfg, "url": "http://localhost:3000"}
+        shots, _ = self.run_capture(cfg, preview=(cfg, ""), branch="main", web_only=True)
+        self.assertEqual(shots, [])
+        shots, _ = self.run_capture(self.cfg, preview=({**self.cfg, "url": "http://p"}, "preview settings"), branch="main", web_only=True)
+        self.assertEqual(shots, [])
+        shots, _ = self.run_capture(self.cfg, preview=({**self.cfg, "url": "http://p"}, "live preview"), branch="main", web_only=True)
+        self.assertEqual(shots[0]["revision"], BASE_REV)
+
+    def test_the_working_tree_is_marked_dirty_while_tracked_files_differ(self):
+        outputs = {("rev-parse", "--verify", "--quiet", "HEAD^{commit}"): REV, ("status", "--porcelain", "--untracked-files=no"): " M a.tsx"}
+        with patch.object(self.runner, "git_out", side_effect=lambda *a: outputs.get(a, "")):
+            self.assertEqual(self.runner.working_tree_revision(), REV + "+dirty")
+        outputs[("status", "--porcelain", "--untracked-files=no")] = ""
+        with patch.object(self.runner, "git_out", side_effect=lambda *a: outputs.get(a, "")):
+            self.assertEqual(self.runner.working_tree_revision(), REV)
+
+
+class UxFindingsInTheCodeReviewTests(unittest.TestCase):
+    """What the code reviewer is told about the UX review, via the real `review_ready` prompt assembly: material evidence-checked
+    findings can drive a correction; everything else is advisory and the job completes either way."""
+
+    def prompt_for(self, ux_review_record):
+        import os
+        import review_ready as rr
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_ui_repo(root)
+            brief = root / "brief.md"
+            brief.write_text("Replace the On and Off buttons with a switch")
+            job_file = root / "job.json"
+            job_file.write_text(json.dumps({"job_id": "j", "type": "feature-plan", "ux_review": ux_review_record}))
+            diff = ("diff --git a/src/components/AlertsCard.tsx b/src/components/AlertsCard.tsx\n--- a/src/components/AlertsCard.tsx\n"
+                    "+++ b/src/components/AlertsCard.tsx\n@@ -1 +1 @@\n-<button>On</button>\n+<Switch/>\n")
+            prompts = []
+
+            def fake(model, prompt, **kwargs):
+                prompts.append(prompt)
+                return ("## Blockers\nNone\n", "m", "sid")
+
+            argv = ["review_ready.py", "7", "--brief-file", str(brief), "--job-file", str(job_file), "--reviewer", "x"]
+            pr = json.dumps({"headRefOid": REV, "baseRefName": "main"})
+            with patch.object(sys, "argv", argv), patch.object(rr, "ROOT", root), patch.object(rr, "OUTPUT_DIR", root / "out"), \
+                 patch.object(rr, "gh_text", return_value=pr), patch.object(rr, "load_pr_diff", return_value=diff), \
+                 patch.object(rr, "run_llm", side_effect=fake), open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+                rr.main()
+        return prompts[0]
+
+    def test_a_material_finding_reaches_the_reviewer_with_its_screen_consequence_and_evidence(self):
+        prompt = self.prompt_for(reviewed(finding())["ux_review"])
+        self.assertIn("UX Review Violations (material, evidence-checked against this revision", prompt)
+        self.assertIn("Alerts, phone · the On and Off buttons (default state): Two opposing buttons set one reversible setting.", prompt)
+        self.assertIn("Consequence: People tap the wrong one", prompt)
+        self.assertIn("-> Fix: Use one labelled switch.", prompt)
+        self.assertIn("src/pages/Settings.tsx", prompt)                                # the code reviewer also sees the surroundings
+
+    def test_optional_stale_and_unsupported_findings_add_nothing_to_correct(self):
+        record = reviewed(finding(severity=1), finding(item="design.tokens"), finding(evidence="alerts-1440-dark.png looks cramped"),
+                          finding(consequence=""))["ux_review"]
+        self.assertNotIn("UX Review Violations", self.prompt_for(record))
+        self.assertNotIn("UX Review Violations", self.prompt_for({**reviewed(finding())["ux_review"], "revision": BASE_REV}))

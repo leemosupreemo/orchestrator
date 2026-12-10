@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -43,8 +44,22 @@ def git_out(*args: str) -> str:
 
 
 def project_settings() -> dict:
-    project_file = ROOT / ".orchestrator" / "project.json"
-    return ux.settings(read_json(project_file) if project_file.exists() else {})
+    return ux.from_project(ROOT)
+
+
+def revision_of(ref: str) -> str:
+    """The commit a branch or ref names, "" when it names none."""
+    return git_out("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip() if ref else ""
+
+
+def existed_at(ref: str, path: str) -> bool:
+    return subprocess.run(["git", "cat-file", "-e", f"{ref}:{path}"], cwd=ROOT, capture_output=True, check=False).returncode == 0
+
+
+def working_tree_revision() -> str:
+    """What a capture of this checkout shows: its commit, marked `+dirty` while tracked files differ from it."""
+    head = revision_of("HEAD")
+    return head + ("+dirty" if head and git_out("status", "--porcelain", "--untracked-files=no").strip() else "")
 
 
 PREVIEW_START_TIMEOUT = 45.0
@@ -202,13 +217,20 @@ def with_detected_devices(cfg: dict, raw: dict) -> tuple[dict, str]:
                  "Add ui_review to project.json to choose screens, or set a target to false to skip it.")
 
 
-def capture(cfg: dict, screens_dir: Path, *, dark: bool | None, job_id: str = "", branch: str = "") -> tuple[list[dict], list[str]]:
+def capture(cfg: dict, screens_dir: Path, *, dark: bool | None, job_id: str = "", branch: str = "",
+            web_only: bool = False) -> tuple[list[dict], list[str]]:
+    """Screenshots of the app, each tagged with the revision it shows (`revision`; "" when that can't be known). With `web_only`
+    only a web preview of exactly `branch` is used: a fixed address or this checkout cannot show another branch."""
     limits = []
     shots: list[dict] = []
     web_cfg, preview_source = preview_web_target(cfg, branch=branch)
+    if web_only and preview_source != "live preview":
+        web_cfg, preview_source = {**cfg, "url": ""}, ""
     auto_preview_attempted = False
+    shown = ""  # the revision the web shots show
     if web_cfg["url"]:
         shots, problem = ux.capture_web(ROOT, web_cfg, screens_dir, dark=dark)
+        shown = revision_of(branch) if preview_source == "live preview" else working_tree_revision() if preview_source else ""
         if problem:
             limits.append(problem)
         elif preview_source:
@@ -216,18 +238,23 @@ def capture(cfg: dict, screens_dir: Path, *, dark: bool | None, job_id: str = ""
         else:
             limits.append("Screens show the app currently served at the configured URL. Baseline routes show first load; "
                           "declared screen states include their capture interactions. Other states may be missing.")
-    elif can_auto_preview(cfg, branch=branch):
+    elif can_auto_preview(web_cfg, branch=branch):
         auto_preview_attempted = True
         target_branch = _resolve_preview_branch(branch)
         with temporary_preview(target_branch) as (temp_url, preview_problem):
             if temp_url:
                 shots, problem = ux.capture_web(ROOT, {**cfg, "url": temp_url}, screens_dir, dark=dark)
+                shown = revision_of(target_branch)
                 if problem:
                     limits.append(problem)
                 else:
                     limits.append(f"Screens were captured from a temporary live preview of {target_branch} ({temp_url}).")
             elif preview_problem:
                 limits.append(preview_problem)
+    for shot in shots:
+        shot["revision"] = shown
+    if web_only:
+        return shots, limits
     if cfg["simulator"]:
         links = [arg for link in cfg["simulator_screens"] for arg in ("--screen", link)]
         result = subprocess.run([sys.executable, str(SCRIPTS_DIR / "simulator_visual_check.py"), "--job", job_id or "ux-pass", *links],
@@ -239,29 +266,57 @@ def capture(cfg: dict, screens_dir: Path, *, dark: bool | None, job_id: str = ""
         for n, png in enumerate(pngs, start=1):
             shutil.copy2(png, screens_dir / f"simulator-{n}.png")
             shots.append({"file": f"simulator-{n}.png", "route": labels.get(png.name, "iOS simulator, after launch"), "width": 0,
-                          "dark": png.stem.endswith("_dark")})
+                          "dark": png.stem.endswith("_dark"), "revision": working_tree_revision()})
         if not pngs:
             limits.append("The iOS simulator check didn't produce screenshots; see its log under output/manual/.")
     if cfg["android"]:
         android_shots, problem = native.capture_android(ROOT, cfg["android"], screens_dir, dark_mode=cfg["dark_mode"] if dark is None else dark,
                                                         log=lambda line: print(line, flush=True))
-        shots += android_shots
+        shots += [{**shot, "revision": working_tree_revision()} for shot in android_shots]
         if problem:
             limits.append(problem)
     if cfg["macos"]:
         mac_shots, problem = native.capture_macos(ROOT, cfg["macos"], screens_dir, log=lambda line: print(line, flush=True))
-        shots += mac_shots
+        shots += [{**shot, "revision": working_tree_revision()} for shot in mac_shots]
         if problem:
             limits.append(problem)
     if cfg.get("capture"):
         own_shots, problem = native.capture_command(ROOT, cfg["capture"], screens_dir, job_id=job_id,
                                                     dark_mode=cfg["dark_mode"] if dark is None else dark, log=lambda line: print(line, flush=True))
-        shots += own_shots
+        shots += [{**shot, "revision": working_tree_revision()} for shot in own_shots]
         if problem:
             limits.append(problem)
     if not web_cfg["url"] and not auto_preview_attempted and not ux.has_screens(cfg):
         limits.append("No screens configured (ui_review in project.json), so layout, spacing and contrast weren't judged.")
     return shots, limits
+
+
+def baseline(cfg: dict, out_dir: Path, base: str, base_rev: str, job_id: str) -> tuple[list[dict], list[str]]:
+    """Screens of the states a change touches as they were on the base branch, to compare with the result. Only a web preview of
+    exactly that branch can show them; each capture is kept with the revision it shows and reused while the base and the plan
+    are unchanged. Returns (shots, limits); no shots with a limit saying why when they can't be had."""
+    key = hashlib.sha256(json.dumps([base_rev, cfg["routes"], cfg.get("scenarios", []), cfg["widths"], cfg["dark_mode"]], sort_keys=True).encode()).hexdigest()[:16]
+    folder = out_dir / "baseline"
+    record = read_json(folder / "baseline.json") if (folder / "baseline.json").is_file() else {}
+    kept = record.get("shots") if isinstance(record, dict) and record.get("key") == key else None
+    if kept and all((folder / s["file"]).is_file() for s in kept):
+        return kept, []
+    pending = out_dir / ".baseline-pending"
+    shutil.rmtree(pending, ignore_errors=True)
+    try:
+        shots, limits = capture(cfg, pending, dark=None, job_id=job_id, branch=base, web_only=True)
+    except (OSError, subprocess.SubprocessError, ux.BrowserError) as exc:
+        shots, limits = [], [f"{exc}"]
+    shots = [s for s in shots if base_rev and s.get("revision") == base_rev]
+    notes = [f"Before: {line}" for line in limits if line]
+    if not shots:
+        shutil.rmtree(pending, ignore_errors=True)
+        return [], notes + ["Before screens of the base branch could not be captured; the change was judged on its result and the surrounding interface."]
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.move(str(pending), str(folder))
+    shots = [{**s, "phase": "before"} for s in shots]
+    write_json(folder / "baseline.json", {"key": key, "revision": base_rev, "shots": shots})
+    return shots, []
 
 
 def review(prompt: str, shots: list[dict], screens_dir: Path, *, model: str, allowed_models: list | None) -> tuple[dict, str, str]:
@@ -352,10 +407,14 @@ def job_review(job_path: Path) -> int:
     job = read_json(job_path)
     cfg = project_settings()
     record = {"at": now_iso()}
+    prior = job.get("ux_review") if isinstance(job.get("ux_review"), dict) else {}
     branch = job.get("branch")
     base = job.get("base_branch") or PROJECT_CONFIG.base_branch
     changed = git_out("diff", "--name-only", f"{base}...{branch}").splitlines() if branch else []
     interface = ux.frontend_files(changed, cfg["paths"])
+    revision, base_rev = revision_of(branch or ""), revision_of(base)
+    diff = git_out("diff", f"{base}...{branch}", "--", *interface) if branch and interface else ""
+    small = ux.change_is_small(diff)
     manifest_path = OUTPUT_DIR / job["job_id"] / "ux-screens.json"
     if not interface and not manifest_path.is_file():
         record["skipped"] = "No interface files changed."
@@ -374,14 +433,24 @@ def job_review(job_path: Path) -> int:
     pending_dir = out_dir / f".capture-{capture_id}"
     screens_dir = out_dir / "screens"
     plan_limits = []
+    manifest: dict = {}
+    # After a correction only the screens the earlier findings named are looked at again, not the whole review.
+    reassess = ux.flagged_screens(prior) if prior.get("revision") and prior.get("revision") != revision else set()
     if manifest_path.is_file():
         try:
             manifest = read_json(manifest_path)
+            if reassess and (narrowed := ux.narrow_plan(manifest, reassess)) is not manifest:
+                manifest = narrowed
+                cfg = {**cfg, "routes": []}
+                plan_limits.append("This is a re-check after a correction: only the screens the earlier findings named were captured again.")
+            else:
+                reassess = set()
             cfg = ux.capture_plan(cfg, manifest)
             plan_limits.extend(str(note)[:300] for note in manifest.get("notes", []) if isinstance(note, str))
         except (ux.ConfigError, ValueError, TypeError) as exc:
             plan_limits.append(f"Capture plan could not be read: {exc}. Only configured pages were captured.")
     else:
+        reassess = set()
         plan_limits.append("No capture plan was provided for this UI change. Only configured pages were captured; new pages and interactive states may be missing.")
     project_file = ROOT / ".orchestrator" / "project.json"
     raw_project = read_json(project_file) if project_file.exists() else {}
@@ -401,10 +470,27 @@ def job_review(job_path: Path) -> int:
     if pending_dir.exists():
         shutil.rmtree(pending_dir)
     limits = plan_limits + limits
-    evidence = save_screens(out_dir, shots, limits, capture_id=capture_id, title=job.get("title", job["job_id"]), branch=branch, files=interface)
+    before: list[dict] = []
+    # A meaningful change to existing interface also gets the same states as they were before it. A small one, a new screen (nothing
+    # to compare with: it is judged against its neighbours) and a re-check after a correction do not.
+    if not small and not reassess and manifest and base_rev and cfg.get("scenarios") and any(existed_at(base, f) for f in interface):
+        before, before_limits = baseline({**cfg, "routes": []}, out_dir, base, base_rev, job["job_id"])
+        limits += before_limits
+        for shot in before:  # the same image under this review's own naming, so the reviewer opens it like any other
+            name = f"{capture_id}-before-{shot['file']}"
+            shutil.copy2(out_dir / "baseline" / shot["file"], screens_dir / name)
+            shot["file"] = name
+    unverified = [s for s in shots if not ux.evidence_current(s, revision)]
+    if unverified:
+        limits.append(f"{len(unverified)} of {len(shots)} screenshots can't be tied to the reviewed revision {revision[:7] or '(unknown)'}"
+                      " (a served app, another revision or uncommitted changes); they are context, not proof of this change.")
+    evidence = save_screens(out_dir, shots, limits, capture_id=capture_id, title=job.get("title", job["job_id"]), branch=branch, files=interface,
+                            revision=revision, base_revision=base_rev)
     write_json(out_dir / "captures" / f"{capture_id}.json", evidence)
-    record.update({"at": evidence["at"], "files": interface, "screens": len(shots), "screen_list": shots,
-                   "capture_status": "captured" if shots else "missing", "capture_limits": limits})
+    record.update({"at": evidence["at"], "files": interface, "screens": len(shots), "screen_list": shots + before, "revision": revision,
+                   "base_revision": base_rev, "reassessed": sorted(reassess),
+                   "capture_status": ("captured" if len(unverified) < len(shots) else "unverified") if shots else "missing",
+                   "capture_limits": limits})
     current = read_json(job_path)
     current["ux_review"] = record
     write_json(job_path, current)
@@ -412,7 +498,6 @@ def job_review(job_path: Path) -> int:
         current["ux_review"]["skipped"] = "AI review is turned off. Screenshot evidence was still captured."
         write_json(job_path, current)
         return 0
-    diff = git_out("diff", f"{base}...{branch}", "--", *interface)
     if len(diff) > ux.MAX_DIFF_CHARS:
         diff = diff[:ux.MAX_DIFF_CHARS] + "\n…[diff truncated]"
     brief_file = OUTPUT_DIR / job["job_id"] / "brief.md"
@@ -429,32 +514,26 @@ def job_review(job_path: Path) -> int:
         _, precedence_note = design_system.design_precedence(job)
         prd_note = prd.context_block(ROOT, "ux_reviewer").strip()
         intent_note = living_spec.intent_comparison_block(job).strip()
-        sibling_ui: list[str] = []
-        changed_set = set(interface)
-        for rel in interface[:6]:
-            parent_dir = (ROOT / rel).parent
-            if parent_dir.is_dir():
-                for p in sorted(parent_dir.iterdir()):
-                    if p.is_file():
-                        srel = str(p.relative_to(ROOT))
-                        if srel not in changed_set and ux.frontend_files([srel]):
-                            sibling_ui.append(srel)
-        if sibling_ui:
-            surrounding_note = "Surrounding UI components/screens: " + ", ".join(list(dict.fromkeys(sibling_ui))[:12])
+        surrounding_note = ux.surrounding_block(ROOT, interface, small=small, extra_globs=cfg["paths"])
     except Exception:
         pass
     ask_text = brief_file.read_text(encoding="utf-8")[:8000] if brief_file.exists() else job.get("title", "")
     extras = [p for p in (intent_note, f"Design precedence: {precedence_note}" if precedence_note else "", surrounding_note, prd_note) if p]
     if extras:
         ask_text = (ask_text + "\n\n" + "\n\n".join(extras)).strip()
+    scope = f"One change: the job \"{job.get('title', '')}\". Review only what it touches or makes worse."
+    if reassess:
+        earlier = "\n".join(f"- {ux.finding_line(f).removeprefix('- [ ] ')}" for f in ux.correctable_ux_findings({"ux_review": prior}, prior.get("revision", ""))[:6])
+        scope += ("\nThis is a re-check after a correction. Reassess only these screens and whether each earlier finding is resolved or"
+                  f" made worse; do not reopen the rest of the review.\nEarlier findings:\n{earlier}")
     prompt = ux.build_prompt(
-        checklist, scope=f"One change: the job \"{job.get('title', '')}\". Review only what it touches or makes worse.",
+        checklist, scope=scope,
         ask=ask_text,
-        conventions=conventions, shots=shots, shot_dir=screens_dir,
+        conventions=conventions, shots=before + shots, shot_dir=screens_dir,
         code=f"Interface changes ({len(interface)} files):\n```diff\n{diff}\n```", limits=limits)
     print(f"UX and design check on {len(interface)} interface files, {len(shots)} screens…")
     try:
-        result, raw, used = review(prompt, shots, screens_dir, model=job.get("reviewer") or "gemini",
+        result, raw, used = review(prompt, before + shots, screens_dir, model=job.get("reviewer") or "gemini",
                                    allowed_models=job.get("allowed_models"))
     except Exception as exc:  # a review that can't run never fails the job
         print(f"UX and design check couldn't run: {exc}")
