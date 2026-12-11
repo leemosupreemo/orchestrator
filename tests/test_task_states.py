@@ -68,6 +68,8 @@ class StateTests(unittest.TestCase):
         pair = job([task(1, "A"), task(2, "B", depends_on=["A"])])
         self.assertEqual(self.states(pair, [run("ctl")])[0], ["running", "waiting_task"])
         self.assertEqual(self.states(pair)[0], ["ready", "waiting_task"])  # nothing running: nothing is claimed to be
+        for status in ("planning", "verifying", "review-needed", "human-needed", "debugging"):
+            self.assertEqual(self.states({**pair, "status": status}, [run("ctl")])[0], ["ready", "waiting_task"], status)  # not building: no task is
 
     def test_the_computers_working_on_the_job_are_named(self):
         _, out = self.states(job([task(1, "A", ["a"]), task(2, "B", ["b"])]),

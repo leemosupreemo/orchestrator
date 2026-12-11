@@ -11,18 +11,23 @@ back to running the task here, before anything is applied:
    keeps the attempt alive there, and cancels it on timeout.
 4. A result is accepted only if it's for this attempt, was built on exactly this starting code, and the job still
    belongs to this computer (its ownership epoch hasn't moved). Anything else is set aside, never applied.
-5. The helper's commit is fetched and its changes applied to this computer's checkout as a patch. A patch that doesn't
-   apply cleanly means the task runs here instead. The result ref is deleted.
+5. The helper's commit is fetched. A task that runs alone has its changes applied to this computer's checkout as a patch (one that
+   doesn't apply cleanly means the task runs here instead). A task of a parallel stage is not applied: its changes are read from
+   the commit into a result kept apart (`stage_result`), and the stage's integration (wave_integration) puts them in with the
+   local tasks' results, one at a time, in the plan's order. The result ref is deleted.
 
 The job's final verification (worker_run.final_verification) then builds and tests the combined code, so a helper's
 work is never trusted just because it passed there.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable
 
@@ -77,9 +82,10 @@ def _git(root: Path, *args: str, input_text: str | None = None) -> str:
                           input=input_text).stdout
 
 
-def apply_result(root: Path, base: str, ref: str, commit: str) -> list[str]:
-    """Fetch the helper's commit and apply its changes here as a patch. Returns the files changed; raises on failure,
-    leaving this checkout untouched (`git apply --check` first)."""
+@contextlib.contextmanager
+def _fetched(root: Path, base: str, ref: str, commit: str) -> Iterator[None]:
+    """The helper's commit fetched into this repository (never into the working folder) and checked to be the one it reported,
+    sitting directly on the starting code. The temporary ref is removed afterwards."""
     local = f"refs/orchestrator/fetched/{uuid.uuid4().hex}"
     try:
         _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", f"{ref}:{local}")
@@ -87,25 +93,73 @@ def apply_result(root: Path, base: str, ref: str, commit: str) -> list[str]:
             raise RuntimeError("The fetched result isn't the commit the helper reported.")
         if _git(root, "rev-parse", f"{commit}^").strip() != base:
             raise RuntimeError("The result doesn't sit directly on the starting code.")
+        yield
+    finally:
+        subprocess.run(["git", "-C", str(root), "update-ref", "-d", local], capture_output=True, check=False)
+
+
+def apply_result(root: Path, base: str, ref: str, commit: str) -> list[str]:
+    """Fetch the helper's commit and apply its changes here as a patch. Returns the files changed; raises on failure,
+    leaving this checkout untouched (`git apply --check` first). For a task that runs alone; a parallel stage's results go
+    through `stage_result` and the wave's integration instead."""
+    with _fetched(root, base, ref, commit):
         patch = _git(root, "diff", "--binary", base, commit)
         files = [f for f in _git(root, "diff", "--name-only", base, commit).splitlines() if f]
         if patch:
             _git(root, "apply", "--check", "--whitespace=nowarn", input_text=patch)
             _git(root, "apply", "--whitespace=nowarn", input_text=patch)
         return files
-    finally:
-        subprocess.run(["git", "-C", str(root), "update-ref", "-d", local], capture_output=True, check=False)
+
+
+def _blob(root: Path, commit: str, path: str) -> bytes:
+    return subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{commit}:{path}"], capture_output=True, check=True, timeout=600).stdout
+
+
+def stage_result(root: Path, base: str, ref: str, commit: str, staging: Path) -> dict[str, Path | None]:
+    """The helper's changes as a result kept apart under `staging` (wave_integration's shape: each changed file's new content, a
+    link as a link, a deleted file as None), read straight from its commit. Nothing reaches the working folder here: the stage's
+    integration puts it in, in order, with every other task's result. Raises on failure, and UnsafeResult for a path or link
+    that points outside the project, a submodule change, or a path inside `.git`."""
+    from orchestrator import wave_integration
+    with _fetched(root, base, ref, commit):
+        listing = _git(root, "diff", "--no-renames", "--raw", "-z", "--no-abbrev", base, commit).split("\0")
+        changes: dict[str, Path | None] = {}
+        index = 0
+        while index + 1 < len(listing) and listing[index].startswith(":"):
+            meta, path = listing[index].split(), listing[index + 1]
+            index += 2
+            new_mode, status = meta[1], meta[4][:1]
+            rel = wave_integration.safe_path(path)
+            if new_mode == "160000":
+                raise wave_integration.UnsafeResult(f"{rel} is a submodule, which a helper's result can't change.")
+            dst = staging / rel
+            if status == "D":
+                changes[rel] = None
+            elif new_mode == "120000":
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.unlink(missing_ok=True)
+                os.symlink(wave_integration.safe_link(rel, _blob(root, commit, path).decode("utf-8", "surrogateescape")), dst)
+                changes[rel] = dst
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(_blob(root, commit, path))
+                dst.chmod(0o755 if new_mode == "100755" else 0o644)
+                changes[rel] = dst
+        return changes
 
 
 def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number: int, compute: str,
         epoch: Callable[[], int], asker: str, timeout: int = DEFAULT_TIMEOUT,
         snapshot: verification_candidate.Candidate | None = None,
         sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print,
-        lost: Callable[[str, float], None] = lambda reason, seconds: None) -> dict | None:
+        lost: Callable[[str, float], None] = lambda reason, seconds: None, staging: Path | None = None) -> dict | None:
     """Run one task on `machine`. A result like a local task's ({build_ok, test_ok, task_output, files, clarification,
     disk_full}) once its changes are applied here, or None to run the task here instead. When the helper had started and
     its work is thrown away, `lost(reason, seconds)` says why ("timed_out", "set_aside", "not_applied": the result
-    wouldn't apply here, "failed") and how long it had taken, for the Analytics page's guardrails."""
+    wouldn't apply here, "failed") and how long it had taken, for the Analytics page's guardrails.
+
+    With `staging` (a parallel stage's task) the result isn't applied: its changes are kept apart under that folder and come back as
+    `staged` ({file: path, or None for a deleted one}), for the stage's integration to put in with the other tasks' results."""
     name = machine.get("name") or "the helper"
     try:  # the stage's starting code: captured once before the stage's tasks start, when the caller has it
         snapshot = snapshot or verification_candidate.worktree_candidate(root, job_owned=True)
@@ -144,10 +198,15 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
                 lost("set_aside", time.monotonic() - started)
                 return None
             files: list[str] = []
+            staged: dict[str, Path | None] = {}
             if reply.get("result_ref"):
                 try:
-                    files = apply_result(root, snapshot.commit, reply["result_ref"], reply["result_commit"])
-                except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                    if staging is not None:
+                        staged = stage_result(root, snapshot.commit, reply["result_ref"], reply["result_commit"], staging)
+                        files = sorted(staged)
+                    else:
+                        files = apply_result(root, snapshot.commit, reply["result_ref"], reply["result_commit"])
+                except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
                     say(f"      - Task {task_number}'s result from {name} couldn't be applied here ({exc}); running it here instead.")
                     lost("not_applied", time.monotonic() - started)
                     return None
@@ -156,7 +215,7 @@ def run(root: Path, machine: dict, task_view: dict, *, job_id: str, task_number:
                                     "origin", f":{reply['result_ref']}"], capture_output=True, check=False)
             say(f"      - Task {task_number} came back from {name}: {len(files)} file(s) changed.")
             return {"build_ok": bool(reply.get("build_ok")), "test_ok": bool(reply.get("test_ok")),
-                    "task_output": reply.get("task_output") or {}, "files": files,
+                    "task_output": reply.get("task_output") or {}, "files": files, "staged": staged,
                     "clarification": reply.get("clarification"), "disk_full": reply.get("disk_full"), "machine": name,
                     "seconds": round(time.monotonic() - started, 1),
                     "timing": {k: float(v) for k, v in (reply.get("timing") or {}).items()

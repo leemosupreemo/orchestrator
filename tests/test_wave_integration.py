@@ -3,6 +3,7 @@ deleted file stays deleted, and every task's result is handled even when a sibli
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -80,10 +81,70 @@ class IntegratorTests(unittest.TestCase):
         it = wi.Integrator(self.root, lambda: "h1", lambda: {"keep.txt": "h"}, before={"keep.txt": "h"})
         self.assertTrue(it.offer(1, self.result(**{"keep.txt": "built on it"})).accepted)
 
-    def test_files_a_helper_computer_already_applied_are_expected(self):
-        self.it.elsewhere.add("remote.txt")
-        self.dirty["remote.txt"] = "from-helper"
-        self.assertTrue(self.it.offer(1, self.result(**{"remote.txt": "x"})).accepted)
+    def link(self, name, target):
+        path = self.stage / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+        return path
+
+    def test_a_path_outside_the_project_or_inside_git_is_refused_and_nothing_is_written(self):
+        outside = self.root.parent / "escaped.txt"
+        for rel in ("../escaped.txt", "a/../../escaped.txt", "/etc/orchestrator-test", ".git/hooks/pre-commit", "docs/.GIT/config", ""):
+            got = self.it.offer(1, {rel: self.stage / "x"} if rel else {"": None})
+            self.assertEqual((got.accepted, got.kind), (False, wi.UNSAFE), rel)
+        self.assertFalse(outside.exists())
+
+    def test_a_refused_result_applies_none_of_its_files(self):
+        got = self.it.offer(1, {**self.result(**{"good.txt": "fine"}), "../bad.txt": self.stage / "good.txt"})
+        self.assertEqual(got.kind, wi.UNSAFE)
+        self.assertFalse((self.root / "good.txt").exists())
+
+    def test_a_link_is_applied_as_a_link_and_one_that_leaves_the_project_is_refused(self):
+        self.assertTrue(self.it.offer(1, {"docs/current": self.link("docs/current", "../a.txt")}).accepted)
+        applied = self.root / "docs" / "current"
+        self.assertTrue(applied.is_symlink())
+        self.assertEqual(os.readlink(applied), "../a.txt")
+        for target in ("/etc/passwd", "../../outside", "../.."):
+            got = self.it.offer(2, {"docs/bad": self.link("docs/bad", target)})
+            self.assertEqual((got.kind, (self.root / "docs" / "bad").exists()), (wi.UNSAFE, False), target)
+            (self.stage / "docs" / "bad").unlink()
+
+    def test_a_result_is_never_written_through_a_linked_folder_that_leads_outside(self):
+        outside = Path(tempfile.mkdtemp())
+        (self.root / "linked").symlink_to(outside)
+        got = self.it.offer(1, self.result(**{"linked/new.txt": "x"}))
+        self.assertEqual(got.kind, wi.UNSAFE)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_file_written_over_a_link_replaces_the_link_and_not_what_it_points_at(self):
+        target = self.root.parent / "target.txt"
+        target.write_text("untouched")
+        (self.root / "a.txt").symlink_to(target)
+        self.assertTrue(self.it.offer(1, self.result(**{"a.txt": "task's version"})).accepted)
+        self.assertEqual(((self.root / "a.txt").is_symlink(), (self.root / "a.txt").read_text(), target.read_text()), (False, "task's version", "untouched"))
+
+    def test_a_change_of_mode_alone_is_a_change_that_can_clash(self):
+        plain, runnable = self.result(**{"run.sh": "echo"})["run.sh"], self.stage / "run-x.sh"
+        runnable.write_text("echo")
+        runnable.chmod(0o755)
+        self.assertTrue(self.it.offer(1, {"run.sh": plain}).accepted)
+        self.assertEqual(self.it.offer(2, {"run.sh": runnable}).kind, wi.OVERLAP)
+
+    def test_collect_keeps_links_as_links_keeps_modes_and_refuses_unsafe_paths(self):
+        wt = Path(tempfile.mkdtemp())
+        (wt / "run.sh").write_text("echo")
+        (wt / "run.sh").chmod(0o755)
+        (wt / "docs").mkdir()
+        (wt / "docs" / "latest").symlink_to("a.txt")
+        got = wi.collect(wt, ["run.sh", "docs/latest"], self.stage)
+        self.assertTrue(os.access(got["run.sh"], os.X_OK))
+        self.assertTrue(got["docs/latest"].is_symlink() and os.readlink(got["docs/latest"]) == "a.txt")
+        for bad in ("../x", "/etc/passwd", ".git/config"):
+            with self.assertRaises(wi.UnsafeResult):
+                wi.collect(wt, [bad], self.stage)
+        (wt / "out").symlink_to("/etc/passwd")
+        with self.assertRaises(wi.UnsafeResult):
+            wi.collect(wt, ["out"], self.stage)  # never copied as the file it points at
 
     def test_a_branch_that_moved_underneath_the_wave_refuses_every_result_until_its_own_commit_is_noted(self):
         self.head[0] = "someone-elses-commit"
@@ -240,6 +301,95 @@ class WaveTests(unittest.TestCase):
         self.assertEqual((self.repo / "b.txt").read_text(), "base")  # none of the second's changes were applied
         self.assertEqual(job["completed_task_indices"], [0])  # the second is not done: it is run again by the job
         self.assertIn((1, "deferred"), self.subruns)  # and its attempt ended in a recorded state
+
+    # --- a task that ran on a helper computer: its result is kept apart and goes through the same integration as a local one
+
+    def helper_result(self, writes=None, deletes=(), machine="Air"):
+        """What run_on_helper gives back: the task's changes kept apart (not applied), as stage_result makes them."""
+        staging = self.tmp / "helper-staging" / f"{len(list((self.tmp / 'helper-staging').glob('*'))) if (self.tmp / 'helper-staging').exists() else 0}"
+        staging.mkdir(parents=True)
+        staged = {}
+        for rel, text in (writes or {}).items():
+            (staging / rel).parent.mkdir(parents=True, exist_ok=True)
+            (staging / rel).write_text(text)
+            staged[rel] = staging / rel
+        staged.update({rel: None for rel in deletes})
+        return {"build_ok": True, "test_ok": True, "task_output": {"action": "patch"}, "files": sorted(staged), "staged": staged, "machine": machine}
+
+    def run_with_helper(self, helper_tasks, result, count=2):
+        """Run a wave in which the tasks numbered `helper_tasks` go to a helper that answers `result`."""
+        seen = {"offers": [], "project_when_helper_answered": {}}
+        real_offer = wi.Integrator.offer
+
+        def spy(it, number, changes):
+            seen["offers"].append(number)
+            return real_offer(it, number, changes)
+
+        def helper(job_path, job, view, index, machine, snapshot=None, staging=None):
+            seen["staging"] = staging
+            seen["project_when_helper_answered"] = {n: (self.repo / n).read_text() for n in ("a.txt", "b.txt", "shared.txt")}
+            return result() if callable(result) else result
+        with mock.patch.object(worker_run, "remote_task_targets", return_value=({n - 1: {"name": "Air"} for n in helper_tasks}, None)), \
+             mock.patch.object(worker_run, "run_on_helper", side_effect=helper), \
+             mock.patch.object(wi.Integrator, "offer", spy), \
+             mock.patch.object(worker_run.run_events, "emit") as emitted:
+            outcome = self.run_wave(count=count)
+        seen["events"] = [(c.args[0], c.kwargs) for c in emitted.call_args_list]
+        return outcome, seen
+
+    def test_a_helpers_result_is_kept_apart_and_integrated_with_the_local_ones_in_plan_order(self):
+        self.behaviour = {1: self.worker_does({"a.txt": "local one"})}
+        (outcome, seen) = self.run_with_helper([2], self.helper_result({"b.txt": "from the Air"}))
+        (ok, touched, paused), job = outcome
+        self.assertEqual((ok, paused), (True, False))
+        self.assertEqual(seen["offers"], [1, 2])  # both results went through the one gate, in the plan's order
+        self.assertEqual(seen["project_when_helper_answered"]["b.txt"], "base")  # the helper's answer did not touch the project
+        self.assertEqual((self.repo / "a.txt").read_text() + (self.repo / "b.txt").read_text(), "local onefrom the Air")
+        self.assertEqual(sorted(job["completed_task_indices"]), [0, 1])
+        self.assertEqual(touched, {"a.txt", "b.txt"})
+        accepted = {kw["task_number"]: kw["computer"] for kind, kw in seen["events"] if kind == "result_accepted"}
+        self.assertEqual(accepted[2], "Air")
+        self.assertNotEqual(accepted[1], "Air")
+
+    def test_a_helpers_result_that_overlaps_a_local_one_is_set_aside_and_the_task_runs_again(self):
+        self.behaviour = {1: self.worker_does({"shared.txt": "local"})}
+        (outcome, seen) = self.run_with_helper([2], self.helper_result({"shared.txt": "from the Air", "b.txt": "b"}))
+        (ok, _, paused), job = outcome
+        self.assertEqual((self.repo / "shared.txt").read_text(), "local")  # nothing of the helper's was laid over it
+        self.assertEqual((self.repo / "b.txt").read_text(), "base")
+        self.assertEqual(job["completed_task_indices"], [0])
+        self.assertIn(("result_deferred", 2), [(k, kw["task_number"]) for k, kw in seen["events"] if k == "result_deferred"])
+
+    def test_a_helper_listed_first_does_not_beat_a_local_task_to_the_file_either(self):
+        self.behaviour = {2: self.worker_does({"shared.txt": "local"})}
+        (outcome, _) = self.run_with_helper([1], self.helper_result({"shared.txt": "from the Air"}))
+        self.assertEqual((self.repo / "shared.txt").read_text(), "from the Air")  # plan order decides, not who answered first
+        self.assertEqual(outcome[1]["completed_task_indices"], [0])
+
+    def test_a_file_changed_in_the_project_while_the_helper_built_is_not_overwritten_by_its_result(self):
+        def late():
+            (self.repo / "b.txt").write_text("the person's edit")  # while the helper was working
+            return self.helper_result({"b.txt": "from the Air"})
+        self.behaviour = {2: self.worker_does({"a.txt": "local"})}
+        (outcome, _) = self.run_with_helper([1], late)  # offered first: nothing of the wave has been committed yet
+        self.assertEqual((self.repo / "b.txt").read_text(), "the person's edit")
+        self.assertFalse(outcome[0][0])
+
+    def test_a_helpers_unsafe_path_is_refused_whole_and_recorded_as_an_integration_failure(self):
+        self.behaviour = {1: self.worker_does({"a.txt": "local"})}
+        bad = self.helper_result({"b.txt": "ok"})
+        bad["staged"]["../escaped.txt"] = bad["staged"]["b.txt"]
+        (outcome, seen) = self.run_with_helper([2], bad)
+        self.assertFalse(outcome[0][0])
+        self.assertFalse((self.repo.parent / "escaped.txt").exists())
+        self.assertEqual((self.repo / "b.txt").read_text(), "base")
+        failed = [kw for k, kw in seen["events"] if k == "integration_failed"]
+        self.assertEqual((failed[0]["task_number"], failed[0]["refusal"]), (2, "unsafe"))
+
+    def test_a_stage_gives_the_helper_a_folder_of_its_own_to_keep_the_result_in(self):
+        self.behaviour = {1: self.worker_does({"a.txt": "local"})}
+        (_, seen) = self.run_with_helper([2], self.helper_result({"b.txt": "x"}))
+        self.assertTrue(str(seen["staging"]).endswith("task-2"))
 
     def test_a_task_that_stops_the_job_does_not_lose_the_results_of_the_tasks_after_it(self):
         self.behaviour = {1: self.worker_does(error="the worker crashed"), 2: self.worker_does({"b.txt": "two"})}

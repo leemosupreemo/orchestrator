@@ -54,8 +54,10 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
     done = {int(i) for i in (job.get("completed_task_indices") or []) if str(i).isdigit()}
     job_done = str(job.get("status") or "") in ("completed", "archived")
     live = _attempts(runs, str(job.get("job_id") or ""))
-    controller_active = any(r.get("status") in ("running", "waiting") and r.get("run_type", "controller") == "controller" and not r.get("side")
-                            for r in runs)
+    # Only while the job is building does an active controlling run mean a task is being worked on: planning, verifying and
+    # reviewing are controlling runs too, and none of them is a task.
+    controller_active = str(job.get("status") or "") == "executing" and any(
+        r.get("status") in ("running", "waiting") and r.get("run_type", "controller") == "controller" and not r.get("side") for r in runs)
     graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job))
     blocked_by = [(p, {str(x) for x in (p.get("requirement_ids") or [])}) for p in (prerequisites or []) if p.get("requirement_ids")]
 

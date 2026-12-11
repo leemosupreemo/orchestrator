@@ -3297,9 +3297,10 @@ def run_task_remotely(job_path: Path, job: dict, task_job: dict, index: int) -> 
 
 
 def run_on_helper(job_path: Path, job: dict, task_view: dict, index: int, machine: dict,
-                  snapshot: Optional[object] = None) -> Optional[dict]:
-    """Run task `index` on `machine` and apply its result here (remote_tasks.run), for a parallel stage and a step-by-step
-    task alike. Records the round trip, or the helper work thrown away and why, and where the task ran. The result
+                  snapshot: Optional[object] = None, staging: Optional[Path] = None) -> Optional[dict]:
+    """Run task `index` on `machine` and bring its result back (remote_tasks.run), for a parallel stage and a step-by-step
+    task alike: a step-by-step task's changes are applied here; a stage's task (`staging`) comes back as a result kept apart, for
+    the stage's integration to put in with the others'. Records the round trip, or the helper work thrown away and why, and where the task ran. The result
     (which may carry a question the task asked), or None to run it here."""
     from orchestrator import account, remote_tasks, step_timings
     number = index + 1
@@ -3308,7 +3309,7 @@ def run_on_helper(job_path: Path, job: dict, task_view: dict, index: int, machin
     res = remote_tasks.run(ROOT, machine, task_view, job_id=job["job_id"], task_number=number,
                            compute=shape.get("compute", "medium"), snapshot=snapshot,
                            epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer(),
-                           lost=lambda reason, seconds: record_remote_loss(job, number, machine, reason, seconds))
+                           lost=lambda reason, seconds: record_remote_loss(job, number, machine, reason, seconds), staging=staging)
     if res is None or res.get("clarification"):
         return res
     if res.get("disk_full"):
@@ -3452,6 +3453,7 @@ def _execute_parallel_task_wave(
     task_pre_hashes = dirty_file_hashes(ROOT)
     integrator = wave_integration.Integrator(ROOT, head=lambda: _git_head(ROOT), dirty=lambda: dirty_file_hashes(ROOT), before=task_pre_hashes)
     staged: dict[int, dict] = {}  # task index -> its result (the files it changed, kept apart until integrated)
+    ran_on: dict[int, str] = {}  # task index -> the helper computer it ran on (a task that ran here isn't listed)
     in_place = threading.Lock()  # tasks that can't have a checkout of their own take turns in the project folder
     use_worktree_subproc = (
         (ROOT / ".git").exists()
@@ -3471,14 +3473,13 @@ def _execute_parallel_task_wave(
         report_task_attempt(job, tasks[idx], "running", "Building in parallel wave")
         _record_parallel_subrun(job, subrun_ids[idx], tasks[idx], idx, started_at[idx], running=True)
         if idx in remote_targets:  # act mode: this task goes to a helper; anything short of an applied result runs it here
-            res = run_on_helper(job_path, job, read_json(t_path), idx, remote_targets[idx], stage_base)
+            res = run_on_helper(job_path, job, read_json(t_path), idx, remote_targets[idx], stage_base, staging=staging / f"task-{idx + 1}")
             if res is not None and res.get("clarification"):
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
-            if res is not None:
-                integrator.elsewhere.update(res["files"])  # already in the project folder: the helper's result was applied on its way back
-                run_events.emit("result_accepted", job_id=job.get("job_id"), task_id=tasks[idx].get("run_history_id"), task_number=idx + 1,
-                                via="helper", files=sorted(res["files"]))
-                return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
+            if res is not None:  # its changes come back kept apart, and go in with the others' through the same integration
+                staged[idx] = res["staged"]
+                ran_on[idx] = str(res.get("machine") or remote_targets[idx].get("name") or "a helper")
+                return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["staged"]), None
         report_dispatch(job, tasks[idx], idx, controller_lease.machine_name(), "wave")
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
@@ -3633,7 +3634,7 @@ def _execute_parallel_task_wave(
                 continue
             if staged[idx]:  # a result that changed nothing has nothing to say it was accepted
                 run_events.emit("result_accepted", job_id=job.get("job_id"), task_id=task.get("run_history_id"), task_number=idx + 1,
-                                files=sorted(staged[idx]))
+                                computer=ran_on.get(idx) or controller_lease.machine_name(), files=sorted(staged[idx]))
         wave_touched.update(wt_files)
 
         new_sessions = []
