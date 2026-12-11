@@ -113,6 +113,23 @@ def _gone(pid: int) -> bool:
     return not state or state.startswith("Z")
 
 
+def _started_by(pid: int) -> bool:
+    """Whether process `pid` is an ancestor of this one (the run that started it, or a launcher between)."""
+    import subprocess
+    current = os.getppid()
+    for _ in range(12):
+        if current == pid:
+            return True
+        if current <= 1:
+            return False
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(current)], capture_output=True, text=True, timeout=5).stdout.strip()
+            current = int(out)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+    return False
+
+
 def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[], None] | None, name: str) -> threading.Thread:
     def watch() -> None:
         while True:
@@ -413,8 +430,8 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
         if first:
             HELD.update(run_id=run_id, beat=_Inherited())
             owner = (got.get("lease") or {}).get("pid")
-            if isinstance(owner, int) and not isinstance(owner, bool) and owner > 0:
-                end_with_owner(owner)
+            if isinstance(owner, int) and not isinstance(owner, bool) and owner > 0 and _started_by(owner):
+                end_with_owner(owner)  # only an owner that started this process: an unrelated one's end says nothing about this work
         try:
             yield True
         finally:
