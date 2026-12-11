@@ -425,6 +425,11 @@ def job_record(job: dict[str, Any]) -> dict[str, Any] | None:
     return record or None
 
 
+def _controlled_by(job: dict[str, Any]) -> dict[str, Any] | None:
+    from orchestrator import controller_lease
+    return controller_lease.public_marker(job)
+
+
 def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | None,
                live: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """What the account keeps of one job: its summary, state, and (for work still to do) its whole plan and history."""
@@ -466,6 +471,7 @@ def _job_entry(jdata: dict[str, Any], stem: str, proj_root: Path, repo: str | No
         "record": job_record(jdata),
         "moved_to": jdata.get("moved_to"),
         "owner_epoch": job_epoch(jdata),
+        "controlled_by": _controlled_by(jdata),  # who is running it now: another computer taking it over waits for that run
         "tasks_count": len(tasks_raw),
         "tasks_done": len(done_indices),
         "completed_task_indices": done_indices,

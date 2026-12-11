@@ -10,9 +10,13 @@ up when it ends. The ownership number that decides which computer owns a job acr
 Continue here) decides here too: a lease from an older number never blocks the computer that took the job over, and a copy
 whose number is lower than the lease's is refused, so a computer that reconnects after a takeover can't carry on as controller.
 
-This covers one computer exactly and other computers as far as their `owner_epoch` and `moved_to` reach (they travel with the
-job's sync). It does not ask the account for an answer in the moment, so two computers racing a Continue here are decided by
-the number each one raised, as before. When the lease can't be read, a start is refused rather than guessed.
+This covers one computer exactly. Other computers see it only through the job's sync: the ownership number and `moved_to`,
+and a small marker (`public_marker`: who controls the job and a heartbeat rounded to five minutes) that is shared in place of the
+lease itself. Nothing asks the account for an answer in the moment, so a takeover from another computer cannot be made atomic.
+It is made conservative instead: `takeover_conflict` refuses a takeover while the marker says another computer controlled the job
+within `TAKEOVER_GRACE`, and the person waits for it to finish, stops it there, or tries again once that time has passed. Two
+computers racing a Continue here are still decided by the number each one raised. When the lease can't be read, a start is
+refused rather than guessed.
 
 Every command that changes a job takes the lease first (worker_run, debug_job, new_job's re-plan, schedule_job, final_check,
 checkpoint, splinter_job and the job_actions that approve, answer, revise, refine, merge and so on) and is refused, changing
@@ -33,6 +37,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 LEASE_ENV = "ORCHESTRATOR_CONTROLLER_RUN_ID"  # a controlling run hands its run id to the processes it starts
+TAKEOVER_GRACE = 900.0  # a computer heard from this recently (as of its last shared marker) may still be running the job
+MARKER_BUCKET = 300.0  # the shared marker's time moves in steps this long, so a heartbeat every 30 seconds isn't a change to sync
 STALE_AFTER = 120.0  # seconds without a heartbeat before another computer's lease is treated as abandoned
 HEARTBEAT_EVERY = 30.0
 
@@ -73,6 +79,38 @@ def is_live(lease: Any, machine: str, now: float, pid_alive: Callable[[Any], boo
 def current_run_id() -> str | None:
     """The run this process works for: the lease it holds, else the one its parent handed down, else the run the app started it as."""
     return HELD.get("run_id") or os.environ.get(LEASE_ENV) or os.environ.get("ORCHESTRATOR_RUN_ID") or None
+
+
+def public_marker(job: dict[str, Any], machine: str | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """What other computers are told about this job's controlling run, or None when no run controls it here now:
+    {"machine", "run_id", "at"}, `at` being the last heartbeat rounded down to a `MARKER_BUCKET`."""
+    lease = job.get("controller")
+    if not is_live(lease, machine or machine_name(), time.time() if now is None else now):
+        return None
+    try:
+        beat_at = float(lease.get("heartbeat_at") or 0)
+    except (TypeError, ValueError):
+        return None
+    return {"machine": lease.get("machine"), "run_id": lease.get("run_id"), "at": int(beat_at // MARKER_BUCKET * MARKER_BUCKET)}
+
+
+def takeover_conflict(snapshot: dict[str, Any], machine: str | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """The marker of another computer's run when taking this job over from `snapshot` is not safe yet, else None. A snapshot
+    that carries no marker has nothing to say (an older computer, or no run); one whose marker is unreadable counts as a run
+    that is still going, never as one that has finished."""
+    marker = snapshot.get("controlled_by") if isinstance(snapshot, dict) else None
+    if marker is None and isinstance(snapshot, dict) and isinstance(snapshot.get("_shared_origin"), dict):
+        marker = snapshot["_shared_origin"].get("controlled_by")
+    if not isinstance(marker, dict) or not marker.get("run_id"):
+        return None
+    if marker.get("machine") == (machine or machine_name()):
+        return None  # this computer's own run: the lease on this computer is what decides
+    now = time.time() if now is None else now
+    try:
+        age = now - float(marker.get("at"))
+    except (TypeError, ValueError):
+        return marker
+    return marker if age < TAKEOVER_GRACE else None
 
 
 def blocking_holder(job: dict[str, Any], machine: str | None = None, now: float | None = None,

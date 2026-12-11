@@ -2972,6 +2972,12 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         taking_back = bool(older.get("moved_to"))  # the remote copy is newer
         if target.exists() and not taking_back:
             return older
+        if running := controller_lease.takeover_conflict(raw):  # nothing can ask the other computer in the moment, so wait for its run
+            minutes = max(1, round((controller_lease.TAKEOVER_GRACE - (time.time() - float(running.get("at") or 0))) / 60)) \
+                if isinstance(running.get("at"), (int, float)) else 15
+            raise UIError(f"{running.get('machine') or 'Another computer'} was working on this job a moment ago and may still be. "
+                          f"Let it finish or stop it there, or try again in about {minutes} minute{'s' if minutes != 1 else ''}. "
+                          "Nothing was moved.", HTTPStatus.CONFLICT)
         tasks = raw.get("tasks") if isinstance(raw.get("tasks"), list) else []
         tasks_count = raw.get("tasks_count")
         status = str(raw.get("status") or "planned")

@@ -468,7 +468,8 @@ def shared_job_record(root: Path, job_id: str) -> dict[str, Any] | None:
         doc["_shared_runs"] = entry["runs"]
         doc["_shared_machine"] = str(entry.get("machine") or "")
     doc["_shared_origin"] = {"machine": str(entry.get("machine") or ""), "synced_at": state_ref.committed_at(root, head),
-                             "archived": ev.get("archived") is True or status == "archived"}
+                             "archived": ev.get("archived") is True or status == "archived",
+                             "controlled_by": entry.get("controlled_by")}  # the run that was working on it when it was shared
     return doc
 
 
