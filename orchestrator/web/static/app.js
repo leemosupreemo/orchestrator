@@ -9174,16 +9174,6 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
       </div></div>
     `,
     after: () => {
-      view.querySelectorAll("[data-job-yolo]").forEach((input) => input.addEventListener("change", async () => {
-        const on = input.checked, note = input.closest(".job-yolo")?.querySelector("[data-job-yolo-note]");
-        input.disabled = true;
-        try {
-          await api(`jobs/${encodeURIComponent(input.dataset.jobYolo)}/yolo`, { method: "POST", body: { on } });
-          if (note) note.textContent = on ? "On: this job doesn't stop for review or confirmations." : "Off: this job stops for your review and decisions.";
-          toast(on ? "YOLO on: it builds on without stopping, from its next step." : "YOLO off: it stops for review and confirmations from its next step.");
-        } catch (err) { input.checked = !on; toast(err.message, true); }
-        input.disabled = false;
-      }));
       hydrateAuthImages(); // the UX and design check's screenshots
       wireImagePreviews(view);
       view.querySelectorAll("[data-ollama-models]").forEach((btn) => btn.addEventListener("click", () => openOllamaModelsModal()));
@@ -19586,6 +19576,28 @@ function runFailureGuidance(r) {
   return null;
 }
 
+// One job's YOLO and Free switches, on the job page (data-job-yolo) and on its run card (both). One handler for every one of them, so
+// they save the same way: the switch is held while it saves and put back if that fails. A change applies from the job's next step.
+async function changeJobSwitch(input) {
+  const on = input.checked, yolo = input.dataset.jobYolo, id = yolo || input.dataset.jobFree;
+  input.disabled = true;
+  try {
+    if (yolo) await api(`jobs/${encodeURIComponent(id)}/yolo`, { method: "POST", body: { on } });
+    else await api(`jobs/${encodeURIComponent(id)}/models`, { method: "POST", body: { free_only: on } });
+    const job = (state.jobs || []).find((j) => j.id === id);
+    if (job) job[yolo ? "yolo" : "free_only"] = on;
+    const note = input.closest(".job-yolo")?.querySelector("[data-job-yolo-note]");
+    if (note) note.textContent = on ? "On: this job doesn't stop for review or confirmations." : "Off: this job stops for your review and decisions.";
+    toast(yolo ? (on ? "YOLO on: it builds on without stopping, from its next step." : "YOLO off: it stops for review and confirmations from its next step.")
+      : (on ? "Free AI only: it uses free models only, from its next step." : "Free AI only is off: it can use any model again, from its next step."));
+  } catch (err) { input.checked = !on; toast(err.message, true); }
+  input.disabled = false;
+}
+if (typeof document !== "undefined") document.addEventListener("change", (e) => {  // (tests run these helpers without a page)
+  const input = e.target.closest?.("[data-job-yolo], [data-job-free]");
+  if (input) void changeJobSwitch(input);
+});
+
 function runStatus(r, vc = null, jobData = null) {
   if (r.action === "console") {
     return `<div class="banner"><p>Console connection was stopped.</p></div>`;
@@ -19776,6 +19788,7 @@ function runStatus(r, vc = null, jobData = null) {
       ? `<ol class="run-status-stages" aria-label="Stages of this task">${[["implement", "Implement"], ["build", "Build"], ["test", "Test"]]
         .map(([key, label]) => `<li${key === p.stage ? ' aria-current="step"' : ""}>${label}</li>`).join("")}</ol>`
       : "");
+  const stageListHasBar = typeof RunProgressView !== "undefined" && r.running; // its bar and percentage are already at the top of the card
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
     : r.action === "server_start" ? "Server started"
@@ -19962,6 +19975,7 @@ function runStatus(r, vc = null, jobData = null) {
       ${resultItem}
       ${diskItem}
     </dl>
+    ${runJobSwitches(r, jobData?.summary || (typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === (r.job || r.result_job)) : null))}
     ${done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : ""}
     ${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}
     ${actionBtn ? `<div class="run-status-actions">${actionBtn}</div>` : ""}
@@ -19974,12 +19988,26 @@ function runStatus(r, vc = null, jobData = null) {
         ${guidance.action || ""}
         ${guidance.secondary || ""}
       </div>` : ""}
-    ${numbered ? `
+    ${numbered && !stageListHasBar ? `
       <div class="run-status-progress-wrap">
         <progress class="run-status-progress" value="${pct}" max="100" aria-label="Run progress: ${pct}%">${pct}%</progress>
         <span class="run-status-pct">${pct}%</span>
       </div>` : ""}
   </section>`;
+}
+
+// The run card's switches: shown for a job that can still run, greyed out (with the reason) while its run is going, since a change only
+// applies from the next step, and for anyone who can't change it.
+function runJobSwitches(r, job) {
+  if (!job || job.archived || ["completed", "archived"].includes(job.status)) return "";
+  const projectFree = state?.free_only === true;
+  const why = r.running ? "Available when this run finishes" : state?.you?.role === "member" ? "Only an owner can change this" : "";
+  const freeWhy = why || (projectFree ? "This project uses free AI only (Configuration › AI)" : "");
+  const attrs = (reason) => (reason ? ` disabled data-why="${esc(reason)}"` : "");
+  return `<div class="run-status-switches">
+    <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
+    <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy)}><span>Free</span></label>
+  </div>`;
 }
 
 function wireKeychainUnlock(container) {
@@ -20404,6 +20432,13 @@ function wireRunGuidance(container) {
   wireInterruptedAutoRecovery(container);
 }
 
+// The card is rebuilt whenever the run's progress changes; a section the person opened (Skipped models, a result's details) stays open.
+function setRunStatusHtml(container, html) {
+  const open = [...container.querySelectorAll("details")].map((d) => d.open);
+  container.innerHTML = html;
+  container.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+}
+
 function updateRunStatus(r) {
   const container = $("#next-step");
   if (!container) return;
@@ -20423,7 +20458,7 @@ function updateRunStatus(r) {
     const cachedJob = targetJob ? runStatus._jobCache?.get(targetJob) : null;
     const signature = JSON.stringify([r.running, r.exit_code, r.stopped, r.stop_reason, r.progress, r.summary, r.title, r.error_summary, r.last_line, r.result, cachedJob?.summary?.state]);
     if (container.runStatusSignature !== signature) {
-      container.innerHTML = runStatus(r, null, cachedJob);
+      setRunStatusHtml(container, runStatus(r, null, cachedJob));
       container.runStatusSignature = signature;
       wireRunGuidance(container);
       void refreshRunPlanReview(r);
@@ -20439,7 +20474,7 @@ function updateRunStatus(r) {
         api(`jobs/${encodeURIComponent(targetJob)}`).then((fresh) => {
           if (fresh) {
             (runStatus._jobCache ||= new Map()).set(targetJob, fresh);
-            container.innerHTML = runStatus(r, null, fresh);
+            setRunStatusHtml(container, runStatus(r, null, fresh));
             wireRunGuidance(container);
           }
         }).catch(() => {}).finally(() => { container._jobRefreshPending = false; });
@@ -20451,7 +20486,7 @@ function updateRunStatus(r) {
   }
   const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title]);
   if (container.runStatusSignature !== signature) {
-    container.innerHTML = runStatus(r);
+    setRunStatusHtml(container, runStatus(r));
     container.runStatusSignature = signature;
   } else {
     // Keep the live region in place; a ticking clock shouldn't re-announce the headline.

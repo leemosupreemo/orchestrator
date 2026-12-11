@@ -444,12 +444,70 @@ globalThis.setHeader = globalThis.hydrateAuthImages = globalThis.wireImagePrevie
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_section_opened_on_the_run_card_stays_open_when_the_card_refreshes(self):
+        source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
+        script = r"""
+const fs = require('fs'), assert = require('node:assert/strict');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const start = src.indexOf('function setRunStatusHtml(');
+eval(src.slice(start, src.indexOf('\n}', start) + 2).replace('function setRunStatusHtml', 'globalThis.setRunStatusHtml = function'));
+// a stand-in card: innerHTML makes fresh, closed <details>, as the browser does
+const container = {details: [{open: false}, {open: true}], querySelectorAll(sel) { assert.equal(sel, 'details'); return this.details; },
+  set innerHTML(v) { this.details = this.details.map(() => ({open: false})); }};
+setRunStatusHtml(container, '<p>new</p>');
+assert.deepEqual(container.details.map((d) => d.open), [false, true]);
+"""
+        result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_running_card_has_one_progress_bar_and_greyed_out_yolo_and_free_switches(self):
+        static = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
+        script = r"""
+const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
+const dir = process.argv[1];
+const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus']) {
+  const start = source.indexOf(`function ${name}(`);
+  const end = source.indexOf('\n}', start) + 2;
+  eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
+}
+require(path.join(dir, 'html.js'));
+globalThis.window = globalThis;
+require(path.join(dir, 'run-progress.js'));
+globalThis.esc = Html.escape;
+globalThis.plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+globalThis.act = (action) => `data-action="${action}"`;
+globalThis.stoppingRuns = new Set();
+globalThis.runPill = () => '';
+globalThis.state = {jobs: [{id: 'job-1', status: 'executing', yolo: true, free_only: false}]};
+Date.now = () => 1000000;
+const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'execute', title: 'Plan',
+  progress: {step: 1, total: 3, step_fraction: 0.4, pct: 20, label: 'Evaluating intent gate'}};
+let html = runStatus(run);
+assert.equal((html.match(/<progress/g) || []).length, 1, 'one progress bar');
+assert.doesNotMatch(html, /run-status-progress-wrap|run-status-pct/);
+assert.equal((html.match(/20%/g) || []).length >= 1, true);
+const yolo = html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], free = html.match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
+assert.match(yolo, /checked/); assert.match(yolo, /disabled data-why="Available when this run finishes"/);
+assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Available when this run finishes"/);
+// finished: both can be changed again, and a free-only project shows Free on and fixed
+html = runStatus({...run, running: false, exit_code: 1});
+assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
+state.free_only = true;
+const fixed = runStatus({...run, running: false, exit_code: 1}).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
+assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
+state.free_only = false; state.jobs[0].status = 'completed';
+assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}), /data-job-yolo/);
+"""
+        result = subprocess.run(["node", "-e", script, str(static)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_banner_and_running_card_count_tasks_and_mark_the_stage(self):
         source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -487,7 +545,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runStatus', 'updateRunStatus', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus', 'updateRunStatus', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -733,7 +791,7 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;

@@ -2027,6 +2027,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "updated_at": job.get("updated_at"),
         "moved_to": job.get("moved_to"),
         "yolo": bool(job.get("yolo") or job.get("is_yolo")),
+        "free_only": only_free_models(job.get("allowed_models")),  # the job's own Free switch (the project-wide one is state.free_only)
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
         "iteration_version": experience_loop.current_version_label(job),
         "experience_iteration": int(job.get("experience_iteration") or (len(job.get("experience_versions") or []) or 1)),

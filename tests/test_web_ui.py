@@ -7065,6 +7065,13 @@ class YoloAllTests(ServerTestCase):
         detail = self.request("GET", "/api/jobs/waiting", headers=UI_HEADERS)[1]
         self.assertTrue(detail["summary"]["yolo"])  # what the job page shows
 
+    def test_the_job_summary_says_whether_the_job_uses_free_ai_only(self):
+        self.write("free", "scheduled", allowed_models=["opencode/deepseek-v4-flash-free"])
+        self.write("paid", "scheduled")
+        for job, expected in (("free", True), ("paid", False)):
+            detail = self.request("GET", f"/api/jobs/{job}", headers=UI_HEADERS)[1]
+            self.assertIs(detail["summary"]["free_only"], expected, job)  # what the run card's Free switch shows
+
     def test_the_one_job_switch_refuses_bad_input_a_missing_job_an_archived_one_and_a_request_without_the_header(self):
         self.write("job", "scheduled")
         self.assertEqual(self.request("POST", "/api/jobs/job/yolo", {"on": True})[0].status, 403)
