@@ -2964,9 +2964,10 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{job_id}.json"
     imported = taking_back = False
+    shared_brief = ""
 
     def import_snapshot(older: dict[str, Any]) -> dict[str, Any]:
-        nonlocal imported, taking_back
+        nonlocal imported, taking_back, shared_brief
         if (folder / "archive" / target.name).exists():
             raise UIError("This job is archived on this computer. Restore it from Archived on Home instead.")
         taking_back = bool(older.get("moved_to"))  # the remote copy is newer
@@ -3021,6 +3022,7 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
             shared_doc = job_sync.shared_job_record(root, job_id)
             if isinstance(shared_doc, dict):
                 auth_job = {k: v for k, v in shared_doc.items() if not str(k).startswith("_")}
+                shared_brief = str(shared_doc.get("_shared_brief") or "")  # the job's brief travels with its shared record
         if isinstance(auth_job, dict):
             for k, v in auth_job.items():
                 if k not in ("moved_to", "moved_at", "worker_pid", "worker_host", "waiting_for", "active_run", "controller") and v is not None:
@@ -3048,6 +3050,8 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     update_job_file(target, import_snapshot, create=True)
     if imported:
         brief_md = raw.get("brief_md")
+        if not (isinstance(brief_md, str) and brief_md.strip()):
+            brief_md = shared_brief  # without it the run's review step has no brief to read (found by the two-computer trial)
         if isinstance(brief_md, str) and brief_md.strip():
             brief_path = runtime_dir(root) / "output" / job_id / "brief.md"
             if taking_back or not brief_path.is_file():

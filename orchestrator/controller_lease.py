@@ -101,22 +101,44 @@ def lost(job_path: Path) -> str | None:
     return None
 
 
+def _gone(pid: int) -> bool:
+    """Whether process `pid` has ended (a zombie, killed and not yet reaped by its parent, has)."""
+    if not _pid_alive(pid):
+        return True
+    import subprocess
+    try:
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return not state or state.startswith("Z")
+
+
+def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[], None] | None, name: str) -> threading.Thread:
+    def watch() -> None:
+        while True:
+            time.sleep(poll)
+            if finished():
+                (on_orphaned or (lambda: os._exit(143)))()
+                return
+    thread = threading.Thread(target=watch, daemon=True, name=name)
+    thread.start()
+    return thread
+
+
 def end_with_parent(poll: float = 1.0, parent: int | None = None, on_orphaned: Callable[[], None] | None = None) -> threading.Thread:
     """For a process a controlling run started to do part of its work (a task worker): end it as soon as that run is gone. Such a
     process holds no lease of its own; once its parent has died (a crash, a kill) nothing is accepting its result, so carrying on
     only spends the model's time and quota. Exiting closes its pipes, which is what the supervisors around its model processes are
     watching for. `on_orphaned` replaces the exit, for tests."""
     parent = os.getppid() if parent is None else parent
+    return _end_when(lambda: os.getppid() != parent or not _pid_alive(parent), poll, on_orphaned, "end-with-parent")
 
-    def watch() -> None:
-        while True:
-            time.sleep(poll)
-            if os.getppid() != parent or not _pid_alive(parent):
-                (on_orphaned or (lambda: os._exit(143)))()
-                return
-    thread = threading.Thread(target=watch, daemon=True, name="end-with-parent")
-    thread.start()
-    return thread
+
+def end_with_owner(owner: int, poll: float = 1.0, on_orphaned: Callable[[], None] | None = None) -> threading.Thread:
+    """For a process working under a lease another process holds (a scheduler its run started): end it once that process is gone.
+    Nothing renews the lease then, so the work would carry on as an unowned controller until some other run found the lease stale and
+    took the job over. The owner is not always the direct parent (a launcher can sit between), so the owner itself is watched."""
+    return _end_when(lambda: _gone(owner), poll, on_orphaned, "end-with-lease-owner")
 
 
 def current_run_id() -> str | None:
@@ -390,6 +412,9 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
         first = not HELD.get("run_id")
         if first:
             HELD.update(run_id=run_id, beat=_Inherited())
+            owner = (got.get("lease") or {}).get("pid")
+            if isinstance(owner, int) and not isinstance(owner, bool) and owner > 0:
+                end_with_owner(owner)
         try:
             yield True
         finally:

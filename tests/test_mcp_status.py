@@ -544,6 +544,26 @@ class CrossMachineJobsTests(unittest.TestCase):
             self.assertEqual(saved["imported_from_machine"], "Studio Mac")
             self.assertEqual(saved["branch"], "codex/two-faction-foundation")
 
+    def test_a_job_taken_over_through_the_shared_state_brings_its_brief(self):
+        """Found by the two-computer trial: the brief only came with the entry itself, so a job taken over from the shared record
+        reached its review step on the new computer with no brief to read."""
+        from unittest import mock
+        from orchestrator import job_sync, state_ref
+        from orchestrator.web import server
+
+        shared = {"job_id": "job-b", "status": "executing", "_shared_brief": "# Brief\nWrite three notes."}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(state_ref, "sharing", return_value=True), \
+                    mock.patch.object(job_sync, "shared_job_record", return_value=shared), mock.patch.object(server.subprocess, "run"):
+                server.import_remote_job(root, {"job": {"job_id": "job-b", "status": "executing"}})
+            brief = root / ".orchestrator" / "output" / "job-b" / "brief.md"
+            self.assertEqual(brief.read_text(), "# Brief\nWrite three notes.")
+            with mock.patch.object(state_ref, "sharing", return_value=True), \
+                    mock.patch.object(job_sync, "shared_job_record", return_value=shared), mock.patch.object(server.subprocess, "run"):
+                server.import_remote_job(root, {"job": {"job_id": "job-c", "status": "executing", "brief_md": "The entry's own brief"}})
+            self.assertEqual((root / ".orchestrator" / "output" / "job-c" / "brief.md").read_text(), "The entry's own brief")
+
     def test_import_carries_the_full_plan_and_every_state_field(self):
         from unittest import mock
         from orchestrator.web import server

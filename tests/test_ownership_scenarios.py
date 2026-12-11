@@ -193,6 +193,46 @@ class ProcessesStartedByARunEndWithItTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse(self.running(child), "the task carried on without its run")
 
+    def test_a_scheduler_ends_when_the_run_that_holds_the_lease_is_killed(self):
+        """The trial's finding: killing only the process that holds the lease (the command the run was started with) left the scheduler
+        it started running on, as an owner-less controller that nothing renewed, still driving tasks and helpers."""
+        import json, subprocess
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        job = folder / "job.json"
+        job.write_text(json.dumps({"job_id": "job", "status": "executing", "owner_epoch": 1}))
+        pid_file = folder / "scheduler.pid"
+        scheduler = ("import os, pathlib, sys, time; sys.path.insert(0, %r)\n"
+                     "from orchestrator import controller_lease as c\n"
+                     "with c.controlling(pathlib.Path(sys.argv[1]), say=print) as held:\n"
+                     "    assert held\n"
+                     "    pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))\n"
+                     "    time.sleep(60)\n") % str(ROOT)
+        owner = ("import subprocess, sys, time; sys.path.insert(0, %r)\n"
+                 "from orchestrator import controller_lease as c\n"
+                 "import pathlib\n"
+                 "with c.controlling(pathlib.Path(sys.argv[1]), say=print) as held:\n"
+                 "    assert held\n"
+                 "    subprocess.Popen([sys.executable, '-c', sys.argv[3], sys.argv[1], sys.argv[2]])\n"
+                 "    time.sleep(60)\n") % str(ROOT)
+        run = subprocess.Popen([sys.executable, "-c", owner, str(job), str(pid_file), scheduler])
+        self.addCleanup(lambda: run.poll() is None and run.kill())
+        deadline = time.time() + 20
+        while not pid_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pid_file.exists(), "the scheduler did not start under the run's lease")
+        child = int(pid_file.read_text())
+        self.addCleanup(lambda: self.kill(child))
+        self.assertTrue(self.running(child))
+        time.sleep(1.5)
+        self.assertTrue(self.running(child), "ended while the run that holds the lease was still alive")
+        run.kill()
+        run.wait(timeout=15)
+        deadline = time.time() + 10
+        while self.running(child) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(self.running(child), "the scheduler carried on after the run that holds its lease was killed")
+
     def test_it_is_left_alone_while_the_run_lives(self):
         parent, child = self.start_chain(keep_parent_alive=True)
         time.sleep(1.5)
