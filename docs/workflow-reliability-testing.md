@@ -97,9 +97,65 @@ These are properties of the supported model, not defects waiting for a fix:
   whose owner vanishes ends when its attempt is cancelled, times out or is
   forgotten, not when the owner dies.
 - **The physical two-computer trial is not part of the deterministic suites.** The
-  results above are from simulated and single-machine tests; they do not show that
-  a physical fleet passes. See the acceptance trial in the initiative's closing
-  report for what was and was not run on real computers.
+  suites above are simulated and single-machine. The physical trial is run by hand
+  (see "Physical two-computer trial" below) and its results are a record of one
+  run, not a test that keeps passing.
+- **Stopping a run mid-stage discards that stage's results that were not yet
+  integrated.** A parallel stage integrates its tasks together when they have all
+  finished; a stop (or a crash) before then throws away what helpers had already
+  handed back, and Continue builds those tasks again. Nothing is duplicated and
+  nothing is lost that was committed, but model time is spent twice.
+- **A helper that is cut off ends its task about a minute later.** The helper stops a
+  task whose owner has not asked about it for 60 seconds, so a disconnect longer than
+  that costs the helper's work; the controller sets the late answer aside and runs
+  the task itself.
+- **A refused takeover is only as good as the marker.** A run that died is not
+  reported as running (its process is gone), so another computer may take that job
+  over at once; a run that is alive but unreachable is covered only by the 15-minute
+  wait above.
+
+## Physical two-computer trial
+
+Run on 2026-12-11 between two Macs (the controller, and a MacBook Air as the helper and
+the second controller) with a throwaway project whose remote was a bare repository on the Air
+(`ssh`), never a real project. The model was a scripted stand-in (`tests/e2e/fake_opencode.py`
+on both computers and a note-writing stand-in for the helper's task), so the trial checks
+**ownership, placement, integration, recovery and the shared state**, not model quality.
+Three independent tasks (notes A, B and C) were planned; placement sent tasks to the Air
+(`task_helper: true`, `takes_jobs: false`).
+
+What the trial did *not* exercise, plainly: the control plane (Firestore) and the hosted web app were not
+involved; the Air's takeover called `server.import_remote_job` with the job's account entry, the
+same function the UI calls, rather than clicking through two UIs; a network disconnect was made by a
+shim in front of `ssh` on the controller (the Air kept running), not by pulling a cable.
+
+| # | Scenario | Result |
+| --- | --- | --- |
+| 1 | Normal distributed run | Passed. Tasks ran on both computers; each came back once; three commits, one per task. |
+| 2 | Simultaneous Continue | Passed after a fix (below). Of two started together, one ran and one was refused ("Nothing was started"); the Air's takeover attempt during the run was refused (409) and moved nothing; no duplicate commits. |
+| 3 | Helper disconnect (over 60 s) | Passed. The helper ended its held tasks itself; on reconnect the controller set the helpers' answers aside and ran the tasks here; each note once, three commits. |
+| 4 | Stop and resume | Passed. No processes left on either computer; Continue finished with each note once (results not yet integrated were rebuilt, see the limitation above). |
+| 5 | Controller crash (SIGKILL of the lease holder) | Passed after a fix (below). The scheduler it started ended within 5 s; the helper's tasks ended within their lease (about a minute). |
+| 6 | Cross-machine recovery | Passed after a fix (below). With A and C finished and B crashed mid-build, the Air took the job over, fetched A and C from the job branch on origin, built only B, reviewed it, and merged; the final branch had each task's commit once. |
+| 7 | Original computer reconnects | Passed. After the state sync the old controller's copy was marked moved (ownership number 2) and Continue was refused ("Nothing was run here"); its branch and the job were unchanged. |
+| 8 | Final combined verification | Passed. In a fresh clone of origin: the merge and each task's commit once, no duplicate commits, build and the project's tests passing, job archived. |
+
+Defects the trial found, each fixed with a reduced deterministic test:
+
+- Killing only the process that holds the lease left the scheduler it had started running
+  as an owner-less controller (`controller_lease.end_with_owner`,
+  `ProcessesStartedByARunEndWithItTests`).
+- A job taken over from the shared state wrote no `brief.md`, so its review step failed on
+  the new computer (`import_remote_job`, `CrossMachineJobsTests`).
+- A refused or no-op lease change rewrote the job file from stale content, which could undo
+  a concurrent save: two simultaneous Continues lost the winner's approval
+  (`private_files.UNCHANGED`, `ARefusedStartWritesNothingTests`).
+
+The trial's setup notes, for repeating it: the helper needs `task_helper: true` and
+`takes_jobs: false` in its machine entry; both computers need sharing turned on for the project's
+jobs; the project's own `origin` must be reachable from both; and model processes put
+`~/.local/bin` first on their path, so a test that stands in for the AI must be on a path that
+already contains it.
 
 ## Replay a production failure
 
