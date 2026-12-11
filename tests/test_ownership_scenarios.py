@@ -103,6 +103,30 @@ class ARefusedStartWritesNothingTests(OneJobFile):
         self.assertFalse(gone.exists())
 
 
+class WatchingTheOwnerEndsWithTheWorkTests(OneJobFile):
+    def test_the_watcher_stops_when_the_work_under_the_owners_lease_is_over(self):
+        """Found by the full suite: a watcher that outlived its block read a later test's patched process calls as "the owner is gone" and
+        ended the whole test runner. In a long-lived process (the UI server) it would have ended the server when the owner did."""
+        self.write(controller={"run_id": "run-a", "machine": lease.machine_name(), "pid": LIVE_PID, "owner_epoch": 2,
+                               "started_at": time.time(), "heartbeat_at": time.time()})
+        with mock.patch.dict(os.environ, {lease.LEASE_ENV: "run-a"}), mock.patch.object(lease, "_started_by", return_value=True), \
+                mock.patch.object(lease, "end_with_owner") as watching, mock.patch.dict(lease.HELD, clear=True):
+            with lease.controlling(self.path, say=lambda text: None) as held:
+                self.assertTrue(held)
+                watching.assert_called_once_with(LIVE_PID)
+                watching.return_value.stop.assert_not_called()
+            watching.return_value.stop.assert_called_once_with()
+
+    def test_an_owner_that_did_not_start_this_process_is_not_watched(self):
+        self.write(controller={"run_id": "run-a", "machine": lease.machine_name(), "pid": LIVE_PID, "owner_epoch": 2,
+                               "started_at": time.time(), "heartbeat_at": time.time()})
+        with mock.patch.dict(os.environ, {lease.LEASE_ENV: "run-a"}), mock.patch.object(lease, "_started_by", return_value=False), \
+                mock.patch.object(lease, "end_with_owner") as watching, mock.patch.dict(lease.HELD, clear=True):
+            with lease.controlling(self.path, say=lambda text: None):
+                pass
+        watching.assert_not_called()
+
+
 class TwoComputersContinueTests(OneJobFile):
     def test_a_second_computer_is_refused_while_the_first_has_a_fresh_heartbeat_and_nothing_is_written(self):
         self.write(controller=other_computers_lease(beat_age=5))
@@ -280,6 +304,13 @@ class ProcessesStartedByARunEndWithItTests(unittest.TestCase):
         while self.running(child) and time.time() < deadline:
             time.sleep(0.1)
         self.assertFalse(self.running(child), "the scheduler carried on after the run that holds its lease was killed")
+
+    def test_a_replaced_ps_never_ends_the_process(self):
+        """Found by the full suite: a test that replaces subprocess.run made a leftover watcher read "no answer" as "the owner is gone"
+        and exit the whole test runner."""
+        with mock.patch("subprocess.run", return_value=mock.MagicMock(stdout=mock.MagicMock())):
+            self.assertFalse(lease._gone(os.getpid()))
+            self.assertFalse(lease._started_by(os.getpid()))
 
     def test_it_is_left_alone_while_the_run_lives(self):
         parent, child = self.start_chain(keep_parent_alive=True)

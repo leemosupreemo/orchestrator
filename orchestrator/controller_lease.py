@@ -107,9 +107,12 @@ def _gone(pid: int) -> bool:
         return True
     import subprocess
     try:
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return False
+    if not isinstance(state, str):  # not an answer (the call was replaced): never end a process on a guess
+        return False
+    state = state.strip()
     return not state or state.startswith("Z")
 
 
@@ -123,21 +126,24 @@ def _started_by(pid: int) -> bool:
         if current <= 1:
             return False
         try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(current)], capture_output=True, text=True, timeout=5).stdout.strip()
-            current = int(out)
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(current)], capture_output=True, text=True, timeout=5).stdout
+            current = int(out.strip()) if isinstance(out, str) else 0
         except (OSError, ValueError, subprocess.SubprocessError):
             return False
     return False
 
 
 def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[], None] | None, name: str) -> threading.Thread:
+    """A thread that ends this process (or calls `on_orphaned`) once `finished()` is true. `thread.stop()` ends the watching."""
+    stopped = threading.Event()
+
     def watch() -> None:
-        while True:
-            time.sleep(poll)
+        while not stopped.wait(poll):
             if finished():
                 (on_orphaned or (lambda: os._exit(143)))()
                 return
     thread = threading.Thread(target=watch, daemon=True, name=name)
+    thread.stop = stopped.set  # type: ignore[attr-defined]
     thread.start()
     return thread
 
@@ -427,14 +433,17 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
         return
     if got.get("inherited"):  # started by the run that holds the lease: it is that run's work, so it holds nothing of its own
         first = not HELD.get("run_id")
+        watcher = None
         if first:
             HELD.update(run_id=run_id, beat=_Inherited())
             owner = (got.get("lease") or {}).get("pid")
             if isinstance(owner, int) and not isinstance(owner, bool) and owner > 0 and _started_by(owner):
-                end_with_owner(owner)  # only an owner that started this process: an unrelated one's end says nothing about this work
+                watcher = end_with_owner(owner)  # only an owner that started this process: an unrelated one's end says nothing about this work
         try:
             yield True
         finally:
+            if watcher:
+                watcher.stop()  # the work under the owner's lease is over: nothing more to end with it
             if first:
                 HELD.pop("beat", None)
                 HELD.pop("run_id", None)
