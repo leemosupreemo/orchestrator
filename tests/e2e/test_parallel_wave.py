@@ -397,6 +397,79 @@ class SecondContinueTests(unittest.TestCase):
         self.assertNotIn("controller", self.final)
 
 
+class ChangesWhileRunningTests(unittest.TestCase):
+    """Anything that would change the job while a run is building it is turned away, changing nothing: a re-plan, a revision, an
+    answer, a second approval, a final check. The run carries on and finishes every task exactly once."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        import time
+        cls.project = p = start_project("parallel_tasks")
+        plan_job(p)
+        cls.job = job = str(p.jobs()[-1])
+        first = subprocess.Popen([sys.executable, "-P", "-m", "orchestrator", "script", "job_actions.py", "approve", job], cwd=p.root,
+                                 env=p.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        deadline = time.time() + 60
+        while len([e for e in events(p) if e["event"] == "start"]) < 3 and time.time() < deadline:
+            time.sleep(0.2)  # the three tasks are building now
+        cls.mid_run = json.loads(Path(job).read_text())
+        script = p.orchestrator
+        cls.attempts = {
+            "re-plan": script("script", "new_job.py", "feature", "--update", job, "--no-dispatch", "--feedback", "Make it bigger"),
+            "revise": script("script", "job_actions.py", "revise", job, "--change", "Do something else entirely"),
+            "answer": script("script", "job_actions.py", "answer", job, "--answer", "yes"),
+            "approve again": script("script", "job_actions.py", "approve", job),
+            "final check": script("script", "final_check.py", job),
+            "checkpoint": script("script", "checkpoint.py", job),
+        }
+        cls.after_attempts = json.loads(Path(job).read_text())
+        cls.first_output = first.communicate(timeout=300)[0]
+        cls.final = p.job()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def test_every_change_is_turned_away_and_says_which_run_has_the_job(self):
+        for name, result in self.attempts.items():
+            with self.subTest(name):
+                self.assertEqual(result.returncode, 2, tail(result))
+                self.assertIn("already being run", result.stdout, tail(result))
+
+    def test_the_job_file_was_not_changed_by_any_of_them_except_the_runs_own_heartbeat(self):
+        self.assertEqual(self.after_attempts["plan"], self.mid_run["plan"])
+        self.assertEqual(self.after_attempts["controller"]["run_id"], self.mid_run["controller"]["run_id"])
+        for key in ("title", "plan_approval", "spec", "verification", "human_clarification_question"):
+            self.assertEqual(self.after_attempts.get(key), self.mid_run.get(key), key)
+        self.assertNotIn("replan_stop", self.after_attempts)
+
+    def test_the_running_job_carried_on_and_built_each_task_once(self):
+        self.assertEqual([builds(self.project, n) for n in "abc"], [1, 1, 1])
+        self.assertEqual(self.final["status"], "review-needed", self.first_output[-1500:])
+        self.assertEqual(sorted(self.final["completed_task_indices"]), [0, 1, 2])
+        self.assertNotIn("controller", self.final)
+
+    def test_the_run_is_not_held_up_by_the_scripts_it_started_itself(self):
+        self.assertNotIn("already being run", self.first_output)  # its own final check, checkpoint and scheduler worked under its lease
+        self.assertEqual([e["action"] for e in control_events(self.first_output)].count("ownership_refused"), 0)
+
+    def test_after_the_run_the_same_commands_are_accepted_again(self):
+        again = self.project.orchestrator("script", "final_check.py", self.job)
+        self.assertNotIn("already being run", again.stdout, tail(again))
+
+    def test_what_another_computer_would_be_told_while_it_ran_names_the_run_and_stops_a_takeover(self):
+        from orchestrator import account, controller_lease
+        from unittest import mock
+        with mock.patch.object(controller_lease, "_pid_alive", return_value=True):  # the worker was alive when this was read
+            entry = account._job_entry(self.mid_run, Path(self.job).stem, self.project.root, None)
+        self.assertEqual(entry["controlled_by"]["run_id"], self.mid_run["controller"]["run_id"])
+        now = self.mid_run["controller"]["heartbeat_at"] + 60
+        self.assertIsNotNone(controller_lease.takeover_conflict(entry, machine="another-mac", now=now))
+        self.assertIsNone(controller_lease.takeover_conflict(entry, machine="another-mac", now=now + controller_lease.TAKEOVER_GRACE + 600))
+        self.assertIsNone(controller_lease.takeover_conflict(entry, machine=self.mid_run["controller"]["machine"], now=now))
+
+
 class StoppedWaveTests(unittest.TestCase):
     """Stop a wave while its three tasks are building (what the page's Stop does): every task run ends in a recorded state, and
     Continue builds them again, once each, from where they were."""
