@@ -151,6 +151,12 @@ Defects the trial found, each fixed with a reduced deterministic test:
   a concurrent save: two simultaneous Continues lost the winner's approval
   (`private_files.UNCHANGED`, `ARefusedStartWritesNothingTests`).
 
+A fourth defect came from the validation that followed, not the trial: the first version of the
+scheduler's "end with the lease owner" watcher outlived its block and exited the whole full-suite
+runner when a later test replaced process calls. It now stops with the work it watches, watches
+only an owner that started the process, and never ends a process on an unanswered check
+(`WatchingTheOwnerEndsWithTheWorkTests`, `test_a_replaced_ps_never_ends_the_process`).
+
 The trial's setup notes, for repeating it: the helper needs `task_helper: true` and
 `takes_jobs: false` in its machine entry; both computers need sharing turned on for the project's
 jobs; the project's own `origin` must be reachable from both; and model processes put
