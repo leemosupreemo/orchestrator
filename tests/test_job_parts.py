@@ -774,7 +774,7 @@ class SplitByOutcomeTests(unittest.TestCase):
             self.assertEqual(self.split.main([str(self.path)]), 1)
         self.assertIn("one outcome, so it can't be split into parts. Use Revise", out.getvalue())
         self.assertEqual(json.loads(self.path.read_text())["status"], "planned")
-        self.assertEqual([p.name for p in (self.runtime / "jobs").iterdir()], ["mp.json"])
+        self.assertEqual([p.name for p in (self.runtime / "jobs").iterdir() if not p.name.endswith(".lock")], ["mp.json"])  # no part was made
 
     def test_parts_never_go_more_than_three_levels_deep(self):
         for job_id, above in (("product", None), ("feature", "product")):

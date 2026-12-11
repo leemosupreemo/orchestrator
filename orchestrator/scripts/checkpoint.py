@@ -165,7 +165,10 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"Job not found: {path}")
         return 1
-    entry = run(path)
+    from orchestrator import controller_lease
+    entry = controller_lease.run_controlled(path, lambda: run(path))
+    if entry == 2:  # another run controls the job: nothing was checked
+        return 2
     job = read_json(path)
     if entry and oversight.needs_person(job):
         try:

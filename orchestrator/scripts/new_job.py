@@ -1124,6 +1124,21 @@ def run_targeted_or_full_correction(
 
 
 def main(args_override: list[str] | None = None) -> None:
+    """Plan a new job, or re-plan an existing one (`--update`). A re-plan changes a job that may be running, so it takes the job's
+    controlling-run lease first (controller_lease) and is refused, changing nothing, while another run controls the job."""
+    probe = argparse.ArgumentParser(add_help=False)
+    probe.add_argument("--update")
+    target = probe.parse_known_args(args_override)[0].update
+    if not target or not Path(target).is_file():
+        return _plan(args_override)
+    from orchestrator import controller_lease
+    with controller_lease.controlling(Path(target).resolve(), say=lambda text: print(f"\n{text}", flush=True)) as held:
+        if not held:
+            raise SystemExit(2)
+        return _plan(args_override)
+
+
+def _plan(args_override: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("job_type", choices=["bug", "feature", "design", "coverage", "quick"])
     parser.add_argument("--planner")

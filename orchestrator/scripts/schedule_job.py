@@ -606,11 +606,21 @@ def skip_full_machine(job_path: Path, job: dict[str, Any], machine_name: str) ->
 
 
 def main() -> None:
+    """Assign the job to a computer and start it. It changes the job, so it takes the job's controlling-run lease first
+    (the worker it starts works under the same one) and starts nothing while another run controls the job."""
     parser = argparse.ArgumentParser()
     parser.add_argument("job_file")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--resume", action="store_true", help="Resume on the previously assigned machine")
     args = parser.parse_args()
+    if args.dry_run or not Path(args.job_file).is_file():
+        return _schedule(args)
+    from orchestrator import controller_lease
+    if controller_lease.run_controlled(Path(args.job_file).resolve(), lambda: _schedule(args)) == 2:
+        sys.exit(2)
+
+
+def _schedule(args: argparse.Namespace) -> None:
 
     print_phase("scheduling")
     job_path = Path(args.job_file)

@@ -1041,6 +1041,20 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"Job not found: {path}")
         return 1
+    if args.action in CONTROLLED_ACTIONS:
+        # These change a job that a run may be working on: they take its controlling-run lease first and are refused,
+        # changing nothing, while another run controls it (discarding is allowed: that is how a stuck job is cleared away).
+        from orchestrator import controller_lease
+        with controller_lease.controlling(path, say=lambda text: print(f"\n{text}", flush=True)) as held:
+            return _job_action(args, path) if held else 2
+    return _job_action(args, path)
+
+
+CONTROLLED_ACTIONS = {"merge", "approve", "complete", "fix-part", "replan-from-review", "quality-accept", "revise", "refine",
+                      "confirm-prerequisite", "answer"}
+
+
+def _job_action(args: argparse.Namespace, path: Path) -> int:
     if args.action == "merge":
         return merge(path)
     if args.action == "approve":

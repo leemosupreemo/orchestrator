@@ -14,6 +14,12 @@ This covers one computer exactly and other computers as far as their `owner_epoc
 job's sync). It does not ask the account for an answer in the moment, so two computers racing a Continue here are decided by
 the number each one raised, as before. When the lease can't be read, a start is refused rather than guessed.
 
+Every command that changes a job takes the lease first (worker_run, debug_job, new_job's re-plan, schedule_job, final_check,
+checkpoint, splinter_job and the job_actions that approve, answer, revise, refine, merge and so on) and is refused, changing
+nothing, while another run controls the job. Discarding and deleting are the exception: they are how a stuck job is cleared away.
+A run hands its run id to the processes it starts (`LEASE_ENV`); such a process works under the owner's lease and neither
+takes it over nor gives it up, so the outermost run is the one that releases it.
+
 Nothing here starts or stops a run.
 """
 from __future__ import annotations
@@ -26,6 +32,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+LEASE_ENV = "ORCHESTRATOR_CONTROLLER_RUN_ID"  # a controlling run hands its run id to the processes it starts
 STALE_AFTER = 120.0  # seconds without a heartbeat before another computer's lease is treated as abandoned
 HEARTBEAT_EVERY = 30.0
 
@@ -63,10 +70,19 @@ def is_live(lease: Any, machine: str, now: float, pid_alive: Callable[[Any], boo
         return False
 
 
-def blocking_holder(job: dict[str, Any], machine: str | None = None, now: float | None = None) -> dict[str, Any] | None:
+def current_run_id() -> str | None:
+    """The run this process works for: the lease it holds, else the one its parent handed down, else the run the app started it as."""
+    return HELD.get("run_id") or os.environ.get(LEASE_ENV) or os.environ.get("ORCHESTRATOR_RUN_ID") or None
+
+
+def blocking_holder(job: dict[str, Any], machine: str | None = None, now: float | None = None,
+                    run_id: str | None = None) -> dict[str, Any] | None:
     """The lease of a run that already controls this job and that a new start must not compete with, else None.
-    A lease from a lower ownership number than the job's own never blocks: the job was taken over since."""
+    A lease from a lower ownership number than the job's own never blocks: the job was taken over since. Nor does the lease
+    of `run_id` itself (a process asking on behalf of the run that holds it)."""
     lease = job.get("controller")
+    if run_id and isinstance(lease, dict) and lease.get("run_id") == run_id:
+        return None
     machine = machine or machine_name()
     now = time.time() if now is None else now
     if not is_live(lease, machine, now):
@@ -83,7 +99,8 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
     """Take the controlling run's lease for `run_id`, atomically. Returns {"acquired": True, "lease": ...} (with
     "took_over" when it replaced a live lease of a lower ownership number), or {"acquired": False, "reason": ..., "holder": ...}
     with reason "running" (another run controls the job), "superseded" (this copy's ownership number is below the lease's) or
-    "moved" (the job moved to another computer). Asking again with the same run id succeeds and refreshes the lease."""
+    "moved" (the job moved to another computer). Asking again with the same run id succeeds and refreshes the lease, except from
+    a child process of the live owner, which gets {"acquired": True, "inherited": True} and changes nothing."""
     from orchestrator import private_files
     machine = machine or machine_name()
     pid = os.getpid() if pid is None else pid
@@ -97,6 +114,11 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
         mine = _epoch(job)
         lease = job.get("controller")
         if isinstance(lease, dict) and lease.get("run_id") == run_id:
+            if lease.get("machine") == machine and lease.get("pid") != pid and _pid_alive(lease.get("pid")):
+                # A process the owner started (it passed its run id down): it works under the owner's lease and neither
+                # takes it over nor gives it up.
+                outcome.update(acquired=True, lease=lease, inherited=True)
+                return None
             job["controller"] = {**lease, "machine": machine, "pid": pid, "heartbeat_at": now}
             outcome.update(acquired=True, lease=job["controller"])
             return job
@@ -125,11 +147,19 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
     return outcome
 
 
+def _must_still_exist(job_path: Path) -> None:
+    """Raise FileNotFoundError, before anything is written, when the job file is gone (archived or deleted while its run
+    held the lease): rewriting the lease must never bring an empty job back."""
+    if not Path(job_path).is_file():
+        raise FileNotFoundError(str(job_path))
+
+
 def release(job_path: Path, run_id: str) -> None:
     """Give the lease up, if `run_id` still holds it (a controller that was taken over has nothing to give up)."""
     from orchestrator import private_files
 
     def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+        _must_still_exist(job_path)
         lease = job.get("controller")
         if isinstance(lease, dict) and lease.get("run_id") == run_id:
             job.pop("controller", None)
@@ -149,6 +179,7 @@ def beat(job_path: Path, run_id: str, now: float | None = None) -> bool:
     held = {"ok": False}
 
     def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+        _must_still_exist(job_path)
         lease = job.get("controller")
         if isinstance(lease, dict) and lease.get("run_id") == run_id:
             job["controller"] = {**lease, "heartbeat_at": now}
@@ -205,6 +236,21 @@ REFUSALS = {
 }
 
 
+def run_controlled(job_path: Path, run: Callable[[], Any], say: Callable[[str], None] | None = None) -> Any:
+    """`run()` while holding the job's controlling-run lease, for an entry point that changes a job: when another run controls it
+    nothing is run, the reason is said, and the exit code is 2."""
+    with controlling(Path(job_path), say=say or (lambda text: print(f"\n{text}", flush=True))) as held:
+        return run() if held else 2
+
+
+class _Inherited:
+    """Stands where a Heartbeat would: the run that started this process keeps the lease fresh."""
+    lost = False
+
+    def stop(self) -> None:
+        pass
+
+
 @contextlib.contextmanager
 def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[bool]:
     """Hold the job's controlling-run lease for the `with` body; yields False, having said why, when the job can't be started.
@@ -214,7 +260,7 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
     if not job_path.is_file():
         yield True
         return
-    run_id = HELD.get("run_id") or os.environ.get("ORCHESTRATOR_RUN_ID") or f"cli-{os.getpid()}-{int(time.time())}"
+    run_id = current_run_id() or f"cli-{os.getpid()}-{int(time.time())}"
     from orchestrator import run_events
     job_id = job_path.stem
     try:
@@ -231,6 +277,17 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
                         holder_run_id=holder.get("run_id"), holder_machine=holder.get("machine"))
         yield False
         return
+    if got.get("inherited"):  # started by the run that holds the lease: it is that run's work, so it holds nothing of its own
+        first = not HELD.get("run_id")
+        if first:
+            HELD.update(run_id=run_id, beat=_Inherited())
+        try:
+            yield True
+        finally:
+            if first:
+                HELD.pop("beat", None)
+                HELD.pop("run_id", None)
+        return
     if took := got.get("took_over"):
         say(f"Took over controlling this job from run {took.get('run_id')} on {took.get('machine')}.")
     if not HELD.get("run_id"):  # the first entry; a run that resumes itself keeps what it has and says nothing new
@@ -238,13 +295,19 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
                         owner_epoch=(got.get("lease") or {}).get("owner_epoch"),
                         took_over_run_id=(took or {}).get("run_id"), took_over_machine=(took or {}).get("machine"))
     first = not HELD.get("run_id")
+    handed_down = os.environ.get(LEASE_ENV)
     if first:
         HELD.update(run_id=run_id, beat=Heartbeat(job_path, run_id).start())
+        os.environ[LEASE_ENV] = run_id  # processes started from here (a scheduler, a worker) work under this lease
     try:
         yield True
     finally:
         if first:
             HELD.pop("beat").stop()
             HELD.pop("run_id", None)
+            if handed_down is None:
+                os.environ.pop(LEASE_ENV, None)
+            else:
+                os.environ[LEASE_ENV] = handed_down
             release(job_path, run_id)
             run_events.emit("ownership_released", job_id=job_id, run_id=run_id)

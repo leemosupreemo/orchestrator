@@ -58,7 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("job_file", help="Path to the job's JSON file")
     args = parser.parse_args(argv)
-    return 0 if splinter_job(Path(args.job_file)) else 1
+    from orchestrator import controller_lease
+    made = controller_lease.run_controlled(Path(args.job_file), lambda: splinter_job(Path(args.job_file)))
+    return 2 if made == 2 else 0 if made else 1
 
 
 if __name__ == "__main__":

@@ -406,7 +406,10 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"Job not found: {path}")
         return 1
-    record = check(path)
+    from orchestrator import controller_lease
+    record = controller_lease.run_controlled(path, lambda: check(path))
+    if record == 2:  # another run controls the job: nothing was checked
+        return 2
     print({"passed": "Final verification passed.", "failed": "Final verification FAILED.", "waiting": record.get("reason"),
            "not_ready": record.get("reason")}.get(record["result"], record["result"]), flush=True)
     notify(read_json(path), record)
