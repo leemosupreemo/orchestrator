@@ -215,19 +215,28 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
         yield True
         return
     run_id = HELD.get("run_id") or os.environ.get("ORCHESTRATOR_RUN_ID") or f"cli-{os.getpid()}-{int(time.time())}"
+    from orchestrator import run_events
+    job_id = job_path.stem
     try:
         got = acquire(job_path, run_id)
     except (OSError, ValueError) as exc:  # the lease can't be read: don't guess, two computers could be changing the job
         say(f"Not started: this job's controlling-run record couldn't be read or written ({exc}).")
+        run_events.emit("ownership_refused", job_id=job_id, run_id=run_id, reason="unreadable", detail=str(exc))
         yield False
         return
     if not got["acquired"]:
         holder = got.get("holder") or {}
         say(REFUSALS.get(got["reason"], "Not started.").format(run=holder.get("run_id"), machine=holder.get("machine")))
+        run_events.emit("ownership_refused", job_id=job_id, run_id=run_id, reason=got["reason"],
+                        holder_run_id=holder.get("run_id"), holder_machine=holder.get("machine"))
         yield False
         return
     if took := got.get("took_over"):
         say(f"Took over controlling this job from run {took.get('run_id')} on {took.get('machine')}.")
+    if not HELD.get("run_id"):  # the first entry; a run that resumes itself keeps what it has and says nothing new
+        run_events.emit("ownership_acquired", job_id=job_id, run_id=run_id, machine=machine_name(),
+                        owner_epoch=(got.get("lease") or {}).get("owner_epoch"),
+                        took_over_run_id=(took or {}).get("run_id"), took_over_machine=(took or {}).get("machine"))
     first = not HELD.get("run_id")
     if first:
         HELD.update(run_id=run_id, beat=Heartbeat(job_path, run_id).start())
@@ -238,3 +247,4 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
             HELD.pop("beat").stop()
             HELD.pop("run_id", None)
             release(job_path, run_id)
+            run_events.emit("ownership_released", job_id=job_id, run_id=run_id)

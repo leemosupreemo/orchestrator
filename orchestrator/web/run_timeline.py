@@ -19,6 +19,7 @@ from collections import deque
 from typing import Any
 
 from orchestrator import job_runs
+from orchestrator import run_events
 from orchestrator.project_scan import redact
 from orchestrator.web.run_progress import MODEL_QUOTA, RunProgress, _ACTIVITY_NOISE_RE, summarize_activity_line
 
@@ -26,6 +27,7 @@ MAX_STEPS = 200
 MAX_LINES_PER_STEP = 400
 MAX_LINE_CHARS = 400
 MAX_STRUCTURED_EVENTS = 500
+MAX_CONTROL_EVENTS = 2000  # kept apart from the model calls so a long run can't push them out
 _NOISE_LINE_RE = re.compile(r"^(?:Ctrl-C to abort\s*\||[-─]{8,}|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+\s*$)", re.I)
 
 
@@ -83,6 +85,7 @@ class RunTimeline:
         self.task_refs: dict[str, set[str]] = {}
         self.task_attempts: dict[str, dict[str, dict]] = {}
         self.structured_events: deque[dict[str, Any]] = deque(maxlen=MAX_STRUCTURED_EVENTS)
+        self.control_events: deque[dict[str, Any]] = deque(maxlen=MAX_CONTROL_EVENTS)  # who controls the job, how tasks were handed out and taken in
         self._open("Starting", timed=True)
 
     def _record_event(self, action: str, *, timed: bool = True, duration: float | None = None,
@@ -110,6 +113,16 @@ class RunTimeline:
         if error:
             ev["error"] = redact(error)[:300]
         self.structured_events.append(ev)
+
+    def _record_run_event(self, event: dict[str, Any], timed: bool) -> None:
+        """An ownership or task-handling event the worker reported (run_events.py), kept as it was said, with the text redacted."""
+        ev: dict[str, Any] = {"timestamp": round(float(event["at"]), 3) if timed and isinstance(event.get("at"), (int, float)) else None,
+                              "action": str(event["event"])}
+        for key, value in event.items():
+            if key in ("event", "at"):
+                continue
+            ev[key] = redact(value)[:300] if isinstance(value, str) else value
+        self.control_events.append(ev)
 
     # ------------------------------------------------------------------ steps
 
@@ -148,10 +161,15 @@ class RunTimeline:
         line = text.strip()
         if not line:
             return
+        if event := run_events.parse(line):
+            self._record_run_event(event, timed)
+            return
         if attempt := job_runs.parse_task_attempt(line):
             job, task_id, outcome = attempt
             self.task_refs.setdefault(job, set()).add(task_id)
             self.task_attempts.setdefault(job, {})[task_id] = outcome
+            self._record_run_event({"event": "task_attempt", "at": self._clock(), "job_id": job, "task_id": task_id,
+                                    "outcome": outcome["status"], "summary": outcome["detail"]}, timed)
             return
         if marker := job_runs.parse_task_marker(line):
             job, ids = marker
@@ -362,6 +380,7 @@ class RunTimeline:
             "running": running,
             "steps": self.view(running=running)["steps"],
             "events": list(self.structured_events),
+            "run_events": list(self.control_events),
             "task_refs": {k: sorted(v) for k, v in self.task_refs.items()},
         }
 

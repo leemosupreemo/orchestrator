@@ -67,6 +67,15 @@ def resume(project: DummyProject, job: str | None = None):
     return project.orchestrator("script", "worker_run.py", job or str(project.jobs()[-1]), "--resume")
 
 
+def control_events(*runs) -> list[dict]:
+    """The run's own diagnostics export, built from what the worker printed: the events of who controlled the job and how tasks went."""
+    from orchestrator.web.run_timeline import RunTimeline
+    timeline = RunTimeline()
+    for r in runs:
+        timeline.feed((r if isinstance(r, str) else r.stdout).encode())
+    return timeline.diagnostics()["run_events"]
+
+
 def builds(project: DummyProject, letter: str) -> int:
     return sum(1 for e in events(project) if e["task"] == letter and e["event"] == "start")
 
@@ -129,6 +138,30 @@ class ThreeIndependentTasksTests(unittest.TestCase):
     def test_the_run_leaves_no_controller_behind(self):
         self.assertNotIn("controller", self.job)
 
+    def test_the_diagnostics_tell_the_story_in_order(self):
+        events = control_events(self.build_run)
+        story = [e["action"] for e in events if e["action"] != "task_attempt"]
+        self.assertEqual(story[0], "ownership_acquired", story)
+        self.assertEqual(story[-1], "ownership_released", story)
+        self.assertEqual(story.count("task_dispatched"), 3)
+        self.assertEqual(story.count("result_accepted"), 3)
+        self.assertLess(max(i for i, a in enumerate(story) if a == "task_dispatched"), min(i for i, a in enumerate(story) if a == "result_accepted"))
+        acquired = events[[e["action"] for e in events].index("ownership_acquired")]
+        self.assertEqual({"job_id", "run_id", "machine", "owner_epoch"} <= set(acquired), True, acquired)
+        dispatched = [e for e in events if e["action"] == "task_dispatched"]
+        self.assertEqual({e["mode"] for e in dispatched}, {"wave"})
+        self.assertEqual(len({e["task_id"] for e in dispatched}), 3)
+        accepted = {e["task_id"]: e["files"] for e in events if e["action"] == "result_accepted"}
+        self.assertEqual(sorted(sum(accepted.values(), [])), [f"docs/notes-{n}.md" for n in "abc"])
+
+    def test_every_task_attempt_ends_in_a_recorded_state(self):
+        ends = {}
+        for e in control_events(self.build_run):
+            if e["action"] == "task_attempt":
+                ends[e["task_id"]] = e["outcome"]
+        self.assertEqual(len(ends), 3)
+        self.assertEqual(set(ends.values()), {"passed"})
+
 
 class OneTaskStopsTests(unittest.TestCase):
     """B stops for lack of an answer. The others' work stays, and picking the job up again builds only B."""
@@ -161,6 +194,14 @@ class OneTaskStopsTests(unittest.TestCase):
         self.assertEqual(self.final["status"], "review-needed", tail(self.second))
         self.assertEqual(sorted(self.final["completed_task_indices"]), [0, 1, 2])
 
+    def test_the_task_that_stopped_is_a_recorded_attempt_and_the_resume_dispatches_only_it(self):
+        first = {e["task_id"]: e["outcome"] for e in control_events(self.first) if e["action"] == "task_attempt" and e["outcome"] != "running"}
+        self.assertEqual(sorted(first.values()), ["incomplete", "passed", "passed"], first)
+        dispatched = [e for e in control_events(self.second) if e["action"] == "task_dispatched"]
+        self.assertEqual(len(dispatched), 1, dispatched)
+        incomplete = next(t for t, o in first.items() if o == "incomplete")
+        self.assertEqual(dispatched[0]["task_id"], incomplete)
+
     def test_finished_tasks_keep_their_commits_and_the_job_holds_each_note_once(self):
         for index in ("0", "2"):
             self.assertEqual(self.final["task_commits"][index], self.after_first["task_commits"][index])
@@ -189,6 +230,17 @@ class ConflictingResultsTests(unittest.TestCase):
         self.assertEqual({n: builds(self.project, n) for n in "abc"}, {"a": 1, "b": 2, "c": 1})  # B: once in the wave, once again after it
         self.assertEqual(self.job["status"], "review-needed")
         self.assertEqual(sorted(self.job["completed_task_indices"]), [0, 1, 2])
+
+    def test_the_diagnostics_say_what_was_set_aside_and_why(self):
+        events = control_events(self.run_)
+        deferred = [e for e in events if e["action"] == "result_deferred"]
+        self.assertEqual(len(deferred), 1, [e["action"] for e in events])
+        self.assertEqual((deferred[0]["task_number"], deferred[0]["files"]), (2, ["docs/notes-a.md"]))
+        self.assertIn("also changed", deferred[0]["reason"])
+        accepted = [e["task_number"] for e in events if e["action"] == "result_accepted"]
+        self.assertEqual(sorted(accepted), [1, 3])  # B's wave result was not accepted; it is built again after
+        b_dispatches = [e for e in events if e["action"] == "task_dispatched" and e["task_number"] == 2]
+        self.assertEqual(len(b_dispatches), 2)
 
     def test_neither_tasks_work_on_the_shared_file_is_lost(self):
         text = self.project.git("show", f"{self.job['branch']}:docs/notes-a.md")
@@ -235,6 +287,14 @@ class SecondContinueTests(unittest.TestCase):
         self.assertIn("Nothing was started", self.second.stdout)
         self.assertNotIn("Waiting for", self.second.stdout)  # not queued behind the run it duplicates
 
+    def test_the_refusal_is_in_the_diagnostics_naming_who_holds_the_job(self):
+        refused = [e for e in control_events(self.second) if e["action"] == "ownership_refused"]
+        self.assertEqual(len(refused), 1)
+        holder = next(e for e in control_events(self.first_output) if e["action"] == "ownership_acquired")
+        self.assertEqual((refused[0]["reason"], refused[0]["holder_run_id"], refused[0]["holder_machine"]),
+                         ("running", holder["run_id"], holder["machine"]))
+        self.assertEqual([e["action"] for e in control_events(self.second)].count("ownership_acquired"), 0)  # it never took part
+
     def test_it_did_not_write_over_the_running_jobs_own_record(self):
         self.assertNotIn("waiting_for", self.mid_run)
         self.assertNotIn("waiting_for", self.final)
@@ -244,6 +304,87 @@ class SecondContinueTests(unittest.TestCase):
         self.assertEqual(self.final["status"], "review-needed", self.first_output[-1500:])
         self.assertEqual(sorted(self.final["completed_task_indices"]), [0, 1, 2])
         self.assertNotIn("controller", self.final)
+
+
+class StoppedWaveTests(unittest.TestCase):
+    """Stop a wave while its three tasks are building (what the page's Stop does): every task run ends in a recorded state, and
+    Continue builds them again, once each, from where they were."""
+
+    @classmethod
+    def setUpClass(cls):
+        import signal
+        import subprocess
+        import time
+        cls.project = p = start_project("parallel_tasks")
+        plan_job(p)
+        job = str(p.jobs()[-1])
+        first = subprocess.Popen([sys.executable, "-P", "-m", "orchestrator", "script", "job_actions.py", "approve", job], cwd=p.root, env=p.env(),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        deadline = time.time() + 60
+        while len([e for e in events(p) if e["event"] == "start"]) < 3 and time.time() < deadline:
+            time.sleep(0.1)
+        os.killpg(first.pid, signal.SIGTERM)
+        cls.stopped_output = first.communicate(timeout=60)[0]
+        time.sleep(4)  # a model call runs in a group of its own, so the signal can leave one going: let any such call finish first
+        cls.leftovers = cls.leave_half_finished_edits(p, Path(job).stem)
+        cls.after_stop = json.loads(Path(job).read_text())
+        from orchestrator import job_runs
+        cls.stopped_runs = [r for r in job_runs.for_job(p.root / ".orchestrator", cls.after_stop["job_id"], []) if r["run_type"] == "task"]
+        cls.builds_after_stop = {n: builds(p, n) for n in "abc"}
+        cls.again = resume(p, job)
+        cls.final = json.loads(Path(job).read_text())
+        cls.job = job
+
+    @staticmethod
+    def leave_half_finished_edits(project, job_stem):
+        """What a builder killed part way leaves in its task's checkout: an edit that was never applied, on the head it was cut from."""
+        from unittest import mock
+        from orchestrator import parallel_jobs, worktrees
+        left = []
+        with mock.patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": str(project.user_state)}):
+            for number, letter in enumerate("abc", 1):
+                checkout = worktrees.ensure(project.root, parallel_jobs.worktree_for(project.root, f"{job_stem}_task_{number}"))
+                note = checkout / "docs" / f"notes-{letter}.md"
+                if "written." not in note.read_text():
+                    note.write_text(note.read_text() + f"Note {letter.upper()} written.\n")
+                left.append(str(note))
+        return left
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.cleanup()
+
+    def test_every_task_run_of_the_stopped_wave_ends_as_stopped_not_as_running_or_unseen(self):
+        runs = self.stopped_runs
+        self.assertEqual(len(runs), 3, self.stopped_output[-1500:])
+        self.assertEqual({r["status"] for r in runs}, {"stopped"}, [(r["id"], r["status"]) for r in runs])
+        self.assertTrue(all(r.get("ended") for r in runs))
+
+    def test_the_diagnostics_record_each_task_as_stopped(self):
+        events = control_events(self.stopped_output)
+        self.assertEqual(sorted(e["task_number"] for e in events if e["action"] == "task_stopped"), [1, 2, 3])
+        ended = {e["task_id"]: e["outcome"] for e in events if e["action"] == "task_attempt" and e["outcome"] != "running"}
+        self.assertEqual(set(ended.values()), {"paused"}, ended)
+        self.assertEqual(len(ended), 3)
+
+    def test_nothing_was_finished_so_nothing_was_applied_and_the_stopped_job_is_not_held(self):
+        from orchestrator import controller_lease
+        self.assertEqual(self.after_stop.get("completed_task_indices") or [], [])
+        self.assertIsNone(controller_lease.blocking_holder(self.after_stop))  # the stopped run's lease is not live
+        self.assertEqual(self.project.git("status", "--porcelain").strip(), "")
+
+    def test_the_stop_left_edits_in_the_task_checkouts_and_continue_did_not_build_on_them(self):
+        self.assertTrue(self.leftovers, "the stopped builds left nothing behind, so this test would prove nothing")
+        for letter in "abc":  # each note holds its line once: the leftover edit was not carried into the new build
+            self.assertEqual(self.project.git("show", f"{self.final['branch']}:docs/notes-{letter}.md").count("written."), 1)
+
+    def test_continue_after_the_stop_builds_each_task_once_more_and_finishes_the_job(self):
+        self.assertEqual(self.builds_after_stop, {"a": 1, "b": 1, "c": 1})
+        self.assertEqual({n: builds(self.project, n) for n in "abc"}, {"a": 2, "b": 2, "c": 2})
+        self.assertEqual(self.final["status"], "review-needed", tail(self.again))
+        self.assertEqual(sorted(self.final["completed_task_indices"]), [0, 1, 2])
+        for letter in "abc":
+            self.assertEqual(self.project.git("show", f"{self.final['branch']}:docs/notes-{letter}.md").count("written."), 1)
 
 
 if __name__ == "__main__":

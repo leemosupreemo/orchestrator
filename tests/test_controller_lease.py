@@ -184,7 +184,11 @@ class ControllingTests(unittest.TestCase):
              mock.patch("builtins.print") as said:
             code = worker.run_local(self.path, resume=True)
         self.assertEqual(code, 2)
-        self.assertIn("already being run", " ".join(str(c.args[0]) for c in said.call_args_list))
+        lines = [str(c.args[0]) for c in said.call_args_list]
+        self.assertIn("already being run", " ".join(lines))
+        from orchestrator import run_events
+        event = next(run_events.parse(t) for t in lines if run_events.parse(t))
+        self.assertEqual((event["event"], event["reason"], event["holder_run_id"]), ("ownership_refused", "running", "run-a"))
         self.assertEqual(self.path.read_text(), before)  # the running job's record was not written over
 
     def test_a_run_that_already_holds_the_lease_is_not_turned_away_by_it(self):

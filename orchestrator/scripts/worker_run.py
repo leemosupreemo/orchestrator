@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import socket
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,7 +63,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, reuse_brief, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, reuse_brief, run_events, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1391,13 +1392,24 @@ def report_task_attempt(job: dict, task: dict, status: str, detail: str) -> None
         print(job_runs.task_attempt_marker(job["job_id"], task, status, detail), flush=True)
 
 
+OPEN_SUBRUNS: dict[str, tuple[dict, dict, int, float]] = {}  # a wave's task runs that started and have not ended: run id -> (job, task, index, started)
+
+
+def report_dispatch(job: dict, task: dict, index: int, computer: str, mode: str) -> None:
+    """Say, in the run's diagnostics, which computer a task was handed to and how (run_events.py)."""
+    if task.get("run_history_id"):
+        run_events.emit("task_dispatched", job_id=job.get("job_id"), task_id=task["run_history_id"], task_number=index + 1,
+                        computer=computer, mode=mode)
+
+
 def execute_job(job_path: Path, resume: bool = False) -> None:
     """Run a job as its one controlling run. A second start for a job that already has a controller does nothing; the lease is held
     until this returns (execute_job calls itself to resume after a stop, which keeps the lease it has)."""
     from orchestrator import controller_lease
     with controller_lease.controlling(job_path, say=lambda text: print(f"\n{text}")) as started:
         if started:
-            return _execute_job(job_path, resume)
+            with settle_on_stop():
+                return _execute_job(job_path, resume)
 
 
 def _execute_job(job_path: Path, resume: bool = False) -> None:
@@ -1670,6 +1682,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if remote_result is not None:
                     build_ok, test_ok, task_output = remote_result["build_ok"], remote_result["test_ok"], remote_result["task_output"]
                     _summary_path = OUTPUT_DIR / task_job["job_id"] / "builder_summary.md"
+                if remote_result is None:
+                    for idx in active_indices:
+                        report_dispatch(job, tasks[idx], idx, controller_lease.machine_name(), "step")
                 while remote_result is None:
                     try:
                         # In YOLO mode sub-tasks, we disable the 'resume' forensics because it often 
@@ -2652,6 +2667,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
     except OwnershipTransferredError as e:
         print(f"\n⏹️  {e} Stopping without modifying the job or repository.", flush=True)
+        run_events.emit("ownership_lost", job_id=job.get("job_id"), run_id=controller_lease.HELD.get("run_id"), reason=str(e))
         return
 
     except BuilderClarificationNeeded as e:
@@ -3129,6 +3145,7 @@ def _record_parallel_subrun(
     status: str = "running",
     detail: str = "",
     queued: bool = False,
+    stopped: bool = False,
 ) -> None:
     """Write a sidecar run record for a parallel wave task so the job's Runs and Tasks tables show each parallel run."""
     try:
@@ -3151,7 +3168,7 @@ def _record_parallel_subrun(
         "pid": os.getpid() if running else None,
         "queued": bool(running and queued),
         "exit_code": None if running else exit_code,
-        "stopped": False,
+        "stopped": bool(stopped and not running),
         "result": {"headline": detail or f"Task {idx + 1}: {task.get('title') or 'Parallel task'}",
                    "tone": "done" if exit_code == 0 else ("failed" if exit_code else "")},
         "task_refs": refs,
@@ -3161,6 +3178,47 @@ def _record_parallel_subrun(
         "task_ids": [tid] if isinstance(tid, str) else [],
     }
     job_runs.record(runtime, summary)
+    if running:
+        OPEN_SUBRUNS[run_id] = (job, task, idx, started)
+    else:
+        OPEN_SUBRUNS.pop(run_id, None)
+
+
+def settle_open_subruns(detail: str = "Stopped before it finished.") -> int:
+    """End every task run of a wave that was started and not finished, as stopped: each ends in a recorded state, however the
+    controlling run was stopped. Returns how many it settled."""
+    settled = 0
+    for run_id, (job, task, idx, started) in list(OPEN_SUBRUNS.items()):
+        try:
+            _record_parallel_subrun(job, run_id, task, idx, started, running=False, exit_code=None, status="paused", detail=detail, stopped=True)
+            settled += 1
+            report_task_attempt(job, task, "paused", detail)
+            run_events.emit("task_stopped", job_id=job.get("job_id"), task_id=task.get("run_history_id"), task_number=idx + 1, reason=detail)
+        except Exception:  # one record that can't be written must not keep the others from being settled
+            OPEN_SUBRUNS.pop(run_id, None)
+    return settled
+
+
+@contextlib.contextmanager
+def settle_on_stop():
+    """While this runs, a stop (SIGTERM, as the page's Stop sends) first settles the wave's open task runs, then ends the worker
+    the way it always ended: by the signal's own default."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum, _frame):
+        try:
+            settle_open_subruns()
+        finally:
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def whole_job_profile(job: dict) -> dict:
@@ -3245,6 +3303,7 @@ def run_on_helper(job_path: Path, job: dict, task_view: dict, index: int, machin
     (which may carry a question the task asked), or None to run it here."""
     from orchestrator import account, remote_tasks, step_timings
     number = index + 1
+    report_dispatch(job, task_view, index, str(machine.get("name") or ""), "helper")
     shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == number), {})
     res = remote_tasks.run(ROOT, machine, task_view, job_id=job["job_id"], task_number=number,
                            compute=shape.get("compute", "medium"), snapshot=snapshot,
@@ -3417,12 +3476,18 @@ def _execute_parallel_task_wave(
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
             if res is not None:
                 integrator.elsewhere.update(res["files"])  # already in the project folder: the helper's result was applied on its way back
+                run_events.emit("result_accepted", job_id=job.get("job_id"), task_id=tasks[idx].get("run_history_id"), task_number=idx + 1,
+                                via="helper", files=sorted(res["files"]))
                 return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
+        report_dispatch(job, tasks[idx], idx, controller_lease.machine_name(), "wave")
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
             wt_path = parallel_jobs.worktree_for(ROOT, f"{job_path.stem}_task_{idx + 1}")
             wt = None
             try:
+                # Every attempt starts from the job's branch as it is now. One left by a run that was stopped holds that run's
+                # half-finished edits, cut from an older head: building on it would repeat or conflict with them.
+                worktrees.remove(ROOT, wt_path, force=True)
                 wt = worktrees.ensure(ROOT, wt_path)
                 res_file = t_path.with_suffix(".result.json")
                 argv = [
@@ -3555,13 +3620,20 @@ def _execute_parallel_task_wave(
             if not offer.accepted and offer.kind == wave_integration.OVERLAP:
                 # Another task of the wave already changed the same file: nothing of this one is applied, and it runs again on top of that work.
                 print(f"      - {offer.reason} It runs again once that task is in.", flush=True)
+                run_events.emit("result_deferred", job_id=job.get("job_id"), task_id=task.get("run_history_id"), task_number=idx + 1,
+                                reason=offer.reason, files=list(offer.paths))
                 record_end(idx, "deferred", f"{offer.reason} It runs again after that task.", 1)
                 continue
             if not offer.accepted:
                 print(f"!!! Task {idx + 1}'s changes were not applied: {offer.reason}", flush=True)
+                run_events.emit("integration_failed", job_id=job.get("job_id"), task_id=task.get("run_history_id"), task_number=idx + 1,
+                                refusal=offer.kind, reason=offer.reason, files=list(offer.paths))
                 record_end(idx, "failed", offer.reason, 1)
                 wave_ok = False
                 continue
+            if staged[idx]:  # a result that changed nothing has nothing to say it was accepted
+                run_events.emit("result_accepted", job_id=job.get("job_id"), task_id=task.get("run_history_id"), task_number=idx + 1,
+                                files=sorted(staged[idx]))
         wave_touched.update(wt_files)
 
         new_sessions = []
@@ -3678,6 +3750,8 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         # Another run already controls this job: turned away now, before it queues for the project folder (where it would
         # wait for the very run it duplicates, write over that run's worker record, and then do the job's work again).
         print("\n⛔ " + controller_lease.REFUSALS["running"].format(run=holder.get("run_id"), machine=holder.get("machine")), flush=True)
+        run_events.emit("ownership_refused", job_id=Path(job_path).stem, reason="running",
+                        holder_run_id=holder.get("run_id"), holder_machine=holder.get("machine"))
         return 2
     if why := oversight.dispatch_block(approval_job, ROOT, resuming=resume):  # its plan needs a current approval
         print(f"\n⛔ Not started: {why}", flush=True)
