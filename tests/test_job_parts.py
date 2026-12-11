@@ -593,12 +593,35 @@ class FinalCheckTests(unittest.TestCase):
         record, calls, saved = self.run_check()
         self.assertEqual((record["result"], record["commit"], calls, saved["result"]), ("passed", self.head, [self.head], "passed"))
 
-    def test_evidence_for_exactly_that_code_is_reused_not_run_again(self):
+    def write_evidence(self, **fields):
         evidence = self.runtime / "output" / "p2" / "verified.json"
         evidence.parent.mkdir(parents=True)
-        evidence.write_text(json.dumps({"head": self.head, "changes": self.fc.CLEAN}))
+        evidence.write_text(json.dumps({"head": self.head, "changes": self.fc.CLEAN, **fields}))
+
+    def current_requirements(self):
+        """What the checks would have to satisfy now, as the evidence of a finished run records it."""
+        import run_build_and_tests
+        requirements = run_build_and_tests.verification_requirements(self.root, json.loads(self.path.read_text()))
+        self.assertIsNotNone(requirements, "the test project's verification setup could not be read")
+        return requirements
+
+    def test_evidence_for_exactly_that_code_is_reused_not_run_again(self):
+        requirements = self.current_requirements()
+        self.write_evidence(requirements=requirements, passed_checks=[check["name"] for check in requirements["checks"]])
         record, calls, _ = self.run_check()
         self.assertEqual((record["result"], record["reused"], calls), ("passed", "p2", []))
+
+    def test_evidence_that_does_not_say_what_it_was_checked_against_is_not_reused(self):
+        self.write_evidence()  # the code is the same, but it is not recorded which checks passed, or what they had to satisfy
+        record, calls, _ = self.run_check()
+        self.assertEqual((record["result"], record.get("reused"), calls), ("passed", None, [self.head]))
+
+    def test_evidence_from_before_the_requirements_changed_is_not_reused(self):
+        requirements = self.current_requirements()
+        self.write_evidence(requirements={**requirements, "build_command": "something else"},
+                            passed_checks=[check["name"] for check in requirements["checks"]])
+        record, calls, _ = self.run_check()
+        self.assertEqual((record.get("reused"), calls), (None, [self.head]))
 
     def test_failing_tests_or_a_review_that_wants_changes_fail_it(self):
         record, _, _ = self.run_check(checks={"build_ok": True, "test_ok": False})
