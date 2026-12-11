@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -3298,7 +3299,25 @@ def wave_slots(job: dict, wave_indices: list[int]) -> tuple[int, list[dict]]:
     return 1 + len(leases), leases
 
 
-def execute_parallel_task_wave(
+def execute_parallel_task_wave(*args: Any, **kwargs: Any) -> tuple[bool, set[str], bool]:
+    """Execute independent tasks in a parallel wave concurrently, isolating their file lanes and checkpointing each task.
+    Each task builds in a checkout of its own and its result is kept apart in a staging folder until the controlling run integrates
+    it (orchestrator.wave_integration), so two tasks can never write over each other in the project folder."""
+    staging = Path(tempfile.mkdtemp(prefix="orch-wave-"))
+    try:
+        return _execute_parallel_task_wave(*args, staging=staging, **kwargs)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _git_head(root: Path) -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(root), stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        return ""
+
+
+def _execute_parallel_task_wave(
     job_path: Path,
     job: dict,
     tasks: list[dict],
@@ -3308,9 +3327,11 @@ def execute_parallel_task_wave(
     pre_state: dict,
     pre_hashes: dict,
     is_yolo: bool,
+    *,
+    staging: Path,
 ) -> tuple[bool, set[str], bool]:
-    """Execute independent tasks in a parallel wave concurrently, isolating their file lanes and checkpointing each task."""
     import concurrent.futures
+    from orchestrator import wave_integration
 
     titles = [str(tasks[idx].get("title") or f"Task {idx + 1}") for idx in wave_indices]
     print(
@@ -3369,6 +3390,9 @@ def execute_parallel_task_wave(
         _record_parallel_subrun(job, run_id, task, idx, started_at[idx], running=True)
 
     task_pre_hashes = dirty_file_hashes(ROOT)
+    integrator = wave_integration.Integrator(ROOT, head=lambda: _git_head(ROOT), dirty=lambda: dirty_file_hashes(ROOT), before=task_pre_hashes)
+    staged: dict[int, dict] = {}  # task index -> its result (the files it changed, kept apart until integrated)
+    in_place = threading.Lock()  # tasks that can't have a checkout of their own take turns in the project folder
     use_worktree_subproc = (
         (ROOT / ".git").exists()
         and getattr(run_builder, "__module__", "") == "run_builder"
@@ -3382,11 +3406,13 @@ def execute_parallel_task_wave(
 
     def _run_one(idx: int) -> tuple[int, bool, bool, dict, set[str], BaseException | None]:
         t_path = temp_paths[idx]
+        staged.pop(idx, None)
         if idx in remote_targets:  # act mode: this task goes to a helper; anything short of an applied result runs it here
             res = run_on_helper(job_path, job, read_json(t_path), idx, remote_targets[idx], stage_base)
             if res is not None and res.get("clarification"):
                 return idx, False, False, {}, set(), BuilderClarificationNeeded(res["clarification"])
             if res is not None:
+                integrator.elsewhere.update(res["files"])  # already in the project folder: the helper's result was applied on its way back
                 return idx, res["build_ok"], res["test_ok"], res["task_output"], set(res["files"]), None
         if use_worktree_subproc:
             from orchestrator import parallel_jobs, worktrees
@@ -3419,15 +3445,9 @@ def execute_parallel_task_wave(
                         return idx, False, False, {}, set(), DiskFullError(payload["disk_full"])
                     if payload.get("error"):
                         return idx, False, False, {}, set(), RuntimeError(payload["error"])
-                    wt_files: set[str] = set()
-                    for rel_f in payload.get("files_touched") or []:
-                        src = wt / rel_f
-                        dst = ROOT / rel_f
-                        if src.is_file():
-                            dst.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(src, dst)
-                            wt_files.add(rel_f)
-                    return idx, bool(payload.get("build_ok")), bool(payload.get("test_ok")), payload.get("task_output") or {}, wt_files, None
+                    # What it changed (deletions too) is kept as this task's result; the controlling run puts it in the project.
+                    staged[idx] = wave_integration.collect(wt, list(payload.get("files_touched") or []), staging / f"task-{idx + 1}")
+                    return idx, bool(payload.get("build_ok")), bool(payload.get("test_ok")), payload.get("task_output") or {}, set(staged[idx]), None
                 if proc.returncode != 0:
                     return idx, False, False, {}, set(), RuntimeError(f"Parallel task {idx + 1} exited with code {proc.returncode}")
             except BaseException as exc:
@@ -3439,7 +3459,8 @@ def execute_parallel_task_wave(
                     except Exception:
                         pass
         try:
-            b_ok, t_ok, _summary, t_out = unpack_builder_result(run_builder(t_path, resume=False))
+            with contextlib.nullcontext() if use_worktree_subproc else in_place:  # no checkout of its own: one at a time here
+                b_ok, t_ok, _summary, t_out = unpack_builder_result(run_builder(t_path, resume=False))
             return idx, b_ok, t_ok, t_out, set(), None
         except BaseException as exc:
             return idx, False, False, {}, set(), exc
@@ -3471,13 +3492,17 @@ def execute_parallel_task_wave(
     wave_touched: set[str] = set(shared_touched)
     wave_ok = True
     outcomes: dict[int, tuple[str, str]] = {}
+    stop: tuple[str, Any] | None = None  # the first thing that stops the job: every task's result is still handled before it does
+
+    def record_end(idx: int, status: str, detail: str, exit_code: int) -> None:
+        report_task_attempt(job, tasks[idx], status, detail)
+        _record_parallel_subrun(job, subrun_ids[idx], tasks[idx], idx, started_at[idx], running=False, exit_code=exit_code, status=status, detail=detail)
 
     for idx in wave_indices:
         task = tasks[idx]
         t_path = temp_paths[idx]
         t_job = task_jobs[idx]
         b_ok, t_ok, t_out, wt_files, err = results_by_idx[idx]
-        wave_touched.update(wt_files)
 
         if err is not None:
             if isinstance(err, BuilderClarificationNeeded):
@@ -3488,38 +3513,52 @@ def execute_parallel_task_wave(
                     write_json(job_path, job)
                     write_json(t_path, t_job)
                     _, b_ok, t_ok, t_out, wt_files, err = _run_one(idx)
-                    wave_touched.update(wt_files)
                 if err is not None and isinstance(err, BuilderClarificationNeeded):
                     mark_human_needed(job_path, job, err.question, task_index=idx)
                     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
-                    report_task_attempt(job, task, "paused", "Waiting for an answer.")
-                    _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=1, status="paused", detail="Waiting for an answer.")
+                    record_end(idx, "paused", "Waiting for an answer.", 1)
                     send_notifications(
                         job,
                         "Job Paused: Clarification Needed",
                         f"Builder needs clarification for {job_label}.\nQuestion: {err.question}\nTitle: {job['title']}",
                     )
-                    return False, wave_touched, True
+                    stop = stop or ("paused", None)
+                    continue
             if err is not None and isinstance(err, DiskFullError):
-                report_task_attempt(job, task, "paused", "The machine ran out of disk space.")
-                _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=1, status="paused", detail="The machine ran out of disk space.")
-                raise err
+                record_end(idx, "paused", "The machine ran out of disk space.", 1)
+                stop = stop or ("raise", err)
+                continue
             if err is not None:
-                report_task_attempt(job, task, "failed", "The worker stopped. See the run log.")
-                _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=1, status="failed", detail=str(err))
+                record_end(idx, "failed", str(err), 1)
                 print(f"\n❌ Automation error during parallel Task {idx + 1}: {err}")
                 err_msg = str(err)
                 updated = now_iso()
-                job["last_error"] = err_msg
-                job["status"] = "human-needed"
-                job["worker_pid"] = None
-                job["updated_at"] = updated
-                write_json(job_path, job)
-                t_job["last_error"] = err_msg
-                t_job["status"] = "human-needed"
-                t_job["updated_at"] = updated
-                write_json(t_path, t_job)
-                return False, wave_touched, True
+                if stop is None:  # the first problem is the one the job records; the rest are in the run log
+                    job["last_error"] = err_msg
+                    job["status"] = "human-needed"
+                    job["worker_pid"] = None
+                    job["updated_at"] = updated
+                    write_json(job_path, job)
+                    t_job["last_error"] = err_msg
+                    t_job["status"] = "human-needed"
+                    t_job["updated_at"] = updated
+                    write_json(t_path, t_job)
+                stop = stop or ("paused", None)
+                continue
+
+        if idx in staged:  # built in its own checkout: now, and only now, its changes go into the project
+            offer = integrator.offer(idx + 1, staged[idx])
+            if not offer.accepted and offer.kind == wave_integration.OVERLAP:
+                # Another task of the wave already changed the same file: nothing of this one is applied, and it runs again on top of that work.
+                print(f"      - {offer.reason} It runs again once that task is in.", flush=True)
+                record_end(idx, "deferred", f"{offer.reason} It runs again after that task.", 1)
+                continue
+            if not offer.accepted:
+                print(f"!!! Task {idx + 1}'s changes were not applied: {offer.reason}", flush=True)
+                record_end(idx, "failed", offer.reason, 1)
+                wave_ok = False
+                continue
+        wave_touched.update(wt_files)
 
         new_sessions = []
         try:
@@ -3549,25 +3588,29 @@ def execute_parallel_task_wave(
             if idx not in job["completed_task_indices"]:
                 job["completed_task_indices"].append(idx)
             checkpoint_task(job, idx, len(tasks), task.get("title", f"Task {idx + 1}"), task_files)
+            integrator.committed()  # the branch moved by the wave's own commit
             if new_sessions and task_files:
                 model_outcomes.record(job, "builder", resolve_builder_model(t_job), new_sessions[-1].get("model"),
                                       "build_checks_passed", tasks=[idx + 1])
             write_json(job_path, job)
-            report_task_attempt(job, task, status, detail)
-            _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=0, status="passed", detail=detail)
+            record_end(idx, status, detail, 0)
         elif b_ok and t_ok:
-            job["status"] = "human-needed"
-            job["last_error"] = f"Task {idx + 1}: {detail}"
-            print(f"      - {job['last_error']}")
-            write_json(job_path, job)
-            report_task_attempt(job, task, status, detail)
-            _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=1, status=status, detail=detail)
+            if stop is None:
+                job["status"] = "human-needed"
+                job["last_error"] = f"Task {idx + 1}: {detail}"
+                print(f"      - {job['last_error']}")
+                write_json(job_path, job)
+            record_end(idx, status, detail, 1)
             wave_ok = False
         else:
-            report_task_attempt(job, task, status, detail)
-            _record_parallel_subrun(job, subrun_ids[idx], task, idx, started_at[idx], running=False, exit_code=1, status=status, detail=detail)
+            record_end(idx, status, detail, 1)
             print(f"!!! Sub-task {idx + 1} failed validation in parallel wave.")
             wave_ok = False
+
+    if stop is not None:  # every task's result was handled above; now the job stops
+        if stop[0] == "raise":
+            raise stop[1]
+        return False, wave_touched, True
 
     note_unconfirmed(job, outcomes)  # only when no task in the wave really failed
     return wave_ok, wave_touched, False
