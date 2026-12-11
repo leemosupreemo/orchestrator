@@ -475,6 +475,28 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
     return _maybe_auto_schedule_yolo(path) if code == 0 else code
 
 
+def replay_candidate(path: Path) -> int:
+    """Print what the job's latest set-aside re-plan deferred and whether it passes the approved-requirements check now.
+    Reads the job and calls no AI; the job is not changed (promoting a candidate is a separate decision)."""
+    from orchestrator import living_spec
+    result = living_spec.replay_rejected_candidate(read_json(path))
+    if result["candidate"] is None:
+        print("This job has no set-aside re-plan.")
+        return 0
+    print(f"Set-aside re-plan from {result['candidate']['at']}: {len(result['candidate']['recorded_violations'])} violation(s) recorded "
+          f"({len(set(result['candidate']['recorded_violations']))} unique).")
+    for index, entry in enumerate(result["deferred"]):
+        print(f"  deferred[{index}]: {entry}")
+    for found in result["reconciled"]:
+        print(f"  dropped as stale (a task now builds it): {found}")
+    for found in result["findings"]:
+        print(f"  {found['requirement_id']} {found['status']} in deferred[{found['entry_index']}] ({found['rule']})"
+              + (f"; shared words: {', '.join(found['words'])}" if found["words"] else ""))
+    print("With today's rules: " + ("it passes the approved-requirements check." if result["would_pass"]
+                                    else f"{len(result['violations'])} violation(s):\n  - " + "\n  - ".join(result["violations"])))
+    return 0
+
+
 def refine(path: Path, feedback: str) -> int:
     """Prototype-first Human Experience Loop (`Build -> Experience -> Refine`):
     Classifies user reaction (`visual_or_copy`, `behavior_change`, `new_capability`,
@@ -957,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
     answer_p = sub.add_parser("answer", help="Answer the planner's clarification question and re-plan")
     answer_p.add_argument("job_file")
     answer_p.add_argument("--answer", required=True)
+    replay_p = sub.add_parser("replay-candidate", help="Check the job's set-aside re-plan against today's rules (no AI call, changes nothing)")
+    replay_p.add_argument("job_file")
     prereq_p = sub.add_parser("confirm-prerequisite", help="Confirm an external prerequisite and resume the workflow")
     prereq_p.add_argument("job_file")
     prereq_p.add_argument("--id", default="", help="Optional specific prerequisite ID")
@@ -1038,6 +1062,8 @@ def main(argv: list[str] | None = None) -> int:
         return refine(path, args.feedback.strip())
     if args.action == "confirm-prerequisite":
         return confirm_prerequisite(path, (args.id or "").strip())
+    if args.action == "replay-candidate":
+        return replay_candidate(path)
     return answer(path, args.answer.strip())
 
 

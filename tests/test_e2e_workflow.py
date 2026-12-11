@@ -281,6 +281,17 @@ class E2EWorkflowTests(unittest.TestCase):
                                                                                user_amendment_summary="Also add a retry button"))
         self.assertIn("Spec synthesis", printed)                          # the person's own change is the one thing that may rewrite it
 
+    def test_a_blocked_follow_up_that_says_it_is_not_an_approved_requirement_is_not_a_deferral_of_it(self):
+        # the CamelotHills run: the planner listed follow-ups "(blocked follow-up; not R-1/R-2)" and each id in the text was read as a deferral
+        plan = {**self.REQ_PLAN, "deferred": [
+            "Regenerate missing textures after an authorized client source is provided (blocked follow-up; not R-1/R-2).",
+            "Collect private spawn dump evidence and rerun zone acceptance (blocked follow-up; not R-1/R-2)."]}
+        job, printed, prompts = self.replan_existing_job(self.REQ_PLAN, [plan])
+        self.assertEqual(len(prompts), 1)                                    # no correction round was spent on a non-problem
+        self.assertNotIn("replan_stop", job)
+        self.assertNotIn("The re-plan would change approved requirements", printed)
+        self.assertEqual(job["plan"]["deferred"], plan["deferred"])          # the follow-ups stay recorded as follow-ups
+
     def test_a_good_replan_replaces_the_plan_and_ends_the_stop(self):
         stop = {"items": [{"text": "Approved requirement R-1 was dropped: 'x'", "requirement_ids": ["R-1"], "kind": "drift",
                            "waits_on": [], "suggested": []}]}

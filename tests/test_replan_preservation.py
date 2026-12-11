@@ -141,6 +141,105 @@ class ViolationKindTests(unittest.TestCase):
         self.assertIn("The local spawn dump for the zone is needed", server.job_state(blocked, active_run=None)["reason"])
 
 
+class DeferralCheckTests(unittest.TestCase):
+    """A requirement is deferred only when a deferred entry says so by id: words are not ownership, ids are matched whole, and a
+    requirement the plan builds is not deferred. (The CamelotHills run failed on false positives from this check.)"""
+
+    BASELINE = {"requirements": [
+        {"id": "R-1", "text": "State explicitly that the original request cannot be proven with current evidence"},
+        {"id": "R-3", "text": "Rewrite the CamelotHills acceptance document so every texture and NPC claim matches fresh verify output"},
+        {"id": "R-9", "text": "Add a build-integrity test proving texture assets fail closed when a converted texture is a symlink"},
+        {"id": "R-10", "text": "Record fresh verify_zone output artifacts only"},
+        {"id": "R-11", "text": "Publish the spawn database summary"}]}
+
+    def job(self, **extra):
+        return {"intent_baseline": self.BASELINE, **extra}
+
+    def violations(self, plan, job=None):
+        return ls.validate_replan_invariants(None, plan, None, job=job or self.job())
+
+    def test_the_planners_own_not_these_clause_is_not_a_deferral(self):
+        # verbatim from the CamelotHills plan: two entries that say they are NOT these requirements
+        plan = {"tasks": [{"title": "Correct CamelotHills evidence"}], "deferred": [
+            "Regenerate missing CamelotHills converted textures after an authorized local client source is provided (blocked follow-up; not R-1/R-3/R-8/R-9).",
+            "Collect private spawn dump/runtime/device NPC placement evidence and rerun full zone acceptance (blocked follow-up; not R-1/R-3/R-8/R-9)."]}
+        self.assertEqual(self.violations(plan), [])
+        self.assertEqual({f["status"] for f in ls.deferral_findings(plan, self.job())} - {"possible"}, set())
+
+    def test_unrelated_requirements_that_share_terminology_are_not_deferred(self):
+        plan = {"tasks": [], "deferred": ["Verify converted texture symlink behavior for CamelotHills texture assets after the client source arrives"]}
+        self.assertEqual(self.violations(plan), [])
+        possible = [f for f in ls.deferral_findings(plan, self.job()) if f["status"] == "possible"]
+        self.assertTrue(possible and all(len(f["words"]) >= 2 for f in possible))     # logged as a possible link, decides nothing
+
+    def test_an_id_is_matched_whole(self):
+        for entry in ("Defer R-10 and R-11 until the spawn database is ready", "Defer FR-1 for later", "Revisit R-100 next quarter"):
+            with self.subTest(entry=entry):
+                found = {v.split()[1] for v in self.violations({"tasks": [], "deferred": [entry]})}
+                self.assertNotIn("R-1", found)
+        self.assertEqual({v.split()[1] for v in self.violations({"tasks": [], "deferred": ["Defer R-10 and R-11 until later"]})},
+                         {"R-10", "R-11"})
+
+    def test_a_requirement_deferred_without_authorization_is_still_blocked_and_the_entry_is_named(self):
+        plan = {"tasks": [{"title": "Something else"}], "deferred": ["Document the CamelotHills findings later (R-3)"]}
+        (violation,) = self.violations(plan)
+        self.assertIn("Requirement R-3 was deferred without an assigned part or approved reason.", violation)
+        self.assertIn("Deferred entry [0]", violation)
+        self.assertIn("Document the CamelotHills findings later (R-3)", violation)       # the exact field to fix
+        self.assertEqual(self.violations(plan, self.job(waived={"R-3": {"by": "user"}})), [])   # an approved reason clears it
+
+    def test_a_stale_inherited_deferral_loses_to_the_current_task_assignment(self):
+        spec = {"deferred": ["Verify R-9 symlink behavior later", "Publish the dashboard later"], "assumptions": [], "constraints": []}
+        plan = {"tasks": [{"title": "Symlink fail-closed test", "description": "Delivers R-9"}]}
+        ls.merge_spec_into_plan(plan, spec, {})
+        self.assertEqual(plan["deferred"], ["Publish the dashboard later"])
+        self.assertEqual(plan["reconciled_deferrals"], ["Verify R-9 symlink behavior later"])
+        # a deferral the plan itself wrote for something it also builds is not a violation either: the plan builds it
+        both = {"tasks": [{"title": "Build R-9 test"}], "deferred": ["R-9 follow-up polish"]}
+        self.assertEqual(self.violations(both), [])
+        self.assertEqual([f["status"] for f in ls.deferral_findings(both, self.job()) if f["requirement_id"] == "R-9"], ["assigned"])
+
+    def test_a_requirement_waiting_on_an_external_asset_stays_required(self):
+        job = self.job(verification={"status": "concerns", "findings": [
+            {"id": "E-1", "kind": "external_prerequisite", "summary": "An authorized local client source is needed", "requirement_ids": ["R-9"]}]})
+        plan = {"tasks": [], "deferred": ["Run the symlink test once the client source is provided (R-9)"]}
+        stop = ls.describe_replan_stop(self.violations(plan, job), job)
+        self.assertEqual([(i["requirement_ids"], i["kind"]) for i in stop["items"]], [(["R-9"], "feasibility")])
+        self.assertEqual(ls.replan_stop_action({**job, "replan_stop": stop}), "prerequisite")   # kept, blocked, named: never dropped
+
+    def test_the_same_finding_is_reported_once(self):
+        plan = {"tasks": [], "deferred": ["Defer R-3 for now", "Also defer R-3 until the docs land", "R-3 and R-9 wait"]}
+        violations = self.violations(plan)
+        self.assertEqual(sorted(v.split()[1] for v in violations), ["R-3", "R-9"])
+        self.assertEqual(len(violations), len(set(violations)))
+        self.assertEqual(len(self.violations(plan) + self.violations(plan)), 4)
+
+    def test_a_set_aside_candidate_can_be_replayed_without_an_ai_call(self):
+        candidate = {"tasks": [{"title": "T"}], "deferred": ["Collect evidence (blocked follow-up; not R-1/R-3)."]}
+        old = ["Requirement R-1 was deferred without an assigned part or approved reason."] * 2
+        job = self.job(rejected_candidates=[{"at": "2026-12-10T18:46:06", "violations": old, "plan": candidate}])
+        replay = ls.replay_rejected_candidate(job)
+        self.assertEqual((replay["would_pass"], replay["violations"], len(replay["candidate"]["recorded_violations"])), (True, [], 2))
+        job["rejected_candidates"][0]["plan"] = {"tasks": [], "deferred": ["Defer R-3 for now"]}
+        self.assertFalse(ls.replay_rejected_candidate(job)["would_pass"])
+        self.assertIsNone(ls.replay_rejected_candidate({})["candidate"])
+
+    def test_the_replay_command_reports_and_changes_nothing(self):
+        import io, json, tempfile
+        from contextlib import redirect_stdout
+        from orchestrator.scripts import job_actions
+        job = self.job(job_id="j", rejected_candidates=[{"at": "t", "violations": ["x"], "plan": {"tasks": [], "deferred": ["Defer R-3 for now"]}}])
+        path = Path(tempfile.mkdtemp()) / "j.json"
+        path.write_text(json.dumps(job))
+        before = path.read_text()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(job_actions.replay_candidate(path), 0)
+        self.assertIn("deferred[0]: Defer R-3 for now", out.getvalue())
+        self.assertIn("1 violation(s)", out.getvalue())
+        self.assertEqual(path.read_text(), before)
+
+
 class StopRecordTests(unittest.TestCase):
     """A stop is recorded once, read from one place, and keeps the job from starting."""
 

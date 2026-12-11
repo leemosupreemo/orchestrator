@@ -12,6 +12,7 @@ from __future__ import annotations
 from ast import literal_eval
 from datetime import datetime
 import json
+import copy
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1564,12 +1565,21 @@ def merge_spec_into_plan(plan: dict[str, Any], spec: dict[str, Any], risk_result
 
     existing_deferred = [str(d).strip() for d in (plan.get("deferred") or []) if str(d).strip()]
     d_lower = {d.lower() for d in existing_deferred}
+    assigned_now = task_assigned_ids(plan)
+    reconciled: list[str] = []
     for d in spec.get("deferred") or []:
         if str(d).strip() and str(d).strip().lower() not in d_lower:
+            if assigned_now & ids_named(d):   # an older deferral of something this plan now builds: the assignment wins
+                reconciled.append(str(d).strip())
+                continue
             existing_deferred.append(str(d).strip())
             d_lower.add(str(d).strip().lower())
     if existing_deferred:
         plan["deferred"] = existing_deferred
+    if reconciled:
+        plan["reconciled_deferrals"] = reconciled
+    else:
+        plan.pop("reconciled_deferrals", None)
 
     plan["planning_depth"] = spec.get("planning_depth", "partial")
     plan["gate_policy"] = risk_result.get("gate_policy", "human_approval")
@@ -2462,6 +2472,72 @@ def _remember_restored(spec: dict[str, Any], rid: str) -> None:
         spec["restored_requirement_ids"] = [*ids, rid]
 
 
+_ID_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9-])([A-Z]{1,4}-\d+)(?![A-Za-z0-9-])")
+# A clause that says what something is NOT ("blocked follow-up; not R-1/R-3"): the ids in it are named to exclude them.
+_NEGATED_CLAUSE_RE = re.compile(r"\b(?:not|never|excluding|except|other than|apart from|separate from|unrelated to|rather than|instead of)\b[^;.)\]]*", re.I)
+
+
+def ids_named(text: Any, *, negated: bool = False) -> set[str]:
+    """The requirement ids a text names: whole ids only (R-1 is not R-10, nor the R-1 inside FR-1), and not the ones a "not R-1"
+    clause names to exclude them. With `negated`, the ids that clause excludes instead."""
+    text = str(text or "")
+    if negated:
+        return {i for clause in _NEGATED_CLAUSE_RE.findall(text) for i in _ID_TOKEN_RE.findall(clause)}
+    return set(_ID_TOKEN_RE.findall(_NEGATED_CLAUSE_RE.sub(" ", text)))
+
+
+def task_assigned_ids(plan: dict[str, Any] | None) -> set[str]:
+    """The requirement ids the plan's own tasks are assigned: stated (`covers`, `requirement_ids`, `satisfies`) or named in the
+    task's title, description or criteria."""
+    ids: set[str] = set()
+    for task in (plan or {}).get("tasks") or []:
+        if not isinstance(task, dict):
+            continue
+        for key in ("covers", "requirement_ids", "satisfies"):
+            value = task.get(key)
+            ids |= {str(x).strip() for x in (value if isinstance(value, list) else [value]) if str(x or "").strip()}
+        ids |= ids_named(" ".join([str(task.get("title") or ""), str(task.get("description") or ""),
+                                   *[str(c.get("text") if isinstance(c, dict) else c) for c in task.get("acceptance_criteria") or []]]))
+    return ids
+
+
+def deferral_findings(plan: dict[str, Any] | None, job: dict[str, Any] | None = None,
+                      baseline: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Every approved requirement a deferred entry of the plan names or resembles, and what that means:
+
+    - "violation": the entry names the requirement by id, and nothing in the plan is assigned it (no part, no task).
+    - "assigned": it names the requirement, but the plan assigns it to a task or part: the entry is stale and the plan builds it.
+    - "possible": the entry only shares words with it. Never enforced: words are not ownership, and two requirements about the
+      same asset are different requirements.
+    Each finding says which entry (`entry_index`, `entry`), which requirement, the `rule` that matched and the shared `words`."""
+    plan = plan if isinstance(plan, dict) else {}
+    eff_base = baseline if isinstance(baseline, dict) else (effective_intent_baseline(job) if isinstance(job, dict) else {})
+    reqs = [r for r in (eff_base.get("requirements") or []) if isinstance(r, dict) and r.get("id")]
+    waived = {str(x) for x in (eff_base.get("waived_ids") or [])}
+    in_parts = {str(c) for p in ((job or {}).get("parts") or []) if isinstance(p, dict) for c in (p.get("covers") or [])} \
+        | {str(c) for c in (((job or {}).get("story") or {}).get("covers") or [])}
+    in_tasks = task_assigned_ids(plan)
+    found: list[dict[str, Any]] = []
+    for index, item in enumerate(plan.get("deferred") or []):
+        entry = str(item.get("id") or item.get("text") or item) if isinstance(item, dict) else str(item)
+        named = ids_named(entry)
+        if isinstance(item, dict):
+            named |= {str(x) for key in ("covers", "requirement_ids") for x in (item.get(key) or []) if x}
+        for r in reqs:
+            rid = str(r["id"])
+            if rid in waived:
+                continue
+            base = {"requirement_id": rid, "entry_index": index, "entry": entry}
+            if rid in named:
+                status = "assigned" if (rid in in_tasks or rid in in_parts) else "violation"
+                found.append({**base, "status": status, "rule": "the entry names the requirement by id", "words": []})
+            else:
+                shared = sorted(_criterion_tokens(str(r.get("text") or "")) & _criterion_tokens(entry))
+                if len(shared) >= 2 and rid not in in_tasks and rid not in in_parts and rid not in ids_named(entry, negated=True):
+                    found.append({**base, "status": "possible", "rule": "shares words only (not enforced)", "words": shared[:6]})
+    return found
+
+
 def validate_replan_invariants(
     original_spec: dict[str, Any] | None,
     revised_plan: dict[str, Any],
@@ -2516,22 +2592,16 @@ def validate_replan_invariants(
                     violations.append(f"Requirement {rid} retained its ID but changed/weakened its meaning ({reason}). "
                                       f"Approved: '{r.get('text') or ''}' Proposed: '{rev_reqs[rid].get('text') or ''}'")
 
-    # Requirements deferred without an assigned part or approved/waived reason.
-    assigned_part_reqs = {
-        str(cid)
-        for p in ((job or {}).get("parts") or [])
-        if isinstance(p, dict)
-        for cid in (p.get("covers") or [])
-    } | {str(cid) for cid in (((job or {}).get("story") or {}).get("covers") or [])}
-    for def_item in (revised_plan.get("deferred") or []):
-        def_str = str(def_item.get("id") or def_item.get("text") or def_item) if isinstance(def_item, dict) else str(def_item)
-        for r in base_reqs:
-            if not isinstance(r, dict):
-                continue
-            rid = str(r.get("id") or "")
-            if rid and rid not in waived_ids and rid not in assigned_part_reqs:
-                if rid in def_str or (len(_criterion_tokens(str(r.get("text") or "")) & _criterion_tokens(def_str)) >= 2):
-                    violations.append(f"Requirement {rid} was deferred without an assigned part or approved reason.")
+    # Requirements deferred without an assigned part or approved/waived reason: only a deferred entry that names the requirement
+    # by id counts, once per requirement, and not when the plan assigns it to a task or part.
+    reported: set[str] = set()
+    for finding in deferral_findings(revised_plan, job, eff_base):
+        if finding["status"] == "violation" and finding["requirement_id"] not in reported:
+            reported.add(finding["requirement_id"])
+            violations.append(
+                f"Requirement {finding['requirement_id']} was deferred without an assigned part or approved reason. "
+                f"Deferred entry [{finding['entry_index']}] names it: '{finding['entry']}'. "
+                f"Assign it to a task, or take it out of that entry.")
 
     # Substitution of a simpler deliverable (e.g., report-only / mockup-only / tests-only when baseline requires implementation).
     rev_scope = str(revised_plan.get("execution_scope") or "").strip().lower()
@@ -2587,7 +2657,23 @@ def validate_replan_invariants(
                 if _request_affirmatively_asks_for(combined_plan, phrase):
                     violations.append(f"Revised plan violates explicit constraint '{c_text}' (matched '{phrase}').")
                     break
-    return violations
+    return list(dict.fromkeys(violations))   # the same finding once, however many entries or checks raised it
+
+
+def replay_rejected_candidate(job: dict[str, Any]) -> dict[str, Any]:
+    """The job's latest set-aside re-plan, checked again by today's rules with no AI call: what it deferred, what each entry
+    means for each requirement, and whether it would now pass the approved-requirements check."""
+    candidates = [c for c in (job.get("rejected_candidates") or []) if isinstance(c, dict) and isinstance(c.get("plan"), dict)]
+    if not candidates:
+        return {"candidate": None, "violations": [], "findings": [], "would_pass": None}
+    plan = copy.deepcopy(candidates[-1]["plan"])
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else None
+    if spec is not None:
+        merge_spec_into_plan(plan, copy.deepcopy(spec), {})   # as a re-plan does: a stale inherited deferral is reconciled
+    violations = validate_replan_invariants(spec, plan, copy.deepcopy(spec) if spec else None, job=job)
+    return {"candidate": {"at": candidates[-1].get("at"), "recorded_violations": candidates[-1].get("violations") or []},
+            "deferred": [str(d) for d in plan.get("deferred") or []], "reconciled": plan.get("reconciled_deferrals") or [],
+            "findings": deferral_findings(plan, job), "violations": violations, "would_pass": not violations}
 
 
 def _plan_text(plan: dict[str, Any]) -> str:

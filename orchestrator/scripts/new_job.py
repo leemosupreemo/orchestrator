@@ -319,15 +319,23 @@ def format_architect_feedback(found: dict) -> str:
     return feedback
 
 
-def report_replan_violations(violations: list[str], *, restored: list[str] | None = None) -> None:
+def report_replan_violations(violations: list[str], *, restored: list[str] | None = None,
+                             plan: dict | None = None, job: dict | None = None) -> None:
     """Say in the run log exactly which approved requirement a re-plan would change, with its approved text and the proposed
-    replacement: the gate's state alone ("replan invariant violation") never told anyone what to look at."""
+    replacement: the gate's state alone ("replan invariant violation") never told anyone what to look at. Given the plan, it also
+    lists each deferred entry that names or resembles a requirement, the rule that matched and what it means."""
     for line in restored or []:
         print(f"      - Requirement {line}", flush=True)
     if violations:
         print(f"\033[1;93m      - The re-plan would change approved requirements ({len(violations)}):\033[0m", flush=True)
         for violation in violations:
             print(f"        · {violation}", flush=True)
+    meanings = {"violation": "deferred without an owner (enforced)", "assigned": "named, but a task builds it (not a deferral)",
+                "possible": "words only (not enforced)"}
+    for found in living_spec.deferral_findings(plan, job) if isinstance(plan, dict) else []:
+        shared = f" shared words: {', '.join(found['words'])};" if found["words"] else ""
+        print(f"        · deferred[{found['entry_index']}] {found['requirement_id']}: {meanings[found['status']]};{shared} "
+              f"rule: {found['rule']}; entry: '{found['entry'][:160]}'", flush=True)
 
 
 def architect_material_keys(ver: dict[str, Any] | None) -> list[str]:
@@ -2196,7 +2204,7 @@ def main(args_override: list[str] | None = None) -> None:
                     violations = living_spec.validate_replan_invariants(
                         existing_job.get("spec"), plan, spec, job=existing_job,
                     )
-                    report_replan_violations(violations, restored=restored_reqs)
+                    report_replan_violations(violations, restored=restored_reqs, plan=plan, job=existing_job)
                     # a requirement blocked by something that isn't available can't be fixed by rewording the plan: it is kept, and named
                     fixable = [i["text"] for i in living_spec.describe_replan_stop(violations, existing_job)["items"] if i["kind"] != "feasibility"]
                     if violations and not fixable and not clarification:
@@ -2224,7 +2232,7 @@ def main(args_override: list[str] | None = None) -> None:
                             violations = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
                             )
-                            report_replan_violations(violations, restored=restored_reqs)
+                            report_replan_violations(violations, restored=restored_reqs, plan=plan, job=existing_job)
                     if violations and not clarification:
                         replan_stop = living_spec.describe_replan_stop(violations, existing_job)
                         clarification = living_spec.replan_stop_message(replan_stop)
@@ -2272,7 +2280,7 @@ def main(args_override: list[str] | None = None) -> None:
                             g_drift = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
                             )
-                            report_replan_violations(g_drift)
+                            report_replan_violations(g_drift, plan=plan, job=existing_job)
                             if g_drift:
                                 replan_stop = living_spec.describe_replan_stop(g_drift, existing_job)
                                 clarification = living_spec.replan_stop_message(replan_stop)
@@ -2333,7 +2341,7 @@ def main(args_override: list[str] | None = None) -> None:
                                     rev_drift = living_spec.validate_replan_invariants(
                                         existing_job.get("spec"), plan, spec, job=existing_job,
                                     )
-                                    report_replan_violations(rev_drift)
+                                    report_replan_violations(rev_drift, plan=plan, job=existing_job)
                                     if rev_drift:
                                         replan_stop = living_spec.describe_replan_stop(rev_drift, existing_job)
                                         clarification = living_spec.replan_stop_message(replan_stop)
