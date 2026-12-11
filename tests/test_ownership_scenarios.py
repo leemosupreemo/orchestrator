@@ -55,6 +55,54 @@ class OneJobFile(unittest.TestCase):
         return spoken, spoken.append
 
 
+class ARefusedStartWritesNothingTests(OneJobFile):
+    """Found by the two-computer trial: two Continues at the same instant, and the one that was refused wrote the job file back from
+    what it had just read, which could overwrite what the winner saved in between. A refusal must not touch the file at all."""
+
+    def snapshot(self):
+        info = self.path.stat()
+        return self.path.read_bytes(), info.st_ino, info.st_mtime_ns
+
+    def assert_untouched(self, act):
+        before = self.snapshot()
+        time.sleep(0.02)
+        act()
+        self.assertEqual(self.snapshot(), before, "the file was rewritten")
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".j1.json-")], [])
+
+    def test_every_kind_of_refusal_leaves_the_file_exactly_as_it_was(self):
+        cases = {
+            "running": dict(controller=other_computers_lease(beat_age=5)),
+            "superseded": dict(owner_epoch=1, controller=other_computers_lease(epoch=3, beat_age=5)),
+            "moved": dict(moved_to="far-mac"),
+            "unreadable": dict(controller={"run_id": "x"}),
+        }
+        for reason, fields in cases.items():
+            with self.subTest(reason):
+                self.write(**fields)
+                got = {}
+                self.assert_untouched(lambda: got.update(lease.acquire(self.path, "run-near", machine="near-mac", pid=LIVE_PID)))
+                self.assertEqual((got["acquired"], got["reason"]), (False, reason))
+
+    def test_a_process_the_owner_started_leaves_the_file_exactly_as_it_was(self):
+        self.write(controller={"run_id": "run-a", "machine": "near-mac", "pid": LIVE_PID, "owner_epoch": 2,
+                               "started_at": time.time(), "heartbeat_at": time.time()})
+        got = {}
+        self.assert_untouched(lambda: got.update(lease.acquire(self.path, "run-a", machine="near-mac", pid=os.getpid())))
+        self.assertTrue(got["inherited"])
+
+    def test_giving_up_or_refreshing_a_lease_one_does_not_hold_writes_nothing(self):
+        self.write(controller=other_computers_lease(beat_age=5))
+        self.assert_untouched(lambda: lease.release(self.path, "run-near"))
+        self.assert_untouched(lambda: self.assertFalse(lease.beat(self.path, "run-near")))
+
+    def test_nothing_is_created_for_a_job_that_is_not_there(self):
+        gone = self.dir / "gone.json"
+        with self.assertRaises(FileNotFoundError):
+            lease.beat(gone, "run-near")
+        self.assertFalse(gone.exists())
+
+
 class TwoComputersContinueTests(OneJobFile):
     def test_a_second_computer_is_refused_while_the_first_has_a_fresh_heartbeat_and_nothing_is_written(self):
         self.write(controller=other_computers_lease(beat_age=5))

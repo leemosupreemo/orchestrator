@@ -212,10 +212,10 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
     now = time.time() if now is None else now
     outcome: dict[str, Any] = {}
 
-    def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+    def mutate(job: dict[str, Any]) -> Any:
         if job.get("moved_to"):
             outcome.update(acquired=False, reason="moved", holder=None)
-            return None
+            return private_files.UNCHANGED
         mine = _epoch(job)
         lease = job.get("controller")
         if isinstance(lease, dict) and lease.get("run_id") == run_id:
@@ -223,7 +223,7 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
                 # A process the owner started (it passed its run id down): it works under the owner's lease and neither
                 # takes it over nor gives it up.
                 outcome.update(acquired=True, lease=lease, inherited=True)
-                return None
+                return private_files.UNCHANGED
             job["controller"] = {**lease, "machine": machine, "pid": pid, "heartbeat_at": now}
             outcome.update(acquired=True, lease=job["controller"])
             return job
@@ -232,7 +232,7 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
             held_epoch = lease.get("owner_epoch") if isinstance(lease, dict) else None
             if not (isinstance(held_epoch, int) and not isinstance(held_epoch, bool) and held_epoch < mine):
                 outcome.update(acquired=False, reason="unreadable", holder=lease if isinstance(lease, dict) else None)
-                return None  # whether a run still has this job can't be told: never guessed
+                return private_files.UNCHANGED  # whether a run still has this job can't be told: never guessed
         if isinstance(lease, dict) and lease.get("run_id"):
             try:
                 held = int(lease.get("owner_epoch"))
@@ -240,11 +240,11 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
                 held = 0
             if held > mine:
                 outcome.update(acquired=False, reason="superseded", holder=lease)
-                return None
+                return private_files.UNCHANGED
             if is_live(lease, machine, now):
                 if held >= mine:
                     outcome.update(acquired=False, reason="running", holder=lease)
-                    return None
+                    return private_files.UNCHANGED
                 took_over = lease  # the job was continued here since: its old controller no longer has authority
             else:
                 presumed_abandoned = lease  # silent for a while; that is all that is known, not that it stopped
@@ -292,7 +292,7 @@ def release(job_path: Path, run_id: str) -> None:
         if isinstance(lease, dict) and lease.get("run_id") == run_id:
             job.pop("controller", None)
             return job
-        return None
+        return private_files.UNCHANGED
 
     try:
         private_files.update_json(Path(job_path), mutate)
@@ -313,7 +313,7 @@ def beat(job_path: Path, run_id: str, now: float | None = None) -> bool:
             job["controller"] = {**lease, "heartbeat_at": now}
             held["ok"] = True
             return job
-        return None
+        return private_files.UNCHANGED
 
     private_files.update_json(Path(job_path), mutate)
     return held["ok"]

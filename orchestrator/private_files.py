@@ -30,6 +30,9 @@ def write_json(path: Path, data: Any, indent: int | None = None, *, ensure_ascii
     write_text(path, payload)
 
 
+UNCHANGED: Any = object()  # what `mutate` returns to say "leave the file exactly as it is": nothing is written, nothing is created
+
+
 def update_json(
     path: Path,
     mutate: Callable[[dict[str, Any]], dict[str, Any] | None],
@@ -41,7 +44,8 @@ def update_json(
 ) -> dict[str, Any]:
     """Read, mutate, and atomically write a JSON dict under an exclusive advisory file lock.
 
-    When relocating a record, use the same lock for both paths and keep it held through the rename.
+    When relocating a record, use the same lock for both paths and keep it held through the rename. A `mutate` that returns None
+    still has the file written back (re-indented); returning UNCHANGED writes nothing, for a caller that only looked.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,6 +59,8 @@ def update_json(
                 if isinstance(parsed, dict):
                     current = parsed
             result = mutate(current)
+            if result is UNCHANGED:
+                return current
             updated = result if isinstance(result, dict) else current
             if move_to is not None:
                 move_to.parent.mkdir(parents=True, exist_ok=True)
