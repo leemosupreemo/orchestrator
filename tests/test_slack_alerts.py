@@ -89,3 +89,37 @@ class SlackAlertsTests(unittest.TestCase):
             with self.assertRaises(slack_alerts.SlackError):
                 self.complete(state)
             exchange.assert_not_called()
+
+    def test_a_canceled_authorization_changes_nothing_and_cannot_be_replayed(self):
+        state = self.start()
+        with patch.object(slack_alerts, "_exchange") as exchange:
+            with self.assertRaisesRegex(slack_alerts.SlackError, "canceled"):
+                slack_alerts.complete(self.root, self.ORIGIN, "owner", state, "", True)
+            exchange.assert_not_called()
+            with self.assertRaises(slack_alerts.SlackError):          # the attempt is spent
+                self.complete(state)
+        self.assertEqual(slack_alerts.connection(self.root, self.MANUAL)["url"], self.MANUAL["notification_webhook"])
+
+    def test_a_misconfigured_slack_app_hides_sign_in_instead_of_half_working(self):
+        for redirect in ("http://orchestrator.example.com/slack-auth.html", self.ORIGIN + "/elsewhere",
+                         self.ORIGIN + "/slack-auth.html?x=1", "https://user@orchestrator.example.com/slack-auth.html", ""):
+            with self.subTest(redirect=redirect), patch.dict("os.environ", {"ORCHESTRATOR_SLACK_REDIRECT_URI": redirect}):
+                self.assertNotIn("oauth_enabled", slack_alerts.public_state(self.root, self.MANUAL))
+                with self.assertRaisesRegex(slack_alerts.SlackError, "configured Slack app"):
+                    slack_alerts.start(self.root, self.ORIGIN, "owner")
+        self.assertTrue(slack_alerts.public_state(self.root, self.MANUAL)["oauth_enabled"])
+        with patch.dict("os.environ", {"ORCHESTRATOR_SLACK_CLIENT_ID": ""}):
+            self.assertNotIn("oauth_enabled", slack_alerts.public_state(self.root, self.MANUAL))
+
+    def test_manual_webhook_can_be_set_paused_resumed_and_must_be_https(self):
+        with self.assertRaisesRegex(slack_alerts.SlackError, "https"):
+            slack_alerts.configure(self.root, {}, "set", "http://hooks.example.com/x")
+        with self.assertRaisesRegex(slack_alerts.SlackError, "Save a webhook first"):
+            slack_alerts.configure(self.root, {}, "pause")
+        slack_alerts.configure(self.root, {}, "set", "https://hooks.example.com/mine")
+        self.assertEqual(slack_alerts.connection(self.root, {}), {"url": "https://hooks.example.com/mine", "paused": False})
+        slack_alerts.configure(self.root, {}, "pause")
+        self.assertTrue(slack_alerts.connection(self.root, {})["paused"])
+        slack_alerts.configure(self.root, {}, "resume")
+        self.assertFalse(slack_alerts.connection(self.root, {})["paused"])
+
