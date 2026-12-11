@@ -140,6 +140,17 @@ class Throwaway:
 
 
 class RepublishScriptTests(unittest.TestCase):
+    def test_the_one_core_list_names_real_modules_once_and_includes_the_ownership_integration_and_verification_checks(self):
+        modules = gate.CORE_MODULES
+        self.assertEqual(len(modules), len(set(modules)), "a module is listed twice")
+        for module in modules:
+            self.assertTrue((Path(__file__).resolve().parents[1] / (module.replace(".", "/") + ".py")).is_file(), module)
+        for required in ("tests.test_controller_lease", "tests.test_controlled_entry_points", "tests.test_takeover_guard",
+                         "tests.test_wave_integration", "tests.test_remote_staging", "tests.test_remote_tasks",
+                         "tests.test_stop_lifecycle", "tests.test_llm_supervision", "tests.test_verified_evidence",
+                         "tests.test_run_build_and_tests", "tests.test_verification_worker", "tests.test_test_commands"):
+            self.assertIn(required, modules)
+
     def test_core_blocks_required_skips_and_expected_failures(self):
         with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
             path = repo.root / "tests" / "test_one.py"
