@@ -7,8 +7,11 @@ catalog. This map is a starting point, not an exhaustive coverage audit.
 
 | System rule | Existing tests to start with |
 | --- | --- |
-| Execution ownership and stale updates | `tests.test_job_ownership`, `tests.test_remote_tasks`, `tests.test_private_files` |
-| Dependencies and parallel work | `tests.e2e.test_parallel_wave`, `tests.test_remote_tasks` |
+| Execution ownership and stale updates | `tests.test_ownership_scenarios`, `tests.test_controller_lease`, `tests.test_controlled_entry_points`, `tests.test_takeover_guard`, `tests.test_job_ownership`, `tests.test_remote_tasks`, `tests.test_private_files` |
+| Dependencies and parallel work | `tests.e2e.test_parallel_wave`, `tests.test_wave_integration`, `tests.test_remote_tasks` |
+| Local and helper results integrate by one rule | `tests.test_wave_integration`, `tests.test_remote_staging` |
+| A crash leaves nothing running or writing | `tests.e2e.test_hard_crash`, `tests.test_llm_supervision`, `tests.test_ownership_scenarios` |
+| Required verification cannot pass unrun | `tests.test_verified_evidence`, `tests.test_run_build_and_tests`, `tests.test_verification_worker`, `tests.test_test_commands`, `tests.test_verification`, `tests.test_test_results` |
 | Approved intent survives replanning | `tests.test_intent_preservation`, `tests.test_replan_preservation` |
 | Completion requires current evidence and unresolved concerns remain visible | `tests.test_evidence_completion_convergence`, `tests.test_corrective_routing` |
 | Recovery preserves useful work | `tests.test_stop_lifecycle`, `tests.test_job_sync`, `tests.e2e.test_pipeline_offline` |
@@ -36,13 +39,67 @@ immediate parallel-wave resume. The hard-kill lease test checks takeover after
 the controller dies. Model calls also use a pipe-watching supervisor: when the
 process making the call dies, the supervisor kills the model's process group.
 `tests.test_llm_supervision` checks this with SIGKILL and an ordinary model child.
-This does not prove cleanup when an independently detached descendant escapes
-the group, or when a controller dies while a separate task worker remains alive.
+A task worker ends with the run that started it (`controller_lease.end_with_parent`),
+which closes the pipes its model supervisors watch. `tests.e2e.test_hard_crash`
+SIGKILLs the controlling run, and what started it, during a three-task wave and
+during the last task of a job whose other tasks were finished, using builds that
+never finish by themselves. It checks that no task worker or model process
+survives, that nothing abandoned changes the job or the project, that the dead
+run does not hold the job, that finished checkpoints and their commits are
+untouched, and that resuming builds only what is left, once, in fresh checkouts.
 The compound recovery tests combine a real helper subprocess and Git checkpoint
 with simulated disconnect, quota and ownership change. The offline parallel-wave
 test drives the planner and worker after recovery and checks that completed tasks
 are not rebuilt. The machine transfer and external provider remain simulated;
 it is not a physical fleet trial.
+
+## Ownership scenarios
+
+`tests.test_ownership_scenarios` walks each scenario through the real pieces: a job
+file and its lease, two computers sharing jobs through a bare repository, the
+parallel wave, and a helper's task worker.
+
+| Scenario | Behavior tested |
+| --- | --- |
+| Two computers continue one job | The second is refused while the first's lease is fresh, including just inside the staleness limit; a copy with a lower ownership number is refused outright. Nothing is written. |
+| Another computer has a fresh heartbeat | Taking the job over from its shared snapshot is refused with the computer named and the time to wait; nothing is imported. |
+| Ownership information is unreadable | A damaged lease, or a shared marker that cannot be read, is never read as "nobody runs this": the start or takeover is refused and says what to clear. A damaged lease of a lower ownership number does not block a deliberate takeover. |
+| A computer disconnects while executing | Tasks already integrated and checkpointed stay; a helper that went quiet is set aside (`tests.test_remote_tasks`). |
+| Ownership transfers | The previous owner's writes to the job are refused (the job-file fence) and it is told the job moved. |
+| The original computer reconnects | Before each result goes into the project the wave asks whether its run still controls the job and drops the rest if not, including a helper's staged result. Its older snapshot cannot overwrite the new owner's job. |
+| An old helper submits a late result | Rejected whether the result would be applied at once or kept apart for a wave; the checkout is untouched. |
+| A stale heartbeat, original still executing | The silent run is replaced but only ever described as treated as abandoned, never as stopped; the event names it; its heartbeat finds the lease gone and its writes are refused. |
+
+## Known limitations
+
+These are properties of the supported model, not defects waiting for a fix:
+
+- **Ownership is not globally atomic.** The controlling-run lease is exact on one
+  computer. Between computers there is no authority that can answer in the
+  moment, and there is no distributed consensus. A takeover is made conservative:
+  it is refused while the other computer's shared marker (who, and a heartbeat in
+  five-minute steps) is under 15 minutes old, and when the marker cannot be read.
+  A computer that crashed can therefore hold a job for up to about 15 minutes.
+- **A quiet heartbeat is not proof that a run has stopped.** A computer that was
+  disconnected may still be building. Taking the job over cuts it off: its
+  heartbeat finds the lease gone, its job writes are refused, and its results are
+  not integrated. It is stopped when it next looks, not at the instant of the
+  takeover. Work it did to its own checkouts or branch is not undone, and what it
+  spends in model time until then is spent.
+- **Two computers racing a Continue are decided by the ownership number each
+  raised**, as before, not by a single arbiter. Computers that predate the shared
+  marker do not publish it and get no protection from it.
+- **Process cleanup covers ordinary descendants.** A task worker ends with its
+  run and a model's process group ends with its caller. A descendant that detaches
+  itself into a new session or group escapes both. There is no general process
+  manager.
+- **Helper computers are cancelled by protocol, not by process control.** A helper
+  whose owner vanishes ends when its attempt is cancelled, times out or is
+  forgotten, not when the owner dies.
+- **The physical two-computer trial is not part of the deterministic suites.** The
+  results above are from simulated and single-machine tests; they do not show that
+  a physical fleet passes. See the acceptance trial in the initiative's closing
+  report for what was and was not run on real computers.
 
 ## Replay a production failure
 

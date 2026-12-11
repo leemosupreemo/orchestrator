@@ -40,6 +40,27 @@ tests, are missing mandatory verification. Full deployment checks also block
 when a required Core test is skipped or expected to fail; other Full-suite skips
 are reported, and the known-failure policy still applies to failures.
 
+### Recording a validation run
+
+Run both gate commands against the final candidate commit, from a clean checkout of
+it (a worktree is the simplest; the suites read the working tree for their whole
+run, so edits made meanwhile cause false failures):
+
+```bash
+python3 scripts/republish.py --dry-run --core   # Core: the modules listed in orchestrator/republish_gate.py
+python3 scripts/republish.py --dry-run          # Full deterministic suite and the known-failure baseline
+```
+
+Record for each run: the commit SHA, the command, tests passed, failed, skipped
+(with the reason for each skip) and expected-failing, the duration, and where the
+log is. A failure is either new (it blocks) or listed in `tests/known_failures.txt`
+with the reason it exists; it is never added to that file to make a run pass.
+Core's module list is the single authority for tests that must always pass and may
+not be skipped. It covers ownership and stale updates, the integration of local
+and helper results, crash recovery, recovery of finished work, and the checks that
+required verification cannot pass unrun; add to it a test that protects such an
+invariant, not every test module.
+
 ## Package validation
 
 ```bash

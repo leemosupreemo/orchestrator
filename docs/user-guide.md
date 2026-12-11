@@ -1261,6 +1261,13 @@ Brief blips (a laptop waking, a Wi-Fi hop) aren't shown, and everything retries 
 
 The one thing no design can fix: work done while a computer was cut off reaches the others only once it reconnects.
 
+### Stopping, crashes, resuming and taking a job over
+
+- **One run at a time.** A job is worked on by one run at a time. If you press Continue, Approve, Revise or Answer while it is, you are told which run has it and nothing is started or changed. Wait for it to finish or stop it first. Discarding or deleting a job is always allowed.
+- **Stop and Continue.** Stopping ends the run and everything it started. What was finished and committed stays; the tasks that were still being built are built again from the start, in fresh copies, so half-finished edits are never carried over. Continue right after Stop is safe.
+- **If the app or the computer crashes.** Nothing the run started carries on without it: its task workers and AI calls end with it. Work already committed is kept. When you continue the job, only the unfinished tasks are built, once.
+- **Continue here on another computer.** The job moves only if the computer that had it has not been working on it recently. If it has, you are told which computer and roughly how many minutes to wait; nothing is moved. If it is switched off or has lost its connection, wait for that time to pass and try again. A computer that was cut off and comes back cannot change the job or add results to it afterwards, but it may have kept working until it noticed; Orchestrator treats a computer that has gone quiet as probably gone, not as confirmed stopped. When the record of who has a job is damaged, the job is not started or moved, and you are told how to clear it.
+
 ### Job page
 
 Each job page is focused on getting the feature realized and reviewed, with plumbing tucked out of the way:
