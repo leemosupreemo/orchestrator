@@ -190,3 +190,22 @@ offline pipeline suites above contain examples. Use the optional live-model E2E
 command in [build-test-commands.md](build-test-commands.md#end-to-end-tests-a-whole-project-start-to-finish)
 for representative live behavior when warranted. Neither method proves general
 model quality, and no additional model judge is required in production runs.
+
+## Final validation record (Initiative A)
+
+Candidate commit `3b31352` (the commits after it change documentation only), run in a clean worktree on 2026-12-11. Logs:
+`~/.orchestrator/validation/3b31352/` (`core.log`, `full.log`, `compileall.log`, `node.log`, and the runner's own output
+under `tree/.orchestrator/output/republish/`).
+
+| Command | Ran | Passed | Failed | Skipped | Expected failures | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `python3 -m compileall -q orchestrator tests` | - | exit 0 | - | - | - | 2 s |
+| `node --check orchestrator/web/static/app.js` | - | exit 0 | - | - | - | under 1 s |
+| `python3 scripts/republish.py --dry-run --core` | 718 | 718 | 0 | 0 | 0 | 337 s |
+| `python3 scripts/republish.py --dry-run` | 5,888 | 5,874 | 1 (known, 0 new) | 13 | 0 | 856 s |
+
+The one failure is `test_run_progress.RunStatusRenderingTests.test_live_panel_details_elapsed_waiting_and_terminal_states`,
+already listed in `tests/known_failures.txt`. The 13 skips need something opt-in or missing: live free models (5), the Firebase
+auth emulator, Firestore update recovery (3), native package managers (`bun`, `poetry`), `shellcheck` and `git-lfs`. The other
+commands in `build-test-commands.md` run subsets of the full suite, which this run covers. No test was weakened or removed.
+
