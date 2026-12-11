@@ -2,6 +2,34 @@
 
 Canonical validation commands for this project.
 
+## Validation levels
+
+Choose tests based on the behavior changed; the levels are cumulative in scope,
+not a claim about execution time. A command is not evidence that it passed.
+
+- **Fast — every change:** run the relevant focused commands below, including
+  unit, contract, integration and regression tests for the affected paths. For
+  example, use the intent-preservation command for changes to replanning. There
+  is no single fixed Fast suite that can cover every kind of change.
+- **Core — workflow changes and release candidates:** run the relevant Fast
+  tests and the offline critical-workflow suite below. It exercises existing
+  state, execution and recovery paths, including scripted model behavior. It
+  does not substitute for focused tests of the changed behavior.
+- **Full — before releases:** run the relevant Fast and Core tests, package
+  validation, the complete deterministic test suite, and applicable UI and
+  platform checks below. Live model and physical fleet trials are separate and
+  should be run when warranted; they are not required for the offline suite.
+
+```bash
+python3 -m unittest tests.test_intent_preservation tests.test_replan_preservation tests.test_evidence_completion_convergence tests.test_job_ownership tests.test_private_files tests.test_job_sync tests.test_stop_lifecycle tests.test_remote_tasks tests.test_autorespond_and_usage tests.test_free_only_project tests.test_question_blockers tests.test_job_scope tests.test_context_grounding tests.test_rabbit_hole tests.e2e.test_pipeline_offline tests.e2e.test_parallel_wave
+```
+
+Report unrelated pre-existing failures separately. New failures, broken
+invariants, and missing mandatory verification block completion or release as
+appropriate. The hosting republish gate and its known-failure policy remain
+described below. See [workflow reliability testing](workflow-reliability-testing.md)
+for the invariant and scenario map and production failure replay practice.
+
 ## Package validation
 
 ```bash
