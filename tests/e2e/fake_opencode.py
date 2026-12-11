@@ -19,6 +19,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   builder_stops_early      the next build ends without writing anything, giving its reason (it's told to carry on)
   parallel_tasks the plan has three independent tasks on separate files (docs/notes-a|b|c.md, already in the project); each build takes ~3s and logs its
                  start and end to parallel-log.jsonl beside the state, so a test can see whether they really overlapped
+  (any of these) a file hang-builds beside the state, naming task letters, makes those builds hang for five minutes
   parallel_b_stops   ...and task B stops without writing anything until allow-b exists beside the state
   parallel_b_clashes ...and task B also writes task A's file, which its plan never said it would touch
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
@@ -168,6 +169,9 @@ def build_parallel(prompt: str) -> dict:
     if "parallel_b_stops" in BEHAVIOUR and letter == "b" and not (STATE.parent / "allow-b").exists():
         note("stopped")
         return {"summary": "Looked at the notes folder.", "stopped_because": "I am not sure what note B should say."}
+    hang = STATE.parent / "hang-builds"  # its text names the tasks that never finish by themselves ("abc"): what a build that is stuck looks like
+    if hang.exists() and letter in hang.read_text():
+        time.sleep(300)
     time.sleep(3)
     target = Path(f"docs/notes-{letter}.md")
     target.write_text(target.read_text() + f"Note {letter.upper()} written.\n")

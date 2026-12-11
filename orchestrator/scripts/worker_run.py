@@ -3593,6 +3593,8 @@ def _execute_parallel_task_wave(
         t_path = temp_paths[idx]
         t_job = task_jobs[idx]
         b_ok, t_ok, t_out, wt_files, err = results_by_idx[idx]
+        if reason := controller_lease.lost(job_path):  # cut off while the tasks built (a disconnect, a takeover): nothing more goes in
+            raise OwnershipTransferredError(f"This run no longer controls the job: {reason}. The results of its tasks were not integrated.")
 
         if err is not None:
             if isinstance(err, BuilderClarificationNeeded):
@@ -3750,6 +3752,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.run_task_view:
+        controller_lease.end_with_parent()  # the run that started this task is the only one that can accept its result
         sys.exit(_execute_task_view(Path(args.run_task_view)))
 
     job_path = Path(args.job_file)

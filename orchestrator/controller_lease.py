@@ -24,6 +24,8 @@ nothing, while another run controls the job. Discarding and deleting are the exc
 A run hands its run id to the processes it starts (`LEASE_ENV`); such a process works under the owner's lease and neither
 takes it over nor gives it up, so the outermost run is the one that releases it.
 
+A process a run starts for part of its work (a task worker) holds no lease; it ends when that run does (`end_with_parent`).
+
 Nothing here starts or stops a run.
 """
 from __future__ import annotations
@@ -76,6 +78,47 @@ def is_live(lease: Any, machine: str, now: float, pid_alive: Callable[[Any], boo
         return False
 
 
+def lost(job_path: Path) -> str | None:
+    """Why the run this process works for no longer controls the job (it moved, another run took it, its lease was lost, or it
+    can't be read), else None. For a run that is about to change the project on the job's behalf: a controller that was cut off
+    while disconnected must not put results in after it comes back."""
+    run_id = HELD.get("run_id")
+    if not run_id:
+        return None
+    if getattr(HELD.get("beat"), "lost", False):
+        return "its lease on this job was taken by another run"
+    import json
+    try:
+        on_disk = json.loads(Path(job_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "the job's record can't be read, so whether this run still controls it can't be told"
+    if not isinstance(on_disk, dict):
+        return "the job's record is damaged"
+    if on_disk.get("moved_to"):
+        return f"the job moved to {on_disk['moved_to']}"
+    if other := superseded(on_disk, run_id):
+        return f"run {other.get('run_id')} on {other.get('machine')} took over controlling it"
+    return None
+
+
+def end_with_parent(poll: float = 1.0, parent: int | None = None, on_orphaned: Callable[[], None] | None = None) -> threading.Thread:
+    """For a process a controlling run started to do part of its work (a task worker): end it as soon as that run is gone. Such a
+    process holds no lease of its own; once its parent has died (a crash, a kill) nothing is accepting its result, so carrying on
+    only spends the model's time and quota. Exiting closes its pipes, which is what the supervisors around its model processes are
+    watching for. `on_orphaned` replaces the exit, for tests."""
+    parent = os.getppid() if parent is None else parent
+
+    def watch() -> None:
+        while True:
+            time.sleep(poll)
+            if os.getppid() != parent or not _pid_alive(parent):
+                (on_orphaned or (lambda: os._exit(143)))()
+                return
+    thread = threading.Thread(target=watch, daemon=True, name="end-with-parent")
+    thread.start()
+    return thread
+
+
 def current_run_id() -> str | None:
     """The run this process works for: the lease it holds, else the one its parent handed down, else the run the app started it as."""
     return HELD.get("run_id") or os.environ.get(LEASE_ENV) or os.environ.get("ORCHESTRATOR_RUN_ID") or None
@@ -101,8 +144,10 @@ def takeover_conflict(snapshot: dict[str, Any], machine: str | None = None, now:
     marker = snapshot.get("controlled_by") if isinstance(snapshot, dict) else None
     if marker is None and isinstance(snapshot, dict) and isinstance(snapshot.get("_shared_origin"), dict):
         marker = snapshot["_shared_origin"].get("controlled_by")
-    if not isinstance(marker, dict) or not marker.get("run_id"):
+    if marker is None:
         return None
+    if not isinstance(marker, dict) or not marker.get("run_id"):
+        return {"machine": None, "run_id": None, "at": None}  # shared, but unreadable: a run that may still be going
     if marker.get("machine") == (machine or machine_name()):
         return None  # this computer's own run: the lease on this computer is what decides
     now = time.time() if now is None else now
@@ -160,7 +205,12 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
             job["controller"] = {**lease, "machine": machine, "pid": pid, "heartbeat_at": now}
             outcome.update(acquired=True, lease=job["controller"])
             return job
-        took_over = None
+        took_over = presumed_abandoned = None
+        if lease is not None and not _readable(lease):
+            held_epoch = lease.get("owner_epoch") if isinstance(lease, dict) else None
+            if not (isinstance(held_epoch, int) and not isinstance(held_epoch, bool) and held_epoch < mine):
+                outcome.update(acquired=False, reason="unreadable", holder=lease if isinstance(lease, dict) else None)
+                return None  # whether a run still has this job can't be told: never guessed
         if isinstance(lease, dict) and lease.get("run_id"):
             try:
                 held = int(lease.get("owner_epoch"))
@@ -174,11 +224,15 @@ def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int
                     outcome.update(acquired=False, reason="running", holder=lease)
                     return None
                 took_over = lease  # the job was continued here since: its old controller no longer has authority
+            else:
+                presumed_abandoned = lease  # silent for a while; that is all that is known, not that it stopped
         job["controller"] = {"run_id": run_id, "machine": machine, "pid": pid, "owner_epoch": mine,
                              "started_at": now, "heartbeat_at": now}
         outcome.update(acquired=True, lease=job["controller"])
         if took_over:
             outcome["took_over"] = took_over
+        if presumed_abandoned:
+            outcome["presumed_abandoned"] = presumed_abandoned
         return job
 
     private_files.update_json(Path(job_path), mutate)
@@ -190,6 +244,20 @@ def _must_still_exist(job_path: Path) -> None:
     held the lease): rewriting the lease must never bring an empty job back."""
     if not Path(job_path).is_file():
         raise FileNotFoundError(str(job_path))
+
+
+def _readable(lease: Any) -> bool:
+    """Whether a lease record says plainly who holds it and how to tell if it still works: a run id, a computer, and a process
+    number (on this computer) or a heartbeat time (on another). Anything less is not guessed at."""
+    if not isinstance(lease, dict) or not isinstance(lease.get("run_id"), str) or not lease["run_id"]:
+        return False
+    if not isinstance(lease.get("machine"), str) or not lease["machine"]:
+        return False
+    if lease["machine"] == machine_name():
+        pid = lease.get("pid")
+        return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+    beat_at = lease.get("heartbeat_at")
+    return isinstance(beat_at, (int, float)) and not isinstance(beat_at, bool)
 
 
 def release(job_path: Path, run_id: str) -> None:
@@ -271,6 +339,9 @@ REFUSALS = {
     "running": "This job is already being run (run {run} on {machine}). Nothing was started.",
     "superseded": "This copy of the job is out of date: it was continued on another computer. Nothing was started.",
     "moved": "This job moved to another computer and is worked on there now. Nothing was run here.",
+    "unreadable": ("This job's controlling-run record is damaged, so it can't be told whether another run still has the job. "
+                   "Nothing was started. If you are sure nothing is running it, remove its \"controller\" entry from the job file "
+                   "and start it again."),
 }
 
 
@@ -328,10 +399,16 @@ def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[
         return
     if took := got.get("took_over"):
         say(f"Took over controlling this job from run {took.get('run_id')} on {took.get('machine')}.")
+    if gone := got.get("presumed_abandoned"):
+        say(f"Run {gone.get('run_id')} on {gone.get('machine')} has not been heard from since its last heartbeat, so it is treated as "
+            "abandoned. That is not confirmation that it stopped: if it is still working it is cut off from this job, and what it "
+            "builds from now on is not accepted.")
     if not HELD.get("run_id"):  # the first entry; a run that resumes itself keeps what it has and says nothing new
         run_events.emit("ownership_acquired", job_id=job_id, run_id=run_id, machine=machine_name(),
                         owner_epoch=(got.get("lease") or {}).get("owner_epoch"),
-                        took_over_run_id=(took or {}).get("run_id"), took_over_machine=(took or {}).get("machine"))
+                        took_over_run_id=(took or {}).get("run_id"), took_over_machine=(took or {}).get("machine"),
+                        presumed_abandoned_run_id=(got.get("presumed_abandoned") or {}).get("run_id"),
+                        presumed_abandoned_machine=(got.get("presumed_abandoned") or {}).get("machine"))
     first = not HELD.get("run_id")
     handed_down = os.environ.get(LEASE_ENV)
     if first:

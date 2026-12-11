@@ -42,6 +42,7 @@ CORE_MODULES = [
     "tests.test_controlled_entry_points", "tests.test_takeover_guard", "tests.test_remote_staging",
     "tests.test_verified_evidence", "tests.test_run_build_and_tests", "tests.test_verification_worker",
     "tests.test_test_commands", "tests.test_verification", "tests.test_test_results",
+    "tests.test_ownership_scenarios", "tests.e2e.test_hard_crash",
 ]
 # Runs the suite the way `python3 -m unittest discover -s tests` does (or the named modules) and writes what happened as JSON, so
 # nothing has to be parsed out of unittest's text: tests that run unittest themselves print their own "Ran N tests" lines.

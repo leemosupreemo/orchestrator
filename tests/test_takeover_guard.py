@@ -34,12 +34,12 @@ class MarkerTests(unittest.TestCase):
     def test_an_old_marker_does_not_a_computer_that_stopped_is_not_waited_for_forever(self):
         self.assertIsNone(self.conflict({"controlled_by": marker(age=lease.TAKEOVER_GRACE + 1)}))
 
-    def test_no_marker_this_computers_own_marker_and_junk_say_nothing_except_an_unreadable_time(self):
+    def test_no_marker_and_this_computers_own_marker_say_nothing_but_an_unreadable_one_counts_as_a_run_still_going(self):
         self.assertIsNone(self.conflict({}))
         self.assertIsNone(self.conflict({"controlled_by": None}))
-        self.assertIsNone(self.conflict({"controlled_by": "x"}))
-        self.assertIsNone(self.conflict({"controlled_by": {"machine": "studio-mac"}}))  # no run named
         self.assertIsNone(self.conflict({"controlled_by": marker(machine="laptop-mac")}))  # its own: the lease here decides
+        for junk in ("x", 5, ["a"], {}, {"machine": "studio-mac"}):  # shared, but not something that can be read: never "no run"
+            self.assertIsNotNone(self.conflict({"controlled_by": junk}), junk)
         for at in (None, "soon", [1]):
             self.assertIsNotNone(self.conflict({"controlled_by": {"machine": "studio-mac", "run_id": "r", "at": at}}), at)  # fail closed
 
