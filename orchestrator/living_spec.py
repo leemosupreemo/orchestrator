@@ -2397,7 +2397,13 @@ def replan_stop(job: dict[str, Any] | None) -> dict[str, Any] | None:
             if kind == "feasibility" and not any(w.get("id") in open_ids for w in item.get("waits_on") or []):
                 kind = "drift"
             items.append({**item, "kind": kind if kind in REPLAN_KINDS else "drift"})
-    return {**stop, "items": items} if items else None
+    if not items:
+        return None
+    # A stop recorded by a check that has since been corrected: if the set-aside re-plan passes today's rules, nothing is wrong with
+    # it. The plan needs running again, not a decision, so it reads as plan work (and says why).
+    if job.get("rejected_candidates") and replay_rejected_candidate(job)["would_pass"] is True:
+        return {**stop, "items": [{**item, "kind": "drift", "waits_on": []} for item in items], "superseded": True}
+    return {**stop, "items": items}
 
 
 def replan_stop_action(job: dict[str, Any] | None) -> str:

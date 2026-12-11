@@ -1686,11 +1686,19 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             # The re-plan lost or reworded approved requirements and a focused correction didn't bring them back. Nobody is asked:
             # the plan in use is the last valid one, the requirements are unchanged, and Retry planning corrects the plan again.
             lost = [i["text"] for i in stop["items"] if i["kind"] == "drift"]
-            retry = state("needs_you", "attention", "Plan needs correction",
-                          "The latest re-plan would have changed approved requirements, so it was set aside and the previous plan is kept. "
-                          "Retry planning restates them and corrects only that.", "revise", "Retry planning",
-                          params={"change": "Address all review findings while preserving original requirements: " + "; ".join(lost[:6]),
-                                  "corrective": True})
+            if stop.get("superseded"):   # the check that set the re-plan aside was wrong, and has been fixed: it is run again, not corrected
+                retry = state("needs_you", "attention", "Plan needs correction",
+                              "A check that wrongly set the latest re-plan aside has been fixed, and that plan would now pass. "
+                              "The previous plan is kept; Retry planning runs the re-plan again with the approved requirements.",
+                              "revise", "Retry planning",
+                              params={"change": "Re-run the re-plan: an earlier check wrongly rejected it. Preserve all original requirements.",
+                                      "corrective": True})
+            else:
+                retry = state("needs_you", "attention", "Plan needs correction",
+                              "The latest re-plan would have changed approved requirements, so it was set aside and the previous plan is kept. "
+                              "Retry planning restates them and corrects only that.", "revise", "Retry planning",
+                              params={"change": "Address all review findings while preserving original requirements: " + "; ".join(lost[:6]),
+                                      "corrective": True})
             return {**retry, "replan_stop": {"action": "correction", "items": stop["items"]}}
         if stop and living_spec.replan_stop_action(job) == "decision":
             decide = state("needs_you", "attention", "Decision needed",

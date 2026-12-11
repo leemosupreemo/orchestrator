@@ -224,6 +224,28 @@ class DeferralCheckTests(unittest.TestCase):
         self.assertFalse(ls.replay_rejected_candidate(job)["would_pass"])
         self.assertIsNone(ls.replay_rejected_candidate({})["candidate"])
 
+    def test_a_stop_recorded_by_the_old_check_is_plan_work_not_a_decision_once_its_candidate_passes(self):
+        from orchestrator.web import server
+        candidate = {"tasks": [{"title": "T"}], "deferred": ["Collect evidence (blocked follow-up; not R-1/R-3)."]}
+        wrong = ["Requirement R-1 was deferred without an assigned part or approved reason."]
+        job = self.job(job_id="j", status="human-needed", title="T", human_clarification_question="Mid-execution replan ...",
+                       clarification_asker="planner", plan={"tasks": [{"title": "A"}]},
+                       replan_stop=ls.describe_replan_stop(wrong, {}),
+                       rejected_candidates=[{"at": "t", "violations": wrong, "plan": candidate}])
+        self.assertEqual(ls.describe_replan_stop(wrong, {})["items"][0]["kind"], "scope")        # what the old check recorded
+        self.assertEqual(ls.replan_stop_action(job), "correction")
+        self.assertTrue(ls.replan_stop(job)["superseded"])
+        card = server.job_state(job, active_run=None)
+        self.assertEqual((card["label"], card["next"]["action"], card["next"]["label"]), ("Plan needs correction", "revise", "Retry planning"))
+        self.assertTrue(card["next"]["params"]["corrective"])
+        self.assertNotIn("R-1", card["next"]["params"]["change"])                  # the planner isn't sent the wrong finding
+        from orchestrator import architect_recovery
+        self.assertTrue(architect_recovery.review_feedback_only(job))                 # and it is no question for the person
+        # a candidate that still fails keeps its decision: nothing is superseded
+        job["rejected_candidates"][0]["plan"] = {"tasks": [], "deferred": ["Defer R-1 for now"]}
+        self.assertEqual(ls.replan_stop_action(job), "decision")
+        self.assertNotIn("superseded", ls.replan_stop(job))
+
     def test_the_replay_command_reports_and_changes_nothing(self):
         import io, json, tempfile
         from contextlib import redirect_stdout
