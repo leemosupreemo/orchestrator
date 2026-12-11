@@ -351,7 +351,9 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     numbered = job_parts.numbers(job)
     commit, waiting = integrated_commit(job, parts, numbered)
     fp = job_parts.fingerprint(job)
-    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": fp, "fingerprint": fp}
+    from orchestrator import test_commands
+    record: dict[str, Any] = {"at": started, "finished_at": None, "commit": commit, "requirements": fp, "fingerprint": fp,
+                              "setup": test_commands.setup_fingerprint(PROJECT_CONFIG)}
     if not commit:
         record.update(result="waiting", reason=waiting)
     else:

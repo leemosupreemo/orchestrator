@@ -346,6 +346,14 @@ def _build_and_tests(
                                              required_only=no_tests and getattr(PROJECT_CONFIG, "verification_mode", "off") != "assist")
 
 
+def _required_checks_missing(names: list[str], out_dir: Path) -> bool:
+    """A required check with no result is a failure, never a pass: say which, where the failure views read."""
+    message = "Required checks did not run: " + ", ".join(names) + ". A required check cannot be skipped or filtered out."
+    print(f"      - {message}")
+    write_text(out_dir / "test.log", message + "\n")
+    return False
+
+
 def run_extra_test_commands(
     job: dict, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None, required_only: bool = False,
 ) -> bool:
@@ -364,6 +372,7 @@ def run_extra_test_commands(
         errors.append("The job's test cases are malformed.")
         cases = []
     configured = {command.name: command for command in commands}
+    every_check = list(commands)  # before any filtering below: each required one must still run
     for case in cases:
         if not isinstance(case, dict):
             errors.append("The job has a malformed test case.")
@@ -392,6 +401,8 @@ def run_extra_test_commands(
         return False
     if required_only:
         commands = [command for command in commands if command.required]
+    if dropped := test_commands.missing_required(every_check, [{"name": command.name} for command in commands]):
+        return _required_checks_missing(dropped, out_dir)
     if not any(c.tier == "per-job" for c in commands):
         return True
     print_phase("testing", subtext="extra test commands")
@@ -412,6 +423,8 @@ def run_extra_test_commands(
     job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status")}
                                    for result in results]
     print("      - Extra test commands:\n" + test_commands.summary(results))
+    if dropped := test_commands.missing_required(every_check, results):
+        return _required_checks_missing(dropped, out_dir)
     missing_cases = []
     by_name = {result.get("name"): result for result in results}
     for case in cases:

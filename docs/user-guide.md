@@ -306,8 +306,10 @@ assigned qualified tests (suite and method) or suites must be reported as passed
 cannot satisfy that mapping.
 Commands without structured reports can only be judged from their exit status and recognized output, so configure results
 for checks whose individual execution must be verified. Run `orchestrator check-config` after editing the configuration.
-If required checks change after a job has already been reviewed, resume verification before manually completing or merging
-it: those actions currently check acceptance evidence but do not independently compare the current check configuration.
+A job records the build, test and check setup it was verified under. If that setup changes afterwards (a check is added,
+made required or edited, or the build or test command changes), manually completing or merging the job is refused until
+its checks run again. Jobs verified before the setup was recorded are not judged. A required check that has no result
+after the checks run fails the job; it can never pass by being absent.
 
 For a multi-task job, a task with a narrower test command can defer the project-wide suite only when its planned cases
 are backed by passing required-check reports and the task is not high risk. Other tasks retain the full-suite check.

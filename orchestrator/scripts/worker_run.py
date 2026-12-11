@@ -2352,7 +2352,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             pass
 
         if build_ok and test_ok:
+            from orchestrator import test_commands
             job["test_status"] = "passed"
+            job["verification_setup"] = test_commands.setup_fingerprint(PROJECT_CONFIG)  # what completion compares
         job["updated_at"] = now_iso()
         write_json(job_path, job)
 
@@ -2583,6 +2585,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             job,
             root=ROOT,
             head=cur_head,
+            config=PROJECT_CONFIG,
             find=job_lineage.finder(getattr(PROJECT_CONFIG, "runtime_dir", None) or job_path.parent.parent),
         ):
             job["status"] = "human-needed"

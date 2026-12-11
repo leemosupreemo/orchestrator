@@ -196,14 +196,27 @@ def definition_of_done(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _changed_setup(recorded: Any, config: Any) -> str | None:
+    """Why evidence recorded under `recorded` (a `test_commands.setup_fingerprint`) no longer applies to `config`, or
+    None. Evidence from before the setup was recorded, or a caller without a config, is not judged."""
+    if config is None or not isinstance(recorded, str) or not recorded:
+        return None
+    from orchestrator import test_commands
+    if recorded == test_commands.setup_fingerprint(config):
+        return None
+    return "The project's build, test or check setup changed since this job was verified. Run the checks again."
+
+
 def missing_completion_evidence(
     job: dict[str, Any],
     *,
     root: Path | None = None,
     head: str | None = None,
     find: Any = None,
+    config: Any = None,
 ) -> list[str]:
-    """Authoritative completion check: return reasons why `job` lacks positive verified evidence."""
+    """Authoritative completion check: return reasons why `job` lacks positive verified evidence. With the project's
+    `config`, evidence recorded under a different build, test or check setup is stale."""
     from orchestrator import job_parts, oversight
     blk = job.get("blocker")
     if isinstance(blk, dict) and blk.get("kind"):
@@ -234,10 +247,14 @@ def missing_completion_evidence(
         parent_fp = ov_parent.get("fingerprint") or ov_parent.get("requirements")
         if not parent_fp or parent_fp != job_parts.fingerprint(job):
             return ["Integrated parent verification is missing or stale after parts or requirements changed."]
+        if gap := _changed_setup(ov_parent.get("setup"), config):
+            return [gap]
         if find is not None and not job_parts.outcome_done(job, find):
             return ["One or more parent requirements or child parts are not yet fulfilled."]
         return []
 
+    if str(job.get("test_status") or "").lower() == "passed" and (gap := _changed_setup(job.get("verification_setup"), config)):
+        return [gap]
     ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
     mandatory = criteria(job, limit=None)
     # Historical records without commit bindings cannot authorize a *new* completion decision when `head` is known.

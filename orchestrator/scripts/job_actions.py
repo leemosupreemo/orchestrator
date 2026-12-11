@@ -126,6 +126,7 @@ def merge(path: Path) -> int:
         root=ROOT,
         head=_current_git_head(ROOT, job.get("branch")),
         find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+        config=PROJECT_CONFIG,
     ):
         print("Cannot merge while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
         return 1
@@ -148,6 +149,7 @@ def complete(path: Path) -> int:
         root=ROOT,
         head=_current_git_head(ROOT, job.get("branch")),
         find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
+        config=PROJECT_CONFIG,
     ):
         print("Cannot mark complete while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
         return 1

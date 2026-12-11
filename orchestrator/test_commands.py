@@ -177,6 +177,31 @@ def from_config(config: Any) -> tuple[list[ExtraTestCommand], list[str]]:
     return commands, errors
 
 
+def setup_fingerprint(config: Any) -> str:
+    """What a job's verification had to satisfy, as the project configures it: the build and test commands, the
+    verification mode and every per-job check (with its `required` flag). Recorded with a job's passing evidence and
+    compared when the job is completed, so evidence gathered under an older setup cannot complete a job whose setup
+    has since changed (a check added, made required or edited)."""
+    import hashlib
+    from dataclasses import asdict
+    commands, errors = from_config(config)
+    what = {
+        "build": (getattr(config, "build_command", None) or "").strip(),
+        "test": (getattr(config, "test_command", None) or "").strip(),
+        "mode": getattr(config, "verification_mode", "off"),
+        "checks": [{**asdict(command), "requires": list(command.requires)} for command in commands if command.tier == "per-job"],
+        "errors": errors,
+    }
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def missing_required(commands: list[ExtraTestCommand], results: list[dict[str, Any]]) -> list[str]:
+    """The required per-job checks of `commands` that have no result: a check that was filtered out before it ran
+    must fail the job, never pass it by absence."""
+    reported = {result.get("name") for result in results}
+    return [command.name for command in commands if command.required and command.tier == "per-job" and command.name not in reported]
+
+
 def _inside(root: Path, cwd: str) -> bool:
     try:
         return (root / cwd).resolve().is_relative_to(root.resolve())
