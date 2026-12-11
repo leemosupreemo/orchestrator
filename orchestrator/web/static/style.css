@@ -4768,7 +4768,11 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .task-number { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: 1px;
   border-radius: var(--r-pill); background: var(--panel-2); border: 1px solid var(--border); font-size: var(--type-secondary); font-weight: var(--weight-bold); color: var(--muted); }
 .task-number.is-current { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.task-current-badge { margin-left: var(--space-2); vertical-align: middle; }
+.task-current-badge, .task-state-badge { margin-left: var(--space-2); vertical-align: middle; }
+.task-progress { font-size: var(--type-secondary); }
+.task-requirements { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); }
+.task-requirements code { padding: 0 var(--space-2); border-radius: var(--r-sm); background: var(--panel-2); font-size: var(--type-secondary); }
+.task-problems { margin: 0; padding-left: var(--space-5); }
 .change-summary-list { margin: var(--space-1-5) 0 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); color: var(--text); }
 .task-row .main-col { white-space: normal; display: flex; flex-direction: column; gap: var(--space-1); }
 .task-done-when ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); color: var(--text); font-size: var(--type-secondary); }

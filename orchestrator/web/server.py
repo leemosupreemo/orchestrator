@@ -13391,9 +13391,15 @@ class UIHandler(BaseHTTPRequestHandler):
         done = {str(i) for i in (job.get("completed_task_indices") or [])}
         current_idx = next((i for i in range(len(tasks)) if str(i) not in done), len(tasks) - 1 if tasks else None)
         groups = job_runs.task_runs(runtime_dir(root), job_id, tasks, runs, current_task_index=current_idx)
+        from orchestrator import blockers, task_states
+        try:
+            waiting_on = blockers.unresolved_external_prerequisites(job, root)
+        except Exception:  # what a task waits on is a convenience for the page: never let it hide the runs
+            waiting_on = []
         return {"job_runs": runs, "run_relationship": job_runs.relationship(runs, job),
                 "task_run_ids": [[run["id"] for run in group] for group in groups],
-                "run_breakdown": job_runs.breakdown(job)}
+                "run_breakdown": job_runs.breakdown(job),
+                "task_states": task_states.compute(job, runs, waiting_on)}
 
     def _sessions_view(self, job_id: str | None = None) -> list[dict[str, Any]]:
         sessions = self.server.sessions.list(job_id=job_id)

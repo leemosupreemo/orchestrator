@@ -114,6 +114,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
     if run.get("running") and isinstance(run.get("pid"), int):
         data["running"] = True
         data["pid"] = run["pid"]
+        if run.get("queued"):
+            data["queued"] = True  # a wave's task still waiting for a free slot: it hasn't started
     folder = _dir(runtime)
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -268,7 +270,7 @@ def _pid_alive(pid: Any) -> bool:
 
 def status(run: dict[str, Any]) -> str:
     if run.get("running") and _pid_alive(run.get("pid")):
-        return "waiting" if run.get("waiting") else "running"
+        return "waiting" if run.get("waiting") else "queued" if run.get("queued") else "running"
     if run.get("stopped"):
         return "stopped"
     code = run.get("exit_code")
@@ -459,7 +461,8 @@ def relationship(runs: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, A
             "phase": active.get("phase"), "status": active["status"], "now": active.get("now", ""), "seconds": active.get("seconds")},
             "per_phase": per_phase, "latest": latest and {"id": latest["id"], "label": latest["label"], "status": latest["status"]},
             "unreported": unreported,
-            "tasks_active": sum(1 for r in task_runs if r["status"] in ("running", "waiting"))}  # its task runs, counted apart
+            "tasks_active": sum(1 for r in task_runs if r["status"] in ("running", "waiting")),  # its task runs, counted apart
+            "tasks_queued": sum(1 for r in task_runs if r["status"] == "queued")}
 
 
 COHESIVE_COMPLEXITIES = {"small", "low", "trivial"}

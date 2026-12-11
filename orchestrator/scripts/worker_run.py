@@ -3128,6 +3128,7 @@ def _record_parallel_subrun(
     exit_code: int | None = None,
     status: str = "running",
     detail: str = "",
+    queued: bool = False,
 ) -> None:
     """Write a sidecar run record for a parallel wave task so the job's Runs and Tasks tables show each parallel run."""
     try:
@@ -3138,7 +3139,7 @@ def _record_parallel_subrun(
         return
     tid = task.get("run_history_id")
     refs = {job["job_id"]: [tid]} if isinstance(tid, str) else {}
-    attempts = {job["job_id"]: {tid: {"status": status, "detail": detail[:500]}}} if isinstance(tid, str) else {}
+    attempts = {job["job_id"]: {tid: {"status": "queued" if queued else status, "detail": detail[:500]}}} if isinstance(tid, str) else {}
     summary = {
         "id": run_id,
         "action": "execute",
@@ -3148,6 +3149,7 @@ def _record_parallel_subrun(
         "ended": None if running else time.time(),
         "running": running,
         "pid": os.getpid() if running else None,
+        "queued": bool(running and queued),
         "exit_code": None if running else exit_code,
         "stopped": False,
         "result": {"headline": detail or f"Task {idx + 1}: {task.get('title') or 'Parallel task'}",
@@ -3386,8 +3388,7 @@ def _execute_parallel_task_wave(
         run_id = f"{int(time.time() * 1000)}-wave-t{idx + 1}"
         subrun_ids[idx] = run_id
         started_at[idx] = time.time()
-        report_task_attempt(job, task, "running", "Building in parallel wave")
-        _record_parallel_subrun(job, run_id, task, idx, started_at[idx], running=True)
+        _record_parallel_subrun(job, run_id, task, idx, started_at[idx], running=True, queued=True)  # until a slot frees up and it starts
 
     task_pre_hashes = dirty_file_hashes(ROOT)
     integrator = wave_integration.Integrator(ROOT, head=lambda: _git_head(ROOT), dirty=lambda: dirty_file_hashes(ROOT), before=task_pre_hashes)
@@ -3407,6 +3408,9 @@ def _execute_parallel_task_wave(
     def _run_one(idx: int) -> tuple[int, bool, bool, dict, set[str], BaseException | None]:
         t_path = temp_paths[idx]
         staged.pop(idx, None)
+        started_at[idx] = time.time()  # started now, not when it was queued
+        report_task_attempt(job, tasks[idx], "running", "Building in parallel wave")
+        _record_parallel_subrun(job, subrun_ids[idx], tasks[idx], idx, started_at[idx], running=True)
         if idx in remote_targets:  # act mode: this task goes to a helper; anything short of an applied result runs it here
             res = run_on_helper(job_path, job, read_json(t_path), idx, remote_targets[idx], stage_base)
             if res is not None and res.get("clarification"):

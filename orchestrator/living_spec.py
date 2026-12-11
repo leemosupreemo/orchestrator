@@ -2492,18 +2492,27 @@ def ids_named(text: Any, *, negated: bool = False) -> set[str]:
     return set(_ID_TOKEN_RE.findall(_NEGATED_CLAUSE_RE.sub(" ", text)))
 
 
+def task_requirement_ids(task: Any, *, stated_only: bool = False) -> set[str]:
+    """The requirement ids one task is assigned: stated (`covers`, `requirement_ids`, `satisfies`) or named in its title,
+    description or criteria (not with `stated_only`: a task that merely mentions an id isn't claiming it)."""
+    if not isinstance(task, dict):
+        return set()
+    ids: set[str] = set()
+    for key in ("covers", "requirement_ids", "satisfies"):
+        value = task.get(key)
+        ids |= {str(x).strip() for x in (value if isinstance(value, list) else [value]) if str(x or "").strip()}
+    if stated_only:
+        return ids
+    ids |= ids_named(" ".join([str(task.get("title") or ""), str(task.get("description") or ""),
+                               *[str(c.get("text") if isinstance(c, dict) else c) for c in task.get("acceptance_criteria") or []]]))
+    return ids
+
+
 def task_assigned_ids(plan: dict[str, Any] | None) -> set[str]:
-    """The requirement ids the plan's own tasks are assigned: stated (`covers`, `requirement_ids`, `satisfies`) or named in the
-    task's title, description or criteria."""
+    """The requirement ids the plan's own tasks are assigned (see `task_requirement_ids`)."""
     ids: set[str] = set()
     for task in (plan or {}).get("tasks") or []:
-        if not isinstance(task, dict):
-            continue
-        for key in ("covers", "requirement_ids", "satisfies"):
-            value = task.get(key)
-            ids |= {str(x).strip() for x in (value if isinstance(value, list) else [value]) if str(x or "").strip()}
-        ids |= ids_named(" ".join([str(task.get("title") or ""), str(task.get("description") or ""),
-                                   *[str(c.get("text") if isinstance(c, dict) else c) for c in task.get("acceptance_criteria") or []]]))
+        ids |= task_requirement_ids(task)
     return ids
 
 

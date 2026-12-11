@@ -126,6 +126,7 @@ class WaveTests(unittest.TestCase):
         self.behaviour: dict[int, object] = {}
         self.checkpoints: list[int] = []
         self.subruns: list[tuple[int, str]] = []
+        self.events: list[tuple[int, str]] = []
         self.checkouts: dict[str, Path] = {}
         real_run = subprocess.run
 
@@ -163,8 +164,7 @@ class WaveTests(unittest.TestCase):
             mock.patch.object(worker_run, "emit_progress"), mock.patch.object(worker_run, "print_phase"),
             mock.patch.object(worker_run, "link_run_to_tasks"), mock.patch.object(worker_run, "report_task_attempt"),
             mock.patch.object(worker_run, "builder_for_task", return_value=None),
-            mock.patch.object(worker_run, "_record_parallel_subrun", side_effect=lambda job, rid, task, idx, started, *, running, exit_code=None, status="running", detail="":
-                              self.subruns.append((idx, status)) if not running else None),
+            mock.patch.object(worker_run, "_record_parallel_subrun", side_effect=self.note_subrun),
             mock.patch.object(parallel_jobs, "worktree_for", side_effect=lambda root, name: tmp / "wt" / name),
             mock.patch.object(parallel_jobs, "worker_env", return_value={}),
             mock.patch.object(worktrees, "ensure", side_effect=ensure),
@@ -173,6 +173,11 @@ class WaveTests(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+
+    def note_subrun(self, job, rid, task, idx, started, *, running, exit_code=None, status="running", detail="", queued=False):
+        self.events.append((idx, "queued" if queued else "running" if running else status))
+        if not running:
+            self.subruns.append((idx, status))
 
     def worker_does(self, writes=None, deletes=(), ok=True, error=None):
         """A fake task process: changes files in its own checkout and reports what it touched."""
@@ -203,6 +208,14 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(self.checkpoints, [0, 1])
         self.assertEqual(sorted(self.subruns), [(0, "passed"), (1, "passed")])
         self.assertEqual(touched, {"a.txt", "b.txt"})
+
+    def test_a_task_is_recorded_queued_until_it_starts_and_every_attempt_ends_in_a_recorded_state(self):
+        self.behaviour = {1: self.worker_does({"a.txt": "one"}), 2: self.worker_does({"shared.txt": "two"}), 3: self.worker_does(error="boom")}
+        self.run_wave(count=3)
+        for idx in range(3):
+            seen = [state for i, state in self.events if i == idx]
+            self.assertEqual(seen[:2], ["queued", "running"], seen)  # queued when planned, running only once it started
+            self.assertIn(seen[-1], {"passed", "failed", "deferred"}, seen)  # and it ends in one of the terminal states
 
     def test_nothing_reaches_the_project_from_a_tasks_own_thread(self):
         seen = {}

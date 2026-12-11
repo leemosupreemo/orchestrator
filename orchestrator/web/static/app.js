@@ -7718,7 +7718,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
 // A run is one go at part of it, started from the app: planning, a build, one fix attempt, a merge. A small job is often one
 // run end to end; a bigger one has a run per stage and several fix attempts. The job page lists them all; each run's page
 // shows its live steps and output and says which job it is part of.
-const RUN_STATUS = { running: ["Running", "working"], waiting: ["Waiting for you", "attention"], succeeded: ["Finished", "done"],
+const RUN_STATUS = { running: ["Running", "working"], queued: ["Queued", "neutral"], waiting: ["Waiting for you", "attention"], succeeded: ["Finished", "done"],
   failed: ["Failed", "failed"], stopped: ["Stopped", "neutral"], unknown: ["Ended unseen", "neutral"] };
 const runSeconds = (sec) => sec == null ? "" : sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
 
@@ -8294,7 +8294,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   // 5-Phase Agile Lifecycle determination (Plan -> [Build -> Verify -> Document -> Finalize] loop)
   const status = s.status || "";
   const docFilesChanged = allFiles.filter((f) => /(?:^|\/)(?:readme|contributing|changelog|architecture|agents|claude)\.md$/i.test(f) || /^docs\/.*\.md$/i.test(f));
-  const fixRuns = (jobRuns || []).filter((r) => !r.side && (r.action === "debug" || r.action === "fix")).length;
+  const fixRuns = (jobRuns || []).filter((r) => !r.side && r.run_type !== "task" && (r.action === "debug" || r.action === "fix")).length;
   const planRevisions = Math.max(0, (runRel?.per_phase?.plan || 0) - 1);
   const debugIterations = Math.max(Number(job.iteration || 0), (job.debug_history || []).length, fixRuns);
   const iterationNum = 1 + debugIterations + planRevisions;
@@ -8566,7 +8566,9 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   const expandedTaskRuns = new Set(currentTasksCard?.dataset.jobId === id
     ? [...currentTasksCard.querySelectorAll("[data-task-runs][open]")].map((fold) => fold.dataset.taskRuns) : []);
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
+  const taskStates = data.task_states || null;  // where each task stands (task_states.py): running, queued, waiting on a task or something outside
   const taskRowsHtml = tasks.map((t, i) => {
+    const ts = taskStates?.tasks?.[i];
     const title = typeof t === "string" ? t : (t.title || t.name || t.description || `Task ${i + 1}`);
     const detail = typeof t === "object" && t && t.title && t.description ? t.description : "";
     const key = typeof t === "object" && t ? String(t.id ?? i) : String(i);
@@ -8574,7 +8576,12 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     const hasLiveRunningAttempt = !isDone && Boolean(t?.run_history_id && (jobRuns || []).some(
       (r) => r.status === "running" && r.task_attempts?.[id]?.[t.run_history_id]?.status === "running"
     ));
-    const isCurrent = !isDone && (i === currentTaskIndex || hasLiveRunningAttempt);
+    const isWaiting = !isDone && ["waiting_task", "waiting_prerequisite"].includes(ts?.state);
+    const isCurrent = !isDone && !isWaiting && (i === currentTaskIndex || hasLiveRunningAttempt || ts?.state === "running");
+    const stateBadge = ts?.state === "queued" ? `<span class="pill neutral task-state-badge" title="Waiting for a free slot on this computer">Queued</span>`
+      : ts?.state === "waiting_task" ? `<span class="pill neutral task-state-badge" title="Starts once ${esc(ts.waiting_on.join(", "))} is done">Waiting for ${esc(ts.waiting_on.join(", "))}</span>`
+      : ts?.state === "waiting_prerequisite" ? `<span class="pill attention task-state-badge" title="The job stays unfinished until this is met">Waiting: ${esc(ts.waiting_on[0])}${ts.waiting_on.length > 1 ? ` +${ts.waiting_on.length - 1}` : ""}</span>`
+      : "";
     const taskGroup = groupByTaskIndex.get(i);
     const waveBadge = taskGroup && (runBreakdown?.waves > 1 || runBreakdown?.parallel)
       ? `<span class="pill ${taskGroup.parallel ? "working" : "neutral"} task-wave-badge" title="${esc(
@@ -8596,7 +8603,8 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" role="img" aria-label="${isDone ? "Done" : isCurrent ? "Current step" : "To do"}">${isDone ? "✓" : i + 1}</span>`;
     const currentBadge = isCurrent ? `<span class="pill working task-current-badge">${esc(hasLiveRunningAttempt ? "In progress" : currentTaskBadgeText)}</span>` : "";
     const whereHtml = placementLineHtml(placementByTask.get(i + 1));
-    const more = detail || doneWhen.length || files.length || whereHtml;
+    const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
+    const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml;
     const taskRuns = (data.task_run_ids?.[i] || []).map((runId) => runsById.get(runId)).filter(Boolean);
     const runLabel = plural(taskRuns.length, "run");
     const historyKey = t?.run_history_id || key;
@@ -8619,19 +8627,30 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
       return `<ul class="assumptions task-detail-steps">${shown.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
         + (rest.length ? `<details class="fold mt-4"><summary class="linklike muted">More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
     };
-    return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col"><div class="title">${esc(title)}${currentBadge}${waveBadge}</div>
+    return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col"><div class="title">${esc(title)}${currentBadge}${stateBadge}${waveBadge}</div>
       ${more ? `<details class="task-detail"><summary class="linklike muted">Details</summary>${formatTaskDetail(detail)}
       ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.slice(0, 4).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-      ${files.length ? `<div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div>` : ""}${whereHtml}</details>` : ""}
+      ${files.length ? `<div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div>` : ""}${requirementsHtml}${whereHtml}</details>` : ""}
       ${runList}</div>${controls}${undo}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
   const addTaskHtml = canEditPlan ? `<div class="card-b card-b-split"><button type="button" class="btn small ghost icon-only" data-task-op="add" aria-label="Add a task" title="Add a task"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : "";
   const breakdownBadgeHtml = runBreakdown?.label
     ? `<span class="pill ${runBreakdown.parallel ? "working" : "neutral"} task-breakdown-pill" title="${esc(runBreakdown.reason || "")}">${esc(runBreakdown.label)}</span>`
     : "";
+  // Overall progress first: how many tasks are done, what is running now, what is waiting (and on whom); the runs are the detail.
+  const ps = taskStates?.summary;
+  const progressLineHtml = ps && ps.total > 1
+    ? `<div class="card-b task-progress" data-task-progress><strong>${ps.done} of ${ps.total} tasks complete</strong>${[
+        ps.running ? `${plural(ps.running, "task")} running${ps.machines?.length > 1 ? ` on ${ps.machines.length} computers` : ""}` : "",
+        ps.queued ? `${ps.queued} queued` : "",
+        ps.waiting_on_prerequisite ? `${ps.waiting_on_prerequisite} waiting on something outside the job` : "",
+        ps.waiting - (ps.waiting_on_prerequisite || 0) > 0 ? `${ps.waiting - (ps.waiting_on_prerequisite || 0)} waiting for another task` : "",
+      ].filter(Boolean).map((t) => ` <span class="muted">· ${esc(t)}</span>`).join("")}</div>`
+    : "";
+  const taskProblemsHtml = taskStates?.problems?.length ? `<div class="card-b"><ul class="muted t-secondary task-problems">${taskStates.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : "";
   const hasTasksBlock = Boolean(tasksTotal || (canEditPlan && !quickNoPlan));
   const tasksSectionHtml = hasTasksBlock
-    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">${breakdownBadgeHtml ? `<div class="card-b">${breakdownBadgeHtml}</div>` : ""}<div class="list">${taskRowsHtml}</div>${addTaskHtml}</div>`
+    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">${progressLineHtml}${breakdownBadgeHtml ? `<div class="card-b">${breakdownBadgeHtml}</div>` : ""}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div>${addTaskHtml}</div>`
     : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
@@ -8752,8 +8771,8 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     ? `<details class="hero-error-details"><summary class="linklike muted">Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
     : "";
   const latestFailureRun = runRel?.unreported
-    || (jobRuns || []).find((r) => !r.side && r.status === "failed")
-    || (jobRuns || []).find((r) => !r.side)
+    || (jobRuns || []).find((r) => !r.side && r.run_type !== "task" && r.status === "failed")
+    || (jobRuns || []).find((r) => !r.side && r.run_type !== "task")
     || null;
   const hasJobFailure = !job.moved_to && !activeRun && s.state.label !== "Paused by you" && Boolean(
     heroReasonDetails
@@ -8778,7 +8797,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
 
   const rawClarifyHistory = Array.isArray(job.clarification_history) ? job.clarification_history : [];
   const runById = new Map((jobRuns || []).map((r) => [r.id, r]));
-  const latestNonSideRun = (jobRuns || []).find((r) => !r.side) || null;
+  const latestNonSideRun = (jobRuns || []).find((r) => !r.side && r.run_type !== "task") || null;
   const runLabelFor = (runId) => {
     const r = runId ? runById.get(runId) : null;
     if (!r) return "";
