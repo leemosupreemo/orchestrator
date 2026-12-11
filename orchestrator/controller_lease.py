@@ -134,16 +134,25 @@ def _started_by(pid: int) -> bool:
 
 
 def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[], None] | None, name: str) -> threading.Thread:
-    """A thread that ends this process (or calls `on_orphaned`) once `finished()` is true. `thread.stop()` ends the watching."""
-    stopped = threading.Event()
+    """A thread that ends this process (or calls `on_orphaned`) once `finished()` is true. `thread.stop()` ends the watching, and once
+    it has returned the watcher can no longer act, even if it was in the middle of `finished()` at the time: the decision to act and
+    `stop()` exclude each other."""
+    stopped, deciding = threading.Event(), threading.Lock()
 
     def watch() -> None:
         while not stopped.wait(poll):
             if finished():
-                (on_orphaned or (lambda: os._exit(143)))()
+                with deciding:
+                    if stopped.is_set():
+                        return
+                    (on_orphaned or (lambda: os._exit(143)))()
                 return
+
+    def stop() -> None:
+        with deciding:
+            stopped.set()
     thread = threading.Thread(target=watch, daemon=True, name=name)
-    thread.stop = stopped.set  # type: ignore[attr-defined]
+    thread.stop = stop  # type: ignore[attr-defined]
     thread.start()
     return thread
 

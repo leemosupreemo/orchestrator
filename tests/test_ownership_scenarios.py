@@ -312,6 +312,32 @@ class ProcessesStartedByARunEndWithItTests(unittest.TestCase):
             self.assertFalse(lease._gone(os.getpid()))
             self.assertFalse(lease._started_by(os.getpid()))
 
+    def test_a_watcher_stopped_while_it_is_checking_never_acts(self):
+        """The race a review found: the work ends and stop() is called while the watcher is inside its check; when the check then says
+        "gone" the watcher must not act (the consequence is ending the UI server or the test runner)."""
+        import threading
+        inside, release, acted = threading.Event(), threading.Event(), threading.Event()
+
+        def slow_check():
+            inside.set()
+            release.wait(10)
+            return True  # the owner is gone, as far as the check can tell
+
+        watcher = lease._end_when(slow_check, 0.01, acted.set, "race-test")
+        self.assertTrue(inside.wait(10), "the watcher never started its check")
+        watcher.stop()  # the work under the lease is over, while the check is still running
+        release.set()
+        watcher.join(10)
+        self.assertFalse(watcher.is_alive())
+        self.assertFalse(acted.is_set(), "a stopped watcher acted")
+
+    def test_a_watcher_that_was_not_stopped_does_act(self):
+        import threading
+        acted = threading.Event()
+        watcher = lease._end_when(lambda: True, 0.01, acted.set, "acts-test")
+        self.assertTrue(acted.wait(10))
+        watcher.join(10)
+
     def test_it_is_left_alone_while_the_run_lives(self):
         parent, child = self.start_chain(keep_parent_alive=True)
         time.sleep(1.5)
