@@ -482,6 +482,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
     # Return parsed output dictionary so callers can inspect what was built
     final_parsed = parsed_output if isinstance(parsed_output, dict) else {}
     final_parsed["_test_execution"] = job.get("_test_execution") or {}
+    final_parsed["_verified_case_ids"] = job.get("_verified_case_ids") or []
         
     return build_ok, test_ok, summary_file, final_parsed
 

@@ -12,6 +12,7 @@ Check:
 - state ownership, concurrency, and lifecycle hazards relevant to this stack
 - security: untrusted input, secrets, permissions, injection
 - tests: new behavior is covered, the tests would fail without the change, and none were deleted or weakened to make them pass. Flag as a Blocker any test that only reads source/shader text and asserts substrings/regexes without executing behavior, or any `test_command` override that hides the configured test suite
+- test evidence: check relevant failure, recovery, concurrency and boundary cases for the affected behavior and its dependencies. For a production bug, look for a representative sanitized reproducer and a retained regression test when the evidence is available. Check whether required checks actually ran and passed; an unrelated passing test or an unexplained skip does not establish the affected outcome.
 - documentation: when user-facing behavior, APIs, CLI commands, configuration, or workflows changed, verify that relevant repository documentation (`README.md`, `docs/`) was updated to match
 - architecture drift: it follows existing patterns and reuses existing helpers instead of duplicating them
 - unneeded code: search the repository for each new helper, class or dependency before accepting it, and say what to delete, wire up or reuse instead. Classify by consequence, not by indicator:

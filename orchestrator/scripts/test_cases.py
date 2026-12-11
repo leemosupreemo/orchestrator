@@ -10,7 +10,7 @@ never conflict and cases are reviewed in the job's PR.
 
 A case is *covered* when its id appears in a test file (the builder puts it in
 a comment on the test that implements it); that marker, not anything the model
-says, is the source of truth. Cases of type `manual` are checks a person runs
+says, is the source of truth. Cases with method `manual` are checks a person runs
 on a device and are reported separately.
 
     orchestrator testcases list [--area A] [--status covered|planned|unassigned|manual] [--json]
@@ -18,7 +18,7 @@ on a device and are reported separately.
     orchestrator testcases check <job.json>     # exit 1 if an automated case has no test
     orchestrator testcases manual [--area A]    # printable manual checklist
 
-This module has no orchestrator imports so the web UI can use it directly.
+The web UI also uses this module directly.
 """
 from __future__ import annotations
 
@@ -32,14 +32,16 @@ from pathlib import Path
 from typing import Any, Iterable
 
 DEFAULT_LIBRARY = "docs/test-cases"
-# The eight standard kinds of test case. Usability and user-acceptance are judged by a person, so they are checked by
-# hand; the other six need an automated test.
+# The eight legacy categories. Older cases without a method keep their historical defaults.
 CASE_TYPES = ("functionality", "user-interface", "performance", "integration", "usability", "database", "security",
               "user-acceptance")
 CASE_TYPE_LABELS = {"functionality": "Functionality", "user-interface": "User interface", "performance": "Performance",
                     "integration": "Integration", "usability": "Usability", "database": "Database",
                     "security": "Security", "user-acceptance": "User acceptance"}
 MANUAL_TYPES = ("usability", "user-acceptance")
+CASE_SCOPES = ("unit", "integration", "end-to-end", "system")
+CASE_PURPOSES = ("functional", "regression", "contract", "recovery", "concurrency", "security", "accessibility", "performance", "acceptance")
+CASE_METHODS = ("automated", "manual")
 # Older libraries and planners used unit/integration/ui/manual; these still read correctly.
 _TYPE_ALIASES = {
     "unit": "functionality", "functional": "functionality", "feature": "functionality", "regression": "functionality",
@@ -90,7 +92,39 @@ def normalize_type(value: Any) -> str:
 
 def is_manual(case: dict[str, Any]) -> bool:
     """Checked by a person rather than by an automated test."""
+    if "method" in case:
+        return _text(case.get("method")).lower() == "manual"
     return normalize_type(case.get("type")) in MANUAL_TYPES
+
+
+def case_dimensions(case: dict[str, Any]) -> dict[str, str]:
+    """Keep explicit dimensions; infer legacy cases from their original type without changing their category."""
+    original = re.sub(r"[\s_]+", "-", _text(case.get("type")).lower())
+    category = normalize_type(original)
+    scope = {"unit": "unit", "integration": "integration", "e2e": "end-to-end",
+             "end-to-end": "end-to-end"}.get(original, "integration" if category == "integration" else
+                                                "system" if category in MANUAL_TYPES else "unit")
+    purpose = {"regression": "regression", "accessibility": "accessibility", "security": "security",
+               "performance": "performance", "user-acceptance": "acceptance", "acceptance": "acceptance"}.get(
+                   original, {"security": "security", "performance": "performance", "user-acceptance": "acceptance"}.get(category, "functional"))
+    defaults = {"scope": scope, "purpose": purpose, "method": "manual" if category in MANUAL_TYPES else "automated"}
+    for key, valid in (("scope", CASE_SCOPES), ("purpose", CASE_PURPOSES), ("method", CASE_METHODS)):
+        if key in case:
+            value = _text(case[key]).lower()
+            if value not in valid:
+                raise TestCaseError(f"{key} must be one of {', '.join(valid)}")
+            defaults[key] = value
+    return defaults
+
+
+def validate_case_checks(case: dict[str, Any], dimensions: dict[str, str]) -> None:
+    checks = case.get("checks", [])
+    if not isinstance(checks, list) or not all(isinstance(name, str) and name.strip() for name in checks):
+        raise TestCaseError("checks must be a list of configured test command names")
+    assigned = case.get("tests")
+    if checks and (dimensions["method"] != "automated" or not isinstance(assigned, list)
+                   or not assigned or not all(isinstance(test, str) and test.strip() for test in assigned)):
+        raise TestCaseError("cases with checks need an automated method and assigned tests")
 
 
 def slug(area: str) -> str:
@@ -121,6 +155,8 @@ def normalize_cases(raw: Any, issue_number: Any, source_job: str | None = None,
         if not title or not expected:
             raise TestCaseError("each test case needs a title and an expected result")
         case_type = normalize_type(item.get("type"))
+        dimensions = case_dimensions(item)
+        validate_case_checks(item, dimensions)
         priority = _text(item.get("priority")).lower()
         case_id = _text(item.get("id"))
         if not case_id.startswith(prefix):
@@ -132,13 +168,15 @@ def normalize_cases(raw: Any, issue_number: Any, source_job: str | None = None,
             "area": _text(item.get("area")) or "General",
             "title": title,
             "type": case_type,
+            **dimensions,
             "priority": priority if priority in PRIORITIES else "medium",
             "preconditions": _list(item.get("preconditions")),
             "steps": _list(item.get("steps")),
             "expected": expected,
             "covers": _list(item.get("covers")),
+            **({"checks": _list(item["checks"])} if "checks" in item else {}),
             # Unit/integration test(s) or test group (suite, test plan) that cover this case.
-            "tests": _list(item.get("tests")) if case_type not in MANUAL_TYPES else [],
+            "tests": _list(item.get("tests")) if dimensions["method"] == "automated" else [],
             "task": task if isinstance(task, int) and task > 0 else None,
             "source_job": source_job or item.get("source_job"),
             "created": item.get("created") or now,
@@ -227,7 +265,7 @@ def plan_problems(plan: dict[str, Any]) -> list[str]:
         problems.append("These automated test cases have no `tests` assigned (name the suite, test, or test plan "
                         "that will cover each one):\n" + "\n".join(f"- {t}" for t in unassigned))
     if all(is_manual(c) for c in raw if isinstance(c, dict)):
-        problems.append("Every test case is usability or user-acceptance (checked by hand); at least the core "
+        problems.append("Every test case is manual (including legacy usability or user-acceptance cases); at least the core "
                         "behaviour must have an automated case, such as functionality or integration.")
     return problems
 
@@ -266,6 +304,7 @@ def load_library(root: Path) -> list[dict[str, Any]]:
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(case, dict) and case.get("id"):
+            case.update(case_dimensions(case))
             case["type"] = normalize_type(case.get("type"))
             case["_file"] = str(path.relative_to(root))
             cases.append(case)
@@ -274,18 +313,19 @@ def load_library(root: Path) -> list[dict[str, Any]]:
 
 def write_cases(root: Path, cases: list[dict[str, Any]]) -> list[Path]:
     """Writes each case to its own file, removing a stale copy if its area moved."""
+    from orchestrator import private_files
     existing = {c["id"]: root / c["_file"] for c in load_library(root)}
     written = []
     for case in cases:
         path = case_path(root, case)
         old = existing.get(case["id"])
-        if old and old != path and old.exists():
-            old.unlink()
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {k: v for k, v in case.items() if not k.startswith("_")}
         text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
         if not path.exists() or path.read_text(encoding="utf-8") != text:
-            path.write_text(text, encoding="utf-8")
+            private_files.write_text(path, text)
+        if old and old != path and old.exists():
+            old.unlink()
         written.append(path)
     readme = library_dir(root) / "README.md"
     if not readme.exists():
@@ -301,7 +341,6 @@ def create_or_update_library_case(root: Path, case_data: dict[str, Any], is_new:
     if not title or not expected:
         raise TestCaseError("Each test case needs a title and an expected result.")
     area = _text(case_data.get("area")) or "General"
-    case_type = normalize_type(case_data.get("type"))
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     case_id = _text(case_data.get("id"))
@@ -312,6 +351,8 @@ def create_or_update_library_case(root: Path, case_data: dict[str, Any], is_new:
         case_id = f"TC-0-{next_num:02d}"
 
     old_case = next((c for c in existing if c.get("id") == case_id), None)
+    case_type = normalize_type(case_data.get("type") if "type" in case_data else (old_case or {}).get("type"))
+    dimensions = case_dimensions({**(old_case or {}), **case_data})
     # The form only asks for title, type, preconditions, steps and expected result; keep what it doesn't show.
     priority = _text(case_data.get("priority") or (old_case or {}).get("priority")).lower()
     priority = priority if priority in PRIORITIES else "medium"
@@ -320,20 +361,24 @@ def create_or_update_library_case(root: Path, case_data: dict[str, Any], is_new:
     created = (old_case or {}).get("created") or now
 
     cleaned = {
+        **{key: value for key, value in (old_case or {}).items() if not key.startswith("_")},
         "id": case_id,
         "area": area,
         "title": title,
         "type": case_type,
+        **dimensions,
         "priority": priority,
-        "preconditions": _list(case_data.get("preconditions")),
-        "steps": _list(case_data.get("steps")),
+        "preconditions": _list(case_data["preconditions"] if "preconditions" in case_data else (old_case or {}).get("preconditions")),
+        "steps": _list(case_data["steps"] if "steps" in case_data else (old_case or {}).get("steps")),
         "expected": expected,
         "covers": _list(case_data["covers"] if "covers" in case_data else (old_case or {}).get("covers")),
+        **({"checks": _list(case_data["checks"])} if "checks" in case_data else {}),
         "tests": (_list(case_data["tests"] if "tests" in case_data else (old_case or {}).get("tests"))
-                  if case_type not in MANUAL_TYPES else []),
+                  if dimensions["method"] == "automated" else []),
         "created": created,
         "updated": now,
     }
+    validate_case_checks(cleaned, dimensions)
     write_cases(root, [cleaned])
     return cleaned
 
@@ -502,7 +547,7 @@ def job_cases(job: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for c in (job.get("plan") or {}).get("test_cases") or []:
         if isinstance(c, dict) and c.get("id") and _text(c.get("title")) and _text(c.get("expected")):
-            entry = dict(c, type=normalize_type(c.get("type")), area=_text(c.get("area")) or "General")
+            entry = dict(c, **case_dimensions(c), type=normalize_type(c.get("type")), area=_text(c.get("area")) or "General")
             if source_job and not entry.get("source_job"):
                 entry["source_job"] = source_job
             out.append(entry)
@@ -577,12 +622,16 @@ TEST_CASE_SCHEMA = """  "test_cases": [
       "area": "string (feature area, e.g. Lobby, Checkout; reuse an existing area name when one fits)",
       "title": "string (what are you testing? short and action-oriented, e.g. \"Log in with valid password\")",
       "type": "functionality|user-interface|performance|integration|usability|database|security|user-acceptance",
+      "scope": "unit|integration|end-to-end|system",
+      "purpose": "functional|regression|contract|recovery|concurrency|security|accessibility|performance|acceptance",
+      "method": "automated|manual",
       "priority": "high|medium|low",
       "preconditions": ["string (what is needed before starting, e.g. \"User has an active account\")"],
       "steps": ["string (the exact actions, one per item, in order, e.g. \"Enter email\", \"Enter password\", \"Click submit\")"],
       "expected": "string (what should happen at the end, e.g. \"The dashboard loads\")",
       "covers": ["string (the acceptance criterion text this case verifies, copied verbatim)"],
-      "tests": ["string (REQUIRED unless usability or user-acceptance: the unit/integration test or test group that covers it — a suite like LobbyRejoinTests, a test like LobbyRejoinTests/testKeepsSeat, or a test plan like Multiplayer; existing or to be written, following the project's naming)"],
+      "checks": ["OPTIONAL: names of existing required per-job test commands that must pass for this case"],
+      "tests": ["string (REQUIRED for automated cases: existing or planned test, suite, or test plan in this project)"],
       "task": "integer (OPTIONAL, feature plans only: 1-based number of the task that implements it)"
     }
   ]"""
@@ -596,26 +645,38 @@ Rules:
 - Every acceptance criterion must be covered by at least one case; put the criterion's exact text in `covers`.
 - Cover the happy path, edge cases (empty, limits, timing, concurrency) and failure/error paths. For a bug, include a
   regression case that fails before the fix and passes after.
+- Select cases proportionally to the affected behavior, shared callers, dependencies, existing tests and risk. For persistent
+  multiplayer state, consider duplicate and concurrent actions, disconnect and recovery, consistency across clients, and
+  existing gameplay regressions. Include only applicable cases and reuse the project's test framework and existing coverage.
+- Preserve enduring product invariants already stated in the product requirements or test library; cover affected invariants
+  with existing or new cases. Treat real incident diagnostics as evidence for a sanitized regression reproducer when available.
 - Every case has exactly one `type`, one of these eight standard categories:
   `functionality` (the feature does what it should), `user-interface` (screens, layout, controls),
   `performance` (speed, load, resource use), `integration` (parts or services working together),
-  `usability` (ease of use; checked by a person), `database` (stored data, queries, migrations),
-  `security` (access control, input handling, secrets) and `user-acceptance` (the user's own sign-off; checked by
-  a person). Choose the category that best fits; cover the categories that matter for this change.
+  `usability` (ease of use), `database` (stored data, queries, migrations),
+  `security` (access control, input handling, secrets) and `user-acceptance` (the user's acceptance).
+  Choose the category that best fits; cover the categories that matter for this change.
 - Each case is written as four plain things: a short, action-oriented `title`; `preconditions` (what is needed
   before starting); numbered-in-order `steps` (the exact actions); and the `expected` result. Nothing else is needed
   to read it.
-- Only `usability` and `user-acceptance` cases are checked by hand; give them clear steps. Every other category
-  must be tied to real automated tests via `tests`: reuse an existing suite or test when it already covers the
+- Separately record `scope` (unit, integration, end-to-end, system), `purpose` (what risk the case addresses), and
+  `method` (automated or manual). The legacy `type` is a category, not the execution method. Automate usability and
+  accessibility checks when practical; reserve manual checks for observations that need a person. Give manual cases clear
+  steps. Every automated case must be tied to real tests via `tests`: reuse an existing suite or test when it already covers the
   behaviour, otherwise name the new test the builder should write (in the suite it belongs to).
+- If an existing required per-job command produces a JUnit or TRX report for a case, name it in `checks` and assign
+  the qualified test (suite and method) or suite reported there in `tests`. Do not invent command names or require new
+  configuration to create a job.
 - Keep cases concrete and independently checkable; the builder implements or extends the assigned tests.
 - Plans without adequate test cases are sent back to you.
 """
 
 VERIFIER_INSTRUCTIONS = """
 ### TEST CASE REVIEW
-The plan's `test_cases` define what will be tested. Check that they cover every acceptance criterion, include edge and
-failure cases, are realistic for this codebase's test setup, and aren't usability or user-acceptance when they could be automated, and use the standard categories
+The plan's `test_cases` define what will be tested. Check that they cover every acceptance criterion, consider affected
+behavior, dependencies, existing coverage and material risks (including state consistency, concurrency and recovery when
+applicable), include edge and failure cases, and use appropriate scope, purpose and execution method. Prefer existing
+frameworks and automate usability or accessibility when practical. They must use the standard categories
 (functionality, user-interface, performance, integration, usability, database, security, user-acceptance). Raise
 `concerns` (with the missing cases in `suggested_additions`) when coverage is inadequate.
 """
@@ -626,10 +687,14 @@ def prompt_block(cases: list[dict[str, Any]]) -> str:
     if not cases:
         return ""
     lines = ["Test cases to implement (from the test case library):",
-             "Write an automated test for every case that isn't usability or user-acceptance, and put its id in a comment on that test "
-             "(e.g. `// TC-141-01` or `# TC-141-01`). The orchestrator checks for these ids after the build.", ""]
+             "Write an automated test for every automated case, and put its id in a comment on that test "
+             "(e.g. `// TC-141-01` or `# TC-141-01`). The orchestrator checks for these ids after the build.",
+             "Exercise observable behavior through existing production paths; simulate external dependencies at their boundaries. "
+             "For a reported production failure, retain a sanitized, representative reproducer when the available evidence permits. "
+             "Preserve approved requirements and existing regression tests.", ""]
     for c in cases:
-        lines.append(f"- {c['id']} [{c['type']}, {c['priority']}] {c['title']}")
+        dimensions = case_dimensions(c)
+        lines.append(f"- {c['id']} [{c['type']}, {c['priority']}; {dimensions['scope']}, {dimensions['purpose']}, {dimensions['method']}] {c['title']}")
         if c.get("preconditions"):
             lines.append(f"  Given: {'; '.join(c['preconditions'])}")
         if c.get("steps"):

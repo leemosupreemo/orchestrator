@@ -95,6 +95,7 @@ class CommitOnlyResumeTests(unittest.TestCase):
              mock.patch.object(worker, "PROJECT_CONFIG", config), mock.patch.object(worker, "OUTPUT_DIR", tmp / "out"), \
              mock.patch.object(worker, "prepare_git_branch", side_effect=AssertionError("a checkout would throw the work away")), \
              mock.patch.object(worker, "run_builder", side_effect=AssertionError("the builder ran again")), \
+             mock.patch.object(worker, "already_verified", return_value=True), \
              mock.patch.object(worker, "update_issue_status"), mock.patch.object(worker, "gh_comment"), \
              mock.patch.object(worker, "send_notifications"), mock.patch.object(worker, "refresh_yolo", return_value=False), \
              mock.patch.object(worker, "StatusBar"), mock.patch.object(worker, "print_phase", side_effect=phase), \

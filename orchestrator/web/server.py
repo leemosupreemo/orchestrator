@@ -3328,6 +3328,7 @@ def test_case_view(root: Path, cases: list[dict[str, Any]], due_ids: set[str] | 
     for c in cases:
         c_cov = cov[c["id"]]
         rows.append({"id": c["id"], "area": c.get("area") or "General", "title": c.get("title", ""), "type": test_case_lib.normalize_type(c.get("type")),
+                     **test_case_lib.case_dimensions(c), "checks": c.get("checks") or [],
                      "priority": c.get("priority", "medium"), "preconditions": c.get("preconditions") or [], "steps": c.get("steps") or [],
                      "expected": c.get("expected", ""), "covers": c.get("covers") or [], "task": c.get("task"),
                      "status": c_cov["status"], "found_in": c_cov["tests"], "assigned": c_cov["assigned"],

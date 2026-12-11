@@ -113,11 +113,11 @@ class WorkerProbeTests(unittest.TestCase):
                 barrier = Barrier(2, timeout=5)
                 local_checks = []
 
-                def local(command, root):
+                def local(command, root, **kwargs):
                     local_checks.append(command.name)
                     if command.name == "first":
                         barrier.wait()
-                    return local_runner(command, root)
+                    return local_runner(command, root, **kwargs)
 
                 def remote(path, machine, allowed, *, key, request, **kwargs):
                     barrier.wait()

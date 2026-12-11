@@ -51,6 +51,32 @@ def parse_dotnet_output(text: str) -> dict[str, Any] | None:
     return result
 
 
+def parse_python_output(text: str) -> dict[str, Any] | None:
+    """Read unittest or pytest's final summary, including skipped and expected-failure tests."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+    pytest_summaries = re.findall(r"(?m)^=+\s*(.*?)\s+in\s+[\d.]+s(?:\s*\([^\n]*\))?\s*=+\s*$", text)
+    for summary in reversed(pytest_summaries):
+        counts = {name: int(value) for value, name in re.findall(r"\b(\d+)\s+(passed|failed|error|errors|skipped|xfailed|xpassed)\b", summary)}
+        if counts:
+            result = _empty()
+            result["passed_count"] = counts.get("passed", 0)
+            result["failed_count"] = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
+            result["skipped_count"] = counts.get("skipped", 0) + counts.get("xfailed", 0) + counts.get("xpassed", 0)
+            result["total_run"] = result["passed_count"] + result["failed_count"] + result["skipped_count"]
+            return result
+    matches = list(re.finditer(r"(?m)^Ran (\d+) tests? in [\d.]+s\s*\n\s*(OK|FAILED)(?:\s*\(([^\n]*)\))?", text))
+    if not matches:
+        return None
+    match = matches[-1]
+    parts = {name: int(value) for name, value in re.findall(r"(failures|errors|skipped|expected failures|unexpected successes)=(\d+)", match.group(3) or "")}
+    result = _empty()
+    result["total_run"] = int(match.group(1))
+    result["failed_count"] = parts.get("failures", 0) + parts.get("errors", 0) + parts.get("unexpected successes", 0)
+    result["skipped_count"] = parts.get("skipped", 0) + parts.get("expected failures", 0)
+    result["passed_count"] = max(0, result["total_run"] - result["failed_count"] - result["skipped_count"])
+    return result
+
+
 def _parse_xml(text: str) -> ET.Element | None:
     if "<!DOCTYPE" in text[:2000].upper() or "<!ENTITY" in text.upper():
         return None  # runners don't write these, and entity expansion is how XML files get abused
@@ -70,6 +96,7 @@ def parse_trx(text: str) -> dict[str, Any] | None:
     if root is None or _local(root.tag) != "TestRun":
         return None
     result = _empty()
+    result["passed_tests"] = []
     for node in root.iter():
         if _local(node.tag) != "UnitTestResult":
             continue
@@ -77,6 +104,8 @@ def parse_trx(text: str) -> dict[str, Any] | None:
         result["total_run"] += 1
         if outcome == "Passed":
             result["passed_count"] += 1
+            if name := node.get("testName", "").strip():
+                result["passed_tests"].append(name)
         elif outcome in ("NotExecuted", "Inconclusive", "Pending"):
             result["skipped_count"] += 1
         else:
@@ -91,6 +120,7 @@ def parse_junit(text: str) -> dict[str, Any] | None:
     if root is None or _local(root.tag) not in ("testsuite", "testsuites"):
         return None
     result = _empty()
+    result["passed_tests"] = []
     for case in (n for n in root.iter() if _local(n.tag) == "testcase"):
         children = {_local(c.tag) for c in case}
         result["total_run"] += 1
@@ -102,6 +132,9 @@ def parse_junit(text: str) -> dict[str, Any] | None:
             result["skipped_count"] += 1
         else:
             result["passed_count"] += 1
+            name = f'{case.get("classname", "")}.{case.get("name", "")}'.strip(".")
+            if name:
+                result["passed_tests"].append(name)
     return result
 
 
@@ -118,25 +151,51 @@ def parse_file(path: Path) -> dict[str, Any] | None:
 
 def combine(results: list[dict[str, Any]]) -> dict[str, Any]:
     total = _empty()
+    if results and all(isinstance(r.get("passed_tests"), list) for r in results):
+        total["passed_tests"] = []
     for r in results:
         for key in ("total_run", "passed_count", "failed_count", "skipped_count"):
             total[key] += r.get(key, 0)
         for name in r.get("failing_tests", []):
             if name not in total["failing_tests"] and len(total["failing_tests"]) < FAILING_NAMES_KEPT:
                 total["failing_tests"].append(name)
+        if "passed_tests" in total:
+            total["passed_tests"].extend(r["passed_tests"])
     return total
 
 
-def read_results(root: Path, pattern: str) -> dict[str, Any] | None:
-    """The combined counts of every results file matching `pattern` (a path or glob inside `root`). Every match
-    counts, old ones too, so point it at a folder the command clears. None when nothing matched or was readable."""
+def result_snapshot(root: Path, pattern: str) -> dict[str, tuple[int, int, int, int]]:
+    """Capture existing result-file identities without changing or deleting project files."""
+    root = root.resolve()
+    found = {}
+    for path in root.glob(pattern):
+        try:
+            if path.resolve().is_relative_to(root) and path.is_file():
+                stat = path.stat()
+                found[str(path)] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        except OSError:
+            continue
+    return found
+
+
+def read_results(root: Path, pattern: str, *, previous: dict[str, tuple[int, int, int, int]] | None = None) -> dict[str, Any] | None:
+    """Combine matching reports inside `root`. With `previous`, require reports produced or changed since that snapshot;
+    otherwise old matches also count. None when no applicable report is readable."""
     root = root.resolve()
     parsed = []
     for path in sorted(root.glob(pattern)):
         try:
             inside = path.resolve().is_relative_to(root)
+            if previous is not None and inside and path.is_file():
+                stat = path.stat()
+                if previous.get(str(path)) == (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns):
+                    continue
         except (OSError, ValueError):
             inside = False
-        if inside and path.is_file() and (one := parse_file(path)):
-            parsed.append(one)
+        if inside and path.is_file():
+            one = parse_file(path)
+            if one is not None:
+                parsed.append(one)
+            elif previous is not None:
+                return None  # every newly produced required report must be readable
     return combine(parsed) if parsed else None

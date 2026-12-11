@@ -10,6 +10,18 @@ from orchestrator.scripts import test_cases as tc
 
 
 class TestCaseLibraryTests(unittest.TestCase):
+    def test_library_edit_preserves_existing_dimensions_and_bindings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = tc.normalize_cases([{"title": "Keyboard", "type": "usability", "method": "automated",
+                                        "scope": "end-to-end", "purpose": "accessibility", "checks": ["a11y"],
+                                        "tests": ["KeyboardTests/test_tab"], "expected": "Usable", "task": 1}], 7)[0]
+            tc.write_cases(root, [case])
+            updated = tc.create_or_update_library_case(root, {"id": case["id"], "title": "Keyboard updated", "expected": "Works"})
+            self.assertEqual((updated["type"], updated["method"], updated["scope"], updated["purpose"]),
+                             ("usability", "automated", "end-to-end", "accessibility"))
+            self.assertEqual((updated["checks"], updated["tests"], updated["task"]), (["a11y"], ["KeyboardTests/test_tab"], 1))
+
     def test_plan_problems_enforces_automated_tests(self):
         # Functionality case lacking tests
         plan_bad = {
@@ -37,7 +49,7 @@ class TestCaseLibraryTests(unittest.TestCase):
             ]
         }
         problems_manual = tc.plan_problems(plan_all_manual)
-        self.assertTrue(any("Every test case is usability or user-acceptance" in p for p in problems_manual))
+        self.assertTrue(any("Every test case is manual" in p for p in problems_manual))
 
         # Valid mix with automated tests
         plan_good = {

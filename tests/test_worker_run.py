@@ -466,9 +466,24 @@ class WorkerRunTests(unittest.TestCase):
              patch.object(worker, 'already_verified', return_value=True) as verified:
             worker.execute_job(path)
             job = worker.read_json(path)
-            verified.assert_called_once_with('job-1', worker.ROOT)
+            self.assertEqual(verified.call_args.args[:2], ('job-1', worker.ROOT))
+            self.assertEqual(verified.call_args.args[2]['job_id'], 'job-1')
             calls['run_build_and_tests'].assert_not_called()
             self.assertEqual(job['final_verification']['result'], 'reused')
+
+    def test_saved_uncommitted_work_is_not_committed_when_current_checks_fail(self):
+        saved = {'type': 'quick', 'status': 'human-needed', 'branch': 'work',
+                 'passed_uncommitted': {'files': ['app.py']}, 'ai_modified_files': ['app.py']}
+        with self.pipeline(saved, states=[{'modified': ['app.py'], 'untracked': []}] * 10) as (path, calls), \
+             patch.object(worker, 'commit_pending_branch', return_value=('work', 'main')), \
+             patch.object(worker, 'already_verified', return_value=False), \
+             patch.object(worker, 'commit_job_files') as commit:
+            calls['run_build_and_tests'].return_value = (True, False)
+            worker.execute_job(path, resume=True)
+            calls['run_builder'].assert_not_called()
+            calls['run_build_and_tests'].assert_called_once()
+            commit.assert_not_called()
+            self.assertNotEqual(worker.read_json(path).get('status'), 'review-needed')
 
     def test_a_single_task_plan_needs_no_extra_check(self):
         with self.pipeline(self.feature_job(), results=[self.PATCHED], states=self.EDITED) as (path, calls), \
@@ -610,6 +625,19 @@ class WorkerRunTests(unittest.TestCase):
                 else:  # a real failure: that is what a fix attempt is for
                     self.assertEqual((job['completed_task_indices'], job['status']), ([], 'debugging'))
                     calls['debug'].assert_called_once_with(path)
+
+    def test_report_backed_task_can_defer_full_suite_only_until_integrated_check(self):
+        task = {"title": "Update display label", "description": "Change visible text", "likely_files": ["view.py"]}
+        case = {"id": "TC-1-01", "type": "functionality", "checks": ["ui"], "tests": ["ViewTests/test_label"]}
+        task_job = {"plan": {"test_cases": [case]}}
+        output = {"_test_execution": {"command": "pytest tests/test_view.py", "full_suite": False},
+                  "_verified_case_ids": ["TC-1-01"]}
+        with patch.object(worker, "PROJECT_CONFIG", SimpleNamespace(test_command="pytest")):
+            self.assertFalse(worker.needs_project_tests(output, task_job, task, integrated_check=True))
+            self.assertTrue(worker.needs_project_tests(output, task_job, task, integrated_check=False))
+            self.assertTrue(worker.needs_project_tests({**output, "_verified_case_ids": []}, task_job, task, integrated_check=True))
+            self.assertTrue(worker.needs_project_tests(output, task_job, {"title": "Change authentication permissions"}, integrated_check=True))
+            self.assertTrue(worker.needs_project_tests(output, {"plan": {"test_cases": []}}, task, integrated_check=True))
 
     def test_a_fix_attempt_that_passes_the_projects_tests_is_recorded_as_passing(self):
         feature = {**self.feature_job(), 'status': 'debugging', 'iteration': 1, 'debug_history': [{'result': 'pending'}]}

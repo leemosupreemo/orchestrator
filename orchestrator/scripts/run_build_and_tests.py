@@ -215,6 +215,42 @@ NO_TESTS_NEEDED = {"n/a", "none", "no tests", "no specific tests", "skipped", "v
 VERIFIED_FILE = "verified.json"
 
 
+def verification_requirements(root: Path, job: dict | None = None) -> dict | None:
+    """The checks and planned outcomes that make evidence applicable; invalid configuration cannot be reused."""
+    import hashlib
+    from dataclasses import asdict
+    from orchestrator import test_commands
+
+    commands, errors = test_commands.from_config(PROJECT_CONFIG)
+    if errors:
+        return None
+    config_file = root / ".orchestrator" / "project.json"
+    try:
+        config_hash = hashlib.sha256(config_file.read_bytes()).hexdigest() if config_file.exists() else None
+    except OSError:
+        return None
+    plan = (job or {}).get("plan") or {}
+    if not isinstance(plan, dict):
+        return None
+    cases = plan.get("test_cases") or []
+    tasks = plan.get("tasks") or []
+    if (not isinstance(cases, list) or not isinstance(tasks, list)
+            or any(not isinstance(case, dict) for case in cases)
+            or any(not isinstance(task, dict) for task in tasks)):
+        return None
+    return {
+        "config_hash": config_hash,
+        "build_command": getattr(PROJECT_CONFIG, "build_command", None),
+        "test_command": getattr(PROJECT_CONFIG, "test_command", None),
+        "verification_mode": getattr(PROJECT_CONFIG, "verification_mode", "off"),
+        "intent_baseline": (job or {}).get("intent_baseline") or {},
+        "checks": [{**asdict(command), "requires": list(command.requires)} for command in commands if command.tier == "per-job"],
+        "acceptance_criteria": plan.get("acceptance_criteria") or [],
+        "task_criteria": [task.get("acceptance_criteria") or [] for task in tasks if isinstance(task, dict)],
+        "test_cases": cases,
+    }
+
+
 def verified_code(root: Path) -> dict | None:
     """The exact code in `root` now: its commit and a fingerprint of every uncommitted change. None when git can't say."""
     from orchestrator import builder_check
@@ -225,28 +261,56 @@ def verified_code(root: Path) -> dict | None:
     return {"head": head.stdout.strip(), "changes": fingerprint}
 
 
-def record_verified(owner: str, root: Path) -> None:
+def record_verified(owner: str, root: Path, job: dict | None = None, *, generation: str | None = None) -> None:
     """The build and the project's own full tests (and its extra checks) just passed on this exact code: keep that as
     evidence, so a final check of the same code doesn't run them again (compute placement design, "Final verification")."""
     code = verified_code(root)
-    if code:
-        write_text(OUTPUT_DIR / owner / VERIFIED_FILE, json.dumps({**code, "at": time.time()}))
+    requirements = verification_requirements(root, job)
+    raw_results = (job or {}).get("_extra_test_results")
+    results = raw_results if isinstance(raw_results, list) else []
+    passed_checks = sorted({result["name"] for result in results
+                            if isinstance(result, dict) and result.get("status") == "passed" and isinstance(result.get("name"), str)})
+    required = ({check["name"] for check in requirements["checks"]
+                 if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
+                if requirements is not None else set())
+    if code and requirements is not None and required <= set(passed_checks):
+        from orchestrator import private_files
+        evidence = {**code, "requirements": requirements, "passed_checks": passed_checks, "at": time.time()}
+        path = OUTPUT_DIR / owner / VERIFIED_FILE
+        if generation is None:
+            private_files.write_json(path, evidence)
+        else:
+            private_files.update_json(path, lambda current: evidence if current.get("generation") == generation else None)
 
 
-def already_verified(owner: str, root: Path) -> bool:
+def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
     """Whether the evidence on file is for exactly the code in `root` now."""
     try:
         evidence = json.loads((OUTPUT_DIR / owner / VERIFIED_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     code = verified_code(root)
-    return bool(code) and isinstance(evidence, dict) and all(evidence.get(k) == v for k, v in code.items())
+    requirements = verification_requirements(root, job)
+    required = ({check["name"] for check in requirements["checks"]
+                 if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
+                if requirements is not None else set())
+    return (bool(code) and requirements is not None and isinstance(evidence, dict)
+            and evidence.get("requirements") == requirements and isinstance(evidence.get("passed_checks"), list)
+            and all(isinstance(name, str) for name in evidence["passed_checks"])
+            and required <= set(evidence["passed_checks"]) and all(evidence.get(k) == v for k, v in code.items()))
 
 
 def run_build_and_tests(
     job: dict, summary_file: Path, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
 ) -> tuple[bool, bool]:
     """Build and run the project's tests: the main `test_command`, then the extra `test_commands` once it passes."""
+    from uuid import uuid4
+    from orchestrator import private_files
+    owner = job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or ""))
+    generation = uuid4().hex if owner else None
+    if generation:
+        private_files.update_json(OUTPUT_DIR / owner / VERIFIED_FILE,
+                                  lambda _current: {"generation": generation, "state": "running"})
     build_ok, test_ok = _build_and_tests(job, summary_file, job_owned=job_owned, is_current=is_current)
     execution = job.get("_test_execution") or {}
     # Only the project's own full tests count, or the build alone in a project with no test command.
@@ -254,9 +318,8 @@ def run_build_and_tests(
         (execution.get("full_suite") or (not execution and not extract_commands()[1]))
         and not execution.get("empty_tests")
     )
-    owner = job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or ""))
     if build_ok and test_ok and complete and owner:
-        record_verified(owner, ROOT)
+        record_verified(owner, ROOT, job, generation=generation)
     return build_ok, test_ok
 
 
@@ -270,27 +333,65 @@ def _build_and_tests(
     build_ok, test_ok = run_main_build_and_tests(job, summary_file)
     if not (build_ok and test_ok):
         return build_ok, test_ok
-    if (getattr(PROJECT_CONFIG, "verification_mode", "off") != "assist"
-            and (job.get("test_command_override") or "").strip().lower() in NO_TESTS_NEEDED):
-        return build_ok, test_ok  # the job said no tests apply; extra suites are no exception
-    return build_ok, run_extra_test_commands(job, job_owned=job_owned, is_current=is_current)
+    from test_cases import is_manual
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
+    if not extract_commands()[1] and any(isinstance(case, dict) and not is_manual(case) and not case.get("checks") for case in cases):
+        message = "Planned automated cases need a project test command or named required checks; no verification was run."
+        print(f"      - {message}")
+        write_text(OUTPUT_DIR / job["job_id"] / "test.log", message + "\n")
+        return build_ok, False
+    no_tests = (job.get("test_command_override") or "").strip().lower() in NO_TESTS_NEEDED
+    return build_ok, run_extra_test_commands(job, job_owned=job_owned, is_current=is_current,
+                                             required_only=no_tests and getattr(PROJECT_CONFIG, "verification_mode", "off") != "assist")
 
 
 def run_extra_test_commands(
-    job: dict, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
+    job: dict, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None, required_only: bool = False,
 ) -> bool:
     """Run the per-job `test_commands` (and `backend_test_command`). Blocked ones are reported and don't fail the job."""
     from orchestrator import test_commands
+    from test_cases import is_manual
     commands, errors = test_commands.from_config(PROJECT_CONFIG)
+    job["_extra_test_results"] = []
+    job["_verified_case_ids"] = []
+    plan = job.get("plan") or {}
+    if not isinstance(plan, dict):
+        errors.append("The job's plan is malformed.")
+        plan = {}
+    cases = plan.get("test_cases") or []
+    if not isinstance(cases, list):
+        errors.append("The job's test cases are malformed.")
+        cases = []
+    configured = {command.name: command for command in commands}
+    for case in cases:
+        if not isinstance(case, dict):
+            errors.append("The job has a malformed test case.")
+            continue
+        checks = case.get("checks", [])
+        if not isinstance(checks, list) or not all(isinstance(name, str) and name.strip() for name in checks):
+            errors.append(f"Test case {case.get('id') or case.get('title') or '?'} has malformed required checks.")
+            continue
+        for name in checks:
+            command = configured.get(name)
+            if not command or not command.required or command.tier != "per-job":
+                errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}', which is not a required per-job check.")
+            elif not command.results:
+                errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}' to produce a JUnit or TRX report.")
+        if checks and (is_manual(case) or not isinstance(case.get("tests"), list) or not case["tests"]
+                       or not all(isinstance(test, str) and test.strip() for test in case["tests"])):
+            errors.append(f"Test case {case.get('id') or case.get('title') or '?'} needs assigned automated tests for its required checks.")
     if job.get("quality_analyzers_managed"):
         commands = [command for command in commands if not command.new_violations_only]
     for error in errors:
         print(f"      - Warning: {error}")
     mode = getattr(PROJECT_CONFIG, "verification_mode", "off")
     out_dir = OUTPUT_DIR / job["job_id"]
-    if mode == "assist" and errors:
+    if errors:
         write_text(out_dir / "test.log", "\n".join(errors) + "\n")
         return False
+    if required_only:
+        commands = [command for command in commands if command.required]
     if not any(c.tier == "per-job" for c in commands):
         return True
     print_phase("testing", subtext="extra test commands")
@@ -308,10 +409,29 @@ def run_extra_test_commands(
         verification.calibrate(OUTPUT_DIR.parent, job.get("assigned_machine") or "local", commands, results)
     else:
         results = test_commands.run_all(commands, ROOT, out_dir)
+    job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status")}
+                                   for result in results]
     print("      - Extra test commands:\n" + test_commands.summary(results))
-    if test_commands.passed(results):
+    missing_cases = []
+    by_name = {result.get("name"): result for result in results}
+    for case in cases:
+        if not isinstance(case, dict) or not case.get("checks"):
+            continue
+        passed_tests = []
+        for name in case["checks"]:
+            reported = (by_name.get(name) or {}).get("passed_tests")
+            if isinstance(reported, list):
+                passed_tests.extend(test for test in reported if isinstance(test, str))
+        for test in case.get("tests") or []:
+            if not test_commands.test_was_reported(test, passed_tests):
+                missing_cases.append(f"Test case {case.get('id') or case.get('title') or '?'}: '{test}' was not reported as passed by its required checks.")
+    if test_commands.passed(results) and not missing_cases:
+        job["_verified_case_ids"] = [case["id"] for case in cases if isinstance(case, dict)
+                                     and isinstance(case.get("id"), str) and case.get("checks")]
         return True
     report = test_commands.failure_report(results)
+    if missing_cases:
+        report = "\n\n".join(filter(None, (report, "\n".join(missing_cases))))
     write_text(out_dir / "test.log", report)  # what the fix step and the failure views read
     write_text(out_dir / f"test_analysis_{nice_timestamp()}.md", analyze_failure("test", report))
     return False
@@ -344,7 +464,12 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
         missing_targets = [] if is_na else builder_check.missing_test_targets(override, ROOT)
         source_only_targets = [] if (is_na or missing_targets) else builder_check.source_only_test_files(override, ROOT)
         if is_na:
-            test_cmd = None
+            from test_cases import is_manual
+            plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+            cases = plan.get("test_cases") or []
+            test_cmd = raw_test_cmd if any(isinstance(case, dict) and not is_manual(case) for case in cases) else None
+            if test_cmd:
+                print("      - Planned automated cases require the project's tests; ignoring the no-tests override.")
         elif missing_targets:
             # The builder named a test it never wrote (or wrote elsewhere). Running it finds nothing, so run the project's own tests instead.
             print(f"      - Warning: ignoring the builder's test command, {', '.join(missing_targets)} doesn't exist. Running the project's tests instead.")
@@ -515,6 +640,18 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             continue
 
         if test_result.returncode == 0:
+            from orchestrator import test_results
+            from test_cases import is_manual
+            plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+            cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
+            counts = test_results.parse_dotnet_output(full_test_output) or test_results.parse_python_output(full_test_output)
+            if (any(isinstance(case, dict) and not is_manual(case) for case in cases) and counts
+                    and (counts["failed_count"] or counts["skipped_count"])):
+                message = "Planned automated cases are not verified: the project test run reported failures or skipped tests."
+                write_text(out_dir / "test.log", message + "\n\n" + full_test_output)
+                print(f"      - {message}")
+                emit_progress("fail", stage="test", reason="project tests reported failures or skips")
+                return build_ok, False
             if builder_check.no_tests_ran(full_test_output):
                 job["_test_execution"] = {
                     "command": final_test_cmd, "full_suite": full_suite,

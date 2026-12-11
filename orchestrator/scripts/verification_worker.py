@@ -144,7 +144,7 @@ def run_attempt(
                         journal.unavailable(key, "The required toolchain is unavailable.")
                         return
                     result = test_commands.run_one(
-                        command, checkout, run=partial(execute, journal=journal, key=key, slot=slot),
+                        command, checkout, run=partial(execute, journal=journal, key=key, slot=slot), required=True,
                     )
                     result.pop("command", None)
                     failures = result.get("failing_tests") or []

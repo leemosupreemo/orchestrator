@@ -58,6 +58,44 @@ class CategoryTests(unittest.TestCase):
         edited = plan_edit.edit_case(job, added["id"], {"type": "usability"})
         self.assertEqual((edited["type"], edited["tests"]), ("usability", []))
 
+    def test_scope_purpose_and_method_survive_legacy_category_normalization(self):
+        cases = tc.normalize_cases([
+            {"title": "Retry", "type": "regression", "expected": "Saved", "tests": ["test_retry"]},
+            {"title": "Keyboard", "type": "accessibility", "method": "automated", "scope": "end-to-end",
+             "purpose": "accessibility", "expected": "Usable", "tests": ["keyboard"]},
+            {"title": "Review", "type": "integration", "method": "manual", "expected": "Works"},
+        ], 7)
+        self.assertEqual((cases[0]["type"], cases[0]["purpose"]), ("functionality", "regression"))
+        self.assertEqual((cases[1]["type"], cases[1]["method"], cases[1]["tests"]), ("usability", "automated", ["keyboard"]))
+        self.assertEqual((cases[2]["type"], cases[2]["method"]), ("integration", "manual"))
+        self.assertFalse(tc.is_manual(cases[1]))
+        self.assertTrue(tc.is_manual(cases[2]))
+
+    def test_bad_explicit_dimensions_are_rejected_and_cannot_turn_a_case_manual(self):
+        case = {"title": "T", "type": "usability", "method": "unknown", "expected": "Works"}
+        self.assertFalse(tc.is_manual(case))
+        self.assertIn("method must be", tc.plan_problems({"test_cases": [case]})[0])
+
+    def test_plan_editor_keeps_explicit_automated_usability(self):
+        job = {"status": "planned", "plan": {"tasks": [{"title": "A"}], "test_cases": []}}
+        case = plan_edit.add_case(job, {"title": "Keyboard", "type": "usability", "method": "automated",
+                                        "purpose": "accessibility", "expected": "Works", "tests": ["test_keyboard"]})
+        self.assertEqual(case["tests"], ["test_keyboard"])
+        edited = plan_edit.edit_case(job, case["id"], {"scope": "end-to-end"})
+        self.assertEqual((edited["scope"], edited["method"], edited["tests"]), ("end-to-end", "automated", ["test_keyboard"]))
+
+    def test_case_view_preserves_the_dimensions_and_named_checks(self):
+        import tempfile
+        from orchestrator.web import server
+        case = {"id": "TC-1-01", "title": "Keyboard", "type": "usability", "method": "automated",
+                "scope": "end-to-end", "purpose": "accessibility", "checks": ["accessibility"],
+                "expected": "Usable", "tests": ["test_keyboard"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            row = server.test_case_view(Path(tmp), [case])["cases"][0]
+        self.assertEqual((row["scope"], row["purpose"], row["method"], row["checks"]),
+                         ("end-to-end", "accessibility", "automated", ["accessibility"]))
+        self.assertNotEqual(row["status"], "manual")
+
 
 if __name__ == "__main__":
     unittest.main()

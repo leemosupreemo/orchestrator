@@ -37,6 +37,13 @@ JUNIT = """<testsuites><testsuite name="s">
 
 
 class DotnetOutputTests(unittest.TestCase):
+    def test_python_summaries_preserve_skips_and_expected_failures(self):
+        unit = test_results.parse_python_output("Ran 4 tests in 0.01s\n\nOK (skipped=1, expected failures=1)\n")
+        self.assertEqual((unit["total_run"], unit["passed_count"], unit["skipped_count"]), (4, 2, 2))
+        pytest = test_results.parse_python_output("=== 2 passed, 1 skipped, 1 xfailed in 0.10s ===\n")
+        self.assertEqual((pytest["total_run"], pytest["passed_count"], pytest["skipped_count"]), (4, 2, 2))
+        self.assertIsNone(test_results.parse_python_output("skipped configuration step"))
+
     def test_counts_and_failing_names(self):
         r = test_results.parse_dotnet_output(DOTNET_FAILED)
         self.assertEqual((r["total_run"], r["failed_count"], r["skipped_count"], r["passed_count"]), (390, 2, 1, 387))

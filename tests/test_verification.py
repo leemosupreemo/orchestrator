@@ -75,12 +75,16 @@ class VerificationTests(unittest.TestCase):
                 self.assertIn("no-such-verification-tool", record["checks"][0]["reason"])
                 self.assertGreaterEqual(record["elapsed_seconds"], 0)
 
-    def test_main_failure_and_skip_never_enter_verification(self):
-        for verdict, override in (((False, True), ""), ((True, False), ""), ((True, True), "none")):
+    def test_main_failure_stops_and_no_tests_override_still_checks_required_commands(self):
+        for verdict, override in (((False, True), ""), ((True, False), "")):
             with patch.object(runner, "run_main_build_and_tests", return_value=verdict), \
                  patch.object(runner, "run_extra_test_commands") as extra:
                 self.assertEqual(runner.run_build_and_tests({"test_command_override": override}, Path("summary")), verdict)
                 extra.assert_not_called()
+        with patch.object(runner, "run_main_build_and_tests", return_value=(True, True)), \
+             patch.object(runner, "run_extra_test_commands", return_value=True) as extra:
+            self.assertEqual(runner.run_build_and_tests({"test_command_override": "none"}, Path("summary")), (True, True))
+            self.assertTrue(extra.call_args.kwargs["required_only"])
 
     def test_assist_fails_when_required_check_is_blocked_without_a_helper(self):
         entries = [command("first", parallel_verify=True, requires=["command:no-such-verification-tool"]),
@@ -103,6 +107,18 @@ class VerificationTests(unittest.TestCase):
             settings.runtime_dir = root
             with patch.multiple(runner, ROOT=root, OUTPUT_DIR=root, PROJECT_CONFIG=settings):
                 self.assertTrue(runner.run_extra_test_commands({"job_id": "job", "allowed_machines": ["local"]}))
+
+    def test_assisted_check_cannot_pass_with_skipped_tests(self):
+        entries = [{**command("first", parallel_verify=True), "command": "printf 'Ran 2 tests in 0.01s\\n\\nOK (skipped=1)\\n'"},
+                   command("second", parallel_verify=True)]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = config(entries, "assist")
+            settings.runtime_dir = root
+            with patch.multiple(runner, ROOT=root, OUTPUT_DIR=root, PROJECT_CONFIG=settings), \
+                 patch.object(runner, "analyze_failure", return_value="analysis"):
+                self.assertFalse(runner.run_extra_test_commands({"job_id": "job", "allowed_machines": ["local"]}))
+            self.assertIn("skipped tests", (root / "job/test.log").read_text())
 
     def test_assist_requires_its_pair_even_if_builder_skips_main_tests(self):
         with patch.object(runner, "PROJECT_CONFIG", config([], "assist")), \

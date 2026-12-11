@@ -11,9 +11,9 @@ project whose tests live in several places (a game's protocol library, its serve
 
 Each entry: `name` (unique), `command`, optional `cwd` (inside the project, default "."), `timeout` in seconds
 (default 30 minutes), `retries` (default 0: a command that passes after failing is reported as flaky), `tier`,
-`requires` and `results` (a TRX or JUnit file, or a glob of them inside the project, for the test counts; without it
-the counts come from `dotnet test` output when the command prints it). Only the "per-job" tier (the default) runs with a job; "nightly" and "manual" are for people and
-schedules. A command whose `requires` aren't met is *blocked*, not failed: it says what is missing and the job goes on.
+`requires`, `required` (default false) and `results` (a TRX or JUnit file, or a glob inside the project). Only the
+"per-job" tier runs with a job. An optional blocked command is advisory; a required command must run and pass, including
+when the builder selects no tests. Required reports must be current and cannot contain failed or skipped tests.
 `requires` entries: `docker` (the daemon answers), `container:<name>` (a Docker container that is running),
 `command:<name>` (on PATH), `path:<file or folder in the project>`, `env:<NAME>` (set and not empty).
 
@@ -57,6 +57,7 @@ class ExtraTestCommand:
     results: str = ""
     parallel_verify: bool = False
     new_violations_only: bool = False
+    required: bool = False
 
 
 def _requirement_error(requirement: str) -> str | None:
@@ -127,6 +128,13 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
         new_violations_only = entry.get("new_violations_only", False)
         if not isinstance(new_violations_only, bool):
             problems.append("new_violations_only must be true or false")
+        required = entry.get("required", False)
+        if not isinstance(required, bool):
+            problems.append("required must be true or false")
+        elif required and tier != "per-job":
+            problems.append("required checks must use the per-job tier")
+        if required is True and new_violations_only is True:
+            problems.append("required checks cannot ignore existing violations")
         requires = entry.get("requires") or []
         if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
             problems.append("requires must be a list of strings")
@@ -142,7 +150,7 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
             errors += [f"{label}: {problem}." for problem in problems]
             continue
         names.add(name)
-        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify, new_violations_only))
+        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify, new_violations_only, required))
     return commands, errors
 
 
@@ -349,9 +357,10 @@ def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, in
             requirements: Callable[[tuple[str, ...], Path], list[str]] | None = None,
             clock: Callable[[], float] = time.monotonic,
             remote_finder: Callable[[tuple[str, ...], Path], tuple[str, Any] | None] | None = None,
-            changed_files: set[str] | None = None) -> dict[str, Any]:
+            changed_files: set[str] | None = None, required: bool = False) -> dict[str, Any]:
     """One command's result: status "passed", "failed", "timeout" or "blocked", with its output (the last attempt's)."""
-    result: dict[str, Any] = {"name": extra.name, "command": extra.command, "tier": extra.tier, "attempts": 0,
+    mandatory = extra.required or required
+    result: dict[str, Any] = {"name": extra.name, "command": extra.command, "tier": extra.tier, "required": mandatory, "attempts": 0,
                               "flaky": False, "seconds": 0.0, "output": ""}
     missing = (requirements or (lambda r, p: unmet_requirements(r, p)))(extra.requires, root)
     remote: tuple[str, Any] | None = None
@@ -366,7 +375,9 @@ def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, in
         return {**result, "status": "blocked", "reason": "; ".join(missing)}
     started = clock()
     status, failed_before = "failed", False
+    before_results = None
     for attempt in range(1, extra.retries + 2):
+        before_results = test_results.result_snapshot(root, extra.results) if mandatory and extra.results else None
         if remote is not None:
             code, output, timed_out = remote[1].run(extra.command, str(extra.cwd), extra.timeout)
             output = f"[ran on {remote[0]}]\n{output}" if output else f"[ran on {remote[0]}]"
@@ -388,11 +399,18 @@ def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, in
             status = "failed"
         failed_before = True
     result.update(status=status, seconds=round(clock() - started, 1))
-    counts = (test_results.read_results(root, extra.results) if extra.results else None) \
-        or test_results.parse_dotnet_output(result["output"])
+    counts = test_results.read_results(root, extra.results, previous=before_results) if extra.results else None
+    if not (mandatory and extra.results):
+        counts = counts or test_results.parse_dotnet_output(result["output"]) or test_results.parse_python_output(result["output"])
     if counts:
         result["tests"] = {k: counts[k] for k in ("total_run", "passed_count", "failed_count", "skipped_count")}
         result["failing_tests"] = counts["failing_tests"]
+        if mandatory and "passed_tests" in counts:
+            result["passed_tests"] = counts["passed_tests"]
+        if mandatory and (counts["failed_count"] or counts["skipped_count"] or not counts["total_run"]):
+            result.update(status="failed", reason="Required test results include failures, skipped tests or no executed tests.")
+    elif mandatory and extra.results and result["status"] == "passed":
+        result.update(status="failed", reason="Current required test results were not found or could not be read.")
     if status == "timeout":
         result["reason"] = f"stopped after {extra.timeout}s"
     return result
@@ -407,6 +425,7 @@ def run_all(commands: list[ExtraTestCommand], root: Path, out_dir: Path, *, tier
     results = []
     for extra in (c for c in commands if c.tier == tier):
         result = run_command(extra, root)
+        result["required"] = bool(extra.required or result.get("required"))
         log = out_dir / f"test_{extra.name}.log"
         log.write_text(result["output"] or result.get("reason", ""), encoding="utf-8")
         result["log"] = log.name
@@ -423,6 +442,26 @@ def passed(results: list[dict[str, Any]]) -> bool:
     return all(r["status"] == "passed" or (r["status"] == "blocked" and not r.get("required")) for r in results)
 
 
+def test_was_reported(reference: str, passed_tests: list[str]) -> bool:
+    """Match an assigned test or suite against a structured report without substring guesses."""
+    def parts(value: str) -> list[str]:
+        value = re.sub(r"(?:\([^()]*\)|\[[^\[\]]*\])$", "", value)
+        return [part.lower() for part in re.findall(r"[A-Za-z0-9_]+", value)]
+    wanted = parts(reference)
+    if not wanted:
+        return False
+    if len(wanted) == 1 and wanted[0].startswith("test") and not wanted[0].endswith(("tests", "suite", "spec")):
+        return False  # a bare method name could belong to an unrelated suite
+    for name in passed_tests:
+        actual = parts(name) if isinstance(name, str) else []
+        if actual[-len(wanted):] == wanted:
+            return True
+        if wanted[-1].endswith(("tests", "test", "suite", "spec")) and any(
+                actual[index:index + len(wanted)] == wanted for index in range(max(0, len(actual) - len(wanted)))):
+            return True
+    return False
+
+
 def summary(results: list[dict[str, Any]]) -> str:
     lines = []
     for r in results:
@@ -433,7 +472,8 @@ def summary(results: list[dict[str, Any]]) -> str:
         tests = r.get("tests")
         if tests:
             detail += f' ({tests["total_run"]} tests, {tests["failed_count"]} failed, {tests["skipped_count"]} skipped)'
-        lines.append(f'  {r["name"]}: {detail}')
+        label = f'{r["name"]} (required)' if r.get("required") else r["name"]
+        lines.append(f'  {label}: {detail}')
     return "\n".join(lines)
 
 
@@ -443,7 +483,7 @@ def failure_report(results: list[dict[str, Any]], tail_lines: int = 200) -> str:
     for r in results:
         if r["status"] in ("failed", "timeout"):
             tail = "\n".join((r["output"] or "").splitlines()[-tail_lines:])
-            parts.append(f'=== {r["name"]} ({r["status"]}): {r["command"]}\n{tail}')
+            parts.append(f'=== {r["name"]} ({r["status"]}): {r["command"]}\n{r.get("reason", "")}\n{tail}')
         elif r["status"] == "blocked" and r.get("required"):
             parts.append(f'=== {r["name"]} (required check unavailable)\n{r.get("reason", "")}')
     return "\n\n".join(parts)
@@ -493,7 +533,7 @@ def view(config: Any, results: dict[str, dict[str, Any]] | None = None, *,
     rows = []
     for c in commands:
         rows.append({"name": c.name, "command": c.command, "cwd": c.cwd, "timeout": c.timeout, "retries": c.retries,
-                     "tier": c.tier, "requires": list(c.requires), "results": c.results, "parallel_verify": c.parallel_verify,
+                     "tier": c.tier, "requires": list(c.requires), "results": c.results, "parallel_verify": c.parallel_verify, "required": c.required,
                      "unmet": check(c.requires, root) if c.requires else [],
                      "editable": not (backend and c.name == "backend" and c.command == backend),
                      "last": (results or {}).get(c.name)})
@@ -537,8 +577,9 @@ def with_entry(raw: Any, entry: dict[str, Any], original: str | None, root: Path
     if index is None:
         items.append(entry)
     else:
-        if "parallel_verify" in items[index]:
-            entry = {**entry, "parallel_verify": items[index]["parallel_verify"]}
+        for key in ("parallel_verify", "required", "new_violations_only"):
+            if key in items[index] and key not in entry:
+                entry = {**entry, key: items[index][key]}
         items[index] = entry
     return items, parse(items, root)[1]
 

@@ -293,9 +293,26 @@ orchestrator check-config
 
 On the Tests page, edit two to eight adjacent per-job extra commands and tick **Can run on another computer** (`"parallel_verify": true` in `test_commands`). Then, under **Settings → Machines → Where work runs**, set **Checks** to **Measure** (`verification_mode: observe` in `.orchestrator/project.json`); it's refused, with the reason, until such checks exist. Choose checks that can each run from a clean checkout and depend only on the candidate source and their declared prerequisites. Keep coverage in one place if a check is already part of the main test command.
 
-Run `orchestrator check-config` and then run a job. After the main build and tests pass, the extra checks run in their configured order on the job's computer. Each invocation writes a local JSON record at `.orchestrator/output/<job-id>/verification/<invocation-id>.json` under the default runtime directory. The record gives the pair's elapsed time and each check's duration, status, retry information, and any missing prerequisite. A job that skips testing produces no record.
+Run `orchestrator check-config` and then run a job. After the main build and tests pass, the extra checks run in their configured order on the job's computer. Each invocation writes a local JSON record at `.orchestrator/output/<job-id>/verification/<invocation-id>.json` under the default runtime directory. The record gives the pair's elapsed time and each check's duration, status, retry information, and any missing prerequisite. If testing is skipped, only explicitly required checks run.
 
 The default mode is `off`. Observation keeps the existing test verdict rules, including how blocked extra checks are reported.
+
+To make a per-job extra command mandatory in any verification mode, add `"required": true` to that command in
+`test_commands`. A blocked or failed required check prevents verification, even if the builder says no tests are needed.
+If `results` names JUnit or TRX files, the command must produce a current readable report with tests and no failures or
+skips. Common Python and .NET test summaries also report skips when available. A planned test case may name existing
+required per-job commands in its optional `checks` list; each must produce a current JUnit or TRX report, and the case's
+assigned qualified tests (suite and method) or suites must be reported as passed. An absent, optional, or unrelated command
+cannot satisfy that mapping.
+Commands without structured reports can only be judged from their exit status and recognized output, so configure results
+for checks whose individual execution must be verified. Run `orchestrator check-config` after editing the configuration.
+If required checks change after a job has already been reviewed, resume verification before manually completing or merging
+it: those actions currently check acceptance evidence but do not independently compare the current check configuration.
+
+For a multi-task job, a task with a narrower test command can defer the project-wide suite only when its planned cases
+are backed by passing required-check reports and the task is not high risk. Other tasks retain the full-suite check.
+Orchestrator still runs the combined project verification after the tasks; release checks remain the project's configured
+release process. Reusable verification is bound to the code, project configuration, planned outcomes and check definitions.
 
 ### Try assisted verification
 

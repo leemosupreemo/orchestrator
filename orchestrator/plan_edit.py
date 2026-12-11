@@ -158,6 +158,10 @@ def add_case(job: dict[str, Any], fields: dict[str, Any], issue_number: Any = 0)
     if not title or not expected:
         raise PlanEditError("Each test case needs a title and an expected result.")
     case_type = tc.normalize_type(fields.get("type"))
+    try:
+        dimensions = tc.case_dimensions(fields)
+    except tc.TestCaseError as exc:
+        raise PlanEditError(str(exc)) from exc
     priority = str(fields.get("priority") or "medium").lower()
     if priority not in ("high", "medium", "low"):
         priority = "medium"
@@ -189,11 +193,17 @@ def add_case(job: dict[str, Any], fields: dict[str, Any], issue_number: Any = 0)
         "steps": _lines(fields.get("steps")),
         "expected": expected,
         "covers": _lines(fields.get("covers")),
-        "tests": _lines(fields.get("tests")) if case_type not in tc.MANUAL_TYPES else [],
+        **({"checks": _lines(fields["checks"])} if "checks" in fields else {}),
+        "tests": _lines(fields.get("tests")) if dimensions["method"] == "automated" else [],
         "task": task,
         "created": now,
         "updated": now,
     }
+    case.update({key: dimensions[key] for key in ("scope", "purpose", "method") if key in fields})
+    try:
+        tc.validate_case_checks(case, dimensions)
+    except tc.TestCaseError as exc:
+        raise PlanEditError(str(exc)) from exc
     cases.append(case)
     return case
 
@@ -204,6 +214,15 @@ def edit_case(job: dict[str, Any], case_id: str, fields: dict[str, Any]) -> dict
     case = next((c for c in cases if c.get("id") == case_id), None)
     if not case:
         raise PlanEditError(f"Test case '{case_id}' doesn't exist.")
+    try:
+        candidate = {**case, **{k: fields[k] for k in ("type", "scope", "purpose", "method") if k in fields}}
+        for key in ("tests", "checks"):
+            if key in fields:
+                candidate[key] = _lines(fields[key])
+        dimensions = tc.case_dimensions(candidate)
+        tc.validate_case_checks(candidate, dimensions)
+    except tc.TestCaseError as exc:
+        raise PlanEditError(str(exc)) from exc
     if "title" in fields:
         title = str(fields["title"] or "").strip()
         if not title:
@@ -218,6 +237,9 @@ def edit_case(job: dict[str, Any], case_id: str, fields: dict[str, Any]) -> dict
         case["area"] = str(fields["area"] or "General").strip() or "General"
     if "type" in fields:
         case["type"] = tc.normalize_type(fields["type"])
+    for key in ("scope", "purpose", "method"):
+        if key in fields:
+            case[key] = dimensions[key]
     if "priority" in fields:
         p = str(fields["priority"]).lower()
         if p in ("high", "medium", "low"):
@@ -230,7 +252,7 @@ def edit_case(job: dict[str, Any], case_id: str, fields: dict[str, Any]) -> dict
             case["task"] = task
         else:
             case["task"] = None
-    for key in ("preconditions", "steps", "covers", "tests"):
+    for key in ("preconditions", "steps", "covers", "tests", "checks"):
         if key in fields:
             case[key] = _lines(fields[key])
     if tc.is_manual(case):

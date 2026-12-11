@@ -140,7 +140,7 @@ def _pair(
                 return None
 
             def run_on(name: str) -> dict:
-                return {command.name: (test_commands.run_one(command, root) if name == owner_name else remote(name, command))
+                return {command.name: (test_commands.run_one(command, root, required=True) if name == owner_name else remote(name, command))
                         for command, machine in assignments if machine == name}
 
             machines = sorted({machine for _, machine in assignments})
@@ -182,7 +182,7 @@ def run(
                         "seconds": 0, "attempts": 0, "flaky": False}
             result = results.get(command.name)
             if result is None:
-                result = test_commands.run_one(command, root)
+                result = test_commands.run_one(command, root, required=True)
             return {**result, "required": True}
         return test_commands.run_one(command, root)
 

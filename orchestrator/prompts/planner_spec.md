@@ -127,6 +127,9 @@ Return a single JSON object matching this schema:
     {
       "title": "Short action-oriented test case title (include when pass is 'combined')",
       "type": "functionality|user-interface|performance|integration|usability|database|security|user-acceptance",
+      "scope": "unit|integration|end-to-end|system",
+      "purpose": "functional|regression|contract|recovery|concurrency|security|accessibility|performance|acceptance",
+      "method": "automated|manual",
       "priority": "high|medium|low",
       "expected": "Expected observable result",
       "covers": ["Observable criterion 1"],

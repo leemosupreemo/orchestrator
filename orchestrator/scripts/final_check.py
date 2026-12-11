@@ -169,8 +169,14 @@ def integrated_quality(job: dict[str, Any], parts: list[dict[str, Any]], commit:
     return {**record, "held": record["blocking"], "summary": quality_gate.summary(record)}
 
 
-def reusable_evidence(job_ids: list[str], commit: str) -> str | None:
+def reusable_evidence(job_ids: list[str], commit: str, job: dict[str, Any]) -> str | None:
     """The job whose recorded build-and-test evidence is for exactly `commit` with nothing uncommitted, if any."""
+    from run_build_and_tests import verification_requirements
+    requirements = verification_requirements(ROOT, job)
+    if requirements is None:
+        return None
+    required = {check["name"] for check in requirements["checks"]
+                if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
     for job_id in job_ids:
         try:
             evidence = json.loads((OUTPUT_DIR / job_id / "verified.json").read_text(encoding="utf-8"))
@@ -180,6 +186,10 @@ def reusable_evidence(job_ids: list[str], commit: str) -> str | None:
             isinstance(evidence, dict)
             and evidence.get("head") == commit
             and evidence.get("changes") == CLEAN
+            and evidence.get("requirements") == requirements
+            and isinstance(evidence.get("passed_checks"), list)
+            and all(isinstance(name, str) for name in evidence["passed_checks"])
+            and required <= set(evidence["passed_checks"])
             and evidence.get("build_ok", True)
             and evidence.get("test_ok", True)
             and not evidence.get("empty_tests")
@@ -346,7 +356,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
         record.update(result="waiting", reason=waiting)
     else:
         ids = [f"{job['job_id']}_final"] + [str(p.get("job_id")) for p in parts]
-        reused = reusable_evidence(ids, commit)
+        reused = reusable_evidence(ids, commit, job)
         results = {"build_ok": True, "test_ok": True} if reused else run_checks(str(job["job_id"]), commit)
         built = results.get("build_ok") and results.get("test_ok")
         verdict = review(job, commit) if built else {"skipped": "The build or tests failed first."}

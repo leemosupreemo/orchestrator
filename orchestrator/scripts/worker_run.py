@@ -1348,10 +1348,23 @@ def task_validation(files: list[str], output: dict, build_ok: bool, test_ok: boo
     return "passed", evidence + (" · Changed " + ", ".join(files[:8]) + (" …" if len(files) > 8 else "") if files else "")
 
 
-def needs_project_tests(output: dict) -> bool:
-    """The AI ran a narrower test command than the project's own: a task only counts once the project's tests pass."""
+def needs_project_tests(output: dict, task_job: dict | None = None, task: dict | None = None, *, integrated_check: bool = False) -> bool:
+    """Keep the full suite unless a low-risk task has report-backed case evidence and an integrated check follows."""
     execution = (output or {}).get("_test_execution")
-    return bool(PROJECT_CONFIG.test_command and execution and not execution.get("full_suite"))
+    if not (PROJECT_CONFIG.test_command and execution and not execution.get("full_suite")):
+        return False
+    if not integrated_check or not isinstance(task_job, dict) or not isinstance(task, dict):
+        return True
+    from orchestrator import task_profile
+    from test_cases import is_manual
+    plan = task_job.get("plan") if isinstance(task_job.get("plan"), dict) else {}
+    cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
+    verified = (output or {}).get("_verified_case_ids")
+    if (task_profile.risk(task) == "high" or not execution.get("command") or execution.get("empty_tests")
+            or not cases or not isinstance(verified, list) or not all(isinstance(value, str) for value in verified)):
+        return True
+    return not all(isinstance(case, dict) and not is_manual(case) and case.get("id") in verified and case.get("checks")
+                   for case in cases)
 
 
 def confirm_with_project_tests(task_job: dict, summary_file: Path, output: dict) -> tuple[bool, bool, dict]:
@@ -1550,10 +1563,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         verifying_only = bool(resume and not committing_only and (ro.get("unreadable_review") or ro.get("missing_evidence")
                                                                    or gating_only))
         if committing_only:
-            print("      - The work was done and its tests passed last time; only saving it to git failed. Committing it now...")
-            build_ok, test_ok = True, True
+            if already_verified(job["job_id"], ROOT, job):
+                print("      - The work and current checks were verified; only saving it to git failed. Committing it now...")
+                build_ok, test_ok = True, True
+            else:
+                print("      - Rechecking the saved work because code, outcomes or required checks changed since verification...")
+                check = {**job, "test_command_override": None}
+                build_ok, test_ok = run_build_and_tests(check, OUTPUT_DIR / job["job_id"] / "summary.md")
         elif verifying_only:
-            if already_verified(job["job_id"], ROOT):
+            if already_verified(job["job_id"], ROOT, job):
                 print("      - Build and tests already verified for current code; retrying verification without rebuilding or changing code...")
                 build_ok, test_ok = True, True
             else:
@@ -1778,7 +1796,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 except Exception:
                     pass
 
-                if build_ok and test_ok and needs_project_tests(task_output):
+                if build_ok and test_ok and needs_project_tests(task_output, task_job, active_task,
+                                                                 integrated_check=len(tasks) > 1 and len(active_indices) == 1):
                     build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
                 outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
                 # Persistent execution slice 2: a builder that ended without writing the task is told why it isn't done and
@@ -1814,7 +1833,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         {f for f in files_changed_between(task_pre_hashes, task_post_hashes) if f not in pre_hashes and not builder_check.is_ignored_tool_path(f)}
                         if task_pre_hashes or task_post_hashes else set(task_modified + task_untracked))
                     touched_this_run.update(files_touched)
-                    if build_ok and test_ok and needs_project_tests(task_output):
+                    if build_ok and test_ok and needs_project_tests(task_output, task_job, active_task,
+                                                                     integrated_check=len(tasks) > 1 and len(active_indices) == 1):
                         build_ok, test_ok, task_output = confirm_with_project_tests(task_job, _summary_path, task_output)
                     outcome = task_validation(files_touched, task_output or {}, build_ok, test_ok)
                 if outcome[0] == "incomplete" and task_job.get("continuations"):
@@ -2127,7 +2147,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if job.get("debug_history") and job["debug_history"][-1].get("result") == "pending":
                 job["debug_history"][-1]["result"] = {"build_ok": True, "tests_ok": True, "notes": "Tests passed"}
             write_json(job_path, job)
-        if build_ok and (ai_modified or ai_untracked):
+        if build_ok and test_ok and (ai_modified or ai_untracked):
             print(f"      - Committing {len(ai_modified)} modified and {len(ai_untracked)} untracked files...")
             commit_msg = f"feat: {job['title']} (AI generated)"
             if job.get("type") == "bug-fix":
@@ -2136,7 +2156,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             commit_job_files(ai_modified + ai_untracked, commit_msg)
             backup_push(job)
         elif ai_modified or ai_untracked:
-            print(f"      - Build did not pass; keeping {len(ai_modified)} modified and {len(ai_untracked)} untracked file(s) uncommitted for the next fix attempt.")
+            print(f"      - Build or tests did not pass; keeping {len(ai_modified)} modified and {len(ai_untracked)} untracked file(s) uncommitted for the next fix attempt.")
         if job.pop("passed_uncommitted", None) is not None:
             write_json(job_path, job)
 
@@ -3033,7 +3053,7 @@ def final_verification(job_path: Path, job: dict) -> tuple[bool, bool]:
     more, unless they already passed on exactly this code (compute placement design, "Final verification"). A failure goes
     to the usual fix loop, on the combined code."""
     owner = job["job_id"]
-    if already_verified(owner, ROOT):
+    if already_verified(owner, ROOT, job):
         print("      - Final check: the build and the project's tests already passed on exactly this code.", flush=True)
         ok, result = (True, True), "reused"
     else:

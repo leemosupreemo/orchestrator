@@ -131,6 +131,30 @@ class RunBuildAndTestsExecutionTests(unittest.TestCase):
                 self.assertTrue(build_ok)
                 self.assertTrue(tests_ok)
 
+    def test_no_tests_override_does_not_waive_planned_automated_cases(self):
+        job = {"job_id": "j", "test_command_override": "N/A", "plan": {"test_cases": [
+            {"title": "Save", "type": "functionality", "method": "automated", "tests": ["test_save"]}]}}
+        commands = []
+        def run(command, **_kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(args=[command], returncode=0, stdout="ok", stderr="")
+        with patch.object(runner, "ROOT", self.root), patch.object(runner, "OUTPUT_DIR", self.output_dir), \
+             patch.object(runner, "extract_commands", return_value=("echo build", "echo test")), \
+             patch.object(runner, "run_shell", side_effect=run):
+            self.assertEqual(runner.run_main_build_and_tests(job, self.summary_file), (True, True))
+        self.assertIn("echo test", commands)
+
+    def test_skipped_main_tests_do_not_verify_planned_automated_cases(self):
+        job = {"job_id": "j", "plan": {"test_cases": [{"title": "Save", "type": "unit", "tests": ["test_save"]}]}}
+        def run(command, **_kwargs):
+            output = "Ran 2 tests in 0.01s\n\nOK (skipped=1)\n" if command == "echo test" else "ok"
+            return subprocess.CompletedProcess(args=[command], returncode=0, stdout=output, stderr="")
+        with patch.object(runner, "ROOT", self.root), patch.object(runner, "OUTPUT_DIR", self.output_dir), \
+             patch.object(runner, "extract_commands", return_value=("echo build", "echo test")), \
+             patch.object(runner, "run_shell", side_effect=run):
+            self.assertEqual(runner.run_main_build_and_tests(job, self.summary_file), (True, False))
+        self.assertIn("reported failures or skipped tests", (self.output_dir / "j" / "test.log").read_text())
+
     def test_test_command_override_custom_runner(self):
         job = {"job_id": "custom-test-job", "test_command_override": "python3 -m pytest tests/unit"}
         executed_cmds = []

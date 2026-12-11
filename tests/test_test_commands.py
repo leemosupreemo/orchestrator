@@ -23,6 +23,15 @@ def entry(name="unit", command="true", **extra):
 
 
 class ParseTests(unittest.TestCase):
+    def test_required_checks_are_validated_and_cannot_be_moved_out_of_job_verification(self):
+        commands, errors = tc.parse([entry(required=True)])
+        self.assertEqual(errors, [])
+        self.assertTrue(commands[0].required)
+        for fields in ({"required": "yes"}, {"required": True, "tier": "manual"},
+                       {"required": True, "new_violations_only": True}):
+            with self.subTest(fields=fields):
+                self.assertTrue(tc.parse([entry(**fields)])[1])
+
     def test_a_valid_entry_gets_defaults(self):
         commands, errors = tc.parse([entry()])
         self.assertEqual(errors, [])
@@ -93,6 +102,14 @@ class RequirementTests(unittest.TestCase):
 class RunOneTests(unittest.TestCase):
     ROOT = Path("/project")
 
+    def test_reported_test_matching_does_not_use_partial_names(self):
+        passed = ["example.LobbyTests.test_reconnect", "example.OtherTests.test_save_extra"]
+        self.assertTrue(tc.test_was_reported("LobbyTests/test_reconnect", passed))
+        self.assertTrue(tc.test_was_reported("LobbyTests", passed))
+        self.assertFalse(tc.test_was_reported("test_reconnect", passed))
+        self.assertFalse(tc.test_was_reported("test_save", passed))
+        self.assertFalse(tc.test_was_reported("Lobby", passed))
+
     def run_one(self, outcomes, **extra):
         """`outcomes`: (exit code, output, timed out) for each attempt."""
         calls = iter(outcomes)
@@ -126,6 +143,56 @@ class RunOneTests(unittest.TestCase):
         command = tc.ExtraTestCommand("server", "run", requires=("docker",))
         result = tc.run_one(command, self.ROOT, run=never, requirements=lambda r, p: ["Docker isn't running"])
         self.assertEqual((result["status"], result["reason"], result["attempts"]), ("blocked", "Docker isn't running", 0))
+
+    def test_required_check_with_skipped_or_missing_results_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "report.xml"
+            command = tc.ExtraTestCommand("critical", "true", results="report.xml", required=True)
+            def skipped(*_):
+                report.write_text('<testsuite><testcase name="a"><skipped/></testcase></testsuite>')
+                return 0, "", False
+            result = tc.run_one(command, root, run=skipped, requirements=lambda *_: [])
+            self.assertFalse(tc.passed([result]))
+            self.assertIn("skipped", result["reason"])
+            # An old passing report cannot stand in for the current invocation.
+            report.write_text('<testsuite><testcase name="a"/></testsuite>')
+            result = tc.run_one(command, root, run=lambda *_: (0, "", False), requirements=lambda *_: [])
+            self.assertFalse(tc.passed([result]))
+            self.assertIn("not found", result["reason"])
+            report.unlink()
+            result = tc.run_one(command, root, run=lambda *_: (0, "", False), requirements=lambda *_: [])
+            self.assertFalse(tc.passed([result]))
+            self.assertIn("not found", result["reason"])
+
+    def test_required_blocker_is_not_an_optional_blocker(self):
+        command = tc.ExtraTestCommand("critical", "true", requires=("docker",), required=True)
+        result = tc.run_one(command, self.ROOT, requirements=lambda *_: ["Docker isn't running"])
+        self.assertFalse(tc.passed([result]))
+        self.assertIn("required check unavailable", tc.failure_report([result]))
+
+    def test_required_report_from_failed_retry_is_not_reused_by_later_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            command = tc.ExtraTestCommand("critical", "true", results="report.xml", retries=1, required=True)
+            attempts = []
+            def run(*_):
+                attempts.append(1)
+                if len(attempts) == 1:
+                    (root / "report.xml").write_text('<testsuite><testcase classname="Suite" name="test_a"/></testsuite>')
+                    return 1, "first failed", False
+                return 0, "second passed without a report", False
+            result = tc.run_one(command, root, run=run, requirements=lambda *_: [])
+            self.assertFalse(tc.passed([result]))
+            self.assertEqual(result["attempts"], 2)
+            self.assertIn("Current required test results", result["reason"])
+
+    def test_required_python_tests_cannot_hide_skips_behind_exit_zero(self):
+        for output in ("Ran 2 tests in 0.01s\n\nOK (skipped=1)\n", "=== 1 passed, 1 skipped in 0.01s ===\n"):
+            with self.subTest(output=output):
+                result = self.run_one([(0, output, False)], required=True)
+                self.assertFalse(tc.passed([result]))
+                self.assertEqual(result["tests"]["skipped_count"], 1)
 
 
 class RunAllTests(unittest.TestCase):
@@ -237,6 +304,50 @@ class PipelineTests(unittest.TestCase):
         result, _, _ = self.run_pipeline(config, job={"job_id": "j", "test_command_override": "N/A"})
         self.assertEqual(result, (True, True))
         self.assertFalse((self.root / "ran").exists())
+
+    def test_no_tests_override_cannot_skip_a_required_check(self):
+        config = self.config()
+        config.test_commands += [entry("optional", "touch optional"), entry("critical", "touch required", required=True)]
+        result, _, _ = self.run_pipeline(config, job={"job_id": "j", "test_command_override": "N/A"})
+        self.assertEqual(result, (True, True))
+        self.assertTrue((self.root / "required").exists())
+        self.assertFalse((self.root / "optional").exists())
+
+    def test_invalid_required_configuration_blocks_in_every_mode(self):
+        config = self.config()
+        config.test_commands.append(entry("critical", "true", required="yes"))
+        result, _, _ = self.run_pipeline(config)
+        self.assertEqual(result, (True, False))
+        self.assertIn("required must be", (self.out / "j" / "test.log").read_text())
+
+    def test_case_named_checks_must_be_required_and_cannot_be_satisfied_by_another_command(self):
+        config = self.config()
+        script = self.root / "make_report.py"
+        def report(test):
+            script.write_text(f"from pathlib import Path\nPath('report.xml').write_text('<testsuite><testcase classname=\"Suite\" name=\"{test}\"/></testsuite>')\n")
+        report("test_other")
+        config.test_commands += [entry("unrelated", "true", required=True),
+                                 entry("safety", f"{sys.executable} {script}", results="report.xml")]
+        job = {"job_id": "j", "plan": {"test_cases": [{"id": "TC-1-01", "checks": ["safety"], "tests": ["Suite/test_save"]}]}}
+        result, _, _ = self.run_pipeline(config, job=job)
+        self.assertEqual(result, (True, False))
+        self.assertIn("not a required per-job check", (self.out / "j" / "test.log").read_text())
+        config.test_commands[1]["required"] = True
+        result, _, _ = self.run_pipeline(config, job=job)
+        self.assertEqual(result, (True, False))
+        self.assertIn("Suite/test_save' was not reported as passed", (self.out / "j" / "test.log").read_text())
+        report("test_save")
+        result, _, _ = self.run_pipeline(config, job=job)
+        self.assertEqual(result, (True, True))
+        self.assertEqual({r["name"] for r in job["_extra_test_results"] if r["status"] == "passed"}, {"unrelated", "safety"})
+        self.assertEqual(job["_verified_case_ids"], ["TC-1-01"])
+
+    def test_automated_cases_cannot_pass_on_build_alone_without_any_test_command(self):
+        job = {"job_id": "j", "plan": {"test_cases": [{"id": "TC-1-01", "type": "unit", "tests": ["test_save"]}]}}
+        with patch.object(runner, "extract_commands", return_value=("build", "")):
+            result, _, _ = self.run_pipeline(self.config(), job=job)
+        self.assertEqual(result, (True, False))
+        self.assertIn("no verification was run", (self.out / "j" / "test.log").read_text())
 
     def test_manual_commands_do_not_run_with_a_job_and_a_blocked_one_does_not_fail_it(self):
         config = self.config()
