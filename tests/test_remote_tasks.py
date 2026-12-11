@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
 from orchestrator import remote_tasks, verification_candidate as candidate
 from orchestrator.scripts import task_worker
 from orchestrator.verification_placement import PROTOCOL_VERSION
@@ -113,6 +114,89 @@ class HelperTaskWorkerTests(unittest.TestCase):
         self.assertTrue(any("moved to another computer" in msg for msg in messages), messages)
         self.assertEqual(git(self.owner, "rev-parse", "HEAD"), self.base)
         self.assertEqual(git(self.owner, "status", "--porcelain"), before)
+
+    def test_compound_helper_loss_quota_and_unresolved_review_preserve_checkpoint(self):
+        """A helper finishes after a disconnect and takeover; quota and review still govern recovery."""
+        from orchestrator import blockers, private_files
+        from orchestrator.scripts import job_actions
+
+        (self.owner / "checkpoint.txt").write_text("task one verified\n")
+        git(self.owner, "add", "checkpoint.txt")
+        git(self.owner, "commit", "-qm", "Checkpoint task one")
+        checkpoint = git(self.owner, "rev-parse", "HEAD")
+        snapshot = candidate.Candidate(checkpoint, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        path = self.root / "job.json"
+        finding = {"id": "arch-1", "kind": "technical_deficiency", "summary": "The outcome still needs verification"}
+        free_model = "opencode/nemotron-3-ultra-free"
+        job = {"job_id": "compound", "title": "Two tasks", "type": "feature-plan", "status": "executing",
+               "owner_epoch": 3, "completed_task_indices": [0], "task_commits": {"0": checkpoint},
+               "free_only": True, "allowed_models": [free_model], "allowed_machines": ["recovery-machine"],
+               "plan": {"tasks": [{"title": "Task one"}, {"title": "Task two"}]},
+               "verification": {"status": "concerns", "findings": [finding]}}
+        private_files.write_json(path, job)
+        calls, messages, lost = [], [], []
+
+        def transport(_machine, wire):
+            calls.append(wire["operation"])
+            if wire["operation"] == "task-start":
+                reply = self.call(wire)
+                self.wait(wire["attempt"], until=("running",))
+                return reply
+            if calls.count("task-status") == 1:
+                def take_over(current):
+                    current["owner_epoch"] = 4
+                    current["status"] = "human-needed"
+                    blockers.record(current, {"kind": "usage_limit", "scope": "machine", "key": "usage",
+                                              "title": "AI usage limit reached", "detail": "Quota hit"})
+                    return current
+                private_files.update_json(path, take_over)
+                return {"status": "unreachable"}
+            return self.wait(wire["attempt"])
+
+        with patch.object(remote_tasks, "_call", side_effect=transport), \
+             patch.object(remote_tasks, "RemoteLease") as lease:
+            lease.return_value.__enter__.return_value.granted = True
+            result = remote_tasks.run(self.owner, {"name": "disconnected"}, {"write": "stale", "sleep": 1},
+                                      job_id="compound", task_number=2, compute="low",
+                                      epoch=lambda: json.loads(path.read_text())["owner_epoch"], asker="owner",
+                                      snapshot=snapshot, sleep=lambda _: None, say=messages.append,
+                                      lost=lambda reason, _: lost.append(reason))
+        self.assertIsNone(result)
+        self.assertEqual((calls.count("task-start"), lost), (1, ["set_aside"]))
+        self.assertTrue(any("moved to another computer" in msg for msg in messages), messages)
+        self.assertEqual(git(self.owner, "rev-parse", "HEAD"), checkpoint)
+        self.assertFalse((self.owner / "feature.txt").exists())
+
+        # An eligible recovery machine cannot bypass the active quota. Once it clears,
+        # the existing recovery action sends the unresolved technical finding to planning.
+        machines = self.owner / ".orchestrator" / "config" / "machines.json"
+        private_files.write_json(machines, {"machines": [{"name": "wrong-machine", "execution_mode": "local"}]})
+        with patch.object(job_actions, "ROOT", self.owner), patch.object(job_actions, "run_script", return_value=0) as run, \
+             patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0), \
+             patch("orchestrator.project_setup.models_ready_here", return_value=["claude-opus-4-8"]) as ready, \
+             patch("orchestrator.project_chat.load_checks", return_value={}), \
+             patch("orchestrator.project_chat.out_of_usage", return_value=False), \
+             patch.object(blockers, "is_cleared", return_value=False):
+            self.assertEqual(job_actions.confirm_prerequisite(path), 0)
+            run.assert_not_called()
+            with patch.object(blockers, "is_cleared", return_value=True):
+                self.assertEqual(job_actions.confirm_prerequisite(path), 0)  # wrong computer
+                run.assert_not_called()
+                private_files.write_json(machines, {"machines": [{"name": "recovery-machine", "execution_mode": "local"}]})
+                self.assertEqual(job_actions.confirm_prerequisite(path), 0)  # only a disallowed model is ready
+                run.assert_not_called()
+                ready.return_value = [free_model]
+                self.assertEqual(job_actions.confirm_prerequisite(path), 0)
+            self.assertEqual(run.call_args.args[0], "new_job.py")
+            self.assertIn("The outcome still needs verification", " ".join(run.call_args.args[1]))
+
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["completed_task_indices"], [0])
+        self.assertEqual(saved["task_commits"]["0"], checkpoint)
+        self.assertEqual(saved["verification"]["findings"], [finding])
+        self.assertEqual((saved["allowed_models"], saved["allowed_machines"]), ([free_model], ["recovery-machine"]))
+        self.assertNotEqual(saved["status"], "completed")
+        self.assertEqual(git(self.owner, "show", f"{checkpoint}:checkpoint.txt"), "task one verified")
 
     def test_another_project_or_version_is_refused(self):
         wrong = {**self.wire("task-start", "d" * 32), "repository": "0" * 64}

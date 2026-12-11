@@ -72,7 +72,7 @@ class ReadingTheSuiteTests(unittest.TestCase):
 
     def test_a_passing_suite_and_one_that_cannot_load_are_told_apart(self):
         code, result = self.run_in({"test_ok.py": "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n"})
-        self.assertEqual((code, result), (0, {"ran": 1, "failing": []}))
+        self.assertEqual((code, result), (0, {"ran": 1, "passed": 1, "failing": [], "skipped": [], "expected_failures": []}))
         code, result = self.run_in({"test_bad.py": "import not_a_real_module_anywhere\n"})
         self.assertEqual(code, 1)
         self.assertEqual(result["failing"], ["unittest.loader._FailedTest.test_bad"])
@@ -80,11 +80,11 @@ class ReadingTheSuiteTests(unittest.TestCase):
     def test_no_tests_and_a_runner_that_dies_both_leave_nothing_to_trust(self):
         with tempfile.TemporaryDirectory() as tmp:  # no tests folder at all
             code, result = gate.run_suite(Path(tmp))
-        self.assertEqual(result, {"ran": 0, "failing": []})
+        self.assertEqual(result, {"ran": 0, "passed": 0, "failing": [], "skipped": [], "expected_failures": []})
         self.assertIn("No tests ran", gate.judge(result["failing"], {}, returncode=code, ran=result["ran"]).problem)
         died = subprocess.CompletedProcess([], 1, stdout="", stderr="Traceback: the runner crashed")  # never wrote its result
         code, result = gate.run_suite(Path("."), run=lambda *a, **k: died)
-        self.assertEqual((code, result), (1, {"ran": 0, "failing": []}))
+        self.assertEqual((code, result), (1, {"ran": 0, "passed": 0, "failing": [], "skipped": [], "expected_failures": []}))
 
     def test_a_run_that_did_not_really_run_blocks(self):
         self.assertIn("No tests ran", gate.judge([], {}, returncode=0, ran=0).problem)
@@ -140,6 +140,62 @@ class Throwaway:
 
 
 class RepublishScriptTests(unittest.TestCase):
+    def test_core_blocks_required_skips_and_expected_failures(self):
+        with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
+            path = repo.root / "tests" / "test_one.py"
+            path.write_text("import unittest\nclass Ok(unittest.TestCase):\n"
+                            "    @unittest.skip('missing tool')\n    def test_a(self): pass\n")
+            code, output = repo.run("--dry-run", "--core")
+            self.assertEqual(code, 1, output)
+            self.assertIn("0 passed, 0 failed", output)
+            self.assertIn("1 skipped", output)
+            self.assertIn("test_one.Ok.test_a (missing tool)", output)
+            path.write_text("import unittest\nclass Ok(unittest.TestCase):\n"
+                            "    @unittest.expectedFailure\n    def test_a(self): self.fail()\n")
+            code, output = repo.run("--dry-run", "--core")
+            self.assertEqual(code, 1, output)
+            self.assertIn("expected failure: test_one.Ok.test_a", output)
+
+    def test_core_only_allows_the_named_platform_skip_on_other_platforms(self):
+        test = "test_job_scope.JobScopeTests.test_real_process_cannot_change_production_code"
+        with patch.object(gate.platform, "system", return_value="Linux"):
+            self.assertTrue(gate.optional_core_skip(test, "macOS sandbox integration"))
+            self.assertFalse(gate.optional_core_skip(test, "other reason"))
+            self.assertFalse(gate.optional_core_skip("test_other.Test.test_a", "macOS sandbox integration"))
+        with patch.object(gate.platform, "system", return_value="Darwin"):
+            self.assertFalse(gate.optional_core_skip(test, "macOS sandbox integration"))
+
+    def test_full_gate_blocks_skipped_core_tests_and_skipped_class_setup(self):
+        with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
+            path = repo.root / "tests" / "test_one.py"
+            path.write_text("import unittest\nclass Ok(unittest.TestCase):\n"
+                            "    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest('no service')\n"
+                            "    def test_a(self): pass\n")
+            code, output = repo.run("--dry-run")
+            self.assertEqual(code, 1, output)
+            self.assertIn("Core mandatory verification", output)
+            self.assertIn("no service", output)
+            self.assertEqual(repo.deployed, [])
+            path.write_text("import unittest\nclass Ok(unittest.TestCase):\n"
+                            "    def test_a(self):\n        with self.subTest(case=1): self.skipTest('missing case')\n")
+            code, output = repo.run("--dry-run")
+            self.assertEqual(code, 1, output)
+            self.assertIn("Core mandatory verification", output)
+            self.assertIn("missing case", output)
+            self.assertIn("0 passed", output)
+
+    def test_core_reports_an_explicitly_optional_skip_without_blocking(self):
+        with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]), \
+             patch.object(gate, "optional_core_skip", return_value=True):
+            (repo.root / "tests" / "test_one.py").write_text(
+                "import unittest\nclass Ok(unittest.TestCase):\n"
+                "    def test_a(self): pass\n"
+                "    @unittest.skip('not applicable')\n    def test_b(self): pass\n")
+            code, output = repo.run("--dry-run", "--core")
+            self.assertEqual(code, 0, output)
+            self.assertIn("1 passed, 0 failed", output)
+            self.assertIn("optional: test_one.Ok.test_b (not applicable)", output)
+
     def test_core_runs_the_shared_modules_and_cannot_deploy_or_skip_tests(self):
         with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
             code, output = repo.run("--dry-run", "--core")

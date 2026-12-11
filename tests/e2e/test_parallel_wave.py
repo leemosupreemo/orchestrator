@@ -210,6 +210,97 @@ class OneTaskStopsTests(unittest.TestCase):
             self.assertEqual(text.count("written."), 1, text)
 
 
+class CompoundRecoveryTests(unittest.TestCase):
+    def test_remote_loss_quota_and_architect_finding_preserve_finished_work_through_resume(self):
+        import subprocess
+        from unittest.mock import patch
+        from orchestrator import blockers, private_files, remote_tasks, verification_candidate
+        from tests.test_remote_tasks import HelperTaskWorkerTests
+        from orchestrator.scripts import job_actions
+
+        p = start_project("parallel_tasks,parallel_b_stops")
+        self.addCleanup(p.cleanup)
+        self.assertEqual(plan_job(p).returncode, 0)
+        first = action(p, "approve")
+        before = p.job()
+        self.assertEqual(before["status"], "human-needed", tail(first))
+        self.assertEqual(sorted(before["completed_task_indices"]), [0, 2])
+        checkpoints = set(before["task_commits"].values())
+        path = p.jobs()[-1]
+        base = p.git("rev-parse", before["branch"])
+        snapshot = verification_candidate.Candidate(base, p.git("rev-parse", f"{base}^{{tree}}"))
+        helper = p.base / "helper"
+        subprocess.run(["git", "clone", "-q", str(p.remote), str(helper)], check=True)
+        helper_worker = HelperTaskWorkerTests("run")
+        helper_worker.owner, helper_worker.helper = p.root, helper
+        messages, lost, starts, disconnected = [], [], [], [False]
+        finding = {"id": "arch-1", "kind": "technical_deficiency", "summary": "Finish note B safely"}
+
+        def transport(_machine, wire):
+            if wire["operation"] == "task-start":
+                starts.append(wire["attempt"])
+                reply = helper_worker.call(wire)
+                helper_worker.wait(wire["attempt"], until=("running",))
+                def disconnect_and_take_over(job):
+                    job["owner_epoch"] = int(job.get("owner_epoch") or 0) + 1
+                    job["verification"] = {"status": "concerns", "comments": "Preserve verified notes and finish note B",
+                                           "findings": [finding]}
+                    blockers.record(job, {"kind": "usage_limit", "scope": "machine", "key": "usage",
+                                          "title": "AI usage limit reached", "detail": "Quota hit"})
+                private_files.update_json(path, disconnect_and_take_over)
+                return reply
+            if not disconnected[0]:
+                disconnected[0] = True
+                return {"status": "unreachable"}
+            return helper_worker.wait(wire["attempt"])
+
+        with patch.object(remote_tasks, "_call", side_effect=transport), patch.object(remote_tasks, "RemoteLease") as lease:
+            lease.return_value.__enter__.return_value.granted = True
+            result = remote_tasks.run(p.root, {"name": "offline-helper"}, {"write": "stale", "sleep": 1},
+                                      job_id=before["job_id"], task_number=2, compute="low", snapshot=snapshot,
+                                      epoch=lambda: int(json.loads(path.read_text()).get("owner_epoch") or 0),
+                                      asker="owner", sleep=lambda _: None, say=messages.append,
+                                      lost=lambda reason, _: lost.append(reason))
+        self.assertIsNone(result)
+        self.assertEqual((len(starts), lost), (1, ["set_aside"]))
+        self.assertEqual(p.job()["verification"]["findings"], [finding])
+        self.assertEqual(set(p.job()["task_commits"].values()), checkpoints)
+        self.assertFalse((p.root / "feature.txt").exists())
+
+        calls = []
+        def run_script(name, args):
+            run = p.orchestrator("script", name, *args)
+            calls.append((name, run))
+            return run.returncode
+
+        with patch.object(job_actions, "ROOT", p.root), patch.object(job_actions, "run_script", side_effect=run_script), \
+             patch.object(job_actions, "_maybe_auto_schedule_yolo", return_value=0), \
+             patch("orchestrator.project_setup.models_ready_here", return_value=[FREE]), \
+             patch("orchestrator.project_chat.load_checks", return_value={}), \
+             patch("orchestrator.project_chat.out_of_usage", return_value=False), \
+             patch.object(blockers, "is_cleared", return_value=False):
+            self.assertEqual(job_actions.confirm_prerequisite(path), 0)
+            self.assertEqual(calls, [])
+            self.assertEqual(p.job()["verification"]["findings"], [finding])
+            with patch.object(blockers, "is_cleared", return_value=True):
+                self.assertEqual(job_actions.confirm_prerequisite(path), 0)
+        self.assertEqual([name for name, _ in calls], ["new_job.py"])
+        planners = [c["prompt"] for c in p.llm_calls() if c["role"] == "planner"]
+        self.assertTrue(any("Finish note B safely" in prompt for prompt in planners))
+        revised = p.job()
+        self.assertTrue(checkpoints <= set(revised["task_commits"].values()))
+        self.assertNotEqual(revised["status"], "completed")
+
+        # The changed plan needs approval; after it, only the interrupted task is built again.
+        (p.llm_state.parent / "allow-b").write_text("")
+        final_run = action(p, "approve")
+        final = p.job()
+        self.assertEqual(final["status"], "review-needed", tail(final_run))
+        self.assertTrue(checkpoints <= set(final["task_commits"].values()))
+        self.assertEqual([builds(p, letter) for letter in "abc"], [1, 2, 1])
+        self.assertEqual({call["model"] for call in p.llm_calls()}, {FREE})
+
+
 class ConflictingResultsTests(unittest.TestCase):
     """B also writes the file task A was given. A's result is applied first; B's overlapping one is not laid over it."""
 

@@ -61,9 +61,24 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
         code, result = gate.run_suite(root, only=selected, log=log, run=run)
         failing, ran = result["failing"], result["ran"]
         verdict = gate.judge(failing, baseline, returncode=code, ran=ran)
+        skipped = result["skipped"]
+        required_skips = [(test, reason) for test, reason in skipped
+                          if (args.core or (not selected and gate.is_core_test(test))) and not gate.optional_core_skip(test, reason)]
+        required_expected = [test for test in result["expected_failures"]
+                             if args.core or (not selected and gate.is_core_test(test))]
+        unverified = {test for test, _ in skipped} | set(result["expected_failures"])
+        verdict.fixed = [test for test in verdict.fixed if test not in unverified]
         if selected:  # a subset can't say whether the baseline's other tests still fail
             verdict.fixed = []
-        out(f"{ran} tests ran; {len(failing)} failed ({len(verdict.known)} already known, {len(verdict.new)} new). Full output: {log}")
+        out(f"{ran} tests ran; {result['passed']} passed, {len(failing)} failed ({len(verdict.known)} already known, "
+            f"{len(verdict.new)} new), {len(skipped)} skipped, {len(result['expected_failures'])} expected failures. Full output: {log}")
+        for test, reason in skipped:
+            out(f"  {'optional' if gate.optional_core_skip(test, reason) else 'skipped'}: {test} ({reason})")
+        if required_skips or required_expected:
+            out("Blocked: Core mandatory verification did not run or did not pass.")
+            for test in required_expected:
+                out(f"  expected failure: {test}")
+            return 1
         if verdict.fixed:
             out(f"{len(verdict.fixed)} known failure(s) pass now; delete their lines from {gate.BASELINE_FILE}:")
             for test in verdict.fixed:

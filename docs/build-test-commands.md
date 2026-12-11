@@ -32,6 +32,14 @@ republish gate and its known-failure policy remain
 described below. See [workflow reliability testing](workflow-reliability-testing.md)
 for the invariant and scenario map and production failure replay practice.
 
+Core reports passed, failed, skipped and expected-failure counts. A skipped or
+expected-failing Core test blocks validation unless explicitly designated
+optional in the gate: the macOS sandbox integration is optional on non-macOS
+systems. On macOS a missing sandbox tool, and missing Node.js for the Core UI
+tests, are missing mandatory verification. Full deployment checks also block
+when a required Core test is skipped or expected to fail; other Full-suite skips
+are reported, and the known-failure policy still applies to failures.
+
 ## Package validation
 
 ```bash

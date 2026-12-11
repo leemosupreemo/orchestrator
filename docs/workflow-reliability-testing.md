@@ -33,10 +33,16 @@ must not be needed for the standard deterministic regression suite.
 
 The Stop regressions exercise the web action's process-tree signaling and an
 immediate parallel-wave resume. The hard-kill lease test checks takeover after
-the controller dies; it does not establish that orphaned model processes are
-terminated after an uncatchable crash. The combined helper loss, quota,
-architect finding and cross-machine resume scenario still needs an integrated
-regression; the individual tests do not establish that combination.
+the controller dies. Model calls also use a pipe-watching supervisor: when the
+process making the call dies, the supervisor kills the model's process group.
+`tests.test_llm_supervision` checks this with SIGKILL and an ordinary model child.
+This does not prove cleanup when an independently detached descendant escapes
+the group, or when a controller dies while a separate task worker remains alive.
+The compound recovery tests combine a real helper subprocess and Git checkpoint
+with simulated disconnect, quota and ownership change. The offline parallel-wave
+test drives the planner and worker after recovery and checks that completed tasks
+are not rebuilt. The machine transfer and external provider remain simulated;
+it is not a physical fleet trial.
 
 ## Replay a production failure
 

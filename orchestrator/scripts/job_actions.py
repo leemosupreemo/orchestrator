@@ -48,11 +48,8 @@ def architect_feedback(job: dict[str, Any]) -> str | None:
     verification = job.get("verification")
     if job.get("status") != "human-needed" or not verification or verification.get("status") not in ("rejected", "concerns"):
         return None
-    feedback = "Please re-plan and incorporate the Senior Architect's suggestions:\n"
-    feedback += f"Comments: {verification.get('comments')}\n"
-    if verification.get("suggested_additions"):
-        feedback += "Suggested Additions:\n- " + "\n- ".join(verification["suggested_additions"])
-    return feedback
+    from new_job import format_architect_feedback
+    return "Please re-plan and incorporate the Senior Architect's suggestions:\n" + format_architect_feedback(verification)
 
 
 def apply_design_approval(job: dict[str, Any]) -> None:

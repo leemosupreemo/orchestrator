@@ -1824,17 +1824,22 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     stderr_chunks = []
     last_milestone = "Sending prompt"
 
-    # Its own process group, so stopping a call stops the model tool too, not just the shell that started it.
-    process = subprocess.Popen(
-        cmd,
-        cwd=str(cwd or ROOT),
-        shell=True,
-        executable="/bin/bash",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        start_new_session=True,
-    )
+    # The supervisor owns the model's process group and watches a pipe held by
+    # this caller. Even SIGKILL closes that pipe and stops an abandoned model.
+    watch_read, watch_write = os.pipe()
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-P", str(Path(__file__).with_name("llm_supervisor.py")), str(watch_read), cmd],
+            cwd=str(cwd or ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True, pass_fds=(watch_read,),
+        )
+    except BaseException:
+        os.close(watch_write)
+        if os.path.exists(prompt_file):
+            os.remove(prompt_file)
+        raise
+    finally:
+        os.close(watch_read)
 
     def stop_call() -> None:
         try:
@@ -2041,6 +2046,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
             if rest:
                 handle_line(rest, fd == out_fd)
     finally:
+        os.close(watch_write)
         indicator.clear()
         sel.close()
         for pipe in (process.stdout, process.stderr):

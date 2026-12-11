@@ -14,6 +14,7 @@ The pieces are pure or take their process runner as an argument, so the tests ne
 from __future__ import annotations
 
 import json
+import platform
 import re
 import subprocess
 import sys
@@ -34,7 +35,8 @@ CORE_MODULES = [
     "tests.test_question_blockers", "tests.test_job_scope", "tests.test_context_grounding",
     "tests.test_rabbit_hole", "tests.e2e.test_pipeline_offline", "tests.e2e.test_parallel_wave",
     "tests.test_controller_lease", "tests.test_task_identity", "tests.test_wave_integration",
-    "tests.test_run_events", "tests.test_corrective_routing", "tests.test_placement",
+    "tests.test_run_events", "tests.test_corrective_routing", "tests.test_placement", "tests.test_republish_gate",
+    "tests.test_llm_supervision",
 ]
 # Runs the suite the way `python3 -m unittest discover -s tests` does (or the named modules) and writes what happened as JSON, so
 # nothing has to be parsed out of unittest's text: tests that run unittest themselves print their own "Ran N tests" lines.
@@ -45,6 +47,15 @@ loader = unittest.TestLoader()
 suite = loader.loadTestsFromNames(names) if names else loader.discover("tests")
 failing = []
 class Result(unittest.TextTestResult):
+    passed = 0
+    skipped_parents = set()
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        if test.id() not in self.skipped_parents: self.passed += 1
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        parent = getattr(test, "test_case", None)
+        if parent is not None: self.skipped_parents.add(parent.id())
     def _note(self, test):
         if test.id() not in failing:
             failing.append(test.id())
@@ -52,12 +63,16 @@ class Result(unittest.TextTestResult):
         super().addFailure(test, err); self._note(test)
     def addError(self, test, err):
         super().addError(test, err); self._note(test)
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test); self._note(test)
     def addSubTest(self, test, subtest, err):
         super().addSubTest(test, subtest, err)
         if err is not None:
             self._note(test)
 result = unittest.TextTestRunner(resultclass=Result, verbosity=0).run(suite)
-json.dump({"ran": result.testsRun, "failing": failing}, open(out, "w"))
+json.dump({"ran": result.testsRun, "passed": result.passed, "failing": failing,
+           "skipped": [[test.id(), reason] for test, reason in result.skipped],
+           "expected_failures": [test.id() for test, _ in result.expectedFailures]}, open(out, "w"))
 sys.exit(0 if result.wasSuccessful() else 1)
 """
 
@@ -65,6 +80,22 @@ sys.exit(0 if result.wasSuccessful() else 1)
 def normalize_id(test_id: str) -> str:
     """The same test, however the suite was started: `tests.test_x.Case.test` and `test_x.Case.test` are one."""
     return test_id.strip().removeprefix("tests.")
+
+
+def optional_core_skip(test_id: str, reason: str) -> bool:
+    """The macOS-only sandbox check is optional on other platforms, not when its tool is missing on macOS."""
+    return (platform.system() != "Darwin" and test_id == "test_job_scope.JobScopeTests.test_real_process_cannot_change_production_code"
+            and reason == "macOS sandbox integration")
+
+
+def is_core_test(test_id: str) -> bool:
+    """Also recognize unittest's class/module setup and teardown error holders."""
+    if test_id.startswith(("setUpClass (", "setUpModule (", "tearDownClass (", "tearDownModule (")):
+        name = test_id.split("(", 1)[-1].rstrip(")")
+    else:
+        name = test_id.split(" (", 1)[0]  # skipped subtest parameters follow the test id
+    name = normalize_id(name)
+    return any(name == normalize_id(module) or name.startswith(normalize_id(module) + ".") for module in CORE_MODULES)
 
 
 def read_baseline(path: Path) -> dict[str, str]:
@@ -127,8 +158,11 @@ def run_suite(root: Path, *, only: list[str] | None = None, log: Path | None = N
         try:
             data = json.loads(result_file.read_text())
         except (OSError, ValueError):
-            return res.returncode, {"ran": 0, "failing": []}
-    return res.returncode, {"ran": int(data.get("ran") or 0), "failing": [normalize_id(t) for t in data.get("failing") or []]}
+            return res.returncode, {"ran": 0, "passed": 0, "failing": [], "skipped": [], "expected_failures": []}
+    return res.returncode, {"ran": int(data.get("ran") or 0), "passed": int(data.get("passed") or 0),
+                            "failing": [normalize_id(t) for t in data.get("failing") or []],
+                            "skipped": [(normalize_id(t), reason) for t, reason in data.get("skipped") or []],
+                            "expected_failures": [normalize_id(t) for t in data.get("expected_failures") or []]}
 
 
 def hosting_project(root: Path) -> str:
