@@ -3674,6 +3674,11 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         approval_job = read_json(Path(job_path))
     except (OSError, ValueError):  # unreadable here: the worker itself says so
         approval_job = {}
+    if not controller_lease.HELD.get("run_id") and (holder := controller_lease.blocking_holder(approval_job)):
+        # Another run already controls this job: turned away now, before it queues for the project folder (where it would
+        # wait for the very run it duplicates, write over that run's worker record, and then do the job's work again).
+        print("\n⛔ " + controller_lease.REFUSALS["running"].format(run=holder.get("run_id"), machine=holder.get("machine")), flush=True)
+        return 2
     if why := oversight.dispatch_block(approval_job, ROOT, resuming=resume):  # its plan needs a current approval
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2

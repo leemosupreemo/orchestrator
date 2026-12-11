@@ -17,6 +17,10 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   builder_asks   the first build stops with a question (a YOLO job answers it itself)
   builder_asks_permission  the first build stops to ask "should I proceed?" (answered without stopping, in any job)
   builder_stops_early      the next build ends without writing anything, giving its reason (it's told to carry on)
+  parallel_tasks the plan has three independent tasks on separate files (docs/notes-a|b|c.md, already in the project); each build takes ~3s and logs its
+                 start and end to parallel-log.jsonl beside the state, so a test can see whether they really overlapped
+  parallel_b_stops   ...and task B stops without writing anything until allow-b exists beside the state
+  parallel_b_clashes ...and task B also writes task A's file, which its plan never said it would touch
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -103,6 +107,14 @@ def spec_reply() -> dict:
         "ready_story_id": "story-1",
         "deferred": [],
     }
+    if "parallel_tasks" in BEHAVIOUR:  # the request is for three notes, not the bonus
+        criteria = [f"Note {n.upper()} is written" for n in "abc"]
+        base.update(title="[Docs] Three notes", summary="Write three independent notes.", intent="Write three independent notes.",
+                    expected_outcome="Notes A, B and C are written.",
+                    functional_requirements=[{"text": f"Write note {n.upper()}", "provenance": "explicit", "source": "user_prompt"} for n in "abc"],
+                    acceptance_criteria=[{"text": c, "provenance": "explicit", "source": "user_prompt"} for c in criteria],
+                    assumptions=[], evidence=[{"path": "README.md", "kind": "code", "note": "Project readme"}])
+        base["stories"] = [{"id": "story-1", "title": "Three notes", "summary": "Write the notes", "slice": "MVP", "acceptance_criteria": criteria, "depends_on": []}]
     if "two_pass" not in BEHAVIOUR:
         p = plan()
         base["tasks"] = p["tasks"]
@@ -113,6 +125,13 @@ def spec_reply() -> dict:
 def plan() -> dict:
     p = _plan()
     p.pop("TWO", None)
+    if "parallel_tasks" in BEHAVIOUR:
+        p.update(title="[Docs] Three notes", summary="Write three independent notes.", assumptions=["Each note is one short line"],
+                 impact_analysis="Adds three notes.", research_findings="README.md is the project readme.")
+        p["tasks"] = [{"title": f"Write note {n.upper()}", "description": f"Write note {n.upper()}", "acceptance_criteria": [f"Note {n.upper()} is written"],
+                       "likely_files": [f"docs/notes-{n}.md"], "tests": ["test_case_does_not_matter"], "complexity": "small"} for n in "abc"]
+        p["test_cases"] = [{"title": f"Note {n.upper()} exists", "type": "unit", "expected": "the note is written", "covers": [f"Note {n.upper()} is written"],
+                            "tests": ["test_case_does_not_matter"]} for n in "abc"]
     if "two_tasks" in BEHAVIOUR:
         p["tasks"].append({"title": "Document the bonus", "description": "Document the bonus", "acceptance_criteria": ["README mentions the bonus"], "likely_files": ["README.md"],
                            "tests": ["test_seven_letters_get_the_bonus"], "complexity": "small"})
@@ -134,7 +153,36 @@ def _plan() -> dict:
     }
 
 
+def build_parallel(prompt: str) -> dict:
+    """One of the three parallel tasks: writes its note, taking long enough that the others are building at the same time."""
+    import time
+    brief = prompt.split("Brief:")[-1][:900]
+    match = re.search(r"\(Task \d+: Write note ([ABC])\)", brief)
+    letter = match.group(1).lower() if match else "a"
+    log = STATE.parent / "parallel-log.jsonl"
+
+    def note(event):
+        with open(log, "a") as f:
+            f.write(json.dumps({"task": letter, "event": event, "at": time.time(), "cwd": os.getcwd()}) + "\n")
+    note("start")
+    if "parallel_b_stops" in BEHAVIOUR and letter == "b" and not (STATE.parent / "allow-b").exists():
+        note("stopped")
+        return {"summary": "Looked at the notes folder.", "stopped_because": "I am not sure what note B should say."}
+    time.sleep(3)
+    target = Path(f"docs/notes-{letter}.md")
+    target.write_text(target.read_text() + f"Note {letter.upper()} written.\n")
+    files = [str(target)]
+    if "parallel_b_clashes" in BEHAVIOUR and letter == "b":
+        clash = Path("docs/notes-a.md")
+        clash.write_text(clash.read_text() + "Also touched by task B.\n")
+        files.append("docs/notes-a.md")
+    note("end")
+    return {"test_command": "python3 -m unittest discover -s tests -k test_case_does_not_matter", "summary": f"Wrote note {letter.upper()}.", "files_changed": files}
+
+
 def build(prompt: str = "") -> dict:
+    if "parallel_tasks" in BEHAVIOUR:
+        return build_parallel(prompt)
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
         readme = Path("README.md")
         readme.write_text(readme.read_text() + "\nWords of seven or more letters score a 10 point bonus.\n")
@@ -236,6 +284,9 @@ def main() -> int:
                                              "stopped_because": "I wasn't sure whether the bonus belongs in score() or a new helper."}) + "\n```")
             return 0
         reply = build(prompt)
+        if "stopped_because" in reply:
+            print("```json\n" + json.dumps(reply) + "\n```")
+            return 0
         if "builder_asks" in BEHAVIOUR and builder_calls == 1:
             reply = {**reply, "clarification_needed": "Which colour should the bonus badge be?"}
         if "hold_git_lock" in BEHAVIOUR and not (STATE.parent / "lock-holder.pid").exists():

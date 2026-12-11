@@ -173,6 +173,30 @@ class ControllingTests(unittest.TestCase):
                 worker.write_json(self.path, {**data, "title": "stale"})
         self.assertNotEqual(self.read().get("title"), "stale")
 
+    def test_a_second_start_is_turned_away_before_it_waits_for_the_project_folder(self):
+        import os
+        import time
+        self.path.write_text(json.dumps({"job_id": "job-1", "owner_epoch": 1, "controller": {
+            "run_id": "run-a", "machine": lease.machine_name(), "pid": os.getpid(), "owner_epoch": 1, "heartbeat_at": time.time()}}))
+        before = self.path.read_text()
+        with mock.patch.object(worker, "hold_project_folder", side_effect=AssertionError("it queued for the folder")), \
+             mock.patch.object(worker, "execute_job", side_effect=AssertionError("it ran the job")), \
+             mock.patch("builtins.print") as said:
+            code = worker.run_local(self.path, resume=True)
+        self.assertEqual(code, 2)
+        self.assertIn("already being run", " ".join(str(c.args[0]) for c in said.call_args_list))
+        self.assertEqual(self.path.read_text(), before)  # the running job's record was not written over
+
+    def test_a_run_that_already_holds_the_lease_is_not_turned_away_by_it(self):
+        import os
+        import time
+        self.path.write_text(json.dumps({"job_id": "job-1", "owner_epoch": 1, "controller": {
+            "run_id": "run-a", "machine": lease.machine_name(), "pid": os.getpid(), "owner_epoch": 1, "heartbeat_at": time.time()}}))
+        with mock.patch.dict(lease.HELD, {"run_id": "run-a"}), mock.patch.object(worker, "own_worktree", return_value=(None, None)), \
+             mock.patch.object(worker, "hold_project_folder", side_effect=RuntimeError("got past the lease check")):
+            with self.assertRaises(RuntimeError):
+                worker.run_local(self.path)
+
 
 class RunTypeTests(unittest.TestCase):
     def setUp(self):
