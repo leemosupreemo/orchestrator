@@ -5,12 +5,17 @@ by index in `completed_task_indices`, and test cases point at tasks by their
 1-based number. These helpers change the unfinished part of the plan while
 keeping both of those consistent, so editing never marks the wrong task done or
 orphans a test case. Finished tasks can't be changed.
+
+A re-plan replaces the whole task list, so there a task is told apart by its `run_history_id`, never by its position:
+`carry_completed` keeps the finished tasks (and gives a revised task the id of the unfinished one it revises) and
+`realign_completed` moves everything that was recorded by position to wherever each task ended up.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
 
+from orchestrator import job_runs
 from orchestrator.scripts import test_cases as tc
 
 MAX_TITLE = 200
@@ -242,3 +247,99 @@ def remove_case(job: dict[str, Any], case_id: str) -> dict[str, Any]:
             return cases.pop(i)
     raise PlanEditError(f"Test case '{case_id}' doesn't exist.")
 
+
+
+# --- A re-plan: tasks are told apart by id, not position ---------------------------------------------------------------
+
+def _title(task: Any) -> str:
+    return str(task.get("title") or "" if isinstance(task, dict) else task).strip().lower()
+
+
+def _key(task: Any) -> str:
+    """A task's identity across a re-plan: its `run_history_id`; a task of an older plan that has none (plain text) by its title."""
+    tid = task.get("run_history_id") if isinstance(task, dict) else None
+    return tid if isinstance(tid, str) and tid else "title:" + _title(task)
+
+
+def completed_keys(job: dict[str, Any]) -> list[str]:
+    """The identities of a job's finished tasks, in plan order (tasks without an id are given one first, so a later re-plan finds them)."""
+    tasks = (job.get("plan") or {}).get("tasks")
+    if not isinstance(tasks, list):
+        return []
+    job_runs.ensure_task_ids([t for t in tasks if isinstance(t, dict)])
+    done = _done(job)
+    return [_key(t) for i, t in enumerate(tasks) if i in done]
+
+
+def carry_completed(job: dict[str, Any], plan: dict[str, Any]) -> list[Any]:
+    """Make `plan["tasks"]` a re-plan that keeps the job's finished tasks (as they were, first, with their ids) followed by the
+    revised plan's other tasks. A revised task that is one of the finished ones, by id or by title, isn't added again; one that
+    revises an unfinished task by title keeps that task's id (and so its run history); new work gets a new id. Dependencies the
+    revised plan named by number or title become ids, and its test cases keep pointing at the same tasks. Returns the finished
+    tasks; asking again of a plan that already has them first changes nothing."""
+    prev = (job.get("plan") or {}).get("tasks")
+    new = plan.get("tasks")
+    if not isinstance(prev, list) or not isinstance(new, list):
+        return []
+    job_runs.ensure_task_ids([t for t in prev if isinstance(t, dict)])
+    done = _done(job)
+    kept = [prev[i] for i in sorted(done) if 0 <= i < len(prev)]
+    if not kept:
+        return []
+    kept_keys = [_key(t) for t in kept]
+    if [_key(t) for t in new[:len(kept)]] == kept_keys:
+        return kept  # already carried
+    by_title = {_title(t): _key(t) for t in kept}
+    open_titles: dict[str, list[dict[str, Any]]] = {}
+    for i, t in enumerate(prev):
+        if i not in done and isinstance(t, dict) and isinstance(t.get("run_history_id"), str):
+            open_titles.setdefault(_title(t), []).append(t)
+    revised = [t if isinstance(t, dict) else {"title": str(t)} for t in new]
+    for t in revised:
+        if not (isinstance(t.get("run_history_id"), str) and job_runs.TASK_ID.fullmatch(t["run_history_id"])):
+            match = open_titles.get(_title(t))
+            if match and len(match) == 1:
+                t["run_history_id"] = match[0]["run_history_id"]
+    job_runs.ensure_task_ids(revised)
+    position_key: dict[int, str] = {}
+    added: list[dict[str, Any]] = []
+    for pos, t in enumerate(revised):
+        key = _key(t)
+        if key in kept_keys:
+            position_key[pos] = key
+        elif _title(t) in by_title:
+            position_key[pos] = by_title[_title(t)]
+        else:
+            position_key[pos] = key
+            added.append(t)
+    for pos, t in enumerate(revised):
+        refs = t.get("depends_on")
+        if any(t is a for a in added) and isinstance(refs, list) and refs:
+            resolved, unresolved = job_runs.explicit_deps(t, pos, revised)
+            ids = [position_key[r] for r in resolved if job_runs.TASK_ID.fullmatch(position_key[r])]
+            t["depends_on"] = ids + unresolved  # what names no task stays as written, so the plan's check can say so
+    final = kept + added
+    final_number = {_key(t): n + 1 for n, t in enumerate(final)}
+    for case in plan.get("test_cases") or []:
+        if isinstance(case, dict) and isinstance(case.get("task"), int) and not isinstance(case["task"], bool):
+            case["task"] = final_number.get(position_key.get(case["task"] - 1, ""))
+    plan["tasks"] = final
+    return kept
+
+
+def realign_completed(job: dict[str, Any], previous_tasks: list[Any], previous_done: set[int]) -> None:
+    """After the job's plan was replaced: record the tasks that were finished in `previous_tasks` (at `previous_done`) by their
+    place in the new plan: the completed lists, and the commit saved for each task. A finished task the new plan doesn't have
+    isn't counted. Nothing changes when the plan kept them where they were."""
+    tasks = (job.get("plan") or {}).get("tasks")
+    if not isinstance(tasks, list) or not isinstance(previous_tasks, list) or not previous_done:
+        return
+    new_index = {_key(t): i for i, t in enumerate(tasks)}
+    moved = {old: new_index[_key(previous_tasks[old])] for old in previous_done
+             if 0 <= old < len(previous_tasks) and _key(previous_tasks[old]) in new_index}
+    done = sorted(moved.values())
+    for key in COMPLETED_KEYS:
+        if isinstance(job.get(key), list):
+            job[key] = [str(i) for i in done] if job[key] and isinstance(job[key][0], str) else done
+    if isinstance(job.get("task_commits"), dict):
+        job["task_commits"] = {str(moved[int(k)]): v for k, v in job["task_commits"].items() if str(k).isdigit() and int(k) in moved}

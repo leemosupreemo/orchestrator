@@ -1,0 +1,240 @@
+"""One controlling run per job: the lease a job's controller holds while it plans, schedules and verifies the job.
+
+A job can have many runs at once (the task runs of a parallel wave), but only one of them controls it. The controller keeps a
+small record in the job file, `controller`:
+
+    {"run_id", "machine", "pid", "owner_epoch", "started_at", "heartbeat_at"}
+
+It is taken under the job file's lock (so two starts on one computer can't both win), refreshed while the run lives, and given
+up when it ends. The ownership number that decides which computer owns a job across computers (`account.job_epoch`, raised by
+Continue here) decides here too: a lease from an older number never blocks the computer that took the job over, and a copy
+whose number is lower than the lease's is refused, so a computer that reconnects after a takeover can't carry on as controller.
+
+This covers one computer exactly and other computers as far as their `owner_epoch` and `moved_to` reach (they travel with the
+job's sync). It does not ask the account for an answer in the moment, so two computers racing a Continue here are decided by
+the number each one raised, as before. When the lease can't be read, a start is refused rather than guessed.
+
+Nothing here starts or stops a run.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+STALE_AFTER = 120.0  # seconds without a heartbeat before another computer's lease is treated as abandoned
+HEARTBEAT_EVERY = 30.0
+
+
+def machine_name() -> str:
+    return socket.gethostname()
+
+
+def _pid_alive(pid: Any) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _epoch(job: dict[str, Any]) -> int:
+    from orchestrator import account
+    return account.job_epoch(job)
+
+
+def is_live(lease: Any, machine: str, now: float, pid_alive: Callable[[Any], bool] | None = None) -> bool:
+    """Whether the run holding `lease` is still working: on this computer its process is alive; elsewhere it has beaten recently."""
+    if not isinstance(lease, dict) or not lease.get("run_id"):
+        return False
+    if lease.get("machine") == machine:
+        return (pid_alive or _pid_alive)(lease.get("pid"))
+    try:
+        return now - float(lease.get("heartbeat_at") or 0) < STALE_AFTER
+    except (TypeError, ValueError):
+        return False
+
+
+def blocking_holder(job: dict[str, Any], machine: str | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """The lease of a run that already controls this job and that a new start must not compete with, else None.
+    A lease from a lower ownership number than the job's own never blocks: the job was taken over since."""
+    lease = job.get("controller")
+    machine = machine or machine_name()
+    now = time.time() if now is None else now
+    if not is_live(lease, machine, now):
+        return None
+    try:
+        held = int(lease.get("owner_epoch"))
+    except (TypeError, ValueError):
+        held = 0
+    return lease if held >= _epoch(job) else None
+
+
+def acquire(job_path: Path, run_id: str, *, machine: str | None = None, pid: int | None = None,
+            now: float | None = None) -> dict[str, Any]:
+    """Take the controlling run's lease for `run_id`, atomically. Returns {"acquired": True, "lease": ...} (with
+    "took_over" when it replaced a live lease of a lower ownership number), or {"acquired": False, "reason": ..., "holder": ...}
+    with reason "running" (another run controls the job), "superseded" (this copy's ownership number is below the lease's) or
+    "moved" (the job moved to another computer). Asking again with the same run id succeeds and refreshes the lease."""
+    from orchestrator import private_files
+    machine = machine or machine_name()
+    pid = os.getpid() if pid is None else pid
+    now = time.time() if now is None else now
+    outcome: dict[str, Any] = {}
+
+    def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+        if job.get("moved_to"):
+            outcome.update(acquired=False, reason="moved", holder=None)
+            return None
+        mine = _epoch(job)
+        lease = job.get("controller")
+        if isinstance(lease, dict) and lease.get("run_id") == run_id:
+            job["controller"] = {**lease, "machine": machine, "pid": pid, "heartbeat_at": now}
+            outcome.update(acquired=True, lease=job["controller"])
+            return job
+        took_over = None
+        if isinstance(lease, dict) and lease.get("run_id"):
+            try:
+                held = int(lease.get("owner_epoch"))
+            except (TypeError, ValueError):
+                held = 0
+            if held > mine:
+                outcome.update(acquired=False, reason="superseded", holder=lease)
+                return None
+            if is_live(lease, machine, now):
+                if held >= mine:
+                    outcome.update(acquired=False, reason="running", holder=lease)
+                    return None
+                took_over = lease  # the job was continued here since: its old controller no longer has authority
+        job["controller"] = {"run_id": run_id, "machine": machine, "pid": pid, "owner_epoch": mine,
+                             "started_at": now, "heartbeat_at": now}
+        outcome.update(acquired=True, lease=job["controller"])
+        if took_over:
+            outcome["took_over"] = took_over
+        return job
+
+    private_files.update_json(Path(job_path), mutate)
+    return outcome
+
+
+def release(job_path: Path, run_id: str) -> None:
+    """Give the lease up, if `run_id` still holds it (a controller that was taken over has nothing to give up)."""
+    from orchestrator import private_files
+
+    def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+        lease = job.get("controller")
+        if isinstance(lease, dict) and lease.get("run_id") == run_id:
+            job.pop("controller", None)
+            return job
+        return None
+
+    try:
+        private_files.update_json(Path(job_path), mutate)
+    except (OSError, ValueError):
+        pass  # the pid check retires a lease nobody released
+
+
+def beat(job_path: Path, run_id: str, now: float | None = None) -> bool:
+    """Refresh the lease's heartbeat. False when `run_id` no longer holds it: another run took the job over."""
+    from orchestrator import private_files
+    now = time.time() if now is None else now
+    held = {"ok": False}
+
+    def mutate(job: dict[str, Any]) -> dict[str, Any] | None:
+        lease = job.get("controller")
+        if isinstance(lease, dict) and lease.get("run_id") == run_id:
+            job["controller"] = {**lease, "heartbeat_at": now}
+            held["ok"] = True
+            return job
+        return None
+
+    private_files.update_json(Path(job_path), mutate)
+    return held["ok"]
+
+
+def superseded(on_disk: dict[str, Any], run_id: str | None) -> dict[str, Any] | None:
+    """The lease of another run, when the job file on disk names one and `run_id` is a run that holds (or held) the lease:
+    that run's writes to the job must stop."""
+    lease = on_disk.get("controller")
+    if run_id and isinstance(lease, dict) and lease.get("run_id") not in (None, run_id):
+        return lease
+    return None
+
+
+class Heartbeat:
+    """Keeps a lease fresh from a background thread until stopped; `lost` says whether the lease was taken from this run."""
+
+    def __init__(self, job_path: Path, run_id: str, every: float = HEARTBEAT_EVERY):
+        self.job_path, self.run_id, self.every = Path(job_path), run_id, every
+        self.lost = False
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="controller-heartbeat")
+
+    def start(self) -> "Heartbeat":
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.every):
+            try:
+                if not beat(self.job_path, self.run_id):
+                    self.lost = True
+                    return
+            except (OSError, ValueError):
+                continue  # a read that failed this time is tried again at the next beat
+
+
+# The lease this process holds (a process is one run): {"run_id", "beat"}. Empty when it controls no job.
+HELD: dict[str, Any] = {}
+
+REFUSALS = {
+    "running": "This job is already being run (run {run} on {machine}). Nothing was started.",
+    "superseded": "This copy of the job is out of date: it was continued on another computer. Nothing was started.",
+    "moved": "This job moved to another computer and is worked on there now. Nothing was run here.",
+}
+
+
+@contextlib.contextmanager
+def controlling(job_path: Path, say: Callable[[str], None] = print) -> Iterator[bool]:
+    """Hold the job's controlling-run lease for the `with` body; yields False, having said why, when the job can't be started.
+    Called again inside a run that already holds the lease (a worker resuming itself) it keeps that lease and gives nothing up.
+    A job file that isn't there has nothing to control and is let through."""
+    job_path = Path(job_path)
+    if not job_path.is_file():
+        yield True
+        return
+    run_id = HELD.get("run_id") or os.environ.get("ORCHESTRATOR_RUN_ID") or f"cli-{os.getpid()}-{int(time.time())}"
+    try:
+        got = acquire(job_path, run_id)
+    except (OSError, ValueError) as exc:  # the lease can't be read: don't guess, two computers could be changing the job
+        say(f"Not started: this job's controlling-run record couldn't be read or written ({exc}).")
+        yield False
+        return
+    if not got["acquired"]:
+        holder = got.get("holder") or {}
+        say(REFUSALS.get(got["reason"], "Not started.").format(run=holder.get("run_id"), machine=holder.get("machine")))
+        yield False
+        return
+    if took := got.get("took_over"):
+        say(f"Took over controlling this job from run {took.get('run_id')} on {took.get('machine')}.")
+    first = not HELD.get("run_id")
+    if first:
+        HELD.update(run_id=run_id, beat=Heartbeat(job_path, run_id).start())
+    try:
+        yield True
+    finally:
+        if first:
+            HELD.pop("beat").stop()
+            HELD.pop("run_id", None)
+            release(job_path, run_id)

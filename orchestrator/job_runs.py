@@ -59,6 +59,9 @@ KINDS: dict[str, tuple[str, str | None]] = {
     "web_preview": ("Preview link", None),
     "dev_preview": ("Live preview", None),
 }
+# What a run is to its job: the one *controller* plans, schedules and verifies it; *task* runs do assigned work for the controller
+# (a parallel wave's tasks, recorded with `parent_run_id` and the `task_ids` they work on); a *side* run is an errand beside the job.
+RUN_TYPES = ("controller", "task", "side")
 NUMBERED = {"debug", "resume", "execute", "schedule", "revise"}  # kinds that repeat, so each gets its number
 
 
@@ -81,6 +84,12 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
             "started": run.get("started"), "ended": run.get("ended"), "exit_code": run.get("exit_code"), "stopped": bool(run.get("stopped")),
             "headline": result.get("headline", "") if isinstance(result, dict) else "", "tone": result.get("tone", "") if isinstance(result, dict) else "",
             "log": f"{'/'.join(SIDECAR_DIR)}/{run['id']}-{run.get('action', '')}.log"}
+    if run.get("run_type") in RUN_TYPES:
+        data["run_type"] = run["run_type"]
+    if run.get("parent_run_id"):
+        data["parent_run_id"] = str(run["parent_run_id"])[:120]
+    if run.get("task_ids"):
+        data["task_ids"] = [str(t) for t in run["task_ids"]][:50]
     if run.get("task_refs"):
         data["task_refs"] = run["task_refs"]
     if run.get("task_attempts"):
@@ -134,7 +143,7 @@ def recorded(runtime: Path, job_id: str | None = None) -> list[dict[str, Any]]:
 
 
 SYNC_FIELDS = (
-    "id", "action", "title", "job", "started", "ended", "exit_code",
+    "id", "action", "title", "job", "run_type", "parent_run_id", "task_ids", "started", "ended", "exit_code",
     "stopped", "stop_reason", "stop_requested_at", "resumable_action", "partial",
     "progress", "headline", "tone", "task_refs", "task_attempts", "machine",
 )
@@ -268,6 +277,16 @@ def status(run: dict[str, Any]) -> str:
     return "succeeded" if code == 0 else "failed"
 
 
+def run_type(run: dict[str, Any], phase: str | None) -> str:
+    """A run's type: as recorded, else a side errand when it isn't work on the job, a task run when it's a parallel wave's
+    (runs recorded before the type existed), else the controller."""
+    if run.get("run_type") in RUN_TYPES:
+        return run["run_type"]
+    if phase is None:
+        return "side"
+    return "task" if re.search(r"-wave-t\d+$", str(run.get("id") or "")) else "controller"
+
+
 def for_job(runtime: Path, job_id: str, live: list[dict[str, Any]], now: float | None = None) -> list[dict[str, Any]]:
     """Every run of one job, live and recorded, newest first, each labelled by what it did and numbered where it repeats
     ("Fix attempt 3"). Live runs win over their own records."""
@@ -298,7 +317,7 @@ def for_job(runtime: Path, job_id: str, live: list[dict[str, Any]], now: float |
         end = r.get("ended") or (now if r.get("running") else None)
         seconds = round(end - started) if started and end else None
         out.append({**r, "kind": label, "label": f"{label} {counts[label]}" if numbered else label, "phase": phase,
-                    "side": phase is None, "status": status(r), "seconds": seconds, "number": n})
+                    "side": phase is None, "run_type": run_type(r, phase), "status": status(r), "seconds": seconds, "number": n})
     return list(reversed(out))
 
 
@@ -420,8 +439,10 @@ def task_runs(runtime: Path, job_id: str, tasks: list[Any], runs: list[dict[str,
 
 def relationship(runs: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, Any]:
     """What a job's runs add up to: 1:1 or several, the run working now, runs per stage, and a failure to bring to the job.
-    `runs` is `for_job`'s list (newest first); `job` the job record."""
-    work = [r for r in runs if not r.get("side")]
+    `runs` is `for_job`'s list (newest first); `job` the job record. Only controlling runs count here: a parallel wave's task
+    runs are alongside the controller, never mistaken for it, and are counted in `tasks_active`."""
+    work = [r for r in runs if not r.get("side") and r.get("run_type") != "task"]  # the controllers: the job's state is theirs
+    task_runs = [r for r in runs if r.get("run_type") == "task"]
     active = next((r for r in work if r["status"] in ("running", "waiting")), None)
     per_phase = {p: sum(1 for r in work if r.get("phase") == p) for p in PHASES}
     latest = work[0] if work else None
@@ -437,7 +458,8 @@ def relationship(runs: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, A
     return {"count": len(work), "single": len(work) <= 1, "active": active and {"id": active["id"], "label": active["label"],
             "phase": active.get("phase"), "status": active["status"], "now": active.get("now", ""), "seconds": active.get("seconds")},
             "per_phase": per_phase, "latest": latest and {"id": latest["id"], "label": latest["label"], "status": latest["status"]},
-            "unreported": unreported}
+            "unreported": unreported,
+            "tasks_active": sum(1 for r in task_runs if r["status"] in ("running", "waiting"))}  # its task runs, counted apart
 
 
 COHESIVE_COMPLEXITIES = {"small", "low", "trivial"}
@@ -510,13 +532,14 @@ def cohesive_batch_indices(tasks: list[Any], completed: list[int] | set[int]) ->
     return remaining
 
 
-def _resolve_explicit_deps(task: Any, index: int, tasks: list[Any]) -> list[int]:
-    """Resolve a task's explicit `depends_on` references (1-based index, T<n>, run_history_id, or title) to 0-based task indices."""
+def explicit_deps(task: Any, index: int, tasks: list[Any]) -> tuple[list[int], list[Any]]:
+    """A task's explicit `depends_on` references (1-based index, T<n>, run_history_id, or title) as (0-based task indices, the
+    references that name no task in the plan). A task naming itself resolves to its own index: `dependency_problems` reports it."""
     if not isinstance(task, dict):
-        return []
+        return [], []
     raw_deps = task.get("depends_on")
     if not isinstance(raw_deps, list):
-        return []
+        return [], []
     by_id = {
         str(t.get("run_history_id")): idx
         for idx, t in enumerate(tasks)
@@ -528,6 +551,7 @@ def _resolve_explicit_deps(task: Any, index: int, tasks: list[Any]) -> list[int]
         if isinstance(t, dict) and (t.get("title") or t.get("name"))
     }
     resolved: list[int] = []
+    unresolved: list[Any] = []
     for ref in raw_deps:
         target: int | None = None
         if isinstance(ref, int) and not isinstance(ref, bool):
@@ -542,9 +566,119 @@ def _resolve_explicit_deps(task: Any, index: int, tasks: list[Any]) -> list[int]
                 target = by_id[s]
             elif _title(s) in by_title:
                 target = by_title[_title(s)]
-        if target is not None and 0 <= target < len(tasks) and target != index and target not in resolved:
+        if target is None or not 0 <= target < len(tasks):
+            unresolved.append(ref)
+        elif target not in resolved:
             resolved.append(target)
-    return resolved
+    return resolved, unresolved
+
+
+def _resolve_explicit_deps(task: Any, index: int, tasks: list[Any]) -> list[int]:
+    return [t for t in explicit_deps(task, index, tasks)[0] if t != index]
+
+
+def uses_shared_branch(job: dict[str, Any]) -> bool:
+    """Whether the job builds on a branch it shares (current or manual), so its tasks can only run one after another."""
+    mode = str(job.get("branch_mode") or "new").lower()
+    return "current" in mode or "manual" in mode
+
+
+def dependency_graph(tasks: list[Any], shared: bool = False) -> list[set[int]]:
+    """What each task waits for, as the indices of the tasks that must finish first: its explicit `depends_on`, every earlier task
+    when the branch is shared, and every earlier task it may share files with (a task or an earlier one with no files named is
+    treated as sharing them: unknown ownership runs one after another). The one place the schedule's dependencies are decided."""
+    n = len(tasks)
+    files_by_idx = [_norm_files(t.get("likely_files")) if isinstance(t, dict) else [] for t in tasks]
+    explicit_by_idx = [_resolve_explicit_deps(t, i, tasks) for i, t in enumerate(tasks)]
+    any_explicit = any(bool(d) for d in explicit_by_idx)
+    first_is_foundation = bool(tasks) and _is_foundation_task(tasks[0])
+    deps: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        deps[i].update(explicit_by_idx[i])
+        if shared and i > 0:
+            deps[i].add(i - 1)
+            continue
+        my_files = set(files_by_idx[i])
+        for prev in range(i):
+            prev_files = set(files_by_idx[prev])
+            if not my_files or not prev_files or (my_files & prev_files):
+                deps[i].add(prev)
+        if i > 0 and first_is_foundation and not any_explicit:
+            deps[i].add(0)
+    return deps
+
+
+def dependency_problems(tasks: list[Any], shared: bool = False) -> list[str]:
+    """What is wrong with a plan's task dependencies, in words for the planner and the person: a reference to a task that isn't in the
+    plan, a task waiting on itself, tasks waiting on each other in a circle. Empty when the plan can be scheduled."""
+    problems: list[str] = []
+    for i, task in enumerate(tasks):
+        resolved, unresolved = explicit_deps(task, i, tasks)
+        for ref in unresolved:
+            problems.append(f"Task {i + 1} depends on {ref!r}, which is not a task in this plan.")
+        if i in resolved:
+            problems.append(f"Task {i + 1} depends on itself.")
+    graph = dependency_graph(tasks, shared)
+    index_of: dict[int, int] = {}
+    low: dict[int, int] = {}
+    on_stack: set[int] = set()
+    stack: list[int] = []
+    counter = [0]
+
+    def visit(v: int) -> None:  # Tarjan: a strongly connected group of two or more tasks is a circle
+        index_of[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in sorted(graph[v]):
+            if w == v:
+                continue
+            if w not in index_of:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on_stack:
+                low[v] = min(low[v], index_of[w])
+        if low[v] == index_of[v]:
+            group = []
+            while True:
+                w = stack.pop()
+                on_stack.discard(w)
+                group.append(w)
+                if w == v:
+                    break
+            if len(group) > 1:
+                problems.append("Tasks " + ", ".join(str(g + 1) for g in sorted(group)) + " wait on each other in a circle, so none of them can start.")
+
+    for v in range(len(tasks)):
+        if v not in index_of:
+            visit(v)
+    return problems
+
+
+def replan_request(problems: list[str]) -> str:
+    """What to tell the planner when a plan's dependencies can't be scheduled."""
+    return ("### TASK DEPENDENCIES CAN'T BE SCHEDULED ###\nFix `depends_on` so every entry names a task in this plan (by its number, T<n>, or "
+            "exact title) and no task waits, directly or through others, on itself:\n" + "\n".join(f"- {p}" for p in problems[:8]))
+
+
+def execution_order(tasks: list[Any], shared: bool = False) -> list[int]:
+    """The order to run a plan's tasks in: each one after everything it waits for (a dependency later in the list runs first), the
+    plan's own order where nothing says otherwise. Tasks left in a circle (`dependency_problems` refuses those plans) come last."""
+    graph = dependency_graph(tasks, shared)
+    waiting = {i: {d for d in graph[i] if d != i} for i in range(len(tasks))}
+    order: list[int] = []
+    ready = sorted(i for i, deps in waiting.items() if not deps)
+    import heapq
+    heapq.heapify(ready)
+    while ready:
+        i = heapq.heappop(ready)
+        order.append(i)
+        for j, deps in waiting.items():
+            if i in deps:
+                deps.discard(i)
+                if not deps and j not in order and j not in ready:
+                    heapq.heappush(ready, j)
+    return order + [i for i in range(len(tasks)) if i not in order]
 
 
 def breakdown(job: dict[str, Any]) -> dict[str, Any]:
@@ -566,8 +700,7 @@ def breakdown(job: dict[str, Any]) -> dict[str, Any]:
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     raw_tasks = [t for t in (plan.get("tasks") or []) if t] if isinstance(plan.get("tasks"), list) else []
     completed = {int(i) for i in (job.get("completed_task_indices") or []) if str(i).isdigit()}
-    branch_mode = str(job.get("branch_mode") or "new").lower()
-    shared_branch = "current" in branch_mode or "manual" in branch_mode
+    shared_branch = uses_shared_branch(job)
     job_done = str(job.get("status") or "") in ("completed", "review-needed")
 
     if job_type in SINGLE_PASS_TYPES or not raw_tasks:
@@ -668,27 +801,9 @@ def breakdown(job: dict[str, Any]) -> dict[str, Any]:
     # Build per-task groups and infer dependencies from explicit depends_on, file overlaps, foundation slice, and branch mode.
     n = len(raw_tasks)
     files_by_idx = [_norm_files(t.get("likely_files")) if isinstance(t, dict) else [] for t in raw_tasks]
-    explicit_by_idx = [_resolve_explicit_deps(t, i, raw_tasks) for i, t in enumerate(raw_tasks)]
-    any_explicit = any(bool(d) for d in explicit_by_idx)
-    first_is_foundation = _is_foundation_task(raw_tasks[0])
+    deps_by_idx = dependency_graph(raw_tasks, shared_branch)
 
-    deps_by_idx: list[set[int]] = [set() for _ in range(n)]
-    for i in range(n):
-        for dep in explicit_by_idx[i]:
-            if dep != i:
-                deps_by_idx[i].add(dep)
-        if shared_branch and i > 0:
-            deps_by_idx[i].add(i - 1)
-            continue
-        my_files = set(files_by_idx[i])
-        for prev in range(i):
-            prev_files = set(files_by_idx[prev])
-            if not my_files or not prev_files or (my_files & prev_files):
-                deps_by_idx[i].add(prev)
-        if i > 0 and first_is_foundation and not any_explicit:
-            deps_by_idx[i].add(0)
-
-    # Break any accidental cycle by keeping only dependencies with index < i when a cycle exists
+    # A circle can't be scheduled (`dependency_problems` says so and the plan is refused); this only keeps the display from looping.
     waves_by_idx = [0] * n
     visiting: set[int] = set()
     computed: dict[int, int] = {}
@@ -767,4 +882,5 @@ def breakdown(job: dict[str, Any]) -> dict[str, Any]:
         "planned_runs": len(groups),
         "waves": total_waves,
         "groups": groups,
+        "problems": dependency_problems(raw_tasks, shared_branch),  # a plan with any isn't dispatched
     }

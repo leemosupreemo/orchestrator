@@ -73,6 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import experience_loop
 from orchestrator import living_spec
 from orchestrator import project_chat
+from orchestrator import controller_lease
 from orchestrator import folder_lock
 from orchestrator import job_overlap
 from orchestrator import parallel_mece
@@ -3016,7 +3017,7 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
                 auth_job = {k: v for k, v in shared_doc.items() if not str(k).startswith("_")}
         if isinstance(auth_job, dict):
             for k, v in auth_job.items():
-                if k not in ("moved_to", "moved_at", "worker_pid", "worker_host", "waiting_for", "active_run") and v is not None:
+                if k not in ("moved_to", "moved_at", "worker_pid", "worker_host", "waiting_for", "active_run", "controller") and v is not None:
                     doc[k] = v
             doc["job_id"] = job_id
             doc["status"] = status
@@ -12594,6 +12595,11 @@ class UIHandler(BaseHTTPRequestHandler):
                           "its copy to bring it back.", HTTPStatus.CONFLICT)
         if job_id and not side and (job_id in self.server.sessions.running_job_ids() or (str(root), job_id) in self.server._publishing_jobs):
             raise UIError("This job already has a run in progress. Open it from Activity instead.", HTTPStatus.CONFLICT)
+        if job_id and not side and (holder := controller_lease.blocking_holder(read_json_file(resolve_job_path(root, job_id)))) \
+                and key not in ("delete_job", "discard"):
+            # A run this app didn't start (the command line, or before a restart), or one on another computer, still controls the job.
+            where = "" if holder.get("machine") == controller_lease.machine_name() else f" on {holder.get('machine')}"
+            raise UIError(f"This job already has a run in progress{where}. Wait for it to finish, or stop it first.", HTTPStatus.CONFLICT)
         if job_id:
             job_title = job_summary(resolve_job_path(root, job_id), read_json_file(resolve_job_path(root, job_id)))["title"]
             title = f"{action.title} · {job_title}"

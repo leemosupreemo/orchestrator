@@ -66,7 +66,7 @@ PRESENTATION_ONLY_FIELDS = frozenset({
     "experience_versions", "linked_logs", "intake_measures",
 })
 TRANSIENT_LOCAL_KEYS = frozenset({
-    "worker_pid", "worker_host", "waiting_for", "active_run", "moved_to", "moved_at",
+    "worker_pid", "worker_host", "waiting_for", "active_run", "moved_to", "moved_at", "controller",
 })
 
 

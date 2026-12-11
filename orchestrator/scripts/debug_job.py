@@ -673,7 +673,10 @@ def main() -> None:
     parser.add_argument("--manual", action="store_true", help="Explicit user-initiated fix run (resets paused loop gate)")
     args = parser.parse_args()
 
-    run_debug_iteration(Path(args.job_file), args.logs, args.feedback, max_iterations=args.max_iterations, manual=args.manual)
+    from orchestrator import controller_lease  # a fix attempt controls the job while it runs, like a build does
+    with controller_lease.controlling(Path(args.job_file)) as started:
+        if started:
+            run_debug_iteration(Path(args.job_file), args.logs, args.feedback, max_iterations=args.max_iterations, manual=args.manual)
 
 if __name__ == "__main__":
     main()

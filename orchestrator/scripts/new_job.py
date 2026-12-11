@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import model_outcomes, plan_size, slice_check
+from orchestrator import job_runs, model_outcomes, plan_size, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -1012,10 +1012,12 @@ def run_targeted_or_full_correction(
     is_ui: bool | None = None,
     complexity: str | None = None,
     job: dict[str, Any] | None = None,
+    dependency_problems: list[str] | None = None,
 ) -> tuple[dict[str, Any], str, str, list[dict]]:
-    """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure."""
+    """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure.
+    Dependencies that can't be scheduled need the whole plan reconsidered, so they are never a targeted patch."""
     sessions: list[dict] = []
-    is_targeted = not size_reasons and not slice_problems
+    is_targeted = not size_reasons and not slice_problems and not dependency_problems
     allowed_fields: set[str] = set()
     if tc_problems:
         allowed_fields.add("test_cases")
@@ -1175,6 +1177,9 @@ def main(args_override: list[str] | None = None) -> None:
             print(f"      - Updating existing job: {existing_job.get('job_id')}")
     # A re-plan is a candidate: it replaces the job's plan only once the approved requirements still hold (see "the previous plan is kept").
     replan_stop: dict | None = None
+    if existing_job:
+        plan_edit.completed_keys(existing_job)  # every finished task has its id before the plan is copied and replanned
+    previous_done = set(plan_edit._done(existing_job)) if existing_job else set()  # by position in the plan as it stands now
     previous_state = copy.deepcopy({k: existing_job.get(k) for k in ("plan", "spec", "verification", "plan_approval")}) if existing_job else {}
 
     # A re-plan keeps the job's own choices; only what is passed explicitly changes them.
@@ -1958,6 +1963,7 @@ def main(args_override: list[str] | None = None) -> None:
                 tc_problems = tc.plan_problems(plan) if needs_test_cases else []
                 size_reasons = plan_size.measure(plan)["reasons"] if (slices_matter and check_size) else []
                 slice_problems = slice_check.problems(plan) if slices_matter else []
+                dependency_problems = job_runs.dependency_problems(plan.get("tasks") or [], job_runs.uses_shared_branch({"branch_mode": branch_mode})) if isinstance(plan.get("tasks"), list) else []
                 unowned_reqs: list[dict] = []
                 if isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
                     try:
@@ -1991,6 +1997,11 @@ def main(args_override: list[str] | None = None) -> None:
                     for reason in size_reasons:
                         print(f"        · {reason}")
                     replan_blocks.append(plan_size.replan_request(size_reasons))
+                if dependency_problems:
+                    print("      - Task dependencies can't be scheduled; asking the planner to fix them...", flush=True)
+                    for problem in dependency_problems:
+                        print(f"        · {problem}")
+                    replan_blocks.append(job_runs.replan_request(dependency_problems))
                 if slice_problems:
                     print("      - The plan looks layered; asking the planner to cut it into working slices...", flush=True)
                     for problem in slice_problems:
@@ -2005,6 +2016,7 @@ def main(args_override: list[str] | None = None) -> None:
                         unowned_reqs=unowned_reqs,
                         size_reasons=size_reasons,
                         slice_problems=slice_problems,
+                        dependency_problems=dependency_problems,
                         replan_blocks=replan_blocks,
                         run_llm_fn=run_llm,
                         planner=planner,
@@ -2188,15 +2200,7 @@ def main(args_override: list[str] | None = None) -> None:
                     existing_job.pop("user_scope_amendment_pending", None)
                     existing_job.pop("user_amendment_summary", None)
                     existing_job.pop("confirmed_scope_ids", None)
-                done_indices = sorted(plan_edit._done(existing_job))
-                prev_tasks = (existing_job.get("plan") or {}).get("tasks") or []
-                kept_done = [prev_tasks[i] for i in done_indices if 0 <= i < len(prev_tasks)] if (done_indices and isinstance(plan.get("tasks"), list)) else []
-                if kept_done:
-                    done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
-                    plan["tasks"] = kept_done + [
-                        t for t in plan["tasks"]
-                        if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                    ]
+                kept_done = plan_edit.carry_completed(existing_job, plan)
                 if existing_job.get("spec") or existing_job.get("intent_baseline"):
                     # The approved requirements are canonical: a spec re-synthesised for this re-plan gets them back as approved,
                     # so only a plan that doesn't deliver them is held up.
@@ -2222,12 +2226,8 @@ def main(args_override: list[str] | None = None) -> None:
                         revised = revise_for_architect(drift_ver, "targeted")  # a focused edit: the rest of the plan was fine
                         if revised:
                             plan, llm_output, actual_planner = revised
-                            if kept_done and isinstance(plan.get("tasks"), list):
-                                done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
-                                plan["tasks"] = kept_done + [
-                                    t for t in plan["tasks"]
-                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                                ]
+                            if kept_done:
+                                plan_edit.carry_completed(existing_job, plan)
                             restored_reqs = living_spec.restore_canonical_requirements(spec, existing_job)
                             violations = living_spec.validate_replan_invariants(
                                 existing_job.get("spec"), plan, spec, job=existing_job,
@@ -2265,12 +2265,8 @@ def main(args_override: list[str] | None = None) -> None:
                         revised = revise_for_architect(grounding_ver)
                         if revised:
                             plan, llm_output, actual_planner = revised
-                            if existing_job and kept_done and isinstance(plan.get("tasks"), list):
-                                done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
-                                plan["tasks"] = kept_done + [
-                                    t for t in plan["tasks"]
-                                    if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                                ]
+                            if existing_job and kept_done:
+                                plan_edit.carry_completed(existing_job, plan)
                         # Judge again only on what the revision changed: the inspection it did is in the checkpoint by now.
                         refreshed_gaps, refreshed_snapshot = grounding_check(plan, spec, active_job_id)
                         if refreshed_snapshot != grounding_snapshot:
@@ -2397,18 +2393,9 @@ def main(args_override: list[str] | None = None) -> None:
 
             # Mid-execution adaptive replanning: protect completed tasks and explicitly approved requirements
             if existing_job:
-                done_indices = sorted(plan_edit._done(existing_job))
-                if done_indices:
+                if previous_done:
                     print("[spec] " + json.dumps({"stage": "Mid-run replanning", "depth": spec.get("planning_depth", ""), "label": "Replanning remaining tasks"}), flush=True)
-                prev_tasks = (existing_job.get("plan") or {}).get("tasks") or []
-                if done_indices and isinstance(plan.get("tasks"), list):
-                    kept_done = [prev_tasks[i] for i in done_indices if 0 <= i < len(prev_tasks)]
-                    done_titles = {(t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() for t in kept_done}
-                    remaining_new = [
-                        t for t in plan["tasks"]
-                        if (t.get("title", "") if isinstance(t, dict) else str(t)).strip().lower() not in done_titles
-                    ]
-                    plan["tasks"] = kept_done + remaining_new
+                    plan_edit.carry_completed(existing_job, plan)
 
             # A part's plan must not build what the job it belongs to rules out.
             lineage_conflicts = job_lineage.conflicts(lineage_inherited, plan) if lineage_inherited else []
@@ -2542,6 +2529,8 @@ def main(args_override: list[str] | None = None) -> None:
             "investigation_notes": existing_job.get("investigation_notes", []) if existing_job else job.get("investigation_notes", []),
             **({"correction_budget": budget_target["correction_budget"]} if isinstance(locals().get("budget_target"), dict) and budget_target.get("correction_budget") else {}),
         })
+        if existing_job and previous_done:  # the finished tasks, wherever the new plan put them
+            plan_edit.realign_completed(job, (previous_state.get("plan") or {}).get("tasks") or [], previous_done)
         # What went wrong last is what is true now: a provider limit that stopped this run's revision is the current error; one
         # recorded before a review that has since completed is history and is not shown as the blocker.
         recovery_error = ((verification or {}).get("recovery") or {}) if isinstance(verification, dict) else {}
@@ -2615,9 +2604,8 @@ def main(args_override: list[str] | None = None) -> None:
             source="spec_generation",
         )
         if isinstance(plan.get("tasks"), list):
-            from orchestrator import job_runs
             job_runs.ensure_task_ids([t for t in plan["tasks"] if isinstance(t, dict)])
-        job["run_breakdown"] = __import__("orchestrator.job_runs", fromlist=["breakdown"]).breakdown(job)
+        job["run_breakdown"] = job_runs.breakdown(job)
 
         if not clarification and gate_result.get("plan_gate_passed") and llm_sessions:
             model_outcomes.record(job, "planner", planner, actual_planner, "plan_gate_passed")

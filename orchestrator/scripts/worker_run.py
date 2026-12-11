@@ -61,7 +61,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, job_runs, model_outcomes, quality_gate, reuse_brief, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, reuse_brief, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -86,7 +86,7 @@ EXTERNAL_JOB_KEYS = (
     "yolo", "is_yolo", "waived", "parts_set_aside", "checkpoint_running",
     "outcome_verification", "merge_confirmed", "restored_at",
     "discovered_in", "follow_up_to", "supersedes", "intake_measures",
-    "intent_baseline",
+    "intent_baseline", "controller",
 )
 
 
@@ -107,9 +107,15 @@ def write_json(path: Path, data: Any) -> None:
                 raise OwnershipTransferredError(
                     f"Ownership transferred while worker ran (moved_to={on_disk.get('moved_to')!r}, epoch={disk_epoch} > {mem_epoch})."
                 )
+            from orchestrator import controller_lease
+            if other := controller_lease.superseded(on_disk, controller_lease.HELD.get("run_id")):  # another run controls this job now
+                raise OwnershipTransferredError(
+                    f"Another run took over controlling this job (run {other.get('run_id')} on {other.get('machine')}); this one stops writing to it.")
             for key in EXTERNAL_JOB_KEYS:
                 if key in on_disk:
                     data[key] = on_disk[key]
+            if "controller" not in on_disk:
+                data.pop("controller", None)  # given up on disk: this copy must not write it back
             return data
 
         private_files.update_json(path, _merge)
@@ -1385,6 +1391,15 @@ def report_task_attempt(job: dict, task: dict, status: str, detail: str) -> None
 
 
 def execute_job(job_path: Path, resume: bool = False) -> None:
+    """Run a job as its one controlling run. A second start for a job that already has a controller does nothing; the lease is held
+    until this returns (execute_job calls itself to resume after a stop, which keeps the lease it has)."""
+    from orchestrator import controller_lease
+    with controller_lease.controlling(job_path, say=lambda text: print(f"\n{text}")) as started:
+        if started:
+            return _execute_job(job_path, resume)
+
+
+def _execute_job(job_path: Path, resume: bool = False) -> None:
     start_epoch = time.time()
     remove_task_views(job_path)  # left over from a run that was stopped part way
     job = read_json(job_path)
@@ -1552,8 +1567,18 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
+            if problems := job_runs.dependency_problems(tasks, job_runs.uses_shared_branch(job)):
+                # Decided before anything runs, and not guessed around: a dependency that names no task, or a circle, can't be scheduled.
+                print("\n❌ This plan's task dependencies can't be scheduled:\n" + "\n".join(f"   - {p}" for p in problems), flush=True)
+                job["status"] = "human-needed"
+                job["last_error"] = "The plan's task dependencies can't be scheduled. " + " ".join(problems[:3]) + " Re-plan the job to fix them."
+                job["worker_pid"] = None
+                job["updated_at"] = now_iso()
+                write_json(job_path, job)
+                return
             batch_indices = [] if job.get("retry_tasks_individually") else can_batch_cohesive_tasks(tasks, completed)
-            for i, task in enumerate(tasks):
+            # A task runs after everything it waits for, including a task listed after it.
+            for i, task in ((n, tasks[n]) for n in job_runs.execution_order(tasks, job_runs.uses_shared_branch(job))):
                 if i in completed:
                     print(f"      - Task {i+1} already completed. Skipping.")
                     continue
@@ -3128,6 +3153,9 @@ def _record_parallel_subrun(
                    "tone": "done" if exit_code == 0 else ("failed" if exit_code else "")},
         "task_refs": refs,
         "task_attempts": attempts,
+        "run_type": "task",  # alongside the job's controlling run, which this one works for
+        "parent_run_id": os.environ.get("ORCHESTRATOR_RUN_ID") or controller_lease.HELD.get("run_id"),
+        "task_ids": [tid] if isinstance(tid, str) else [],
     }
     job_runs.record(runtime, summary)
 
