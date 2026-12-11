@@ -88,6 +88,32 @@ class HelperTaskWorkerTests(unittest.TestCase):
         self.assertEqual(record["status"], "unavailable")
         self.assertIn("stopped asking", record["reason"])
 
+    def test_a_late_helper_result_after_ownership_moves_is_not_applied(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        before = git(self.owner, "status", "--porcelain")
+        epoch, messages, lost = [3], [], []
+
+        def transport(_machine, wire):
+            if wire["operation"] == "task-start":
+                reply = self.call(wire)
+                self.wait(wire["attempt"], until=("running",))
+                epoch[0] = 4  # the job moved while this attempt was executing
+                return reply
+            return self.wait(wire["attempt"])
+
+        with patch.object(remote_tasks, "_call", side_effect=transport), \
+             patch.object(remote_tasks, "RemoteLease") as lease:
+            lease.return_value.__enter__.return_value.granted = True
+            result = remote_tasks.run(self.owner, {"name": "helper"}, {"write": "late result", "sleep": 1},
+                                      job_id="j", task_number=2, compute="low", epoch=lambda: epoch[0],
+                                      asker="owner", snapshot=snapshot, sleep=lambda _: None, say=messages.append,
+                                      lost=lambda reason, _: lost.append(reason))
+        self.assertIsNone(result)
+        self.assertEqual(lost, ["set_aside"])
+        self.assertTrue(any("moved to another computer" in msg for msg in messages), messages)
+        self.assertEqual(git(self.owner, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(git(self.owner, "status", "--porcelain"), before)
+
     def test_another_project_or_version_is_refused(self):
         wrong = {**self.wire("task-start", "d" * 32), "repository": "0" * 64}
         self.assertEqual(self.call(wrong)["reason"], "Not the same project here.")

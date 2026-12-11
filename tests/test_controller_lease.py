@@ -72,6 +72,33 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(got["acquired"])
         self.assertEqual(self.read()["controller"]["run_id"], "run-b")
 
+    def test_hard_killed_controller_can_be_taken_over_without_its_cleanup(self):
+        import os
+        import signal
+        import subprocess
+
+        code = ("import os, sys, time\n"
+                "from pathlib import Path\n"
+                "from orchestrator import controller_lease as lease\n"
+                "result = lease.acquire(Path(sys.argv[1]), 'crashed', machine=sys.argv[2], pid=os.getpid())\n"
+                "print('ready' if result['acquired'] else 'refused', flush=True)\n"
+                "time.sleep(60)\n")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(self.path), ME], cwd=ROOT,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "ready")
+            self.assertEqual(self.read()["controller"]["pid"], proc.pid)
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+            self.assertEqual(self.read()["controller"]["run_id"], "crashed")
+            result = lease.acquire(self.path, "recovery", machine=ME, pid=os.getpid())
+            self.assertTrue(result["acquired"], result)
+            self.assertEqual(self.read()["controller"]["run_id"], "recovery")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=10)
+
     def test_another_computers_lease_holds_while_it_beats_and_lapses_when_it_stops(self):
         self.take("run-a", machine=OTHER, now=1000.0)
         fresh = lease.acquire(self.path, "run-b", machine=ME, pid=5, now=1000.0 + lease.STALE_AFTER - 1)

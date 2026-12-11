@@ -33,8 +33,11 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
     parser.add_argument("--skip-tests", action="store_true", help="skip the test gate (the working-tree check still runs)")
     parser.add_argument("--allow-dirty", action="store_true", help=f"deploy uncommitted changes under {gate.STATIC_DIR}")
     parser.add_argument("--only", nargs="+", metavar="MODULE", help="run only these test modules, like tests.test_web_ui")
+    parser.add_argument("--core", action="store_true", help="run the critical workflow suite (requires --dry-run)")
     parser.add_argument("--verify", metavar="SYMBOL", help="after deploying, check the live app.js contains this text")
     args = parser.parse_args(argv)
+    if args.core and (not args.dry_run or args.only or args.skip_tests):
+        parser.error("--core requires --dry-run and cannot be combined with --only or --skip-tests")
 
     dirty = gate.dirty_static(root, run)
     if dirty and not args.allow_dirty:
@@ -53,11 +56,12 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
         log_dir = root / ".orchestrator" / "output" / "republish"
         log_dir.mkdir(parents=True, exist_ok=True)
         log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
-        out(f"Running the {'selected' if args.only else 'whole'} test suite (the full suite takes several minutes)...")
-        code, result = gate.run_suite(root, only=args.only, log=log, run=run)
+        selected = gate.CORE_MODULES if args.core else args.only
+        out(f"Running the {'core' if args.core else 'selected' if selected else 'whole'} test suite (the full suite takes several minutes)...")
+        code, result = gate.run_suite(root, only=selected, log=log, run=run)
         failing, ran = result["failing"], result["ran"]
         verdict = gate.judge(failing, baseline, returncode=code, ran=ran)
-        if args.only:  # a subset can't say whether the baseline's other tests still fail
+        if selected:  # a subset can't say whether the baseline's other tests still fail
             verdict.fixed = []
         out(f"{ran} tests ran; {len(failing)} failed ({len(verdict.known)} already known, {len(verdict.new)} new). Full output: {log}")
         if verdict.fixed:

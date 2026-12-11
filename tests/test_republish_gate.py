@@ -140,6 +140,24 @@ class Throwaway:
 
 
 class RepublishScriptTests(unittest.TestCase):
+    def test_core_runs_the_shared_modules_and_cannot_deploy_or_skip_tests(self):
+        with Throwaway() as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
+            code, output = repo.run("--dry-run", "--core")
+            self.assertEqual((code, repo.deployed), (0, []), output)
+            self.assertIn("Running the core test suite", output)
+            self.assertIn("1 tests ran", output)
+            for args in (("--core",), ("--dry-run", "--core", "--skip-tests"),
+                         ("--dry-run", "--core", "--only", "tests.test_one")):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    repo.run(*args)
+            self.assertEqual(repo.deployed, [])
+
+    def test_core_reports_new_failures(self):
+        with Throwaway(passing=False) as repo, patch.object(gate, "CORE_MODULES", ["tests.test_one"]):
+            code, output = repo.run("--dry-run", "--core")
+            self.assertEqual((code, repo.deployed), (1, []))
+            self.assertIn("new failure: test_one.Ok.test_a", output)
+
     def test_a_clean_tree_and_a_passing_suite_deploys_hosting_only(self):
         with Throwaway() as repo:
             code, text = repo.run()

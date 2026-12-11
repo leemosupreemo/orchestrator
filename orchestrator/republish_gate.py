@@ -26,6 +26,16 @@ from typing import Callable
 STATIC_DIR = "orchestrator/web/static"
 BASELINE_FILE = "tests/known_failures.txt"
 DEPLOY_COMMAND = ["firebase", "deploy", "--only", "hosting", "--non-interactive"]
+CORE_MODULES = [
+    "tests.test_intent_preservation", "tests.test_replan_preservation",
+    "tests.test_evidence_completion_convergence", "tests.test_job_ownership",
+    "tests.test_private_files", "tests.test_job_sync", "tests.test_stop_lifecycle",
+    "tests.test_remote_tasks", "tests.test_autorespond_and_usage", "tests.test_free_only_project",
+    "tests.test_question_blockers", "tests.test_job_scope", "tests.test_context_grounding",
+    "tests.test_rabbit_hole", "tests.e2e.test_pipeline_offline", "tests.e2e.test_parallel_wave",
+    "tests.test_controller_lease", "tests.test_task_identity", "tests.test_wave_integration",
+    "tests.test_run_events", "tests.test_corrective_routing", "tests.test_placement",
+]
 # Runs the suite the way `python3 -m unittest discover -s tests` does (or the named modules) and writes what happened as JSON, so
 # nothing has to be parsed out of unittest's text: tests that run unittest themselves print their own "Ran N tests" lines.
 RUNNER = """

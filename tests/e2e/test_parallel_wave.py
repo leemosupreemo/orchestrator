@@ -312,7 +312,6 @@ class StoppedWaveTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import signal
         import subprocess
         import time
         cls.project = p = start_project("parallel_tasks")
@@ -323,9 +322,15 @@ class StoppedWaveTests(unittest.TestCase):
         deadline = time.time() + 60
         while len([e for e in events(p) if e["event"] == "start"]) < 3 and time.time() < deadline:
             time.sleep(0.1)
-        os.killpg(first.pid, signal.SIGTERM)
+        # Use the same descendant and process-group stop path as the web action.
+        from orchestrator.web.server import PtySession
+        session = PtySession.__new__(PtySession)
+        session._proc, session.exit_code = first, None
+        session.stopping, session.stop_requested_at, session.stop_reason = False, None, None
+        session.job_id, session.result_job = None, None
+        session.stop(reason="user")
         cls.stopped_output = first.communicate(timeout=60)[0]
-        time.sleep(4)  # a model call runs in a group of its own, so the signal can leave one going: let any such call finish first
+        session.exit_code = first.returncode
         cls.leftovers = cls.leave_half_finished_edits(p, Path(job).stem)
         cls.after_stop = json.loads(Path(job).read_text())
         from orchestrator import job_runs

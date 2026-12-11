@@ -21,12 +21,14 @@ not a claim about execution time. A command is not evidence that it passed.
   should be run when warranted; they are not required for the offline suite.
 
 ```bash
-python3 -m unittest tests.test_intent_preservation tests.test_replan_preservation tests.test_evidence_completion_convergence tests.test_job_ownership tests.test_private_files tests.test_job_sync tests.test_stop_lifecycle tests.test_remote_tasks tests.test_autorespond_and_usage tests.test_free_only_project tests.test_question_blockers tests.test_job_scope tests.test_context_grounding tests.test_rabbit_hole tests.e2e.test_pipeline_offline tests.e2e.test_parallel_wave
+python3 scripts/republish.py --dry-run --core
 ```
 
 Report unrelated pre-existing failures separately. New failures, broken
 invariants, and missing mandatory verification block completion or release as
-appropriate. The hosting republish gate and its known-failure policy remain
+appropriate. Core uses the hosting gate's known-failure baseline and cannot deploy;
+its module list is maintained in `orchestrator/republish_gate.py`. The hosting
+republish gate and its known-failure policy remain
 described below. See [workflow reliability testing](workflow-reliability-testing.md)
 for the invariant and scenario map and production failure replay practice.
 

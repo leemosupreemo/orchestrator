@@ -20,6 +20,40 @@ RUN_PROGRESS_JS = ROOT / "orchestrator" / "web" / "static" / "run-progress.js"
 
 
 class StopLifecycleBackendTests(unittest.TestCase):
+    def test_stop_ends_a_model_in_its_own_group_and_its_descendant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            leaf = ("import pathlib,sys,time; "
+                    "pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(2); "
+                    "pathlib.Path(sys.argv[2]).write_text('late')")
+            model = ("import pathlib,subprocess,sys,time; "
+                     "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]]); "
+                     "time.sleep(2); pathlib.Path(sys.argv[4]).write_text('late')")
+            parent = ("import subprocess,sys,time; "
+                      "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]], "
+                      "start_new_session=True); time.sleep(30)")
+            ready, late, model_late = root / "ready", root / "late", root / "model-late"
+            sess = srv.PtySession("tree-stop", "execute", "Stop process tree",
+                                  [sys.executable, "-c", parent, model, leaf, str(ready), str(late), str(model_late)],
+                                  root, dict(os.environ))
+            try:
+                deadline = time.monotonic() + 10
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists(), "model descendant did not start")
+                self.assertGreaterEqual(len(sess._descendants()), 2)
+                sess.stop(reason="user")
+                deadline = time.monotonic() + 10
+                while sess.running and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(sess.running, "controller did not stop")
+                time.sleep(2.2)
+                self.assertFalse(late.exists(), "a stopped model descendant continued and produced a late result")
+                self.assertFalse(model_late.exists(), "the stopped model continued in its separate process group")
+            finally:
+                if sess.running:
+                    sess.stop(reason="user")
+
     def test_ptysession_stop_transitions_stopping_then_confirmed_stopped_with_result_and_job_pause(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -31,6 +31,13 @@ concurrent claims. A passing isolated test is not proof that a combined failure
 is covered. Live models and physical machines can reveal other failures, but
 must not be needed for the standard deterministic regression suite.
 
+The Stop regressions exercise the web action's process-tree signaling and an
+immediate parallel-wave resume. The hard-kill lease test checks takeover after
+the controller dies; it does not establish that orphaned model processes are
+terminated after an uncatchable crash. The combined helper loss, quota,
+architect finding and cross-machine resume scenario still needs an integrated
+regression; the individual tests do not establish that combination.
+
 ## Replay a production failure
 
 For each material failure, capture the smallest relevant diagnostic state and
