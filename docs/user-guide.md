@@ -304,6 +304,12 @@ skips. Common Python and .NET test summaries also report skips when available. A
 required per-job commands in its optional `checks` list; each must produce a current JUnit or TRX report, and the case's
 assigned qualified tests (suite and method) or suites must be reported as passed. An absent, optional, or unrelated command
 cannot satisfy that mapping.
+A required check fails on any skipped test unless the entry lists it in `optional_skips`: full test or suite names, written
+as an assigned test is (`"suite.LiveTests"`, `"Core.Saves.test_live"`), for tests that legitimately skip on some computers
+(live models, a missing device). The check's report must name its skipped tests, so `optional_skips` needs `results`; a skip
+the report doesn't name, or one the list doesn't cover, fails the check and the failure names the test. Optional skips are
+still listed in the check's result, and a check that only skipped has verified nothing and fails. A test assigned to a
+requirement must still pass, whether or not it is listed.
 Commands without structured reports can only be judged from their exit status and recognized output, so configure results
 for checks whose individual execution must be verified. Run `orchestrator check-config` after editing the configuration.
 A job records the build, test and check setup it was verified under. If that setup changes afterwards (a check is added,

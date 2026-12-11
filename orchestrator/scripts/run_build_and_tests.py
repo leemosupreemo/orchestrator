@@ -244,7 +244,8 @@ def verification_requirements(root: Path, job: dict | None = None) -> dict | Non
         "test_command": getattr(PROJECT_CONFIG, "test_command", None),
         "verification_mode": getattr(PROJECT_CONFIG, "verification_mode", "off"),
         "intent_baseline": (job or {}).get("intent_baseline") or {},
-        "checks": [{**asdict(command), "requires": list(command.requires)} for command in commands if command.tier == "per-job"],
+        "checks": [{**asdict(command), "requires": list(command.requires), "optional_skips": list(command.optional_skips)}
+                   for command in commands if command.tier == "per-job"],
         "acceptance_criteria": plan.get("acceptance_criteria") or [],
         "task_criteria": [task.get("acceptance_criteria") or [] for task in tasks if isinstance(task, dict)],
         "test_cases": cases,

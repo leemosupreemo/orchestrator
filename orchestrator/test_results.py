@@ -97,6 +97,7 @@ def parse_trx(text: str) -> dict[str, Any] | None:
         return None
     result = _empty()
     result["passed_tests"] = []
+    result["skipped_tests"] = []
     for node in root.iter():
         if _local(node.tag) != "UnitTestResult":
             continue
@@ -108,6 +109,8 @@ def parse_trx(text: str) -> dict[str, Any] | None:
                 result["passed_tests"].append(name)
         elif outcome in ("NotExecuted", "Inconclusive", "Pending"):
             result["skipped_count"] += 1
+            if name := node.get("testName", "").strip():
+                result["skipped_tests"].append(name)
         else:
             result["failed_count"] += 1
             _add_failure(result["failing_tests"], node.get("testName", ""))
@@ -121,6 +124,7 @@ def parse_junit(text: str) -> dict[str, Any] | None:
         return None
     result = _empty()
     result["passed_tests"] = []
+    result["skipped_tests"] = []
     for case in (n for n in root.iter() if _local(n.tag) == "testcase"):
         children = {_local(c.tag) for c in case}
         result["total_run"] += 1
@@ -130,6 +134,8 @@ def parse_junit(text: str) -> dict[str, Any] | None:
             _add_failure(result["failing_tests"], name)
         elif "skipped" in children:
             result["skipped_count"] += 1
+            if name := f'{case.get("classname", "")}.{case.get("name", "")}'.strip("."):
+                result["skipped_tests"].append(name)
         else:
             result["passed_count"] += 1
             name = f'{case.get("classname", "")}.{case.get("name", "")}'.strip(".")
@@ -153,6 +159,7 @@ def combine(results: list[dict[str, Any]]) -> dict[str, Any]:
     total = _empty()
     if results and all(isinstance(r.get("passed_tests"), list) for r in results):
         total["passed_tests"] = []
+        total["skipped_tests"] = []
     for r in results:
         for key in ("total_run", "passed_count", "failed_count", "skipped_count"):
             total[key] += r.get(key, 0)
@@ -161,6 +168,7 @@ def combine(results: list[dict[str, Any]]) -> dict[str, Any]:
                 total["failing_tests"].append(name)
         if "passed_tests" in total:
             total["passed_tests"].extend(r["passed_tests"])
+            total["skipped_tests"].extend(r.get("skipped_tests") or [])
     return total
 
 

@@ -13,7 +13,9 @@ Each entry: `name` (unique), `command`, optional `cwd` (inside the project, defa
 (default 30 minutes), `retries` (default 0: a command that passes after failing is reported as flaky), `tier`,
 `requires`, `required` (default false) and `results` (a TRX or JUnit file, or a glob inside the project). Only the
 "per-job" tier runs with a job. An optional blocked command is advisory; a required command must run and pass, including
-when the builder selects no tests. Required reports must be current and cannot contain failed or skipped tests.
+when the builder selects no tests. Required reports must be current and cannot contain failed or skipped tests,
+except tests the entry lists in `optional_skips` (full test or suite names, as an assigned test is named; the report
+must name its skipped tests). A required check that only skipped has verified nothing and fails.
 `requires` entries: `docker` (the daemon answers), `container:<name>` (a Docker container that is running),
 `command:<name>` (on PATH), `path:<file or folder in the project>`, `env:<NAME>` (set and not empty).
 
@@ -58,6 +60,7 @@ class ExtraTestCommand:
     parallel_verify: bool = False
     new_violations_only: bool = False
     required: bool = False
+    optional_skips: tuple[str, ...] = ()
 
 
 def _requirement_error(requirement: str) -> str | None:
@@ -135,6 +138,12 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
             problems.append("required checks must use the per-job tier")
         if required is True and new_violations_only is True:
             problems.append("required checks cannot ignore existing violations")
+        optional_skips = entry.get("optional_skips") or []
+        if not isinstance(optional_skips, list) or not all(isinstance(t, str) and t.strip() for t in optional_skips):
+            problems.append("optional_skips must be a list of test names")
+            optional_skips = []
+        elif optional_skips and not (entry.get("results") or ""):
+            problems.append("optional_skips needs results (a TRX or JUnit report names the skipped tests)")
         requires = entry.get("requires") or []
         if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
             problems.append("requires must be a list of strings")
@@ -150,7 +159,8 @@ def parse(raw: Any, root: Path | None = None) -> tuple[list[ExtraTestCommand], l
             errors += [f"{label}: {problem}." for problem in problems]
             continue
         names.add(name)
-        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify, new_violations_only, required))
+        commands.append(ExtraTestCommand(name, command, cwd, timeout, retries, tier, tuple(requires), results, parallel_verify, new_violations_only, required,
+                                      tuple(t.strip() for t in optional_skips)))
     return commands, errors
 
 
@@ -432,8 +442,15 @@ def run_one(extra: ExtraTestCommand, root: Path, *, run: Callable[[str, Path, in
         result["failing_tests"] = counts["failing_tests"]
         if mandatory and "passed_tests" in counts:
             result["passed_tests"] = counts["passed_tests"]
-        if mandatory and (counts["failed_count"] or counts["skipped_count"] or not counts["total_run"]):
+        if mandatory and "skipped_tests" in counts:
+            result["skipped_tests"] = counts["skipped_tests"]
+        if mandatory and (counts["failed_count"] or not counts["total_run"]):
             result.update(status="failed", reason="Required test results include failures, skipped tests or no executed tests.")
+        elif mandatory and (mandatory_skips := unexplained_skips(counts, extra.optional_skips)):
+            result.update(status="failed", reason="Required test results include skipped tests"
+                          + (f": {', '.join(mandatory_skips[:5])}" if isinstance(mandatory_skips, list) else "") + ".")
+        elif mandatory and counts["skipped_count"] and not counts["passed_count"]:
+            result.update(status="failed", reason="Required test results include no passed tests, only skipped ones.")
     elif mandatory and extra.results and result["status"] == "passed":
         result.update(status="failed", reason="Current required test results were not found or could not be read.")
     if status == "timeout":
@@ -460,6 +477,17 @@ def run_all(commands: list[ExtraTestCommand], root: Path, out_dir: Path, *, tier
     (out_dir / "test_commands.json").write_text(
         json.dumps([{k: v for k, v in r.items() if k != "output"} for r in results], indent=2), encoding="utf-8")
     return results
+
+
+def unexplained_skips(counts: dict[str, Any], optional: tuple[str, ...] | list[str]) -> list[str] | bool:
+    """What a required check may not skip: the skipped tests no `optional_skips` entry covers (their names), or True when
+    the report skipped tests it did not name (so none can be judged optional). Empty when every skip is declared optional."""
+    if not counts.get("skipped_count"):
+        return []
+    names = counts.get("skipped_tests")
+    if not isinstance(names, list) or len(names) != counts["skipped_count"]:
+        return True
+    return [name for name in names if not any(test_was_reported(pattern, [name]) for pattern in optional)]
 
 
 def passed(results: list[dict[str, Any]]) -> bool:
@@ -559,6 +587,7 @@ def view(config: Any, results: dict[str, dict[str, Any]] | None = None, *,
     for c in commands:
         rows.append({"name": c.name, "command": c.command, "cwd": c.cwd, "timeout": c.timeout, "retries": c.retries,
                      "tier": c.tier, "requires": list(c.requires), "results": c.results, "parallel_verify": c.parallel_verify, "required": c.required,
+                     "optional_skips": list(c.optional_skips),
                      "unmet": check(c.requires, root) if c.requires else [],
                      "editable": not (backend and c.name == "backend" and c.command == backend),
                      "last": (results or {}).get(c.name)})
@@ -602,7 +631,7 @@ def with_entry(raw: Any, entry: dict[str, Any], original: str | None, root: Path
     if index is None:
         items.append(entry)
     else:
-        for key in ("parallel_verify", "required", "new_violations_only"):
+        for key in ("parallel_verify", "required", "new_violations_only", "optional_skips"):
             if key in items[index] and key not in entry:
                 entry = {**entry, key: items[index][key]}
         items[index] = entry
