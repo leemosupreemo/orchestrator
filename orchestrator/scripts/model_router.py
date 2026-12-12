@@ -1,41 +1,66 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+import json
+from pathlib import Path
 from typing import Any
-from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model
+import re
+from dataclasses import dataclass, field
+try:
+    from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
+except ImportError:
+    from orchestrator.scripts.model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
 
 class ModelRole:
+    INTAKE = "intake"
     PLANNER = "planner"
     BUILDER = "builder"
     REVIEWER = "reviewer"
     DEBUGGER = "debugger"
     VERIFIER = "verifier"
     ARCHITECT = "architect"
+    VISUAL = "visual"
 
 ROLE_REQUIREMENTS = {
+    ModelRole.INTAKE: {
+        "min_tier": ModelTier.MEDIUM,
+        "preferred_capabilities": [ModelCapability.SPEED],
+        "required_abilities": frozenset({"structured_output"}),
+    },
     ModelRole.PLANNER: {
         "min_tier": ModelTier.HIGH,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.BUILDER: {
         "min_tier": ModelTier.MEDIUM,
-        "preferred_capabilities": [ModelCapability.CODING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.CODING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "file_edit", "shell"}),
     },
     ModelRole.REVIEWER: {
         "min_tier": ModelTier.LOW,
-        "preferred_capabilities": [ModelCapability.SPEED]
+        "preferred_capabilities": [ModelCapability.SPEED],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.DEBUGGER: {
         "min_tier": ModelTier.HIGH,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CODING]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CODING],
+        "required_abilities": frozenset({"repo_read", "shell"}),
     },
     ModelRole.VERIFIER: {
         "min_tier": ModelTier.EXTREME,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT]
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
     },
     ModelRole.ARCHITECT: {
         "min_tier": ModelTier.EXTREME,
-        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT, ModelCapability.CODING]
-    }
+        "preferred_capabilities": [ModelCapability.REASONING, ModelCapability.CONTEXT, ModelCapability.CODING],
+        "required_abilities": frozenset({"repo_read", "structured_output"}),
+    },
+    ModelRole.VISUAL: {
+        "min_tier": ModelTier.MEDIUM,
+        "preferred_capabilities": [ModelCapability.VISION],
+        "required_abilities": frozenset({"vision"}),
+    },
 }
 
 def score_model(model: ModelMetadata, role: str) -> float:
@@ -60,12 +85,17 @@ def score_model(model: ModelMetadata, role: str) -> float:
         
     return score
 
-def get_prioritized_models(role: str | None = None, allowed_models: list[str] | None = None, preferred_family: str | None = None) -> list[str]:
+def get_prioritized_models(role: str | None = None, allowed_models: list[str] | None = None, preferred_family: str | None = None,
+                           avoid_family: str | None = None, required_abilities: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
+                           free_only: bool = False) -> list[str]:
     """
     Returns a list of model IDs prioritized by suitability for the role.
     - role: The role to prioritize for (planner, builder, etc.)
     - allowed_models: Restriction list (IDs or aliases)
     - preferred_family: If specified, models in this family get a boost
+    - avoid_family: If specified, and another family has a model that meets the role's minimum tier, this family's
+      models go after every other one (the architect verifying a plan is independent of the planner's family where a
+      capable one is allowed). Without such a model the best one is used, whatever its family.
     """
     all_models = get_all_models()
     
@@ -80,12 +110,27 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     else:
         models_to_score = all_models
 
+    # Filter by free_only if requested (never silently fall back to paid in free-only mode).
+    if free_only:
+        models_to_score = [m for m in models_to_score if m.cost_factor == 0.0]
+
+    # Filter by required capabilities for the role (or explicit override).
+    # Never restore incapable candidates when the eligible set is empty.
+    needed = set(required_abilities) if required_abilities is not None else set((ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+    if needed:
+        models_to_score = [m for m in models_to_score if needed <= abilities(m)]
+
+    # Leave out models their provider can't run now, unless that would leave nothing to try.
+    models_to_score = [m for m in models_to_score if model_usable(m)] or models_to_score
+
     if not role:
         # Default fallback list logic (High tier first, then Medium, then Low)
         sorted_models = sorted(models_to_score, key=lambda m: (m.tier, m.id))
         return [m.id for m in sorted_models]
 
     # Score and sort
+    min_tier = int((ROLE_REQUIREMENTS.get(role) or {}).get("min_tier", ModelTier.LOW))
+    avoid = bool(avoid_family) and any(m.family != avoid_family and int(m.tier) <= min_tier for m in models_to_score)
     scored_models = []
     for m in models_to_score:
         score = score_model(m, role)
@@ -93,6 +138,8 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
         # Boost preferred family
         if preferred_family and m.family == preferred_family:
             score += 25
+        if avoid and m.family == avoid_family:
+            score -= 1000
             
         scored_models.append((m, score))
         
@@ -100,3 +147,305 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
     scored_models.sort(key=lambda x: x[1], reverse=True)
     
     return [m[0].id for m in scored_models]
+
+def job_role(job: dict[str, Any] | None) -> str:
+    """Map a job's pending stage or status to the ModelRole used for execution eligibility."""
+    if not isinstance(job, dict):
+        return ModelRole.BUILDER
+    explicit = str(job.get("role") or job.get("stage") or "").strip().lower()
+    if explicit in {"plan", "planning", "planner", "design", "designing", "intake", "clarifying"}:
+        return ModelRole.PLANNER
+    if explicit in {"verify", "verifying", "verification", "final_check", "verifier"}:
+        return ModelRole.VERIFIER
+    if explicit in {"review", "reviewing", "reviewer"}:
+        return ModelRole.REVIEWER
+    if explicit in {"build", "building", "debug", "debugging", "fix", "fixing", "builder"}:
+        return ModelRole.BUILDER
+    if isinstance(job.get("outcome_verification"), dict) and job["outcome_verification"].get("state") == "running":
+        return ModelRole.VERIFIER
+    status = str(job.get("status") or "").strip().lower()
+    if status in {"planning", "designing", "new"}:
+        return ModelRole.PLANNER
+    if status in {"verifying"}:
+        return ModelRole.VERIFIER
+    if status in {"reviewing", "review-needed"}:
+        return ModelRole.REVIEWER
+    return ModelRole.BUILDER
+
+
+def job_free_only(job: dict[str, Any] | None, settings: dict[str, Any] | None = None) -> bool:
+    """Preserve existing job-level cost policies rather than overwriting them with later project settings."""
+    if not isinstance(job, dict):
+        return bool((settings or {}).get("free_only") is True)
+    if "free_only" in job:
+        return bool(job["free_only"])
+    allowed = job.get("allowed_models")
+    if isinstance(allowed, list) and allowed:
+        metas = [m for mid in allowed if (m := get_model(str(mid)))]
+        if metas and all(m.cost_factor == 0.0 for m in metas):
+            return True
+    return False
+
+
+def local_machine_permitted(root: Path, job: dict[str, Any] | None) -> bool:
+    """True when this local computer is permitted to run `job` per assigned_machine / allowed_machines."""
+    if not isinstance(job, dict):
+        return True
+    assigned = str(job.get("assigned_machine") or "").strip()
+    allowed_names = [str(m).strip() for m in (job.get("allowed_machines") or []) if str(m).strip()]
+    machines: list[dict[str, Any]] = []
+    try:
+        raw = json.loads((root / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8"))
+        machines = [m for m in (raw.get("machines") or []) if isinstance(m, dict)]
+    except (OSError, ValueError, TypeError):
+        machines = []
+
+    if assigned:
+        match = next((m for m in machines if str(m.get("name") or "").strip() == assigned), None)
+        if match is not None:
+            if match.get("enabled", True) is False or match.get("execution_mode", "local") != "local":
+                return False
+        elif assigned.lower() != "local":
+            return False
+
+    if allowed_names and "all" not in {m.lower() for m in allowed_names}:
+        local_machines = [m for m in machines if m.get("execution_mode", "local") == "local"]
+        if local_machines:
+            enabled_local_names = {
+                str(m.get("name") or "").strip()
+                for m in local_machines
+                if m.get("enabled", True) is not False and str(m.get("name") or "").strip()
+            }
+            if not (enabled_local_names & set(allowed_names)):
+                return False
+        elif "local" not in {m.lower() for m in allowed_names}:
+            return False
+
+    local_entries = [m for m in machines if m.get("execution_mode", "local") == "local"]
+    if local_entries and not any(m.get("enabled", True) is not False for m in local_entries):
+        return False
+    return True
+
+
+def job_has_eligible_route(
+    root: Path,
+    job: dict[str, Any] | None = None,
+    *,
+    free_only: bool | None = None,
+    allowed_models: list[str] | None = None,
+    role: str | None = None,
+) -> bool:
+    """Authoritative check: True when at least one eligible, unheld model is ready on a permitted local machine."""
+    try:
+        from orchestrator import project_chat, project_setup
+        if job is not None and not local_machine_permitted(root, job):
+            return False
+        eff_free = job_free_only(job) if free_only is None else bool(free_only)
+        eff_allowed = (job.get("allowed_models") or None) if (allowed_models is None and isinstance(job, dict)) else (allowed_models or None)
+        eff_role = job_role(job) if role is None else role
+        ready = set(project_setup.models_ready_here(root))
+        candidates = get_prioritized_models(
+            role=eff_role,
+            allowed_models=eff_allowed,
+            free_only=eff_free,
+        )
+        checks = project_chat.load_checks()
+        return any(
+            mid in ready and not project_chat.out_of_usage(mid, checks)
+            for mid in candidates
+        )
+    except Exception:
+        return False
+
+
+def resolve_builder_model(job: dict[str, Any]) -> str:
+    """Return the job's configured builder model, or fall back to planner/reviewer/prioritized builder."""
+    configured = str(job.get("builder") or "").strip()
+    if configured:
+        return configured
+    for key in ("planner", "reviewer"):
+        candidate = str(job.get(key) or "").strip()
+        if candidate:
+            return candidate
+    prioritized = get_prioritized_models(role=ModelRole.BUILDER, allowed_models=job.get("allowed_models"))
+    if prioritized:
+        return prioritized[0]
+    raise RuntimeError("No builder model configured on job and no usable builder model is available.")
+
+
+STRATEGIES = ("fastest", "balanced", "conserve")
+
+
+def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
+    """The builder for one plan task, within the job's allowed models. Follows the project's Speed vs AI usage setting
+    (`job["compute_strategy"]`) and the task's profile (task_profile), so AI usage is spent where it matters most:
+
+    - Finish fastest: always the job's builder.
+    - Balanced (default): a task the planner marked small goes to a free or local coding model, then the least-cost one.
+    - Save AI usage: medium tasks may go to them too.
+    - Either way, risky work (auth, billing, privacy, schemas, protocols) or work that needs strong reasoning stays on the
+      job's builder, and a model must be able to do what the task needs (edit files, run commands, long context).
+    - A cheaper model whose record on this project (`job["model_track_record"]`, model_stats) shows it failing tasks like
+      this one more often than not first time is passed over."""
+    from model_registry import abilities
+    from orchestrator import task_profile
+    configured_builder = job.get("builder")
+    strategy = job.get("compute_strategy") if job.get("compute_strategy") in STRATEGIES else "balanced"
+    shape = task_profile.profile(task, 0)
+    complexity = str(task.get("complexity") or "").strip().lower()
+    cheap_enough = complexity in {"small", "simple"} or (strategy == "conserve" and shape["reasoning"] in {"low", "medium"})
+    if strategy == "fastest" or shape["risk"] == "high" or shape["reasoning"] == "high" or not cheap_enough:
+        return configured_builder
+
+    from orchestrator import model_stats
+    allowed = job.get("allowed_models")
+    needs = set(shape["capabilities"])
+    record = job.get("model_track_record") or {}
+    candidates = [
+        model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed)
+        if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and needs <= abilities(model)
+        and not model_stats.unproven_for(record, model.id, shape["reasoning"])  # it keeps failing this kind of task here
+    ]
+    if not candidates:
+        return configured_builder
+
+    def is_free_or_local(model: ModelMetadata) -> bool:
+        if model.family in {"ollama", "qwen"}:
+            return True
+        return model.family == "opencode" and (
+            model.id == "opencode/big-pickle" or model.id.endswith("-free")
+        )
+
+    def selection_key(model: ModelMetadata) -> tuple[int, int, float, int, str]:
+        free_or_local = is_free_or_local(model)
+        known_cost = model.cost_factor if model.cost_factor > 0 else float("inf")
+        tier = -int(model.tier) if free_or_local else int(model.tier)
+        proven = 0 if model_stats.proven_for(record, model.id, shape["reasoning"]) else 1  # a record of doing tasks like this here comes first
+        return (0 if free_or_local else 1, proven, known_cost, tier, model.id)
+
+    selected = min(candidates, key=selection_key)
+    return selected.id
+
+
+# --------------------------------------------------------------------------- Auto: the best model for each role, per job
+
+AUTO = "auto"
+SIMPLE, STANDARD, COMPLEX = "simple", "standard", "complex"
+
+# The tier each role should reach, so a small job doesn't pay for a frontier model.
+_TARGET_TIER = {
+    SIMPLE: {ModelRole.PLANNER: ModelTier.MEDIUM, ModelRole.BUILDER: ModelTier.MEDIUM, ModelRole.REVIEWER: ModelTier.LOW},
+    STANDARD: {ModelRole.PLANNER: ModelTier.HIGH, ModelRole.BUILDER: ModelTier.HIGH, ModelRole.REVIEWER: ModelTier.MEDIUM},
+    COMPLEX: {ModelRole.PLANNER: ModelTier.EXTREME, ModelRole.BUILDER: ModelTier.EXTREME, ModelRole.REVIEWER: ModelTier.HIGH},
+}
+_COMPLEX_SIGNALS = re.compile(
+    r"race condition|deadlock|memory leak|concurren|thread|intermittent|flaky|data loss|corrupt|"
+    r"security|vulnerab|architect|refactor|rewrite|migrat|redesign|across the (app|codebase)", re.IGNORECASE)
+_BROAD_QUALITY_SIGNALS = re.compile(
+    r"\b(realistic|realism|lifelike|visuals?|shader|shaders|render(?:ing)?|lighting|foliage|vegetation|"
+    r"terrain|animation|physics|optimi[sz]e|performance|overhaul|polish|enhance|revamp|more\s+natural)\b", re.IGNORECASE)
+_SIMPLE_SIGNALS = re.compile(r"\b(typo|rename|copy change|wording|label|tweak|bump|colou?r|spacing|padding)\b", re.IGNORECASE)
+_LONG_BRIEF_CHARS = 4000
+_SHORT_BRIEF_CHARS = 200
+
+
+@dataclass
+class JobProfile:
+    job_type: str = "feature"
+    complexity: str = STANDARD
+    needs_vision: bool = False
+    needs_context: bool = False
+    reasons: list[str] = field(default_factory=list)
+
+
+def profile_job(job_type: str, text: str = "", stitch: bool = False) -> JobProfile:
+    """What the job needs, read from its type and brief by rules rather than a model call."""
+    profile = JobProfile(job_type=job_type, needs_vision=stitch or job_type == "design")
+    match = _COMPLEX_SIGNALS.search(text)
+    if len(text) > _LONG_BRIEF_CHARS:  # needs a large context, but length alone doesn't make the job hard
+        profile.needs_context = True
+        profile.reasons.append("the brief is long, so the planner needs a large context")
+    if match:
+        profile.complexity = COMPLEX
+        profile.reasons.append(f'the brief mentions "{match.group(0).lower()}"')
+    elif job_type == "quick" and _BROAD_QUALITY_SIGNALS.search(text) and not _SIMPLE_SIGNALS.search(text):
+        profile.complexity = STANDARD
+        profile.reasons.append("the quick request asks for broad or qualitative changes")
+    elif job_type == "quick":
+        profile.complexity = SIMPLE
+        profile.reasons.append("it is a quick job")
+    elif len(text) <= _SHORT_BRIEF_CHARS and _SIMPLE_SIGNALS.search(text):
+        profile.complexity = SIMPLE
+        profile.reasons.append("it is a short, small change")
+    if profile.needs_vision:
+        profile.reasons.append("it involves visual design")
+    if job_type == "bug":
+        profile.reasons.append("bugs need a builder that can reason about causes")
+    if not profile.reasons:
+        profile.reasons.append("it looks like a standard job")
+    return profile
+
+
+def _role_capabilities(role: str, profile: JobProfile) -> list[ModelCapability]:
+    if role in (ModelRole.PLANNER, ModelRole.ARCHITECT):
+        caps = [ModelCapability.REASONING, ModelCapability.CONTEXT]
+        return caps + [ModelCapability.VISION] if profile.needs_vision else caps
+    if role == ModelRole.BUILDER:
+        return [ModelCapability.CODING, ModelCapability.REASONING if profile.job_type == "bug" else ModelCapability.CONTEXT]
+    return [ModelCapability.REASONING, ModelCapability.SPEED]
+
+
+def _unproven(model: ModelMetadata) -> bool:
+    """A small local model, or an agent running whatever model it was set up with (Hermes): its strength isn't known."""
+    return bool({"ollama", "hermes"} & set(model.required_clis))
+
+
+def _quality_tier(model: ModelMetadata) -> int:
+    return ModelTier.LOW if _unproven(model) else model.tier  # shouldn't outrank a hosted model that is known to be strong
+
+
+def _version(model: ModelMetadata) -> tuple[int, ...]:
+    found = re.search(r"\d+(?:[.-]\d+)*", model.id)
+    # A release date suffix (claude-haiku-4-5-20251001) names the same model, not a newer one.
+    return tuple(int(part) for part in re.split(r"[.-]", found.group(0)) if len(part) < 8) if found else ()
+
+
+def _role_key(model: ModelMetadata, role: str, profile: JobProfile) -> tuple:
+    """Fit for a role: reach the target tier without overshooting, have what the role needs, then cost and recency."""
+    target = _TARGET_TIER[profile.complexity][ModelRole.PLANNER if role == ModelRole.ARCHITECT else role]
+    tier = _quality_tier(model)
+    lacking = ((role == ModelRole.BUILDER and ModelCapability.CODING not in model.capabilities)
+               or (role == ModelRole.PLANNER and profile.needs_vision and ModelCapability.VISION not in model.capabilities)
+               or (role == ModelRole.PLANNER and profile.needs_context and ModelCapability.CONTEXT not in model.capabilities))
+    return (lacking, max(0, tier - target), max(0, target - tier), _unproven(model),  # on a tie, a known hosted model wins
+            -sum(cap in model.capabilities for cap in _role_capabilities(role, profile)), model.cost_factor,
+            (*(-part for part in _version(model)), 1), model.id)  # the trailing 1 sorts 6.1 ahead of 6
+
+
+def auto_candidates(allowed_models: list[str]) -> list[ModelMetadata]:
+    """Allowed models that can run here now: the tool is installed, the provider offers it, and it writes code."""
+    found = {}
+    for entry in allowed_models:
+        meta = get_model(entry)
+        if meta and runnable_here(meta):
+            found[meta.id] = meta
+    return list(found.values())
+
+
+def auto_assign_roles(allowed_models: list[str], profile: JobProfile | None = None) -> dict[str, str]:
+    """The best architect, planner, builder and reviewer for this job from the allowed models; {} when none can run.
+
+    Separate from get_prioritized_models, whose quality-first order drives runtime fallbacks and would give every
+    role the most expensive model."""
+    profile = profile or JobProfile()
+    candidates = auto_candidates(allowed_models)
+    if not candidates:
+        return {}
+    pick = lambda role: min(candidates, key=lambda m: _role_key(m, role, profile))
+    planner, builder, architect = pick(ModelRole.PLANNER), pick(ModelRole.BUILDER), pick(ModelRole.ARCHITECT)
+    target = _TARGET_TIER[profile.complexity][ModelRole.REVIEWER]
+    # An independent review: a different model, from another provider when that costs no quality.
+    reviewer = min(candidates, key=lambda m: (m.id == builder.id, max(0, _quality_tier(m) - target), _unproven(m),
+                                              m.family == builder.family, _role_key(m, ModelRole.REVIEWER, profile)))
+    return {ModelRole.ARCHITECT: architect.id, ModelRole.PLANNER: planner.id, ModelRole.BUILDER: builder.id,
+            ModelRole.REVIEWER: reviewer.id}

@@ -1,0 +1,13 @@
+{
+  "breaking": 2,
+  "breaking_changes": [
+    {
+      "level": 1,
+      "summary": "Jobs carry an ownership number and sync through your account; every computer needs this version to hand jobs over cleanly."
+    },
+    {
+      "level": 2,
+      "summary": "Required test commands and test-case check bindings must be enforced by every computer before jobs can move safely between them."
+    }
+  ]
+}

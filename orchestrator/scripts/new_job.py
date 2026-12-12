@@ -2,17 +2,26 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
 import json
+import os
 import re
+import secrets
 import sys
+import time
 from pathlib import Path
 
 from common import (
+    ensure_labels,
+    interactive,
+    web_run,
     ROOT,
     PROMPTS_DIR,
     gh_text,
     make_job_paths,
     now_iso,
+    read_json,
     prompt_multiline,
     prompt_radio,
     print_phase,
@@ -24,32 +33,45 @@ from common import (
     prompt_confirm,
     flush_stdin,
     StatusBar,
+    format_clarification_history,
+    auto_answer,
+    can_autorespond,
+    list_workspace_files,
 )
-from llm import run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block
-from model_router import ModelRole, get_prioritized_models
+from llm import current_tool_observations, run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing
+from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, profile_job
 from model_registry import get_model, ModelTier
 from probe_machine import load_machines
+from orchestrator.run_check import models_machines_can_run
 from manual_run import capture_logs
+import test_cases as tc
+from orchestrator.project_config import PROJECT_CONFIG
+from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
+from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
+from orchestrator import job_runs, model_outcomes, plan_size, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-
-DEFAULTS = {
-    "bug": {"planner": "gemini", "builder": "codex", "reviewer": "gemini"},
-    "feature": {"planner": "gemini", "builder": "codex", "reviewer": "gemini"},
-    "coverage": {"planner": "gemini", "builder": "codex", "reviewer": "gemini"},
-    "quick": {"planner": "gemini-3-flash-preview", "builder": "codex", "reviewer": "gemini-3.1-flash-lite-preview"},
-}
 
 PRESETS = {
     "balanced": {"planner": "gemini", "builder": "codex", "reviewer": "gemini"},
     "hard-bug": {"planner": "gemini", "builder": "claude-opus-4-7", "reviewer": "gemini"},
     "architecture": {"planner": "claude-opus-4-7", "builder": "claude-opus-4-7", "reviewer": "gemini"},
     "fast": {"planner": "gemini-3-flash-preview", "builder": "codex", "reviewer": "gemini-3.1-flash-lite-preview"},
-    "free": {"planner": "opencode/qwen-3.7-max", "builder": "qwen2.5-coder", "reviewer": "opencode/big-pickle"},
+    "free": {"planner": "copilot", "builder": "qwen2.5-coder", "reviewer": "deepseek"},
 }
 
 BRANCH_MODE_CHOICES = ["new", "current", "manual"]
 VERIFICATION_STATUSES = {"approved", "rejected", "concerns"}
+
+
+def team_role_settings() -> dict[str, str]:
+    """The AI tools page's role choices (settings "default_models"); a missing or "auto" role is picked per job."""
+    try:
+        from common import CONFIG_DIR
+        saved = read_json(CONFIG_DIR / "settings.json").get("default_models") if (CONFIG_DIR / "settings.json").exists() else {}
+    except Exception:
+        saved = {}
+    return {role: str(model) for role, model in (saved or {}).items() if isinstance(saved, dict) and model and model != AUTO}
 
 
 def normalize_branch_mode(branch_mode: str | None) -> str:
@@ -86,26 +108,495 @@ def create_issue(title: str, body: str, labels: list[str]) -> int:
             match = re.search(r"could not add label:\s*'([^']+)'\s*not found", stderr)
             if match and labels:
                 missing_label = match.group(1)
-                print(f"⚠️  could not add label: '{missing_label}' not found on repository. Retrying without this label...")
                 if missing_label in labels:
+                    if not ensure_labels(missing_label):  # created it: try again with the label
+                        continue
+                    print(f"⚠️  could not add label: '{missing_label}' not found on repository and it couldn't be created. Retrying without this label...")
                     labels.remove(missing_label)
                     continue
             raise
 
 
 
-def normalize_verification(payload: dict, verifier_model: str) -> dict | None:
+def file_job(title: str, body: str, labels: list[str]) -> tuple[int | None, str]:
+    """Record a new job where the project tracks work: (issue number, the reference that names the job).
+
+    With GitHub (`code_host`), the job is a GitHub issue and its number names the job, its branch and its test cases.
+    With plain git there is no issue: a short random reference names them instead."""
+    if PROJECT_CONFIG.uses_github:
+        print(f"      - Creating GitHub issue: {title}...", flush=True)
+        number = create_issue(title, body, labels)
+        return number, str(number)
+    return None, secrets.token_hex(3)
+
+
+def _list_items(val: Any) -> list[str]:
+    if isinstance(val, list):
+        return [str(x) for x in val if x is not None]
+    if isinstance(val, str) and val.strip():
+        return [val.strip()]
+    return []
+
+
+def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
+    if not isinstance(payload, dict):
+        if isinstance(payload, list) and len(payload) > 0 and isinstance(payload[0], dict):
+            payload = payload[0]
+        else:
+            return None
     status = str(payload.get("status", "")).lower()
     comments = payload.get("comments")
     if status not in VERIFICATION_STATUSES or not isinstance(comments, str):
         return None
+    from common import classify_finding_materiality, stable_finding_key
+
+    raw_findings = payload.get("findings")
+    structured_findings: list[dict[str, Any]] = []
+    nonblocking_findings: list[str] = []
+    material_findings: list[dict[str, Any]] = []
+    unsupported_findings: list[str] = []
+    optional_improvements = _list_items(payload.get("optional_improvements"))[:4]
+    valid_kinds = (
+        "technical_deficiency",
+        "missing_evidence",
+        "external_prerequisite",
+        "human_decision",
+        "nonblocking_concern",
+        "optional_improvement",
+    )
+    if isinstance(raw_findings, list):
+        for idx_f, item in enumerate(raw_findings[:8]):
+            if isinstance(item, dict) and str(item.get("summary") or "").strip():
+                kind = str(item.get("kind") or "technical_deficiency").strip().lower()
+                if kind not in valid_kinds:
+                    kind = "technical_deficiency"
+                fid = str(item.get("id") or f"finding-{idx_f + 1}").strip()[:64]
+                summary_txt = str(item.get("summary") or "").strip()[:280]
+                rec: dict[str, Any] = {"id": fid, "kind": kind, "summary": summary_txt}
+                if kind == "human_decision":  # what the person is asked to decide: its options, what they mean, what is recommended
+                    options = [str(o).strip()[:160] for o in (item.get("options") if isinstance(item.get("options"), list) else []) if str(o).strip()][:4]
+                    if options:
+                        rec["options"] = options
+                    for extra in ("consequences", "recommendation"):
+                        if str(item.get(extra) or "").strip():
+                            rec[extra] = str(item[extra]).strip()[:280]
+                if kind == "external_prerequisite":  # which approved requirements it blocks: the one thing that ties a blocker to them
+                    ids = [str(x).strip()[:24] for x in (item.get("requirement_ids") if isinstance(item.get("requirement_ids"), list) else [])
+                           if re.fullmatch(r"[A-Z]{1,4}-\d+", str(x).strip())][:8]
+                    if ids:
+                        rec["requirement_ids"] = ids
+                if kind in ("nonblocking_concern", "optional_improvement"):
+                    nonblocking_findings.append(summary_txt)
+                    structured_findings.append(rec)
+                    continue
+                if kind in ("human_decision", "external_prerequisite"):
+                    material_findings.append(rec)
+                    structured_findings.append(rec)
+                    continue
+                mat = classify_finding_materiality(summary_txt, structured=item)
+                if mat == "stylistic":
+                    rec["kind"] = "optional_improvement"
+                    if summary_txt not in optional_improvements:
+                        optional_improvements.append(summary_txt)
+                    nonblocking_findings.append(summary_txt)
+                elif mat == "unsupported":
+                    rec["kind"] = "missing_evidence"
+                    rec["unsupported_claim"] = True
+                    unsupported_findings.append(summary_txt)
+                else:
+                    rec["stable_key"] = stable_finding_key(summary_txt, fid)
+                    material_findings.append(rec)
+                structured_findings.append(rec)
+
+    raw_additions = _list_items(payload.get("suggested_additions"))
+    raw_risks = _list_items(payload.get("risks_identified"))
+    suggested_additions: list[str] = []
+    for add in raw_additions:
+        mat = classify_finding_materiality(add)
+        if mat == "stylistic":
+            if add not in optional_improvements:
+                optional_improvements.append(add)
+        elif mat == "unsupported":
+            unsupported_findings.append(add)
+        else:
+            suggested_additions.append(add)
+    risks_identified: list[str] = []
+    for risk in raw_risks:
+        mat = classify_finding_materiality(risk)
+        if mat == "stylistic":
+            if risk not in optional_improvements:
+                optional_improvements.append(risk)
+        elif mat == "unsupported":
+            unsupported_findings.append(risk)
+        else:
+            risks_identified.append(risk)
+
+    optional_improvements = optional_improvements[:4]
+    if (
+        status in ("concerns", "rejected")
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+        and not unsupported_findings
+        and not structured_findings
+    ):
+        comment_mat = classify_finding_materiality(comments)
+        if comment_mat == "stylistic":
+            optional_improvements = (optional_improvements + [comments.strip()])[:4]
+        elif comment_mat == "unsupported":
+            unsupported_findings.append(comments.strip())
+
+    # Feasible plans with only optional/nonblocking notes proceed without triggering replanning cycles.
+    if (
+        status in ("concerns", "rejected")
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+        and not unsupported_findings
+        and (nonblocking_findings or optional_improvements)
+    ):
+        status = "approved"
+    needs_reverification = bool(
+        status in ("concerns", "rejected")
+        and unsupported_findings
+        and not material_findings
+        and not suggested_additions
+        and not risks_identified
+    )
+    raw_resolved = payload.get("resolved_findings") or payload.get("resolved_finding_ids")
+    resolved_findings: list[str] = []
+    if isinstance(raw_resolved, list):
+        for item in raw_resolved[:8]:
+            if isinstance(item, dict):
+                fid = str(item.get("id") or "").strip()
+                ev = str(item.get("evidence") or "").strip()
+                if fid and ("evidence" not in item or ev):
+                    resolved_findings.append(f"{fid}: {ev}" if ev else fid)
+            elif str(item or "").strip():
+                resolved_findings.append(" ".join(str(item).split()).strip())
+    raw_remaining = _list_items(payload.get("remaining_work"))
+    if not raw_remaining and status != "approved":
+        raw_remaining = [
+            str(f["summary"]) for f in material_findings if f.get("summary")
+        ] + suggested_additions + risks_identified
+    remaining_work: list[str] = []
+    for item in raw_remaining:
+        txt = " ".join(str(item or "").split()).strip().rstrip(".")
+        if txt and txt not in remaining_work:
+            remaining_work.append(txt[:160])
+        if len(remaining_work) >= 4:
+            break
     return {
         "status": status,
         "comments": comments,
-        "suggested_additions": payload.get("suggested_additions") or [],
-        "risks_identified": payload.get("risks_identified") or [],
+        "suggested_additions": suggested_additions,
+        "risks_identified": risks_identified,
+        **({"optional_improvements": optional_improvements} if optional_improvements else {}),
+        **({"non_blocking_findings": nonblocking_findings[:4]} if nonblocking_findings else {}),
+        **({"unsupported_findings": unsupported_findings[:4], "needs_reverification": True} if needs_reverification else {}),
+        **({"resolved_findings": resolved_findings} if resolved_findings else {}),
+        **({"remaining_work": remaining_work} if remaining_work else {}),
+        **({"findings": structured_findings} if structured_findings else {}),
         "verifier_model": verifier_model,
     }
+
+
+def format_architect_feedback(found: dict) -> str:
+    """Format only material blocking findings and suggested additions for architect replanning prompts."""
+    feedback = f"### ARCHITECT FEEDBACK ({str(found.get('status') or '').upper()}) ###\nComments: {found.get('comments') or ''}\n"
+    material_items = [
+        f"[{f.get('id')}] {f.get('summary')}"
+        for f in (found.get("findings") or [])
+        if isinstance(f, dict)
+        and str(f.get("kind") or "") not in ("nonblocking_concern", "optional_improvement")
+        and not f.get("unsupported_claim")
+        and str(f.get("summary") or "").strip()
+    ]
+    if material_items:
+        feedback += "Material Blocking Findings:\n- " + "\n- ".join(material_items) + "\n"
+    if found.get("suggested_additions"):
+        feedback += "Suggested Additions:\n- " + "\n- ".join(found["suggested_additions"])
+    return feedback
+
+
+def report_replan_violations(violations: list[str], *, restored: list[str] | None = None,
+                             plan: dict | None = None, job: dict | None = None) -> None:
+    """Say in the run log exactly which approved requirement a re-plan would change, with its approved text and the proposed
+    replacement: the gate's state alone ("replan invariant violation") never told anyone what to look at. Given the plan, it also
+    lists each deferred entry that names or resembles a requirement, the rule that matched and what it means."""
+    for line in restored or []:
+        print(f"      - Requirement {line}", flush=True)
+    if violations:
+        print(f"\033[1;93m      - The re-plan would change approved requirements ({len(violations)}):\033[0m", flush=True)
+        for violation in violations:
+            print(f"        · {violation}", flush=True)
+    meanings = {"violation": "deferred without an owner (enforced)", "assigned": "named, but a task builds it (not a deferral)",
+                "possible": "words only (not enforced)"}
+    for found in living_spec.deferral_findings(plan, job) if isinstance(plan, dict) else []:
+        shared = f" shared words: {', '.join(found['words'])};" if found["words"] else ""
+        print(f"        · deferred[{found['entry_index']}] {found['requirement_id']}: {meanings[found['status']]};{shared} "
+              f"rule: {found['rule']}; entry: '{found['entry'][:160]}'", flush=True)
+
+
+def architect_material_keys(ver: dict[str, Any] | None) -> list[str]:
+    """Extract canonical stable finding keys for material architect findings, risks, and additions."""
+    from common import stable_finding_key
+
+    if not isinstance(ver, dict):
+        return []
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(k: str) -> None:
+        val = str(k or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            keys.append(val)
+
+    for f in (ver.get("findings") or []):
+        if isinstance(f, dict):
+            kind = str(f.get("kind") or "")
+            if kind in ("nonblocking_concern", "optional_improvement") or f.get("unsupported_claim"):
+                continue
+            summary = str(f.get("summary") or "").strip()
+            if summary:
+                _add(str(f.get("stable_key") or stable_finding_key(summary, f.get("id"))))
+    for item in list(ver.get("suggested_additions") or []) + list(ver.get("risks_identified") or []):
+        txt = str(item or "").strip()
+        if txt:
+            _add(stable_finding_key(txt))
+    return keys
+
+
+def architect_followup_block(
+    prior_ver: dict[str, Any] | None,
+    budget_target: dict[str, Any] | None = None,
+) -> str:
+    """Provide unresolved material findings to subsequent architect reviews and request evidence-backed resolution."""
+    from common import stable_finding_key
+
+    items: list[str] = []
+    seen_keys: set[str] = set()
+    if isinstance(prior_ver, dict):
+        for f in (prior_ver.get("findings") or []):
+            if isinstance(f, dict):
+                kind = str(f.get("kind") or "")
+                if kind in ("nonblocking_concern", "optional_improvement") or f.get("unsupported_claim"):
+                    continue
+                summary = str(f.get("summary") or "").strip()
+                fid = str(f.get("id") or "finding").strip()
+                key = str(f.get("stable_key") or stable_finding_key(summary, fid))
+                if summary and key not in seen_keys:
+                    seen_keys.add(key)
+                    items.append(f"- [{fid}] {summary} (key: {key})")
+        for extra in list(prior_ver.get("suggested_additions") or []) + list(prior_ver.get("risks_identified") or []):
+            txt = str(extra or "").strip()
+            key = stable_finding_key(txt)
+            if txt and key not in seen_keys:
+                seen_keys.add(key)
+                items.append(f"- {txt} (key: {key})")
+    cb = (budget_target or {}).get("correction_budget") if isinstance(budget_target, dict) else None
+    if not items and isinstance(cb, dict):
+        for h in reversed(cb.get("history") or []):
+            if isinstance(h, dict) and h.get("kind") in ("baseline", "replan") and not h.get("resource_interrupted") and h.get("blocking_ids"):
+                for bid in (h.get("blocking_ids") or []):
+                    if bid not in seen_keys:
+                        seen_keys.add(str(bid))
+                        items.append(f"- Unresolved key: {bid}")
+                break
+    if not items:
+        return ""
+    return (
+        "### PREVIOUS UNRESOLVED MATERIAL ARCHITECT FINDINGS ###\n"
+        + "\n".join(items[:8])
+        + "\nConfirm whether each item is genuinely resolved in the revised plan by listing resolved items with supporting "
+        "evidence in `\"resolved_findings\"` (for example `[\"<id>: <where in the revised plan it is fixed>\"]`). "
+        "Omitting an item without explicit confirmation and evidence does not count as resolution.\n\n"
+    )
+
+
+def evaluate_architect_revision_progress(
+    budget_target: dict[str, Any],
+    prev_ver: dict[str, Any],
+    next_ver: dict[str, Any],
+    *,
+    plan_changed: bool,
+) -> dict[str, Any]:
+    """Measure genuine resolution of material architect findings via shared correction_budget without fake ID/wording/omission progress."""
+    from common import record_correction_iteration, stable_finding_key
+
+    prev_keys = architect_material_keys(prev_ver)
+    next_keys = architect_material_keys(next_ver)
+    resolved_ids: list[str] = []
+    if next_ver.get("status") == "approved":
+        resolved_ids = list(prev_keys)
+    elif plan_changed:
+        explicit_resolved: set[str] = set()
+        explicit_resolved_keys: set[str] = set()
+        for entry in (next_ver.get("resolved_findings") or []):
+            txt = str(entry or "").strip()
+            if not txt:
+                continue
+            explicit_resolved.add(txt.upper())
+            m = re.match(r"^\[?([A-Za-z]{1,6}-?\d+|[A-Za-z]+-[A-Za-z0-9-]+)\]?(?:\s*[:\-–—]\s*(.+))?$", txt)
+            if m:
+                explicit_resolved.add(m.group(1).strip().upper())
+                if m.group(2):
+                    explicit_resolved_keys.add(stable_finding_key(m.group(2).strip()))
+            explicit_resolved_keys.add(stable_finding_key(txt))
+        prev_id_to_key = {
+            str(f.get("id") or "").strip().upper(): str(f.get("stable_key") or stable_finding_key(str(f.get("summary") or ""), f.get("id")))
+            for f in (prev_ver.get("findings") or [])
+            if isinstance(f, dict) and f.get("id") and f.get("summary")
+        }
+        confirmed_keys = explicit_resolved_keys | {
+            k for fid, k in prev_id_to_key.items() if fid in explicit_resolved
+        }
+        # Disappearance from the latest review alone does not confirm resolution unless explicitly confirmed.
+        resolved_ids = [k for k in prev_keys if k not in next_keys and k in confirmed_keys]
+
+    res = record_correction_iteration(
+        budget_target,
+        kind="replan",
+        blocking_ids=next_keys,
+        resolved_ids=resolved_ids,
+    )
+    return {
+        "progressed": bool(res.get("progressed")),
+        "prev_keys": prev_keys,
+        "next_keys": next_keys,
+        "resolved_ids": resolved_ids,
+        "budget": res.get("budget"),
+    }
+
+
+def grounding_check(
+    plan: dict[str, Any],
+    spec: dict[str, Any] | None,
+    job_id: str | None,
+) -> tuple[list[dict[str, Any]], str]:
+    """The plan's grounding gaps judged on what planning has observed so far, and a fingerprint of exactly what that was
+    (the plan and the live observations) so an unchanged snapshot is never evaluated twice. Observations are read fresh on
+    every call, so inspection a corrective revision just did is seen, and anything the repository has since changed is not."""
+    observations = current_tool_observations(job_id, ROOT)
+    if isinstance(spec, dict) and spec.get("evidence"):
+        living_spec.verify_evidence_paths(spec, ROOT, tool_evidence=observations)
+    gaps = living_spec.grounding_gaps(plan, spec, ROOT, observations=observations)
+    judged = [{k: v for k, v in plan.items() if k != "grounding_gaps"},
+              sorted((str(o.get("text")), str(o.get("revision"))) for o in observations)]
+    return gaps, hashlib.sha256(json.dumps(judged, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def normalize_plan_dict(
+    plan: Any,
+    default_title: str = "",
+    default_summary: str = "",
+    job_type: str = "",
+) -> dict:
+    """Ensures plan is a dictionary even if the model returned an array or wrapper."""
+    if not default_title:
+        if job_type == "coverage":
+            default_title = "[Tests] Expand test coverage"
+        elif job_type == "bug":
+            default_title = "[Bug] Fix issue"
+        elif job_type == "design":
+            default_title = "[Design] New design"
+        elif job_type:
+            default_title = f"[{job_type.capitalize()}] New {job_type}"
+        else:
+            default_title = "New Job"
+
+    if isinstance(plan, list):
+        # 1. Check if an item in the list is the plan dictionary
+        plan_dict = next(
+            (item for item in plan if isinstance(item, dict) and any(k in item for k in (
+                "title", "summary", "audit_goals", "tasks", "target_subsystems", "complexity", "test_cases"
+            ))),
+            None,
+        )
+        if plan_dict:
+            plan = plan_dict
+        elif len(plan) == 1 and isinstance(plan[0], dict):
+            plan = plan[0]
+        elif all(isinstance(x, dict) for x in plan):
+            if any("task_id" in x or "description" in x for x in plan):
+                plan = {
+                    "title": default_title,
+                    "summary": default_summary or "Tasks",
+                    "tasks": plan,
+                    "recommended_job_type": "test-audit" if job_type == "coverage" else "feature-plan",
+                }
+            elif any("covers" in x or "expected" in x for x in plan):
+                plan = {
+                    "title": default_title,
+                    "summary": default_summary or "Expand test coverage",
+                    "test_cases": plan,
+                    "audit_goals": [x.get("title", "") for x in plan if x.get("title")],
+                    "recommended_job_type": "test-audit",
+                }
+            else:
+                plan = {
+                    "title": default_title,
+                    "summary": default_summary or "Generated plan",
+                    "tasks": plan,
+                    "recommended_job_type": "test-audit" if job_type == "coverage" else "feature-plan",
+                }
+        elif all(isinstance(x, str) for x in plan):
+            plan = {
+                "title": default_title,
+                "summary": "\n".join(plan),
+                "audit_goals": plan,
+                "recommended_job_type": "test-audit" if job_type == "coverage" else "feature-plan",
+            }
+        else:
+            plan = {
+                "title": default_title,
+                "summary": str(plan),
+                "recommended_job_type": "test-audit" if job_type == "coverage" else "feature-plan",
+            }
+    elif not isinstance(plan, dict):
+        plan = {
+            "title": default_title,
+            "summary": str(plan),
+            "recommended_job_type": "test-audit" if job_type == "coverage" else "feature-plan",
+        }
+
+    if not plan.get("title"):
+        plan["title"] = default_title
+    if default_summary and not plan.get("summary"):
+        plan["summary"] = default_summary
+    if job_type == "coverage" and not plan.get("recommended_job_type"):
+        plan["recommended_job_type"] = "test-audit"
+    return plan
+
+
+def execution_plan_problem(payload: object, *, allow_question: bool = True) -> str:
+    from common import classify_clarification
+    plan = normalize_plan_dict(payload)
+    if allow_question and classify_clarification(plan.get("clarification_needed"))[0] != "ignore":
+        return ""
+    tasks = plan.get("tasks")
+    if not isinstance(tasks, list) or not any(isinstance(t, dict) and
+            any(isinstance(t.get(k), str) and t[k].strip() for k in ("description", "title")) for t in tasks):
+        return "Include an actionable implementation task addressing the original request."
+    if not (plan.get("test_cases") or plan.get("success_criteria") or any(
+            isinstance(t, dict) and (t.get("tests") or t.get("acceptance_criteria")) for t in tasks)):
+        return "Include a test or acceptance criterion that verifies the requested outcome."
+    return ""
+
+
+def spec_or_plan_problem(payload: object) -> str:
+    if isinstance(payload, dict) and not payload.get("tasks") and payload.get("pass") != "combined":
+        if payload.get("intent") and (payload.get("stories") or payload.get("functional_requirements")):
+            return ""
+    return execution_plan_problem(payload)
+
+
+def review_problem(payload: object) -> str:
+    review = normalize_verification(payload, "")
+    if review and review["comments"].strip():
+        return ""
+    return "Return a status of approved, rejected, or concerns and a nonempty comments string."
 
 
 def issue_payload_for_job(
@@ -117,15 +608,15 @@ def issue_payload_for_job(
     yolo: bool = False,
 ) -> tuple[str, str, list[str], str, str]:
     if requested_job_type == "bug":
-        title = plan["title"]
+        title = plan.get("title") or "[Bug] Fix issue"
         body = build_bug_issue_body(plan, verification, yolo)
         labels = ["job:bug", "source:manual", "status:planned"]
         if clarification:
             labels = ["job:bug", "source:manual", "status:human-needed"]
-        return title, body, labels, "bug", plan["recommended_job_type"]
+        return title, body, labels, "bug", plan.get("recommended_job_type") or "bug-fix"
 
     if requested_job_type == "coverage":
-        title = plan["title"]
+        title = plan.get("title") or "[Tests] Expand test coverage"
         body = build_coverage_issue_body(plan, verification, yolo)
         labels = ["job:coverage", "status:planned"]
         if clarification:
@@ -133,25 +624,25 @@ def issue_payload_for_job(
         return title, body, labels, "coverage", "test-audit"
 
     if requested_job_type == "design" or stitch:
-        title = plan["title"]
+        title = plan.get("title") or "[Design] New design"
         body = build_design_issue_body(plan, verification, yolo)
         labels = ["job:design", "status:designing"]
         if clarification:
             labels = ["job:design", "status:human-needed"]
         return title, body, labels, "design", "feature-design"
 
-    title = plan["title"]
+    title = plan.get("title") or "[Feature] New feature"
     body = build_feature_issue_body(plan, verification, yolo)
     labels = ["job:feature", "status:planned"]
     if clarification:
         labels = ["job:feature", "status:human-needed"]
-    return title, body, labels, "feature", "feature-plan"
+    return title, body, labels, "feature", plan.get("recommended_job_type") or "feature-plan"
 
 
 def build_bug_issue_body(plan: dict, verification: dict | None = None, yolo: bool = False) -> str:
     yolo_status = "✅ ON (Automated)" if yolo else "❌ OFF (Manual Step Mode)"
     lines = [
-        f"## Summary\n{plan['summary']}",
+        f"## Summary\n{plan.get('summary', '')}",
         "",
         "## Metadata",
         f"- **YOLO Mode**: {yolo_status}",
@@ -159,21 +650,21 @@ def build_bug_issue_body(plan: dict, verification: dict | None = None, yolo: boo
         f"- **Recommended Job Type**: {plan.get('recommended_job_type', 'bug-fix')}",
         "",
         "## Repro Steps",
-        *[f"- {x}" for x in plan["repro_steps"]],
+        *[f"- {x}" for x in _list_items(plan.get("repro_steps"))],
         "",
-        f"## Expected Behavior\n{plan['expected_behavior']}",
+        f"## Expected Behavior\n{plan.get('expected_behavior', '')}",
         "",
         "## Acceptance Criteria",
-        *[f"- {x}" for x in plan["acceptance_criteria"]],
+        *[f"- {x}" for x in _list_items(plan.get("acceptance_criteria"))],
         "",
         "## Constraints",
-        *[f"- {x}" for x in plan["constraints"]],
+        *[f"- {x}" for x in _list_items(plan.get("constraints"))],
         "",
         "## Likely Files",
-        *[f"- {x}" for x in plan["likely_files"]],
+        *[f"- {x}" for x in _list_items(plan.get("likely_files"))],
         "",
         "## Test Recommendations",
-        *[f"- {x}" for x in plan["test_recommendations"]],
+        *[f"- {x}" for x in _list_items(plan.get("test_recommendations"))],
     ]
 
     if verification:
@@ -195,39 +686,44 @@ def build_bug_issue_body(plan: dict, verification: dict | None = None, yolo: boo
 def build_feature_issue_body(plan: dict, verification: dict | None = None, yolo: bool = False) -> str:
     yolo_status = "✅ ON (Automated)" if yolo else "❌ OFF (Manual Step Mode)"
     lines = [
-        f"## Summary\n{plan['summary']}",
+        f"## Summary\n{plan.get('summary', '')}",
         "",
         "## Metadata",
         f"- **YOLO Mode**: {yolo_status}",
         "",
         "## Assumptions",
-        *[f"- {x}" for x in plan["assumptions"]],
+        *[f"- {x}" for x in _list_items(plan.get("assumptions"))],
         "",
         "## Constraints",
-        *[f"- {x}" for x in plan["constraints"]],
+        *[f"- {x}" for x in _list_items(plan.get("constraints"))],
         "",
         "## Risks",
-        *[f"- {x}" for x in plan["risks"]],
+        *[f"- {x}" for x in _list_items(plan.get("risks"))],
         "",
         "## Task Breakdown",
     ]
-    for i, task in enumerate(plan["tasks"], start=1):
-        lines.extend([
-            f"",
-            f"### Task {i}: {task['title']}",
-            task["description"],
-            "",
-            "Acceptance Criteria:",
-            *[f"- {x}" for x in task["acceptance_criteria"]],
-            "",
-            "Likely Files:",
-            *[f"- {x}" for x in task["likely_files"]],
-            "",
-            "Tests:",
-            *[f"- {x}" for x in task["tests"]],
-            "",
-            f"Complexity: {task['complexity']}",
-        ])
+    tasks = plan.get("tasks")
+    if isinstance(tasks, list):
+        for i, task in enumerate(tasks, start=1):
+            if isinstance(task, dict):
+                lines.extend([
+                    f"",
+                    f"### Task {i}: {task.get('title', f'Task {i}')}",
+                    str(task.get("description", "")),
+                    "",
+                    "Acceptance Criteria:",
+                    *[f"- {x}" for x in _list_items(task.get("acceptance_criteria"))],
+                    "",
+                    "Likely Files:",
+                    *[f"- {x}" for x in _list_items(task.get("likely_files"))],
+                    "",
+                    "Tests:",
+                    *[f"- {x}" for x in _list_items(task.get("tests"))],
+                    "",
+                    f"Complexity: {task.get('complexity', 'medium')}",
+                ])
+            else:
+                lines.extend([f"", f"### Task {i}: {task}"])
         
     if verification:
         lines.extend([
@@ -255,19 +751,19 @@ def build_coverage_issue_body(plan: dict, verification: dict | None = None, yolo
         f"- **Complexity**: {plan.get('complexity', 'simple')}",
         "",
         "## Audit Goals",
-        *[f"- {x}" for x in plan.get("audit_goals", [])],
+        *[f"- {x}" for x in _list_items(plan.get("audit_goals"))],
         "",
         "## Target Subsystems",
-        *[f"- {x}" for x in plan.get("target_subsystems", [])],
+        *[f"- {x}" for x in _list_items(plan.get("target_subsystems"))],
         "",
         "## Expected Test Files",
-        *[f"- {x}" for x in plan.get("expected_test_files", [])],
+        *[f"- {x}" for x in _list_items(plan.get("expected_test_files"))],
         "",
         "## Acceptance Criteria",
-        *[f"- {x}" for x in plan.get("acceptance_criteria", [])],
+        *[f"- {x}" for x in _list_items(plan.get("acceptance_criteria"))],
         "",
         "## Likely Files",
-        *[f"- {x}" for x in plan.get('likely_files', [])],
+        *[f"- {x}" for x in _list_items(plan.get('likely_files'))],
     ]
 
     if verification:
@@ -296,19 +792,19 @@ def build_design_issue_body(plan: dict, verification: dict | None = None, yolo: 
         f"- **Aesthetic Vibe**: {plan.get('vibe', 'modern')}",
         "",
         "## Design System",
-        *[f"- {x}" for x in plan.get("design_system", [])],
+        *[f"- {x}" for x in _list_items(plan.get("design_system"))],
         "",
         "## Visual Components",
-        *[f"- {x}" for x in plan.get("visual_components", [])],
+        *[f"- {x}" for x in _list_items(plan.get("visual_components"))],
         "",
         "## Interaction Flows",
-        *[f"- {x}" for x in plan.get("interaction_flows", [])],
+        *[f"- {x}" for x in _list_items(plan.get("interaction_flows"))],
         "",
         "## Acceptance Criteria (UI/UX)",
-        *[f"- {x}" for x in plan.get("acceptance_criteria", [])],
+        *[f"- {x}" for x in _list_items(plan.get("acceptance_criteria"))],
         "",
         "## Implementation Notes",
-        *[f"- {x}" for x in plan.get('implementation_notes', [])],
+        *[f"- {x}" for x in _list_items(plan.get('implementation_notes'))],
     ]
 
     if verification:
@@ -325,10 +821,324 @@ def build_design_issue_body(plan: dict, verification: dict | None = None, yolo: 
 
 def build_quick_issue_body(plan: dict, yolo: bool = False) -> str:
     yolo_status = "✅ ON (Automated)" if yolo else "❌ OFF (Manual Step Mode)"
-    return f"## Summary\n{plan['summary']}\n\n## Metadata\n- **YOLO Mode**: {yolo_status}\n\n## Instructions\n{plan['instructions']}"
+    body = f"## Summary\n{plan['summary']}\n\n## Metadata\n- **YOLO Mode**: {yolo_status}\n\n## Instructions\n{plan['instructions']}"
+    if plan.get("fast_tracked"):
+        body += "\n\n## Fast-tracked plan\n" + "\n".join(
+            f"{i}. **{t.get('title', f'Task {i}')}**" + (f": {t['description']}" if t.get("description") else "")
+            for i, t in enumerate(plan.get("tasks") or [], start=1))
+        sections = [("Acceptance Criteria", "acceptance_criteria"), ("Assumptions", "assumptions"), ("Likely Files", "likely_files")]
+        for heading, key in sections:
+            if _list_items(plan.get(key)):
+                body += f"\n\n## {heading}\n" + "\n".join(f"- {x}" for x in _list_items(plan.get(key)))
+    return body
+
+
+def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: list | None) -> tuple[dict | None, str, list[dict], str]:
+    """One planner call for a Quick change: a short plan and its test cases, with no questions, verifier or approval.
+    Returns (fields to merge into the plan, model used, llm sessions, note). Any failure returns (None, ...) so a
+    Quick job still starts from the instruction alone."""
+    template = (PROMPTS_DIR / "planner_quick.md").read_text(encoding="utf-8")
+    context = "\n".join(filter(None, [tc.PLANNER_INSTRUCTIONS, tc.library_index(ROOT), prd.context_block(ROOT),
+                                      architecture.context_block(ROOT, "planner"), project_docs.context_block(ROOT),
+                                      reuse_brief.simplicity_block("planner")]))
+    try:
+        raw, used, sid = run_llm(planner, f"{template}\n{context}\n\nThe person's request:\n{instructions}\n",
+                                 cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type="quick")
+        found = json.loads(extract_json_block(raw), strict=False)
+    except Exception as exc:  # no plan is never a reason to stop a Quick change
+        return None, "user-prompt", [], f"Fast-track planning failed ({str(exc)[:200]}); building from the instruction alone."
+    if isinstance(found, list):
+        found = next((x for x in found if isinstance(x, dict)), {})
+    tasks = [t for t in (found.get("tasks") or []) if isinstance(t, dict) and str(t.get("title") or "").strip()][:3] \
+        if isinstance(found, dict) else []
+    if not tasks:
+        return None, used, [{"id": sid, "model": used}], "The fast-track planner returned no tasks; building from the instruction alone."
+    fields = {"tasks": tasks, "fast_tracked": True}
+    for key in ("likely_files", "acceptance_criteria", "assumptions", "test_cases"):
+        if isinstance(found.get(key), list) and found[key]:
+            fields[key] = found[key]
+    if str(found.get("summary") or "").strip():
+        fields["plan_summary"] = str(found["summary"]).strip()
+    return fields, used, [{"id": sid, "model": used}], ""
+
+
+def existing_job_raw_input(job: dict | None, fallback_feedback: str = "") -> str:
+    """Recover the saved request text when re-planning an existing job (--update) so it never re-prompts."""
+    if not isinstance(job, dict):
+        return ""
+    raw = str(job.get("raw_input") or "").strip()
+    if raw:
+        return raw
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    for candidate in (spec.get("intent"), plan.get("summary"), plan.get("instructions"), job.get("title"), fallback_feedback):
+        text = str(candidate or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def build_targeted_correction_prompt(
+    plan: dict[str, Any],
+    *,
+    tc_problems: list[str] | None = None,
+    unowned_reqs: list[dict] | None = None,
+) -> str:
+    """Build a compact, problem-scoped correction prompt without resending the full spec or codebase context."""
+    compact_tasks = [
+        {"index": i + 1, "title": t.get("title", ""), "files": (t.get("likely_files") or [])[:5]}
+        for i, t in enumerate(plan.get("tasks") or [])
+        if isinstance(t, dict)
+    ]
+    sections: list[str] = [
+        "### TARGETED PLAN CORRECTION ###",
+        "Fix ONLY the specific validation issue(s) below. Return ONLY a JSON patch object containing the updated field(s) — do NOT regenerate the entire plan.",
+        "### RELEVANT PLAN CONTEXT ###\n" + json.dumps({
+            "title": plan.get("title", ""),
+            "acceptance_criteria": plan.get("acceptance_criteria") or [],
+            "tasks": compact_tasks,
+            **({"test_cases": plan.get("test_cases") or []} if tc_problems else {}),
+            **({"stories": plan.get("stories") or []} if unowned_reqs else {}),
+        }, indent=2),
+    ]
+    if unowned_reqs:
+        req_lines = "\n".join(f"- {r.get('id')}: {r.get('text')}" for r in unowned_reqs[:8])
+        sections.append(
+            "### UNCOVERED REQUIREMENTS ###\nAssign each requirement below to a story (`stories`) or task without dropping existing requirements:\n"
+            + req_lines
+        )
+    if tc_problems:
+        sections.append(
+            "### TEST CASES REQUIRED ###\n"
+            + "\n".join(tc_problems)
+            + "\n\nReturn `{\"test_cases\": [...]}` covering every criterion above. Schema:\n"
+            + tc.TEST_CASE_SCHEMA
+        )
+    return "\n\n".join(sections) + "\n"
+
+
+def apply_targeted_plan_patch(
+    plan: dict[str, Any],
+    patch: dict[str, Any],
+    *,
+    allowed_fields: set[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministically apply a restricted, validated JSON patch onto `plan`, preserving unaffected work."""
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("Targeted patch must be a non-empty JSON object.")
+    permitted = set(allowed_fields or ())
+    if not permitted:
+        raise ValueError("No patch fields are permitted for this correction.")
+    unauthorized = set(patch.keys()) - permitted
+    if unauthorized:
+        raise ValueError(f"Targeted patch attempted unauthorized field(s): {', '.join(sorted(unauthorized))}")
+
+    updated = dict(plan)
+    changed = False
+
+    if "test_cases" in permitted and "test_cases" in patch:
+        incoming = patch.get("test_cases")
+        if not isinstance(incoming, list) or not incoming:
+            raise ValueError("Targeted patch `test_cases` must be a non-empty list.")
+        # Validate incoming test cases before merging.
+        tc.normalize_cases(incoming, 0)
+        existing = [dict(c) for c in (plan.get("test_cases") or []) if isinstance(c, dict)]
+        by_key: dict[str, int] = {}
+        for idx, c in enumerate(existing):
+            key = str(c.get("id") or c.get("title") or "").strip().lower()
+            if key:
+                by_key[key] = idx
+        merged = list(existing)
+        for c in incoming:
+            if not isinstance(c, dict):
+                continue
+            key = str(c.get("id") or c.get("title") or "").strip().lower()
+            if key and key in by_key:
+                merged[by_key[key]] = {**merged[by_key[key]], **c}
+            else:
+                merged.append(dict(c))
+            changed = True
+        updated["test_cases"] = merged
+
+    if "stories" in permitted and "stories" in patch:
+        incoming_stories = patch.get("stories")
+        if not isinstance(incoming_stories, list) or not incoming_stories:
+            raise ValueError("Targeted patch `stories` must be a non-empty list.")
+        existing_stories = [dict(s) for s in (plan.get("stories") or []) if isinstance(s, dict)]
+        by_key = {}
+        for idx, s in enumerate(existing_stories):
+            key = str(s.get("id") or s.get("title") or "").strip().lower()
+            if key:
+                by_key[key] = idx
+        merged_stories = list(existing_stories)
+        for s in incoming_stories:
+            if not isinstance(s, dict):
+                continue
+            key = str(s.get("id") or s.get("title") or "").strip().lower()
+            if key and key in by_key:
+                merged_stories[by_key[key]] = {**merged_stories[by_key[key]], **s}
+            else:
+                merged_stories.append(dict(s))
+            changed = True
+        updated["stories"] = merged_stories
+
+    if not changed:
+        raise ValueError("Targeted patch made no effective changes.")
+    return updated
+
+
+def run_targeted_or_full_correction(
+    plan: dict[str, Any],
+    *,
+    llm_output: str,
+    tc_problems: list[str],
+    unowned_reqs: list[dict],
+    size_reasons: list[str],
+    slice_problems: list[str],
+    replan_blocks: list[str],
+    run_llm_fn: Any,
+    planner: str,
+    actual_planner: str,
+    allowed_models: list | None,
+    job_type: str,
+    active_job_id: str | None,
+    prompt_template: str,
+    raw_input_text: str,
+    extra_input: str,
+    title_input: str,
+    spec: dict | None,
+    risk_result: dict | None,
+    strict_plan_check: Any,
+    is_ui: bool | None = None,
+    complexity: str | None = None,
+    job: dict[str, Any] | None = None,
+    dependency_problems: list[str] | None = None,
+) -> tuple[dict[str, Any], str, str, list[dict]]:
+    """Run a restricted targeted correction first when eligible; escalate once to bounded broader replanning on failure.
+    Dependencies that can't be scheduled need the whole plan reconsidered, so they are never a targeted patch."""
+    sessions: list[dict] = []
+    is_targeted = not size_reasons and not slice_problems and not dependency_problems
+    allowed_fields: set[str] = set()
+    if tc_problems:
+        allowed_fields.add("test_cases")
+    if unowned_reqs:
+        allowed_fields.add("stories")
+
+    escalate = not is_targeted
+    if is_targeted and allowed_fields:
+        retry_input = build_targeted_correction_prompt(
+            plan, tc_problems=tc_problems, unowned_reqs=unowned_reqs,
+        )
+
+        def patch_problem(payload: object) -> str:
+            if not isinstance(payload, dict) or not payload:
+                return "Return a non-empty JSON object with only the requested patch field(s)."
+            bad = set(payload.keys()) - allowed_fields
+            if bad:
+                return f"Return only {', '.join(sorted(allowed_fields))} (unauthorized: {', '.join(sorted(bad))})."
+            return ""
+
+        try:
+            t0 = time.monotonic()
+            retry_raw, actual_planner, retry_sid = run_llm_fn(
+                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
+                response_problem=patch_problem,
+                **({"is_ui": is_ui} if is_ui is not None else {}),
+                **({"complexity": complexity} if complexity is not None else {}),
+            )
+            sessions.append({"id": retry_sid, "model": actual_planner})
+            patch = json.loads(extract_json_block(retry_raw), strict=False)
+            candidate = apply_targeted_plan_patch(plan, patch, allowed_fields=allowed_fields)
+            if isinstance(spec, dict):
+                candidate = living_spec.merge_spec_into_plan(candidate, spec, risk_result)
+            # Revalidate full resulting plan (both test cases and requirement ownership) before accepting.
+            remaining_tc = tc.plan_problems(candidate) if tc_problems else []
+            remaining_unowned: list[str] = []
+            if unowned_reqs and isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
+                try:
+                    from orchestrator import job_parts
+                    recheck = job_parts.preview({
+                        "job_id": active_job_id or "preview",
+                        "status": "planned",
+                        "spec": spec,
+                        "plan": candidate,
+                    })
+                    remaining_unowned = [
+                        str(r.get("id")) for r in ((recheck or {}).get("requirements") or [])
+                        if r.get("state") == "unowned"
+                    ]
+                except Exception:
+                    # Fail closed: if requirement ownership cannot be validated, escalate rather than accepting.
+                    remaining_unowned = ["validation_error"]
+            if remaining_tc or remaining_unowned:
+                escalate = True
+                why = []
+                if remaining_tc:
+                    why.append("test case issues")
+                if remaining_unowned:
+                    why.append("unowned requirements")
+                print(f"      - Targeted correction left {' and '.join(why)}; escalating to bounded broader replanning...", flush=True)
+            else:
+                plan = candidate
+                llm_output = json.dumps(plan, indent=2, ensure_ascii=False)
+                print(f"      - Targeted plan correction applied in {time.monotonic() - t0:.1f}s.", flush=True)
+                return plan, llm_output, actual_planner, sessions
+        except Exception as e:
+            escalate = True
+            print(f"\033[1;93m      - Targeted plan correction failed ({e}); escalating to bounded broader replanning...\033[0m", flush=True)
+
+    if escalate:
+        combined_feedback = "\n\n".join(replan_blocks)
+        base_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
+        fallback_intent = living_spec.intent_comparison_block(
+            raw_input=raw_input_text, spec=spec, job=job,
+            assigned_requirement_ids=((job or {}).get("story") or {}).get("covers") if isinstance(job, dict) else None,
+        )
+        retry_input = (
+            f"{prompt_template}\n\n{fallback_intent}### ORIGINAL REQUEST ###\n{raw_input_text}{extra_input}\n\n"
+            f"### YOUR PREVIOUS PLAN ###\n{base_plan_json}\n\n{combined_feedback}"
+        )
+        try:
+            retry_raw, actual_planner, retry_sid = run_llm_fn(
+                planner, retry_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=job_type, job_id=active_job_id, preferred_model=actual_planner,
+                response_problem=strict_plan_check,
+                **({"is_ui": is_ui} if is_ui is not None else {}),
+                **({"complexity": complexity} if complexity is not None else {}),
+            )
+            sessions.append({"id": retry_sid, "model": actual_planner})
+            llm_output = extract_json_block(retry_raw)
+            plan = normalize_plan_dict(
+                json.loads(llm_output, strict=False),
+                default_title=title_input,
+                default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
+                job_type=job_type,
+            )
+            if isinstance(spec, dict):
+                plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
+            llm_output = json.dumps(plan, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"\033[1;91m      - Plan quality re-plan failed: {e}\033[0m")
+    return plan, llm_output, actual_planner, sessions
 
 
 def main(args_override: list[str] | None = None) -> None:
+    """Plan a new job, or re-plan an existing one (`--update`). A re-plan changes a job that may be running, so it takes the job's
+    controlling-run lease first (controller_lease) and is refused, changing nothing, while another run controls the job."""
+    probe = argparse.ArgumentParser(add_help=False)
+    probe.add_argument("--update")
+    target = probe.parse_known_args(args_override)[0].update
+    if not target or not Path(target).is_file():
+        return _plan(args_override)
+    from orchestrator import controller_lease
+    with controller_lease.controlling(Path(target).resolve(), say=lambda text: print(f"\n{text}", flush=True)) as held:
+        if not held:
+            raise SystemExit(2)
+        return _plan(args_override)
+
+
+def _plan(args_override: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("job_type", choices=["bug", "feature", "design", "coverage", "quick"])
     parser.add_argument("--planner")
@@ -342,12 +1152,37 @@ def main(args_override: list[str] | None = None) -> None:
     parser.add_argument("--allowed-machines", help="Comma-separated list of allowed machines")
     parser.add_argument("--yolo", action="store_true", help="Automate post-implementation steps (e.g. distribution)")
     parser.add_argument("--spec-file", help="Path to a file containing the feature/bug/coverage spec")
+    parser.add_argument("--intake-file", type=Path, help="What New job's Continue read and the person answered (intake.py), as JSON")
     parser.add_argument("--stitch", action="store_true", help="Enable Google Stitch AI design phase")
     parser.add_argument("--feedback", help="User feedback for design or plan revision")
+    parser.add_argument("--revision-brief-file", type=Path, help="Saved job brief for a plan revision")
     parser.add_argument("--update", help="Path to an existing job JSON to update/re-plan")
     parser.add_argument("--free", action="store_true", help="Restrict allowed models to free models only (cost_factor == 0.0)")
+    parser.add_argument("--feature", help="Put the new job under this feature (its id)")
+    parser.add_argument("--epic", help="This job plans that epic (its id): it takes the place of the epic's waiting job")
+    parser.add_argument("--replaces", help="This job plans that waiting backlog job (its id): it takes its place")
+    parser.add_argument("--freestyle", action="store_true",
+                        help="The request is in the person's own words with no job type chosen: plan it as a feature, and ask first if it's unclear")
+    # Set by "Build the plan" (orchestrator/plan_run.py): the run this job belongs to.
+    parser.add_argument("--plan-run", help=argparse.SUPPRESS)
     parser.add_argument("--summary", help="Summary or area of focus for the job (skips interactive input prompt if provided)")
+    parser.add_argument("--corrective", action="store_true", help="This re-plan only corrects the plan against review findings: the job's approved spec is kept, not synthesised again")
+    parser.add_argument("--architect-round", type=int, default=1, help="Which round of the Senior Architect's review this plan is (2: re-planned with its suggestions, verified once more; oversight.MAX_ROUNDS)")
     args = parser.parse_args(args_override)
+
+    if args.revision_brief_file is not None:
+        if not args.update:
+            parser.error("A revision brief requires an existing job to update.")
+        try:
+            revised_brief = args.revision_brief_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            parser.error("Could not read the saved brief for this revision.")
+        if not revised_brief:
+            parser.error("Save the brief before revising the plan.")
+        args.feedback = (
+            "Revise the plan to match the edited job brief below. Use the edited brief as the current "
+            "scope and acceptance criteria where it differs from the previous plan.\n\n" + revised_brief
+        )
 
     existing_job = None
     if args.update:
@@ -355,14 +1190,40 @@ def main(args_override: list[str] | None = None) -> None:
         if job_path.exists():
             existing_job = read_json(job_path)
             print(f"      - Updating existing job: {existing_job.get('job_id')}")
+    # A re-plan is a candidate: it replaces the job's plan only once the approved requirements still hold (see "the previous plan is kept").
+    replan_stop: dict | None = None
+    if existing_job:
+        plan_edit.completed_keys(existing_job)  # every finished task has its id before the plan is copied and replanned
+    previous_done = set(plan_edit._done(existing_job)) if existing_job else set()  # by position in the plan as it stands now
+    previous_state = copy.deepcopy({k: existing_job.get(k) for k in ("plan", "spec", "verification", "plan_approval")}) if existing_job else {}
 
-    # Define defaults for 'quick' job
-    job_type_for_defaults = args.job_type
-    if job_type_for_defaults == "design": job_type_for_defaults = "feature"
-    defaults = PRESETS[args.preset] if args.preset else DEFAULTS[job_type_for_defaults]
-    planner = args.planner or defaults["planner"]
-    builder = args.builder or defaults["builder"]
-    reviewer = args.reviewer or defaults["reviewer"]
+    # A re-plan keeps the job's own choices; only what is passed explicitly changes them.
+    # (Otherwise the first re-plan resets a free-only or restricted job to the paid defaults.)
+    saved = existing_job or {}
+    team = team_role_settings()
+
+    def chosen(role: str) -> str:
+        """Passed in, else the job's own, else a preset, else the AI tools page's choice; "auto" picks per job below."""
+        return (getattr(args, role) or saved.get(role) or (PRESETS[args.preset][role] if args.preset else "")
+                or team.get(role) or AUTO)
+
+    planner, builder, reviewer = chosen("planner"), chosen("builder"), chosen("reviewer")
+    freestyle = bool(args.freestyle or saved.get("freestyle"))  # kept through re-plans
+    # Intake (New job's Continue): the answers count as questions already asked, so planning starts after them.
+    intake_seen: dict = {}
+    if args.intake_file:
+        try:
+            from orchestrator import intake as intake_mod
+            intake_seen = intake_mod.clean_intake(json.loads(Path(args.intake_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            intake_seen = {}
+    intake_history = []
+    if intake_seen:
+        from datetime import datetime as _datetime
+        from orchestrator import intake as intake_mod
+        intake_history = intake_mod.clarification_entries(intake_seen, _datetime.now().isoformat())
+    yolo_enabled = bool(args.yolo or saved.get("yolo") or saved.get("is_yolo"))
+    existing_raw_input = existing_job_raw_input(existing_job, args.feedback or "")
 
     # Load spec from file or URL if provided
     file_spec_content = ""
@@ -394,21 +1255,44 @@ def main(args_override: list[str] | None = None) -> None:
 
     # Model Selection
     all_models = sorted(list(SUPPORTED_MODELS))
+    from orchestrator.project_setup import models_ready_here, refresh_ready_models
+    refresh_ready_models(ROOT)  # the computer set up in the app follows the AI tools ready on it
+    args.free = args.free or free_only_testing()
     if args.free:
         from model_registry import get_free_models
-        free_models = [m.id for m in get_free_models()]
-        if free_models:
-            allowed_models = free_models
-            print(f"      - Free-models-only mode active: Restricted to {len(allowed_models)} free models: {', '.join(allowed_models)}")
-        else:
-            allowed_models = args.allowed_models.split(",") if args.allowed_models else DEFAULT_FALLBACKS
+        ready_here = set(models_ready_here(ROOT))  # installed isn't enough: a signed-out tool would only fail
+        free_models = [m.id for m in get_free_models() if m.id in ready_here]
+        if not free_models:
+            print("\n\033[1;91m⚠️  ERROR: Free models only was chosen, but no free model is set up.\033[0m")
+            print("\033[90m(Install OpenCode for free hosted models, or turn off Free models only.)\033[0m")
+            sys.exit(1)
+        allowed_models = free_models
+        print(f"      - Free-models-only mode active: Restricted to {len(allowed_models)} free models: {', '.join(allowed_models)}")
     elif args.allowed_models:
         allowed_models = args.allowed_models.split(",")
+    elif saved.get("allowed_models"):
+        allowed_models = list(saved["allowed_models"])
     else:
         footer = (
             "[\033[1;96mA\033[0m] Select All  [\033[1;92mF\033[0m] Free Only  [\033[1;93mN\033[0m] Deselect All  [\033[1;91mB\033[0m] Back"
         )
-        allowed_models = prompt_checkbox("select models", all_models, DEFAULT_FALLBACKS, footer=footer)
+        from model_registry import get_all_models, runnable_here
+        usable = [m.id for m in get_all_models() if runnable_here(m)]
+        # A model no machine has switched on would only be refused later; one this computer can't run fails the plan.
+        usable_defaults = [m for m in DEFAULT_FALLBACKS if m in usable]
+        runnable = models_machines_can_run(usable_defaults, load_machines())
+        if not runnable and not interactive():
+            if usable_defaults:
+                print("ℹ️  Planning with models ready on this computer. To schedule the job, enable one of its models on an eligible worker.")
+                runnable = usable_defaults
+            else:
+                print("\n\033[1;91m⚠️  ERROR: No AI tool or API key is ready on this computer right now.\033[0m")
+                print("\033[90m(Sign in to an AI tool under AI tools or add an API key in Settings.)\033[0m")
+                sys.exit(1)
+        if DEFAULT_FALLBACKS and not runnable:
+            print("\033[1;93m⚠️  None of the models you can use is switched on for a machine, so this job will not be able to start.\033[0m")
+            print("\033[90m(Turn a model on for a machine under Machines, then run the job again.)\033[0m")
+        allowed_models = prompt_checkbox("select models", all_models, runnable or DEFAULT_FALLBACKS, footer=footer)
     
     if not allowed_models:
         print("\n\033[1;91m⚠️  ERROR: No AI models selected.\033[0m")
@@ -416,6 +1300,23 @@ def main(args_override: list[str] | None = None) -> None:
         print("\033[90m(Run with --allowed-models <ids> or select models in the interactive prompt.)\033[0m")
         sys.exit(1)
         
+    # Auto: the best usable model for each role, for this job's brief and the models it may use.
+    auto_roles = [role for role, value in (("planner", planner), ("builder", builder), ("reviewer", reviewer)) if value == AUTO]
+    auto_assignment = None
+    if auto_roles:
+        profile = profile_job(args.job_type, f"{args.summary or existing_raw_input}\n{file_spec_content}")
+        picks = auto_assign_roles(allowed_models, profile)
+        if not picks and args.free:
+            print("\n\033[1;91m⚠️  ERROR: None of the free models can run on this computer right now.\033[0m")
+            print("\033[90m(Install or sign in to OpenCode, or turn off Free models only.)\033[0m")
+            sys.exit(1)
+        if picks:
+            planner, builder, reviewer = (picks[r] if v == AUTO else v for r, v in
+                                          (("planner", planner), ("builder", builder), ("reviewer", reviewer)))
+            auto_assignment = {"roles": {role: picks[role] for role in auto_roles}, "complexity": profile.complexity,
+                               "reasons": profile.reasons}
+            print(f"      - Auto picked {', '.join(f'{r} {picks[r]}' for r in auto_roles)} ({profile.complexity} job: {'; '.join(profile.reasons)})")
+
     # Ensure initial choices are within allowed set (resolve aliases first)
     p_meta = get_model(planner)
     b_meta = get_model(builder)
@@ -425,9 +1326,15 @@ def main(args_override: list[str] | None = None) -> None:
     builder = b_meta.id if b_meta else builder
     reviewer = r_meta.id if r_meta else reviewer
 
-    if planner not in allowed_models: planner = allowed_models[0]
-    if builder not in allowed_models: builder = allowed_models[0]
-    if reviewer not in allowed_models: reviewer = allowed_models[0]
+    if planner not in allowed_models:
+        best_planners = get_prioritized_models(role=ModelRole.PLANNER, allowed_models=allowed_models)
+        planner = best_planners[0] if best_planners else allowed_models[0]
+    if builder not in allowed_models:
+        best_builders = get_prioritized_models(role=ModelRole.BUILDER, allowed_models=allowed_models)
+        builder = best_builders[0] if best_builders else allowed_models[0]
+    if reviewer not in allowed_models:
+        best_reviewers = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed_models)
+        reviewer = best_reviewers[0] if best_reviewers else allowed_models[0]
 
     # Machine Selection
     machines_config = load_machines()
@@ -440,6 +1347,8 @@ def main(args_override: list[str] | None = None) -> None:
     machine_names = sorted([m["name"] for m in machines_config])
     if args.allowed_machines:
         allowed_machines = args.allowed_machines.split(",")
+    elif saved.get("allowed_machines"):
+        allowed_machines = list(saved["allowed_machines"])
     else:
         print("\nMachine Selection (restrict workflow to these computers):")
         initial_machines = [m["name"] for m in machines_config if m.get("enabled", True)]
@@ -451,7 +1360,9 @@ def main(args_override: list[str] | None = None) -> None:
         print("\033[90m(Run with --allowed-machines <names> or select machines in the interactive prompt.)\033[0m")
         sys.exit(1)
 
-    branch_mode = args.branch_mode
+    branch_mode = args.branch_mode or saved.get("branch_mode")
+    if not branch_mode and existing_job and saved.get("branch"):
+        branch_mode = "current"
     if not branch_mode:
         if args.job_type == "coverage":
             branch_mode = "current"
@@ -464,7 +1375,7 @@ def main(args_override: list[str] | None = None) -> None:
             branch_mode = prompt_radio("Branch selection:", labels, labels[0])
     branch_mode = normalize_branch_mode(branch_mode)
 
-    selected_branch = args.branch
+    selected_branch = args.branch or (saved.get("branch") if branch_mode == "current" else None)
     if branch_mode == "current" and not selected_branch:
         import subprocess
         selected_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT)).decode("utf-8").strip()
@@ -498,9 +1409,12 @@ def main(args_override: list[str] | None = None) -> None:
         selected_branch = None
         print("      - No branch will be assigned (Builder will skip Git operations).")
     elif branch_mode == "new":
-        # Keep it None, the scheduler/builder will create one based on the job ID
-        selected_branch = None
-        print("      - A new branch will be created automatically.")
+        # Keep an already-created branch on re-plan; otherwise the scheduler/builder creates one from the job ID.
+        selected_branch = saved.get("branch") if existing_job else None
+        if args.no_dispatch:  # planning only: nothing is checked out or created yet
+            print("      - No branch is created while planning; one is made when the job starts building.")
+        else:
+            print("      - A new branch will be created automatically.")
 
     print("\n" + "="*40)
     print(f"   CREATING NEW {args.job_type.upper()}")
@@ -517,6 +1431,8 @@ def main(args_override: list[str] | None = None) -> None:
         
         if args.summary:
             instructions = args.summary
+        elif existing_raw_input:
+            instructions = existing_raw_input
         else:
             flush_stdin()
             instructions = prompt_multiline("What would you like to change or improve?")
@@ -534,25 +1450,44 @@ def main(args_override: list[str] | None = None) -> None:
             "acceptance_criteria": ["Implementation matches provided instructions."]
         }
         
+        # Fast track: one planner call turns the instruction into a short plan and test cases, with no questions,
+        # verifier or approval, so the job still starts at once. If it fails, the instruction alone is the plan.
+        print(f"[1/3] Fast-tracking a plan and test cases using {planner}...", flush=True)
+        fast, actual_planner, llm_sessions, fast_note = fast_track_quick_plan(instructions, planner=planner, allowed_models=allowed_models)
+        if fast:
+            fast_summary = fast.pop("plan_summary", "")
+            plan.update(fast)
+            if fast_summary:
+                plan["summary"] = fast_summary
+            problems = tc.plan_problems(plan) if plan.get("test_cases") else []
+            if problems:
+                plan["test_case_problems"] = problems
+            print(f"      - {len(plan['tasks'])} task(s), {len(plan.get('test_cases') or [])} test case(s).", flush=True)
+        else:
+            print(f"      - {fast_note}", flush=True)
+
         title = plan["title"]
-        body = build_quick_issue_body(plan, yolo=args.yolo)
+        body = build_quick_issue_body(plan, yolo=yolo_enabled)
         labels = ["job:quick", "status:planned"]
-        
-        print(f"[1/2] Creating GitHub issue: {title}...", flush=True)
-        issue_number = create_issue(title, body, labels)
-        job_id = f"{timestamp()}-quick-{issue_number}"
-        
-        actual_planner = "user-prompt"
+
+        # No verifier and no approval: the job and its one issue are created below and start right away.
+        job_id_kind = "quick"
         verification = None
+        verification_required = False
         job_type = "quick-fix"
         raw_input_text = instructions
         clarification = None
+        clarification_history = []
+        last_manual_logs = []
+        needs_test_cases = bool(plan.get("test_cases"))
 
     else:
         if file_spec_content:
             print("\nSpec loaded successfully.")
             if args.summary:
                 raw_input_text = f"{file_spec_content}\n\n### ADDITIONAL CONTEXT / OVERRIDES ###\n{args.summary}"
+            elif existing_job or web_run():
+                raw_input_text = file_spec_content
             else:
                 flush_stdin()
                 additional = prompt_multiline("Additional Context / Overrides (optional):")
@@ -569,6 +1504,8 @@ def main(args_override: list[str] | None = None) -> None:
                 raw_input_text = f"DESIGN VISION: {args.summary}\nPREFERRED VIBE: minimalist"
             else:
                 raw_input_text = f"VISION: {args.summary}"
+        elif existing_raw_input:
+            raw_input_text = existing_raw_input
         else:
             flush_stdin()
             if args.job_type == "bug":
@@ -623,186 +1560,951 @@ def main(args_override: list[str] | None = None) -> None:
         "allowed_machines": allowed_machines or [],
         "actual_planner_used": planner
     }
-    with StatusBar(planning_context, is_processing=True):
-        print_phase("planning")
-        
-        prompt_file = "planner_bug.md"
-        if args.stitch:
-            prompt_file = "designer.md"
-        elif args.job_type == "feature":
-            prompt_file = "planner_feature.md"
-        elif args.job_type == "coverage":
-            prompt_file = "planner_coverage.md"
-        elif args.job_type == "design":
-            prompt_file = "designer.md"
-            
-        prompt_template = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
-        
-        revision_context = ""
-        if existing_job and args.feedback:
-            prev_plan = existing_job.get("plan", {})
-            revision_context = f"\n\n### PREVIOUS DESIGN/PLAN ###\n{json.dumps(prev_plan, indent=2)}\n\n### USER FEEDBACK ###\n{args.feedback}\n"
-        
-        llm_input = f"{prompt_template}\n\nRaw input:\n{raw_input_text}{extra_input}{revision_context}\n"
-        
-        llm_sessions = []
-        
-        print(f"\n[1/3] Planning {args.job_type} (Stitch AI Mode: {'Enabled' if args.stitch else 'Off'}) using {planner}...", flush=True)
-        llm_raw_output, actual_planner, sid = run_llm(planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER)
-        llm_sessions.append({"id": sid, "model": actual_planner})
-
-        llm_output = extract_json_block(llm_raw_output)
-        
-        # Print research findings if present
-        research_part = llm_raw_output.replace(llm_output, "").strip()
-        # Remove markdown noise (fences and leading/trailing markers)
-        research_part = re.sub(r"```(?:json|markdown)?", "", research_part).strip()
-        
-        if research_part:
-            print("\n--- Research & Discovery ---")
-            print(research_part)
-            print("-" * 30 + "\n")
-
+    try:
+        prd_doc = prd.Prd(ROOT, ROOT / ".orchestrator")
+        current_prd_text = prd_doc.read() if prd_doc.exists() else ""
+    except Exception:
+        current_prd_text = ""
+    try:
+        current_arch_record = architecture.read_record(ROOT)
+    except Exception:
+        current_arch_record = None
+    linked_feature_record = None
+    active_feature_id = args.feature or (existing_job or {}).get("feature")
+    if active_feature_id:
         try:
-            plan = json.loads(llm_output)
-        except json.JSONDecodeError:
-            print("\n\033[1;91mFAILED TO PARSE PLANNER OUTPUT AS JSON\033[0m")
-            print("-" * 40)
-            print(llm_output)
-            print("-" * 40)
-            raise
+            from orchestrator import features as feature_store
+            linked_feature_record = feature_store.get(feature_store.load(ROOT / ".orchestrator"), active_feature_id)
+        except Exception:
+            linked_feature_record = None
+    try:
+        from orchestrator import analytics
+        kpi_policy = analytics.resolve_kpi_setup_policy(ROOT / ".orchestrator", consume=not bool(existing_job))
+    except Exception:
+        kpi_policy = None
 
-        # Check for clarification needed from planner
-        clarification = plan.get("clarification_needed")
-        clarification_history = existing_job.get("clarification_history", []) if existing_job else []
-        if clarification:
-            print("\n" + "!"*60)
-            print(f"\033[1;93mPAUSED: Planner needs clarification\033[0m")
-            print(f"\033[1;96mQuestion:\033[0m {clarification}")
-            print("!"*60 + "\n")
+    # A part of a larger job (a deferred story, or a replan of one) inherits that job's intent and non-goals.
+    lineage_block, lineage_inherited = "", None
+    try:
+        from orchestrator import job_lineage
+        lineage_source = existing_job if existing_job and job_lineage.parent_id(existing_job) else (
+            job_lineage.find(PROJECT_CONFIG.runtime_dir, args.replaces) if args.replaces else None)
+        if lineage_source:
+            lineage_block, lineage_inherited = job_lineage.context(PROJECT_CONFIG.runtime_dir, lineage_source)
+    except Exception as exc:
+        print(f"      - Couldn't read the job this is part of ({exc}); planning it on its own.", flush=True)
 
-            # Inline interactive prompt when running in an interactive terminal
-            if sys.stdin.isatty() and not getattr(args, "non_interactive", False) and not args.yolo:
-                print("\033[97m💡 Answer now to revise the plan immediately, or press Enter to pause.\033[0m")
-                try:
-                    user_ans = input("\033[1;96mYour Answer (or Enter to pause):\033[0m ").strip()
-                except (EOFError, KeyboardInterrupt):
-                    user_ans = ""
-                if user_ans:
-                    clarification_history.append({
-                        "question": clarification,
-                        "answer": user_ans,
-                        "timestamp": now_iso()
-                    })
-                    print(f"\n      - Re-planning with your answer...", flush=True)
-                    clarification_feedback = f"### USER CLARIFICATION ###\nQuestion: {clarification}\nAnswer: {user_ans}\n"
-                    recursive_input = f"{prompt_template}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
-                    try:
-                        new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER)
-                        llm_sessions.append({"id": sid, "model": actual_planner})
-                        llm_output = extract_json_block(new_llm_raw_output)
-                        plan = json.loads(llm_output)
-                        clarification = plan.get("clarification_needed")
-                        if not clarification:
-                            print(f"      - Plan revised successfully! Proceeding...")
-                    except Exception as e:
-                        print(f"\033[1;91m      - Re-planning attempt failed: {e}\033[0m")
-
-        # --- VERIFICATION STEP ---
-        verification = None
-        planner_meta = get_model(actual_planner)
+    spec: dict = {}
+    risk_result: dict = {}
+    with StatusBar(planning_context, is_processing=True):
+        if args.job_type == "quick":
+            spec = living_spec.normalize(
+                plan,
+                raw_input=raw_input_text,
+                prd_text=current_prd_text,
+                arch_record=current_arch_record,
+                root=ROOT,
+                feature_record=linked_feature_record,
+                kpi_policy=kpi_policy,
+                previous_spec=(existing_job or {}).get("spec"),
+            )
+            risk_result = risk_engine.evaluate(spec, root=ROOT)
+        else:  # a quick job is its own plan (see above)
+            print_phase("planning")
         
-        # Only verify if the planner used was NOT an Extreme model
-        if planner_meta and planner_meta.tier > ModelTier.EXTREME:
-            # Find available extreme models in allowed_models
-            extreme_options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=allowed_models)
-            if extreme_options:
-                verifier_model = extreme_options[0]
-                print(f"      - Plan generated by {actual_planner}. Verifying with Extreme model: {verifier_model}...", flush=True)
-                
-                verifier_prompt = (PROMPTS_DIR / "verifier.md").read_text(encoding="utf-8")
-                verifier_input = f"{verifier_prompt}\n\n### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### GENERATED PLAN ###\n{llm_output}"
-                
+            prompt_file = "planner_bug.md"
+            if args.stitch:
+                prompt_file = "designer.md"
+            elif args.job_type == "feature":
+                prompt_file = "planner_feature.md"
+            elif args.job_type == "coverage":
+                prompt_file = "planner_coverage.md"
+            elif args.job_type == "design":
+                prompt_file = "designer.md"
+            
+            prompt_template = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
+        
+            revision_context = ""
+            if existing_job and args.feedback:
+                prev_plan = existing_job.get("plan", {})
+                revision_context = f"\n\n### PREVIOUS DESIGN/PLAN ###\n{json.dumps(prev_plan, indent=2)}\n\n### USER FEEDBACK ###\n{args.feedback}\n"
+        
+            # Feature, bug and coverage plans must specify test cases tied to real tests (enforced below).
+            needs_test_cases = args.job_type in ("feature", "bug", "coverage") and not args.stitch
+            test_case_context = ""
+            if needs_test_cases:
+                test_case_context = tc.PLANNER_INSTRUCTIONS + "\n" + tc.library_index(ROOT, query=raw_input_text)
+                prompt_template = f"{prompt_template}\n{test_case_context}"
+            # The product's own documents (brief, use cases and non-goals, journey, screens, decisions, plan) come first,
+            # so each plan is judged against what the product is for. It is part of the template, so retries keep it.
+            product_context = prd.context_block(ROOT)
+            if product_context:
+                prompt_template = f"{prompt_template}\n{product_context}"
+            # The approved architecture is a constraint on every plan; an undecided new project gets a warning instead of a silent pick.
+            arch_context = architecture.context_block(ROOT, "planner")
+            if arch_context:
+                prompt_template = f"{prompt_template}\n{arch_context}"
+            # Which module should own this request, what it may depend on, and what already exists (boundaries.py).
+            module_context = boundaries.planning_block(ROOT, raw_input_text) + reuse_brief.simplicity_block("planner", existing_job)
+            prompt_template = f"{prompt_template}\n{module_context}"
+            lessons_context = ""
+            try:
+                from orchestrator import experience_loop
+                lessons_context = experience_loop.relevant_lessons_block(ROOT, query=raw_input_text, role="planner")
+                if lessons_context:
+                    prompt_template = f"{prompt_template}\n{lessons_context}"
+            except Exception:
+                pass
+            docs_context = project_docs.context_block(ROOT)
+            if docs_context:
+                prompt_template = f"{prompt_template}\n{docs_context}"
+            design_context = ""
+            try:
+                from orchestrator import design_system
+                design_role = "designer" if (args.stitch or args.job_type == "design") else "planner"
+                design_job = existing_job or {
+                    "type": args.job_type,
+                    "summary": raw_input_text,
+                    "vibe": getattr(args, "vibe", "") or "",
+                    "urls": getattr(args, "urls", None) or [],
+                    "files": getattr(args, "files", None) or [],
+                }
+                design_context = design_system.context_block(ROOT, design_role, job=design_job)
+                if design_context:
+                    prompt_template = f"{prompt_template}\n{design_context}"
+            except Exception:
+                design_context = ""
+            try:
+                from orchestrator import parallel_mece
+                peer_lanes = parallel_mece.lane_context(
+                    parallel_mece.load_active_peers(
+                        PROJECT_CONFIG.runtime_dir / "jobs",
+                        current_job_id=(existing_job or {}).get("job_id"),
+                        current_job=existing_job,
+                    ),
+                    role="planner",
+                )
+            except Exception:
+                peer_lanes = ""
+            if peer_lanes:
+                prompt_template = f"{prompt_template}\n{peer_lanes}"
+            if lineage_block:  # a part: what the job it belongs to asks for and rules out
+                prompt_template = f"{prompt_template}\n{lineage_block}"
+            # Every question asked and answered so far, so a re-plan (and a follow-up question) builds on all of them.
+            asked_so_far = (existing_job or {}).get("clarification_history") or intake_history
+            if asked_so_far:
+                revision_context += f"\n\n{format_clarification_history(asked_so_far)}\n"
+            if freestyle:
+                revision_context += new_job_form.freestyle_note(len(asked_so_far))
+
+            use_two_pass = args.job_type == "feature" and not args.stitch
+            spec_prompt_template = ""
+            pass_b_prompt_template = prompt_template
+            if use_two_pass:
+                spec_prompt_template = (PROMPTS_DIR / "planner_spec.md").read_text(encoding="utf-8")
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, lessons_context, docs_context, design_context, peer_lanes, lineage_block):
+                    if ctx_block:
+                        spec_prompt_template = f"{spec_prompt_template}\n{ctx_block}"
+                # Pass B already receives the distilled LivingFeatureSpec in pass_b_block; avoid re-sending full project_docs.
+                pass_b_base = (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8")
+                for ctx_block in (test_case_context, product_context, arch_context, module_context, lessons_context, design_context, peer_lanes, lineage_block):
+                    if ctx_block:
+                        pass_b_base = f"{pass_b_base}\n{ctx_block}"
+                pass_b_prompt_template = pass_b_base
+
+            # If re-planning purely to incorporate Senior Architect verification suggestions on Pass B tasks, reuse Pass A spec.
+            # A re-plan that only corrects the plan (an architect round, or a system-made correction: --corrective) keeps the approved
+            # spec as it is; a person's own change is the one thing that may rewrite it.
+            reuse_existing_spec = bool(use_two_pass and existing_job and (args.architect_round > 1 or args.corrective)
+                                       and not existing_job.get("user_scope_amendment_pending")
+                                       and isinstance(existing_job.get("spec"), dict))
+
+            # Include a compact, pruned workspace file list so planners stay scoped to the active workspace.
+            if "Workspace files" not in extra_input and not reuse_existing_spec:
                 try:
-                    v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER)
-                    llm_sessions.append({"id": sid, "model": actual_verifier})
-                    
-                    v_output = extract_json_block(v_raw_output)
-                    
-                    # Print verifier thoughts if present
-                    v_thoughts = v_raw_output.replace(v_output, "").strip()
-                    v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_thoughts).strip()
-                    if v_thoughts:
-                        print(f"      - Verifier thoughts: {v_thoughts}")
+                    ws_files = list_workspace_files(ROOT, limit=60)
+                    if ws_files:
+                        extra_input += "\n\nWorkspace files (active workspace only):\n- " + "\n- ".join(ws_files)
+                except Exception:
+                    pass
 
-                    verification = normalize_verification(json.loads(v_output), actual_verifier)
-                    if not verification:
-                        raise ValueError("Verifier output missing required status/comments fields")
-                    print(f"      - Verification complete: {verification['status'].upper()}")
-                    
-                    if verification["status"] in ["rejected", "concerns"]:
-                        status_str = "rejected" if verification["status"] == "rejected" else "raised concerns"
-                        print(f"\n\033[1;93mSenior Architect {status_str}.\033[0m")
-                        
-                        if args.yolo:
-                            print(f"\n\033[1;92mYOLO MODE: Automatically integrating Architect suggestions...\033[0m")
-                            # Construct feedback for recursive planning
-                            yolo_feedback = f"### ARCHITECT FEEDBACK ({verification['status'].upper()}) ###\n"
-                            yolo_feedback += f"Comments: {verification['comments']}\n"
-                            if verification.get("suggested_additions"):
-                                yolo_feedback += "Suggested Additions:\n- " + "\n- ".join(verification["suggested_additions"])
-                            
-                            recursive_input = f"{prompt_template}\n\n### PREVIOUS PLAN ###\n{llm_output}\n\n{yolo_feedback}\n\n"
-                            recursive_input += "Please update the plan JSON to address the architect's feedback while fulfilling the original request."
-                            
-                            print(f"      - Re-planning with {actual_planner}...", flush=True)
-                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER)
+            safe_raw_input = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", raw_input_text)
+            planner_intent_block = living_spec.intent_comparison_block(
+                raw_input=raw_input_text,
+                spec=(existing_job or {}).get("spec") if existing_job else None,
+                job=existing_job,
+                assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+            )
+            if reuse_existing_spec:
+                spec = dict(existing_job["spec"])
+                risk_result = risk_engine.evaluate(spec, root=ROOT)
+                pass_b_block = living_spec.pass_b_context(spec, risk_result)
+                llm_input = f"{pass_b_prompt_template}\n{planner_intent_block}{pass_b_block}\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+            elif use_two_pass:
+                llm_input = living_spec.pass_a_prompt(spec_prompt_template, safe_raw_input, extra_input=f"{planner_intent_block}{extra_input}", revision_context=revision_context)
+            else:
+                llm_input = f"{prompt_template}\n\n{planner_intent_block}Raw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+        
+            llm_sessions = []
+        
+            print(f"\n[1/3] Planning {args.job_type} (Stitch AI Mode: {'Enabled' if args.stitch else 'Off'}) using {planner}...", flush=True)
+            if reuse_existing_spec:
+                print("[spec] " + json.dumps({"stage": "Pass B · Execution planning", "depth": spec.get("planning_depth", ""), "label": "Planning execution tasks"}), flush=True)
+            elif use_two_pass:
+                print("[spec] " + json.dumps({"stage": "Pass A · Spec synthesis", "label": "Synthesizing feature spec"}), flush=True)
+            initial_check = execution_plan_problem if reuse_existing_spec else spec_or_plan_problem
+            from model_router import SIMPLE as _SIMPLE_P, COMPLEX as _COMPLEX_P
+            _plan_prof = profile_job(args.job_type, raw_input_text, stitch=args.stitch)
+            _plan_comp = "small" if _plan_prof.complexity == _SIMPLE_P else "high" if _plan_prof.complexity == _COMPLEX_P else None
+            try:
+                from orchestrator import design_system as _ds
+                _plan_ui = _ds.is_ui_job(ROOT, job={"type": args.job_type, "raw_input": raw_input_text, "urls": getattr(args, "urls", None), "files": getattr(args, "files", None)})
+            except Exception:
+                _plan_ui = None
+            active_job_id = (existing_job or {}).get("job_id") or f"draft-{os.getpid()}-{int(time.time())}"
+            llm_raw_output, actual_planner, sid = run_llm(
+                planner, llm_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER,
+                job_type=args.job_type, job_id=active_job_id,
+                response_problem=initial_check if use_two_pass else None,
+                is_ui=_plan_ui, complexity=_plan_comp,
+            )
+            llm_sessions.append({"id": sid, "model": actual_planner})
+
+            llm_output = extract_json_block(llm_raw_output)
+        
+            # Print research findings if present
+            research_part = llm_raw_output.replace(llm_output, "").strip()
+            # Remove markdown noise (fences and leading/trailing markers)
+            research_part = re.sub(r"```(?:json|markdown)?", "", research_part).strip()
+        
+            if research_part:
+                print("\n--- Research & Discovery ---")
+                print(research_part)
+                print("-" * 30 + "\n")
+
+            try:
+                raw_parsed = json.loads(llm_output, strict=False)
+                plan = normalize_plan_dict(
+                    raw_parsed,
+                    default_title=title_input,
+                    default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
+                    job_type=args.job_type,
+                )
+            except json.JSONDecodeError:
+                print("\n\033[1;91mFAILED TO PARSE PLANNER OUTPUT AS JSON\033[0m")
+                print("-" * 40)
+                print(llm_output)
+                print("-" * 40)
+                raise
+
+            has_tasks = isinstance(raw_parsed, dict) and isinstance(raw_parsed.get("tasks"), list) and len(raw_parsed.get("tasks")) > 0
+            is_pass_a_only = bool(
+                use_two_pass
+                and not reuse_existing_spec
+                and isinstance(raw_parsed, dict)
+                and not has_tasks
+                and (raw_parsed.get("pass") == "spec" or "tasks" not in raw_parsed)
+            )
+            if not reuse_existing_spec:
+                spec = living_spec.normalize(
+                    raw_parsed if isinstance(raw_parsed, dict) else plan,
+                    raw_input=raw_input_text,
+                    prd_text=current_prd_text,
+                    arch_record=current_arch_record,
+                    root=ROOT,
+                    feature_record=linked_feature_record,
+                    kpi_policy=kpi_policy,
+                    previous_spec=(existing_job or {}).get("spec"),
+                )
+                km = spec.get("kpi_metrics") if isinstance(spec.get("kpi_metrics"), dict) else {}
+                if km.get("status") == "recommend_setup_once" and km.get("recommendation"):
+                    print(f"      - KPI setup tip (shown once): {km['recommendation']}", flush=True)
+                print("[spec] " + json.dumps({"stage": "Pass A · Risk & ambiguity assessment", "depth": spec.get("planning_depth", ""), "label": "Assessing ambiguity & risk"}), flush=True)
+                risk_result = risk_engine.evaluate(spec, root=ROOT)
+
+            # Check for clarification needed from planner or Risk Engine (Intent Gate)
+            from common import classify_clarification
+            clar_kind, clarification = classify_clarification(plan.get("clarification_needed"))
+            if clar_kind == "blocking":
+                raise RuntimeError(f"Planner blocked: {clarification}")
+            if clar_kind == "ignore":
+                if clarification:
+                    print(f"      - Ignoring non-question planner note: {clarification}")
+                clarification = ""
+            if not clarification and not risk_result.get("intent_gate_passed") and risk_result.get("clarification_question"):
+                # In freestyle mode, respect FREESTYLE_MAX_ROUNDS cap unless there is an explicit conflict
+                at_round_cap = freestyle and len(asked_so_far) >= new_job_form.FREESTYLE_MAX_ROUNDS and not risk_result.get("conflicts")
+                if not at_round_cap:
+                    clarification = risk_result["clarification_question"]
+
+            if clarification:
+                intent_state = "Intent gate · conflicting requirements" if risk_result.get("conflicts") else "Intent gate · waiting for clarification"
+            else:
+                intent_state = f"Intent gate · passed ({risk_result.get('behavior', 'proceed')})"
+            print("[gate] " + json.dumps({"state": intent_state, "label": "Evaluating intent gate"}), flush=True)
+
+            clarification_history = existing_job.get("clarification_history", []) if existing_job else list(intake_history)
+            if clarification:
+                print("\n" + "!"*60)
+                print(f"\033[1;93mPAUSED: Planner needs clarification\033[0m")
+                print(f"\033[1;96mQuestion:\033[0m {clarification}")
+                print("!"*60 + "\n")
+
+                # Inline interactive prompt when running in an interactive terminal; in YOLO mode nobody is waiting, so
+                # Orchestrator answers for the person (common.autorespond), up to MAX_AUTO_RESPONSES times a job.
+                yolo_on = yolo_enabled
+                ask_person = interactive() and not getattr(args, "non_interactive", False) and not yolo_on
+                auto = not ask_person and can_autorespond({"yolo": yolo_on, "clarification_history": clarification_history})
+                if ask_person or auto:
+                    if auto:
+                        user_ans = auto_answer(clarification)
+                        print(f"\n🤖 YOLO autoresponse: the planner asked \"{clarification[:200]}\". Answered: \"{user_ans}\"\n", flush=True)
+                    else:
+                        print("\033[97m💡 Answer now to revise the plan immediately, or press Enter to pause.\033[0m")
+                        try:
+                            user_ans = input("\033[1;96mYour Answer (or Enter to pause):\033[0m ").strip()
+                        except (EOFError, KeyboardInterrupt):
+                            user_ans = ""
+                    if user_ans:
+                        clarification_history.append({
+                            "question": clarification,
+                            "answer": user_ans,
+                            "timestamp": now_iso(),
+                            **({"auto": True, "asker": "planner"} if auto else {}),
+                        })
+                        print(f"\n      - Re-planning with your answer...", flush=True)
+                        clarification_feedback = f"### USER CLARIFICATION ###\nQuestion: {clarification}\nAnswer: {user_ans}\n"
+                        active_template = spec_prompt_template if is_pass_a_only else prompt_template
+                        clar_intent = living_spec.intent_comparison_block(
+                            raw_input=raw_input_text, spec=spec, job=existing_job,
+                            assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                        )
+                        recursive_input = f"{active_template}\n\n{clar_intent}### ORIGINAL REQUEST ###\n{raw_input_text}\n\n### PREVIOUS PLAN WITH QUESTION ###\n{llm_output}\n\n{clarification_feedback}\nPlease update the plan JSON to address the user's clarification and proceed."
+                        try:
+                            new_llm_raw_output, actual_planner, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=spec_or_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                             llm_sessions.append({"id": sid, "model": actual_planner})
-                            
-                            try:
-                                llm_output = extract_json_block(new_llm_raw_output)
-                                plan = json.loads(llm_output)
-                                print(f"      - Plan revised successfully. Proceeding...")
-                                # Clear clarification so status stays 'planned'
-                                clarification = None
-                            except:
-                                print(f"\033[1;91m      - Failed to parse revised plan. Falling back to human-needed.\033[0m")
-                                clarification = clarification or f"Architect {status_str}: {verification['comments']}"
+                            llm_output = extract_json_block(new_llm_raw_output)
+                            raw_parsed = json.loads(llm_output, strict=False)
+                            plan = normalize_plan_dict(
+                                raw_parsed,
+                                default_title=title_input,
+                                default_summary=raw_input_text.splitlines()[0] if raw_input_text else "",
+                                job_type=args.job_type,
+                            )
+                            has_tasks = isinstance(raw_parsed, dict) and isinstance(raw_parsed.get("tasks"), list) and len(raw_parsed.get("tasks")) > 0
+                            is_pass_a_only = bool(
+                                use_two_pass
+                                and isinstance(raw_parsed, dict)
+                                and not has_tasks
+                                and (raw_parsed.get("pass") == "spec" or "tasks" not in raw_parsed)
+                            )
+                            spec = living_spec.normalize(
+                                raw_parsed if isinstance(raw_parsed, dict) else plan,
+                                raw_input=raw_input_text,
+                                prd_text=current_prd_text,
+                                arch_record=current_arch_record,
+                                root=ROOT,
+                                feature_record=linked_feature_record,
+                                kpi_policy=kpi_policy,
+                                previous_spec=(existing_job or {}).get("spec"),
+                            )
+                            risk_result = risk_engine.evaluate(spec, root=ROOT)
+                            clar_kind, clarification = classify_clarification(plan.get("clarification_needed"))
+                            if clar_kind == "blocking":
+                                raise RuntimeError(f"Planner blocked: {clarification}")
+                            if clar_kind == "ignore":
+                                clarification = ""
+                            if not clarification:
+                                print(f"      - Plan revised successfully! Proceeding...")
+                        except Exception as e:
+                            print(f"\033[1;91m      - Re-planning attempt failed: {e}\033[0m")
+
+            # --- PASS B: REPOSITORY-AWARE EXECUTION PLANNING ---
+            # Runs when Pass A produced a Living Feature Spec without tasks and the Intent Gate passed (no blocking clarification).
+            if use_two_pass and not reuse_existing_spec and not is_pass_a_only and not clarification:
+                print(f"      - Single-pass fast-track: Pass A synthesized both Living Feature Spec and execution tasks (skipping Pass B).", flush=True)
+            if is_pass_a_only and not clarification:
+                print("[spec] " + json.dumps({"stage": "Pass B · Execution planning", "depth": spec.get("planning_depth", ""), "label": "Planning execution tasks"}), flush=True)
+                print(f"      - Pass A Intent Gate passed ({risk_result.get('behavior', 'proceed')}). Running Pass B execution planner with {planner}...", flush=True)
+                pass_b_block = living_spec.pass_b_context(spec, risk_result)
+                pass_b_revision = revision_context
+                if clarification_history and not asked_so_far:
+                    pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
+                pass_b_intent = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
+                pass_b_input = f"{pass_b_prompt_template}\n{pass_b_intent}{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
+                llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
+                llm_sessions.append({"id": sid, "model": actual_planner})
+                llm_output = extract_json_block(llm_raw_output)
+                try:
+                    plan = normalize_plan_dict(
+                        json.loads(llm_output, strict=False),
+                        default_title=spec.get("title") or title_input,
+                        default_summary=spec.get("intent") or (raw_input_text.splitlines()[0] if raw_input_text else ""),
+                        job_type=args.job_type,
+                    )
+                except json.JSONDecodeError:
+                    print("\n\033[1;91mFAILED TO PARSE PASS B PLANNER OUTPUT AS JSON\033[0m")
+                    print("-" * 40)
+                    print(llm_output)
+                    print("-" * 40)
+                    raise
+                clar_kind, pass_b_clar = classify_clarification(plan.get("clarification_needed"))
+                if clar_kind == "blocking":
+                    raise RuntimeError(f"Planner blocked: {pass_b_clar}")
+                if clar_kind == "question" and pass_b_clar:
+                    clarification = pass_b_clar
+
+            plan = living_spec.merge_spec_into_plan(plan, spec, risk_result)
+
+            slices_matter = args.job_type == "feature" and not args.stitch
+
+            def revised_plan_problem(payload: object) -> str:
+                return execution_plan_problem(payload, allow_question=False)
+
+            strict_plan_check = revised_plan_problem if use_two_pass else None
+
+            def enforce_plan_quality(
+                plan: dict,
+                llm_output: str,
+                actual_planner: str,
+                *,
+                check_size: bool = True,
+            ) -> tuple[dict, str, str]:
+                """Consolidates test-case coverage, job size budget, and vertical-slice checks into a single combined
+                re-plan round-trip (at most 1 LLM call instead of up to 4 sequential retries)."""
+                tc_problems = tc.plan_problems(plan) if needs_test_cases else []
+                size_reasons = plan_size.measure(plan)["reasons"] if (slices_matter and check_size) else []
+                slice_problems = slice_check.problems(plan) if slices_matter else []
+                dependency_problems = job_runs.dependency_problems(plan.get("tasks") or [], job_runs.uses_shared_branch({"branch_mode": branch_mode})) if isinstance(plan.get("tasks"), list) else []
+                unowned_reqs: list[dict] = []
+                if isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
+                    try:
+                        from orchestrator import job_parts
+                        preview = job_parts.preview({
+                            "job_id": (existing_job or {}).get("job_id") or "preview",
+                            "status": "planned",
+                            "spec": spec,
+                            "plan": plan,
+                        })
+                        if isinstance(preview, dict):
+                            unowned_reqs = [r for r in (preview.get("requirements") or []) if r.get("state") == "unowned"]
+                    except Exception:
+                        unowned_reqs = []
+
+                replan_blocks: list[str] = []
+                if unowned_reqs:
+                    print("      - Some requirements are uncovered; asking the planner to assign them...", flush=True)
+                    lines = "\n".join(f"- {r.get('id')}: {r.get('text')}" for r in unowned_reqs[:6])
+                    replan_blocks.append(
+                        "### UNCOVERED REQUIREMENTS ###\nEvery requirement must be owned by a story/part or task without dropping existing requirements:\n"
+                        + lines
+                    )
+                if tc_problems:
+                    print("      - Test cases incomplete; asking the planner to fix them...", flush=True)
+                    for problem in tc_problems:
+                        print(f"        · {problem.splitlines()[0]}")
+                    replan_blocks.append(tc.replan_request(tc_problems))
+                if size_reasons:
+                    print("      - The plan is too big for one job; asking the planner to cut it down...", flush=True)
+                    for reason in size_reasons:
+                        print(f"        · {reason}")
+                    replan_blocks.append(plan_size.replan_request(size_reasons))
+                if dependency_problems:
+                    print("      - Task dependencies can't be scheduled; asking the planner to fix them...", flush=True)
+                    for problem in dependency_problems:
+                        print(f"        · {problem}")
+                    replan_blocks.append(job_runs.replan_request(dependency_problems))
+                if slice_problems:
+                    print("      - The plan looks layered; asking the planner to cut it into working slices...", flush=True)
+                    for problem in slice_problems:
+                        print(f"        · {problem}")
+                    replan_blocks.append(slice_check.replan_request(slice_problems))
+
+                if replan_blocks:
+                    plan, llm_output, actual_planner, corr_sessions = run_targeted_or_full_correction(
+                        plan,
+                        llm_output=llm_output,
+                        tc_problems=tc_problems,
+                        unowned_reqs=unowned_reqs,
+                        size_reasons=size_reasons,
+                        slice_problems=slice_problems,
+                        dependency_problems=dependency_problems,
+                        replan_blocks=replan_blocks,
+                        run_llm_fn=run_llm,
+                        planner=planner,
+                        actual_planner=actual_planner,
+                        allowed_models=allowed_models,
+                        job_type=args.job_type,
+                        is_ui=_plan_ui,
+                        complexity=_plan_comp,
+                        active_job_id=active_job_id,
+                        prompt_template=prompt_template,
+                        raw_input_text=raw_input_text,
+                        extra_input=extra_input,
+                        title_input=title_input,
+                        spec=spec,
+                        risk_result=risk_result,
+                        strict_plan_check=strict_plan_check,
+                        job=existing_job,
+                    )
+                    llm_sessions.extend(corr_sessions)
+
+                if needs_test_cases:
+                    remaining_tc = tc.plan_problems(plan)
+                    if remaining_tc:
+                        print("\033[1;93m      - Plan still lacks adequate test cases; flagging it for your review.\033[0m")
+                        plan["test_case_problems"] = remaining_tc
+                    else:
+                        plan.pop("test_case_problems", None)
+                if slices_matter:
+                    if check_size and plan_size.measure(plan)["too_large"]:
+                        print("\033[1;93m      - Plan is still too big for one job; it will be offered as a split.\033[0m")
+                    remaining_slices = slice_check.problems(plan)
+                    if remaining_slices:
+                        print("\033[1;93m      - Plan still looks layered; flagging it for your review.\033[0m")
+                        plan["slice_warnings"] = remaining_slices
+                    else:
+                        plan.pop("slice_warnings", None)
+                if isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")):
+                    try:
+                        from orchestrator import job_parts
+                        recheck = job_parts.preview({
+                            "job_id": (existing_job or {}).get("job_id") or "preview",
+                            "status": "planned", "spec": spec, "plan": plan,
+                        })
+                        still_unowned = [r.get("id") for r in ((recheck or {}).get("requirements") or []) if r.get("state") == "unowned"]
+                        if still_unowned:
+                            plan["uncovered_requirements"] = still_unowned
                         else:
-                            # Force human intervention
-                            clarification = clarification or f"Architect {status_str}: {verification['comments']}"
+                            plan.pop("uncovered_requirements", None)
+                        plan.pop("verification_incomplete", None)
+                    except Exception as exc:
+                        # Fail closed: inability to validate requirement coverage must not silently pass.
+                        print(f"\033[1;93m      - Verification incomplete: requirement coverage check failed ({exc}).\033[0m")
+                        plan["uncovered_requirements"] = ["validation_error"]
+                        plan["verification_incomplete"] = f"Requirement coverage validation failed: {exc}"
+                return plan, llm_output, actual_planner
+
+            if (needs_test_cases or slices_matter or (isinstance(spec, dict) and (spec.get("functional_requirements") or spec.get("requirements")))) and not clarification:
+                plan, llm_output, actual_planner = enforce_plan_quality(plan, llm_output, actual_planner, check_size=True)
+
+            # --- VERIFICATION STEP --- (architectural oversight slice 1: docs/superpowers/specs/2026-12-01-architectural-oversight-design.md)
+            # Every consequential plan gets the Senior Architect's independent review, whatever the planner's tier. After it
+            # asks for changes there is one revision and one fresh verification (YOLO revises itself; otherwise the person's
+            # Approve starts round 2, job_actions.approve); still not approved after that, the person decides, even in YOLO.
+            verification = None
+            planner_meta = get_model(actual_planner)
+            verification_required = risk_engine.should_run_architect_verifier(
+                spec, risk_result, plan, planner_meta, require_intent_review=args.job_type == "feature"
+            )
+            architect_round = max(1, int(args.architect_round or 1))
+            if not verification_required:
+                print("      - Small, grounded plan: the deterministic Plan Gate covers it, so no Senior Architect call.", flush=True)
+
+            def verify_plan(plan_obj: dict[str, Any] | str, round_no: int, *, prior_verification: dict[str, Any] | None = None,
+                            budget: dict[str, Any] | None = None) -> dict:
+                """One independent Senior Architect review of the canonical normalized `plan_obj`."""
+                plan_output = json.dumps(plan_obj, indent=2, ensure_ascii=False) if isinstance(plan_obj, dict) else str(plan_obj)
+                planner_family = getattr(get_model(actual_planner), "family", None)
+                options = get_prioritized_models(role=ModelRole.VERIFIER, allowed_models=allowed_models, avoid_family=planner_family)
+                if not options:
+                    return {"status": "unavailable", "comments": "No eligible plan verifier is available.", "round": round_no,
+                            "verifier_model": "no verifier available", "suggested_additions": [], "risks_identified": []}
+                verifier_model = options[0]
+                print(f"      - Plan generated by {actual_planner}. Verifying with {verifier_model} (round {round_no})...", flush=True)
+                verifier_prompt = (PROMPTS_DIR / "verifier.md").read_text(encoding="utf-8")
+                if needs_test_cases:
+                    verifier_prompt = f"{verifier_prompt}\n{tc.VERIFIER_INSTRUCTIONS}"
+                verifier_prompt = f"{verifier_prompt}\n{prd.context_block(ROOT, 'verifier')}{architecture.context_block(ROOT, 'verifier')}"
+                # the module boundaries for the files this plan names, so the architect can check it puts code in the right place
+                verifier_prompt += boundaries.planning_block(ROOT, raw_input_text, boundaries.plan_files(plan))
+                try:
+                    verifier_prompt += reuse_brief.plan_review_block(ROOT, plan_obj if isinstance(plan_obj, dict) else plan)
+                except Exception:   # evidence for the review, never a reason to skip it
+                    pass
+                if design_context:
+                    verifier_prompt = f"{verifier_prompt}\n{design_context}"
+                # a part: the job above's ownership, non-goals and constraints, so its plan is judged against the parent outcome
+                intent_block = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
+                prior_ref = prior_verification if isinstance(prior_verification, dict) else (
+                    (existing_job or {}).get("verification") if (existing_job and round_no >= 2 and isinstance((existing_job or {}).get("verification"), dict)) else None
+                )
+                followup_block = architect_followup_block(prior_ref, budget) if round_no >= 2 else ""
+                verifier_input = (f"{verifier_prompt}\n\n{intent_block}{lineage_block}"
+                                  f"{followup_block}{living_spec.parts_block(spec)}### GENERATED PLAN ###\n{plan_output}")
+                v_raw_output, actual_verifier, sid = run_llm(verifier_model, verifier_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.VERIFIER, job_type=args.job_type, job_id=active_job_id, response_problem=review_problem, avoid_family=planner_family, is_ui=_plan_ui, complexity=_plan_comp)
+                llm_sessions.append({"id": sid, "model": actual_verifier})
+                v_output = extract_json_block(v_raw_output)
+                v_thoughts = re.sub(r"```(?:json|markdown)?", "", v_raw_output.replace(v_output, "").strip()).strip()
+                if v_thoughts:
+                    print(f"      - Verifier thoughts: {v_thoughts}")
+                result = normalize_verification(json.loads(v_output, strict=False), actual_verifier)
+                if not result:
+                    raise ValueError("Verifier output missing required status/comments fields")
+                result["round"] = round_no
+                print(f"      - Verification complete: {result['status'].upper()}")
+                return result
+
+            resource_stop: dict[str, str] = {}   # set when a revision could not run because no allowed AI had usage left
+
+            def revise_for_architect(found: dict, strategy: str = "full"):
+                """One revision of the plan addressing the architect (YOLO): (plan, llm_output, planner) or None.
+                "targeted" is the change of approach after a revision that resolved nothing: the same prompt would get the same
+                answer, so the planner is told to leave the plan alone except for the named concerns, and isn't held to the
+                model that just failed."""
+                feedback = format_architect_feedback(found)
+                canonical_plan_json = json.dumps(plan, indent=2, ensure_ascii=False)
+                rev_intent = living_spec.intent_comparison_block(
+                    raw_input=raw_input_text, spec=spec, job=existing_job,
+                    assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
+                )
+                recursive_input = (f"{prompt_template}\n\n{rev_intent}### PREVIOUS PLAN ###\n{canonical_plan_json}\n\n{feedback}\n\n"
+                                   "Please update the plan JSON to address the architect's feedback while preserving all original requirements. "
+                                   "Never resolve a review concern by reducing requested scope or weakening verification.")
+                if strategy == "targeted":
+                    recursive_input += ("\n\nA previous revision did not clear these concerns. Do not rewrite the plan. Keep every task, "
+                                        "requirement and test that is not named above exactly as it is, and change only the task, acceptance "
+                                        "criterion or test each concern points at, so that the concern is answered by something a reviewer can "
+                                        "read in the plan itself (a concrete, checkable acceptance criterion, file or test).")
+                print(f"      - Re-planning with {actual_planner}...", flush=True)
+                try:
+                    raw, used, sid = run_llm(planner, recursive_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=None if strategy == "targeted" else actual_planner, response_problem=strict_plan_check, is_ui=_plan_ui, complexity=_plan_comp)
+                except Exception as exc:
+                    if not usage_limits.detect(str(exc)):
+                        raise
+                    # Every AI allowed for this job is out of usage (run_llm already tried the others): the plan improvements are
+                    # known, nothing could apply them. That is a resource problem, not a failed review.
+                    resource_stop["error"] = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else "AI usage limit reached"
+                    print("\033[1;93m      - No eligible AI could apply the revision: its usage limit is reached.\033[0m", flush=True)
+                    return None
+                llm_sessions.append({"id": sid, "model": used})
+                try:
+                    output = extract_json_block(raw)
+                    revised = normalize_plan_dict(json.loads(output, strict=False), default_title=title_input,
+                                                  default_summary=raw_input_text.splitlines()[0] if raw_input_text else "", job_type=args.job_type)
+                    output = json.dumps(revised, indent=2, ensure_ascii=False)
+                except Exception:
+                    print("\033[1;91m      - Failed to parse revised plan. The person decides.\033[0m")
+                    return None
+                if isinstance(plan.get("test_cases"), list):
+                    # test cases already written and accepted are kept when the revision left them out and still needs them:
+                    # the plan is asked to fix coverage once, not again after each regeneration
+                    carried = tc.carry_over_cases(plan, revised)
+                    if existing_job:  # the last accepted plan too: the plan being revised may already have lost them
+                        carried += tc.carry_over_cases(existing_job.get("plan"), revised)
+                    if carried:
+                        print(f"      - Kept {len(carried)} test case(s) from the plan being revised: {'; '.join(carried[:3])}", flush=True)
+                        output = json.dumps(revised, indent=2, ensure_ascii=False)
+                if needs_test_cases or slices_matter:
+                    revised, output, used = enforce_plan_quality(revised, output, used, check_size=False)
+                return revised, output, used
+
+            if existing_job:
+                if existing_job.get("user_scope_amendment_pending"):
+                    living_spec.apply_user_scope_amendment(
+                        existing_job,
+                        spec,
+                        summary=str(existing_job.get("user_amendment_summary") or ""),
+                    )
+                    existing_job.pop("user_scope_amendment_pending", None)
+                    existing_job.pop("user_amendment_summary", None)
+                    existing_job.pop("confirmed_scope_ids", None)
+                kept_done = plan_edit.carry_completed(existing_job, plan)
+                if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                    # The approved requirements are canonical: a spec re-synthesised for this re-plan gets them back as approved,
+                    # so only a plan that doesn't deliver them is held up.
+                    restored_reqs = living_spec.restore_canonical_requirements(spec, existing_job)
+                    violations = living_spec.validate_replan_invariants(
+                        existing_job.get("spec"), plan, spec, job=existing_job,
+                    )
+                    report_replan_violations(violations, restored=restored_reqs, plan=plan, job=existing_job)
+                    # a requirement blocked by something that isn't available can't be fixed by rewording the plan: it is kept, and named
+                    fixable = [i["text"] for i in living_spec.describe_replan_stop(violations, existing_job)["items"] if i["kind"] != "feasibility"]
+                    if violations and not fixable and not clarification:
+                        print("      - These requirements are blocked, not dropped: nothing in the plan can supply what they wait on.", flush=True)
+                    if fixable and not clarification and yolo_enabled:
+                        print("      - Intent drift detected; automatically revising plan within approved scope...", flush=True)
+                        existing_job.pop("plan_approval", None)
+                        verification = None
+                        drift_ver = {
+                            "status": "rejected",
+                            "comments": "Correct intent drift while preserving completed work and original requirements: " + "; ".join(fixable[:6]),
+                            "suggested_additions": fixable[:6],
+                            "risks_identified": [],
+                        }
+                        revised = revise_for_architect(drift_ver, "targeted")  # a focused edit: the rest of the plan was fine
+                        if revised:
+                            plan, llm_output, actual_planner = revised
+                            if kept_done:
+                                plan_edit.carry_completed(existing_job, plan)
+                            restored_reqs = living_spec.restore_canonical_requirements(spec, existing_job)
+                            violations = living_spec.validate_replan_invariants(
+                                existing_job.get("spec"), plan, spec, job=existing_job,
+                            )
+                            report_replan_violations(violations, restored=restored_reqs, plan=plan, job=existing_job)
+                    if violations and not clarification:
+                        replan_stop = living_spec.describe_replan_stop(violations, existing_job)
+                        clarification = living_spec.replan_stop_message(replan_stop)
+
+            if not clarification:
+                budget_target = existing_job if isinstance(existing_job, dict) else {}
+                grounding_gaps, grounding_snapshot = grounding_check(plan, spec, active_job_id)
+                if grounding_gaps:
+                    from common import can_attempt_correction, record_correction_iteration, start_correction_attempt
+                    can_g, _why_g = can_attempt_correction(budget_target, kind="replan")
+                    if can_g:
+                        print("      - Context grounding gap detected; running targeted repository inspection revision...", flush=True)
+                        if existing_job:
+                            existing_job.pop("plan_approval", None)
+                        verification = None
+                        gap_texts = [g["text"] for g in grounding_gaps]
+                        start_correction_attempt(budget_target, kind="replan", blocking_ids=gap_texts[:4])
+                        to_inspect = list(dict.fromkeys(f for g in grounding_gaps for f in g["inspect"]))[:6]
+                        grounding_ver = {
+                            "status": "concerns",
+                            "comments": (
+                                "Read the repository before deciding; do not guess. "
+                                + (f"Inspect: {', '.join(to_inspect)}. " if to_inspect else "")
+                                + "Keep every task the inspection does not contradict, and change only what it does. Gaps: "
+                                + "; ".join(gap_texts[:3])
+                            ),
+                            "suggested_additions": gap_texts[:3],
+                            "risks_identified": [],
+                        }
+                        revised = revise_for_architect(grounding_ver)
+                        if revised:
+                            plan, llm_output, actual_planner = revised
+                            if existing_job and kept_done:
+                                plan_edit.carry_completed(existing_job, plan)
+                        # Judge again only on what the revision changed: the inspection it did is in the checkpoint by now.
+                        refreshed_gaps, refreshed_snapshot = grounding_check(plan, spec, active_job_id)
+                        if refreshed_snapshot != grounding_snapshot:
+                            grounding_gaps = refreshed_gaps
+                        record_correction_iteration(budget_target, kind="replan", blocking_ids=[g["text"] for g in grounding_gaps][:4])
+                        if existing_job and (existing_job.get("spec") or existing_job.get("intent_baseline")):
+                            g_drift = living_spec.validate_replan_invariants(
+                                existing_job.get("spec"), plan, spec, job=existing_job,
+                            )
+                            report_replan_violations(g_drift, plan=plan, job=existing_job)
+                            if g_drift:
+                                replan_stop = living_spec.describe_replan_stop(g_drift, existing_job)
+                                clarification = living_spec.replan_stop_message(replan_stop)
+                # What is still unresolved travels with the plan as unverified, so the architect and builder see the uncertainty.
+                # Only a path that does not exist is worth asking the person about: the rest the repository can answer.
+                plan.pop("grounding_gaps", None)
+                if grounding_gaps:
+                    plan["grounding_gaps"] = [
+                        {k: g[k] for k in ("kind", "text", "inspect", "material")} for g in grounding_gaps
+                    ]
+                    unresolved_paths = [g["text"] for g in grounding_gaps if g["kind"] == "path"]
+                    if unresolved_paths and not clarification:
+                        clarification = (
+                            "Plan has unresolved repository context gaps and cannot start yet:\n- "
+                            + "\n- ".join(unresolved_paths[:4])
+                        )
+
+            if verification_required and not clarification:   # a plan waiting on a question is re-planned (and verified) after the answer
+                prior_job_verification = (
+                    existing_job.get("verification")
+                    if (existing_job and architect_round >= 2 and isinstance(existing_job.get("verification"), dict))
+                    else None
+                )
+                verification = None  # invalidate any prior verification before verifying the current canonical plan
+                recovery_note = ""
+                try:
+                    from common import can_attempt_correction, start_correction_attempt
+                    verification = verify_plan(plan, architect_round, prior_verification=prior_job_verification, budget=budget_target)
+                    if prior_job_verification:
+                        # Cross-process round 2 (the person's Approve): measure resolution of the stored findings the same way
+                        # the in-process YOLO loop does. No stored fingerprint means no evidence the plan changed.
+                        prior_fp = prior_job_verification.get("fingerprint")
+                        evaluate_architect_revision_progress(
+                            budget_target,
+                            prior_job_verification,
+                            verification,
+                            plan_changed=bool(prior_fp) and prior_fp != oversight.fingerprint(
+                                plan, spec, ROOT, existing_job, int(prior_job_verification.get("fingerprint_version") or 1)),
+                        )
+                    if verification["status"] in ("rejected", "concerns") and yolo_enabled:
+                        def attempt_revision(found: dict, strategy: str) -> str:
+                            """One revision of the plan for what the architect found: "changed", "unchanged", "failed" or "blocked"."""
+                            nonlocal plan, llm_output, actual_planner, clarification, replan_stop
+                            plan_before_fp = oversight.fingerprint(plan, spec, ROOT, existing_job)
+                            revised = revise_for_architect(found, strategy)
+                            if not revised and resource_stop:
+                                from common import record_correction_iteration
+                                # the attempt never ran: left open as interrupted, so resuming joins it without charging another
+                                record_correction_iteration(budget_target, kind="replan", blocking_ids=architect_material_keys(found),
+                                                            resource_interrupted=True)
+                                return "resource"
+                            if not revised:
+                                return "failed"
+                            plan, llm_output, actual_planner = revised
+                            if existing_job:
+                                existing_job.pop("plan_approval", None)
+                                if existing_job.get("spec") or existing_job.get("intent_baseline"):
+                                    rev_drift = living_spec.validate_replan_invariants(
+                                        existing_job.get("spec"), plan, spec, job=existing_job,
+                                    )
+                                    report_replan_violations(rev_drift, plan=plan, job=existing_job)
+                                    if rev_drift:
+                                        replan_stop = living_spec.describe_replan_stop(rev_drift, existing_job)
+                                        clarification = living_spec.replan_stop_message(replan_stop)
+                                        return "blocked"
+                            return "changed" if oversight.fingerprint(plan, spec, ROOT, existing_job) != plan_before_fp else "unchanged"
+
+                        print("\n\033[1;92mYOLO MODE: integrating the Architect's suggestions, then verifying the revision...\033[0m")
+                        recovery = architect_recovery.recover(
+                            verification, architect_round, budget=budget_target,
+                            verify=lambda round_no, prior: verify_plan(plan, round_no, prior_verification=prior, budget=budget_target),
+                            revise=attempt_revision, material_keys=architect_material_keys,
+                            progress=evaluate_architect_revision_progress,
+                            can_attempt=can_attempt_correction, start_attempt=start_correction_attempt,
+                            log=lambda message: print(f"      - {message}", flush=True),
+                        )
+                        verification, architect_round = recovery["verification"], recovery["round"]
+                        if recovery["stopped"] and verification.get("status") in ("rejected", "concerns"):
+                            verification["recovery"] = {"attempts": recovery["attempts"], "stopped": recovery["stopped"]}
+                            if recovery["stopped"] == architect_recovery.STOPPED_RESOURCE:
+                                verification["recovery"]["error"] = resource_stop.get("error", "")
+                            recovery_note = architect_recovery.explain_stop(recovery)
                 except Exception as e:
-                    print(f"⚠️  Verification failed: {e}. Proceeding with unverified plan.")
-                    verification = None
+                    print(f"⚠️  Verification failed: {e}")
+                    verification = {"status": "unavailable", "comments": f"Verification failed: {str(e)[:300]}", "round": architect_round,
+                                    "verifier_model": "verification failed", "suggested_additions": [], "risks_identified": []}
+                if isinstance(verification, dict):
+                    if verification.get("status") == "unavailable":
+                        clarification = clarification or f"Plan ready · AI review couldn’t finish: {verification['comments']}"
+                    elif verification.get("status") in ("rejected", "concerns"):
+                        status_str = "rejected it" if verification["status"] == "rejected" else "raised concerns"
+                        print(f"\n\033[1;93mSenior Architect {status_str} (round {verification['round']}).\033[0m")
+                        human_findings = [
+                            str(f.get("summary") or "").strip()
+                            for f in (verification.get("findings") or [])
+                            if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()
+                        ]
+                        if human_findings and not clarification:
+                            clarification = human_findings[0]
+                        elif verification.get("needs_reverification") and not clarification:
+                            clarification = (
+                                f"Verification incomplete: architect claims lacked concrete defect and consequence evidence ({verification['comments']})."
+                            )
+                        elif (verification.get("recovery") or {}).get("stopped") and recovery_note:   # YOLO tried and stopped: say why
+                            clarification = clarification or recovery_note
+                        elif verification["round"] >= oversight.MAX_ROUNDS:   # one revision didn't resolve it: never overridden automatically
+                            clarification = clarification or (
+                                f"The Senior Architect still {status_str} after one revision: {verification['comments']} "
+                                "Approve to go ahead with this plan as it is, or Revise it.")
+                        else:
+                            clarification = clarification or f"Architect {status_str.replace(' it', '')}: {verification['comments']}"
 
-        last_manual_logs = [] # Initialized but handled inside bug block above if needed
+            last_manual_logs = [] # Initialized but handled inside bug block above if needed
 
-        title, body, labels, job_id_kind, job_type = issue_payload_for_job(
-            args.job_type,
-            plan,
-            verification,
-            clarification,
-            args.stitch,
-            yolo=args.yolo,
-        )
+            # Mid-execution adaptive replanning: protect completed tasks and explicitly approved requirements
+            if existing_job:
+                if previous_done:
+                    print("[spec] " + json.dumps({"stage": "Mid-run replanning", "depth": spec.get("planning_depth", ""), "label": "Replanning remaining tasks"}), flush=True)
+                    plan_edit.carry_completed(existing_job, plan)
+
+            # A part's plan must not build what the job it belongs to rules out.
+            lineage_conflicts = job_lineage.conflicts(lineage_inherited, plan) if lineage_inherited else []
+            if lineage_conflicts and not clarification:
+                plan["lineage_violations"] = lineage_conflicts
+                clarification = ("This plan includes something the job it is part of rules out:\n- " + "\n- ".join(lineage_conflicts)
+                                 + "\nConfirm whether this part should do it anyway, or re-plan it without.")
+
+            if replan_stop and (previous_state.get("plan") or {}).get("tasks") and isinstance(previous_state.get("spec"), dict):
+                # The candidate failed the approved-requirements check, so it does not replace the plan: the job keeps the plan that
+                # was valid, with its spec, review and approval, and the candidate is kept aside (never dispatched) for the record.
+                existing_job["rejected_candidates"] = (list(existing_job.get("rejected_candidates") or []) + [{
+                    "at": now_iso(), "reason": "The re-plan would change approved requirements",
+                    "violations": [i["text"] for i in replan_stop["items"]], "plan": plan}])[-3:]
+                plan, spec, verification = previous_state["plan"], previous_state["spec"], previous_state.get("verification")
+                if previous_state.get("plan_approval"):
+                    existing_job["plan_approval"] = previous_state["plan_approval"]
+                print("      - The previous plan is kept: this re-plan was set aside because it would change approved requirements.", flush=True)
+
+            living_spec.name_the_outcome(plan, spec)  # a request in parts keeps its outcome's title; the plan is Part 1 of N
+            title, body, labels, job_id_kind, job_type = issue_payload_for_job(
+                args.job_type,
+                plan,
+                verification,
+                clarification,
+                args.stitch,
+                yolo=yolo_enabled,  # the job's mode (a re-plan or Revise run has no --yolo; the saved job does)
+            )
 
         if existing_job:
             job_id = existing_job["job_id"]
-            issue_number = existing_job["issue_number"]
+            issue_number = existing_job.get("issue_number")
+            job_ref = existing_job.get("job_ref") or str(issue_number)
             paths = make_job_paths(job_id)
-            
-            # Update GitHub issue body
-            print(f"[2/3] Updating GitHub issue: #{issue_number}...", flush=True)
-            gh_text("issue", "edit", str(issue_number), "--body", body)
+
+            if issue_number:
+                print(f"[2/3] Updating GitHub issue: #{issue_number}...", flush=True)
+                gh_text("issue", "edit", str(issue_number), "--body", body)
         else:
-            print(f"[2/3] Creating GitHub issue: {title}...", flush=True)
-            issue_number = create_issue(title, body, labels)
-            job_id = f"{timestamp()}-{job_id_kind}-{issue_number}"
+            print(f"[2/3] Creating job: {title}...", flush=True)
+            issue_number, job_ref = file_job(title, body, labels)
+            job_id = f"{timestamp()}-{job_id_kind}-{job_ref}"
             paths = make_job_paths(job_id)
 
         status = "planned"
+        # The planner's backstop for "no change wanted" (intake.planner_scope_gate): it said this asks for a mockup, tests or a
+        # report only and nobody settled what the job makes. It waits for the person, even in YOLO; never answered for them.
+        from orchestrator import intake as intake_gate
+        scope_gate = "" if clarification else intake_gate.planner_scope_gate(
+            freestyle, (plan or {}).get("execution_scope"), intake_seen, settled=bool(((existing_job or {}).get("scope_check") or {}).get("answer")))
+        if scope_gate:
+            clarification = intake_gate.scope_gate_question(scope_gate)
+            print(f"      - Waiting for you: the planner read this as {intake_gate.SCOPE_GATE_LABELS[scope_gate]}.", flush=True)
         if clarification:
             status = "human-needed"
+
+        if needs_test_cases and isinstance(plan.get("test_cases"), list):
+            previous = (existing_job or {}).get("plan", {}).get("test_cases") or []
+            try:
+                plan["test_cases"] = tc.normalize_cases(plan["test_cases"], issue_number or job_ref, job_id, existing=previous)
+            except tc.TestCaseError as e:
+                plan.setdefault("test_case_problems", []).append(f"`test_cases` is malformed: {e}.")
+                plan["test_cases"] = []
+            section = tc.issue_section(plan["test_cases"])
+            if plan.get("test_case_problems"):
+                section += ["", "> ⚠️ **Test cases need attention:** " + " ".join(p.splitlines()[0] for p in plan["test_case_problems"])]
+            if section:
+                body = body + "\n" + "\n".join(section)
+            if section and issue_number:
+                try:
+                    gh_text("issue", "edit", str(issue_number), "--body", body)
+                except Exception as e:
+                    print(f"      - Note: could not add test cases to issue #{issue_number}: {e}")
+
+        gate_result = risk_engine.evaluate_plan_gate(spec, risk_result, plan, verification)
+        plan["gate_policy"] = gate_result.get("gate_policy", "human_approval")
+        if clarification:
+            if replan_stop:
+                final_gate_state = "Plan gate · replan invariant violation"
+            elif risk_result.get("conflicts"):
+                final_gate_state = "Intent gate · conflicting requirements"
+            elif ((verification or {}).get("recovery") or {}).get("stopped") == architect_recovery.STOPPED_RESOURCE:
+                final_gate_state = "Plan gate · waiting for an available AI"
+            elif verification and verification.get("status") in ("rejected", "concerns"):
+                final_gate_state = "Plan gate · architect review needs attention"
+            else:
+                final_gate_state = "Intent gate · waiting for clarification"
+        elif gate_result.get("auto_pass"):
+            final_gate_state = "Plan gate · auto-passed"
+        elif gate_result.get("plan_gate_passed"):
+            final_gate_state = "Plan gate · ready for review"
+        else:
+            final_gate_state = "Plan gate · needs attention"
+        print("[gate] " + json.dumps({"state": final_gate_state}), flush=True)
 
         job = existing_job or {}
         job.update({
@@ -810,14 +2512,18 @@ def main(args_override: list[str] | None = None) -> None:
             "type": job_type if not existing_job else job.get("type", job_type),
             "source": "manual" if args.job_type == "bug" else "planned_feature",
             "issue_number": issue_number,
+            "job_ref": job_ref,
+            "code_host": "github" if issue_number else "git",
             "title": title if not existing_job else job.get("title", title),
             "status": status,
             "planner": planner,
             "actual_planner_used": actual_planner,
             "verification": verification,
+            "verification_required": bool(verification_required),  # oversight.dispatch_block: it starts only with a current approval
             "builder": builder,
             "reviewer": reviewer,
-            "yolo": args.yolo,
+            "auto_assignment": auto_assignment or job.get("auto_assignment"),
+            "yolo": yolo_enabled,
             "branch_mode": branch_mode,
             "branch": selected_branch,
             "allowed_models": allowed_models,
@@ -827,25 +2533,136 @@ def main(args_override: list[str] | None = None) -> None:
             "pr_number": job.get("pr_number"),
             "created_at": job.get("created_at", now_iso()),
             "updated_at": now_iso(),
-            "raw_input": raw_input_text,
+            "raw_input": (existing_job.get("raw_input") if existing_job and existing_job.get("raw_input") else raw_input_text),
+            "spec": spec,
+            "risk_assessment": gate_result,
+            "auto_passed_gates": bool(gate_result.get("auto_pass") and not clarification),
             "plan": plan,
             "llm_sessions": llm_sessions,
             "clarification_history": clarification_history if clarification_history else job.get("clarification_history", []),
             "interactive_investigations": existing_job.get("interactive_investigations", []) if existing_job else job.get("interactive_investigations", []),
             "investigation_notes": existing_job.get("investigation_notes", []) if existing_job else job.get("investigation_notes", []),
+            **({"correction_budget": budget_target["correction_budget"]} if isinstance(locals().get("budget_target"), dict) and budget_target.get("correction_budget") else {}),
         })
+        if existing_job and previous_done:  # the finished tasks, wherever the new plan put them
+            plan_edit.realign_completed(job, (previous_state.get("plan") or {}).get("tasks") or [], previous_done)
+        # What went wrong last is what is true now: a provider limit that stopped this run's revision is the current error; one
+        # recorded before a review that has since completed is history and is not shown as the blocker.
+        recovery_error = ((verification or {}).get("recovery") or {}) if isinstance(verification, dict) else {}
+        if recovery_error.get("stopped") == architect_recovery.STOPPED_RESOURCE and recovery_error.get("error"):
+            job["last_error"] = recovery_error["error"]
+        elif isinstance(verification, dict) and verification.get("status") in ("approved", "concerns", "rejected") \
+                and usage_limits.detect(str(job.get("last_error") or "")):
+            job["last_error"] = None
+        # Recorded as the job is created, so jobs created at the same time each know their own feature.
+        if args.feature:
+            job["feature"] = args.feature
+            try:
+                from orchestrator import features as feature_store
+                feature_store.note_work_attached(PROJECT_CONFIG.runtime_dir, args.feature, "working")
+            except Exception:
+                pass  # a feature deleted meanwhile: the job still exists, unassigned work shows up on the page
+        if args.plan_run:
+            job["plan_run"] = args.plan_run
+        if args.epic:
+            job["epic"] = args.epic
+        if freestyle:
+            job["freestyle"] = True
+        if intake_seen:
+            job["intake"] = intake_seen
+        if args.revision_brief_file is not None:
+            job["approved"] = False
         
         # Special override for design-to-feature transition
         if existing_job and args.job_type == "feature":
             job["type"] = "feature-plan"
         
+        if isinstance(verification, dict) and verification.get("status") == "approved":
+            # what it approved, the job as recorded (plan, spec, scope, dependencies): stale after a material change
+            verification.update(fingerprint=oversight.job_fingerprint(job, ROOT), fingerprint_version=oversight.FINGERPRINT_VERSION)
+        if scope_gate:
+            job["scope_check"] = {"planner_said": scope_gate, "request": str(args.summary or "")[:20_000], "at": now_iso()}
         if clarification:
             job["human_clarification_question"] = clarification
+            job["clarification_asked_at"] = now_iso()
+            job["clarification_run_id"] = os.environ.get("ORCHESTRATOR_RUN_ID") or job.get("clarification_run_id")
+            if scope_gate:
+                job["clarification_asker"] = "scope"   # answered on the page with its four choices (POST jobs/<id>/scope-answer)
+            elif verification and verification.get("status") in ("rejected", "concerns"):
+                job["clarification_asker"] = "architect"
+            else:
+                job["clarification_asker"] = "planner"
         else:
             job["human_clarification_question"] = None
-        
+            job.pop("clarification_asked_at", None)
+            job.pop("clarification_run_id", None)
+            job.pop("clarification_asker", None)
+            if job.get("auto_passed_gates") and not args.no_dispatch:
+                job["approved"] = True
+                # what was approved, and by whom: the architect's review or, for a plan that needed none, the Plan Gate
+                oversight.approve(job, "architect" if (verification or {}).get("status") == "approved" else "gate", ROOT, now_iso())
+                try:
+                    living_spec.create_deferred_backlog_jobs(PROJECT_CONFIG.runtime_dir, job)
+                except Exception:
+                    pass
+
+        if replan_stop:
+            job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
+        else:
+            job.pop("replan_stop", None)
+        if existing_job and isinstance(existing_job.get("intent_baseline"), dict):
+            job["intent_baseline"] = existing_job["intent_baseline"]
+        living_spec.ensure_intent_baseline(
+            job,
+            raw_input=job.get("raw_input") or raw_input_text,
+            spec=spec,
+            source="spec_generation",
+        )
+        if isinstance(plan.get("tasks"), list):
+            job_runs.ensure_task_ids([t for t in plan["tasks"] if isinstance(t, dict)])
+        job["run_breakdown"] = job_runs.breakdown(job)
+
+        if not clarification and gate_result.get("plan_gate_passed") and llm_sessions:
+            model_outcomes.record(job, "planner", planner, actual_planner, "plan_gate_passed")
+        if lineage_inherited:
+            job["inherited"] = lineage_inherited
+        # Preserve handoff checkpoints written during planning (existing job file or initial draft checkpoint).
+        _draft_cp_to_clear = False
+        try:
+            from orchestrator.scripts import llm as _llm_mod
+            draft_cp = _llm_mod.consume_planning_checkpoint(active_job_id, ROOT, unlink=False)
+            disk_cp = None
+            if paths.job_file.exists():
+                disk_cp = (json.loads(paths.job_file.read_text(encoding="utf-8")) or {}).get("handoff_checkpoint")
+            if isinstance(disk_cp, dict):
+                job["handoff_checkpoint"] = disk_cp
+            elif isinstance(draft_cp, dict):
+                job["handoff_checkpoint"] = draft_cp
+            _draft_cp_to_clear = bool(draft_cp is not None)
+        except Exception:
+            pass
         write_json(paths.job_file, job)
+        if _draft_cp_to_clear:
+            try:
+                from orchestrator.scripts import llm as _llm_mod
+                _llm_mod.clear_planning_checkpoint(active_job_id, ROOT)
+            except Exception:
+                pass
         write_text(paths.brief_file, body)
+        # Only once the planned job is safely on disk does the waiting one go.
+        if args.replaces and not existing_job and living_spec.replace_waiting_job(PROJECT_CONFIG.runtime_dir, args.replaces, job):
+            write_json(paths.job_file, job)
+        try:
+            write_json(paths.output_dir / "spec.json", spec)
+            write_text(paths.output_dir / "spec.md", living_spec.to_markdown(spec, gate_result))
+        except Exception:
+            pass
+        if args.epic and not existing_job:
+            try:
+                from orchestrator import epics as epic_store
+                epic_store.attach_job(PROJECT_CONFIG.runtime_dir, args.epic, job_id)
+            except Exception:
+                pass  # the epic was removed meanwhile: the job still exists
 
     # --- DESIGN PREVIEW ---
     if (args.stitch or args.job_type == "design") and not clarification:
@@ -879,6 +2696,8 @@ def main(args_override: list[str] | None = None) -> None:
             sub_name = ', '.join(subsystems) if subsystems else 'core application modules'
             user_benefit = f"Eliminates regressions, ensures reliable error recovery, and prevents unexpected crashes across {sub_name}."
 
+        if suites:
+            print("[suites] " + json.dumps([str(x) for x in suites]))  # the live run status counts these
         print("\n" + "\033[1;92m=" * 58 + "\033[0m")
         print(f"   \033[1;92m🧪 TEST COVERAGE EXPANSION REPORT\033[0m")
         print("\033[1;92m=" * 58 + "\033[0m")
@@ -900,8 +2719,10 @@ def main(args_override: list[str] | None = None) -> None:
     except ValueError:
         job_file_display = str(paths.job_file)
 
-    print(f"      - Created job file: {job_file_display}")
-    print(f"      - Created issue: #{issue_number}")
+    verb = "Updated" if existing_job else "Created"
+    print(f"      - {verb} job file: {job_file_display}")
+    if issue_number:
+        print(f"      - {verb} issue: #{issue_number}")
 
     if not args.no_dispatch and status == "planned":
         print(f"[3/3] Scheduling job {job_id}...", flush=True)

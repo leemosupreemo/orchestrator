@@ -13,13 +13,51 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT.parent) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT.parent))
 
 from orchestrator.project_config import PROJECT_CONFIG
+from orchestrator.test_results import parse_dotnet_output
+
+# Runs started from the web app have a pseudo-terminal (so output streams with colours and progress), which makes
+# sys.stdin.isatty() true. Nobody is at that terminal, though: the web app sets this, and every question must then go
+# to the app (a job's Answer card, a form) instead of waiting for keys that will never come.
+NONINTERACTIVE_ENV = "ORCHESTRATOR_NONINTERACTIVE"
+
+
+def web_run() -> bool:
+    """Started from the web app: nobody will type anything, whatever stdin looks like."""
+    return os.environ.get(NONINTERACTIVE_ENV) == "1"
+
+
+def interactive() -> bool:
+    """A person is at a terminal to answer prompts. (Piped input, as tests and scripts use, isn't a person.)"""
+    return not web_run() and sys.stdin.isatty()
+
+
+def _plain(text: object) -> str:
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", str(text or "")).strip()
+
+
+def no_terminal_answer(prompt: object = "") -> str:
+    """What a prompt gets in a run nobody can type into. "Press Enter to continue" pauses return at once; anything else
+    behaves like closed input (EOFError, which prompts already treat as "pause and ask later"), after saying why."""
+    text = _plain(prompt)
+    if re.search(r"\b(tap|press|hit)\s+enter\b", text, re.I):
+        return ""
+    print(f"\n[{text or 'This step asks for input'}] needs an answer typed in a terminal, which a run started from the "
+          "web app can't give. Questions for you appear on the job's page instead.", flush=True)
+    raise EOFError("no terminal to answer from")
+
+
+if os.environ.get(NONINTERACTIVE_ENV) == "1":  # covers every input()/getpass() in the scripts, including older ones
+    import builtins
+    import getpass as _getpass
+    builtins.input = no_terminal_answer
+    _getpass.getpass = lambda prompt="Password: ", stream=None: no_terminal_answer(prompt)
 
 ROOT = PROJECT_CONFIG.root
 ORCHESTRATOR_DIR = PACKAGE_ROOT
@@ -47,8 +85,19 @@ except:
 for p in [CONFIG_DIR, JOBS_DIR, INBOX_DIR, ARCHIVE_DIR, LOGS_DIR, OUTPUT_DIR, STATE_DIR, MACHINE_STATE_DIR]:
     p.mkdir(parents=True, exist_ok=True)
 
+# Values a secrets file holds before anyone fills it in. Loaded, they'd override a real sign-in: an ANTHROPIC_API_KEY of
+# "your_anthropic_api_key_here" makes Claude refuse its claude.ai login with "Invalid API key".
+_PLACEHOLDER = re.compile(r"(?:your|my)[_-].*|.*[_-]here|change[_-]?me|replace[_-]?me.*|placeholder|todo|x{3,}|<[^>]*>|\.\.\.|null|none", re.I)
+
+
+def secret_value_usable(value: str) -> bool:
+    """False for an empty value, a placeholder, or one only a shell could work out ($(...), ${...}, $NAME, backticks)."""
+    return bool(value) and not _PLACEHOLDER.fullmatch(value) and not re.search(r"\$\(|\$\{|\$[A-Za-z_]|`", value)
+
+
 def load_secrets():
-    """Loads environment variables from .secrets/project-secrets.zsh or .env if present."""
+    """Loads environment variables from .secrets/project-secrets.zsh or .env if present. Placeholders and values that
+    need a shell to expand are left out (see secret_value_usable)."""
     secrets_paths = [
         ROOT / ".secrets" / "project-secrets.zsh",
         ORCHESTRATOR_RUNTIME_DIR / ".env",
@@ -66,7 +115,7 @@ def load_secrets():
                         k, v = line.split("=", 1)
                         k = k.strip()
                         v = v.strip().strip("'\"")
-                        if k and k not in os.environ:
+                        if k and k not in os.environ and secret_value_usable(v):
                             os.environ[k] = v
             except Exception:
                 pass
@@ -109,6 +158,9 @@ def ensure_keychain_unlocked(prompt_if_missing: bool = False) -> tuple[bool, str
     if res.returncode == 0:
         return True, "Keychain is already unlocked."
         
+    if prompt_if_missing and web_run():
+        return False, ("The macOS login keychain is locked. Unlock it on the Mac (log in, or run "
+                       "`security unlock-keychain`), then try again.")
     if prompt_if_missing:
         print("\n\033[1;93m🔑 macOS Login Keychain is locked.\033[0m")
         print("\033[90mTo avoid pausing or failing during build archiving/distribution, please enter your keychain password now:\033[0m")
@@ -165,18 +217,162 @@ def now_iso() -> str:
     return datetime.now().isoformat()
 
 
+# YOLO autoresponses: in a YOLO job nobody is waiting to answer, so when the planner or builder stops to ask, Orchestrator
+# answers for the person (decide from the requirements, the architecture and the code, note the assumption, carry on), up to
+# MAX_AUTO_RESPONSES times a job; after that the job pauses for a person, so a model that keeps asking can't loop. Each one is
+# kept in the job's clarification history marked "auto", and the job page lists them.
+MAX_AUTO_RESPONSES = 3
+AUTO_ANSWER = ("Nobody is available to answer (this job runs in YOLO mode), so decide for yourself. Choose the option that best "
+               "fits the product requirements, the architecture and the existing code; prefer the smallest change that meets the "
+               "goal; write the assumption you made in your summary; and carry on until the task is finished.")
+AUTO_CONTINUE = "Yes, carry on and finish the task. Nobody is available to answer (this job runs in YOLO mode)."
+
+
+def is_yolo_job(job: dict[str, Any]) -> bool:
+    return bool(job.get("yolo") or job.get("is_yolo"))
+
+
+def auto_answer(question: str) -> str:
+    """The answer Orchestrator gives a YOLO job's question: "carry on" to a should-I-continue, otherwise decide and note it."""
+    low = str(question or "").lower()
+    asks_to_continue = re.search(r"\b(?:should i|shall i|do you want me to|would you like me to|may i|can i)\s+(?:continue|proceed|go ahead|keep going|carry on|finish)", low)
+    return AUTO_CONTINUE if asks_to_continue else AUTO_ANSWER
+
+
+def can_autorespond(job: dict[str, Any]) -> bool:
+    """A YOLO job that hasn't used up its autoresponses (answers routed by kind, below, don't count against them)."""
+    return is_yolo_job(job) and len([e for e in job.get("clarification_history") or []
+                                     if isinstance(e, dict) and e.get("auto") and not e.get("routed")]) < MAX_AUTO_RESPONSES
+
+
+# ---- Questions routed by kind (persistent execution, slice 1: docs/superpowers/specs/2026-12-01-persistent-execution-design.md)
+# An agent's question doesn't always need a person. Asking permission to go on, or for someone to test by hand, is answered
+# "carry on" (Orchestrator runs the build and tests itself); a technical choice the code can settle is the agent's to make. A
+# decision that is high-impact or costly to reverse (risk_engine.classify_decision_risk) always goes to the person, in YOLO
+# too. Anything else is as before: the person, or YOLO's autoresponse. Routed answers have their own budget, and a question
+# already answered that way goes to the person rather than being answered again.
+MAX_ROUTED_ANSWERS = 5
+ROUTE_PERMISSION = re.compile(
+    r"\b(?:should|shall|may|can|could)\s+i\s+(?:now\s+|then\s+)?(?:continue|proceed|go\s+ahead|start|begin|implement|apply|make\s+(?:these|the|this)|"
+    r"keep\s+going|carry\s+on|finish|move\s+on|do\s+(?:that|this|it))"
+    r"|\b(?:do|would)\s+you\s+(?:want|like)\s+me\s+to\s+(?:continue|proceed|go\s+ahead|implement|apply|start|finish|carry\s+on|make|do)"
+    r"|\blet\s+me\s+know\s+(?:if|whether)\s+(?:i\s+should|you(?:'d|\s+would)\s+like\s+me\s+to)\s+(?:continue|proceed|go\s+ahead)"
+    r"|\b(?:is\s+it|would\s+it\s+be)\s+(?:ok|okay|alright|fine)\s+(?:if\s+i|to)\s+(?:proceed|continue|go\s+ahead|implement)"
+    r"|\bshall\s+we\s+(?:continue|proceed)|\bready\s+to\s+proceed\b|\bproceed\s+with\s+(?:the\s+)?(?:implementation|changes|plan)\s*\?", re.I)
+ROUTE_EVIDENCE = re.compile(
+    r"\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:test|try|verify|check|confirm|run|validate)\b"
+    r"|\bmanual(?:ly)?\s+(?:test|testing|verification|check|qa)\b|\b(?:test|verify|check)\s+(?:it\s+|this\s+)?manually\b"
+    r"|\bplease\s+(?:test|verify|confirm|try\s+it)\b|\bon\s+(?:a|your|the)\s+(?:real\s+)?(?:device|phone|simulator|emulator)\b", re.I)
+ROUTE_TECHNICAL = re.compile(
+    r"\b(?:which|what)\s+(?:file|files|module|function|method|class|helper|name|naming|library|pattern|approach|test\s+framework|"
+    r"data\s+structure|folder|directory)\b|\bshould\s+i\s+(?:use|reuse|create|add|put|name|extract|refactor|split|write)\b"
+    r"|\b(?:existing|already\s+exist|current\s+implementation|reuse)\b", re.I)
+ROUTED_ANSWERS = {
+    "permission": "Yes: carry on and finish the task. You don't need permission to do what the plan asks; stop only if something "
+                  "outside the plan or a decision only a person can make comes up.",
+    "evidence": "Carry on and finish the task: Orchestrator builds the project and runs its tests when you're done. Write anything "
+                "that only a person can check (on a device, by eye) in your summary instead of waiting for it.",
+    "technical": "Decide this yourself from the existing code, the approved architecture and the plan: prefer the pattern the code "
+                 "already uses and the smallest change that meets the task, note the choice in your summary, and carry on.",
+}
+
+
+def _question_key(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))[:300]
+
+
+def route_question(question: str, root: Path | None = None) -> dict[str, Any]:
+    """{"kind", "action": continue | decide | ask, "answer", "material"} for an agent's question. Product, authorization,
+    privacy, pricing and other high-impact decisions are "product" and always ask the person. A decision that's only costly
+    to reverse (a schema, an API) is "architecture": the Senior Architect is asked first (answer_without_person). A
+    technical choice is the agent's, told what the repository already has (risk_engine.investigate_decision_in_repo)."""
+    from orchestrator import risk_engine
+    text = str(question or "")
+    risk = risk_engine.classify_decision_risk({"question": text})
+    if risk.get("impact") == "high":
+        return {"kind": "product", "action": "ask", "answer": "", "material": True}
+    if risk.get("reversibility") == "costly":
+        return {"kind": "architecture", "action": "ask", "answer": "", "material": True}
+    if ROUTE_PERMISSION.search(text):
+        return {"kind": "permission", "action": "continue", "answer": ROUTED_ANSWERS["permission"], "material": False}
+    if ROUTE_EVIDENCE.search(text):
+        return {"kind": "evidence", "action": "continue", "answer": ROUTED_ANSWERS["evidence"], "material": False}
+    if ROUTE_TECHNICAL.search(text) or risk.get("resolvable_by") == "repo_inspection":
+        answer = ROUTED_ANSWERS["technical"]
+        try:  # what the repository already has that bears on it: reuse before inventing
+            found = risk_engine.investigate_decision_in_repo({"question": text}, root) if root else None
+        except Exception:
+            found = None
+        if found and found.get("finding"):
+            answer += f" {found['finding']}."
+        return {"kind": "technical", "action": "decide", "answer": answer, "material": False}
+    return {"kind": "question", "action": "ask", "answer": "", "material": False}
+
+
+def answer_without_person(job: dict[str, Any], question: str, asker: str, *, root: Path | None = None,
+                          architect: Callable[[str], dict[str, Any] | None] | None = None) -> str | None:
+    """The answer to an agent's question that doesn't need the person (route_question, then YOLO's autoresponse), recorded on
+    the job; None when the person must answer. Bounded: MAX_ROUTED_ANSWERS routed answers a job, and never the same question
+    twice; a material decision never gets an automatic answer, in YOLO either."""
+    route = route_question(question, root)
+    history = [e for e in job.get("clarification_history") or [] if isinstance(e, dict)]
+    routed = [e for e in history if e.get("routed")]
+    seen = {_question_key(e.get("question")) for e in routed}
+    fresh = len(routed) < MAX_ROUTED_ANSWERS and _question_key(question) not in seen
+
+    def routed_answer(kind: str, answer: str) -> str:
+        record_clarification(job, question, answer)
+        job["clarification_history"][-1].update(auto=True, asker=asker, routed=kind)
+        print(f"\n↪️  The {asker} asked \"{str(question)[:200]}\" ({kind}): answered without stopping. \"{answer[:120]}…\"\n", flush=True)
+        return answer
+
+    if route["action"] != "ask" and fresh:
+        return routed_answer(route["kind"], route["answer"])
+    if route["kind"] == "architecture" and fresh and architect is not None:
+        # costly to reverse but not a product matter: the Senior Architect decides if it can, before the person is asked
+        try:
+            said = architect(question) or {}
+        except Exception as exc:  # no architect, or its reply couldn't be read: the person, as before
+            print(f"      - The Senior Architect couldn't be asked ({exc}).", flush=True)
+            said = {}
+        if said.get("decide") and str(said.get("answer") or "").strip():
+            return routed_answer("architect", f"The Senior Architect decided: {str(said['answer']).strip()[:1500]}")
+    if route["material"]:
+        print(f"\n⏸️  A {route['kind']} decision that is high-impact or costly to reverse: waiting for you.\n", flush=True)
+        return None
+    return autorespond(job, question, asker) if can_autorespond(job) else None
+
+
+def autorespond(job: dict[str, Any], question: str, asker: str) -> str:
+    """Answers a YOLO job's question for the person, records it (marked auto, with who asked) and returns the answer."""
+    answer = auto_answer(question)
+    record_clarification(job, question, answer)
+    job["clarification_history"][-1].update(auto=True, asker=asker)
+    print(f"\n🤖 YOLO autoresponse ({len([e for e in job['clarification_history'] if e.get('auto')])} of {MAX_AUTO_RESPONSES}): "
+          f"the {asker} asked \"{str(question)[:200]}\". Answered: \"{answer}\"\n", flush=True)
+    return answer
+
+
 def record_clarification(job: dict[str, Any], question: str, answer: str) -> dict[str, Any]:
     """Records a clarification Q&A entry into the job's persistent history and clears the active question."""
     if not isinstance(job, dict):
         return job
-    entry = {
+    entry: dict[str, Any] = {
         "question": question.strip() if isinstance(question, str) else str(question),
         "answer": answer.strip() if isinstance(answer, str) else str(answer),
         "timestamp": now_iso(),
     }
+    if job.get("clarification_asked_at"):
+        entry["asked_at"] = job["clarification_asked_at"]
+    if job.get("clarification_run_id"):
+        entry["run_id"] = job["clarification_run_id"]
+    if job.get("clarification_asker"):
+        entry["asker"] = job["clarification_asker"]
     history = job.setdefault("clarification_history", [])
     history.append(entry)
     job["human_clarification_question"] = None
+    job.pop("clarification_asked_at", None)
+    job.pop("clarification_run_id", None)
     job["last_error"] = None
     job["updated_at"] = now_iso()
     return job
@@ -391,6 +587,13 @@ def parse_test_output(test_output_text: str) -> dict[str, Any]:
         total = int(spm_match.group(1))
         failed = int(spm_match.group(2))
 
+    # 1b. dotnet test: 'Failed!  - Failed: 2, Passed: 387, Skipped: 0, Total: 389' (one line per test project)
+    if total == 0:
+        dotnet = parse_dotnet_output(test_output_text)
+        if dotnet:
+            total, failed = dotnet["total_run"], dotnet["failed_count"]
+            failing_tests.extend(dotnet["failing_tests"])
+
     # 2. Python unittest / pytest format: 'Ran 55 tests in 1.845s'
     unit_match = re.search(r"Ran (\d+) tests?", test_output_text)
     if unit_match and total == 0:
@@ -561,8 +764,35 @@ def analyze_debug_loop_convergence(
     Analyzes multi-iteration debug history to detect convergence, stagnation,
     and oscillation/ping-pong loops dynamically without relying solely on a fixed iteration cap.
     """
-    history = job.get("debug_history", []) if isinstance(job, dict) else []
-    completed_trials = [t for t in history if isinstance(t, dict) and t.get("result") not in ("pending", None)]
+    raw_history = job.get("debug_history", []) if isinstance(job, dict) else []
+    if not isinstance(raw_history, list):
+        raw_history = []
+    reset_at = job.get("debug_convergence_reset_at") if isinstance(job, dict) else 0
+    if isinstance(reset_at, int) and not isinstance(reset_at, bool) and 0 < reset_at <= len(raw_history):
+        raw_history = raw_history[reset_at:]
+
+    def _is_aborted(entry: dict[str, Any]) -> bool:
+        res = entry.get("result")
+        return res == "aborted" or (isinstance(res, dict) and bool(res.get("aborted")))
+
+    # Ignore infrastructure-aborted attempts and collapse any corrupted duplicate entries with the same iteration number
+    # (keeping the resolved entry over a stale pending duplicate).
+    history: list[dict[str, Any]] = []
+    seen_iter_pos: dict[int, int] = {}
+    for entry in raw_history:
+        if not isinstance(entry, dict) or _is_aborted(entry):
+            continue
+        it = entry.get("iteration")
+        if isinstance(it, int) and not isinstance(it, bool):
+            if it in seen_iter_pos:
+                prev = history[seen_iter_pos[it]]
+                if prev.get("result") in ("pending", None) and isinstance(entry.get("result"), dict):
+                    history[seen_iter_pos[it]] = entry
+                continue
+            seen_iter_pos[it] = len(history)
+        history.append(entry)
+
+    completed_trials = [t for t in history if t.get("result") not in ("pending", None)]
     
     if not completed_trials and not history:
         return {
@@ -591,6 +821,9 @@ def analyze_debug_loop_convergence(
             elif res.get("tests_ok") is True:
                 failing_counts.append(0)
     
+    # What the attempts themselves recorded: a summary with no failing-test list says nothing about progress.
+    attempt_counts, attempt_sets = list(failing_counts), list(failing_sets)
+
     if current_test_summary and current_test_summary.get("failing_tests") is not None:
         curr_fts = set(current_test_summary["failing_tests"])
         if not failing_sets or failing_sets[-1] != curr_fts:
@@ -609,8 +842,11 @@ def analyze_debug_loop_convergence(
 
     # 3. Check for Oscillation / Ping-Pong loops (Hypotheses, actions, or diff hashes)
     hypotheses = [
-        (t.get("hypothesis") or "").strip().lower()
-        for t in history
+        (
+            t.get("iteration") if isinstance(t.get("iteration"), int) and not isinstance(t.get("iteration"), bool) else pos,
+            (t.get("hypothesis") or "").strip().lower(),
+        )
+        for pos, t in enumerate(history, 1)
         if t.get("hypothesis")
     ]
     diff_hashes = [
@@ -621,26 +857,59 @@ def analyze_debug_loop_convergence(
 
     oscillation_detected = False
     oscillation_detail = ""
-    if len(hypotheses) >= 2:
-        latest_hyp = hypotheses[-1]
-        for idx, prev_h in enumerate(hypotheses[:-1], 1):
-            if latest_hyp and len(latest_hyp) > 10 and (latest_hyp == prev_h or latest_hyp in prev_h or prev_h in latest_hyp):
+    rabbit_hole_kind: str | None = None
+    # Coming back to a hypothesis is only a loop when it is not paying off: fewer failing tests (or a strictly smaller set
+    # of them) after the latest attempt means it is making progress, however it is worded.
+    improving = len(attempt_counts) >= 2 and (
+        attempt_counts[-1] < attempt_counts[-2]
+        or (len(attempt_sets) >= 2 and attempt_sets[-1] < attempt_sets[-2])
+    )
+    if len(hypotheses) >= 2 and not improving:
+        latest_iter, latest_hyp = hypotheses[-1]
+        for prev_iter, prev_h in hypotheses[:-1]:
+            if not latest_hyp or len(latest_hyp) <= 10:
+                continue
+            shorter, longer = (latest_hyp, prev_h) if len(latest_hyp) <= len(prev_h) else (prev_h, latest_hyp)
+            similar = latest_hyp == prev_h or (shorter in longer and len(shorter) >= 0.75 * len(longer))
+            if similar:
                 oscillation_detected = True
-                oscillation_detail = f"Attempt #{len(hypotheses)} repeated hypothesis from Attempt #{idx}"
+                rabbit_hole_kind = "oscillating_hypothesis"
+                oscillation_detail = f"Attempt #{latest_iter} repeated hypothesis from Attempt #{prev_iter}"
                 break
 
-    if not oscillation_detected and len(diff_hashes) >= 3:
+    if not oscillation_detected and len(diff_hashes) >= 2:
         latest_hash = diff_hashes[-1]
-        for idx, prev_hash in enumerate(diff_hashes[:-1], 1):
-            if latest_hash and latest_hash == prev_hash:
-                oscillation_detected = True
-                oscillation_detail = f"Attempt #{len(diff_hashes)} produced identical code state to Attempt #{idx}"
-                break
+        if latest_hash and latest_hash == diff_hashes[-2]:
+            oscillation_detected = True
+            rabbit_hole_kind = "no_op_loop"
+            oscillation_detail = f"Attempt #{len(diff_hashes)} produced no code changes compared to Attempt #{len(diff_hashes) - 1}"
+        elif len(diff_hashes) >= 3:
+            for idx, prev_hash in enumerate(diff_hashes[:-1], 1):
+                if latest_hash and latest_hash == prev_hash:
+                    oscillation_detected = True
+                    rabbit_hole_kind = "identical_code_state"
+                    oscillation_detail = f"Attempt #{len(diff_hashes)} produced identical code state to Attempt #{idx}"
+                    break
 
     # 4. Check Convergence Direction
     failing_tests_delta = 0
     if len(failing_counts) >= 2:
         failing_tests_delta = failing_counts[-1] - failing_counts[-2]
+
+    # Check for file churn (3+ consecutive attempts editing the exact same file set without test reduction)
+    touched_sets = [
+        frozenset(str(f).strip() for f in (t.get("files_touched") or []) if str(f).strip())
+        for t in completed_trials
+        if isinstance(t.get("files_touched"), list) and t.get("files_touched")
+    ]
+    file_churn_detected = False
+    if not oscillation_detected and len(touched_sets) >= 3 and not improving:
+        if touched_sets[-1] == touched_sets[-2] == touched_sets[-3]:
+            file_churn_detected = True
+            oscillation_detected = True
+            rabbit_hole_kind = "file_churn"
+            churn_files = ", ".join(sorted(touched_sets[-1])[:3])
+            oscillation_detail = f"3 consecutive attempts edited the same file(s) ({churn_files}) without reducing failures"
 
     # 5. Determine Overall Loop Health
     if oscillation_detected:
@@ -655,6 +924,7 @@ def analyze_debug_loop_convergence(
         health_badge = "\033[1;91m🛑 STAGNANT\033[0m"
         description = f"Failure signature unchanged across {identical_runs} consecutive attempts"
         is_stuck = True
+        rabbit_hole_kind = "stagnant_failures"
         recommended_action = "prompt_guidance"
     elif failing_tests_delta < 0:
         health = "converging"
@@ -683,8 +953,376 @@ def analyze_debug_loop_convergence(
         "failing_tests_delta": failing_tests_delta,
         "stagnant_streak": stagnant_streak,
         "oscillation_detected": oscillation_detected,
+        "rabbit_hole_kind": rabbit_hole_kind,
         "recommended_action": recommended_action,
     }
+
+
+_DEFECT_OR_STANDARD_RE = re.compile(
+    r"\b(?:crash|fail|fails|failed|failure|bug|broken|error|exception|missing|absent|omit|omits|omitted|"
+    r"bypass|inject|injection|security|auth|unauthenticated|unauthorized|permission|leak|race|deadlock|"
+    r"corrupt|regress|regression|unhandled|timeout|overflow|null|none|empty|invalid|mismatch|conflict|"
+    r"overwrite|lost|exceeds|infinite|unbounded|stale|unverified|blocked|blocks|cannot|can't|won't|never|"
+    r"wrong|requirement|criteria|criterion|acceptance|constraint|non-goal|invariant|standard|quality gate|"
+    r"gate|coupling|duplicate|duplicates|duplication|wrong layer|re-?implement(?:s|ed|ing)?|contract|interface|schema|"
+    r"atomic|persistence|concurrent|coverage|test|tests|verify|verification|evidence|repair|restore|"
+    r"enforce|validate|validation|prevent|breaks|drops|ignores|silently|data loss|untested|false|hang|"
+    r"lacks|without|unsupported|unsafe|unprotected|"
+    r"redundant|superseded|source of truth|parallel (?:implementation|state|workflow|store|copy|path)|"
+    r"already (?:exists|decides|handles|owns|implements))\b",
+    re.I,
+)
+_STYLISTIC_PREFERENCE_RE = re.compile(
+    r"\b(?:rename|reformat|formatting|indentation|whitespace|docstring|comment|comments|readability|"
+    r"naming|style|stylistic|nit|nitpick|polish|cosmetic|idiomatic|cleaner|prefer|tidy|reorganize|"
+    r"wording|typo|prose|could extract|consider extracting|consider splitting|for clarity)\b",
+    re.I,
+)
+_STABLE_ID_CHURN_STOP = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "when", "only", "must", "should",
+    "still", "missing", "absent", "lacks", "need", "needs", "check", "checks", "verify", "verification",
+    "ensure", "issue", "problem", "error", "fail", "fails", "failed", "failure", "instead", "currently",
+    "added", "add", "update", "updated", "lines", "line", "found", "reported", "concern", "concerns",
+    "blocker", "blockers", "finding", "findings", "remains", "remaining", "unresolved",
+}
+
+
+def classify_finding_materiality(
+    text: str,
+    *,
+    observed_artifacts: set[str] | None = None,
+    structured: dict[str, Any] | None = None,
+) -> str:
+    """Classify a finding as 'material', 'stylistic', or 'unsupported' without introducing a separate taxonomy."""
+    if isinstance(structured, dict):
+        kind = str(structured.get("kind") or "").strip().lower()
+        if kind in ("nonblocking_concern", "optional_improvement"):
+            return "stylistic"
+    parts = [str(text or "").strip()]
+    if isinstance(structured, dict):
+        for field in ("summary", "affected_requirement", "defect", "evidence", "material_consequence", "smallest_fix"):
+            val = str(structured.get(field) or "").strip()
+            if val and val not in parts[0]:
+                parts.append(val)
+    combined = " ".join(p for p in parts if p).strip()
+    if not combined:
+        return "unsupported"
+
+    cited_files = re.findall(
+        r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)",
+        combined,
+        re.I,
+    )
+    if observed_artifacts is not None and cited_files:
+        norm_obs = {p.lstrip("./") for p in observed_artifacts}
+        obs_basenames = {Path(p).name for p in norm_obs}
+        if not any(
+            cf.lstrip("./") in norm_obs or Path(cf.lstrip("./")).name in obs_basenames
+            for cf in cited_files
+        ):
+            return "unsupported"
+
+    stripped = re.sub(r"\[[A-Za-z]{1,6}-?\d+\]", " ", combined)
+    stripped = re.sub(r"^[A-Za-z]{1,6}-\d+\s*[:\-–]\s*", " ", stripped.lstrip("-*• ").strip())
+    stripped = re.sub(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css|sh|ya?ml)(?::\d+)?", " ", stripped, flags=re.I)
+    stripped = re.sub(r"\bline\s+\d+(?:-\d+)?\b", " ", stripped, flags=re.I)
+    stripped = re.sub(r"`[^`]+`", " ", stripped)
+    stripped = re.sub(r"\b[a-zA-Z_]\w*\(\)", " ", stripped)
+    meaningful_words = re.findall(r"[a-z]{2,}", stripped.lower())
+    if len(meaningful_words) < 2:
+        return "unsupported"
+
+    has_material_signal = bool(_DEFECT_OR_STANDARD_RE.search(stripped))
+    if not has_material_signal and isinstance(structured, dict):
+        if str(structured.get("material_consequence") or "").strip() and (
+            str(structured.get("affected_requirement") or "").strip() or str(structured.get("defect") or "").strip()
+        ):
+            has_material_signal = True
+    has_stylistic_signal = bool(_STYLISTIC_PREFERENCE_RE.search(stripped))
+    if has_stylistic_signal and not has_material_signal:
+        return "stylistic"
+    if not has_material_signal:
+        return "unsupported"
+    return "material"
+
+
+def stable_finding_key(text: str, explicit_id: str | None = None) -> str:
+    """Derive a canonical identity invariant to renamed finding IDs and superficial rewording."""
+    clean = str(text or "").strip().lstrip("-*• ").strip()
+    req_ids = sorted({m.upper() for m in re.findall(r"\b(?:FR|NFR|AC|CR|REQ)-\d+\b", clean, re.I)})
+    files = sorted({
+        Path(f).name.lower()
+        for f in re.findall(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)", clean, re.I)
+    })
+    body = re.sub(r"\[[A-Za-z]{1,6}-?\d+\]", " ", clean)
+    body = re.sub(r"^[A-Za-z]{1,6}-\d+\s*[:\-–]\s*", " ", body)
+    body = re.sub(r"[\w./-]+\.(?:py|js|ts|tsx|jsx|swift|cs|go|rs|json|md|html|css)(?::\d+)?", " ", body, flags=re.I)
+    body = re.sub(r"\bline(?:s)?\s+\d+(?:-\d+)?\b", " ", body, flags=re.I)
+    body_tokens = [w[:5] for w in re.findall(r"[a-z]{3,}", body.lower()) if w not in _STABLE_ID_CHURN_STOP]
+    # Keep primary domain stem when bound to req/file so synonym churn or added modifiers keep identity stable.
+    max_stems = 1 if (req_ids or files) else 2
+    stems = sorted(set(body_tokens), key=lambda s: (-len(s), s))[:max_stems]
+    parts: list[str] = []
+    if req_ids:
+        parts.append("req:" + "+".join(req_ids))
+    if files:
+        parts.append("file:" + files[0])
+    if stems and not req_ids:
+        parts.append("topic:" + "-".join(sorted(stems)))
+    if parts:
+        return "|".join(parts)
+    if explicit_id and re.match(r"^(?:FR|NFR|AC|CR|REQ)-\d+$", str(explicit_id).strip(), re.I):
+        return f"req:{str(explicit_id).strip().upper()}"
+    return f"topic:{clean[:40].lower()}"
+
+
+MAX_STAGNATIONS = 6
+
+
+def can_initiate_recovery(job: dict[str, Any]) -> tuple[bool, str]:
+    """Whether work that stopped making progress may be given a different approach. Unlike carrying on with a recovery
+    already authorized (`can_attempt_correction`), this starts another one, so the single allowance must still be unused
+    even while a correction attempt is active."""
+    if _correction_budget(job).get("strategy_pivot_used"):
+        return False, "The one change of approach has already been used."
+    return can_attempt_correction(job, kind="strategy_pivot")
+
+
+def record_stagnation(job: dict[str, Any], *, kind: str, reason: str, attempted: list[str] | None = None,
+                      files: list[str] | None = None) -> dict[str, Any]:
+    """Remember an approach that stopped making progress: why, what it kept repeating and which files it left.
+
+    It lives in the correction budget, which travels with the job across resumes, model fallbacks and computers, so a
+    later attempt is told what not to repeat and the history never restarts when the model changes."""
+    cb = _correction_budget(job)
+    entry = {
+        "kind": str(kind)[:40],
+        "reason": str(reason)[:300],
+        "attempted": [str(a)[:160] for a in (attempted or []) if str(a).strip()][:6],
+        "files": [str(f)[:200] for f in (files or []) if str(f).strip()][:10],
+    }
+    items = [x for x in (cb.get("stagnations") or []) if isinstance(x, dict)]
+    if entry not in items:
+        items.append(entry)
+    cb["stagnations"] = items[-MAX_STAGNATIONS:]
+    return entry
+
+
+def stagnation_brief(job: dict[str, Any]) -> str:
+    """The approaches that already stopped making progress, for the next attempt's instructions (empty when none)."""
+    items = [x for x in ((job.get("correction_budget") or {}).get("stagnations") or []) if isinstance(x, dict)] \
+        if isinstance(job, dict) else []
+    if not items:
+        return ""
+    lines = ["Earlier attempts at this job stopped because they were not making progress. Do not repeat them:"]
+    for item in items[-3:]:
+        said = str(item.get("reason") or "").strip()
+        tried = "; ".join(item.get("attempted") or [])
+        lines.append(f"- {said}" + (f" (kept repeating: {tried})" if tried else ""))
+    lines.append("Take a materially different approach, keep the work already done that is correct, and do not restart.")
+    return "\n".join(lines)
+
+
+def _correction_budget(job: dict[str, Any]) -> dict[str, Any]:
+    cb = job.get("correction_budget")
+    if not isinstance(cb, dict):
+        cb = {
+            "verification_retries": int(job.get("review_retry_attempts") or 0),
+            "correction_attempts": int(job.get("review_fix_attempts") or 0),
+            "total_attempts": int(job.get("review_fix_attempts") or 0),
+            "strategy_pivot_used": int(job.get("review_fix_attempts") or 0) >= 1,
+            "active_attempt": None,
+            "history": [],
+        }
+        job["correction_budget"] = cb
+    cb.setdefault("verification_retries", int(job.get("review_retry_attempts") or 0))
+    cb.setdefault("correction_attempts", int(job.get("review_fix_attempts") or 0))
+    cb.setdefault("total_attempts", int(cb.get("correction_attempts") or 0))
+    cb.setdefault("strategy_pivot_used", False)
+    cb.setdefault("active_attempt", None)
+    if not isinstance(cb.get("history"), list):
+        cb["history"] = []
+    return cb
+
+
+def record_correction_baseline(
+    job: dict[str, Any],
+    *,
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Record the pre-correction baseline before corrective work starts (never consumes budget or assumes progress)."""
+    cb = _correction_budget(job)
+    entry = {
+        "kind": "baseline",
+        "is_baseline": True,
+        "unmet_ids": sorted({str(x).strip() for x in (unmet_ids or []) if str(x).strip()}),
+        "blocking_ids": sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()}),
+        "failing_tests": sorted({str(x).strip() for x in (failing_tests or []) if str(x).strip()}),
+        "verified_ids": sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()}),
+        "progressed": False,
+        "resource_interrupted": False,
+    }
+    cb["history"].append(entry)
+    cb["history"] = cb["history"][-12:]
+    return entry
+
+
+def start_correction_attempt(
+    job: dict[str, Any],
+    *,
+    kind: str = "implementation",
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Start or join an authorized logical correction attempt (charges budget once per logical attempt)."""
+    cb = _correction_budget(job)
+    if kind == "verification":
+        if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
+            record_correction_baseline(
+                job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
+                failing_tests=failing_tests, verified_ids=verified_ids,
+            )
+        cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+        return cb
+    if isinstance(cb.get("active_attempt"), dict):
+        # Participating in or resuming an already-authorized attempt does not charge another budget slot.
+        stages = cb["active_attempt"].setdefault("stages", [])
+        if kind not in stages:
+            stages.append(kind)
+        return cb
+    if not any(isinstance(h, dict) and not h.get("resource_interrupted") for h in cb["history"]):
+        record_correction_baseline(
+            job, unmet_ids=unmet_ids, blocking_ids=blocking_ids,
+            failing_tests=failing_tests, verified_ids=verified_ids,
+        )
+    if kind in ("replan", "strategy_pivot", "debug_pivot") and int(cb.get("total_attempts") or 0) > 0:
+        cb["strategy_pivot_used"] = True
+    cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+    cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+    cb["active_attempt"] = {
+        "attempt_number": int(cb.get("total_attempts") or 0),
+        "kind": kind,
+        "stages": [kind],
+        "resumed_count": 0,
+    }
+    return cb
+
+
+def record_correction_iteration(
+    job: dict[str, Any],
+    *,
+    kind: str,
+    unmet_ids: list[str] | None = None,
+    blocking_ids: list[str] | None = None,
+    failing_tests: list[str] | None = None,
+    verified_ids: list[str] | None = None,
+    resolved_ids: list[str] | None = None,
+    resource_interrupted: bool = False,
+    count_attempt: bool = False,
+) -> dict[str, Any]:
+    """Record a post-correction verification result and measure progress against the prior baseline/result."""
+    cb = _correction_budget(job)
+    cur_unmet = sorted({str(x).strip() for x in (unmet_ids or []) if str(x).strip()})
+    cur_block = sorted({str(x).strip() for x in (blocking_ids or []) if str(x).strip()})
+    cur_fail = sorted({str(x).strip() for x in (failing_tests or []) if str(x).strip()})
+    cur_ver = sorted({str(x).strip() for x in (verified_ids or []) if str(x).strip()})
+    cur_resolved = sorted({str(x).strip() for x in (resolved_ids or []) if str(x).strip()})
+
+    if resource_interrupted:
+        if isinstance(cb.get("active_attempt"), dict):
+            cb["active_attempt"]["resumed_count"] = int(cb["active_attempt"].get("resumed_count") or 0) + 1
+        cb["history"].append({
+            "kind": kind,
+            "is_baseline": False,
+            "unmet_ids": cur_unmet,
+            "blocking_ids": cur_block,
+            "failing_tests": cur_fail,
+            "verified_ids": cur_ver,
+            "progressed": False,
+            "resource_interrupted": True,
+        })
+        cb["history"] = cb["history"][-12:]
+        return {"progressed": False, "budget": cb}
+
+    prior = [h for h in cb["history"] if isinstance(h, dict) and not h.get("resource_interrupted")]
+    progressed = False
+    if prior:
+        prev = prior[-1]
+        prev_unmet = set(prev.get("unmet_ids") or [])
+        prev_block = set(prev.get("blocking_ids") or [])
+        prev_fail = set(prev.get("failing_tests") or [])
+        prev_ver = set(prev.get("verified_ids") or [])
+        no_new_regressions = (len(set(cur_unmet) - prev_unmet) == 0 and len(set(cur_block) - prev_block) == 0)
+        resolved_confirmed = bool(set(cur_ver) - prev_ver) or bool(set(cur_resolved) & (prev_block | prev_unmet))
+        # Disappearance of an issue while other failures remain does not alone establish progress without confirmation.
+        unmet_reduced = len(cur_unmet) < len(prev_unmet) and (not cur_unmet or resolved_confirmed)
+        block_reduced = len(cur_block) < len(prev_block) and ((not cur_block and not cur_unmet) or resolved_confirmed)
+        progressed = no_new_regressions and (
+            unmet_reduced
+            or block_reduced
+            or len(cur_fail) < len(prev_fail)
+            or bool(set(cur_ver) - prev_ver)
+        )
+
+    if count_attempt:
+        if kind == "verification":
+            cb["verification_retries"] = int(cb.get("verification_retries") or 0) + 1
+        else:
+            cb["correction_attempts"] = int(cb.get("correction_attempts") or 0) + 1
+            cb["total_attempts"] = int(cb.get("total_attempts") or 0) + 1
+
+    # Post-correction result completes the active logical attempt.
+    cb["active_attempt"] = None
+    cb["history"].append({
+        "kind": kind,
+        "is_baseline": False,
+        "unmet_ids": cur_unmet,
+        "blocking_ids": cur_block,
+        "failing_tests": cur_fail,
+        "verified_ids": cur_ver,
+        "progressed": progressed,
+        "resource_interrupted": False,
+    })
+    cb["history"] = cb["history"][-12:]
+    return {"progressed": progressed, "budget": cb}
+
+
+def can_attempt_correction(job: dict[str, Any], *, kind: str = "implementation") -> tuple[bool, str]:
+    """Evaluate bounded MVP corrective budget persisted on `job` (shared ceiling across stages)."""
+    cb = _correction_budget(job)
+    if kind == "verification":
+        if int(cb.get("verification_retries") or 0) < 1:
+            return True, "verification_retry"
+        return False, "Verification retry budget already used."
+    if isinstance(cb.get("active_attempt"), dict):
+        # An already-authorized logical attempt is in flight across stages/resumes. Carrying on with it is not a new
+        # recovery: starting another change of approach is, and the one allowance is spent once taken.
+        if kind in ("strategy_pivot", "debug_pivot") and cb.get("strategy_pivot_used") \
+                and kind not in (cb["active_attempt"].get("stages") or []):
+            return False, "The one change of approach has already been used."
+        return True, "active_attempt"
+    total = int(cb.get("total_attempts") or 0)
+    if total >= 3:
+        return False, "Reached hard corrective safety ceiling."
+    if total == 0:
+        return True, "initial_correction"
+    post_results = [
+        h for h in cb["history"]
+        if isinstance(h, dict) and not h.get("resource_interrupted") and not h.get("is_baseline") and h.get("kind") != "verification"
+    ]
+    if post_results and post_results[-1].get("progressed"):
+        return True, "measurable_progress"
+    is_stage_switch_pivot = kind in ("strategy_pivot", "debug_pivot") or (
+        kind == "replan" and bool(post_results) and post_results[-1].get("kind") != "replan"
+    )
+    if is_stage_switch_pivot and not cb.get("strategy_pivot_used"):
+        return True, "strategy_pivot"
+    return False, "Previous corrective attempt made no measurable progress."
 
 
 
@@ -731,6 +1369,10 @@ def append_log(name: str, content: str) -> Path:
 
 def is_disk_full_error(text: str) -> bool:
     """Checks if the given text contains common 'disk full' error indicators."""
+    from orchestrator.disk_space import is_disk_error
+
+    if is_disk_error(text):
+        return True
     patterns = [
         r"No space left on device",
         r"ENOSPC",
@@ -821,31 +1463,177 @@ def get_repo_state() -> dict[str, list[str]]:
         return {"modified": modified, "untracked": untracked}
     except: return {"modified": [], "untracked": []}
 
+def dirty_file_hashes(root: Path | None = None) -> dict[str, str]:
+    """Every modified or untracked file in the working tree with a hash of its contents. Comparing two of these shows what
+    a builder changed, including edits to files that were already uncommitted before it ran (which git status alone misses)."""
+    import hashlib
+    base = Path(root or ROOT)
+    out: dict[str, str] = {}
+    try:
+        listing = subprocess.check_output(["git", "status", "--porcelain", "-uall", "-z"], cwd=str(base)).decode("utf-8", "replace")
+    except Exception:
+        return out
+    entries = listing.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status, rel = entry[:2], entry[3:]
+        if status[0] in "RC":
+            i += 1  # a rename or copy is followed by its old path
+        path = base / rel
+        try:
+            out[rel] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "deleted" if not path.exists() else _directory_marker(base, rel)
+        except OSError:
+            out[rel] = "unreadable"
+    return out
+
+
+def _directory_marker(base: Path, rel: str) -> str:
+    """What stands in for a directory in a `dirty_file_hashes` snapshot. A submodule is a directory git tracks by commit, so
+    moving its pointer (staged) or its checkout must show; a plain directory (an untracked folder) stays "dir"."""
+    def git(*args: str, cwd: Path = base) -> str:
+        try:
+            return subprocess.check_output(["git", *args], cwd=str(cwd), stderr=subprocess.DEVNULL).decode("utf-8", "replace").strip()
+        except Exception:
+            return ""
+    staged = git("ls-files", "-s", "--", rel).split()  # "160000 <sha> 0 <path>" for a submodule
+    if not staged or staged[0] != "160000":
+        return "dir"
+    return f"submodule:{staged[1]}:{git('rev-parse', 'HEAD', cwd=base / rel)}"
+
+
+PROJECT_CONFIG_FILE = ".orchestrator/project.json"
+
+
+def project_config_hash(root: Path | None = None) -> str:
+    """A hash of the project's orchestrator config. `.orchestrator/` is tool state, never swept into a commit, yet a fix that
+    only edits this file (a test command) is still a change the builder made."""
+    import hashlib
+    try:
+        return hashlib.sha256((Path(root or ROOT) / PROJECT_CONFIG_FILE).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def files_changed_between(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """Paths that appeared, changed, or went back to their committed state between two `dirty_file_hashes` snapshots."""
+    return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+
+
+# Branches Orchestrator creates for jobs: `ai/issue-<n>-…` with GitHub, `ai/job-<ref>-…` with plain git. Only these
+# are deleted when a job is merged or discarded; a branch you named yourself is kept.
+AI_BRANCH_PREFIXES = ("ai/issue-", "ai/job-")
+
+
+def is_ai_branch(branch: str | None) -> bool:
+    return bool(branch) and branch.startswith(AI_BRANCH_PREFIXES)
+
+
+def merge_branch_locally(branch: str, base: str, message: str) -> tuple[bool, str]:
+    """Merge `branch` into `base` in this repository (plain git's Merge & complete). Never pushes.
+    Refuses with uncommitted changes, and leaves the repository as it was when the merge conflicts."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True)  # noqa: E731
+    if git("status", "--porcelain").stdout.strip():
+        return False, "There are uncommitted changes in the project. Commit or stash them, then merge again."
+    if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
+        return False, f"The branch {branch} isn't in this repository."
+    start = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    switched = git("checkout", base)
+    if switched.returncode != 0:
+        return False, f"Couldn't switch to {base}: {(switched.stderr or '').strip()}"
+    merged = git("merge", "--no-ff", "-m", message, branch)
+    if merged.returncode != 0:
+        git("merge", "--abort")
+        if start and start != base:
+            git("checkout", start)
+        return False, f"{branch} doesn't merge cleanly into {base} (conflicts). Nothing was changed; resolve it by hand or ask the job to rebase."
+    return True, f"Merged {branch} into {base} on this computer. Push {base} when you're ready: git push origin {base}"
+
+
 def gh_json(*args: str) -> Any:
     return json.loads(run(["gh", *args], cwd=ROOT).stdout)
 
 def gh_text(*args: str) -> str:
     return run(["gh", *args], cwd=ROOT).stdout.strip()
 
-def gh_comment(issue_number: int, body: str) -> None:
-    if not shutil.which("gh"): return
+def gh_comment(issue_number: int | None, body: str) -> None:
+    if not issue_number or not shutil.which("gh"): return  # plain-git jobs have no issue
     run(["gh", "issue", "comment", str(issue_number), "--body", body], cwd=ROOT, check=False)
 
-def update_issue_status(issue_number: int, labels_to_add: str | list[str], labels_to_remove: str | list[str] | None = None) -> None:
-    if not shutil.which("gh"): return
-    
+# The labels Orchestrator puts on a job's issue, by family: (colour, what the family means). A repository that has never had a
+# job lacks them, and GitHub refuses to add a label that doesn't exist.
+LABEL_STYLE = {
+    "status": ("fbca04", "Where an Orchestrator job is"),
+    "job": ("5319e7", "The kind of Orchestrator job"),
+    "source": ("ededed", "Where an Orchestrator job came from"),
+}
+_LABEL_NOT_FOUND = re.compile(r"'([^']+)' not found")
+_labels_ensured: set[str] = set()   # this repository's labels known to exist, so each is checked once per process
+_label_warned: set[str] = set()
+
+
+def missing_label(text: str) -> str | None:
+    """The label GitHub says doesn't exist ("'status:planned' not found"), from a gh command's error text."""
+    match = _LABEL_NOT_FOUND.search(text or "")
+    return match.group(1) if match else None
+
+
+def ensure_labels(names: str | list[str]) -> list[str]:
+    """Create any of these labels the repository lacks, and return the ones that could not be created (no permission, no
+    network). An existing label is never touched, so a colour someone chose stays. Each label is checked once per process."""
+    if isinstance(names, str):
+        names = [names]
+    failed: list[str] = []
+    gh = shutil.which("gh")
+    for name in dict.fromkeys(n for n in names if n):
+        if name in _labels_ensured:
+            continue
+        if not gh:
+            failed.append(name)
+            continue
+        color, description = LABEL_STYLE.get(name.split(":", 1)[0], ("ededed", "Orchestrator"))
+        res = subprocess.run([gh, "label", "create", name, "--color", color, "--description", description],
+                             cwd=str(ROOT), capture_output=True, text=True, check=False)
+        if res.returncode == 0 or "already exists" in f"{res.stderr}\n{res.stdout}".lower():
+            _labels_ensured.add(name)
+        else:
+            failed.append(name)
+    return failed
+
+
+def update_issue_status(issue_number: int | None, labels_to_add: str | list[str], labels_to_remove: str | list[str] | None = None) -> None:
+    if not issue_number or not shutil.which("gh"): return  # plain-git jobs have no issue
+
     cmd = ["gh", "issue", "edit", str(issue_number)]
-    
+
     if isinstance(labels_to_add, str): labels_to_add = [labels_to_add]
     for l in labels_to_add:
         cmd.extend(["--add-label", l])
-        
+
     if labels_to_remove:
         if isinstance(labels_to_remove, str): labels_to_remove = [labels_to_remove]
         for l in labels_to_remove:
             cmd.extend(["--remove-label", l])
-            
-    run(cmd, cwd=ROOT, check=False)
+
+    # A label the repository doesn't have yet is created and the edit retried, instead of failing every status update for the
+    # life of the job. Quiet unless it still fails: then the error is shown once per label, not on every update.
+    for _ in range(len(set(labels_to_add) | set(labels_to_remove or [])) + 1):
+        res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            return
+        missing = missing_label(f"{res.stderr}\n{res.stdout}")
+        if missing and missing not in _labels_ensured and not ensure_labels(missing):
+            continue
+        key = missing or f"#{issue_number}"
+        if key not in _label_warned:
+            _label_warned.add(key)
+            _print_completed_process(res)
+            if missing:
+                print(f"      - Couldn't create the '{missing}' label on GitHub (it needs permission to manage labels), so the issue's status isn't shown there.", flush=True)
+        return
 
 
 def get_repo_github_base_url() -> str | None:
@@ -1016,8 +1804,8 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(read_text(path))
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    from orchestrator import private_files
+    private_files.write_json(path, data, indent=2, ensure_ascii=False, trailing_newline=True)
 
 def slugify(text: str) -> str:
     text = text.lower()
@@ -1053,16 +1841,69 @@ def _print_completed_process(result: subprocess.CompletedProcess) -> None:
 
 def run(cmd: list[str], cwd: Path | None = None, check: bool = True, capture: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     full_env = os.environ.copy()
+    if cmd and Path(cmd[0]).name == "git":
+        full_env.setdefault("GIT_TERMINAL_PROMPT", "0")
+        full_env.setdefault("GCM_INTERACTIVE", "never")
     if env: full_env.update(env)
     res = subprocess.run(cmd, cwd=str(cwd or ROOT), capture_output=capture, text=True, check=False, env=full_env)
     if capture: _print_completed_process(res)
     if check and res.returncode != 0: raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
     return res
 
-def run_shell(cmd: str, cwd: Path | None = None, check: bool = True, capture: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+TIMEOUT_EXIT_CODE = 124  # what timeout(1) exits with
+STOP_GRACE_SECONDS = 10
+
+
+def _run_with_timeout(cmd: str, cwd: Path, capture: bool, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess:
+    """Run a shell command, and if it is still going after `timeout` seconds stop it and everything it started (a Unity
+    or xcodebuild run has helper processes): politely first, then for good. The result has `timed_out` set."""
+    import signal
+    pipe = subprocess.PIPE if capture else None
+    process = subprocess.Popen(cmd, cwd=str(cwd), shell=True, executable="/bin/bash", stdout=pipe, stderr=pipe, text=True,
+                               errors="replace", env=env, start_new_session=True)
+    timed_out = False
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        stdout = stderr = None
+        for sig, wait in ((signal.SIGTERM, STOP_GRACE_SECONDS), (signal.SIGKILL, None)):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                stdout, stderr = process.communicate(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    result = subprocess.CompletedProcess(cmd, TIMEOUT_EXIT_CODE if timed_out else process.returncode, stdout or "", stderr or "")
+    result.timed_out = timed_out  # type: ignore[attr-defined]
+    return result
+
+
+def timeout_note(timeout: int) -> str:
+    minutes = timeout / 60
+    span = f"{timeout} seconds" if timeout < 60 else f"{int(minutes) if minutes == int(minutes) else round(minutes, 1)} minutes"
+    return f"Stopped after {span} without finishing, so it was ended."
+
+
+def run_shell(cmd: str, cwd: Path | None = None, check: bool = True, capture: bool = True, env: dict[str, str] | None = None,
+              timeout: int | None = None) -> subprocess.CompletedProcess:
+    """Run a shell command. With `timeout` (seconds) a command that doesn't finish is stopped, and the result's
+    `returncode` is 124 and `timed_out` is True; without it the command may run as long as it likes."""
     full_env = os.environ.copy()
     if env: full_env.update(env)
-    res = subprocess.run(cmd, cwd=str(cwd or ROOT), shell=True, executable="/bin/bash", capture_output=capture, text=True, check=False, env=full_env)
+    if timeout:
+        res = _run_with_timeout(cmd, cwd or ROOT, capture, full_env, int(timeout))
+        if res.timed_out:
+            note = timeout_note(int(timeout))
+            if capture:
+                res.stderr = (res.stderr + "\n" if res.stderr else "") + note
+            else:
+                print(f"\n{note}", file=sys.stderr, flush=True)
+    else:
+        res = subprocess.run(cmd, cwd=str(cwd or ROOT), shell=True, executable="/bin/bash", capture_output=capture, text=True, check=False, env=full_env)
     
     if capture: _print_completed_process(res)
 
@@ -1101,6 +1942,8 @@ def _split_option_description(option: str) -> tuple[str, str | None]:
     return title, "; ".join(descriptions)
 
 def prompt_radio(label: str, options: list[str], default: str | None = None, clear_screen: bool = True, status_bar: StatusBar | None = None, description: str | list[str] | None = None) -> str:
+    if web_run():  # nobody to choose: the default, as pressing Enter would
+        return default if default in options else (options[0] if options else "")
     """Displays interactive radio buttons navigated by arrow keys."""
     if not sys.stdin.isatty():
         return default or options[0]
@@ -1227,6 +2070,8 @@ def prompt_radio(label: str, options: list[str], default: str | None = None, cle
     return options[idx]
 
 def prompt_confirm(question: str, default: bool = True, description: str | list[str] | None = None, clear_screen: bool = True) -> bool:
+    if web_run():
+        return default
     """Displays interactive yes/no radio buttons."""
     # Defensive logic for reported UI duplication
     if question.startswith("Would you Would you"):
@@ -1238,6 +2083,8 @@ def prompt_confirm(question: str, default: bool = True, description: str | list[
     return choice == "yes"
 
 def prompt_multiline(prompt: str) -> str:
+    if web_run():
+        no_terminal_answer(prompt)
     flush_stdin()
     title, desc = split_title_description(prompt)
     print_header(title)
@@ -1311,6 +2158,8 @@ def print_wrapped_option(option_str: str, indent_size: int = 4, subsequent_inden
         print(f"{ind}{line}")
 
 def prompt_password(label: str, placeholder: str = "(enter to skip)") -> str:
+    if web_run():
+        return ""
     """Interactive password input that shows asterisks instead of clear text."""
     if not sys.stdin.isatty():
         return ""
@@ -1383,6 +2232,10 @@ def prompt_password(label: str, placeholder: str = "(enter to skip)") -> str:
         sys.stdout.flush()
 
 def prompt_input(label: str, placeholder: str = "", default: str = "", allow_back: bool = False, field_below: bool = False, q_msg: str | None = None) -> str:
+    if web_run():
+        if default:
+            return default
+        no_terminal_answer(label)
     """Interactive text input with styling, backspace handling, and back-out support."""
     if not sys.stdin.isatty():
         return default
@@ -1620,6 +2473,8 @@ def _build_checkbox_hint(allow_bulk_select: bool, extra_keys: list[str], has_fre
     return f"\033[1;90m({', '.join(parts)})\033[0m"
 
 def prompt_checkbox(label: str, options: list[str], defaults: list[str] | None = None, extra_keys: list[str] | None = None, footer: str | None = None, details_map: dict[str, list[str]] | None = None, status_bar: StatusBar | None = None, clear_screen: bool = True, max_selections: int | None = None, footer_actions: list[str] | None = None, details_title: str | None = None, allow_bulk_select: bool = True) -> list[str]:
+    if web_run():  # nobody to choose: what's pre-selected, as confirming would
+        return [o for o in options if o in (defaults or [])]
     """Displays interactive checkboxes navigated by arrow keys, toggled by space (vertical)."""
     if not sys.stdin.isatty():
         return defaults or []
@@ -1867,6 +2722,12 @@ def extract_commands() -> tuple[str, str]:
 
     default_build = PROJECT_CONFIG.build_command or default_xcode_command("build")
     default_test = PROJECT_CONFIG.test_command or default_xcode_command("test")
+    if not default_build or not default_test:
+        from orchestrator.stack_detection import detect_project_stack
+
+        stack = detect_project_stack(ROOT)
+        default_build = default_build or stack.build_command
+        default_test = default_test or stack.test_command
 
     build = default_build
     test = default_test
@@ -2623,6 +3484,60 @@ def format_subtitle(text: str, hint: bool = False) -> str:
     return f"\033[90m{text}\033[0m"
 
 
+DEFAULT_EXCLUDED_DIRS = (
+    ".git", ".worktrees", "node_modules", "DerivedData", ".build", "build",
+    ".orchestrator/output", ".orchestrator/logs", "__pycache__", "tmp",
+)
+
+
+def list_workspace_files(cwd: Path | str, *, include_excluded: bool = False, limit: int = 500) -> list[str]:
+    """List workspace files (tracked + untracked changes), pruning excluded dirs before traversal."""
+    root = Path(cwd)
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if res.returncode == 0:
+            files = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if not include_excluded:
+                files = [
+                    f for f in files
+                    if not any(part in DEFAULT_EXCLUDED_DIRS or f.startswith(ex + "/") for ex in DEFAULT_EXCLUDED_DIRS for part in Path(f).parts)
+                ]
+            return list(dict.fromkeys(files))[:limit]
+    except Exception:
+        pass
+    out: list[str] = []
+    excluded_names = {ex.split("/")[-1] for ex in DEFAULT_EXCLUDED_DIRS}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        if not include_excluded:
+            dirnames[:] = [
+                d for d in sorted(dirnames)
+                if d not in excluded_names and str(rel_dir / d).lstrip("./") not in DEFAULT_EXCLUDED_DIRS
+            ]
+        else:
+            dirnames.sort()
+        for fname in sorted(filenames):
+            rel = str((rel_dir / fname)) if str(rel_dir) != "." else fname
+            out.append(rel)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def emit_progress(event: str, *, stage: str = "", **fields: Any) -> None:
+    """Emit a structured progress event for RunProgress without altering terminal formatting."""
+    payload: dict[str, Any] = {"event": event}
+    if stage:
+        payload["stage"] = stage
+    for key, val in fields.items():
+        if val is not None:
+            payload[key] = val
+    print(f"[progress] {json.dumps(payload, separators=(',', ':'))}", flush=True)
+
+
 def print_subtitle(text: str, hint: bool = False) -> None:
     """Prints a subtitle or description line, ensuring proper style."""
     print(format_subtitle(text, hint=hint))
@@ -2631,6 +3546,17 @@ def print_subtitle(text: str, hint: bool = False) -> None:
 def print_phase(phase: str, subtext: str | None = None):
     p_map = {
         "planning": ("🧠", "PLANNING"),
+        "spec_synthesis": ("📋", "SPEC SYNTHESIS"),
+        "risk_assessment": ("⚖️", "RISK ASSESSMENT"),
+        "intent_gate": ("🚦", "INTENT GATE"),
+        "execution_planning": ("🗺️", "EXECUTION PLANNING"),
+        "plan_gate": ("🛡️", "PLAN GATE"),
+        "replanning": ("🔄", "REPLANNING"),
+        "previewing": ("🎮", "PREVIEWING"),
+        "analyzing_feedback": ("🔍", "ANALYZING FEEDBACK"),
+        "refining": ("✨", "REFINING"),
+        "refactoring": ("🧹", "REFACTORING"),
+        "reverting": ("⏪", "REVERTING"),
         "scheduling": ("📡", "SCHEDULING"),
         "execution": ("🏗️", "EXECUTION"),
         "verification": ("🧪", "VERIFICATION"),
@@ -2966,30 +3892,166 @@ class LoopTroubleDetector:
     Emits clean, formatted notifications advising the user when they may want to abort.
     """
 
-    def __init__(self, start_time: float | None = None):
+    # Edits to one file, each after a failing check with nothing better since, before it reads as churn.
+    CHURN_EDITS = 4
+    REVERTS = 2
+
+    def __init__(self, start_time: float | None = None, fingerprint: Callable[[], str | None] | None = None):
+        """`fingerprint` reads the workspace's content state (builder_check.tree_fingerprint(root, content=True)); with it an
+        edit is judged by what it did to the code, without it every edit is taken as new work."""
+        self._fingerprint = fingerprint
         self.start_time = start_time if start_time is not None else time.monotonic()
         self.last_output_time = self.start_time
         self.last_notice_time: dict[str, float] = {}
 
         # Tracking
         self.upstream_errors: dict[str, int] = {}
-        self.recent_tool_targets: list[str] = []
+        # Operations since the agent last changed or resolved anything, as (kind, target). Cleared on every edit or
+        # resolved failure: re-reading a file after editing it is new work, not a loop.
+        self.recent_ops: list[tuple[str, str]] = []
         self.step_count: int = 0
         self.fired_duration_milestones: set[int] = set()
         self.fired_step_milestones: set[int] = set()
         self.fired_idle_milestones: set[int] = set()
+        self.rabbit_hole_reason: str | None = None
+        self.resource_failure_reason: str | None = None
+        self._pending_run: dict[str, Any] | None = None   # a command that has started and not yet reported how it ended
+        self._results_seen = False                        # whether this stream reports results at all (Codex does)
+        self._last_run_ok: dict[str, bool] = {}
+        self._last_failure_count: int | None = None
+        self._settled: str | None = None            # the code state after the last edit took effect
+        self._seen_states: list[str] = []           # every state the code has been in this attempt
+        self._pending_edit: str | None = None       # an edit whose effect hasn't been looked at yet
+        self._reverts = 0
+        self._failing_evidence = False              # a check has failed since the outcome last improved
+        self._edits_without_gain: dict[str, int] = {}
+        self._files_read: set[str] = set()
+        self._evidence_attempted: list[str] = []
 
     def reset(self, start_time: float | None = None) -> None:
         self.start_time = start_time if start_time is not None else time.monotonic()
         self.last_output_time = self.start_time
         self.last_notice_time.clear()
         self.upstream_errors.clear()
-        self.recent_tool_targets.clear()
+        self.recent_ops.clear()
         self.step_count = 0
         self.fired_duration_milestones.clear()
         self.fired_step_milestones.clear()
         self.fired_idle_milestones.clear()
+        self.rabbit_hole_reason = None
+        self.resource_failure_reason = None
+        self._pending_run = None
+        self._results_seen = False
+        self._last_run_ok.clear()
+        self._last_failure_count = None
+        self._settled = None
+        self._seen_states.clear()
+        self._pending_edit = None
+        self._reverts = 0
+        self._failing_evidence = False
+        self._edits_without_gain.clear()
+        self._files_read.clear()
+        self._evidence_attempted = []
 
+    def should_stop_rabbit_hole(self) -> str | None:
+        """Return a non-empty reason when the agent is repeating equivalent work with nothing changing, severe enough to abort."""
+        return self.rabbit_hole_reason
+
+    def should_stop_resource_failure(self) -> str | None:
+        """A reason when the provider keeps failing (overload, rate limits, dropped connections). That is the provider's
+        problem, not a reasoning loop: it goes to model fallback and never counts as the agent's stagnation."""
+        return self.resource_failure_reason
+
+    def stagnation_evidence(self) -> dict[str, Any] | None:
+        """What a stopped rabbit hole looked like: why, and the operations repeated, for the next attempt's handoff."""
+        if not self.rabbit_hole_reason:
+            return None
+        verbs = {"run": "ran", "edit": "edited"}
+        attempted = self._evidence_attempted or list(dict.fromkeys(
+            f"{verbs.get(kind, 'read')} {target}" for kind, target in self.recent_ops
+        ))
+        return {"reason": self.rabbit_hole_reason, "attempted": attempted[-6:]}
+
+    _RESULT_RE = re.compile(r"^(?:(succeeded)|exited\s+(\d+))\s+in\s+[\d.]+\s*m?s\b", re.I)
+    _MUTATING_CMD = re.compile(
+        r"(?:^|[\s;&|])(?:sed\s+-i|perl\s+-pi|git\s+(?:apply|checkout|restore|reset|stash|commit|merge|rebase|cherry-pick)"
+        r"|mv|cp|rm|patch|tee|touch)\b|(?<![0-9&])>>?(?!&)\s*\S"
+    )
+    _FAILURES_RE = re.compile(r"(\d+)\s+failed\b|failures=(\d+)|(\d+)\s+failures?\b", re.I)
+
+    def _progress(self) -> None:
+        """Something changed or got resolved: what was repeated before it no longer counts toward a loop."""
+        self.recent_ops.clear()
+
+    def _changed_workspace(self) -> None:
+        self._progress()
+
+    def _improved(self) -> None:
+        """An outcome got better (a failure resolved, fewer failing tests): the strongest evidence of progress, which
+        also forgives the edits and reverts that came before it."""
+        self._progress()
+        self._failing_evidence = False
+        self._edits_without_gain.clear()
+        self._reverts = 0
+
+    def _flag(self, reason: str, attempted: list[str] | None = None) -> None:
+        if not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = reason
+            self._evidence_attempted = list(attempted or [])
+
+    def _look_at_code(self) -> str | None:
+        if not self._fingerprint:
+            return None
+        try:
+            return self._fingerprint()
+        except Exception:
+            return None
+
+    def _on_edit(self, target: str, current_time: float) -> list[str]:
+        """An edit is not progress by itself: what it did to the code is looked at once the next step starts."""
+        notices = self._settle_edit(current_time)
+        if self._fingerprint and self._settled is None:
+            self._settled = self._look_at_code()   # the state this edit starts from
+            if self._settled:
+                self._seen_states.append(self._settled)
+        self._pending_edit = target
+        if not self._fingerprint:
+            notices += self._settle_edit(current_time)
+        return notices
+
+    def _settle_edit(self, current_time: float) -> list[str]:
+        target, self._pending_edit = self._pending_edit, None
+        if target is None:
+            return []
+        state = "new"
+        if self._fingerprint:
+            now = self._look_at_code()
+            if now is not None:
+                if now == self._settled:
+                    state = "same"      # the edit changed nothing
+                elif now in self._seen_states:
+                    state = "revert"    # the code is back in a state it was already in
+                self._settled = now
+                if now not in self._seen_states:
+                    self._seen_states.append(now)
+                    del self._seen_states[:-32]
+        notices: list[str] = []
+        if state == "new":
+            self._progress()
+        elif state == "same":
+            notices += self._count_op("edit", target, current_time)
+        else:
+            self._reverts += 1
+            notices += self._count_op("edit", target, current_time)
+            if self._reverts >= self.REVERTS:
+                self._flag(f"edit/revert cycle: the code went back to an earlier state {self._reverts}x (latest edit to '{target}')",
+                           [f"edited {target} back to an earlier state"])
+        if state != "same" and self._failing_evidence:
+            count = self._edits_without_gain[target] = self._edits_without_gain.get(target, 0) + 1
+            if count >= self.CHURN_EDITS:
+                self._flag(f"repeated edits to '{target}' ({count}x) without the failing check improving",
+                           [f"edited {target} {count}x while checks kept failing"])
+        return notices
     def _should_notify(self, key: str, cooldown: float = 45.0, now: float | None = None) -> bool:
         current_time = now if now is not None else time.monotonic()
         last = self.last_notice_time.get(key, 0.0)
@@ -3030,6 +4092,8 @@ class LoopTroubleDetector:
             err_type, err_detail = upstream_match
             self.upstream_errors[err_type] = self.upstream_errors.get(err_type, 0) + 1
             count = self.upstream_errors[err_type]
+            if count >= 5 and not self.resource_failure_reason:
+                self.resource_failure_reason = f"repeated upstream API error ({err_type}, {count}x)"
 
             # Notify on 2nd occurrence or if 1st severe error and cooldown permits
             if (count >= 2 or "overloaded" in err_type.lower() or "502" in err_type) and self._should_notify(f"upstream_{err_type}", cooldown=35.0, now=current_time):
@@ -3039,37 +4103,53 @@ class LoopTroubleDetector:
                 )
                 notices.append(notice)
 
-        # 2. Detect Tool Calls & Repetitive Action Loops
+        # 2. How a command ended, and test results: confirmed outcomes, not starts or narration.
+        if (res := self._RESULT_RE.match(clean)) and self._pending_run is not None:
+            self._results_seen = True
+            run, self._pending_run = self._pending_run, None
+            ok = bool(res.group(1))
+            if run["counted"]:
+                pass  # counted when it started, before this stream was known to report results
+            else:
+                notices.extend(self._count_op("run", run["target"], current_time))
+            if ok and self._last_run_ok.get(run["target"]) is False:
+                self._improved()   # it failed before and passes now: a resolved failure
+            elif not ok:
+                self._failing_evidence = True
+            self._last_run_ok[run["target"]] = ok
+            if ok and run["mutates"]:
+                self._changed_workspace()
+            return notices
+        if (m := self._FAILURES_RE.search(clean)):
+            count = int(next(g for g in m.groups() if g is not None))
+            if self._last_failure_count is not None and count < self._last_failure_count:
+                self._improved()   # fewer failing tests than before
+            elif count:
+                self._failing_evidence = True
+            self._last_failure_count = count
+
+        # 3. Detect Tool Calls & Repetitive Action Loops
         step_label = extract_step_from_line(clean)
         if step_label:
             self.step_count += 1
-
-            # Extract target identifier (file or command)
+            notices.extend(self._settle_edit(current_time))   # the previous edit has taken effect by now
             target = self._extract_tool_target(clean, step_label)
             if target:
-                self.recent_tool_targets.append(target)
-                if len(self.recent_tool_targets) > 16:
-                    self.recent_tool_targets.pop(0)
-
-                # Check for repetition of same target (e.g. >= 4 times in recent window)
-                target_occurrences = self.recent_tool_targets.count(target)
-                if target_occurrences >= 4 and self._should_notify(f"loop_target_{target}", cooldown=45.0, now=current_time):
-                    notice = (
-                        f"\033[1;93m⚠️  [Loop Notice] Potential tool loop detected: Repeatedly accessing '{target}' ({target_occurrences} times).\033[0m\n"
-                        f"\033[96m   👉 If the AI agent is looping without making progress, press Ctrl-C to abort and provide guidance or switch models.\033[0m"
-                    )
-                    notices.append(notice)
-
-                # Check for ping-pong alternating pattern (A, B, A, B, A, B)
-                if len(self.recent_tool_targets) >= 6:
-                    r = self.recent_tool_targets[-6:]
-                    if r[0] == r[2] == r[4] and r[1] == r[3] == r[5] and r[0] != r[1]:
-                        if self._should_notify(f"pingpong_{r[0]}_{r[1]}", cooldown=45.0, now=current_time):
-                            notice = (
-                                f"\033[1;93m⚠️  [Loop Notice] Alternating ping-pong loop detected between '{r[0]}' and '{r[1]}'.\033[0m\n"
-                                f"\033[96m   👉 If the agent is cycling between files without resolution, press Ctrl-C to abort.\033[0m"
-                            )
-                            notices.append(notice)
+                if step_label.startswith("Running: "):
+                    self._pending_run = {
+                        "target": target,
+                        "mutates": bool(self._MUTATING_CMD.search(target)),
+                        "counted": not self._results_seen,
+                    }
+                    if not self._results_seen:   # this stream has shown no results: the start is all there is to go on
+                        notices.extend(self._count_op("run", target, current_time))
+                elif self._is_edit(step_label, clean):
+                    notices.extend(self._on_edit(target, current_time))
+                else:
+                    if target not in self._files_read:
+                        self._files_read.add(target)
+                        self._edits_without_gain.clear()   # looking at something new is new evidence
+                    notices.extend(self._count_op("read", target, current_time))
 
             # Check step milestones (15, 25, 40, 60, 80, 100)
             for threshold in [15, 25, 40, 60, 80, 100]:
@@ -3083,6 +4163,54 @@ class LoopTroubleDetector:
                         notices.append(notice)
                         break
 
+        return notices
+
+    @staticmethod
+    def _is_edit(step_label: str, line: str) -> bool:
+        if step_label.startswith(("Editing ", "Writing ")):
+            return True
+        if step_label.startswith(("Reading ", "Compiling ", "Running: ")):
+            return False
+        return bool(re.search(r"\b(?:Edit|Write|Patch|replace_file_content|edit_file|apply_patch)\b", line))
+
+    def _count_op(self, kind: str, target: str, current_time: float) -> list[str]:
+        """Count one completed read or command and say whether it makes a loop. Edits are never counted here: they change
+        the workspace, which is progress of its own."""
+        notices: list[str] = []
+        key = (kind, target)
+        self.recent_ops.append(key)
+        if len(self.recent_ops) > 16:
+            self.recent_ops.pop(0)
+        occurrences = self.recent_ops.count(key)
+        consecutive = 0
+        for op in reversed(self.recent_ops):
+            if op != key:
+                break
+            consecutive += 1
+        if consecutive >= 5 and not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = f"repeated identical tool target '{target}' ({consecutive}x consecutively, nothing changed in between)"
+        elif occurrences >= 7 and not self.rabbit_hole_reason:
+            self.rabbit_hole_reason = f"tool thrashing on '{target}' ({occurrences}x in last 16 calls, nothing changed in between)"
+
+        if occurrences >= 4 and self._should_notify(f"loop_target_{target}", cooldown=45.0, now=current_time):
+            notices.append(
+                f"\033[1;93m⚠️  [Loop Notice] Potential tool loop detected: Repeatedly accessing '{target}' ({occurrences} times).\033[0m\n"
+                f"\033[96m   👉 If the AI agent is looping without making progress, press Ctrl-C to abort and provide guidance or switch models.\033[0m"
+            )
+
+        # Alternating A, B, A, B with nothing changed between them
+        if len(self.recent_ops) >= 6:
+            r = self.recent_ops[-6:]
+            if r[0] == r[2] == r[4] and r[1] == r[3] == r[5] and r[0] != r[1]:
+                if len(self.recent_ops) >= 8:
+                    r8 = self.recent_ops[-8:]
+                    if r8[0] == r8[2] == r8[4] == r8[6] and r8[1] == r8[3] == r8[5] == r8[7] and r8[0] != r8[1] and not self.rabbit_hole_reason:
+                        self.rabbit_hole_reason = f"alternating ping-pong loop between '{r8[0][1]}' and '{r8[1][1]}'"
+                if self._should_notify(f"pingpong_{r[0][1]}_{r[1][1]}", cooldown=45.0, now=current_time):
+                    notices.append(
+                        f"\033[1;93m⚠️  [Loop Notice] Alternating ping-pong loop detected between '{r[0][1]}' and '{r[1][1]}'.\033[0m\n"
+                        f"\033[96m   👉 If the agent is cycling between files without resolution, press Ctrl-C to abort.\033[0m"
+                    )
         return notices
 
     def _match_upstream_error(self, line: str) -> tuple[str, str] | None:
@@ -3295,3 +4423,67 @@ def format_markdown_for_terminal(text: str) -> str:
             formatted_lines.append(f"  {formatted_wl}")
             
     return "\n".join(formatted_lines)
+
+
+_CLARIFICATION_FILLER = frozenset({
+    "none", "null", "nil", "n/a", "na", "no", "nothing",
+    "no clarification needed", "no questions", "no question",
+    "none needed", "not applicable", "false",
+})
+
+_CLARIFICATION_BLOCKING_MARKERS = (
+    "workspace write access",
+    "without write access",
+    "read-only filesystem",
+    "read-only file system",
+    "read-only sandbox",
+    "sandbox prevents",
+    "cannot write to",
+    "permission denied",
+    "missing api key",
+    "invalid api key",
+    "oauth access token has expired",
+    "failed to authenticate",
+    "not logged in",
+    "command not found",
+    "not installed",
+)
+
+_CLARIFICATION_QUESTION_CUES = (
+    "please confirm",
+    "please clarify",
+    "please specify",
+    "please choose",
+    "please provide",
+    "should i ",
+    "should we ",
+    "would you like",
+    "do you want",
+    "do you prefer",
+    "need your input",
+    "let me know",
+)
+
+
+def classify_clarification(raw: Any) -> tuple[str, str]:
+    """Categorize a model's `clarification_needed` string into ('ignore' | 'blocking' | 'question', text).
+
+    - 'ignore': empty, filler ('none', 'N/A'), or advisory note without an actual question -> keep going.
+    - 'blocking': environment/sandbox/auth/tool blocker -> fail with RuntimeError instead of asking the user.
+    - 'question': real question or decision request for the user -> pause and prompt.
+    """
+    if not isinstance(raw, str):
+        text = str(raw).strip() if raw is not None and raw is not False else ""
+    else:
+        text = raw.strip()
+    if not text:
+        return "ignore", ""
+    low = text.lower()
+    normalized = low.rstrip(".! ")
+    if normalized in _CLARIFICATION_FILLER:
+        return "ignore", ""
+    if any(marker in low for marker in _CLARIFICATION_BLOCKING_MARKERS):
+        return "blocking", text
+    if "?" in text or re.search(r"\bwhich\b", low) or any(cue in low for cue in _CLARIFICATION_QUESTION_CUES):
+        return "question", text
+    return "ignore", text
