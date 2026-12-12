@@ -216,6 +216,50 @@
         <div class="list">${rows}</div>${renderCombine(plan.combine, act)}</div></section>`;
   }
 
-  root.FeaturePlan = {renderBreakdownInfo, renderQuestions, guessSection, renderSuggested, renderApproved, renderBuilt, renderDeclined, renderJiraImport, techniqueSelect, jiraLink,
+  // The product roadmap: only for a product planned as milestones (a complex or large one). What is under way and what comes
+  // straight after show in full; later milestones stay one line (name, outcome, what they wait for), so the whole product
+  // isn't planned in detail before it has to be. Everything shown (blockers, open decisions, the next action) is worked out
+  // on the computer (milestones.annotate); this only draws it. `owner` is who may record a demonstration or set a failure aside.
+  const MILESTONE_STATE = {waiting: ["Waiting", "muted"], planned: ["Planned", "muted"], "in-progress": ["In progress", "working"],
+    "ready-to-demonstrate": ["Ready to show", "attention"], complete: ["Complete", "done"]};
+  const ROADMAP_GROUPS = [["current", "Now"], ["upcoming", "Next"], ["future", "Later"], ["complete", "Done"]];
+
+  function renderMilestone(m, owner) {
+    const [label, tone] = MILESTONE_STATE[m.status] || [m.status, "muted"];
+    const pill = `<span class="pill ${tone}">${escapeHtml(label)}</span>`;
+    const id = escapeHtml(m.id);
+    if (m.focus === "future") {
+      return `<div class="item" data-milestone="${id}"><div class="main-col"><div class="title">${escapeHtml(m.name)}</div>
+        <div class="meta">${escapeHtml(m.outcome)}</div>${m.next_action ? `<div class="meta">${escapeHtml(m.next_action)}</div>` : ""}</div>${pill}</div>`;
+    }
+    const epics = m.epics_detail?.length ? `<ul class="feature-stories">${m.epics_detail.map((e) =>
+      `<li>${escapeHtml(e.name)} <span class="muted">${e.state === "complete" ? "complete" : e.state === "in-progress" ? "in progress" : "not started"}</span></li>`).join("")}</ul>` : "";
+    const criteria = m.acceptance_criteria?.length ? `<details class="advanced"><summary>Acceptance criteria</summary>${storiesList(m.acceptance_criteria)}</details>` : "";
+    const stuck = (m.blockers || []).map((b) => `<div class="notice warn row gap-12 wrap"><span>${escapeHtml(b.name)}: ${escapeHtml(b.why)}</span>${
+      owner ? `<button type="button" class="btn small" data-ms-waive="${escapeHtml(b.feature)}">Set aside…</button>` : ""}</div>`).join("");
+    const asks = (m.decisions || []).length ? `<div class="meta">Waiting for a decision: ${m.decisions.map(escapeHtml).join("; ")}</div>` : "";
+    const shown = m.demonstrated ? `<div class="meta">${m.demonstration_stale ? "Shown before, but an epic was reopened since: show it again. " : "Shown: "}${escapeHtml(m.demonstrated.evidence)}</div>` : "";
+    const better = (m.improvements || []).length ? `<details class="advanced"><summary>Optional improvements (${m.improvements.length})</summary>${storiesList(m.improvements)}<p class="muted">These don't hold the milestone back.</p></details>` : "";
+    const actions = !owner ? "" : m.status === "ready-to-demonstrate" ? `<button type="button" class="btn small" data-ms-demonstrate="${id}">Show it…</button>`
+      : `<button type="button" class="btn small ghost" data-ms-improve="${id}">Note an improvement…</button>`;
+    return `<div class="item" data-milestone="${id}"><div class="main-col"><div class="title">${escapeHtml(m.name)}</div>
+      <div class="meta">${escapeHtml(m.outcome)}</div>
+      <div class="meta">${m.epics_done}/${m.epics_total} epics complete</div>${epics}${criteria}${stuck}${asks}${shown}
+      ${m.next_action ? `<div class="meta"><strong>Next:</strong> ${escapeHtml(m.next_action)}</div>` : m.stop ? `<div class="meta">Done. More work on it is optional.</div>` : ""}${better}</div>
+      <div class="row gap-12">${pill}${actions}</div></div>`;
+  }
+
+  function renderRoadmap(milestones, {owner = true} = {}) {
+    if (!milestones?.length) return "";
+    const done = milestones.filter((m) => m.status === "complete").length;
+    const groups = ROADMAP_GROUPS.map(([focus, title]) => {
+      const mine = milestones.filter((m) => m.focus === focus).sort((a, b) => a.layer - b.layer);
+      return mine.length ? `<div class="feature-proposal-layer"><div class="tc-area-h">${title}</div><div class="list">${mine.map((m) => renderMilestone(m, owner)).join("")}</div></div>` : "";
+    }).join("");
+    return `<section class="card mb-16" id="roadmap"><div class="card-h"><h2>Product roadmap</h2><span class="count">${done}/${milestones.length}</span></div>
+      <div class="card-b stack">${groups}</div></section>`;
+  }
+
+  root.FeaturePlan = {renderRoadmap, renderBreakdownInfo, renderQuestions, guessSection, renderSuggested, renderApproved, renderBuilt, renderDeclined, renderJiraImport, techniqueSelect, jiraLink,
     requirementsList, renderStartForm, chosenFeatures, renderRun, renderCombine};
 })(typeof globalThis !== "undefined" ? globalThis : window);

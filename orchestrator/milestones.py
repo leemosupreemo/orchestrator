@@ -259,7 +259,7 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
         else:
             status = "planned"
         out[m["id"]] = {**m, "status": status, "epics_detail": epics, "epics_total": total, "epics_done": done,
-                        "waiting_on": waiting, "layer": layer.get(m["id"], 0),
+                        "waiting_on": waiting, "waiting_on_names": [by_id[d]["name"] for d in waiting], "layer": layer.get(m["id"], 0),
                         # An epic reopened since the outcome was shown: it has to be shown again.
                         "demonstration_stale": bool(demonstrated and not all_done), "improvements": list(m.get("improvements") or []),
                         # Complete means stop: what is noted in `improvements` is optional.
@@ -272,6 +272,38 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
         r["focus"] = ("complete" if r["status"] == "complete" else "current" if r["status"] != "waiting"
                       else "upcoming" if r["waiting_on"] and all(d in now for d in r["waiting_on"]) else "future")
     return rows
+
+
+def annotate(rows: list[dict[str, Any]], holds: dict[str, list[str]] | None = None,
+             blockers: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """What each milestone row needs from the person, for the roadmap screen (slice 6): the decisions its epics wait for (`holds`:
+    feature id -> decisions, `decisions.holds`), the epics a failed combined check keeps open (`blockers`: feature id -> why,
+    `features.integration_blocker`), and `next_action`, the one thing to do next. All of it is worked out here, so the page only shows it."""
+    holds, blockers = holds or {}, blockers or {}
+    out = []
+    for r in rows:
+        ids = [e["id"] for e in r["epics_detail"]]
+        questions = list(dict.fromkeys(q for e in ids for q in holds.get(e, [])))
+        stuck = [{"feature": e["id"], "name": e["name"], "why": blockers[e["id"]]} for e in r["epics_detail"] if blockers.get(e["id"])]
+        open_epics = [e["name"] for e in r["epics_detail"] if e["state"] != "complete"]
+        if r["status"] == "complete":
+            action = ""
+        elif stuck:
+            action = f"Fix {stuck[0]['name']}: its jobs don't work together."
+        elif questions:
+            action = f"Answer: {questions[0]}"
+        elif r["status"] == "ready-to-demonstrate":
+            action = "Show the outcome and record the evidence."
+        elif r["status"] == "waiting":
+            action = "Waiting for " + ", ".join(f'"{n}"' for n in r["waiting_on_names"]) + "."
+        elif not ids:
+            action = "Add the epics this milestone needs."
+        elif r["status"] == "planned":
+            action = f"Start {open_epics[0]}."
+        else:
+            action = "Finish " + ", ".join(open_epics[:3]) + ("…" if len(open_epics) > 3 else "") + "."
+        out.append({**r, "decisions": questions, "blockers": stuck, "next_action": action})
+    return out
 
 
 def sync_roadmap(runtime: Path, roadmap: dict[str, Any] | None, epics: list[dict[str, Any]]) -> list[dict[str, Any]]:

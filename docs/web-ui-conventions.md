@@ -49,6 +49,8 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - One way to attach: **Attach…** asks what it is, then where it comes from (a connected app, a link, a file, pasted
   text). Attaching never starts a run.
 
+- **The roadmap follows the scope** (`FeaturePlan.renderRoadmap`): it appears only for a product planned as milestones, above the Epics section. Now and Next show in full (progress, criteria, blockers, decisions, one **Next:** line); Later is one line each, so nothing far off is planned in detail early. The computer works out what is blocked and what to do next (`milestones.annotate`); the page never decides. Its buttons are small and secondary, since the page's one primary action belongs to the plan.
+
 - **Verification reads in one card** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`): **Verified**,
   **Checking**, **Tests failed**, **Verification incomplete / blocked / outdated** or **Decision needed**. It says what was verified,
   what remains uncertain and what to do next, with one recovery button when a person must act (primary only when the hero has none).

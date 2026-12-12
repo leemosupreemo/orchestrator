@@ -14573,7 +14573,7 @@ function epicsSection(initial, { onPrdChanged }) {
     return `<section class="card mb-16" id="epic-jira"><div class="card-h">${jiraHeading}<span class="muted">${esc(j.site)}</span></div><div class="card-b stack">${body}</div></section>`;
   };
 
-  const body = () => `${breakdownCard()}${ov.prd_filled ? FeaturePlan.renderQuestions(ov.breakdown) : ""}${FeaturePlan.renderSuggested(ov.epics, ov.breakdown)}
+  const body = () => `${FeaturePlan.renderRoadmap(ov.milestones, { owner })}${breakdownCard()}${ov.prd_filled ? FeaturePlan.renderQuestions(ov.breakdown) : ""}${FeaturePlan.renderSuggested(ov.epics, ov.breakdown)}
     ${FeaturePlan.renderRun(plan, { act })}
     ${FeaturePlan.renderApproved(ov.epics, { act, jiraConnected: ov.jira?.connected && owner && !!ov.jira.project, canBuild: owner && !building() })}
     ${FeaturePlan.renderBuilt(ov.epics)}${FeaturePlan.renderDeclined(ov.epics)}${jiraCard()}`;
@@ -14666,8 +14666,34 @@ function epicsSection(initial, { onPrdChanged }) {
     } catch (e) { failed(e); }
   };
 
+  // The roadmap's actions (milestones.py, features.waive_integration). The computer decides whether each is allowed and says why not.
+  const takeMilestones = (data, message) => { ov = { ...ov, milestones: data.milestones }; if (message) toast(message); redraw(); };
+  const textArea = (name, label, hint) => `<label class="field"><span>${label}</span><textarea name="${name}" rows="4"></textarea>${hint ? `<small class="hint-text">${hint}</small>` : ""}</label>`;
+  const lines = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const milestoneAction = async (event) => {
+    const t = event.target;
+    const show = t.closest("[data-ms-demonstrate]"), improve = t.closest("[data-ms-improve]"), waive = t.closest("[data-ms-waive]");
+    try {
+      if (show) {
+        const v = await formDialog("Show this milestone", `<p class="muted">Say how you saw the outcome working, such as what you ran and what happened. Without that it can't be marked complete.</p>${
+          textArea("evidence", "What you saw")}${textArea("improvements", "Optional improvements", "One per line. They don't hold the milestone back.")}`, "Mark complete");
+        if (v) takeMilestones(await api(`milestones/${encodeURIComponent(show.dataset.msDemonstrate)}/demonstrate`, { method: "POST", body: { evidence: v.evidence, improvements: lines(v.improvements) } }), "Milestone complete");
+      } else if (improve) {
+        const v = await formDialog("Note an improvement", textArea("improvements", "What would make it better", "One per line. It is kept apart and never holds the milestone back."), "Save");
+        if (v) takeMilestones(await api(`milestones/${encodeURIComponent(improve.dataset.msImprove)}/improvements`, { method: "POST", body: { improvements: lines(v.improvements) } }), "Noted");
+      } else if (waive) {
+        const v = await formDialog("Set this failure aside", `<p class="muted">Use this only when the failure isn't about this epic, such as a test of something else that was already failing. It covers this check only; the next failing check blocks again.</p>${
+          textArea("reason", "Why it is unrelated")}`, "Set aside");
+        if (!v) return;
+        await api(`features/${encodeURIComponent(waive.dataset.msWaive)}/integration-waiver`, { method: "POST", body: { reason: v.reason } });
+        takeMilestones(await api("milestones"), "Set aside, with your reason");
+      }
+    } catch (e) { failed(e); }
+  };
+
   const onClick = async (event) => {
     const t = event.target;
+    if (t.closest("[data-ms-demonstrate], [data-ms-improve], [data-ms-waive]")) return milestoneAction(event);
     if (t.closest("#epic-build-plan")) return buildPlan();
     const planBtn = t.closest("[data-plan-action]");
     if (planBtn) return planAction(planBtn.dataset.planAction);

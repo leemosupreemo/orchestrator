@@ -2660,8 +2660,11 @@ def features_overview(root: Path) -> dict[str, Any]:
 def milestones_overview(root: Path) -> dict[str, Any]:
     """Every milestone with its derived status and progress (`milestones.rollup`): what is under way, what is next, what is further off."""
     runtime = runtime_dir(root)
-    return {"milestones": milestone_store.rollup(milestone_store.load(runtime), feature_store.load(runtime),
-                                                 list_jobs(root) + archived_feature_jobs(root))}
+    features = feature_store.load(runtime)
+    rows = milestone_store.rollup(milestone_store.load(runtime), features, list_jobs(root) + archived_feature_jobs(root))
+    holds = decision_store.holds(decision_store.load(decision_store.runtime_for(root)), [f["id"] for f in features])
+    blockers = {f["id"]: why for f in features if (why := feature_store.integration_blocker(runtime, f))}
+    return {"milestones": milestone_store.annotate(rows, holds, blockers)}
 
 
 def combine_view(root: Path, jobs: list[dict[str, Any]], feature_ids: set[str], key: str, base: str) -> dict[str, Any]:
@@ -2694,6 +2697,7 @@ def epics_overview(root: Path) -> dict[str, Any]:
     site = re.sub(r"^https?://", "", str(jira.get("site") or "")).strip("/")
     prd_text = prd_doc.Prd(root, runtime).read() or ""
     return {"epics": epics, "breakdown": data["breakdown"], "prd_filled": prd_doc.is_filled_doc(prd_text),
+            "milestones": milestones_overview(root)["milestones"],
             "jira": {"connected": bool(jira), "site": site, "project": jira.get("project", "")}}
 
 
