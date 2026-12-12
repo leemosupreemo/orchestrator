@@ -44,6 +44,36 @@ When the build or tests fail, or the worker raises, the job ends up in one of th
 | Another job is using the project folder | `waiting_for` (`folder_lock`) | Waiting | Starts by itself |
 | Continued on another computer | `moved_to` | Last worked on <computer> | Opening it automatically brings it to the local machine when the other computer is online and idle; offline copies warn before continuing here |
 
+### Recovering from a run's page
+
+A run's page is a record of one attempt, and the job's state is the only authority on what to do next. The run page
+(`runRecovery` in `orchestrator/web/static/app.js`) turns a finished run and its job into one `kind`, and offers a mutating
+action for only two of them:
+
+| `kind` | When | What the page offers |
+|---|---|---|
+| `standalone` | no job, or the run is still running | A run with no job keeps **Run again** (the rerun icon). |
+| `unknown` | the job could not be read | Nothing that changes the job. |
+| `moved` | the job is on another computer (`moved_to`) | **Open job on that computer**. |
+| `completed` | the job is completed or archived | **View job**. |
+| `active` | another run of the job is working | **View active run** and **View job**. |
+| `superseded` | a newer run of the job exists and this run is on record | **View job**. |
+| `next` | the job's `state.next` has an action | The job's own next step (**Fix issues**, **Resume job**, **Approve**…) and the **Job settings** switches. |
+| `none` | otherwise (the job has no next step to offer) | **View job**, and the **Job settings** switches. |
+
+Two things keep it honest. The page re-reads the job about every 10 seconds on a finished run and redraws only when
+something that matters changed, so the outcome and the action come from the same copy. And the server doesn't trust the
+page: an action started from a run page carries `recovery_of: <run id>`, and `job_runs.stale_recovery` refuses it with a
+409 when the job is completed or archived ("This job is already complete.") or has had a newer non-side run ("This run is
+out of date: the job has had a newer run since. Open the job to see what to do now."). A run that isn't on record can't
+be judged and is allowed. A recovery that does start stores `recovery_of_run_id` in its run record, so a run's history
+shows which attempt it picked up.
+
+The card's wording follows the same split: **what happened** (this run only; "Stopped by you" when you stopped it, "Run
+interrupted" for a usage limit or an unexpected end, "Connection lost", "Build failed" / "Tests failed" only for real
+failures), then **Job now** (from the job's state label and reason), then collapsed error details. Older runs use neutral
+styling, never the red or amber of a live problem. A run is never called "Job complete".
+
 ### How a fix runs
 
 1. **Start.** The web app's **Run fix** button posts the existing `debug` action directly. `build_debug` starts `debug_job.py --manual` with the job file and any feedback or log references. Explicitly resuming a paused job or supplying new feedback/logs clears `debug_pause_reason` and records `debug_convergence_reset_at` so `analyze_debug_loop_convergence` starts a fresh convergence window instead of immediately re-pausing on prior history. The status box shows the recorded failure, and the inline **Tell the AI what to change** form can add feedback. With device logging configured, a direct click requests `cloud:latest`. The inline form can include or omit it. Design and Tests jobs hand feedback to their specialized worker and skip the separate diagnosis pass.
@@ -364,6 +394,9 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Blockers: detection, clearing, grouping, auto-resume, job page | `tests/test_blockers.py` |
 | Question blockers and their fixes | `tests/test_question_blockers.py` |
 | Tests passed, not committed; no fix offered for an old error | `tests/test_passed_uncommitted.py` |
+| Run-page recovery: stale and older runs refused (409), `recovery_of_run_id` recorded | `tests/test_run_recovery.py` |
+| Run-page recovery kinds, outcome wording, periodic job refresh, card layout and "Fix issues" | `tests/test_run_page_recovery.py` |
+| Shared **Job settings** (YOLO, Free AI only) on the job and run pages | `tests/test_job_yolo_switch.py` |
 | Git lock recovery in the commit step | `tests/test_worker_run.py` (`test_committing_finished_work_clears_a_leftover_git_lock_and_retries`) |
 | Snapshot contents and sending on change | `tests/test_snapshot_sync.py` |
 | Backup push (in throwaway repositories), job ownership, moves from the heartbeat, record restore | `tests/test_job_ownership.py` |

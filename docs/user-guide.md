@@ -396,7 +396,7 @@ On **Manage AI tools**, **Connect** shows a guided checklist for Claude, Codex, 
 
 **YOLO on a job.** Every job that can still run shows a **YOLO** switch at the top of its page, on or off, with a line saying what that means for this job. Turn it on to let the job build on without stopping for review or confirmations, or off to have it stop for your review and decisions again. A change applies from the job's next step: it doesn't start, stop or answer anything by itself (use **YOLO all** on Home for every job in progress). The switch is hidden once a job is finished or archived, and greyed out, with the reason, on a job kept on another computer or for a member.
 
-The same **YOLO** switch, with a **Free** switch beside it (free AI only, for this job), is on the card showing a job's run. Both are greyed out while that run is going, since a change only applies from the job's next step, and come back when it stops or finishes. **Free** is shown on, and can't be changed there, when the whole project uses free AI only.
+The **Job settings** group, **YOLO** and **Free AI only** (free AI only, for this job), is one control with the same wording and help on the job page and on the card showing a job's run. On a run it is greyed out while that run is going, since a change only applies from the job's next step, and comes back when it stops. It is hidden on a run the job has moved past. **Free AI only** is shown on, and can't be changed there, when the whole project uses free AI only.
 
 **Where the tasks stand.** Above a job's task list, one line says how far it is: "2 of 5 tasks complete", how many are running (and on how many computers), queued for a free slot, or waiting. Each task says where it stands: **In progress**, **Queued**, **Waiting for Task 2** (it starts once that one is done), or **Waiting: …** when it needs something outside the job, such as source assets you have to supply. A task that waits is never dropped to make the job look finished: the job stays unfinished until every requirement is met. A task's Details list the requirements it is assigned. When tasks run side by side, the runs under **Job history** are each task's own; the job's state is its controlling run's.
 
@@ -567,6 +567,26 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 - **The job's stages show its runs.** The stage a run is working on says so ("Fix attempt 2 running"), a stage that took several runs shows how many, and the hero says which step the run is on. If a run fails before it can update the job, the job page says so and links to that run's log. When a job stops automatically (e.g. disk space, sign-in, or blocker), the status card focuses strictly on the stop reason and recovery action, while unanswered questions auto-expand in the **Questions** card with `Blocking` / `Non-blocking` labels and header flags (`blocking`, `non-blocking`, `auto-answered`).
 - **On a run's page**, the line under the title says which job it belongs to and where it sits ("Run 3 of 5 of the job …", or "The only run of the job …"), with links to the runs before and after it. Back returns to the job.
 - Runs are remembered after they end and after Orchestrator restarts, so a job keeps its full list.
+
+**What a finished run's page says.** The run explains what happened to that attempt. The job says what happens next.
+A finished run's card has three parts, in this order:
+
+1. **What happened.** The outcome of this run only, and it stays true however the job moves on: **Run completed**,
+   **Stopped by you**, **Run interrupted** (a usage limit, or an unexpected end; when no reason was recorded it says
+   "Why it ended isn't recorded"), **Connection lost**, **Build failed**, **Tests failed**, **Verification blocked** or
+   **Decision needed**. **Failed** is kept for a build or tests that really failed. "Completed work is saved" appears
+   only when the run recorded that it was.
+2. **Job now.** The job's current state and the reason, read from the job, so an old run never claims the job is
+   still stuck. **Job complete** is shown only when the job itself is complete, never from a run's exit code.
+3. **Error details.** The technical text, collapsed.
+
+Below that the card lists the run's facts (**Machine**, **Model**, **Elapsed**), then one **Job settings** group, then one
+button at the bottom (right-aligned on a computer, full width on a phone). The button is the job's own next step, such as
+**Fix issues**, **Resume job** or **Approve**. It is offered only on the run the job is on now, so an older run never
+offers it. An older run of a job that has moved on shows **View job**, **View active run** or **Open job on that
+computer** instead. **Job settings** and the button are hidden on an older run, on a finished job, on a
+job kept on another computer and while the job can't be read. A run that belongs to no job still offers **Run again**.
+The page re-reads the job about every 10 seconds, so the outcome, the settings and the button always match.
 
 ### The job page
 
@@ -1309,6 +1329,9 @@ The one thing no design can fix: work done while a computer was cut off reaches 
 - **One run at a time.** A job is worked on by one run at a time. If you press Continue, Approve, Revise or Answer while it is, you are told which run has it and nothing is started or changed. Wait for it to finish or stop it first. Discarding or deleting a job is always allowed.
 - **Stop and Continue.** Stopping ends the run and everything it started. What was finished and committed stays; the tasks that were still being built are built again from the start, in fresh copies, so half-finished edits are never carried over. Continue right after Stop is safe.
 - **If the app or the computer crashes.** Nothing the run started carries on without it: its task workers and AI calls end with it. Work already committed is kept. When you continue the job, only the unfinished tasks are built, once.
+- **Recovering from a run's page.** A button on a run's page acts on the job, not on that run, so the server checks
+  it. If the job has finished, or a newer run has taken over, the request is refused ("This job is already complete." or "This run is out of date: the job has had a newer run since.
+  Open the job to see what to do now.") and nothing starts. A started recovery records which run it came from.
 - **Continue here on another computer.** The job moves only if the computer that had it has not been working on it recently. If it has, you are told which computer and roughly how many minutes to wait; nothing is moved. If it is switched off or has lost its connection, wait for that time to pass and try again. A computer that was cut off and comes back cannot change the job or add results to it afterwards, but it may have kept working until it noticed; Orchestrator treats a computer that has gone quiet as probably gone, not as confirmed stopped. When the record of who has a job is damaged, the job is not started or moved, and you are told how to clear it.
 
 ### Job page
