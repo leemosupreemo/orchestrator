@@ -1,0 +1,252 @@
+"""Milestones: an optional measurable product outcome above epics (adaptive product planning, slice 2;
+docs/superpowers/specs/2026-12-12-adaptive-product-planning-audit.md).
+
+A milestone is the one new record of the product hierarchy. Epics are the existing features (`features.py`, which already has
+dependencies, build order and a plan run), jobs hang off features as before, and a job with no feature is a standalone job that
+milestones never touch. A product with no milestones behaves exactly as it did.
+
+A milestone has a stable id, an outcome, acceptance criteria, the epics it needs (`epics`: feature ids) and the milestones it
+needs first (`depends_on`). Its status is never set by hand, it is derived (`rollup`) from the epics and from evidence:
+
+    waiting               a milestone it depends on is not complete (its epics are not started: `gates`)
+    planned               nothing of it has started, or it has no epics yet
+    in-progress           an epic is under way or done
+    ready-to-demonstrate  every epic is complete; the outcome has not been shown yet
+    complete              every epic is complete AND the outcome was demonstrated with evidence (`record_demonstration`)
+
+Every epic complete is never enough: a milestone is complete only on a recorded demonstration, and one whose epic is reopened
+afterwards is no longer complete. Stored in `<runtime>/milestones.json`, written whole and under a lock (`private_files`).
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from orchestrator import features as feature_store
+from orchestrator import private_files
+
+STATUSES = ("waiting", "planned", "in-progress", "ready-to-demonstrate", "complete")
+MAX_CRITERIA = 10
+
+
+class MilestoneError(ValueError):
+    pass
+
+
+def store_path(runtime: Path) -> Path:
+    return runtime / "milestones.json"
+
+
+def load(runtime: Path) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(store_path(runtime).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return [m for m in data.get("milestones", []) if isinstance(m, dict) and m.get("id")] if isinstance(data, dict) else []
+
+
+def _change(runtime: Path, mutate) -> Any:
+    """Apply `mutate(milestones)` to the stored list under the file lock and save what it leaves; returns its answer."""
+    answer: list[Any] = []
+
+    def apply(data: dict[str, Any]) -> dict[str, Any]:
+        items = [m for m in data.get("milestones", []) if isinstance(m, dict) and m.get("id")]
+        answer.append(mutate(items))
+        return {"milestones": items}
+
+    private_files.update_json(store_path(runtime), apply)
+    return answer[0]
+
+
+def get(milestones: list[dict[str, Any]], milestone_id: str) -> dict[str, Any]:
+    for m in milestones:
+        if m["id"] == milestone_id:
+            return m
+    raise MilestoneError(f"No milestone named {milestone_id}")
+
+
+def _text(raw: Any, limit: int) -> str:
+    return " ".join(str(raw or "").split())[:limit]
+
+
+def _criteria(raw: Any) -> list[str]:
+    items = raw.splitlines() if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return list(dict.fromkeys(c for c in (_text(i, 300) for i in items) if c))[:MAX_CRITERIA]
+
+
+def _ids(raw: Any) -> list[str]:
+    items = raw.splitlines() if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return list(dict.fromkeys(i for i in (str(x).strip() for x in items) if i))
+
+
+def _epics(raw: Any, features: list[dict[str, Any]]) -> list[str]:
+    known = {f["id"] for f in features}
+    out = _ids(raw)
+    unknown = [e for e in out if e not in known]
+    if unknown:
+        raise MilestoneError(f"Unknown epic: {unknown[0]}")
+    return out
+
+
+def _deps(raw: Any, milestones: list[dict[str, Any]], self_id: str | None) -> list[str]:
+    known = {m["id"] for m in milestones}
+    out = _ids(raw)
+    for d in out:
+        if d == self_id:
+            raise MilestoneError("A milestone can't depend on itself")
+        if d not in known:
+            raise MilestoneError(f"Unknown milestone: {d}")
+    return out
+
+
+def create(runtime: Path, name: str, outcome: str, acceptance_criteria: Any, epics: Any = None, depends_on: Any = None) -> dict[str, Any]:
+    """A new milestone. It needs a name, the outcome it demonstrates and at least one acceptance criterion."""
+    name, outcome, criteria = _text(name, 80), _text(outcome, 400), _criteria(acceptance_criteria)
+    if not name:
+        raise MilestoneError("A milestone needs a name")
+    if not outcome:
+        raise MilestoneError("A milestone needs the outcome it demonstrates")
+    if not criteria:
+        raise MilestoneError("A milestone needs at least one acceptance criterion")
+    chosen = _epics(epics, feature_store.load(runtime))
+
+    def add(items: list[dict[str, Any]]) -> dict[str, Any]:
+        taken = {m["id"] for m in items}
+        base = feature_store._slug(name) or "milestone"
+        mid, n = base, 2
+        while mid in taken:
+            mid, n = f"{base}-{n}", n + 1
+        milestone = {"id": mid, "name": name, "outcome": outcome, "acceptance_criteria": criteria, "epics": chosen,
+                     "depends_on": _deps(depends_on, items, None), "created": time.time(), "demonstrated": None}
+        items.append(milestone)
+        return milestone
+
+    return _change(runtime, add)
+
+
+def update(runtime: Path, milestone_id: str, **fields: Any) -> dict[str, Any]:
+    """Change a milestone's definition. Its status is derived, so there is nothing to set it to; a changed outcome, criteria or epic
+    set takes back a demonstration (what was shown is no longer what was agreed)."""
+    features = feature_store.load(runtime)
+
+    def edit(items: list[dict[str, Any]]) -> dict[str, Any]:
+        m = get(items, milestone_id)
+        before = (m["outcome"], m["acceptance_criteria"], m["epics"])
+        if "name" in fields:
+            if not _text(fields["name"], 80):
+                raise MilestoneError("A milestone needs a name")
+            m["name"] = _text(fields["name"], 80)
+        if "outcome" in fields:
+            if not _text(fields["outcome"], 400):
+                raise MilestoneError("A milestone needs the outcome it demonstrates")
+            m["outcome"] = _text(fields["outcome"], 400)
+        if "acceptance_criteria" in fields:
+            if not _criteria(fields["acceptance_criteria"]):
+                raise MilestoneError("A milestone needs at least one acceptance criterion")
+            m["acceptance_criteria"] = _criteria(fields["acceptance_criteria"])
+        if "epics" in fields:
+            m["epics"] = _epics(fields["epics"], features)
+        if "depends_on" in fields:
+            deps = _deps(fields["depends_on"], items, milestone_id)
+            if feature_store.would_cycle(items, milestone_id, deps):
+                raise MilestoneError("That would make milestones depend on each other in a circle")
+            m["depends_on"] = deps
+        if (m["outcome"], m["acceptance_criteria"], m["epics"]) != before:
+            m["demonstrated"] = None
+        return m
+
+    return _change(runtime, edit)
+
+
+def delete(runtime: Path, milestone_id: str) -> None:
+    """Remove a milestone; the ones that waited on it no longer do. The epics and their jobs are untouched."""
+    def drop(items: list[dict[str, Any]]) -> None:
+        get(items, milestone_id)
+        items[:] = [m for m in items if m["id"] != milestone_id]
+        for m in items:
+            m["depends_on"] = [d for d in m.get("depends_on") or [] if d != milestone_id]
+
+    _change(runtime, drop)
+
+
+def record_demonstration(runtime: Path, milestone_id: str, evidence: str, by: str = "you") -> dict[str, Any]:
+    """Record that the milestone's outcome was shown. Refused without evidence, and while an epic is not complete: this is the
+    only way a milestone becomes complete."""
+    evidence = _text(evidence, 2000)
+    if not evidence:
+        raise MilestoneError("A demonstration needs the evidence that the outcome was shown")
+    features = {f["id"]: f for f in feature_store.load(runtime)}
+
+    def show(items: list[dict[str, Any]]) -> dict[str, Any]:
+        m = get(items, milestone_id)
+        open_epics = [e for e in m["epics"] if e in features and features[e].get("status") != "complete"]
+        if not [e for e in m["epics"] if e in features]:
+            raise MilestoneError("This milestone has no epics to demonstrate yet")
+        if open_epics:
+            raise MilestoneError(f"Not every epic is complete yet: {features[open_epics[0]]['name']}")
+        m["demonstrated"] = {"at": time.time(), "by": _text(by, 80), "evidence": evidence, "epics": list(m["epics"])}
+        return m
+
+    return _change(runtime, show)
+
+
+def _epic_state(row: dict[str, Any]) -> str:
+    """An epic is complete as `features` says, under way when it or any of its jobs has started, else planned."""
+    if row.get("status") == "complete":
+        return "complete"
+    return "in-progress" if row.get("status") == "in-progress" or row.get("jobs_total") else "planned"
+
+
+def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], jobs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Each milestone with its derived status and progress. `jobs` are web job summaries (`feature`, `state`), as `features.rollup`
+    takes them; without them an epic counts as under way when its status says so. An epic deleted since is ignored."""
+    counts = {f["id"]: f for f in feature_store.rollup(features, jobs or [])}
+    layer = feature_store.layers([{"id": m["id"], "depends_on": m.get("depends_on") or []} for m in milestones])
+    by_id = {m["id"]: m for m in milestones}
+    out: dict[str, dict[str, Any]] = {}
+    visiting: set[str] = set()
+
+    def settle(m: dict[str, Any]) -> dict[str, Any]:
+        if m["id"] in out:
+            return out[m["id"]]
+        visiting.add(m["id"])  # a hand-edited circle: a milestone doesn't wait on one that is waiting on it
+        epics = [{"id": e, "name": counts[e]["name"], "state": _epic_state(counts[e])} for e in m.get("epics") or [] if e in counts]
+        total, done = len(epics), sum(1 for e in epics if e["state"] == "complete")
+        waiting = [d for d in m.get("depends_on") or []
+                   if d in by_id and d not in visiting and settle(by_id[d])["status"] != "complete"]
+        visiting.discard(m["id"])
+        demonstrated = m.get("demonstrated") if isinstance(m.get("demonstrated"), dict) else None
+        all_done = bool(total) and done == total
+        if waiting:
+            status = "waiting"
+        elif all_done and demonstrated:
+            status = "complete"
+        elif all_done:
+            status = "ready-to-demonstrate"
+        elif any(e["state"] != "planned" for e in epics):
+            status = "in-progress"
+        else:
+            status = "planned"
+        out[m["id"]] = {**m, "status": status, "epics_detail": epics, "epics_total": total, "epics_done": done,
+                        "waiting_on": waiting, "layer": layer.get(m["id"], 0),
+                        # An epic reopened since the outcome was shown: it has to be shown again.
+                        "demonstration_stale": bool(demonstrated and not all_done)}
+        return out[m["id"]]
+
+    return [settle(m) for m in milestones]
+
+
+def gates(milestones: list[dict[str, Any]], features: list[dict[str, Any]], jobs: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
+    """Feature id -> names of the milestones that stop it from being started yet: those whose own milestone waits on an incomplete
+    one. A feature in no milestone is never gated, and one in several is gated while any of them waits."""
+    names = {m["id"]: m["name"] for m in milestones}
+    blocked: dict[str, list[str]] = {}
+    for m in rollup(milestones, features, jobs):
+        if m["status"] != "waiting":
+            continue
+        for epic in m.get("epics") or []:
+            blocked.setdefault(epic, [])
+            blocked[epic] += [names[d] for d in m["waiting_on"] if names[d] not in blocked[epic]]
+    return blocked

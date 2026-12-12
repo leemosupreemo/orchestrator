@@ -79,6 +79,16 @@ The New job page takes one request and adds structure only when it helps (adapti
    `scope_level` (`{level, from, reason}`); the level itself is always read from `job["intake"]`. A request with no reading is
    planned exactly as before. Tests: `tests/test_scope_level.py`.
 
+7. **Milestones** (`orchestrator/milestones.py`, adaptive product planning slice 2): an optional measurable outcome above
+   epics, where an epic is the existing feature (`features.py`; no new epic record). A milestone has a stable id, an
+   outcome, acceptance criteria, its epics and the milestones it needs first, in `<runtime>/milestones.json` (written
+   whole under a lock, per computer like `features.json`). Its status is derived, never set: `waiting` (a milestone it
+   needs isn't complete), `planned`, `in-progress`, `ready-to-demonstrate` (every epic complete) and `complete`, which
+   needs a recorded demonstration with evidence (`record_demonstration`); reopening an epic or changing the agreed outcome
+   takes the demonstration back. `milestones.gates` feeds `plan_run.decide`: no epic of a waiting milestone is started,
+   while independent epics carry on. A product with no milestones, and standalone jobs, behave as before. Nothing creates
+   milestones from the UI yet (roadmap planning and the screens are later slices). Tests: `tests/test_milestones.py`.
+
 The page's decisions (what each shortcut shows, what is sent, which suggestions show, the buttons, what Continue's answers become) live in plain functions in `app.js`'s *New job intake logic* section (`njShownCaps`, `njContextParams`, `njOfferedSuggestions`, `njButtons`, `njIntake`), run in Node by `tests/test_new_job_intake_js.py`; the server side is tested in `tests/test_intake.py` and `tests/test_new_job_form.py`.
 
 With no shortcut and no reading, a request is planned **freestyle**: anything from a short two-sentence request to a full PRD with acceptance criteria and file references.

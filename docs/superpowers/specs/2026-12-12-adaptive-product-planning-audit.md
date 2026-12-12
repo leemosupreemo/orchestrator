@@ -1,6 +1,6 @@
 # Adaptive product planning: architecture audit
 
-Status: **slice 1 built** (scope drives depth, `orchestrator/scope_level.py`); slices 2 to 6 not started (2026-12-12). It answers the first step of the "Adaptive product planning (P0)"
+Status: **slices 1 and 2 built** (scope drives depth, `orchestrator/scope_level.py`; milestones, `orchestrator/milestones.py`); slices 3 to 6 not started (2026-12-12). It answers the first step of the "Adaptive product planning (P0)"
 brief: what already exists, what is genuinely missing, and the smallest set of changes that closes the gap without a
 parallel engine. Read it with `2026-11-30-progressive-decomposition-design.md` and `2026-11-30-adaptive-intake-design.md`,
 which already settled much of what the brief asks for.
@@ -58,8 +58,11 @@ the real functions, not only the stored shapes).
 ## Decisions to confirm before slice 1
 
 - **Epic = feature** (recommended), or a new entity?
-- **Milestones in the project's own repository state** (`refs/orchestrator/state`, like features and the PRD), never the
-  control plane, per `AGENTS.md`. This is the assumed default.
+- **Milestones live beside features, in the project's runtime folder, never the control plane**, per `AGENTS.md`.
+  Correction found while building slice 2: `features.json` is *not* shared between computers today. Only the PRD and its
+  product files travel through `refs/orchestrator/state` (`product_sync.py`). So milestones are per computer for now, like
+  features, and sharing features, milestones and decisions across computers is part of slice 4 (the "resume on another
+  machine" scenario), not assumed to exist.
 - **Release criteria** (the brief's "Product release" row) are left to the last slice: nothing in the audit shows an
   existing product-release record, and the brief's P0 outcome doesn't need one to function. I did not audit
   `releases.py`, which may be about shipping the app itself.

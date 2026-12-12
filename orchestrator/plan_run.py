@@ -7,6 +7,7 @@ A *plan run* lists features. Each tick of the server's background loop asks `dec
 - with `auto_approve`, a plan that is ready for approval (no open question, no architect concerns) is approved,
   exactly as the Approve button would; otherwise the person approves it;
 - a feature whose job needs attention holds back only the features that depend on it;
+- a feature in a milestone that waits on an incomplete milestone isn't started (`milestones.gates`);
 - the run is finished when every feature in it is done. Pausing stops new starts and Stop removes the run; neither
   stops anything already running.
 
@@ -20,6 +21,8 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+
+from orchestrator import milestones as milestone_store
 
 STARTING_TIMEOUT = 30 * 60  # a planning run that hasn't produced its job in this long is treated as failed
 
@@ -115,11 +118,13 @@ def unblocks(fid: str, members: list[str], by_id: dict[str, dict[str, Any]]) -> 
 
 
 def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[str, Any]], slots: int,
-           starting_alive: dict[str, bool] | None = None, now: float | None = None, can_start: bool = True) -> dict[str, Any]:
+           starting_alive: dict[str, bool] | None = None, now: float | None = None, can_start: bool = True,
+           milestones: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """What to do now: {"start": [feature ids], "approve": [job ids], "rows": [...], "finished": bool}.
 
     `starting_alive` says, for features whose job is still being planned, whether that planning run is still going.
-    With `can_start` off (a page showing the run) nothing is started or approved; the rows are the same."""
+    With `can_start` off (a page showing the run) nothing is started or approved; the rows are the same.
+    With `milestones`, a feature whose milestone waits on one that isn't complete is not started (`milestones.gates`)."""
     now = time.time() if now is None else now
     by_id = {f["id"]: f for f in features}
     starting, alive = run.get("starting") or {}, starting_alive or {}
@@ -137,9 +142,10 @@ def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[
         return [d for d in by_id[fid].get("depends_on") or []
                 if (status[d] != "done" if d in status else d in by_id and by_id[d].get("status") != "complete")]
 
+    gated = milestone_store.gates(milestones or [], features, jobs)  # feature id -> milestones it must wait for
     free = max(0, slots - busy) if can_start and not run.get("paused") else 0
     # With fewer free machines than ready features, start first the ones the most others in the run wait on.
-    ready_now = [fid for fid in members if status[fid] == "pending" and not waits_on(fid)]
+    ready_now = [fid for fid in members if status[fid] == "pending" and not waits_on(fid) and not gated.get(fid)]
     start: list[str] = sorted(ready_now, key=lambda fid: (-unblocks(fid, members, by_id), members.index(fid)))[:free]
     rows: list[dict[str, Any]] = []
     for fid in members:
@@ -150,6 +156,8 @@ def decide(run: dict[str, Any], features: list[dict[str, Any]], jobs: list[dict[
             stuck = any(status.get(d) in ("attention", "failed_start") for d in waits)
             state = "waiting"
             detail = "Waiting on " + ", ".join(by_id[d]["name"] for d in waits) + (" (it needs attention)" if stuck else "")
+        elif state == "pending" and gated.get(fid):
+            state, detail = "waiting", "Waiting for milestone " + ", ".join(gated[fid])
         elif state == "pending" and fid in start:
             state, detail = "planning", "Starting"
         elif state == "pending":
