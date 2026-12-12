@@ -207,6 +207,24 @@ def _changed_setup(recorded: Any, config: Any) -> str | None:
     return "The project's build, test or check setup changed since this job was verified. Run the checks again."
 
 
+def _missing_reproducer(job: dict[str, Any], plan: dict[str, Any], test_cases: Any) -> str | None:
+    """A bug fix keeps its reproduction: at least one automated regression case that says how to make the bug happen
+    (`steps`) and what should happen instead (`expected`), so the fix stays checkable after the report is forgotten."""
+    if str(job.get("type") or "") not in ("bug", "bug-fix"):
+        return None
+    for case in plan.get("test_cases") or []:
+        if not isinstance(case, dict) or test_cases.is_manual(case):
+            continue
+        try:
+            purpose = test_cases.case_dimensions(case)["purpose"]
+        except test_cases.TestCaseError:
+            continue
+        if purpose == "regression" and test_cases._list(case.get("steps")) and str(case.get("expected") or "").strip():
+            return None
+    return ("This bug fix has no automated regression test case that keeps its reproduction. Add one (purpose regression, "
+            "with the steps that reproduce the bug and the expected result), then complete the job.")
+
+
 def _unmapped_requirements(job: dict[str, Any]) -> str | None:
     """Why the job's planned test cases no longer account for its acceptance criteria, judged on the plan as it is now
     (a plan can be edited, re-planned or approved with `test_case_problems` after it was checked), or None. Jobs planned
@@ -216,6 +234,8 @@ def _unmapped_requirements(job: dict[str, Any]) -> str | None:
         return None
     from orchestrator.scripts import test_cases
     problems = test_cases.plan_problems(plan)
+    if not problems and (reproducer := _missing_reproducer(job, plan, test_cases)):
+        return reproducer
     if not problems:
         return None
     what = " ".join(" ".join(problem.split()) for problem in problems)

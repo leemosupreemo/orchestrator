@@ -81,5 +81,38 @@ class RequirementsStayMappedToTestCasesTests(unittest.TestCase):
             self.assertIn("test cases do not account", " ".join(str(c.args[0]) for c in said.call_args_list))
 
 
+class BugFixesKeepTheirReproductionTests(unittest.TestCase):
+    PLAN = {"acceptance_criteria": [CRITERION]}
+
+    def bug_gaps(self, *cases, kind="bug"):
+        return acceptance.missing_completion_evidence({**job({**self.PLAN, "test_cases": list(cases)}), "type": kind}, head="c1")
+
+    def regression(self, **fields):
+        return case(purpose="regression", steps=["Store a token", "Read the file"], **fields)
+
+    def test_a_bug_with_an_automated_regression_case_that_has_steps_completes(self):
+        self.assertEqual(self.bug_gaps(self.regression()), [])
+
+    def test_a_bug_whose_cases_do_not_keep_the_reproduction_is_refused(self):
+        for label, cases in (("functional only", [case(steps=["a"])]),
+                             ("regression without steps", [case(purpose="regression")]),
+                             ("manual regression", [self.regression(method="manual")]),
+                             ("regression without an expected result", [self.regression(expected="")])):
+            with self.subTest(label):
+                found = self.bug_gaps(*cases)
+                self.assertEqual(len(found), 1, found)
+                if label in ("functional only", "regression without steps"):
+                    self.assertIn("regression test case", found[0])  # the others are already refused as unmapped or malformed
+
+    def test_any_one_regression_case_among_others_is_enough(self):
+        self.assertEqual(self.bug_gaps(case(id="TC-1-02", covers=["Tokens are encrypted at rest"], steps=["a"]), self.regression()), [])
+
+    def test_a_feature_needs_no_regression_case(self):
+        self.assertEqual(self.bug_gaps(case(), kind="feature"), [])
+
+    def test_the_planners_bug_fix_label_counts_as_a_bug(self):
+        self.assertEqual(len(self.bug_gaps(case(), kind="bug-fix")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
