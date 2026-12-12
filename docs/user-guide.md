@@ -324,7 +324,8 @@ reaches the change it governs.
 A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
 criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is
 then, so a plan approved with "Test cases need attention", or edited or re-planned since, cannot complete until **Edit plan**
-fixes its cases. Jobs planned without test cases are not judged. Only cases tied to a required check, through `checks`, are
+fixes its cases. A bug fix must also keep its reproduction: at least one automated case with purpose `regression`, with the `steps` that make
+the bug happen and the `expected` result. Without it the job cannot be completed or merged. Jobs planned without test cases are not judged. Only cases tied to a required check, through `checks`, are
 proved to have executed; for the others the mapping shows the assigned test exists, and the project's tests passing is the
 evidence they ran.
 
