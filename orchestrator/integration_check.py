@@ -32,6 +32,21 @@ def branch_heads(root: Path, branches: list[str]) -> dict[str, str]:
     return out
 
 
+BLOCKING = ("conflict", "build-failed", "test-failed")   # "error" (no base branch) and "nothing" (fewer than two branches) prove nothing either way
+
+
+def blocking(result: dict[str, Any] | None) -> bool:
+    """Whether a check found the jobs don't work together: they conflict, or the combination doesn't build or pass its tests."""
+    return bool(result) and result.get("status") in BLOCKING
+
+
+def describe(result: dict[str, Any]) -> str:
+    status = result.get("status")
+    if status == "conflict":
+        return "the jobs conflict: " + ", ".join(c["branch"] for c in result.get("conflicts") or []) if result.get("conflicts") else "the jobs conflict"
+    return {"build-failed": "the combined code doesn't build", "test-failed": "the combined code fails its tests"}.get(status, "the jobs don't work together")
+
+
 PLAN_KEY = "plan"  # the result for the plan being built (Build the plan), beside each feature's
 
 

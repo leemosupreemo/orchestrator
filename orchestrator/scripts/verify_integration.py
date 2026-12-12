@@ -50,6 +50,8 @@ def main() -> int:
     print(f"{what}: combining {len(branches)} branch(es) onto {base} in a scratch checkout (yours is not touched).")
     result = integration_check.verify(ROOT, base, branches, PROJECT_CONFIG.build_command, PROJECT_CONFIG.test_command, log=print, keep_as=keep_as)
     integration_check.save_result(runtime, key, result)
+    if not args.plan and feature_store.reopen_if_broken(runtime, key, result):
+        print(f"\nFeature {what.removeprefix('Feature ')} was complete and is open again: its jobs no longer work together.")
     print(f"\nResult: {result['status']}")
     for c in result["conflicts"]:
         print(f"  conflict: {c['branch']} ({', '.join(c['files']) or 'files unknown'})")

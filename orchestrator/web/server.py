@@ -2657,6 +2657,13 @@ def features_overview(root: Path) -> dict[str, Any]:
             "unassigned": [j["id"] for j in jobs if not j.get("feature") and j["state"]["group"] != "done"]}
 
 
+def milestones_overview(root: Path) -> dict[str, Any]:
+    """Every milestone with its derived status and progress (`milestones.rollup`): what is under way, what is next, what is further off."""
+    runtime = runtime_dir(root)
+    return {"milestones": milestone_store.rollup(milestone_store.load(runtime), feature_store.load(runtime),
+                                                 list_jobs(root) + archived_feature_jobs(root))}
+
+
 def combine_view(root: Path, jobs: list[dict[str, Any]], feature_ids: set[str], key: str, base: str) -> dict[str, Any]:
     """Do these features' open job branches work together (integration_check)? Their branches, the last check's result
     (stored under `key`: a feature's id, or the plan's), and whether a branch or the base has moved on since."""
@@ -10703,6 +10710,26 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(inbox_overview(root, self.server.sessions, runs=self._sessions_view()))
         elif method == "GET" and parts == ["features"]:
             self._json({**features_overview(root), "plan": self.server.plan_view(root)})
+        elif method == "GET" and parts == ["milestones"]:
+            self._json(milestones_overview(root))
+        elif method == "POST" and len(parts) == 3 and parts[0] == "milestones" and parts[2] in ("demonstrate", "improvements"):
+            body = self._body()
+            try:
+                if parts[2] == "demonstrate":
+                    milestone_store.record_demonstration(runtime_dir(root), parts[1], str(body.get("evidence") or ""), "you", body.get("improvements"))
+                else:
+                    milestone_store.add_improvements(runtime_dir(root), parts[1], body.get("improvements") or body.get("text"))
+            except milestone_store.MilestoneError as exc:
+                raise UIError(str(exc), HTTPStatus.NOT_FOUND if str(exc).startswith("No milestone named") else HTTPStatus.BAD_REQUEST)
+            self._audit("milestone_" + parts[2], milestone=parts[1])
+            self._json(milestones_overview(root))
+        elif method == "POST" and len(parts) == 3 and parts[0] == "features" and parts[2] == "integration-waiver":
+            try:
+                feature_store.waive_integration(runtime_dir(root), parts[1], str(self._body().get("reason") or ""))
+            except feature_store.FeatureError as exc:
+                raise UIError(str(exc), HTTPStatus.NOT_FOUND if "not found" in str(exc) else HTTPStatus.BAD_REQUEST)
+            self._audit("integration_failure_set_aside", feature=parts[1])
+            self._json(features_overview(root))
         elif method == "GET" and parts == ["plan-run"]:  # the Features page's light poll while a plan builds
             self._json({"plan": self.server.plan_view(root)})
         elif method == "POST" and parts == ["plan-run"]:

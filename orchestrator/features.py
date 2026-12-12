@@ -18,7 +18,7 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics
+from orchestrator import analytics, integration_check
 
 STATUSES = ("planned", "in-progress", "complete")
 DONE_GROUPS = {"done"}
@@ -197,11 +197,57 @@ def update(runtime: Path, feature_id: str, **fields: Any) -> dict[str, Any]:
     return feature
 
 
+def integration_blocker(runtime: Path, feature: dict[str, Any]) -> str:
+    """Why the epic can't be complete: the last combined check of its jobs (integration_check) found they don't work together, and
+    nobody recorded that the failure is unrelated to this epic's outcome. Empty when nothing stands in the way. Each job passing
+    alone isn't enough: a failing combination keeps the epic open."""
+    result = integration_check.load_result(runtime, feature["id"])
+    if not integration_check.blocking(result):
+        return ""
+    waiver = feature.get("integration_waiver")
+    if isinstance(waiver, dict) and waiver.get("result_at") == result.get("at"):
+        return ""           # the person judged this very failure unrelated, and said why
+    return (f"The last combined check of this epic's jobs failed ({integration_check.describe(result)}). Fix it and run the check "
+            "again, or record that the failure is unrelated to this epic.")
+
+
+def waive_integration(runtime: Path, feature_id: str, reason: str, by: str = "you") -> dict[str, Any]:
+    """Record that the last failed combined check is unrelated to this epic's outcome (for example a test of something else that was
+    already failing), so it no longer keeps the epic open. It covers that check only: the next check, failing again, blocks again."""
+    reason = " ".join(str(reason or "").split())[:500]
+    if not reason:
+        raise FeatureError("Say why the failure is unrelated to this epic")
+    features = load(runtime)
+    feature = get(features, feature_id)
+    result = integration_check.load_result(runtime, feature_id)
+    if not integration_check.blocking(result):
+        raise FeatureError("There is no failed combined check to set aside")
+    feature["integration_waiver"] = {"result_at": result.get("at"), "reason": reason, "by": str(by)[:80], "at": time.time()}
+    save(runtime, features)
+    return feature
+
+
+def reopen_if_broken(runtime: Path, feature_id: str, result: dict[str, Any]) -> bool:
+    """After a combined check: a complete epic whose jobs no longer work together is open again (as when new work arrives). True if it was."""
+    features = load(runtime)
+    feature = get(features, feature_id)
+    if feature.get("status") != "complete" or not integration_check.blocking(result):
+        return False
+    waiver = feature.get("integration_waiver")
+    if isinstance(waiver, dict) and waiver.get("result_at") == result.get("at"):
+        return False
+    feature["status"], feature["reopened"] = "in-progress", True
+    save(runtime, features)
+    return True
+
+
 def set_status(runtime: Path, feature_id: str, status: str) -> dict[str, Any]:
     if status not in STATUSES:
         raise FeatureError(f"Status must be one of: {', '.join(STATUSES)}")
     features = load(runtime)
     feature = get(features, feature_id)
+    if status == "complete" and feature.get("status") != "complete" and (blocker := integration_blocker(runtime, feature)):
+        raise FeatureError(blocker)
     feature["status"] = status
     if status == "complete":
         feature["completed_at"], feature["reopened"] = time.time(), False

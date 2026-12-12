@@ -29,6 +29,7 @@ from orchestrator import private_files
 
 STATUSES = ("waiting", "planned", "in-progress", "ready-to-demonstrate", "complete")
 MAX_CRITERIA = 10
+MAX_IMPROVEMENTS = 20
 
 
 class MilestoneError(ValueError):
@@ -176,9 +177,30 @@ def delete(runtime: Path, milestone_id: str) -> None:
     _change(runtime, drop)
 
 
-def record_demonstration(runtime: Path, milestone_id: str, evidence: str, by: str = "you") -> dict[str, Any]:
+def _improvements(raw: Any) -> list[str]:
+    items = raw if isinstance(raw, list) else [raw] if raw else []
+    return list(dict.fromkeys(i for i in (_text(x, 300) for x in items) if i))
+
+
+def add_improvements(runtime: Path, milestone_id: str, raw: Any) -> dict[str, Any]:
+    """Note things that would make the milestone better but that its acceptance criteria don't ask for. They are kept apart from
+    what the milestone needs: they never change its status, reopen it or hold anything back (the stop rule: once the criteria are
+    met, more work on it is a choice)."""
+    new = _improvements(raw)
+    if not new:
+        raise MilestoneError("Say what the improvement is")
+
+    def add(items: list[dict[str, Any]]) -> dict[str, Any]:
+        m = get(items, milestone_id)
+        m["improvements"] = list(dict.fromkeys([*(m.get("improvements") or []), *new]))[-MAX_IMPROVEMENTS:]
+        return m
+
+    return _change(runtime, add)
+
+
+def record_demonstration(runtime: Path, milestone_id: str, evidence: str, by: str = "you", improvements: Any = None) -> dict[str, Any]:
     """Record that the milestone's outcome was shown. Refused without evidence, and while an epic is not complete: this is the
-    only way a milestone becomes complete."""
+    only way a milestone becomes complete. Improvements noticed while showing it are kept apart (`add_improvements`)."""
     evidence = _text(evidence, 2000)
     if not evidence:
         raise MilestoneError("A demonstration needs the evidence that the outcome was shown")
@@ -192,6 +214,8 @@ def record_demonstration(runtime: Path, milestone_id: str, evidence: str, by: st
         if open_epics:
             raise MilestoneError(f"Not every epic is complete yet: {features[open_epics[0]]['name']}")
         m["demonstrated"] = {"at": time.time(), "by": _text(by, 80), "evidence": evidence, "epics": list(m["epics"])}
+        if _improvements(improvements):
+            m["improvements"] = list(dict.fromkeys([*(m.get("improvements") or []), *_improvements(improvements)]))[-MAX_IMPROVEMENTS:]
         return m
 
     return _change(runtime, show)
@@ -237,7 +261,9 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
         out[m["id"]] = {**m, "status": status, "epics_detail": epics, "epics_total": total, "epics_done": done,
                         "waiting_on": waiting, "layer": layer.get(m["id"], 0),
                         # An epic reopened since the outcome was shown: it has to be shown again.
-                        "demonstration_stale": bool(demonstrated and not all_done)}
+                        "demonstration_stale": bool(demonstrated and not all_done), "improvements": list(m.get("improvements") or []),
+                        # Complete means stop: what is noted in `improvements` is optional.
+                        "stop": status == "complete"}
         return out[m["id"]]
 
     rows = [settle(m) for m in milestones]
