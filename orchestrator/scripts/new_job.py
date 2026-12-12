@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import job_runs, model_outcomes, plan_size, slice_check
+from orchestrator import job_runs, model_outcomes, plan_size, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -2101,7 +2101,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             verification = None
             planner_meta = get_model(actual_planner)
             verification_required = risk_engine.should_run_architect_verifier(
-                spec, risk_result, plan, planner_meta, require_intent_review=args.job_type == "feature"
+                spec, risk_result, plan, planner_meta, require_intent_review=scope_level.require_review(intake_seen, args.job_type)
             )
             architect_round = max(1, int(args.architect_round or 1))
             if not verification_required:
@@ -2573,6 +2573,12 @@ def _plan(args_override: list[str] | None = None) -> None:
             job["freestyle"] = True
         if intake_seen:
             job["intake"] = intake_seen
+            # Planning showed the request is bigger than it was read to be: said once, here, not stored as a second level.
+            grown = scope_level.reassess(scope_level.level(intake_seen.get("classification")),
+                                         stories=len((spec or {}).get("stories") or []) if isinstance(spec, dict) else 0,
+                                         tasks=len((plan or {}).get("tasks") or []) if isinstance(plan, dict) else 0)
+            if grown:
+                job["scope_level"] = grown
         if args.revision_brief_file is not None:
             job["approved"] = False
         

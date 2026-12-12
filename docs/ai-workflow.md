@@ -54,7 +54,7 @@ The New job page takes one request and adds structure only when it helps (adapti
    three optional questions; questions `risk_engine.classify_decision_risk` rates low-impact and easy to reverse are
    dropped. It never plans. Free-only uses OpenCode's hosted free models when any are set up (`prefer_hosted`); an
    unreadable reply is retried once; a failure creates the job as written. YOLO skips it. The answers reach planning
-   twice: as an ANSWERED BEFORE PLANNING block in the spec (`answers_block`) and, through `new_job.py --intake-file`,
+   twice: as an ANSWERED BEFORE PLANNING block in the spec (`answers_block`, which also carries the planning depth below) and, through `new_job.py --intake-file`,
    as already-asked entries in `clarification_history` (`asker: "intake"`), so the freestyle question rounds start
    after them. The reading is kept on the job as `job["intake"]`.
 4. **Routing** (`intake.route`, called in `build_new_job` before the spec is composed). A shortcut wins; then the
@@ -65,6 +65,19 @@ The New job page takes one request and adds structure only when it helps (adapti
    is shown on the job page (`intakeRouteHtml`).
 
 5. **Report-only, drafts, split evidence and measures** (outcome-first workstream B). Execution scope `report` (the reading may suggest it; only the person's answer settles it) routes to `report` (`intake.route`), which `build_new_job` refuses: the page opens Ask AI with the request instead (`njIntake` returns `{ask: true}`), whose model runs in an empty folder and can't change the project. The draft is kept in localStorage per project (`njDraftRestore`; dropped when sent, after 7 days, or when a link prefills the form). Bugs split from one report get their evidence per bug (`njEvidenceItems`, `njBugEvidence`, `njBugParams`). Each job made records `intake_measures` (`njMeasures` on the page, `intake.clean_measures`, written by `record_fields`, synced); the Continue reading reports its `cost` (seconds, attempts, free-only); `GET new-job/measures` (`intake.measures`) adds them up, with `repeated_questions` (planner questions sharing most words with an answered intake question) and `rerouted` (a reading- or default-routed job whose kind changed). Tests: `tests/test_intake_extras.py`. A freestyle request whose text says the code mustn't change (`intake.scope_hint`, `NO_CHANGE_HINTS`; the page's `njScopeHint`/`njNeedsScope` use the same patterns) isn't made until the scope question is answered (`scope_answered`): the page shows it, and `build_new_job` refuses otherwise. The planner is the backstop for wording the patterns miss: `planner_feature.md` returns `execution_scope`, and `new_job.py` holds a freestyle job it reads as mockup, tests or report, whose scope wasn't settled at intake or on the job (`intake.planner_scope_gate`), as `human-needed` with `clarification_asker: scope` and `scope_check` (`planner_said`, `request`). The check runs after the question loop, so YOLO's automatic answers never reach it. The page answers with four buttons (`scopeAnswerHtml`; `POST jobs/<id>/scope-answer`, `server.answer_scope`): production sets the plan going (a YOLO job is approved); mockup or tests starts a Design or Tests job with `relation: supersedes` and then archives this one; report archives it and opens Ask AI. The answer is kept in `scope_check.answer` and `clarification_history`, so a re-plan doesn't ask again. Tests: `tests/test_planner_scope_gate.py`.
+
+6. **Scope decides the depth of planning** (`orchestrator/scope_level.py`, adaptive product planning slice 1; audit in
+   `docs/superpowers/specs/2026-12-12-adaptive-product-planning-audit.md`). The reading's `scope` has five values, S1 to S5
+   (atomic change, feature, small product, complex product, large product; an older `epic` or `product` reading is mapped to
+   complex and small product), chosen in the same call, so there is no extra model call. `scope_level.block` turns the level
+   into a `PLANNING DEPTH` instruction in the planner's spec: S1 the approach and its verification; S2 requirements,
+   acceptance criteria and a plan of jobs; S3 a lightweight specification and a delivery plan; S4 a specification, the
+   architecture, the major capabilities and the first increment only; S5 the vision, a phased roadmap, the foundational
+   decisions and the first bounded increment only. Risk is independent: `risk: high` adds the Senior Architect's review
+   (`scope_level.require_review`, passed to `should_run_architect_verifier`) and a risks line, not a bigger plan. A quick
+   change whose plan comes to more than one outcome or more than 3 tasks is reassessed as S2 and the job records
+   `scope_level` (`{level, from, reason}`); the level itself is always read from `job["intake"]`. A request with no reading is
+   planned exactly as before. Tests: `tests/test_scope_level.py`.
 
 The page's decisions (what each shortcut shows, what is sent, which suggestions show, the buttons, what Continue's answers become) live in plain functions in `app.js`'s *New job intake logic* section (`njShownCaps`, `njContextParams`, `njOfferedSuggestions`, `njButtons`, `njIntake`), run in Node by `tests/test_new_job_intake_js.py`; the server side is tested in `tests/test_intake.py` and `tests/test_new_job_form.py`.
 

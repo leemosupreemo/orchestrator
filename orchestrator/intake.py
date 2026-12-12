@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from orchestrator import risk_engine
+from orchestrator import risk_engine, scope_level
 
 PROBLEM = re.compile(
     r"\b(crash\w*|freez\w*|hangs?|hanging|stuck|errors?|exceptions?|stack ?traces?|broken|breaks|bugs?|buggy|fails?|failed|failing|failure|"
@@ -90,7 +90,7 @@ def suggest(text: str, *, shortcut: str = "freestyle", shown: list[str] | tuple[
 INTENTS = ("create", "fix", "improve", "investigate", "maintain", "remove")
 DISCIPLINES = ("design", "engineering", "testing", "research", "infrastructure")
 DELIVERABLES = ("code", "mockup", "prototype", "report", "working product")
-SCOPES = ("atomic change", "feature", "epic", "product")
+SCOPES = scope_level.SCOPES   # five levels (S1 to S5); an older "epic" or "product" reading is mapped by scope_level.normalize_scope
 LEVELS = ("low", "medium", "high", "unknown")
 AMBIGUITY = ("clear", "assumptions needed", "clarification required")
 # What a job may change. Production is any normal job; mockup and tests are the enforced non-production kinds (job_scope.py).
@@ -133,7 +133,11 @@ Allowed values:
 - intent (one or more): {", ".join(INTENTS)}
 - disciplines (one or more): {", ".join(DISCIPLINES)}
 - deliverable: {", ".join(DELIVERABLES)}
-- scope: {", ".join(SCOPES)}
+- scope: {", ".join(SCOPES)}. Judge it by breadth, ambiguity, technical difficulty, dependencies, effect on the architecture,
+  risk and how hard it is to verify, not by how long the request is. atomic change: one small, well-defined change (a
+  colour, a label, a limit). feature: one capability added to a product that exists. small product: a whole small product
+  with few features (tic-tac-toe, a to-do list). complex product: several major capabilities that depend on each other
+  (a multiplayer card game). large product: a platform or world built from many systems over phases (an MMORPG).
 - complexity and risk: {", ".join(LEVELS)}
 - ambiguity: {", ".join(AMBIGUITY)}
 - execution_scope: production (the app's code changes), mockup or tests (ONLY if the request asks for no app changes), report (it asks to investigate, explain or report, not to change anything), unclear (can't tell)
@@ -198,7 +202,7 @@ def parse_interpretation(reply: str, *, shortcut: str = "freestyle", shown: list
     c = data.get("classification") if isinstance(data.get("classification"), dict) else {}
     classification = {
         "intent": _some(c.get("intent"), INTENTS), "disciplines": _some(c.get("disciplines"), DISCIPLINES),
-        "deliverable": _one(c.get("deliverable"), DELIVERABLES, "code"), "scope": _one(c.get("scope"), SCOPES, "feature"),
+        "deliverable": _one(c.get("deliverable"), DELIVERABLES, "code"), "scope": scope_level.normalize_scope(c.get("scope"), "feature"),
         "complexity": _one(c.get("complexity"), LEVELS, "unknown"), "risk": _one(c.get("risk"), LEVELS, "unknown"),
         "ambiguity": _one(c.get("ambiguity"), AMBIGUITY, "assumptions needed"),
     }
@@ -245,6 +249,9 @@ def answers_block(intake: dict[str, Any]) -> str:
     if c:
         parts = [f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in c.items() if v]
         lines.append("FIRST READING OF THE REQUEST (provisional; correct it if the code says otherwise): " + "; ".join(parts))
+    depth = scope_level.block(c)
+    if depth:
+        lines.append(depth)
     return "\n".join(lines)
 
 
@@ -269,6 +276,8 @@ def clean_intake(raw: Any) -> dict[str, Any]:
                       for k, allowed, many in (("intent", INTENTS, True), ("disciplines", DISCIPLINES, True), ("deliverable", DELIVERABLES, False),
                                                ("scope", SCOPES, False), ("complexity", LEVELS, False), ("risk", LEVELS, False),
                                                ("ambiguity", AMBIGUITY, False))}
+    if c.get("scope") in scope_level.LEGACY:  # a reading kept from before the five levels
+        classification["scope"] = scope_level.normalize_scope(c.get("scope"))
     kept = {"classification": {k: v for k, v in classification.items() if v}, "answers": answers,
             "execution_scope": _one(raw.get("execution_scope"), EXECUTION_SCOPES, ""),
             "summary": str(raw.get("summary") or "")[:200]}
