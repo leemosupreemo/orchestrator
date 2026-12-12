@@ -336,7 +336,8 @@ checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verificat
 required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
 requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
 costs). It says what was verified, what remains uncertain and what to do next, with the passed, failed and blocked counts.
-Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Technical details**.
+Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Technical details**, which
+also says when a required check passed on its exit status alone because it has no `results` report to show which tests ran.
 A final verification whose review failed to run is retried once automatically, ten minutes later, and checks that were run
 under a setup that has since changed are rerun once by themselves before the job asks you, both before you are asked.
 For a bug fix the details also say how its reproduction stands: reproduced before the fix, verified after the fix (the test

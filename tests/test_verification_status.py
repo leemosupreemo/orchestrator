@@ -159,6 +159,18 @@ class StandardStatesTests(unittest.TestCase):
         self.assertEqual((found["state"], found["tally"]["blocked"]), ("verified", 0))
         self.assertEqual(found["counts"], "1 check passed · 1 optional check skipped")
 
+    def test_a_required_check_that_passed_without_showing_its_tests_says_so_in_the_details_not_in_the_state(self):
+        checks = [{"name": "ui", "status": "passed", "required": True},
+                  {"name": "core", "status": "passed", "required": True, "tests": {"total_run": 4, "passed_count": 4, "failed_count": 0, "skipped_count": 0}},
+                  {"name": "lint", "status": "passed", "required": False}]
+        found = vs.summarize(single(), head="c1", checks=checks)
+        self.assertEqual(found["state"], "verified")
+        self.assertIn("Ui: passed on its exit status only; it reported no tests", found["details"])
+        self.assertIn("Core: passed", found["details"])
+        self.assertNotIn("Ui: passed", found["details"], "one line per check")
+        self.assertNotIn("Core: passed on its exit status only; it reported no tests", found["details"])
+        self.assertNotIn("Lint: passed on its exit status only; it reported no tests", found["details"], "an optional check is not evidence for anything")
+
     def test_failed_tests_offer_to_fix_not_to_retry(self):
         found = vs.summarize(single(test_status="failed"), head="c1", checks=[{"name": "ui", "status": "failed", "required": True}])
         self.assertEqual((found["state"], found["action"]), ("failed", {"action": "debug", "label": "Fix issues"}))

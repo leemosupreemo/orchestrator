@@ -76,9 +76,16 @@ Test library retrieval and the rule-guarding cases reaching the planner: `test_l
 `e2e.test_verification_workflow` (InvariantRetrieval). The summary and its card: `test_verification_status`,
 `test_verification_status_ui`.
 
-Known limits: a required check with no `results` report is judged by its exit status only; the scripted E2E bug fix stops at
-the review's own evidence matching, so completion of a bug job is not shown end to end; a small UI change and a multi-task
-feature are covered by the existing offline scenarios (`e2e.test_pipeline_offline`) rather than new ones.
+Offline end-to-end scenarios (`e2e.test_verification_workflow`, on the existing harness): a bug fix that fails before and passes
+after, is reviewed and merged with its regression test kept; a two-task feature that is verified as a whole and completes; the
+same feature where each task passes alone but the whole fails, which is never reviewed; changed requirements; an unavailable
+required environment; and a rule-guarding case reaching the planner.
+
+Known limits: a required check with no `results` report is judged by its exit status only. A small UI change has no scenario of
+its own: it completes through the same gate, but the UX review needs screenshot capture that the offline harness doesn't script.
+The job list's status pills are not reconciled with the job page's verification card. A later job breaking an earlier job's
+guarded behaviour is caught by the project's whole test run at the final check (the multi-task scenario), not by a separate
+scenario.
 
 ## Ownership scenarios
 

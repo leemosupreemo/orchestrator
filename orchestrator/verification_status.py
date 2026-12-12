@@ -117,7 +117,8 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     skipped = (job.get("_test_execution") or {}).get("skipped_count") if isinstance(job.get("_test_execution"), dict) else None
     if skipped:
         details.append(f"The project's own tests skipped {_plural(int(skipped), 'test')}; none is tied to a planned case.")
-    details += [f"{name}: passed" for name in passed] + [f"{name}: failed" for name in failed] + [f"{b['name']}: {b['reason']}" for b in blocked]
+    unshown = [_label(c.get("name")) for c in checks or [] if isinstance(c, dict) and c.get("required") and c.get("status") == "passed" and not c.get("tests")]
+    details += [f"{name}: passed on its exit status only; it reported no tests" if name in unshown else f"{name}: passed" for name in passed] + [f"{name}: failed" for name in failed] + [f"{b['name']}: {b['reason']}" for b in blocked]
 
     def result(state: str, why: str, next_step: str = "", *, action: dict[str, str] | None = None, automatic: bool = False) -> dict[str, Any]:
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action,

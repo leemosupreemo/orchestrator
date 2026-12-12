@@ -24,6 +24,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   parallel_b_clashes ...and task B also writes task A's file, which its plan never said it would touch
   bug_fix        the request is a bug: wordgame.compare.heavier returns the lighter word. The builder writes the regression test,
                  runs it on the unfixed code (the result is kept in pre-fix-run.txt beside the state), then fixes heavier()
+  break_integration  with two_tasks: the second task's own check passes, but its README states a different bonus threshold than the
+                 first task built, and its docs test (not part of its own check) catches it only in the project's whole test run
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -145,8 +147,10 @@ def plan() -> dict:
         p["test_cases"] = [{"title": f"Note {n.upper()} exists", "type": "unit", "expected": "the note is written", "covers": [f"Note {n.upper()} is written"],
                             "tests": ["test_case_does_not_matter"]} for n in "abc"]
     if "two_tasks" in BEHAVIOUR:
-        p["tasks"].append({"title": "Document the bonus", "description": "Document the bonus", "acceptance_criteria": ["README mentions the bonus"], "likely_files": ["README.md"],
+        p["tasks"].append({"title": "Document the bonus", "description": "Document the bonus", "acceptance_criteria": ["README mentions the bonus"], "likely_files": ["README.md", *(["tests/test_docs.py"] if "break_integration" in BEHAVIOUR else [])],
                            "tests": ["test_seven_letters_get_the_bonus"], "complexity": "small"})
+        p["test_cases"].append({"title": "README documents the bonus", "type": "documentation", "method": "manual", "covers": ["README mentions the bonus"],
+                                "steps": ["Open README.md"], "expected": "it says words of seven or more letters score a bonus"})
     return p
 
 
@@ -221,6 +225,20 @@ def build_parallel(prompt: str) -> dict:
     return {"test_command": "python3 -m unittest discover -s tests -k test_case_does_not_matter", "summary": f"Wrote note {letter.upper()}.", "files_changed": files}
 
 
+DOCS_TEST = '''import unittest
+from pathlib import Path
+
+from wordgame import scoring
+
+WORDS = {7: "seven", 9: "nine"}
+
+
+class DocsTests(unittest.TestCase):
+    def test_readme_states_the_bonus_threshold_the_code_uses(self):
+        self.assertIn(f"{WORDS[scoring.LONG_WORD_LETTERS]} or more letters", Path("README.md").read_text())
+'''
+
+
 def build_bug_fix() -> dict:
     """The regression test first, shown failing on the unfixed code (kept beside the state), then the fix."""
     import subprocess
@@ -243,6 +261,11 @@ def build(prompt: str = "") -> dict:
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
         readme = Path("README.md")
         readme.write_text(readme.read_text() + "\nWords of seven or more letters score a 10 point bonus.\n")
+        if "break_integration" in BEHAVIOUR:
+            readme.write_text(readme.read_text().replace("seven or more letters", "nine or more letters"))  # the README disagrees with the code
+            Path("tests/test_docs.py").write_text(DOCS_TEST)
+            return {"test_command": "python3 -m unittest discover -s tests -k test_case_does_not_matter", "summary": "Documented the bonus.",
+                    "files_changed": ["README.md", "tests/test_docs.py"]}
         return {"test_command": "python3 -m unittest discover -s tests", "summary": "Documented the bonus.", "files_changed": ["README.md"]}
     tests = Path("tests/test_scoring.py")
     text = tests.read_text()
@@ -376,7 +399,7 @@ def main() -> int:
         ]
         evidence_ref = (test_diff_files[0] if test_diff_files else diff_files[0]) if diff_files else "diff and tests"
         if "bug_fix" in BEHAVIOUR:
-            evidence_ref = "tests/test_heavier.py (test_heavier_returns_the_higher_scoring_word)"
+            evidence_ref = "tests/test_heavier.py"
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"

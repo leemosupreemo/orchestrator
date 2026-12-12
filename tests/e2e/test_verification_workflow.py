@@ -113,27 +113,30 @@ class VerificationRecoveryTests(unittest.TestCase):
         self.assertNotEqual(self.gaps(), [])
 
 
+def reproducible_bug_project():
+    """A project whose heavier() returns the lighter word, planned as a bug and approved: (project, plan run, approval runs)."""
+    p = DummyProject([FREE]).create().fake_models("bug_fix")
+    (p.root / "wordgame" / "compare.py").write_text(
+        "from wordgame.scoring import score\n\n\ndef heavier(a: str, b: str) -> str:\n"
+        "    # The word worth more points.\n    return a if score(a) < score(b) else b\n")
+    (p.root / "tests" / "test_heavier.py").write_text(
+        "import unittest\n\nfrom wordgame.compare import heavier\n\n\nclass SmokeTests(unittest.TestCase):\n"
+        "    def test_equal_words_return_a_word(self):\n        self.assertEqual(heavier(\"tea\", \"tea\"), \"tea\")\n")
+    p.git("add", "-A")
+    p.git("commit", "-qm", "Add heavier()")
+    p.git("push", "-q", "origin", "main")
+    plan = plan_job(p, kind="bug", summary="heavier() returns the lighter word")
+    return p, plan, [action(p, "approve")]
+
+
 class BugFixWorkflowTests(unittest.TestCase):
     """An application with a reproducible bug: the regression test fails before the fix, passes after it, stays in the
-    repository, and the job records what was and was not shown. (The scripted reviewer's evidence for a bug report's own
-    wording is not accepted by the review's evidence matcher, so the job stops at review; reviewing is tested elsewhere.)"""
+    repository, and the job records what was and was not shown. It is then completed through the real merge action."""
 
     @classmethod
     def setUpClass(cls):
-        cls.project = DummyProject([FREE]).create().fake_models("bug_fix")
-        p = cls.project
-        (p.root / "wordgame" / "compare.py").write_text(
-            "from wordgame.scoring import score\n\n\ndef heavier(a: str, b: str) -> str:\n"
-            "    # The word worth more points.\n    return a if score(a) < score(b) else b\n")
-        (p.root / "tests" / "test_heavier.py").write_text(
-            "import unittest\n\nfrom wordgame.compare import heavier\n\n\nclass SmokeTests(unittest.TestCase):\n"
-            "    def test_equal_words_return_a_word(self):\n        self.assertEqual(heavier(\"tea\", \"tea\"), \"tea\")\n")
-        p.git("add", "-A")
-        p.git("commit", "-qm", "Add heavier()")
-        p.git("push", "-q", "origin", "main")
-        cls.plan = plan_job(p, kind="bug", summary="heavier() returns the lighter word")
-        cls.runs = [action(p, "approve")]
-        cls.job = p.job()
+        cls.project, cls.plan, cls.runs = reproducible_bug_project()
+        cls.job = cls.project.job()
 
     @classmethod
     def tearDownClass(cls):
@@ -171,6 +174,72 @@ class BugFixWorkflowTests(unittest.TestCase):
         self.assertNotIn("regression test case", " ".join(acceptance.missing_completion_evidence(
             passing, head=self.project.git("rev-parse", self.job["branch"]), config=load_project_config(self.project.root))),
             "the plan's regression case keeps the reproduction")
+
+
+    def test_the_job_is_reviewed_with_nothing_missing_and_the_card_says_verified_without_a_reproduction_claim(self):
+        job = self.job
+        self.assertEqual(job["status"], "review-needed", self.explain())
+        config = load_project_config(self.project.root)
+        head = self.project.git("rev-parse", job["branch"])
+        self.assertEqual(acceptance.missing_completion_evidence(job, head=head, config=config), [])
+        summary = verification_status.summarize(job, root=self.project.root, head=head, config=config)
+        self.assertEqual(summary["state"], "verified")
+        self.assertTrue(any("not shown failing first" in line for line in summary["details"]), summary["details"])
+
+
+class BugFixCompletionTests(unittest.TestCase):
+    def test_the_job_completes_through_the_real_merge_action_and_keeps_its_regression_test(self):
+        p, _, _ = reproducible_bug_project()
+        self.addCleanup(p.cleanup)
+        self.assertEqual(p.job()["status"], "review-needed")
+        merged = p.orchestrator("script", "job_actions.py", "merge", str(p.jobs()[-1]), input="\n")
+        self.assertEqual(merged.returncode, 0, (merged.stdout + merged.stderr)[-1500:])
+        self.assertEqual(p.jobs(), [], "the job is archived once it is complete")
+        self.assertIn("tests/test_heavier.py", p.git("ls-tree", "-r", "--name-only", "main"))
+        self.assertEqual(p.run_tests().returncode, 0, "main passes its tests with the fix merged")
+
+
+class MultiTaskFeatureTests(unittest.TestCase):
+    """A feature planned as two tasks, each built and checked on its own, is verified as a whole before it can complete."""
+
+    def build(self, behaviour):
+        project = DummyProject([FREE]).create().fake_models(behaviour)
+        self.addCleanup(project.cleanup)
+        if "break_integration" in behaviour:  # a plan may only name files the project has
+            (project.root / "tests" / "test_docs.py").write_text("import unittest  # the docs tests go here\n")
+            project.git("add", "-A")
+            project.git("commit", "-qm", "Add a place for the docs tests")
+            project.git("push", "-q", "origin", "main")
+        planned = plan_job(project)
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        run = action(project, "approve")
+        return project, run
+
+    def test_both_tasks_are_built_the_whole_is_verified_and_the_job_completes(self):
+        project, run = self.build("two_tasks")
+        job = project.job()
+        self.assertEqual(job["completed_task_indices"], [0, 1], run.stdout + run.stderr)
+        self.assertEqual(job["status"], "review-needed", run.stdout + run.stderr)
+        head = project.git("rev-parse", job["branch"])
+        config = load_project_config(project.root)
+        self.assertEqual(acceptance.missing_completion_evidence(job, head=head, config=config), [])
+        self.assertEqual(verification_status.summarize(job, root=project.root, head=head, config=config)["state"], "verified")
+        merged = project.orchestrator("script", "job_actions.py", "merge", str(project.jobs()[-1]), input="\n")
+        self.assertEqual(merged.returncode, 0, (merged.stdout + merged.stderr)[-1500:])
+        self.assertEqual(project.jobs(), [])
+
+    def test_tasks_that_each_pass_do_not_make_a_whole_that_fails_complete(self):
+        project, run = self.build("two_tasks,break_integration")
+        job = project.job()
+        output = run.stdout + run.stderr
+        self.assertEqual(job["completed_task_indices"], [0, 1], "each task passed its own check:\n" + output[-1500:])
+        self.assertIn("the tasks passed one by one but not together", output)
+        self.assertNotEqual(job["status"], "review-needed")
+        self.assertFalse([c for c in project.llm_calls() if c["role"] == "reviewer"], "a failing whole is never sent to review")
+        head = project.git("rev-parse", job["branch"])
+        config = load_project_config(project.root)
+        self.assertTrue(acceptance.missing_completion_evidence(job, head=head, config=config), "the gate refuses it")
+        self.assertNotEqual(verification_status.summarize(job, root=project.root, head=head, config=config)["state"], "verified")
 
 
 class InvariantRetrievalWorkflowTests(unittest.TestCase):

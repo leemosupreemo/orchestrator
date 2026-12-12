@@ -4302,7 +4302,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "problem": job_problem_for(job, out_dir),  # what needs fixing, in words, for a job waiting on a fix
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": verification_status.reconcile_parts(job_parts_view(root, job), verification),
-        "verification_status": verification,  # Complete, Verifying, Verification incomplete or Decision needed
+        "verification_status": verification,  # the verification card: what is verified, what is uncertain, what to do
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
         "inherits": part_inherits(root, job),
