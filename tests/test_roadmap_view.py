@@ -141,6 +141,17 @@ class TheRoadmapCardTests(unittest.TestCase):
         self.assertIn("Shown: Played a hand on the build", html)
         self.assertNotIn("data-ms-demonstrate", html)
 
+    def test_an_open_decision_is_said_once_and_not_on_a_finished_milestone(self):
+        asked = self.row(decisions=["D-abc123: Do players pay?"], next_action="Answer: D-abc123: Do players pay?")
+        self.assertEqual(self.render([asked]).count("Do players pay?"), 1)                  # the Next: line says it
+        finished = self.row(status="complete", focus="complete", stop=True, next_action="", decisions=["D-abc123: Do players pay?"])
+        self.assertNotIn("Do players pay?", self.render([finished]))
+
+    def test_a_milestone_that_has_not_started_offers_no_button(self):
+        for status in ("waiting", "planned"):
+            self.assertNotIn("<button", self.render([self.row(status=status, focus="upcoming", epics_done=0)]), status)
+        self.assertIn("data-ms-improve", self.render([self.row()]))                            # under way: improvements can be noted
+
     def test_a_reopened_epic_says_to_show_it_again(self):
         row = self.row(demonstrated={"at": 1, "by": "you", "evidence": "Played a hand", "epics": ["a"]}, demonstration_stale=True)
         self.assertIn("show it again", self.render([row]))

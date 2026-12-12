@@ -5717,6 +5717,7 @@ body[data-page="home"] #page-sub { grid-column: 1 / -1; grid-row: 2; width: 100%
 .feature-proposal-item .stack { gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .feature-stories, .feature-requirements, .feature-proposal-questions ul { margin: 0; padding-left: var(--space-4); }
 .feature-proposal-questions > .tc-area-h { padding-inline: 0; }
+#roadmap .item > .row { align-self: flex-start; }   /* a tall milestone keeps its status and button at its top */
 
 /* Epics */
 .job-type-tag.job-type-epic { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
