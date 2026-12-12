@@ -14,8 +14,10 @@ needs first (`depends_on`). Its status is never set by hand, it is derived (`rol
     ready-to-demonstrate  every epic is complete; the outcome has not been shown yet
     complete              every epic is complete AND the outcome was demonstrated with evidence (`record_demonstration`)
 
-Every epic complete is never enough: a milestone is complete only on a recorded demonstration, and one whose epic is reopened
-afterwards is no longer complete. Stored in `<runtime>/milestones.json`, written whole and under a lock (`private_files`).
+Every epic complete is never enough: a milestone is complete only on a recorded demonstration, with evidence for EACH acceptance
+criterion, of every epic its roadmap required (an epic never approved, declined or deleted since keeps it from being ready:
+`required_epics`). The demonstration remembers when each epic was completed, so an epic that was reopened and completed again, or
+a changed epic set, takes the demonstration back: what was shown is no longer what exists. Stored in `<runtime>/milestones.json`, written whole and under a lock (`private_files`).
 """
 from __future__ import annotations
 
@@ -96,6 +98,11 @@ def _epics(raw: Any, features: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _names(epic_ids: list[str], features: list[dict[str, Any]]) -> list[str]:
+    by_id = {f["id"]: f["name"] for f in features}
+    return [by_id[e] for e in epic_ids if e in by_id]
+
+
 def _deps(raw: Any, milestones: list[dict[str, Any]], self_id: str | None) -> list[str]:
     known = {m["id"] for m in milestones}
     out = _ids(raw)
@@ -125,6 +132,7 @@ def create(runtime: Path, name: str, outcome: str, acceptance_criteria: Any, epi
         while mid in taken:
             mid, n = f"{base}-{n}", n + 1
         milestone = {"id": mid, "name": name, "outcome": outcome, "acceptance_criteria": criteria, "epics": chosen,
+                     "required_epics": _names(chosen, feature_store.load(runtime)),
                      "depends_on": _deps(depends_on, items, None), "created": time.time(), "demonstrated": None}
         items.append(milestone)
         return milestone
@@ -154,6 +162,7 @@ def update(runtime: Path, milestone_id: str, **fields: Any) -> dict[str, Any]:
             m["acceptance_criteria"] = _criteria(fields["acceptance_criteria"])
         if "epics" in fields:
             m["epics"] = _epics(fields["epics"], features)
+            m["required_epics"] = _names(m["epics"], features)   # the person decided what the milestone needs: that is the new requirement
         if "depends_on" in fields:
             deps = _deps(fields["depends_on"], items, milestone_id)
             if feature_store.would_cycle(items, milestone_id, deps):
@@ -198,27 +207,66 @@ def add_improvements(runtime: Path, milestone_id: str, raw: Any) -> dict[str, An
     return _change(runtime, add)
 
 
-def record_demonstration(runtime: Path, milestone_id: str, evidence: str, by: str = "you", improvements: Any = None) -> dict[str, Any]:
-    """Record that the milestone's outcome was shown. Refused without evidence, and while an epic is not complete: this is the
-    only way a milestone becomes complete. Improvements noticed while showing it are kept apart (`add_improvements`)."""
-    evidence = _text(evidence, 2000)
-    if not evidence:
-        raise MilestoneError("A demonstration needs the evidence that the outcome was shown")
+def _evidence_for(criteria: list[str], raw: Any) -> list[dict[str, str]]:
+    """One piece of evidence for each acceptance criterion, in order. A list of texts, or of {evidence} dicts."""
+    given = [(x.get("evidence") if isinstance(x, dict) else x) for x in raw] if isinstance(raw, list) else []
+    given = [_text(g, 1000) for g in given]
+    missing = [c for i, c in enumerate(criteria) if i >= len(given) or not given[i]]
+    if missing:
+        raise MilestoneError(f"Say how this was met: {missing[0]}" + (f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""))
+    return [{"criterion": c, "evidence": given[i]} for i, c in enumerate(criteria)]
+
+
+def record_demonstration(runtime: Path, milestone_id: str, evidence: str = "", by: str = "you", improvements: Any = None,
+                         criteria: Any = None) -> dict[str, Any]:
+    """Record that the milestone's outcome was shown. `criteria` is the evidence for each acceptance criterion, in order (a
+    text each): every one is needed, so one unmet or unexamined criterion can't be covered by a general remark. Refused too while
+    an epic is not complete or one the roadmap required is missing. This is the only way a milestone becomes complete. `evidence`
+    is an optional overall note. Improvements noticed while showing it are kept apart (`add_improvements`)."""
     features = {f["id"]: f for f in feature_store.load(runtime)}
 
     def show(items: list[dict[str, Any]]) -> dict[str, Any]:
         m = get(items, milestone_id)
-        open_epics = [e for e in m["epics"] if e in features and features[e].get("status") != "complete"]
-        if not [e for e in m["epics"] if e in features]:
+        per_criterion = _evidence_for(m["acceptance_criteria"], criteria)
+        present = [e for e in m["epics"] if e in features]
+        if not present:
             raise MilestoneError("This milestone has no epics to demonstrate yet")
+        gone = _missing(m, features)
+        if gone:
+            raise MilestoneError(f"Still needed by this milestone and not here: {gone[0]}")
+        open_epics = [e for e in present if features[e].get("status") != "complete"]
         if open_epics:
             raise MilestoneError(f"Not every epic is complete yet: {features[open_epics[0]]['name']}")
-        m["demonstrated"] = {"at": time.time(), "by": _text(by, 80), "evidence": evidence, "epics": list(m["epics"])}
+        m["demonstrated"] = {"at": time.time(), "by": _text(by, 80), "evidence": _text(evidence, 2000), "criteria": per_criterion,
+                             "epics": list(m["epics"]), "completed": {e: features[e].get("completed_at") for e in present}}
         if _improvements(improvements):
             m["improvements"] = list(dict.fromkeys([*(m.get("improvements") or []), *_improvements(improvements)]))[-MAX_IMPROVEMENTS:]
         return m
 
     return _change(runtime, show)
+
+
+def _missing(m: dict[str, Any], features: dict[str, dict[str, Any]]) -> list[str]:
+    """Epics the roadmap required that this milestone doesn't hold now: never approved, declined, or deleted since. A milestone with no
+    record of what was required (made by hand, or before this was kept) misses nothing."""
+    have = {str(features[e]["name"]).strip().lower() for e in m.get("epics") or [] if e in features}
+    return [n for n in m.get("required_epics") or [] if str(n).strip().lower() not in have]
+
+
+def _shown_still_holds(demo: dict[str, Any], epics: list[str], counts: dict[str, dict[str, Any]]) -> bool:
+    """Whether what was demonstrated is still what exists: the same epics, none completed again since (an epic reopened and
+    finished anew is different work). A demonstration from before completion times were kept is compared by time."""
+    if sorted(demo.get("epics") or []) != sorted(epics):
+        return False
+    seen = demo.get("completed")
+    for e in epics:
+        done_at = (counts.get(e) or {}).get("completed_at")
+        if isinstance(seen, dict):
+            if seen.get(e) != done_at:
+                return False
+        elif (done_at or 0) > float(demo.get("at") or 0):
+            return False
+    return True
 
 
 def _epic_state(row: dict[str, Any]) -> str:
@@ -247,10 +295,12 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
                    if d in by_id and d not in visiting and settle(by_id[d])["status"] != "complete"]
         visiting.discard(m["id"])
         demonstrated = m.get("demonstrated") if isinstance(m.get("demonstrated"), dict) else None
-        all_done = bool(total) and done == total
+        gone = _missing(m, counts)
+        all_done = bool(total) and done == total and not gone
+        holds = bool(demonstrated and all_done and _shown_still_holds(demonstrated, m.get("epics") or [], counts))
         if waiting:
             status = "waiting"
-        elif all_done and demonstrated:
+        elif all_done and holds:
             status = "complete"
         elif all_done:
             status = "ready-to-demonstrate"
@@ -261,7 +311,7 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
         out[m["id"]] = {**m, "status": status, "epics_detail": epics, "epics_total": total, "epics_done": done,
                         "waiting_on": waiting, "waiting_on_names": [by_id[d]["name"] for d in waiting], "layer": layer.get(m["id"], 0),
                         # An epic reopened since the outcome was shown: it has to be shown again.
-                        "demonstration_stale": bool(demonstrated and not all_done), "improvements": list(m.get("improvements") or []),
+                        "demonstration_stale": bool(demonstrated and not holds), "missing_epics": gone, "improvements": list(m.get("improvements") or []),
                         # Complete means stop: what is noted in `improvements` is optional.
                         "stop": status == "complete"}
         return out[m["id"]]
@@ -292,6 +342,8 @@ def annotate(rows: list[dict[str, Any]], holds: dict[str, list[str]] | None = No
             action = f"Fix {stuck[0]['name']}: its jobs don't work together."
         elif questions:
             action = f"Answer: {questions[0]}"
+        elif r.get("missing_epics"):
+            action = f"Approve {r['missing_epics'][0]}: this milestone needs it."
         elif r["status"] == "ready-to-demonstrate":
             action = "Show the outcome and record the evidence."
         elif r["status"] == "waiting":
@@ -333,9 +385,10 @@ def sync_roadmap(runtime: Path, roadmap: dict[str, Any] | None, epics: list[dict
         for rm in roadmap["milestones"]:
             m = by_key[feature_store._slug(rm["name"]) or "milestone"]
             epic_ids = [approved[e.lower()] for e in rm["epics"] if e.lower() in approved]
-            if sorted(epic_ids) != sorted(m["epics"]):
+            if sorted(epic_ids) != sorted(m["epics"]) or sorted(rm["epics"]) != sorted(m.get("required_epics") or rm["epics"]):
                 m["demonstrated"] = None       # what was agreed changed
             m["epics"] = epic_ids
+            m["required_epics"] = list(rm["epics"])        # what the roadmap says it needs, approved or not yet
             m["depends_on"] = [ids[d] for d in rm.get("depends_on") or [] if d in ids and ids[d] != m["id"]]
         return [by_key[feature_store._slug(rm["name"]) or "milestone"] for rm in roadmap["milestones"]]
 

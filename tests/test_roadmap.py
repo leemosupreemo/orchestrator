@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from orchestrator import epics, feature_map, features, milestones, plan_run
+from tests.milestone_helpers import show
 
 PRD_TEXT = "# Game\n\n## Pitch\nA game.\n\n## Core features\n" + "\n".join(f"- Feature {i}" for i in range(10)) + "\n" + "x" * 2600
 
@@ -190,8 +191,68 @@ class ApprovingMakesTheRoadmapRealTests(RoadmapCase):
             features.set_status(self.rt, by_feature[name]["id"], "complete")
         self.assertNotIn("Matchmaking", starts())                                        # built, but the outcome isn't demonstrated yet
         first = next(m["id"] for m in milestones.load(self.rt) if m["name"] == "Playable table")
-        milestones.record_demonstration(self.rt, first, "Two testers played a hand end to end")
+        show(self.rt, first, "Two testers played a hand end to end")
         self.assertEqual(starts(), {"Matchmaking", "Chat"})
+
+    def test_the_next_milestone_is_elaborated_only_when_the_first_is_shown_and_its_epics_are_approved(self):
+        """Progressive elaboration end to end: finish milestone 1 on evidence, and only then does milestone 2 turn into work."""
+        self.approve("Lobby", "Card engine", "Turns")                                        # the first milestone's epics only
+        ids = {f["name"]: f["id"] for f in features.load(self.rt)}
+        rows = lambda: {r["name"]: r for r in milestones.annotate(milestones.rollup(milestones.load(self.rt), features.load(self.rt)))}
+        run = {"id": "r", "features": list(ids.values()), "auto_approve": False, "paused": False, "finished": False, "starting": {}}
+        starts = lambda: {features.get(features.load(self.rt), f)["name"]
+                          for f in plan_run.decide(run, features.load(self.rt), [], 9, milestones=milestones.load(self.rt))["start"]}
+        self.assertEqual(rows()["Playable table"]["status"], "planned")
+        self.assertEqual(rows()["Online play"]["status"], "waiting")                          # nothing of it is approved or started
+        self.assertEqual(rows()["Online play"]["epics"], [])
+        for name in ("Lobby", "Card engine", "Turns"):
+            features.set_status(self.rt, ids[name], "complete")
+        self.assertEqual(rows()["Playable table"]["status"], "ready-to-demonstrate")
+        self.assertEqual(rows()["Online play"]["status"], "waiting")                          # built is not shown
+        self.assertEqual(starts(), set())
+        show(self.rt, rows()["Playable table"]["id"], "Two testers played a hand end to end")
+        after = rows()
+        self.assertEqual(after["Playable table"]["status"], "complete")
+        self.assertEqual(after["Online play"]["status"], "planned")                           # released, but none of its epics is approved yet
+        self.assertEqual(after["Online play"]["epics"], [])
+        self.assertIn("Approve Matchmaking", after["Online play"]["next_action"])             # the person is asked for exactly that
+        self.assertEqual(starts(), set())
+        self.assertEqual(after["Competitive"]["status"], "waiting")                           # two milestones ahead stays untouched
+        self.approve("Matchmaking", "Chat")
+        run["features"] = [f["id"] for f in features.load(self.rt)]                           # the run takes in the newly approved epics
+        self.assertEqual(rows()["Online play"]["status"], "planned")
+        self.assertEqual(starts(), {"Matchmaking", "Chat"})
+        self.assertEqual(rows()["Competitive"]["status"], "waiting")
+        self.assertEqual(rows()["Playable table"]["status"], "complete")                      # the earlier milestone is not disturbed
+
+    def test_a_milestone_is_not_ready_while_an_epic_its_roadmap_needs_is_not_approved(self):
+        self.approve("Lobby")
+        first = next(m for m in milestones.load(self.rt) if m["name"] == "Playable table")
+        self.assertEqual(first["required_epics"], ["Lobby", "Card engine", "Turns"])        # what the roadmap says it needs
+        by_feature = {f["name"]: f["id"] for f in features.load(self.rt)}
+        features.set_status(self.rt, by_feature["Lobby"], "complete")                       # every epic approved so far is done ...
+        row = next(r for r in milestones.rollup(milestones.load(self.rt), features.load(self.rt)) if r["name"] == "Playable table")
+        self.assertEqual((row["status"], row["missing_epics"]), ("in-progress", ["Card engine", "Turns"]))   # ... but that is not the milestone
+        with self.assertRaisesRegex(milestones.MilestoneError, "Still needed"):
+            show(self.rt, first["id"])
+        self.assertIn("Approve Card engine", milestones.annotate([row])[0]["next_action"])
+        self.approve("Card engine", "Turns")
+        for name in ("Card engine", "Turns"):
+            features.set_status(self.rt, {f["name"]: f["id"] for f in features.load(self.rt)}[name], "complete")
+        row = next(r for r in milestones.rollup(milestones.load(self.rt), features.load(self.rt)) if r["name"] == "Playable table")
+        self.assertEqual((row["status"], row["missing_epics"]), ("ready-to-demonstrate", []))
+
+    def test_a_declined_epic_keeps_its_milestone_open_until_the_person_changes_what_it_needs(self):
+        self.approve("Lobby", "Card engine")
+        epics.decline(self.rt, [self.by_name["Turns"]["id"]])
+        first = next(m for m in milestones.load(self.rt) if m["name"] == "Playable table")
+        by_feature = {f["name"]: f["id"] for f in features.load(self.rt)}
+        for name in ("Lobby", "Card engine"):
+            features.set_status(self.rt, by_feature[name], "complete")
+        rows = lambda: {r["name"]: r for r in milestones.rollup(milestones.load(self.rt), features.load(self.rt))}
+        self.assertEqual(rows()["Playable table"]["missing_epics"], ["Turns"])
+        milestones.update(self.rt, first["id"], epics=first["epics"])                        # the person decides it doesn't need Turns
+        self.assertEqual((rows()["Playable table"]["missing_epics"], rows()["Playable table"]["status"]), ([], "ready-to-demonstrate"))
 
     def test_what_the_person_should_look_at_is_current_then_upcoming_then_future(self):
         self.approve("Lobby")

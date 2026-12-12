@@ -99,11 +99,20 @@ def block(classification: Any) -> str:
     return "\n".join(lines)
 
 
+# Outcomes (user stories) in one plan from which it is a product, not a feature: a feature's plan is one to three of them.
+PRODUCT_STORIES = 4
+
+
 def reassess(current: str, *, stories: int, tasks: int) -> dict[str, str] | None:
     """A higher level once planning shows the request is bigger than it was read to be, else None.
 
-    Only a quick change is reassessed here, from what its plan came to (more than one outcome, or more tasks than a small plan
-    holds). A level is never lowered by this: a larger reading that planning finds small is still planned in full once."""
+    From what the plan came to: a quick change (S1) that came to more than one outcome or more tasks than a small plan holds is a
+    feature (S2); a quick change or a feature whose plan came to `PRODUCT_STORIES` outcomes or more is a small product (S3). Only
+    ever up, and never past S3: S4 and S5 mean architecture and a phased roadmap, which a plan's size can't show, so only a person
+    (or a fresh reading of the request) makes it one. A level is never lowered by this: a larger reading that planning finds small
+    is still planned in full once."""
+    if current in ("S1", "S2") and stories >= PRODUCT_STORIES:
+        return {"level": "S3", "from": current, "reason": f"The plan came to {stories} outcomes, more than a feature: it is a small product."}
     if current == "S1" and (stories > 1 or tasks > plan_size.SMALL_TASKS):
         why = f"{stories} outcomes" if stories > 1 else f"{tasks} tasks"
         return {"level": "S2", "from": "S1", "reason": f"The plan came to {why}, more than a quick change."}

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from orchestrator import decisions, features, integration_check, milestones
+from tests.milestone_helpers import show
 from tests.test_web_ui import UI_HEADERS, ServerTestCase
 
 STATIC = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
@@ -47,7 +48,7 @@ class AnnotateTests(unittest.TestCase):
         for fid in (self.lobby, self.cards):
             features.set_status(self.rt, fid, "complete")
         self.assertEqual(self.rows()[self.first]["next_action"], "Show the outcome and record the evidence.")
-        milestones.record_demonstration(self.rt, self.first, "Played a hand")
+        show(self.rt, self.first, "Played a hand")
         self.assertEqual(self.rows()[self.first]["next_action"], "")
 
     def test_a_decision_or_a_failed_check_comes_before_showing_or_finishing(self):
@@ -91,11 +92,13 @@ class TheServerGivesTheRoadmapTests(ServerTestCase):
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class TheRoadmapCardTests(unittest.TestCase):
-    def render(self, rows, owner=True):
-        out = subprocess.run(["node", "-e", HARNESS, str(STATIC), json.dumps(rows), f"globalThis.FeaturePlan.renderRoadmap(input, {{owner: {str(owner).lower()}}})"],
-                             capture_output=True, text=True)
+    def js(self, data, expression):
+        out = subprocess.run(["node", "-e", HARNESS, str(STATIC), json.dumps(data), expression], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
+
+    def render(self, rows, owner=True):
+        return self.js(rows, f"globalThis.FeaturePlan.renderRoadmap(input, {{owner: {str(owner).lower()}}})")
 
     def row(self, **kw):
         base = {"id": "m1", "name": "First playable", "outcome": "Two people play a hand", "status": "in-progress", "focus": "current", "layer": 0,
@@ -134,8 +137,12 @@ class TheRoadmapCardTests(unittest.TestCase):
 
     def test_a_complete_milestone_says_it_is_done_and_keeps_improvements_apart(self):
         done = self.row(status="complete", focus="complete", stop=True, next_action="", improvements=["Sound effects"],
-                        demonstrated={"at": 1, "by": "you", "evidence": "Played a hand on the build", "epics": ["a", "b"]})
+                        demonstrated={"at": 1, "by": "you", "evidence": "Played a hand on the build", "epics": ["a", "b"],
+                                      "criteria": [{"criterion": "A hand is scored", "evidence": "Scored 21 at the table"}]})
         html = self.render([done])
+        self.assertIn("Evidence for each criterion", html)
+        self.assertIn("A hand is scored", html)
+        self.assertIn("Scored 21 at the table", html)
         self.assertIn("Done. More work on it is optional.", html)
         self.assertIn("Optional improvements (1)", html)
         self.assertIn("Shown: Played a hand on the build", html)
@@ -151,6 +158,23 @@ class TheRoadmapCardTests(unittest.TestCase):
         for status in ("waiting", "planned"):
             self.assertNotIn("<button", self.render([self.row(status=status, focus="upcoming", epics_done=0)]), status)
         self.assertIn("data-ms-improve", self.render([self.row()]))                            # under way: improvements can be noted
+
+    def test_the_form_for_showing_a_milestone_asks_for_each_criterion_and_sends_them_in_order(self):
+        m = self.row(acceptance_criteria=["A hand is dealt", "A winner is <b>shown</b>"])
+        html = self.js(m, "globalThis.FeaturePlan.renderDemonstrateForm(input)")
+        self.assertEqual(html.count('<textarea name="c'), 2)
+        self.assertIn('name="c0"', html)
+        self.assertIn('name="c1"', html)
+        self.assertIn("A winner is &lt;b&gt;shown&lt;/b&gt;", html)
+        self.assertNotIn("<b>shown</b>", html)
+        body = self.js({"m": m, "v": {"c0": " Dealt 5 ", "c1": "", "evidence": "", "improvements": "Faster\n\n Sound "}},
+                       "globalThis.FeaturePlan.demonstrateBody(input.m, input.v)")
+        self.assertEqual(body, {"criteria": ["Dealt 5", ""], "evidence": "", "improvements": ["Faster", "Sound"]})   # the computer refuses the blank one
+
+    def test_a_milestone_missing_an_epic_the_roadmap_needs_says_so(self):
+        html = self.render([self.row(missing_epics=["Card engine"], next_action="Approve Card engine: this milestone needs it.")])
+        self.assertIn("Still needed and not here: Card engine", html)
+        self.assertIn("Approve Card engine", html)
 
     def test_a_reopened_epic_says_to_show_it_again(self):
         row = self.row(demonstrated={"at": 1, "by": "you", "evidence": "Played a hand", "epics": ["a"]}, demonstration_stale=True)

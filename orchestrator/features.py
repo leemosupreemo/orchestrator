@@ -197,31 +197,49 @@ def update(runtime: Path, feature_id: str, **fields: Any) -> dict[str, Any]:
     return feature
 
 
-def integration_blocker(runtime: Path, feature: dict[str, Any]) -> str:
-    """Why the epic can't be complete: the last combined check of its jobs (integration_check) found they don't work together, and
-    nobody recorded that the failure is unrelated to this epic's outcome. Empty when nothing stands in the way. Each job passing
-    alone isn't enough: a failing combination keeps the epic open."""
-    result = integration_check.load_result(runtime, feature["id"])
-    if not integration_check.blocking(result):
-        return ""
+def _waived(feature: dict[str, Any], result: dict[str, Any] | None) -> bool:
     waiver = feature.get("integration_waiver")
-    if isinstance(waiver, dict) and waiver.get("result_at") == result.get("at"):
-        return ""           # the person judged this very failure unrelated, and said why
-    return (f"The last combined check of this epic's jobs failed ({integration_check.describe(result)}). Fix it and run the check "
-            "again, or record that the failure is unrelated to this epic.")
+    return bool(result) and isinstance(waiver, dict) and waiver.get("result_at") == result.get("at")
+
+
+def integration_blocker(runtime: Path, feature: dict[str, Any], evidence: dict[str, Any] | None = None) -> str:
+    """Why the epic can't be complete, from the combined check of its jobs (integration_check). Empty when nothing stands in the way.
+    Each job passing alone isn't enough, so:
+    - a check that found the jobs don't work together blocks, unless a person recorded that this failure is unrelated;
+    - with `evidence` ({jobs: how many jobs the epic has, stale: whether a branch or the base moved since the check}), an epic of two or
+      more jobs also needs positive proof: a check that passed and really built or ran tests, still current. No check yet, one that
+      couldn't run or ran nothing, or an out-of-date one blocks. Callers that can't say (None) get only the first rule."""
+    result = integration_check.load_result(runtime, feature["id"])
+    if integration_check.blocking(result):
+        if _waived(feature, result):
+            return ""       # the person judged this very failure unrelated, and said why
+        return (f"The last combined check of this epic's jobs failed ({integration_check.describe(result)}). Fix it and run the check "
+                "again, or record that the failure is unrelated to this epic.")
+    jobs = int((evidence or {}).get("jobs") or 0)
+    if evidence is None or jobs < 2:
+        return ""
+    if not result:
+        return f"Nothing shows that this epic's {jobs} jobs work together yet. Run Check together first."
+    if not integration_check.proves(result):
+        return "" if _waived(feature, result) else (f"The last combined check proved nothing ({integration_check.why_not_proof(result)}). "
+                                                    "Fix that and run it again, or record why it can't prove this epic.")
+    if evidence.get("stale"):
+        return "The last combined check is out of date: a branch or the base branch changed since. Run Check together again."
+    return ""
 
 
 def waive_integration(runtime: Path, feature_id: str, reason: str, by: str = "you") -> dict[str, Any]:
-    """Record that the last failed combined check is unrelated to this epic's outcome (for example a test of something else that was
-    already failing), so it no longer keeps the epic open. It covers that check only: the next check, failing again, blocks again."""
+    """Record that the last combined check, which failed or couldn't prove anything, doesn't bear on this epic's outcome (for example a
+    test of something else that was already failing, or a project with no test command), so it no longer keeps the epic open. It covers
+    that check only: the next check, failing again, blocks again."""
     reason = " ".join(str(reason or "").split())[:500]
     if not reason:
         raise FeatureError("Say why the failure is unrelated to this epic")
     features = load(runtime)
     feature = get(features, feature_id)
     result = integration_check.load_result(runtime, feature_id)
-    if not integration_check.blocking(result):
-        raise FeatureError("There is no failed combined check to set aside")
+    if not result or integration_check.proves(result):
+        raise FeatureError("There is no failed or inconclusive combined check to set aside")
     feature["integration_waiver"] = {"result_at": result.get("at"), "reason": reason, "by": str(by)[:80], "at": time.time()}
     save(runtime, features)
     return feature
@@ -241,12 +259,13 @@ def reopen_if_broken(runtime: Path, feature_id: str, result: dict[str, Any]) -> 
     return True
 
 
-def set_status(runtime: Path, feature_id: str, status: str) -> dict[str, Any]:
+def set_status(runtime: Path, feature_id: str, status: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`evidence` is what the caller knows about the epic's jobs (see `integration_blocker`); completing needs it to hold up."""
     if status not in STATUSES:
         raise FeatureError(f"Status must be one of: {', '.join(STATUSES)}")
     features = load(runtime)
     feature = get(features, feature_id)
-    if status == "complete" and feature.get("status") != "complete" and (blocker := integration_blocker(runtime, feature)):
+    if status == "complete" and feature.get("status") != "complete" and (blocker := integration_blocker(runtime, feature, evidence)):
         raise FeatureError(blocker)
     feature["status"] = status
     if status == "complete":

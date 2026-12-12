@@ -14675,9 +14675,10 @@ function epicsSection(initial, { onPrdChanged }) {
     const show = t.closest("[data-ms-demonstrate]"), improve = t.closest("[data-ms-improve]"), waive = t.closest("[data-ms-waive]");
     try {
       if (show) {
-        const v = await formDialog("Show this milestone", `<p class="muted">Say how you saw the outcome working, such as what you ran and what happened. Without that it can't be marked complete.</p>${
-          textArea("evidence", "What you saw")}${textArea("improvements", "Optional improvements", "One per line. They don't hold the milestone back.")}`, "Mark complete");
-        if (v) takeMilestones(await api(`milestones/${encodeURIComponent(show.dataset.msDemonstrate)}/demonstrate`, { method: "POST", body: { evidence: v.evidence, improvements: lines(v.improvements) } }), "Milestone complete");
+        const milestone = (ov.milestones || []).find((x) => x.id === show.dataset.msDemonstrate);
+        if (!milestone) return;
+        const v = await formDialog("Show this milestone", FeaturePlan.renderDemonstrateForm(milestone), "Mark complete");
+        if (v) takeMilestones(await api(`milestones/${encodeURIComponent(milestone.id)}/demonstrate`, { method: "POST", body: FeaturePlan.demonstrateBody(milestone, v) }), "Milestone complete");
       } else if (improve) {
         const v = await formDialog("Note an improvement", textArea("improvements", "What would make it better", "One per line. It is kept apart and never holds the milestone back."), "Save");
         if (v) takeMilestones(await api(`milestones/${encodeURIComponent(improve.dataset.msImprove)}/improvements`, { method: "POST", body: { improvements: lines(v.improvements) } }), "Noted");

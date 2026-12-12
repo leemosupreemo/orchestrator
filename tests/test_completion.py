@@ -5,11 +5,14 @@ Jobs passing alone never make an epic complete if their combination fails; an ep
 and so is the milestone that needed it; a failure the person judges unrelated is recorded with why, for that check only; and once
 a milestone's criteria are met, what could still be better is kept apart and never holds it open.
 """
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from orchestrator import features, integration_check, milestones
+from tests.milestone_helpers import show
 from tests.test_web_ui import UI_HEADERS, ServerTestCase
 
 
@@ -65,6 +68,107 @@ class AnEpicNeedsItsJobsToWorkTogetherTests(CompletionCase):
         self.assertEqual(self.status(self.lobby), "complete")
 
 
+PROOF = {"test": {"ran": True, "ok": True}, "build": {"ran": False}}
+
+
+class AnEpicOfSeveralJobsNeedsPositiveEvidenceTests(CompletionCase):
+    """Not failing is not enough: with two or more jobs, completing needs a check that passed, really ran, and is still current."""
+
+    def complete(self, jobs=3, stale=False):
+        return features.set_status(self.rt, self.lobby, "complete", evidence={"jobs": jobs, "stale": stale})
+
+    def test_no_check_at_all_keeps_an_epic_of_several_jobs_open(self):
+        with self.assertRaisesRegex(features.FeatureError, "Nothing shows that this epic's 3 jobs work together.*Check together"):
+            self.complete()
+        self.assertEqual(self.status(self.lobby), "planned")
+
+    def test_a_check_that_could_not_run_or_ran_nothing_proves_nothing(self):
+        for result, reason in (({"status": "error", "error": "The base branch main wasn't found."}, "base branch main"),
+                               ({"status": "nothing", "error": "Fewer than two of this feature's jobs have a branch"}, "Fewer than two"),
+                               ({"status": "pass", "build": {"ran": False}, "test": {"ran": False}}, "neither a build nor tests")):
+            check(self.rt, self.lobby, **result)
+            with self.assertRaisesRegex(features.FeatureError, f"proved nothing.*{reason}"):
+                self.complete()
+
+    def test_a_current_check_that_passed_and_ran_tests_is_the_proof(self):
+        check(self.rt, self.lobby, "pass", **PROOF)
+        self.complete()
+        self.assertEqual(self.status(self.lobby), "complete")
+
+    def test_a_build_alone_counts_as_running_something(self):
+        check(self.rt, self.lobby, "pass", build={"ran": True, "ok": True}, test={"ran": False})
+        self.assertEqual(self.complete()["status"], "complete")
+
+    def test_an_out_of_date_check_is_not_evidence_about_the_code_as_it_is(self):
+        check(self.rt, self.lobby, "pass", **PROOF)
+        with self.assertRaisesRegex(features.FeatureError, "out of date"):
+            self.complete(stale=True)
+
+    def test_one_job_has_nothing_to_combine_and_callers_that_cannot_say_get_only_the_failure_rule(self):
+        self.assertEqual(self.complete(jobs=1)["status"], "complete")
+        features.set_status(self.rt, self.lobby, "planned")
+        self.assertEqual(features.set_status(self.rt, self.lobby, "complete")["status"], "complete")      # no evidence given: failure rule only
+
+    def test_a_failure_still_blocks_whatever_else_is_known(self):
+        check(self.rt, self.lobby, "test-failed")
+        with self.assertRaisesRegex(features.FeatureError, "failed"):
+            self.complete(jobs=1)
+
+    def test_an_inconclusive_check_can_be_set_aside_with_a_reason_for_that_check_only(self):
+        check(self.rt, self.lobby, "pass", at=5.0, build={"ran": False}, test={"ran": False})           # a project with no test command
+        with self.assertRaises(features.FeatureError):
+            self.complete()
+        features.waive_integration(self.rt, self.lobby, "This project has no build or test command yet")
+        self.complete()
+        features.set_status(self.rt, self.lobby, "planned")
+        check(self.rt, self.lobby, "pass", at=6.0, build={"ran": False}, test={"ran": False})           # the next check, same again
+        with self.assertRaises(features.FeatureError):
+            self.complete()
+
+    def test_having_no_check_cannot_be_waived(self):
+        with self.assertRaisesRegex(features.FeatureError, "no failed or inconclusive"):
+            features.waive_integration(self.rt, self.lobby, "Trust me")
+
+
+class TheCombinationOfMergedJobsIsCheckedOnTheBaseTests(unittest.TestCase):
+    """Two jobs already merged leave no branches to combine; the check then builds and tests the base as it stands."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"]):
+            subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "app.txt").write_text("ok")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "start"], cwd=self.repo, check=True, capture_output=True)
+
+    def verify(self, jobs, test="test -f app.txt", branches=()):
+        return integration_check.verify(self.repo, "main", list(branches), None, test, jobs=jobs)
+
+    def test_with_merged_jobs_the_base_is_built_and_tested_and_that_is_evidence(self):
+        result = self.verify(jobs=2)
+        self.assertEqual(result["status"], "pass")
+        self.assertTrue(result["test"]["ran"])
+        self.assertTrue(integration_check.proves(result))
+
+    def test_a_base_that_fails_its_tests_is_a_failure_not_a_pass(self):
+        result = self.verify(jobs=2, test="test -f missing.txt")
+        self.assertEqual(result["status"], "test-failed")
+        self.assertTrue(integration_check.blocking(result))
+
+    def test_one_job_still_has_nothing_to_combine(self):
+        result = self.verify(jobs=1)
+        self.assertEqual(result["status"], "nothing")
+        self.assertFalse(integration_check.proves(result))
+
+    def test_a_project_with_no_commands_passes_but_proves_nothing(self):
+        result = integration_check.verify(self.repo, "main", [], None, None, jobs=2)
+        self.assertEqual(result["status"], "pass")
+        self.assertFalse(integration_check.proves(result))
+
+
 class ABrokenCombinationReopensTests(CompletionCase):
     def test_a_complete_epic_is_open_again_when_its_jobs_stop_working_together(self):
         features.set_status(self.rt, self.lobby, "complete")
@@ -84,7 +188,7 @@ class ABrokenCombinationReopensTests(CompletionCase):
     def test_a_milestone_that_needed_the_epic_is_no_longer_ready_or_complete(self):
         mid = milestones.create(self.rt, "Playable", "Two people play", ["A hand is played"], epics=[self.lobby])["id"]
         features.set_status(self.rt, self.lobby, "complete")
-        milestones.record_demonstration(self.rt, mid, "Played a hand on the build")
+        show(self.rt, mid, "Played a hand on the build")
         row = lambda: milestones.rollup(milestones.load(self.rt), features.load(self.rt))[0]
         self.assertEqual(row()["status"], "complete")
         features.reopen_if_broken(self.rt, self.lobby, {"at": 5.0, "status": "build-failed"})
@@ -93,13 +197,13 @@ class ABrokenCombinationReopensTests(CompletionCase):
 
 class AnUnrelatedFailureIsRecordedNotIgnoredTests(CompletionCase):
     def test_setting_a_failure_aside_needs_a_reason_and_a_failed_check(self):
-        with self.assertRaisesRegex(features.FeatureError, "no failed combined check"):
+        with self.assertRaisesRegex(features.FeatureError, "no failed or inconclusive combined check"):
             features.waive_integration(self.rt, self.lobby, "Unrelated")
         check(self.rt, self.lobby, "test-failed")
         with self.assertRaisesRegex(features.FeatureError, "Say why"):
             features.waive_integration(self.rt, self.lobby, "  ")
-        check(self.rt, self.lobby, "pass", at=2.0)
-        with self.assertRaisesRegex(features.FeatureError, "no failed combined check"):
+        check(self.rt, self.lobby, "pass", at=2.0, test={"ran": True, "ok": True}, build={"ran": False})
+        with self.assertRaisesRegex(features.FeatureError, "no failed or inconclusive combined check"):   # a check that proved it needs no excuse
             features.waive_integration(self.rt, self.lobby, "Unrelated")
 
     def test_it_lets_the_epic_complete_and_keeps_who_said_why(self):
@@ -130,11 +234,11 @@ class OptionalImprovementsNeverHoldBackTests(CompletionCase):
         return milestones.rollup(milestones.load(self.rt), features.load(self.rt))[0]
 
     def test_a_demonstrated_milestone_says_stop_and_keeps_the_improvements_apart(self):
-        milestones.record_demonstration(self.rt, self.mid, "Played a hand", improvements=["Animate the dealing", "Animate the dealing", " "])
+        show(self.rt, self.mid, "Played a hand", improvements=["Animate the dealing", "Animate the dealing", " "])
         self.assertEqual((self.row()["status"], self.row()["stop"], self.row()["improvements"]), ("complete", True, ["Animate the dealing"]))
 
     def test_improvements_noted_later_change_nothing_about_its_state(self):
-        milestones.record_demonstration(self.rt, self.mid, "Played a hand")
+        show(self.rt, self.mid, "Played a hand")
         milestones.add_improvements(self.rt, self.mid, "Show scores larger")
         milestones.add_improvements(self.rt, self.mid, ["Sound effects", "Show scores larger"])
         self.assertEqual((self.row()["status"], self.row()["improvements"]), ("complete", ["Show scores larger", "Sound effects"]))
@@ -176,21 +280,46 @@ class TheAppCanShowAndCheckTests(ServerTestCase):
         self.assertEqual([(m["name"], m["status"], m["epics_total"]) for m in data["milestones"]], [("Playable", "planned", 1)])
 
     def test_a_milestone_can_be_demonstrated_from_the_app_only_with_evidence_and_complete_epics(self):
-        res, data = self.post(f"/api/milestones/{self.mid}/demonstrate", {"evidence": "Played a hand"})
+        res, data = self.post(f"/api/milestones/{self.mid}/demonstrate", {"criteria": ["Played a hand"]})
         self.assertEqual(res.status, 400)
         self.assertIn("Not every epic is complete", data["error"])
         features.set_status(self.rt, self.lobby, "complete")
-        res, _ = self.post(f"/api/milestones/{self.mid}/demonstrate", {"evidence": ""})
-        self.assertEqual(res.status, 400)
-        res, data = self.post(f"/api/milestones/{self.mid}/demonstrate", {"evidence": "Played a hand", "improvements": ["Sound"]})
+        for body in ({"criteria": [""]}, {"criteria": []}, {"evidence": "Played a hand"}, {}):          # a general remark covers no criterion
+            res, data = self.post(f"/api/milestones/{self.mid}/demonstrate", body)
+            self.assertEqual(res.status, 400, body)
+            self.assertIn("Say how this was met: A hand is played", data["error"])
+        res, data = self.post(f"/api/milestones/{self.mid}/demonstrate", {"criteria": ["Played a hand on the test build"], "improvements": ["Sound"]})
         self.assertEqual(res.status, 200)
         self.assertEqual([(m["status"], m["stop"], m["improvements"]) for m in data["milestones"]], [("complete", True, ["Sound"])])
+        self.assertEqual(data["milestones"][0]["demonstrated"]["criteria"], [{"criterion": "A hand is played", "evidence": "Played a hand on the test build"}])
 
     def test_improvements_can_be_added_and_unknown_milestones_are_not_found(self):
         res, data = self.post(f"/api/milestones/{self.mid}/improvements", {"text": "Nicer art"})
         self.assertEqual((res.status, data["milestones"][0]["improvements"]), (200, ["Nicer art"]))
         self.assertEqual(self.post("/api/milestones/nope/improvements", {"text": "x"})[0].status, 404)
-        self.assertEqual(self.post("/api/milestones/nope/demonstrate", {"evidence": "x"})[0].status, 404)
+        self.assertEqual(self.post("/api/milestones/nope/demonstrate", {"criteria": ["x"]})[0].status, 404)
+
+    def test_completing_an_epic_of_several_jobs_through_the_app_needs_a_current_passing_check(self):
+        from orchestrator.web import server as ui
+        jobs = ui.jobs_dir(self.root)
+        seeded = next(p for p in jobs.glob("*.json") if "_task_" not in p.stem)
+        for n in (1, 2):                                       # two jobs on the epic, one of them a copy of the seeded job
+            (jobs / f"copy-{n}.json").write_text(json.dumps({**json.loads(seeded.read_text()), "job_id": f"copy-{n}", "feature": self.lobby, "status": "completed"}))
+        evidence = ui.completion_evidence(self.root, self.lobby)
+        self.assertEqual((evidence["jobs"], evidence["stale"]), (2, False))
+        res, data = self.post(f"/api/features/{self.lobby}", {"status": "complete"})
+        self.assertEqual(res.status, 400)
+        self.assertIn("Nothing shows that this epic's 2 jobs work together", data["error"])
+        head = ui.git(self.root, "rev-parse", "refs/heads/main")
+        integration_check.save_result(self.rt, self.lobby, {"at": 1.0, "status": "pass", "base_head": head, "heads": {}, "conflicts": [],
+                                                            "build": {"ran": False}, "test": {"ran": True, "ok": True}})
+        self.assertEqual(self.post(f"/api/features/{self.lobby}", {"status": "complete"})[0].status, 200)
+        self.post(f"/api/features/{self.lobby}", {"status": "planned"})
+        integration_check.save_result(self.rt, self.lobby, {"at": 2.0, "status": "pass", "base_head": "an-older-commit", "heads": {}, "conflicts": [],
+                                                            "build": {"ran": False}, "test": {"ran": True, "ok": True}})      # the base moved since
+        res, data = self.post(f"/api/features/{self.lobby}", {"status": "complete"})
+        self.assertEqual(res.status, 400)
+        self.assertIn("out of date", data["error"])
 
     def test_a_failed_check_blocks_completing_through_the_app_until_set_aside_with_a_reason(self):
         check(self.rt, self.lobby, "test-failed", at=3.0)

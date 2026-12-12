@@ -238,16 +238,35 @@
     const stuck = (m.blockers || []).map((b) => `<div class="notice warn row gap-12 wrap"><span>${escapeHtml(b.name)}: ${escapeHtml(b.why)}</span>${
       owner ? `<button type="button" class="btn small" data-ms-waive="${escapeHtml(b.feature)}">Set aside…</button>` : ""}</div>`).join("");
     const asks = (m.decisions || []).length && !m.stop && !String(m.next_action || "").startsWith("Answer:") ? `<div class="meta">Waiting for a decision: ${m.decisions.map(escapeHtml).join("; ")}</div>` : "";
-    const shown = m.demonstrated ? `<div class="meta">${m.demonstration_stale ? "Shown before, but an epic was reopened since: show it again. " : "Shown: "}${escapeHtml(m.demonstrated.evidence)}</div>` : "";
+    const proof = (m.demonstrated?.criteria || []).length ? `<details class="advanced"><summary>Evidence for each criterion</summary><ul class="feature-stories">${
+      m.demonstrated.criteria.map((c) => `<li>${escapeHtml(c.criterion)} <span class="muted">${escapeHtml(c.evidence)}</span></li>`).join("")}</ul></details>` : "";
+    const shown = m.demonstrated ? `<div class="meta">${m.demonstration_stale ? "Shown before, but the epics have changed since: show it again." : `Shown${m.demonstrated.evidence ? ": " + escapeHtml(m.demonstrated.evidence) : "."}`}</div>${proof}` : "";
+    const lacking = (m.missing_epics || []).length ? `<div class="meta">Still needed and not here: ${m.missing_epics.map(escapeHtml).join(", ")}</div>` : "";
     const better = (m.improvements || []).length ? `<details class="advanced"><summary>Optional improvements (${m.improvements.length})</summary>${storiesList(m.improvements)}<p class="muted">These don't hold the milestone back.</p></details>` : "";
     const actions = !owner ? "" : m.status === "ready-to-demonstrate" ? `<button type="button" class="btn small" data-ms-demonstrate="${id}">Show it…</button>`
       : m.status === "waiting" || m.status === "planned" ? ""   // nothing to improve before work on it has started
       : `<button type="button" class="btn small ghost" data-ms-improve="${id}">Note an improvement…</button>`;
     return `<div class="item" data-milestone="${id}"><div class="main-col"><div class="title">${escapeHtml(m.name)}</div>
       <div class="meta">${escapeHtml(m.outcome)}</div>
-      <div class="meta">${m.epics_done}/${m.epics_total} epics complete</div>${epics}${criteria}${stuck}${asks}${shown}
+      <div class="meta">${m.epics_done}/${m.epics_total} epics complete</div>${epics}${lacking}${criteria}${stuck}${asks}${shown}
       ${m.next_action ? `<div class="meta"><strong>Next:</strong> ${escapeHtml(m.next_action)}</div>` : m.stop ? `<div class="meta">Done. More work on it is optional.</div>` : ""}${better}</div>
       <div class="row gap-12">${pill}${actions}</div></div>`;
+  }
+
+  // The form for showing a milestone: evidence for EACH acceptance criterion (a general remark covers none of them), an optional
+  // note, and any improvements noticed. Fields are c0, c1, ... in the order of `m.acceptance_criteria`, then note and improvements.
+  function renderDemonstrateForm(m) {
+    const field = (name, label, hint, rows = 2) => `<label class="field"><span>${label}</span><textarea name="${name}" rows="${rows}"></textarea>${hint ? `<small class="hint-text">${hint}</small>` : ""}</label>`;
+    return `<p class="muted">Say how you saw each criterion met, such as what you ran and what happened. Every criterion needs its own evidence before the milestone can be marked complete.</p>${
+      (m.acceptance_criteria || []).map((c, i) => field(`c${i}`, escapeHtml(c), "")).join("")}${
+      field("evidence", "Anything else (optional)", "", 2)}${field("improvements", "Optional improvements", "One per line. They don't hold the milestone back.")}`;
+  }
+
+  // The evidence typed into that form, as the computer wants it: one text per criterion, in order.
+  function demonstrateBody(m, values) {
+    const split = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+    return {criteria: (m.acceptance_criteria || []).map((c, i) => String(values?.[`c${i}`] || "").trim()),
+      evidence: String(values?.evidence || "").trim(), improvements: split(values?.improvements)};
   }
 
   function renderRoadmap(milestones, {owner = true} = {}) {
@@ -261,6 +280,6 @@
       <div class="card-b stack">${groups}</div></section>`;
   }
 
-  root.FeaturePlan = {renderRoadmap, renderBreakdownInfo, renderQuestions, guessSection, renderSuggested, renderApproved, renderBuilt, renderDeclined, renderJiraImport, techniqueSelect, jiraLink,
+  root.FeaturePlan = {renderRoadmap, renderDemonstrateForm, demonstrateBody, renderBreakdownInfo, renderQuestions, guessSection, renderSuggested, renderApproved, renderBuilt, renderDeclined, renderJiraImport, techniqueSelect, jiraLink,
     requirementsList, renderStartForm, chosenFeatures, renderRun, renderCombine};
 })(typeof globalThis !== "undefined" ? globalThis : window);

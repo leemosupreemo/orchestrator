@@ -2657,6 +2657,14 @@ def features_overview(root: Path) -> dict[str, Any]:
             "unassigned": [j["id"] for j in jobs if not j.get("feature") and j["state"]["group"] != "done"]}
 
 
+def completion_evidence(root: Path, feature_id: str) -> dict[str, Any]:
+    """What completing an epic is judged on (`features.integration_blocker`): how many jobs it has in all (finished and archived ones
+    too, not discarded ones) and whether a branch or the base moved since its last combined check."""
+    jobs = [j for j in list_jobs(root) + archived_feature_jobs(root) if j.get("feature") == feature_id and j.get("status") != "discarded"]
+    base = read_json_file(runtime_dir(root) / "project.json").get("base_branch") or "main"
+    return {"jobs": len(jobs), "stale": bool(combine_view(root, jobs, {feature_id}, feature_id, base)["stale"])}
+
+
 def milestones_overview(root: Path) -> dict[str, Any]:
     """Every milestone with its derived status and progress (`milestones.rollup`): what is under way, what is next, what is further off."""
     runtime = runtime_dir(root)
@@ -9144,6 +9152,31 @@ class UIServer(ThreadingHTTPServer):
         thread.start()
         return thread
 
+    def decisions_tick(self) -> dict[str, int] | None:
+        """Keep the decision store in step with the jobs' questions and answers (`decisions.reconcile_jobs`): every path that asks or
+        answers one, the intake page, the planner and builder, YOLO, the router and the person, leaves it in the job. Only the job
+        files that changed since the last look are read, so this is cheap to run often. Returns what it did, None when nothing changed."""
+        root = self.root
+        if root is None or not jobs_dir(root).is_dir():
+            return None
+        paths = [p for p in sorted(jobs_dir(root).glob("*.json")) if "_task_" not in p.stem]
+        archive = jobs_dir(root) / "archive"
+        ids = {p.stem for p in paths} | ({p.stem for p in archive.glob("*.json")} if archive.is_dir() else set())
+        stamps = {}
+        for p in paths:
+            try:
+                stamps[str(p)] = p.stat().st_mtime_ns
+            except OSError:
+                continue              # gone since the listing
+        seen = self.__dict__.setdefault("_decision_seen", {})
+        changed = [p for p in paths if str(p) in stamps and seen.get(str(p)) != stamps[str(p)]]
+        if not changed and self.__dict__.get("_decision_ids") == ids:
+            return None
+        done = decision_store.reconcile_jobs(decision_store.runtime_for(root), [read_json_file(p) for p in changed], existing_ids=ids)
+        seen.update(stamps)
+        self._decision_ids = ids
+        return done
+
     def start_notifier(self, interval: float = 15.0) -> threading.Thread:
         """Push new inbox items and finished runs to the configured webhook, tab open or not."""
         tracker = notifier.Tracker()
@@ -9175,6 +9208,10 @@ class UIServer(ThreadingHTTPServer):
                         self.resume_cleared_jobs(self.root)  # blocked jobs whose blocker is gone, browser open or not
                 except Exception as exc:
                     print(f"  Blocked jobs: {exc}", flush=True)
+                try:
+                    self.decisions_tick()  # what the jobs asked and were answered becomes the product's decisions
+                except Exception as exc:
+                    print(f"  Decisions: {exc}", flush=True)
 
         thread = threading.Thread(target=loop, daemon=True, name="notifier")
         self._tracker = tracker
@@ -10720,7 +10757,7 @@ class UIHandler(BaseHTTPRequestHandler):
             body = self._body()
             try:
                 if parts[2] == "demonstrate":
-                    milestone_store.record_demonstration(runtime_dir(root), parts[1], str(body.get("evidence") or ""), "you", body.get("improvements"))
+                    milestone_store.record_demonstration(runtime_dir(root), parts[1], str(body.get("evidence") or ""), "you", body.get("improvements"), criteria=body.get("criteria"))
                 else:
                     milestone_store.add_improvements(runtime_dir(root), parts[1], body.get("improvements") or body.get("text"))
             except milestone_store.MilestoneError as exc:
@@ -10931,7 +10968,8 @@ class UIHandler(BaseHTTPRequestHandler):
             body = self._body()
             try:
                 if "status" in body:
-                    feature_store.set_status(runtime_dir(root), parts[1], str(body["status"]))
+                    feature_store.set_status(runtime_dir(root), parts[1], str(body["status"]),
+                                             evidence=completion_evidence(root, parts[1]) if body["status"] == "complete" else None)
                 fields = {k: body[k] for k in ("name", "summary", "paths", "depends_on", "serves") if k in body}
                 if fields:
                     feature_store.update(runtime_dir(root), parts[1], **fields)

@@ -40,6 +40,18 @@ def blocking(result: dict[str, Any] | None) -> bool:
     return bool(result) and result.get("status") in BLOCKING
 
 
+def proves(result: dict[str, Any] | None) -> bool:
+    """Whether a check is positive evidence the combined jobs work: it passed AND actually built or ran the tests. A pass in a project
+    with neither command configured, a check that couldn't run (`error`) and "nothing to combine" prove nothing either way."""
+    return bool(result) and result.get("status") == "pass" and bool((result.get("build") or {}).get("ran") or (result.get("test") or {}).get("ran"))
+
+
+def why_not_proof(result: dict[str, Any]) -> str:
+    if result.get("status") == "pass":
+        return "it ran neither a build nor tests (no build or test command is set for this project)"
+    return str(result.get("error") or "it couldn't run")
+
+
 def describe(result: dict[str, Any]) -> str:
     status = result.get("status")
     if status == "conflict":
@@ -76,15 +88,17 @@ def _run_command(command: str, cwd: Path, timeout: int) -> dict[str, Any]:
 
 
 def verify(root: Path, base: str, branches: list[str], build_command: str | None, test_command: str | None,
-           timeout: int = 900, log: Callable[[str], None] = lambda s: None, keep_as: str | None = None) -> dict[str, Any]:
-    """`keep_as`: when everything merges, builds and passes, keep the combination as this local branch (to deliver it)."""
+           timeout: int = 900, log: Callable[[str], None] = lambda s: None, keep_as: str | None = None, jobs: int = 0) -> dict[str, Any]:
+    """`keep_as`: when everything merges, builds and passes, keep the combination as this local branch (to deliver it).
+    `jobs`: how many jobs the thing being checked has in all. With fewer than two branches left to combine but two or more jobs,
+    the rest are already merged, so the combination is the base branch (plus the one branch): it is built and tested as it stands."""
     heads = branch_heads(root, branches)
     base_head = _git(root, "rev-parse", f"refs/heads/{base}").stdout.strip() or _git(root, "rev-parse", base).stdout.strip()
     result: dict[str, Any] = {"at": time.time(), "base": base, "base_head": base_head, "heads": heads, "missing": [b for b in branches if b not in heads],
                               "merged": [], "conflicts": [], "build": {"ran": False}, "test": {"ran": False}, "status": "pass"}
     if not base_head:
         return {**result, "status": "error", "error": f"The base branch {base} wasn't found."}
-    if len(heads) < 2:
+    if len(heads) < 2 and jobs < 2:
         return {**result, "status": "nothing", "error": "Fewer than two of this feature's jobs have a branch, so there is nothing to combine."}
 
     try:

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from orchestrator import features, milestones, plan_run
+from tests.milestone_helpers import show
 
 
 def done(runtime, *ids):
@@ -99,19 +100,63 @@ class DerivedStatusTests(MilestoneCase):
         m = self.make("Playable table", epics=[self.lobby, self.cards])
         done(self.rt, self.lobby, self.cards)
         self.assertEqual(self.state(m)["status"], "ready-to-demonstrate")
-        milestones.record_demonstration(self.rt, m, "Two people played a hand; recording in the job's run")
+        show(self.rt, m, "Two people played a hand; recording in the job's run")
         self.assertEqual(self.state(m)["status"], "complete")
 
-    def test_a_demonstration_needs_evidence_and_finished_epics(self):
+    def test_a_demonstration_needs_finished_epics_and_epics_to_show(self):
         m = self.make("M", epics=[self.lobby, self.cards])
-        with self.assertRaisesRegex(milestones.MilestoneError, "evidence"):
-            milestones.record_demonstration(self.rt, m, "  ")
         with self.assertRaisesRegex(milestones.MilestoneError, "Not every epic"):
-            milestones.record_demonstration(self.rt, m, "It looked fine")
+            show(self.rt, m, "It looked fine")
         empty = self.make("Empty")
         with self.assertRaisesRegex(milestones.MilestoneError, "no epics"):
-            milestones.record_demonstration(self.rt, empty, "It looked fine")
+            show(self.rt, empty, "It looked fine")
         self.assertIsNone(milestones.get(milestones.load(self.rt), m)["demonstrated"])
+
+    def test_a_demonstration_needs_evidence_for_each_acceptance_criterion(self):
+        m = self.make("M", epics=[self.lobby], criteria=("A hand is dealt", "A winner is shown", "A dropped connection recovers"))
+        done(self.rt, self.lobby)
+        for given in (None, [], "Looked fine overall", ["Dealt", "Winner shown"], ["Dealt", "  ", "Recovered"], ["", "", ""]):
+            with self.assertRaisesRegex(milestones.MilestoneError, "Say how this was met"):
+                milestones.record_demonstration(self.rt, m, "Looked fine overall", criteria=given)
+        self.assertEqual(self.state(m)["status"], "ready-to-demonstrate")          # a general remark covers nothing
+        milestones.record_demonstration(self.rt, m, criteria=["Dealt 5 cards", "Winner banner showed", {"evidence": "Unplugged wifi; it rejoined"}])
+        shown = self.state(m)["demonstrated"]
+        self.assertEqual([(c["criterion"], c["evidence"]) for c in shown["criteria"]],
+                         [("A hand is dealt", "Dealt 5 cards"), ("A winner is shown", "Winner banner showed"),
+                          ("A dropped connection recovers", "Unplugged wifi; it rejoined")])
+        self.assertEqual(self.state(m)["status"], "complete")
+
+    def test_the_first_criterion_without_evidence_is_the_one_named(self):
+        m = self.make("M", epics=[self.lobby], criteria=("A hand is dealt", "A winner is shown"))
+        done(self.rt, self.lobby)
+        with self.assertRaisesRegex(milestones.MilestoneError, r"A winner is shown"):
+            milestones.record_demonstration(self.rt, m, criteria=["Dealt"])
+
+    def test_an_epic_reopened_and_completed_again_needs_the_milestone_shown_again(self):
+        m = self.make("M", epics=[self.lobby])
+        done(self.rt, self.lobby)
+        show(self.rt, m)
+        self.assertEqual(self.state(m)["status"], "complete")
+        features.note_work_attached(self.rt, self.lobby, "working")     # reopened by new work ...
+        self.assertEqual(self.state(m)["status"], "in-progress")
+        done(self.rt, self.lobby)                                       # ... and finished again
+        row = self.state(m)
+        self.assertEqual((row["status"], row["demonstration_stale"]), ("ready-to-demonstrate", True))   # the old demonstration doesn't count
+        show(self.rt, m, "Shown again")
+        self.assertEqual(self.state(m)["status"], "complete")
+
+    def test_a_demonstration_from_before_completion_times_were_kept_is_still_judged_by_time(self):
+        m = self.make("M", epics=[self.lobby])
+        done(self.rt, self.lobby)
+        show(self.rt, m)
+        path = milestones.store_path(self.rt)
+        data = json.loads(path.read_text())
+        data["milestones"][0]["demonstrated"].pop("completed")           # recorded by an older version
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.state(m)["status"], "complete")
+        features.note_work_attached(self.rt, self.lobby, "working")
+        done(self.rt, self.lobby)
+        self.assertEqual(self.state(m)["status"], "ready-to-demonstrate")
 
     def test_a_milestone_with_no_epics_is_never_ready_or_complete(self):
         self.assertEqual(self.state(self.make("Empty"))["status"], "planned")
@@ -119,7 +164,7 @@ class DerivedStatusTests(MilestoneCase):
     def test_reopening_an_epic_takes_the_outcome_back(self):
         m = self.make("M", epics=[self.lobby])
         done(self.rt, self.lobby)
-        milestones.record_demonstration(self.rt, m, "Shown")
+        show(self.rt, m, "Shown")
         features.note_work_attached(self.rt, self.lobby, "working")     # new work reopens a complete epic
         row = self.state(m)
         self.assertEqual(row["status"], "in-progress")
@@ -128,7 +173,7 @@ class DerivedStatusTests(MilestoneCase):
     def test_changing_what_was_agreed_takes_the_demonstration_back(self):
         m = self.make("M", epics=[self.lobby])
         done(self.rt, self.lobby)
-        milestones.record_demonstration(self.rt, m, "Shown")
+        show(self.rt, m, "Shown")
         milestones.update(self.rt, m, name="Renamed")                     # a name is not the agreement
         self.assertEqual(self.state(m)["status"], "complete")
         milestones.update(self.rt, m, acceptance_criteria=["It also handles a dropped connection"])
@@ -140,7 +185,7 @@ class DerivedStatusTests(MilestoneCase):
         self.assertEqual(self.state(second)["status"], "waiting")
         done(self.rt, self.lobby)
         self.assertEqual(self.state(second)["status"], "waiting")          # its epics are done, not yet shown
-        milestones.record_demonstration(self.rt, first, "Shown")
+        show(self.rt, first, "Shown")
         self.assertEqual(self.state(second)["status"], "planned")
 
     def test_a_hand_edited_circle_does_not_hang_and_standalone_work_is_ignored(self):
@@ -176,7 +221,7 @@ class DependencyEnforcementTests(MilestoneCase):
         self.make("Multiplayer", epics=[self.chat], depends_on=[first])
         done(self.rt, self.lobby)
         self.assertEqual(self.decide([self.chat], ms=milestones.load(self.rt))["start"], [])
-        milestones.record_demonstration(self.rt, first, "Shown")
+        show(self.rt, first, "Shown")
         self.assertEqual(self.decide([self.chat], ms=milestones.load(self.rt))["start"], [self.chat])
 
     def test_products_without_milestones_and_epics_in_none_are_unchanged(self):
@@ -195,6 +240,57 @@ class DependencyEnforcementTests(MilestoneCase):
     def test_the_server_gives_both_plan_views_the_milestones(self):
         src = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "server.py").read_text(encoding="utf-8")
         self.assertEqual(src.count("milestones=milestone_store.load("), 2)
+
+
+class RequiredEpicsTests(MilestoneCase):
+    """A milestone is complete only with every epic its roadmap required, not just those that happen to exist."""
+
+    def required(self, m, names):
+        path = milestones.store_path(self.rt)
+        data = json.loads(path.read_text())
+        next(x for x in data["milestones"] if x["id"] == m)["required_epics"] = names
+        path.write_text(json.dumps(data))
+
+    def test_an_epic_the_roadmap_required_and_nobody_approved_keeps_the_milestone_from_being_ready(self):
+        m = self.make("Playable", epics=[self.lobby])
+        self.required(m, ["Lobby", "Card play"])
+        done(self.rt, self.lobby)
+        row = self.state(m)
+        self.assertEqual((row["status"], row["missing_epics"], row["epics_total"], row["epics_done"]), ("in-progress", ["Card play"], 1, 1))
+        with self.assertRaisesRegex(milestones.MilestoneError, "Still needed.*Card play"):
+            show(self.rt, m)
+
+    def test_it_is_ready_once_the_missing_epic_exists_and_is_done(self):
+        m = self.make("Playable", epics=[self.lobby])
+        self.required(m, ["Lobby", "Card play"])
+        done(self.rt, self.lobby)
+        milestones.update(self.rt, m, epics=[self.lobby, self.cards])      # the person adds it, and so decides the new need
+        self.assertEqual(self.state(m)["missing_epics"], [])
+        done(self.rt, self.cards)
+        self.assertEqual(self.state(m)["status"], "ready-to-demonstrate")
+
+    def test_an_epic_deleted_after_the_roadmap_is_missing_not_ignored(self):
+        m = self.make("Playable", epics=[self.lobby, self.cards])
+        done(self.rt, self.lobby, self.cards)
+        self.assertEqual(self.state(m)["status"], "ready-to-demonstrate")
+        features.delete(self.rt, self.cards)
+        row = self.state(m)
+        self.assertEqual((row["status"], row["missing_epics"]), ("in-progress", ["Card play"]))
+
+    def test_the_person_can_drop_an_epic_deliberately_by_editing_the_milestone(self):
+        m = self.make("Playable", epics=[self.lobby, self.cards])
+        features.delete(self.rt, self.cards)
+        milestones.update(self.rt, m, epics=[self.lobby])
+        self.assertEqual(self.state(m)["missing_epics"], [])
+
+    def test_a_milestone_with_no_record_of_what_was_required_misses_nothing(self):
+        m = self.make("Playable", epics=[self.lobby])
+        path = milestones.store_path(self.rt)
+        data = json.loads(path.read_text())
+        data["milestones"][0].pop("required_epics")                           # made before this was kept
+        path.write_text(json.dumps(data))
+        done(self.rt, self.lobby)
+        self.assertEqual((self.state(m)["missing_epics"], self.state(m)["status"]), ([], "ready-to-demonstrate"))
 
 
 if __name__ == "__main__":

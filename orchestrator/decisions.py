@@ -216,9 +216,13 @@ def _requirement_ids(job: dict[str, Any]) -> set[str]:
 
 
 def for_job(decisions: list[dict[str, Any]], job: dict[str, Any]) -> list[dict[str, Any]]:
-    """The accepted decisions that apply to a job (it, its epic, one of its requirements, or the whole product)."""
+    """The accepted decisions that apply to a job (it, its epic, one of its requirements, or the whole product). Not the ones that
+    came out of the job's own questions: those are its own history (`clarification_history`), already in front of its planner, and
+    counting them would make answering a question mid-build look like a change to the decisions the plan was approved under."""
     ids = _requirement_ids(job)
-    return [d for d in decisions if d.get("status") == "accepted" and _concerns(d, job, ids)]
+    own = _job_prefix(str(job.get("id") or job.get("job_id") or "")) if (job.get("id") or job.get("job_id")) else None
+    return [d for d in decisions if d.get("status") == "accepted" and _concerns(d, job, ids)
+            and not (own and str(d.get("source") or "").startswith(own))]
 
 
 def digest(decisions: list[dict[str, Any]], job: dict[str, Any]) -> str:
@@ -243,6 +247,94 @@ def context_block(decisions: list[dict[str, Any]], job: dict[str, Any], limit: i
         lines.append(line)
         used += len(line)
     return "\n".join(lines) + "\n"
+
+
+# ---- the jobs' own questions and answers
+#
+# Every question an agent or the intake page puts to the person, and every answer (the person's, YOLO's, the router's, the
+# architect's), ends up in the job: `human_clarification_question` while one is waiting and `clarification_history` once answered
+# (common.record_clarification, intake.clarification_entries). That is the one record all those paths share, so the store is made to
+# agree with it here, not by editing each path: idempotent, and safe to run as often as the jobs change.
+
+PROMOTED = CATEGORIES[:2]   # the answers the rest of the product must know: product-defining and high-impact technical
+
+
+def _h(*parts: Any) -> str:
+    return hashlib.sha1("\x1f".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:8]
+
+
+def _job_prefix(job_id: str) -> str:
+    return f"job:{_h(job_id)}:"
+
+
+def _decided_by(entry: dict[str, Any]) -> str:
+    if entry.get("routed"):
+        return "autonomous" if entry["routed"] == "architect" else "default"
+    return "delegated" if entry.get("auto") else "person"       # "let AI decide" and YOLO are the person's delegation
+
+
+def _job_decision(items: list[dict[str, Any]], q: str, cat: str, affects: dict[str, Any], source: str) -> dict[str, Any]:
+    return {"id": _new_id(items), "question": q, "category": cat, "options": [], "recommended": "", "rationale": "", "trade_offs": [],
+            "affects": affects, "blocking": False, "expands_scope": False, "source": source, "status": "open", "answer": "",
+            "decided_by": "", "decided_at": None, "created": time.time(), "revision": 1, "history": [], "supersedes": ""}
+
+
+def reconcile_jobs(runtime: Path, jobs: list[dict[str, Any]], existing_ids: set[str] | None = None) -> dict[str, int]:
+    """Make the decision store agree with what the given jobs' questions and answers say. An answer becomes an accepted decision
+    (who decided it is kept: person, delegated, default or autonomous); a question still waiting becomes an open one, closed with
+    its answer when that comes; one nobody is waiting on any more is withdrawn. An answer in a high-impact category is made known
+    to the whole product, so later plans follow it; the rest stays with its job. Returns what it did."""
+    done = {"recorded": 0, "opened": 0, "closed": 0, "withdrawn": 0}
+
+    def apply(items: list[dict[str, Any]]) -> None:
+        by_source = {str(d.get("source")): d for d in items if str(d.get("source") or "").startswith("job:")}
+        waiting_now: dict[str, str] = {}
+        for job in jobs:
+            jid = str(job.get("job_id") or job.get("id") or "")
+            if not jid:
+                continue
+            prefix = _job_prefix(jid)
+            pending = _text(job.get("human_clarification_question"), 300)
+            waiting_now[jid] = f"{prefix}p:{_h(pending)}" if pending else ""
+            for entry in job.get("clarification_history") or []:
+                if not isinstance(entry, dict):
+                    continue
+                q, a = _text(entry.get("question"), 300), _text(entry.get("answer"), 600)
+                source = f"{prefix}a:{_h(q, entry.get('timestamp') or '')}"
+                if not q or not a or source in by_source:
+                    continue
+                cat = category(q)
+                affects = _affects({"jobs": [jid], "product": cat in PROMOTED})
+                open_one = by_source.get(f"{prefix}p:{_h(q)}")
+                if open_one is not None and open_one.get("status") == "open":
+                    open_one.update(status="accepted", answer=a, decided_by=_decided_by(entry), decided_at=time.time(), source=source,
+                                    affects=affects, blocking=False)
+                    by_source[source] = open_one
+                    done["closed"] += 1
+                    continue
+                d = _job_decision(items, q, cat, affects, source)
+                d.update(status="accepted", answer=a, decided_by=_decided_by(entry), decided_at=time.time())
+                items.append(d)
+                by_source[source] = d
+                done["recorded"] += 1
+            if waiting_now[jid] and waiting_now[jid] not in by_source:
+                d = _job_decision(items, pending, category(pending), _affects({"jobs": [jid]}), waiting_now[jid])
+                d["blocking"] = True
+                items.append(d)
+                by_source[waiting_now[jid]] = d
+                done["opened"] += 1
+        for d in items:   # a question nobody waits on any more (answered another way, or its job is gone) must not stay open
+            source = str(d.get("source") or "")
+            if d.get("status") != "open" or not source.startswith("job:") or ":p:" not in source:
+                continue
+            jid = next(iter((d.get("affects") or {}).get("jobs") or []), "")
+            gone = existing_ids is not None and jid not in existing_ids and jid not in waiting_now
+            if gone or (jid in waiting_now and waiting_now[jid] != source):
+                d["status"] = "withdrawn"
+                done["withdrawn"] += 1
+
+    _change(runtime, apply)
+    return done
 
 
 def holds(decisions: list[dict[str, Any]], feature_ids: list[str]) -> dict[str, list[str]]:

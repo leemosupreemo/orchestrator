@@ -149,8 +149,20 @@ class ReassessmentTests(unittest.TestCase):
 
     def test_nothing_is_raised_that_fits_and_nothing_is_lowered(self):
         self.assertIsNone(scope_level.reassess("S1", stories=1, tasks=3))
-        for lv in ("", "S2", "S3", "S4", "S5"):
+        self.assertIsNone(scope_level.reassess("S2", stories=3, tasks=5))
+        for lv in ("", "S3", "S4", "S5"):
             self.assertIsNone(scope_level.reassess(lv, stories=9, tasks=40), lv)
+
+    def test_a_plan_of_many_outcomes_is_a_product_whether_it_was_read_as_a_change_or_a_feature(self):
+        for current in ("S1", "S2"):
+            grown = scope_level.reassess(current, stories=4, tasks=2)
+            self.assertEqual((grown["level"], grown["from"]), ("S3", current))
+            self.assertIn("4 outcomes", grown["reason"])
+
+    def test_a_plan_never_makes_a_request_a_complex_or_large_product_by_its_size(self):
+        for current in ("S1", "S2", "S3"):
+            grown = scope_level.reassess(current, stories=30, tasks=60)
+            self.assertNotIn(grown and grown["level"], ("S4", "S5"))
 
 
 class WiringTests(unittest.TestCase):

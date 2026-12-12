@@ -27,6 +27,18 @@ def branches_of(feature_ids: set[str]) -> list[str]:
     return branches
 
 
+def jobs_of(feature_id: str) -> int:
+    """How many jobs the feature has in all, merged and archived ones too (not discarded): what its combination is made of."""
+    count = 0
+    for path in [*sorted(JOBS_DIR.glob("*.json")), *sorted((JOBS_DIR / "archive").glob("*.json"))]:
+        if "_task_" in path.stem:
+            continue
+        job = read_json(path)
+        if job.get("feature") == feature_id and job.get("status") != "discarded":
+            count += 1
+    return count
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("feature", nargs="?")
@@ -48,7 +60,8 @@ def main() -> int:
         key, keep_as, what = feature["id"], None, f"Feature {feature['name']}"
         branches = branches_of({feature["id"]})
     print(f"{what}: combining {len(branches)} branch(es) onto {base} in a scratch checkout (yours is not touched).")
-    result = integration_check.verify(ROOT, base, branches, PROJECT_CONFIG.build_command, PROJECT_CONFIG.test_command, log=print, keep_as=keep_as)
+    jobs = 0 if args.plan else jobs_of(key)
+    result = integration_check.verify(ROOT, base, branches, PROJECT_CONFIG.build_command, PROJECT_CONFIG.test_command, log=print, keep_as=keep_as, jobs=jobs)
     integration_check.save_result(runtime, key, result)
     if not args.plan and feature_store.reopen_if_broken(runtime, key, result):
         print(f"\nFeature {what.removeprefix('Feature ')} was complete and is open again: its jobs no longer work together.")
