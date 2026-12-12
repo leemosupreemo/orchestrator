@@ -247,6 +247,34 @@ class ReportAndContextTests(unittest.TestCase):
         ranked = b.rank_modules(b.normalize(MAP)[0]["modules"], "scoring words", ["app/web/routes.py", "app/web/views.py"])
         self.assertEqual(ranked[0][1], "web")
 
+    def many_invariants(self) -> dict:
+        invariants = [f"Rule {n}: audit logging of area{n} changes stays append-only." for n in range(1, 21)]
+        invariants[17] = "Exports of leaderboard data never include private player emails."
+        return {**b.normalize(MAP)[0], "invariants": [{"id": f"I{n}", "text": t} for n, t in enumerate(invariants, 1)]}
+
+    def test_few_invariants_are_all_shown_in_their_own_order(self) -> None:
+        bounds = {**b.normalize(MAP)[0], "invariants": [{"id": "a", "text": "First rule."}, {"id": "b", "text": "Second rule."}]}
+        self.assertEqual(b.relevant_invariants(bounds["invariants"], "anything"), ["First rule.", "Second rule."])
+
+    def test_an_invariant_recorded_late_is_shown_to_the_change_it_governs(self) -> None:
+        bounds = self.many_invariants()
+        text = b.context(bounds, "Add a CSV export of the leaderboard")
+        self.assertIn("never include private player emails", text)
+        self.assertEqual(text.count("- Rule "), b.MAX_SHOWN_INVARIANTS - 1)
+        shown = b.relevant_invariants(bounds["invariants"], "Add a CSV export of the leaderboard")
+        self.assertEqual(len(shown), b.MAX_SHOWN_INVARIANTS)
+        self.assertEqual(shown, [i["text"] for i in bounds["invariants"] if i["text"] in shown])  # their own order
+
+    def test_files_the_plan_names_also_bring_their_invariants(self) -> None:
+        bounds = self.many_invariants()
+        shown = b.relevant_invariants(bounds["invariants"], "Tidy up", ["app/leaderboard/exports.py"])
+        self.assertIn("Exports of leaderboard data never include private player emails.", shown)
+
+    def test_a_request_matching_nothing_keeps_the_earliest_invariants(self) -> None:
+        bounds = self.many_invariants()
+        shown = b.relevant_invariants(bounds["invariants"], "zzzz qqqq")
+        self.assertEqual(shown, [i["text"] for i in bounds["invariants"][:b.MAX_SHOWN_INVARIANTS]])
+
     def test_no_map_no_context(self) -> None:
         self.assertEqual(b.context({"modules": []}, "anything"), "")
 

@@ -299,14 +299,30 @@ def _titled_list(title: str, items: list[str]) -> list[str]:
     return [f"\n### {title}", *[f"- {i}" for i in items]] if items else []
 
 
+MAX_SHOWN_INVARIANTS = 10
+
+
+def relevant_invariants(invariants: list[dict[str, str]], text: str, likely_files: list[str] | None = None,
+                        limit: int = MAX_SHOWN_INVARIANTS) -> list[str]:
+    """The invariants to show for this request, in their own order. Up to `limit` of them are all shown; with more, the
+    ones sharing the most words with the request and the files the plan names, then the earliest of the rest, so an
+    invariant recorded late is not hidden from the one change it governs."""
+    texts = [i["text"] for i in invariants if isinstance(i, dict) and i.get("text")]
+    if len(texts) <= limit:
+        return texts
+    wanted = reuse_brief.tokens(f"{text} {' '.join(likely_files or [])}")
+    ranked = sorted(range(len(texts)), key=lambda n: (-len(wanted & reuse_brief.tokens(texts[n])), n))
+    return [texts[n] for n in sorted(ranked[:limit])]
+
+
 def _shared_context(boundaries: dict[str, Any], modules: dict[str, dict[str, Any]], owners: list[str],
-                    reuse: list[dict[str, Any]]) -> list[str]:
+                    reuse: list[dict[str, Any]], text: str = "", likely_files: list[str] | None = None) -> list[str]:
     """What every request should know beyond its owner: shared services, the rules, the invariants, what exists."""
     shared = [f"{m['name']}: {m['responsibility'] or ', '.join(m['paths'][:3])}"
               for m in modules.values() if m["shared"] and m["name"] not in owners]
     return (_titled_list("Shared services (reuse rather than re-implement)", shared[:8])
             + _titled_list("Dependency rules", [describe(r) for r in (boundaries.get("rules") or [])[:10]])
-            + _titled_list("Invariants", [i["text"] for i in (boundaries.get("invariants") or [])[:10]])
+            + _titled_list("Invariants", relevant_invariants(boundaries.get("invariants") or [], text, likely_files))
             + _titled_list("Existing definitions that may already do part of this",
                            [f"`{r['name']}` ({r['path']}:{r['line']})" for r in reuse[:6]]))
 
@@ -330,7 +346,7 @@ def context(boundaries: dict[str, Any], text: str, *, likely_files: list[str] | 
         lines += _owner_lines(modules[name], modules, rules, edges or {}, tests or {})
     if not owners:
         lines.append("\nNo module clearly owns this request. Name the module you choose in the plan, and why.")
-    lines += _shared_context(boundaries, modules, owners, reuse or [])
+    lines += _shared_context(boundaries, modules, owners, reuse or [], text, likely_files)
     out = "\n".join(lines)
     body = out[:MAX_CONTEXT_CHARS].rsplit("\n", 1)[0] if len(out) > MAX_CONTEXT_CHARS else out
     return f"\n\n<!-- ctx:begin priority=relevant category=module_boundaries source=boundaries -->\n{body}\n<!-- ctx:end -->\n"

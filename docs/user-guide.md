@@ -317,6 +317,10 @@ made required or edited, or the build or test command changes), manually complet
 its checks run again. Jobs verified before the setup was recorded are not judged. A required check that has no result
 after the checks run fails the job; it can never pass by being absent.
 
+Only ten of an architecture's (up to thirty) invariants are shown to a planner or builder for one request. They are the ones
+sharing the most words with the request and the files its plan names, in the order they were recorded, so a late invariant
+reaches the change it governs.
+
 A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
 criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is
 then, so a plan approved with "Test cases need attention", or edited or re-planned since, cannot complete until **Edit plan**
