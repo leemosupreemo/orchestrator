@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator import feature_map, features as store
+from orchestrator import milestones as milestone_store
 
 STATUSES = ("suggested", "approved", "declined", "built")
 JIRA_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
@@ -85,12 +86,13 @@ def add_suggestions(runtime: Path, proposal: dict[str, Any]) -> dict[str, Any]:
                       "requirements": f.get("requirements") or [], "stories": f.get("stories") or [], "slice": f.get("slice", ""),
                       "paths": f.get("paths") or [], "depends_on": f.get("depends_on") or [], "serves": f.get("serves", ""),
                       "state": f.get("state", "new"), "evidence": f.get("evidence") or [],
+                      "milestone": f.get("milestone", ""), "headline": bool(f.get("headline")),
                       "layer": f.get("layer", 0), "status": "built" if f.get("state") == "built" else "suggested", "source": "prd", "feature": "", "job": "", "jira": None,
                       "created": time.time()})
     if not added:
         raise EpicError("Every suggested epic is already in the list.")
     data["epics"] = kept + added
-    data["breakdown"] = {k: proposal.get(k) for k in ("technique", "technique_name", "rationale", "open_questions", "detail", "warnings")} | {"at": time.time()}
+    data["breakdown"] = {k: proposal.get(k) for k in ("technique", "technique_name", "rationale", "open_questions", "detail", "warnings", "roadmap")} | {"at": time.time()}
     save(runtime, data)
     return data
 
@@ -137,6 +139,7 @@ def approve(runtime: Path, ids: list[str]) -> list[dict[str, Any]]:
         epic.update(status="approved", feature=feature["id"], approved_at=time.time())
         epic["job"] = make_backlog_job(runtime, epic)
     save(runtime, data)
+    milestone_store.sync_roadmap(runtime, (data.get("breakdown") or {}).get("roadmap"), data["epics"])
     return picked
 
 

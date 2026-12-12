@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator import features as store
-from orchestrator import prd
+from orchestrator import prd, scope_level
 
 MAX_FEATURES = 15
 MAX_STORIES = 8
@@ -20,6 +20,11 @@ MAX_REQUIREMENTS = 6
 TECHNIQUES = {"story_map": "Story map", "wbs": "Work breakdown", "list": "Short list"}
 STATES = ("built", "partial", "new")  # how much of an epic the project already has
 MAX_EVIDENCE = 6
+# Roadmap mode (adaptive product planning, slice 3): a complex or large product is delivered in milestones, and only the first
+# is broken down in detail. The reading of the whole product's scope is the same one intake uses (`scope_level`).
+ROADMAP_SCOPES = ("complex product", "large product")
+MAX_MILESTONES = 6
+MIN_ROADMAP_EPICS = 4
 
 # How much to write, by how much the person has told us. A thin brief gets a few big epics and questions, not invented detail.
 DETAIL = {
@@ -52,6 +57,21 @@ def detail_level(prd_text: str, extra_chars: int = 0) -> str:
     return "sparse"
 
 
+ROADMAP_BLOCK = """
+Also judge how big the product is as a whole, and give it as "scope": atomic change, feature, small product, complex product or large product.
+A small product has a few features (tic-tac-toe, a to-do list); a complex product has several major capabilities that depend on each other
+(a multiplayer card game); a large product is a platform or world built from many systems over phases (an MMORPG).
+For a "complex product" or "large product" ONLY, also give a roadmap: "milestones" in the order to deliver them. Each milestone is a measurable
+outcome someone can demonstrate (not a list of tasks), with its acceptance criteria, the epics (by name) that deliver it and the milestones it needs first.
+- Start with what everything else depends on: the foundations, the riskiest unknown, and a thin end-to-end slice that works, before breadth.
+- Give requirements, stories and code paths ONLY for the epics of the first milestone. Epics of later milestones are a name, one sentence and
+  what they depend on: they are planned when their turn comes, against what exists by then.
+- Every epic is in exactly one milestone. Three to six milestones. The first is small enough to finish soon.
+- Put the foundational decisions that define the product (not implementation details) in "open_questions", each as a question with your recommendation.
+For any other scope, give "milestones": [].
+"""
+
+
 def prompt(prd_text: str, existing: list[dict[str, Any]], layout: str, level: str = "moderate", source_text: str = "", technique: str = "",
            decided: list[dict[str, Any]] | None = None, code: str = "") -> str:
     done = "\n".join(f"- {e['name']} ({e.get('status')})" for e in decided or []) or "(none)"
@@ -60,6 +80,7 @@ def prompt(prd_text: str, existing: list[dict[str, Any]], layout: str, level: st
     detail = DETAIL.get(level, DETAIL["moderate"])
     chosen = (f'The person chose the technique, so use "{technique}" ({TECHNIQUES[technique]}) and name it. Its meaning:'
               if technique in TECHNIQUES else "Choose the planning technique that fits what the requirements say, and name it:")
+    roadmap_text = ROADMAP_BLOCK if level != "sparse" else ""   # a thin brief gets a few big epics and questions, not a roadmap
     attached = f"\n## Attached source document (the detail behind the requirements)\n{source_text.strip()[:30000]}\n" if source_text.strip() else ""
     return f"""You are planning a product's epic-level features from its product requirements, for the person to approve or pick from.
 
@@ -68,7 +89,7 @@ def prompt(prd_text: str, existing: list[dict[str, Any]], layout: str, level: st
 - "wbs": the work is mostly technical or deliverable-based (an API, library, command-line tool, data pipeline, infrastructure), or the requirements are organised by component. Break it into deliverables by component, each with its requirements. Use stories only where a person interacts with it. No slices.
 - "list": the requirements are too thin for either. A short list of epics only, and the questions that would let you break it down.
 
-{detail['words']}
+{detail['words']}{roadmap_text}
 Match the document's own words and level of detail. Do not invent facts, users or numbers it doesn't give.
 
 Each epic should be something that can be built and shipped on its own: small enough for one or a few jobs, large enough to matter to a user.
@@ -87,7 +108,8 @@ Reply with ONLY this JSON, no commentary:
   "features": [{{"name": "...", "summary": "one sentence", "requirements": ["a testable statement"], "stories": ["As a ..., I can ..., so that ..."],
   "slice": "MVP" | "Next" | "Later" (story_map only), "paths": ["app/feature/"], "depends_on": ["name of another feature"],
   "state": "built" | "partial" | "new", "evidence": ["path/that/shows/it"],
-  "serves": "which core feature or use case from the requirements"}}]}}
+  "serves": "which core feature or use case from the requirements"}}],
+  "scope": "...", "milestones": [{{"name": "...", "outcome": "what can be demonstrated", "acceptance_criteria": ["..."], "epics": ["epic name"], "depends_on": ["milestone name"]}}]}}
 
 ## Product requirements
 {prd_text.strip()[:20000]}
@@ -171,7 +193,76 @@ def parse(reply: str, existing: list[dict[str, Any]], level: str | None = None, 
             feature["slice"] = ""
     proposal.update({"technique": technique, "technique_name": TECHNIQUES[technique], "rationale": _text(data.get("rationale"), 300),
                      "open_questions": _strings(data.get("open_questions"), 6, 240), "detail": level or ""})
+    proposal["roadmap"] = roadmap(proposal, data)
     return proposal
+
+
+def roadmap(proposal: dict[str, Any], data: dict[str, Any]) -> dict[str, Any] | None:
+    """The milestones a complex or large product is delivered in, checked, or None (no roadmap: a smaller product, or milestones
+    that don't hold up). Only the first milestone's epics keep their requirements, stories and code paths; the others stay a
+    headline (`headline`) however much the model wrote, so later milestones are planned when their turn comes. Each epic gets
+    its `milestone`. An epic that depends on one in another milestone makes its milestone wait for that one."""
+    if scope_level.normalize_scope(data.get("scope")) not in ROADMAP_SCOPES:
+        return None
+    features = proposal["features"]
+    warnings = proposal.setdefault("warnings", [])
+    by_name = {f["name"].lower(): f for f in features}
+    raw = [m for m in data.get("milestones") or [] if isinstance(m, dict)][:MAX_MILESTONES]
+    milestones: list[dict[str, Any]] = []
+    owner: dict[str, str] = {}
+    for m in raw:
+        name, outcome, criteria = _text(m.get("name"), 80), _text(m.get("outcome"), 400), _strings(m.get("acceptance_criteria"), 10, 300)
+        if not name or not outcome or not criteria:
+            warnings.append(f"A milestone ({name or 'unnamed'}) had no outcome or acceptance criteria, so it was left out.")
+            continue
+        if any(x["name"].lower() == name.lower() for x in milestones):
+            continue
+        epics = []
+        for epic in _strings(m.get("epics"), MAX_FEATURES, 80):
+            f = by_name.get(epic.lower())
+            if not f:
+                warnings.append(f"Milestone \"{name}\" named \"{epic}\", which isn't a proposed epic; that was dropped.")
+            elif f["name"] in owner:
+                warnings.append(f"\"{f['name']}\" was in two milestones; it stays in \"{owner[f['name']]}\".")
+            else:
+                owner[f["name"]] = name
+                epics.append(f["name"])
+        if not epics:
+            warnings.append(f"Milestone \"{name}\" has no epics, so it was left out.")
+            continue
+        milestones.append({"name": name, "outcome": outcome, "acceptance_criteria": criteria, "epics": epics,
+                           "depends_on": _strings(m.get("depends_on"), 6, 80)})
+    if len(milestones) < 2 or len(features) < MIN_ROADMAP_EPICS:
+        if raw:
+            warnings.append("The roadmap was left out: it needs at least two milestones that hold up and four epics.")
+        return None
+    names = {m["name"].lower(): m["name"] for m in milestones}
+    for m in milestones:
+        m["depends_on"] = [names[d.lower()] for d in m["depends_on"] if d.lower() in names and d.lower() != m["name"].lower()]
+    for f in features:   # an epic that builds on one in another milestone: that milestone has to come first
+        for dep in f["depends_on"]:
+            a, b = owner.get(f["name"]), owner.get(by_name[dep.lower()]["name"]) if dep.lower() in by_name else None
+            mine = next((m for m in milestones if m["name"] == a), None)
+            if mine and b and a != b and b not in mine["depends_on"]:
+                mine["depends_on"].append(b)
+    graph = [{"id": m["name"], "depends_on": m["depends_on"]} for m in milestones]
+    for m in milestones:
+        if store.would_cycle(graph, m["name"], m["depends_on"]):
+            raise FeatureMapError(f"The milestones depend on each other in a circle (through \"{m['name']}\"). Try again.")
+    depth = store.layers(graph)
+    position = {m["name"]: i for i, m in enumerate(milestones)}
+    milestones.sort(key=lambda m: (depth[m["name"]], position[m["name"]]))
+    first = milestones[0]["name"]
+    for f in features:
+        f["milestone"] = owner.get(f["name"], "")
+        f["headline"] = f["milestone"] != first
+        if f["headline"]:
+            f["requirements"], f["stories"], f["paths"] = [], [], []
+    left_out = [f["name"] for f in features if not f["milestone"]]
+    if left_out:
+        warnings.append(f"Not in any milestone, so planned later: {', '.join(left_out)}.")
+    proposal["warnings"] = list(dict.fromkeys(warnings))
+    return {"scope": scope_level.normalize_scope(data.get("scope")), "milestones": milestones, "first": first}
 
 
 def validate(raw: list[Any], existing: list[dict[str, Any]], level: str | None = None) -> dict[str, Any]:

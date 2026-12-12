@@ -235,7 +235,48 @@ def rollup(milestones: list[dict[str, Any]], features: list[dict[str, Any]], job
                         "demonstration_stale": bool(demonstrated and not all_done)}
         return out[m["id"]]
 
-    return [settle(m) for m in milestones]
+    rows = [settle(m) for m in milestones]
+    now = {r["id"] for r in rows if r["status"] not in ("waiting", "complete")}
+    for r in rows:   # where the person's attention goes: what is under way, what comes straight after, what is further off
+        r["focus"] = ("complete" if r["status"] == "complete" else "current" if r["status"] != "waiting"
+                      else "upcoming" if r["waiting_on"] and all(d in now for d in r["waiting_on"]) else "future")
+    return rows
+
+
+def sync_roadmap(runtime: Path, roadmap: dict[str, Any] | None, epics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Make the milestones of an approved breakdown real. `roadmap` is what the breakdown proposed (`feature_map.roadmap`) and `epics`
+    its epic suggestions: each milestone is created once (found again by `roadmap_key`, so its id is stable), holds the epics of
+    it that are approved (as their features), and waits for the milestones the roadmap says. Nothing else about a milestone is
+    touched here, so what the person edited stays. Safe to run after every approval."""
+    if not roadmap or not roadmap.get("milestones"):
+        return []
+    approved = {str(e["name"]).strip().lower(): e["feature"] for e in epics if e.get("status") == "approved" and e.get("feature")}
+
+    def apply(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        by_key = {m["roadmap_key"]: m for m in items if m.get("roadmap_key")}
+        ids: dict[str, str] = {}
+        for rm in roadmap["milestones"]:
+            key = feature_store._slug(rm["name"]) or "milestone"
+            if key not in by_key:
+                taken, mid, n = {m["id"] for m in items}, key, 2
+                while mid in taken:
+                    mid, n = f"{key}-{n}", n + 1
+                made = {"id": mid, "roadmap_key": key, "name": _text(rm["name"], 80), "outcome": _text(rm["outcome"], 400),
+                        "acceptance_criteria": _criteria(rm["acceptance_criteria"]), "epics": [], "depends_on": [],
+                        "created": time.time(), "demonstrated": None}
+                items.append(made)
+                by_key[key] = made
+            ids[rm["name"]] = by_key[key]["id"]
+        for rm in roadmap["milestones"]:
+            m = by_key[feature_store._slug(rm["name"]) or "milestone"]
+            epic_ids = [approved[e.lower()] for e in rm["epics"] if e.lower() in approved]
+            if sorted(epic_ids) != sorted(m["epics"]):
+                m["demonstrated"] = None       # what was agreed changed
+            m["epics"] = epic_ids
+            m["depends_on"] = [ids[d] for d in rm.get("depends_on") or [] if d in ids and ids[d] != m["id"]]
+        return [by_key[feature_store._slug(rm["name"]) or "milestone"] for rm in roadmap["milestones"]]
+
+    return _change(runtime, apply)
 
 
 def gates(milestones: list[dict[str, Any]], features: list[dict[str, Any]], jobs: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
