@@ -207,6 +207,22 @@ def _changed_setup(recorded: Any, config: Any) -> str | None:
     return "The project's build, test or check setup changed since this job was verified. Run the checks again."
 
 
+def _unmapped_requirements(job: dict[str, Any]) -> str | None:
+    """Why the job's planned test cases no longer account for its acceptance criteria, judged on the plan as it is now
+    (a plan can be edited, re-planned or approved with `test_case_problems` after it was checked), or None. Jobs planned
+    without test cases are not judged."""
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    if not (plan.get("test_cases") or plan.get("test_case_problems")):
+        return None
+    from orchestrator.scripts import test_cases
+    problems = test_cases.plan_problems(plan)
+    if not problems:
+        return None
+    what = " ".join(" ".join(problem.split()) for problem in problems)
+    return ("The plan's test cases do not account for its requirements: " + (what if len(what) <= 600 else what[:600] + " …")
+            + " Add or fix the test cases (Edit plan), then complete the job.")
+
+
 def missing_completion_evidence(
     job: dict[str, Any],
     *,
@@ -236,6 +252,9 @@ def missing_completion_evidence(
                 return ["Engineering quality gate is holding completion."]
         except Exception:
             pass
+
+    if gap := _unmapped_requirements(job):
+        return [gap]
 
     if job_parts.has_parts(job):
         ov_parent = job.get("outcome_verification")

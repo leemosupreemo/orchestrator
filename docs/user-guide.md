@@ -317,6 +317,13 @@ made required or edited, or the build or test command changes), manually complet
 its checks run again. Jobs verified before the setup was recorded are not judged. A required check that has no result
 after the checks run fails the job; it can never pass by being absent.
 
+A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
+criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is
+then, so a plan approved with "Test cases need attention", or edited or re-planned since, cannot complete until **Edit plan**
+fixes its cases. Jobs planned without test cases are not judged. Only cases tied to a required check, through `checks`, are
+proved to have executed; for the others the mapping shows the assigned test exists, and the project's tests passing is the
+evidence they ran.
+
 For a multi-task job, a task with a narrower test command can defer the project-wide suite only when its planned cases
 are backed by passing required-check reports and the task is not high risk. Other tasks retain the full-suite check.
 Orchestrator still runs the combined project verification after the tasks; release checks remain the project's configured
