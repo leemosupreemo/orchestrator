@@ -37,7 +37,16 @@ def _architecture_version(root: Path | None) -> str:
     return str(record.get("version") or "") if architecture.is_approved(record) else ""
 
 
-FINGERPRINT_VERSION = 2   # 1: tasks, requirements, criteria, architecture; 2 adds what else was approved (below)
+FINGERPRINT_VERSION = 3   # 1: tasks, requirements, criteria, architecture; 2 adds what else was approved (below); 3 the product decisions that apply
+
+
+def _decisions_digest(root: Path | None, job: dict[str, Any]) -> str:
+    """The accepted product decisions this job's plan was made under ("" when none apply). A decision changed or superseded changes
+    this for the jobs it affects and no others, so only their approvals go stale and only they are revised."""
+    if root is None:
+        return ""
+    from orchestrator import decisions
+    return decisions.digest(decisions.load(decisions.runtime_for(Path(root))), job)
 
 
 def _texts(items: Any) -> list[str]:
@@ -71,6 +80,8 @@ def fingerprint(plan: dict[str, Any] | None, spec: dict[str, Any] | None, root: 
         cases = sorted(json.dumps([str(c.get(k) or "") for k in ("title", "type", "expected")]) for c in plan.get("test_cases") or [] if isinstance(c, dict))
         parts += [cases, sorted(_texts(plan.get("constraints"))), sorted(_texts(spec.get("non_goals"))), sorted(_texts(spec.get("constraints"))),
                   str(job.get("output_scope") or ""), sorted(str(d) for d in job.get("depends_on") or [])]
+    if version >= 3:
+        parts.append(_decisions_digest(root, job))
     payload = json.dumps(parts, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 

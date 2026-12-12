@@ -71,6 +71,7 @@ from orchestrator import features as feature_store
 from orchestrator import bug_split, feature_map, kpi_suggest, mcp_status, package_lookup, packages as package_store, run_result, source_control
 from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
+from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
 from orchestrator import living_spec
 from orchestrator import project_chat
@@ -9192,7 +9193,8 @@ class UIServer(ThreadingHTTPServer):
             return None
         features, jobs, slots = self._plan_inputs(root)
         decision = plan_run.decide(run, features, jobs, slots, self._planning_alive(run.get("starting") or {}), can_start=False,
-                                   milestones=milestone_store.load(runtime_dir(root)))
+                                   milestones=milestone_store.load(runtime_dir(root)),
+                                   holds=decision_store.holds(decision_store.load(decision_store.runtime_for(root)), [f["id"] for f in features]))
         base = read_json_file(runtime_dir(root) / "project.json").get("base_branch") or "main"
         # Do the plan's branches work together, and is that combination ready to send to testers (verify_integration --plan)?
         return {**self._plan_payload(run, decision),
@@ -9340,7 +9342,8 @@ class UIServer(ThreadingHTTPServer):
                     starting.pop(fid)
                     self._plan_sessions.pop(fid, None)
             decision = plan_run.decide(run, features, jobs, slots, self._planning_alive(starting),
-                                       milestones=milestone_store.load(runtime))
+                                       milestones=milestone_store.load(runtime),
+                                       holds=decision_store.holds(decision_store.load(decision_store.runtime_for(root)), [f["id"] for f in features]))
             by_id = {f["id"]: f for f in features}
             for fid in decision["start"]:
                 feature = by_id[fid]

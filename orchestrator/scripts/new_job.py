@@ -47,7 +47,7 @@ from manual_run import capture_logs
 import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
-from orchestrator import architect_recovery, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
+from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
 from orchestrator import job_runs, model_outcomes, plan_size, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -1647,6 +1647,11 @@ def _plan(args_override: list[str] | None = None) -> None:
             arch_context = architecture.context_block(ROOT, "planner")
             if arch_context:
                 prompt_template = f"{prompt_template}\n{arch_context}"
+            # The accepted product decisions that concern this job (by id, with why), not the whole record.
+            decision_context = decisions.context_block(decisions.load(decisions.runtime_for(ROOT)),
+                                                       {**(existing_job or {}), "feature": active_feature_id, "id": (existing_job or {}).get("job_id")})
+            if decision_context:
+                prompt_template = f"{prompt_template}\n{decision_context}"
             # Which module should own this request, what it may depend on, and what already exists (boundaries.py).
             module_context = boundaries.planning_block(ROOT, raw_input_text) + reuse_brief.simplicity_block("planner", existing_job)
             prompt_template = f"{prompt_template}\n{module_context}"
