@@ -16,14 +16,15 @@ function deployed. Phases 3 and 4 are planned.
 | Jobs (`.orchestrator/jobs/`): records, plans, answers, fix history, archive and ownership events | The repository's state ref | **Phase 2, built:** written to both; phase 3 stops the Firestore copy (`account_jobs`, `job_owners`, `job_archives`, `machine_snapshots`) |
 | Lessons from unsuccessful jobs (`lessons.json`: what went wrong, why it mattered, where, and what was verified to work) | The repository's state ref, with the jobs | **Built:** shared under the same `jobs` consent; fields are whitelisted and secret-redacted, never logs or model conversations |
 | Setup profile: the portable parts of `project.json` (build and test commands, prompts), not machine paths | The repository's state ref | Firestore (`master_configs`, `machine_setups`); phase 4 |
-| PRD history, epics, features, project chat | Optional, later | Local |
+| The product plan: features, the epic breakdown, milestones and decisions (`product/plan.json`) | The repository's state ref, under the `product` consent | **Built** (`orchestrator/plan_sync.py`): merged record by record each round, see below |
+| PRD history, project chat | Optional, later | Local |
 | Logs, run output, coverage caches, locks, `config/` | Stay on each computer: per machine or regenerable | Local |
 | Pairing, machine secrets, sign-in tickets, online status, update commands, push tokens, rate limits, opaque AI usage pool ids, holds and hand-made pool groups | The control plane: identity and rendezvous, no project content | Firestore |
 
 ## How it travels: `refs/orchestrator/state`
 
 `orchestrator/state_ref.py`. One hidden ref per repository, on `origin`. It points at a commit whose tree mirrors the shared files
-(`product/prd.md`, `product/designs/...`, `product/source/...`; later `jobs/<id>.json` and the setup file).
+(`product/prd.md`, `product/plan.json`, `product/designs/...`, `product/source/...`; later `jobs/<id>.json` and the setup file).
 
 - **Never in the way.** It is not a branch: it is never checked out, branch lists and host web pages don't show it, and an
   ordinary `git clone` or `git fetch` doesn't download it. Commits are built in a scratch index, so the working tree, the index
@@ -40,6 +41,24 @@ function deployed. Phases 3 and 4 are planned.
   clone) or the host refuses custom refs (Gerrit, some locked-down servers).
 - **No remote, no sharing.** A project without `origin` stays on its computer, as its job branches already do. Two computers whose
   `origin` points at different repositories (a fork) don't share, which is correct.
+
+
+### The product plan
+
+`orchestrator/plan_sync.py`, in the same scheduled round as the product document (`product_sync.sync_all`) and under the same per
+project switch. One file, `product/plan.json` (`version: 1`), holds the four stores: features (the epics), the epic breakdown and its
+suggestions, milestones and decisions. Each round the local snapshot is merged with the shared one against what the two last agreed
+on (`product/plan-sync.json`), record by record by `id`:
+
+- a record only one computer added, changed or removed takes that change;
+- a record both changed differently keeps THIS computer's version, and the other's is set aside in `product/plan-conflicts.json`
+  (`plan_sync.conflicts`), so nothing is lost; the round says how many (`pushed, 1 kept`);
+- the merged result is written back only if nothing changed locally meanwhile (else `busy`) and pushed; a rejected push starts over.
+
+Ids don't collide: decisions are `D-` and six random hex digits, epics `ep-` and eight; features and milestones are named by their
+slug. An empty computer takes the shared plan and never pushes nothing over it. A file in a newer format is refused with a clear error,
+never overwritten. An older computer ignores the file and, because commits build on the previous tree, never removes it, so this is not
+a breaking release. Jobs travel separately (`job_sync`).
 
 ## On by default, per project and per kind
 

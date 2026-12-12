@@ -60,6 +60,11 @@ def _change(runtime: Path, mutate) -> Any:
     return answer[0]
 
 
+def replace_all(runtime: Path, items: list[dict[str, Any]]) -> None:
+    """Write the whole list (a sync's merged result), under the same lock as every other change."""
+    _change(runtime, lambda current: current.__setitem__(slice(None), items))
+
+
 def get(milestones: list[dict[str, Any]], milestone_id: str) -> dict[str, Any]:
     for m in milestones:
         if m["id"] == milestone_id:

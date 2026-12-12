@@ -248,10 +248,14 @@ def project_roots(root: Path | None = None) -> list[Path]:
 
 def sync_all(root: Path | None = None) -> dict[str, str]:
     """A round for every project: {project folder: outcome, or "error: ..." for one that failed}."""
+    from orchestrator import plan_sync   # the epics, milestones and decisions travel in the same round (plan_sync.py)
     results: dict[str, str] = {}
     for path in project_roots(root):
         try:
             results[str(path)] = sync_project(path)
+            plan = plan_sync.sync_project(path)
+            if plan not in ("idle", "off", "no remote"):
+                results[str(path)] = f"{results[str(path)]}; plan {plan}" if results[str(path)] not in ("idle", "off", "no remote") else f"plan {plan}"
         except Exception as exc:  # offline, no rights, an unreadable file: that project waits, the others go on
             results[str(path)] = f"error: {exc}"
     return results

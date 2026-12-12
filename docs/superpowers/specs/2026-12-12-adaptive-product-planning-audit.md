@@ -1,6 +1,6 @@
 # Adaptive product planning: architecture audit
 
-Status: **slices 1 to 3 built** (scope drives depth, `scope_level.py`; milestones, `milestones.py`; roadmap planning, `feature_map.roadmap`); **slice 4a built** (decision records, `decisions.py`); 4b (sharing features, milestones and decisions between computers) and slices 5 and 6 not started (2026-12-12). It answers the first step of the "Adaptive product planning (P0)"
+Status: **slices 1 to 3 built** (scope drives depth, `scope_level.py`; milestones, `milestones.py`; roadmap planning, `feature_map.roadmap`); **slice 4 built** (decision records, `decisions.py`; sharing the plan between computers, `plan_sync.py`); slices 5 and 6 not started (2026-12-12). It answers the first step of the "Adaptive product planning (P0)"
 brief: what already exists, what is genuinely missing, and the smallest set of changes that closes the gap without a
 parallel engine. Read it with `2026-11-30-progressive-decomposition-design.md` and `2026-11-30-adaptive-intake-design.md`,
 which already settled much of what the brief asks for.

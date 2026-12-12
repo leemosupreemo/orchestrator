@@ -1,4 +1,4 @@
-"""Product decisions: one record for each decision that shapes the product, with a stable id, a category, a recommendation and
+"""Product decisions: one record for each decision that shapes the product, with a stable id (random, so computers can share them), a category, a recommendation and
 its reasons, what it affects and who made it (adaptive product planning, slice 4;
 docs/superpowers/specs/2026-12-12-adaptive-product-planning-audit.md).
 
@@ -24,6 +24,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,16 @@ def _text(raw: Any, limit: int) -> str:
     return " ".join(str(raw or "").split())[:limit]
 
 
+def _new_id(items: list[dict[str, Any]]) -> str:
+    """`D-` and six hex digits: unique on this computer and, for practical purposes, across computers, so two computers that each
+    record a decision while apart never claim the same id and the records can be shared without renumbering."""
+    taken = {d["id"] for d in items}
+    while True:
+        made = f"D-{secrets.token_hex(3)}"
+        if made not in taken:
+            return made
+
+
 def _list(raw: Any, limit: int = 12, each: int = 200) -> list[str]:
     items = raw if isinstance(raw, list) else []
     return list(dict.fromkeys(t for t in (_text(i, each) for i in items) if t))[:limit]
@@ -124,8 +135,7 @@ def open_decision(runtime: Path, question: str, *, options: Any = None, recommen
     action = policy(cat, delegated=delegated, expands_scope=expands_scope)
 
     def add(items: list[dict[str, Any]]) -> dict[str, Any]:
-        number = 1 + max((int(str(d["id"]).split("-")[-1]) for d in items if str(d["id"]).split("-")[-1].isdigit()), default=0)
-        d = {"id": f"D-{number}", "question": question, "category": cat, "options": opts, "recommended": recommended,
+        d = {"id": _new_id(items), "question": question, "category": cat, "options": opts, "recommended": recommended,
              "rationale": _text(rationale, 600), "trade_offs": _list(trade_offs, 6, 240), "affects": _affects(affects),
              "blocking": bool(blocking), "expands_scope": bool(expands_scope), "source": _text(source, 80), "status": "open",
              "answer": "", "decided_by": "", "decided_at": None, "created": time.time(), "revision": 1, "history": [], "supersedes": ""}
@@ -136,6 +146,11 @@ def open_decision(runtime: Path, question: str, *, options: Any = None, recommen
         return d
 
     return _change(runtime, add)
+
+
+def replace_all(runtime: Path, items: list[dict[str, Any]]) -> None:
+    """Write the whole list (a sync's merged result), under the same lock as every other change."""
+    _change(runtime, lambda current: current.__setitem__(slice(None), items))
 
 
 def get(decisions: list[dict[str, Any]], decision_id: str) -> dict[str, Any]:
@@ -176,9 +191,8 @@ def supersede(runtime: Path, decision_id: str, answer: str, *, by: str = "person
         old = get(items, decision_id)
         if old["status"] != "accepted":
             raise DecisionError(f"Only an accepted decision can be superseded ({decision_id} is {old['status']})")
-        number = 1 + max(int(str(d["id"]).split("-")[-1]) for d in items if str(d["id"]).split("-")[-1].isdigit())
         old["status"] = "superseded"
-        new = {**old, "id": f"D-{number}", "status": "accepted", "answer": answer, "decided_by": by, "decided_at": time.time(),
+        new = {**old, "id": _new_id(items), "status": "accepted", "answer": answer, "decided_by": by, "decided_at": time.time(),
                "created": time.time(), "revision": int(old.get("revision") or 1) + 1, "supersedes": old["id"],
                "rationale": _text(rationale, 600) or old.get("rationale", ""),
                "history": [*old.get("history", []), {"id": old["id"], "answer": old["answer"], "rationale": old.get("rationale", ""),
