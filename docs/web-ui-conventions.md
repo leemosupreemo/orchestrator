@@ -49,12 +49,12 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - One way to attach: **Attach…** asks what it is, then where it comes from (a connected app, a link, a file, pasted
   text). Attaching never starts a run.
 
-- **Verification reads as four words** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`):
-  **Complete**, **Verifying**, **Verification incomplete**, **Decision needed**, each with one reason, what happens next and,
-  when a person must act, one recovery button (primary only when the hero has none). It is a view over the job's existing
-  states, never a second state system, and says Complete only when the completion gate has no gaps. Requirement ids, skipped
-  and optional tests, evidence and logs sit behind **View verification details**. What the AI built and what was verified
-  are different facts: the Parts card never says Complete against it.
+- **Verification reads in one card** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`): **Verified**,
+  **Checking**, **Tests failed**, **Verification incomplete / blocked / outdated** or **Decision needed**. It says what was verified,
+  what remains uncertain and what to do next, with one recovery button when a person must act (primary only when the hero has none).
+  It is a view over the job's existing states and the completion gate, never a second state system, and the page decides nothing:
+  it says Verified only when the gate has no gaps. Test names, commands, skips, evidence and logs sit behind **Technical details**.
+  What the AI built and what was verified are different facts: the Parts card never says Complete against it.
 - A decision shows what it decides. While a plan waits for approval (or to start), it sits right under the job's
   hero as "The plan to approve": summary, assumptions and risks, and each task with what "done" means and the files it
   touches, editable in place, with **Revise…** beside it. Once approved it folds back to Tasks.

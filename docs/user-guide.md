@@ -314,18 +314,34 @@ Commands without structured reports can only be judged from their exit status an
 for checks whose individual execution must be verified. Run `orchestrator check-config` after editing the configuration.
 A job records the build, test and check setup it was verified under. If that setup changes afterwards (a check is added,
 made required or edited, or the build or test command changes), manually completing or merging the job is refused until
-its checks run again. Jobs verified before the setup was recorded are not judged. A required check that has no result
-after the checks run fails the job; it can never pass by being absent.
+its checks run again. A job already completed or archived is history and is left alone. An active job whose evidence was
+recorded before setups were recorded is refused the same way when required checks apply to it, and the missing record is
+never filled in for it; when no required check applies, the ordinary rules decide. A project configuration that can't be
+read authorizes nothing. Which checks are mandatory is decided in one place (`test_commands.is_mandatory`): a check marked
+`required`, or, in assist mode, one of the split (`parallel_verify`) checks. A required check that has no result after the
+checks run fails the job; it can never pass by being absent. A required check whose environment is unavailable is not a
+failure of your code: the job keeps its work, says which check could not run, and waits for **Retry verification**, which
+runs the build and checks again without planning, building or fixing anything.
+The project's own test command follows the same rules with what its output can show: a run that only skipped tests verified
+nothing, and when planned automated cases depend on the run any skip fails it, because the output names no tests that could be
+shown optional. To allow a skip there, run those tests as a required check with a JUnit or TRX report and list them in `optional_skips`.
+Skips elsewhere are allowed and noted in the job's technical details.
 
 Only ten of an architecture's (up to thirty) invariants are shown to a planner or builder for one request. They are the ones
 sharing the most words with the request and the files its plan names, in the order they were recorded, so a late invariant
 reaches the change it governs.
 
-A job page shows its verification in four words under the headline: **Complete** (all required checks passed, with how many
-passed and how many optional checks were skipped), **Verifying** (Orchestrator is checking, or retrying by itself), **Verification
-incomplete** (why, and the one step to take, such as **Retry verification**) and **Decision needed** (what you must decide and
-what each choice costs). Requirement ids, skipped-test declarations, evidence and logs are under **View verification details**.
-A final verification whose review failed to run is retried once automatically, ten minutes later, before you are asked.
+A job page shows its verification in one card under the headline, as one of **Verified**, **Checking** (Orchestrator is
+checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verification incomplete**, **Verification blocked** (a
+required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
+requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
+costs). It says what was verified, what remains uncertain and what to do next, with the passed, failed and blocked counts.
+Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Technical details**.
+A final verification whose review failed to run is retried once automatically, ten minutes later, and checks that were run
+under a setup that has since changed are rerun once by themselves before the job asks you, both before you are asked.
+For a bug fix the details also say how its reproduction stands: reproduced before the fix, verified after the fix (the test
+passes now, but nothing shows it failed first, and it is never called a reproduction), unable to reproduce or not applicable (the
+plan states why, with `reproduction` and a reason, instead of a regression case).
 
 A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
 criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is

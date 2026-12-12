@@ -89,3 +89,14 @@ The system uses a tiered agent architecture:
 *   **Xcode**: Interfaces with `xcodebuild`, `xcrun`, and `simctl`.
 *   **GitHub**: Uses `gh` CLI for issue tracking, branch management, and pull requests.
 *   **Firebase**: Automates app distribution for visual QA.
+
+## Test evidence and completion boundaries
+
+One module decides each question. `orchestrator/test_commands.py` says which checks are mandatory (`is_mandatory`,
+`mandatory_names`, `mandatory_for`), what a required check's report must show (`run_one`), what the project's own test run can
+show (`main_suite_problem`) and what setup evidence was recorded under (`setup_fingerprint`). `orchestrator/acceptance.py` is the
+one authority on whether a job can be completed or merged (`missing_completion_evidence`); every completion path (the manual
+actions, the worker's final gate, integrated parent jobs and the status shown on the page) asks it. `orchestrator/verification_status.py`
+only translates its answer, and the job's own states, into what a person reads: it never decides completion. The page renders
+that translation and interprets nothing. Evidence is not valid for a different setup, commit, or requirement set; legacy evidence
+with no record of its setup is never given one after the fact.

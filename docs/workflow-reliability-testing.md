@@ -53,6 +53,33 @@ test drives the planner and worker after recovery and checks that completed task
 are not rebuilt. The machine transfer and external provider remain simulated;
 it is not a physical fleet trial.
 
+## Verification and completion coverage (Initiative B)
+
+What can make a job look verified without being so, and the test that refuses it:
+
+| Scenario | Where it is refused and tested |
+| --- | --- |
+| Required check removed, filtered or lost | `test_verification_setup` (RequiredChecksCannotDisappear), run and recorded under one rule (`OneMandatoryRule`) |
+| Builder says no tests are needed | `test_verification_setup` (a job that selects no tests still runs every required check) |
+| Setup or requirements changed after the job passed | `test_verification_setup`; `e2e.test_verification_workflow` (outdated, then retry without rebuilding) |
+| Legacy active job without a fingerprint | `test_verification_setup` (refused when mandatory checks apply; history left alone) |
+| Required environment unavailable | `test_verification_setup` (blocked is not failed), `e2e.test_verification_workflow` (job keeps its work, no AI fix, retry completes) |
+| Assigned test did not execute | `test_completion_refusals` |
+| Optional-declared test covers a mandatory outcome | `test_completion_refusals` |
+| Stale report or zero tests | `test_completion_refusals`, `test_test_results` |
+| Main suite only skipped, or skipped what a case needs | `test_verification_setup` (MainSuiteSkipTests), `test_completion_refusals` |
+| Plan's cases no longer account for the requirements | `test_requirement_mapping` |
+| Bug fix without a kept reproduction, or one claimed without evidence | `test_requirement_mapping`, `e2e.test_verification_workflow` (BugFix) |
+| Individual tasks pass, integrated check fails | `test_worker_run`, `test_job_parts` (final verification) |
+
+Test library retrieval and the rule-guarding cases reaching the planner: `test_library_retrieval` and
+`e2e.test_verification_workflow` (InvariantRetrieval). The summary and its card: `test_verification_status`,
+`test_verification_status_ui`.
+
+Known limits: a required check with no `results` report is judged by its exit status only; the scripted E2E bug fix stops at
+the review's own evidence matching, so completion of a bug job is not shown end to end; a small UI change and a multi-task
+feature are covered by the existing offline scenarios (`e2e.test_pipeline_offline`) rather than new ones.
+
 ## Ownership scenarios
 
 `tests.test_ownership_scenarios` walks each scenario through the real pieces: a job

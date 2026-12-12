@@ -24,6 +24,12 @@ not a claim about execution time. A command is not evidence that it passed.
 python3 scripts/republish.py --dry-run --core
 ```
 
+Core includes the Initiative B modules that protect mandatory verification and completion: `tests.test_verification_setup`,
+`tests.test_optional_skips`, `tests.test_requirement_mapping`, `tests.test_verification_status`,
+`tests.test_verification_status_ui`, `tests.test_library_retrieval`, `tests.test_completion_refusals` and
+`tests.e2e.test_verification_workflow` (recovery through a real throwaway project: unavailable environments, changed
+requirements, a bug fix whose regression is kept, and the library's rules reaching the planner).
+
 Report unrelated pre-existing failures separately. New failures, broken
 invariants, and missing mandatory verification block completion or release as
 appropriate. Core uses the hosting gate's known-failure baseline and cannot deploy;
