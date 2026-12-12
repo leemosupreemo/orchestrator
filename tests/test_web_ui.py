@@ -1176,9 +1176,15 @@ class ProductStripTests(unittest.TestCase):
 class UiShutdownTests(unittest.TestCase):
     """Stopping `orchestrator ui` the way a service manager or `kill` does must close its tunnel, as Ctrl-C does."""
 
+    # A command started in the background by a non-interactive shell inherits SIGINT as ignored, and Python then installs no Ctrl-C
+    # handler, so a test run launched that way gave a server that (correctly, as any program would) ignored the SIGINT it was sent
+    # and hung for the whole wait. The server under test starts with the signals as a terminal and a service manager leave them.
     SCRIPT = """
-import sys
+import signal, sys
 from pathlib import Path
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
 from orchestrator.web import server
 
 class FakeKeeper:
@@ -1202,6 +1208,7 @@ raise SystemExit(server.main(["--no-open", "--tunnel", "--port", "0"]))
         marker = base / "tunnel-stopped"
         proc = subprocess.Popen([sys.executable, "-c", self.SCRIPT, str(root), str(marker)], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())   # a server that doesn't stop must not outlive the test
         for line in proc.stdout:
             if "Ctrl-C to stop" in line:
                 return proc, marker
