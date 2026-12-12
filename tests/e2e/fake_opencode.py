@@ -22,6 +22,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   (any of these) a file hang-builds beside the state, naming task letters, makes those builds hang for five minutes
   parallel_b_stops   ...and task B stops without writing anything until allow-b exists beside the state
   parallel_b_clashes ...and task B also writes task A's file, which its plan never said it would touch
+  bug_fix        the request is a bug: wordgame.compare.heavier returns the lighter word. The builder writes the regression test,
+                 runs it on the unfixed code (the result is kept in pre-fix-run.txt beside the state), then fixes heavier()
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -61,7 +63,7 @@ def role_of(prompt: str) -> str:
         return "prd"
     if "### GENERATED PLAN ###" in prompt:
         return "verifier"
-    if "### PASS A: LIVING FEATURE SPEC" in prompt or "Vertical slices, not layers" in prompt or "Required JSON schema" in prompt and "tasks" in prompt:
+    if "planning agent for a bug report" in prompt or "### PASS A: LIVING FEATURE SPEC" in prompt or "Vertical slices, not layers" in prompt or "Required JSON schema" in prompt and "tasks" in prompt:
         return "planner"
     if "MANDATORY TEST-DRIVEN DEVELOPMENT" in prompt or "implementation agent" in prompt:
         return "builder"
@@ -116,6 +118,15 @@ def spec_reply() -> dict:
                     acceptance_criteria=[{"text": c, "provenance": "explicit", "source": "user_prompt"} for c in criteria],
                     assumptions=[], evidence=[{"path": "README.md", "kind": "code", "note": "Project readme"}])
         base["stories"] = [{"id": "story-1", "title": "Three notes", "summary": "Write the notes", "slice": "MVP", "acceptance_criteria": criteria, "depends_on": []}]
+    if "bug_fix" in BEHAVIOUR:
+        base.update(title="[Compare] heavier returns the lighter word", summary="heavier(a, b) returns the lower-scoring word.",
+                    inferred_job_type="bug", intent="heavier() must return the higher-scoring word.",
+                    expected_outcome="heavier('tea', 'zoo') returns 'zoo'.",
+                    functional_requirements=[{"text": "heavier returns the higher-scoring word", "provenance": "explicit", "source": "user_prompt"}],
+                    acceptance_criteria=[{"text": BUG_CRITERION, "provenance": "explicit", "source": "user_prompt"}],
+                    assumptions=[], evidence=[{"path": "wordgame/compare.py", "kind": "code", "note": "Holds heavier()"}])
+        base["stories"] = [{"id": "story-1", "title": "heavier picks the higher score", "summary": "Fix heavier()", "slice": "MVP",
+                            "acceptance_criteria": [BUG_CRITERION], "depends_on": []}]
     if "two_pass" not in BEHAVIOUR:
         p = plan()
         base["tasks"] = p["tasks"]
@@ -139,7 +150,33 @@ def plan() -> dict:
     return p
 
 
+BUG_CRITERION = "heavier('tea', 'zoo') returns 'zoo'"
+BUG_TEST = '''
+
+class HeavierTests(unittest.TestCase):
+    def test_heavier_returns_the_higher_scoring_word(self):
+        self.assertEqual(heavier("tea", "zoo"), "zoo")
+'''
+
+
+def _bug_plan() -> dict:
+    return {
+        "title": "[Compare] heavier returns the lighter word", "summary": "heavier(a, b) returns the lower-scoring word; it must return the higher.",
+        "impact_analysis": "Only heavier().", "research_findings": "wordgame/compare.py holds heavier().",
+        "assumptions": [], "constraints": ["Standard library only"], "risks": [],
+        "tasks": [{"title": "heavier returns the higher-scoring word", "description": "Write the failing regression test, then fix heavier().",
+                   "acceptance_criteria": [BUG_CRITERION], "likely_files": ["wordgame/compare.py", "tests/test_heavier.py"],
+                   "tests": ["test_heavier_returns_the_higher_scoring_word"], "complexity": "small"}],
+        "TWO": None,
+        "test_cases": [{"title": "heavier returns the higher-scoring word", "type": "unit", "purpose": "regression", "method": "automated",
+                        "steps": ["Call heavier('tea', 'zoo')"], "expected": "'zoo' is returned", "covers": [BUG_CRITERION],
+                        "tests": ["HeavierTests.test_heavier_returns_the_higher_scoring_word"]}],
+    }
+
+
 def _plan() -> dict:
+    if "bug_fix" in BEHAVIOUR:
+        return _bug_plan()
     return {
         "title": "[Scoring] Long-word bonus", "summary": "Serves the use case 'score a word': words of 7+ letters get 10 extra points.",
         "impact_analysis": "Only score(); the existing three tests must still pass.", "research_findings": "wordgame/scoring.py holds score().",
@@ -184,7 +221,23 @@ def build_parallel(prompt: str) -> dict:
     return {"test_command": "python3 -m unittest discover -s tests -k test_case_does_not_matter", "summary": f"Wrote note {letter.upper()}.", "files_changed": files}
 
 
+def build_bug_fix() -> dict:
+    """The regression test first, shown failing on the unfixed code (kept beside the state), then the fix."""
+    import subprocess
+    tests = Path("tests/test_heavier.py")
+    tests.write_text(tests.read_text() + BUG_TEST)
+    before = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-k", "test_heavier"], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    (STATE.parent / "pre-fix-run.txt").write_text(f"exit {before.returncode}\n{before.stderr[-800:]}")
+    source = Path("wordgame/compare.py")
+    source.write_text(source.read_text().replace("return a if score(a) < score(b) else b", "return a if score(a) >= score(b) else b"))
+    return {"test_command": "python3 -m unittest discover -s tests -k test_heavier", "summary": "Fixed heavier() and kept the regression test.",
+            "files_changed": ["wordgame/compare.py", "tests/test_heavier.py"]}
+
+
 def build(prompt: str = "") -> dict:
+    if "bug_fix" in BEHAVIOUR:
+        return build_bug_fix()
     if "parallel_tasks" in BEHAVIOUR:
         return build_parallel(prompt)
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
@@ -322,6 +375,8 @@ def main() -> int:
             if p.lower().startswith(("test/", "tests/")) or Path(p).name.lower().startswith("test_")
         ]
         evidence_ref = (test_diff_files[0] if test_diff_files else diff_files[0]) if diff_files else "diff and tests"
+        if "bug_fix" in BEHAVIOUR:
+            evidence_ref = "tests/test_heavier.py (test_heavier_returns_the_higher_scoring_word)"
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"

@@ -69,6 +69,7 @@ from model_router import builder_for_task, resolve_builder_model
 
 from typing import Callable, List, Optional, Tuple
 
+VERIFY_ONLY_ENV = "ORCHESTRATOR_VERIFY_ONLY"  # set by `--verify-only`: rerun the checks and rejudge, build nothing
 YOLO_KEYS = ("yolo", "is_yolo")  # the app's YOLO switch; the app writes both spellings
 
 
@@ -1557,11 +1558,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         # Done and tested last time, only the commit failed (a git lock): commit it now instead of building again, whether
         # the job is one task or a plan of several.
         committing_only = bool(resume and isinstance(job.get("passed_uncommitted"), dict))
+        reverified: tuple[bool, bool] | None = None  # what a verification-only run's own rerun of the build and checks found
         ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
         # A person answered the quality gate's hold on exactly this code: carry on from the gate, without building again.
         gating_only = bool(resume and not committing_only and quality_hold_answered(job))
         verifying_only = bool(resume and not committing_only and (ro.get("unreadable_review") or ro.get("missing_evidence")
-                                                                   or gating_only))
+                                                                   or gating_only or os.environ.get(VERIFY_ONLY_ENV) == "1"))
         if committing_only:
             if already_verified(job["job_id"], ROOT, job):
                 print("      - The work and current checks were verified; only saving it to git failed. Committing it now...")
@@ -1579,6 +1581,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 summary_path = OUTPUT_DIR / job["job_id"] / "summary.md"
                 summary_path.parent.mkdir(parents=True, exist_ok=True)
                 build_ok, test_ok = run_build_and_tests(job, summary_path)
+            reverified = (build_ok, test_ok)
 
         if committing_only:
             pass
@@ -1928,6 +1931,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job.pop("retry_tasks_individually", None)
             build_ok = all_ok
             test_ok = all_ok
+            if verifying_only and reverified is not None:  # every task is done; whether the checks pass is what the rerun found
+                build_ok, test_ok = all_ok and reverified[0], all_ok and reverified[1]
             if not verifying_only and all_ok and len(tasks) >= 2:  # each task passed on its own: now all of them together
                 build_ok, test_ok = final_verification(job_path, job)
         elif not verifying_only:
@@ -2181,6 +2186,21 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
         write_json(job_path, job)
 
+        if build_ok and not test_ok and job.get("_verification_blocked"):
+            # Required checks could not run: an AI fix cannot help. Keep the finished work and say what is needed.
+            blocked = [b for b in job["_verification_blocked"] if isinstance(b, dict)]
+            job["verification_blocked"] = blocked
+            job["test_status"] = "blocked"  # neither passed nor failed: the checks could not run
+            job["status"] = "human-needed"
+            job["completion_summary"] = "Verification blocked — a required check could not run."
+            job["last_error"] = ("Required checks could not run: " + "; ".join(f"{b.get('name')} ({b.get('reason')})" for b in blocked[:3])
+                                 + ". Your implementation is saved. Resolve this, then retry verification.")
+            job["worker_pid"] = None
+            job["updated_at"] = now_iso()
+            write_json(job_path, job)
+            update_issue_status(issue_number, "status:human-needed", ["status:review-needed", "status:executing"])
+            print(f"\n⏸️  {job['last_error']}")
+            return
         if not build_ok or not test_ok:
             blocker = blocker_in_logs(job)
             if blocker:  # the machine, not the code: normal jobs pause; YOLO tries one fix attempt before pausing
@@ -2250,7 +2270,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             return
 
         # SUCCESS POINT
-        job.pop("last_error", None)  # built and tested: an error from an earlier attempt no longer describes this job
+        job.pop("last_error", None)
+        job.pop("verification_blocked", None)  # the checks that could not run now have  # built and tested: an error from an earlier attempt no longer describes this job
         if is_debug and not gating_only:
             prop = job.get("debug_proposal", {})
             message = f"debug(iter {job['iteration']}): {prop.get('action', 'update')}"
@@ -2581,13 +2602,26 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 cur_head = str(getattr(head_res, "stdout", "") or "").strip() or None
         except Exception:
             cur_head = None
-        if evidence_gaps := acceptance.missing_completion_evidence(
-            job,
-            root=ROOT,
-            head=cur_head,
-            config=PROJECT_CONFIG,
-            find=job_lineage.finder(getattr(PROJECT_CONFIG, "runtime_dir", None) or job_path.parent.parent),
-        ):
+        finder = job_lineage.finder(getattr(PROJECT_CONFIG, "runtime_dir", None) or job_path.parent.parent)
+        evidence_gaps = acceptance.missing_completion_evidence(job, root=ROOT, head=cur_head, config=PROJECT_CONFIG, find=finder)
+        if (acceptance.outdated_setup(evidence_gaps)
+                and int(job.get("verification_auto_retries") or 0) < acceptance.AUTO_VERIFICATION_RETRIES):
+            # The checks changed since this job was verified: run them again by themselves before asking anyone. The
+            # finished work is kept; only the build and checks run.
+            from orchestrator import test_commands
+            job["verification_auto_retries"] = int(job.get("verification_auto_retries") or 0) + 1
+            print("      - The project's checks changed since this job was verified. Running them again before asking you...")
+            summary_path = OUTPUT_DIR / job["job_id"] / "summary.md"
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            again_build, again_tests = run_build_and_tests(job, summary_path)
+            if again_build and again_tests:
+                job["test_status"] = "passed"
+                job["verification_setup"] = test_commands.setup_fingerprint(PROJECT_CONFIG)
+                job.pop("verification_auto_retries", None)
+            else:
+                job["test_status"] = "failed"
+            evidence_gaps = acceptance.missing_completion_evidence(job, root=ROOT, head=cur_head, config=PROJECT_CONFIG, find=finder)
+        if evidence_gaps:
             job["status"] = "human-needed"
             job["completion_summary"] = "Verification incomplete — evidence still needed."
             job["last_error"] = "Cannot complete until all mandatory requirements are verified: " + "; ".join(evidence_gaps[:3])
@@ -3751,6 +3785,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("job_file")
     parser.add_argument("--resume", action="store_true", help="Resume from existing artifacts")
+    parser.add_argument("--verify-only", action="store_true",
+                        help="With --resume: run the build and checks again and rejudge the job; build and plan nothing")
     parser.add_argument("--run-task-view", help="Internal: run a single task view in the current worktree")
     args = parser.parse_args()
 
@@ -3759,6 +3795,8 @@ def main() -> None:
         sys.exit(_execute_task_view(Path(args.run_task_view)))
 
     job_path = Path(args.job_file)
+    if args.verify_only:
+        os.environ[VERIFY_ONLY_ENV] = "1"  # reaches a run in its own worktree through its environment
     code = run_local(job_path, resume=args.resume)
     if code:
         sys.exit(code)

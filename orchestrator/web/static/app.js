@@ -8108,22 +8108,26 @@ function architectLineHtml(o) {
 }
 // ---- end job page links
 
-// The job's verification in four words (verification_status.py): Complete, Verifying, Verification incomplete or Decision
-// needed, why, and what happens next. Everything technical sits behind "View verification details".
+// The job's verification in one card (verification_status.py): what was verified, what remains uncertain and what to do
+// next, under one of Verified, Checking, Tests failed, Verification incomplete / blocked / outdated or Decision needed.
+// Test names, commands, skips and raw reasons sit behind "Technical details".
 function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   if (!v || !v.state) return "";
-  const tone = { complete: "done", verifying: "working", incomplete: "attention", decision: "attention" }[v.state] || "neutral";
+  const tone = { verified: "done", checking: "working", failed: "failed" }[v.state] || "attention";
   const button = v.action && jobId && typeof act === "function"
     ? `<div><button type="button" class="btn small${primary ? " primary" : ""}" ${act(v.action.action, { job: jobId })}>${esc(v.action.label)}</button></div>` : "";
   const details = (v.details || []).filter(Boolean);
-  const next = v.next ? `<p>${v.automatic ? "" : "Next step: "}${esc(v.next)}</p>` : "";
+  const tally = v.tally ? `<p class="row wrap gap-16"><span>Passed <strong>${esc(v.tally.passed)}</strong></span><span>Failed <strong>${esc(v.tally.failed)}</strong></span><span>Blocked <strong>${esc(v.tally.blocked)}</strong></span></p>`
+    : v.counts ? `<p class="muted">${esc(v.counts)}</p>` : "";
+  const verified = (v.verified || []).length ? `<p><span class="muted">Verified:</span> ${v.verified.map(esc).join(", ")}</p>` : "";
+  const uncertain = (v.uncertain || []).length
+    ? `<ul class="assumptions">${v.uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : "";
+  const next = v.next ? `<p>${v.automatic ? "" : `<span class="muted">${v.state === "verified" ? "Next" : "What\u2019s left"}:</span> `}${esc(v.next)}</p>` : "";
   return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">
       <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
-      ${v.counts ? `<p class="muted">${esc(v.counts)}</p>` : ""}
-      ${next}
-      ${button}
-      ${details.length ? `<details class="fold"><summary class="linklike muted">View verification details ›</summary>
+      ${tally}${verified}${uncertain}${next}${button}
+      ${details.length ? `<details class="fold"><summary class="linklike muted">Technical details \u203a</summary>
         <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
     </div>
   </section>`;

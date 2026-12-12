@@ -59,7 +59,7 @@ class CompletionAfterTheSetupChangedTests(unittest.TestCase):
         return job
 
     def parts_job(self, config):
-        parent = {"job_id": "mp", "status": "completed", "subtask_job_ids": ["p1"],
+        parent = {"job_id": "mp", "status": "review-needed", "subtask_job_ids": ["p1"],
                   "spec": {"functional_requirements": [{"id": "FR-1", "text": "Export CSV", "provenance": "explicit"}]}}
         fp = job_parts.fingerprint(parent)
         parent["outcome_verification"] = {"result": "passed", "requirements": fp, "fingerprint": fp,
@@ -81,9 +81,39 @@ class CompletionAfterTheSetupChangedTests(unittest.TestCase):
                 self.assertEqual(len(gaps), 1)
                 self.assertIn("setup changed since this job was verified", gaps[0])
 
-    def test_evidence_from_before_the_setup_was_recorded_is_not_judged(self):
-        self.assertEqual(self.gaps(self.single_job(None), self.new, head="c1"), [])
-        self.assertEqual(self.gaps(self.parts_job(None), self.new), [])
+    # Legacy evidence: recorded before fingerprints existed.
+    def test_active_legacy_evidence_is_refused_when_mandatory_checks_apply(self):
+        for label, job, more in (("one job", self.single_job(None), {"head": "c1"}), ("with parts", self.parts_job(None), {})):
+            with self.subTest(label):
+                gaps = self.gaps(job, self.new, **more)
+                self.assertEqual(len(gaps), 1)
+                self.assertIn("recorded before required checks were tracked (lint)", gaps[0])
+
+    def test_active_legacy_evidence_follows_the_ordinary_rules_when_no_check_is_mandatory(self):
+        self.assertEqual(self.gaps(self.single_job(None), self.old, head="c1"), [])
+        self.assertEqual(self.gaps(self.parts_job(None), self.old), [])
+
+    def test_assist_mode_makes_its_split_checks_mandatory_for_legacy_evidence_too(self):
+        assisted = setup([("a", {"parallel_verify": True}), ("b", {"parallel_verify": True})], verification_mode="assist")
+        self.assertIn("recorded before required checks were tracked", self.gaps(self.single_job(None), assisted, head="c1")[0])
+
+    def test_a_job_already_completed_is_history_and_is_not_judged(self):
+        for job, more in ((self.single_job(None), {"head": "c1"}), (self.parts_job(None), {})):
+            self.assertEqual(self.gaps({**job, "status": "completed"}, self.new, **more), [])
+            self.assertEqual(self.gaps({**job, "status": "archived"}, self.new, **more), [])
+
+    def test_evidence_is_never_given_a_current_fingerprint_by_the_check_itself(self):
+        job = self.single_job(None)
+        self.gaps(job, self.new, head="c1")
+        self.assertNotIn("verification_setup", job)
+
+    def test_a_configuration_that_cannot_be_read_authorizes_nothing(self):
+        broken = setup([("lint", {"required": "yes"})])  # required must be true or false
+        job = self.single_job(broken)  # even evidence recorded under that same broken setup
+        gaps = self.gaps(job, broken, head="c1")
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("verification configuration can't be read", gaps[0])
+        self.assertEqual(self.gaps({**job, "status": "completed"}, broken, head="c1"), [], "history is left alone")
 
     def test_a_caller_without_a_config_judges_nothing_about_it(self):
         self.assertEqual(acceptance.missing_completion_evidence(self.single_job(self.old), head="c1"), [])
@@ -150,3 +180,93 @@ class RequiredChecksCannotDisappearTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneMandatoryRuleTests(unittest.TestCase):
+    """`test_commands.is_mandatory` is the only place that decides which checks must pass."""
+
+    def test_required_checks_and_split_checks_in_assist_mode_are_mandatory(self):
+        commands, errors = test_commands.from_config(setup([("a", {"required": True}), ("b", {}), ("c", {"parallel_verify": True}),
+                                                           ("d", {"parallel_verify": True}), ("n", {"tier": "nightly"})],
+                                                          verification_mode="assist"))
+        self.assertEqual(errors, [])
+        self.assertEqual(test_commands.mandatory_names(commands, "assist"), {"a", "c", "d"})
+        self.assertEqual(test_commands.mandatory_names(commands, "off"), {"a"})
+
+    def test_recorded_requirements_and_live_commands_agree(self):
+        config = setup([("a", {"required": True}), ("b", {})])
+        commands, _ = test_commands.from_config(config)
+        recorded = [{"name": c.name, "tier": c.tier, "required": c.required, "parallel_verify": c.parallel_verify} for c in commands]
+        self.assertEqual(test_commands.mandatory_names(recorded), test_commands.mandatory_names(commands))
+
+    def test_mandatory_for_names_the_checks_and_reports_what_cannot_be_read(self):
+        self.assertEqual(test_commands.mandatory_for(setup([("a", {"required": True})])), (["a"], []))
+        names, problems = test_commands.mandatory_for(setup([("a", {"required": "yes"})]))
+        self.assertTrue(problems)
+
+    def test_a_split_check_that_vanished_in_assist_mode_is_missing_too(self):
+        commands, _ = test_commands.from_config(setup([("a", {"parallel_verify": True}), ("b", {"parallel_verify": True})], verification_mode="assist"))
+        self.assertEqual(test_commands.missing_required(commands, [{"name": "a"}], "assist"), ["b"])
+        self.assertEqual(test_commands.missing_required(commands, [{"name": "a"}], "off"), [])
+
+
+class MainSuiteSkipTests(unittest.TestCase):
+    def counts(self, passed=0, failed=0, skipped=0):
+        return {"passed_count": passed, "failed_count": failed, "skipped_count": skipped, "total_run": passed + failed + skipped}
+
+    def test_a_run_that_only_skipped_verified_nothing(self):
+        self.assertIn("skipped every test", test_commands.main_suite_problem(self.counts(skipped=4), False))
+
+    def test_skips_beside_passing_tests_are_allowed_when_no_planned_case_depends_on_the_run(self):
+        self.assertIsNone(test_commands.main_suite_problem(self.counts(passed=9, skipped=2), False))
+
+    def test_any_skip_fails_when_planned_automated_cases_depend_on_the_run_and_says_why_it_cannot_tell(self):
+        message = test_commands.main_suite_problem(self.counts(passed=9, skipped=1), True)
+        self.assertIn("Planned automated cases are not verified", message)
+        self.assertIn("doesn't name them", message)
+        self.assertIn("optional_skips", message)
+
+    def test_an_unreadable_summary_is_not_judged_here(self):
+        self.assertIsNone(test_commands.main_suite_problem(None, True))
+
+
+class BlockedEnvironmentIsUnverifiedNotFixedTests(unittest.TestCase):
+    """A required check whose environment is unavailable leaves the job unverified; it is not an implementation failure."""
+
+    def run_job(self, entries):
+        config = setup(entries)
+        job = {"job_id": "job"}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config.runtime_dir = root
+            with patch.multiple(runner, ROOT=root, OUTPUT_DIR=root, PROJECT_CONFIG=config):
+                ok = runner.run_extra_test_commands(job)
+        return ok, job
+
+    def test_a_required_check_that_cannot_run_is_recorded_as_blocked_and_fails_verification(self):
+        ok, job = self.run_job([("server", {"required": True, "requires": ["command:no-such-tool-for-orchestrator-tests"]}), ("docs", {})])
+        self.assertFalse(ok)
+        self.assertEqual([b["name"] for b in job["_verification_blocked"]], ["server"])
+        self.assertIn("no-such-tool", job["_verification_blocked"][0]["reason"])
+
+    def test_it_is_not_called_blocked_when_something_also_failed(self):
+        ok, job = self.run_job([("server", {"required": True, "requires": ["command:no-such-tool-for-orchestrator-tests"]}),
+                                ("lint", {"required": True, "command": "false"})])
+        self.assertFalse(ok)
+        self.assertEqual(job["_verification_blocked"], [])
+
+    def test_an_optional_check_that_cannot_run_blocks_nothing(self):
+        ok, job = self.run_job([("server", {"requires": ["command:no-such-tool-for-orchestrator-tests"]})])
+        self.assertTrue(ok)
+        self.assertEqual(job["_verification_blocked"], [])
+
+    def test_the_completion_gate_refuses_while_checks_could_not_run_and_the_summary_says_blocked(self):
+        from orchestrator import verification_status
+        job = {"job_id": "j", "status": "human-needed", "test_status": "passed",
+               "verification_blocked": [{"name": "server", "reason": "docker is not running"}]}
+        gaps = acceptance.missing_completion_evidence(job)
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("server", gaps[0])
+        found = verification_status.summarize(job)
+        self.assertEqual((found["state"], found["action"]["action"]), ("blocked", "retry_verification"))
+        self.assertIn("docker is not running", found["why"])

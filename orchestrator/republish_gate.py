@@ -43,6 +43,12 @@ CORE_MODULES = [
     "tests.test_verified_evidence", "tests.test_run_build_and_tests", "tests.test_verification_worker",
     "tests.test_test_commands", "tests.test_verification", "tests.test_test_results",
     "tests.test_ownership_scenarios", "tests.e2e.test_hard_crash",
+    # Initiative B: which checks are mandatory, evidence recorded under a changed or missing setup, optional skips by name,
+    # requirement-to-test mapping and bug reproduction, the four-state summary, test library retrieval, and verification
+    # recovery (blocked, outdated, retried without rebuilding) through the real pipeline.
+    "tests.test_verification_setup", "tests.test_optional_skips", "tests.test_requirement_mapping",
+    "tests.test_verification_status", "tests.test_verification_status_ui", "tests.test_library_retrieval", "tests.test_completion_refusals",
+    "tests.e2e.test_verification_workflow",
 ]
 # Runs the suite the way `python3 -m unittest discover -s tests` does (or the named modules) and writes what happened as JSON, so
 # nothing has to be parsed out of unittest's text: tests that run unittest themselves print their own "Ran N tests" lines.

@@ -114,5 +114,50 @@ class BugFixesKeepTheirReproductionTests(unittest.TestCase):
         self.assertEqual(len(self.bug_gaps(case(), kind="bug-fix")), 1)
 
 
+class ReproductionIsRecordedHonestlyTests(unittest.TestCase):
+    PLAN = {"acceptance_criteria": [CRITERION]}
+
+    def bug(self, *cases, plan_extra=None, **job_fields):
+        plan = {**self.PLAN, "test_cases": list(cases), **(plan_extra or {})}
+        return {**job(plan), "type": "bug", **job_fields}
+
+    def regression(self, **fields):
+        return case(purpose="regression", steps=["Store a token", "Read the file"], **fields)
+
+    def test_a_reason_for_not_reproducing_stands_in_for_the_regression_case(self):
+        for status in ("unable_to_reproduce", "not_applicable", "Unable to reproduce", "not-applicable"):
+            with self.subTest(status):
+                bug = self.bug(case(), plan_extra={"reproduction": {"status": status, "reason": "Fixed a typo in the label."}})
+                self.assertEqual(acceptance.missing_completion_evidence(bug, head="c1"), [])
+                self.assertEqual(acceptance.reproduction(bug)["reason"], "Fixed a typo in the label.")
+
+    def test_a_claim_with_no_reason_or_an_unknown_status_is_not_evidence(self):
+        for declared in ({"status": "not_applicable", "reason": " "}, {"status": "reproduced", "reason": "It did."}, {"reason": "x"}, "n/a"):
+            with self.subTest(declared):
+                bug = self.bug(case(), plan_extra={"reproduction": declared})
+                self.assertEqual(len(acceptance.missing_completion_evidence(bug, head="c1")), 1)
+
+    def test_a_test_only_run_after_the_fix_is_never_called_a_reproduction(self):
+        found = acceptance.reproduction(self.bug(self.regression(), test_status="passed"))
+        self.assertEqual(found["status"], "verified_after_fix")
+        self.assertIn("not shown failing first", found["label"])
+
+    def test_a_regression_test_recorded_failing_before_the_fix_and_passing_now_was_reproduced(self):
+        history = {"history": [{"kind": "baseline", "failing_tests": ["tests.test_tokens.TokenTests.test_encrypts_tokens"]}]}
+        found = acceptance.reproduction(self.bug(self.regression(tests=["TokenTests.test_encrypts_tokens"]),
+                                                 test_status="passed", correction_budget=history))
+        self.assertEqual(found["status"], "reproduced_before_fix")
+
+    def test_an_unrelated_earlier_failure_does_not_count(self):
+        history = {"history": [{"failing_tests": ["test_something_else"]}]}
+        found = acceptance.reproduction(self.bug(self.regression(), test_status="passed", correction_budget=history))
+        self.assertEqual(found["status"], "verified_after_fix")
+
+    def test_before_the_tests_pass_nothing_is_claimed_and_other_jobs_have_no_reproduction(self):
+        self.assertEqual(acceptance.reproduction(self.bug(self.regression(), test_status="failed"))["status"], "unrecorded")
+        self.assertEqual(acceptance.reproduction(self.bug(case()))["status"], "unrecorded")
+        self.assertIsNone(acceptance.reproduction({**self.bug(case()), "type": "feature"}))
+
+
 if __name__ == "__main__":
     unittest.main()

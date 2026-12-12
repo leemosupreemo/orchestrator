@@ -265,14 +265,14 @@ def verified_code(root: Path) -> dict | None:
 def record_verified(owner: str, root: Path, job: dict | None = None, *, generation: str | None = None) -> None:
     """The build and the project's own full tests (and its extra checks) just passed on this exact code: keep that as
     evidence, so a final check of the same code doesn't run them again (compute placement design, "Final verification")."""
+    from orchestrator import test_commands
     code = verified_code(root)
     requirements = verification_requirements(root, job)
     raw_results = (job or {}).get("_extra_test_results")
     results = raw_results if isinstance(raw_results, list) else []
     passed_checks = sorted({result["name"] for result in results
                             if isinstance(result, dict) and result.get("status") == "passed" and isinstance(result.get("name"), str)})
-    required = ({check["name"] for check in requirements["checks"]
-                 if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
+    required = (test_commands.mandatory_names(requirements["checks"], requirements["verification_mode"])
                 if requirements is not None else set())
     if code and requirements is not None and required <= set(passed_checks):
         from orchestrator import private_files
@@ -290,10 +290,10 @@ def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
         evidence = json.loads((OUTPUT_DIR / owner / VERIFIED_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    from orchestrator import test_commands
     code = verified_code(root)
     requirements = verification_requirements(root, job)
-    required = ({check["name"] for check in requirements["checks"]
-                 if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
+    required = (test_commands.mandatory_names(requirements["checks"], requirements["verification_mode"])
                 if requirements is not None else set())
     return (bool(code) and requirements is not None and isinstance(evidence, dict)
             and evidence.get("requirements") == requirements and isinstance(evidence.get("passed_checks"), list)
@@ -363,6 +363,7 @@ def run_extra_test_commands(
     from test_cases import is_manual
     commands, errors = test_commands.from_config(PROJECT_CONFIG)
     job["_extra_test_results"] = []
+    job["_verification_blocked"] = []
     job["_verified_case_ids"] = []
     plan = job.get("plan") or {}
     if not isinstance(plan, dict):
@@ -384,7 +385,7 @@ def run_extra_test_commands(
             continue
         for name in checks:
             command = configured.get(name)
-            if not command or not command.required or command.tier != "per-job":
+            if not command or not test_commands.is_mandatory(command, getattr(PROJECT_CONFIG, "verification_mode", "off")) or command.tier != "per-job":
                 errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}', which is not a required per-job check.")
             elif not command.results:
                 errors.append(f"Test case {case.get('id') or case.get('title') or '?'} requires '{name}' to produce a JUnit or TRX report.")
@@ -401,8 +402,8 @@ def run_extra_test_commands(
         write_text(out_dir / "test.log", "\n".join(errors) + "\n")
         return False
     if required_only:
-        commands = [command for command in commands if command.required]
-    if dropped := test_commands.missing_required(every_check, [{"name": command.name} for command in commands]):
+        commands = [command for command in commands if test_commands.is_mandatory(command, mode)]
+    if dropped := test_commands.missing_required(every_check, [{"name": command.name} for command in commands], mode):
         return _required_checks_missing(dropped, out_dir)
     if not any(c.tier == "per-job" for c in commands):
         return True
@@ -423,8 +424,14 @@ def run_extra_test_commands(
         results = test_commands.run_all(commands, ROOT, out_dir)
     job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status")}
                                    for result in results]
+    # Required checks that could not run (and nothing else failed): the environment is at fault, not the code, so the job
+    # keeps its work and waits for the prerequisite rather than going to an AI fix.
+    cannot_run = [{"name": result.get("name"), "reason": str(result.get("reason") or "A required resource is unavailable.")}
+                  for result in results if result.get("status") == "blocked" and result.get("required")]
+    job["_verification_blocked"] = cannot_run if cannot_run and not any(
+        result.get("status") in ("failed", "timeout") for result in results) else []
     print("      - Extra test commands:\n" + test_commands.summary(results))
-    if dropped := test_commands.missing_required(every_check, results):
+    if dropped := test_commands.missing_required(every_check, results, mode):
         return _required_checks_missing(dropped, out_dir)
     missing_cases = []
     by_name = {result.get("name"): result for result in results}
@@ -659,9 +666,8 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
             cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
             counts = test_results.parse_dotnet_output(full_test_output) or test_results.parse_python_output(full_test_output)
-            if (any(isinstance(case, dict) and not is_manual(case) for case in cases) and counts
-                    and (counts["failed_count"] or counts["skipped_count"])):
-                message = "Planned automated cases are not verified: the project test run reported failures or skipped tests."
+            from orchestrator import test_commands
+            if message := test_commands.main_suite_problem(counts, any(isinstance(case, dict) and not is_manual(case) for case in cases)):
                 write_text(out_dir / "test.log", message + "\n\n" + full_test_output)
                 print(f"      - {message}")
                 emit_progress("fail", stage="test", reason="project tests reported failures or skips")
@@ -675,8 +681,8 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 emit_progress("fail", stage="test", reason="empty test run")
                 return True, False
             job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
-                                      "fell_back": fell_back}
-            print("      - Tests passed.")
+                                      "fell_back": fell_back, **({"skipped_count": counts["skipped_count"]} if counts and counts["skipped_count"] else {})}
+            print("      - Tests passed." + (f" ({counts['skipped_count']} skipped, not tied to any planned case.)" if counts and counts["skipped_count"] else ""))
             emit_progress("complete", stage="test")
             return True, True
 

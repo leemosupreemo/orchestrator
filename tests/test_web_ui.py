@@ -3710,9 +3710,10 @@ class JobDetailExtrasTests(unittest.TestCase):
             detail = ui.job_detail(root, "20260922-bug-1")
         self.assertIn("verification_status", detail)
         found = detail["verification_status"]
-        self.assertIn(found["state"], ("complete", "verifying", "incomplete", "decision"))
-        self.assertEqual(found["headline"], {"complete": "Complete", "verifying": "Verifying",
-                                              "incomplete": "Verification incomplete", "decision": "Decision needed"}[found["state"]])
+        self.assertIn(found["state"], ("verified", "checking", "failed", "incomplete", "blocked", "outdated", "decision"))
+        self.assertEqual(found["headline"], {"verified": "Verified", "checking": "Checking", "failed": "Tests failed",
+                                              "incomplete": "Verification incomplete", "blocked": "Verification blocked",
+                                              "outdated": "Verification outdated", "decision": "Decision needed"}[found["state"]])
 
     def test_repo_web_url_forms(self):
         with tempfile.TemporaryDirectory() as tmp:

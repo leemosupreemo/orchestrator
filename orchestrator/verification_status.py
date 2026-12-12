@@ -17,15 +17,38 @@ from typing import Any, Callable
 
 LOG = logging.getLogger(__name__)
 
-COMPLETE, VERIFYING, INCOMPLETE, DECISION = "complete", "verifying", "incomplete", "decision"
-HEADLINES = {COMPLETE: "Complete", VERIFYING: "Verifying", INCOMPLETE: "Verification incomplete", DECISION: "Decision needed"}
+COMPLETE, VERIFYING, INCOMPLETE, DECISION = "verified", "checking", "incomplete", "decision"
+FAILED, BLOCKED, OUTDATED = "failed", "blocked", "outdated"
+HEADLINES = {COMPLETE: "Verified", VERIFYING: "Checking", INCOMPLETE: "Verification incomplete", DECISION: "Decision needed",
+             FAILED: "Tests failed", BLOCKED: "Verification blocked", OUTDATED: "Verification outdated"}
 # Jobs in these states have nothing to verify yet, or are finished and gone: say nothing.
 QUIET = ("planned", "planning", "designing", "backlog", "decomposed", "scheduled", "discarded", "draft")
 BUILDING = ("executing", "running", "in-progress", "debugging")
+RETRY = {"action": "retry_verification", "label": "Retry verification"}  # reruns the checks only: nothing is rebuilt or re-planned
 
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _label(name: Any) -> str:
+    text = str(name or "").replace("_", " ").replace("-", " ").strip()
+    return text[:1].upper() + text[1:]
+
+
+def _rows(checks: list[dict[str, Any]] | None) -> tuple[list[str], list[str], list[dict[str, str]]]:
+    """What the checks that ran for the job established: names passed, names that failed, and the required ones that could
+    not run (name and reason). A check that is blocked and optional is not uncertainty about the job."""
+    passed, failed, blocked = [], [], []
+    for check in (c for c in checks or [] if isinstance(c, dict)):
+        status, name = check.get("status"), _label(check.get("name"))
+        if status == "passed":
+            passed.append(name)
+        elif status in ("failed", "timeout"):
+            failed.append(name)
+        elif status == "blocked" and check.get("required"):
+            blocked.append({"name": name, "reason": str(check.get("reason") or "A required resource is unavailable.")})
+    return passed, failed, blocked
 
 
 def check_counts(checks: list[dict[str, Any]] | None) -> str:
@@ -44,43 +67,63 @@ def check_counts(checks: list[dict[str, Any]] | None) -> str:
     return " · ".join(parts)
 
 
-def _explain(gaps: list[str]) -> tuple[str, str]:
-    """A plain reason and the next step for the first thing standing in the way (the raw gaps stay in the details)."""
+def acceptance_outdated(gaps: list[str]) -> bool:
+    from orchestrator import acceptance
+    return acceptance.outdated_setup(gaps)
+
+
+def _explain(gaps: list[str]) -> tuple[str, str, str]:
+    """The kind of thing standing in the way (one of the states), a plain reason, and the next step, from the first gap
+    (the raw gaps stay in the details)."""
     first = gaps[0]
     low = first.lower()
     if "test cases do not account" in low or "regression test case" in low:
-        return ("Some requirements have no test case that proves them.", "Add the missing test cases (Edit plan), then retry.")
-    if "setup changed" in low:
-        return ("The project's build or checks changed after this job was verified.", "Retry verification so it is checked under the current setup.")
+        return (INCOMPLETE, "Some requirements have no test case that proves them.", "Add the missing test cases (Edit plan), then retry.")
+    if acceptance_outdated(gaps) or "configuration can't be read" in low:
+        return (OUTDATED, "The project's build or checks changed after this job was verified.",
+                "Retry verification so it is checked under the current setup. Your implementation is saved.")
     if "stale" in low or "changed after" in low or "not bound to current commit" in low:
-        return ("The code or requirements changed after they were last checked.", "Retry verification.")
+        return (OUTDATED, "The code or requirements changed after they were last checked.", "Retry verification.")
     if "tests failed" in low or "test validation did not pass" in low or "did not pass" in low or "failed" in low:
-        return ("The tests did not pass.", "Fix what failed, then retry.")
+        return (FAILED, "The tests found a problem with the implementation.", "Fix what failed, then verification runs again.")
     if "review" in low:
-        return ("The review did not finish or found requirements not met.", "Retry verification.")
+        return (INCOMPLETE, "The review did not finish or found requirements not met.", "Retry verification.")
     n = len(gaps)
-    return (f"{_plural(n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
+    return (INCOMPLETE, f"{_plural(n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
             "Retry verification.")
 
 
 def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | None] | None = None, root: Any = None,
               head: str | None = None, config: Any = None, checks: list[dict[str, Any]] | None = None,
               now: float | None = None) -> dict[str, Any] | None:
-    """The four-state summary for `job`, or None when there is nothing to say yet (still being planned or built)."""
+    """The summary for `job`, or None when there is nothing to say yet (still being planned or built). `state` is one of
+    verified, checking, failed, incomplete, blocked, outdated or decision."""
     from orchestrator import acceptance, job_parts
     status = str(job.get("status") or "")
     if status in QUIET:
         return None
     counts = check_counts(checks)
+    passed, failed, blocked = _rows(checks)
+    if not blocked and isinstance(job.get("verification_blocked"), list):  # recorded on the job when the run paused for it
+        blocked = [{"name": _label(b.get("name")), "reason": str(b.get("reason") or "A required resource is unavailable.")}
+                   for b in job["verification_blocked"] if isinstance(b, dict)]
     out = job_parts.outcome(job, find, now=now) if find is not None and job_parts.has_parts(job) else None
     check = out["verification"] if out else None
     if status in BUILDING and not (out and out["parts_complete"]):
         return None  # being built: verification starts when the work does
     gaps = acceptance.missing_completion_evidence(job, root=root, head=head, find=find, config=config)
+    bug = acceptance.reproduction(job)
+    details = list(gaps) + ([out["headline"]] if out else []) + ([f"Bug reproduction: {bug['label']}" + (f" ({bug['reason']})" if bug["reason"] else "")] if bug else [])
+    skipped = (job.get("_test_execution") or {}).get("skipped_count") if isinstance(job.get("_test_execution"), dict) else None
+    if skipped:
+        details.append(f"The project's own tests skipped {_plural(int(skipped), 'test')}; none is tied to a planned case.")
+    details += [f"{name}: passed" for name in passed] + [f"{name}: failed" for name in failed] + [f"{b['name']}: {b['reason']}" for b in blocked]
 
     def result(state: str, why: str, next_step: str = "", *, action: dict[str, str] | None = None, automatic: bool = False) -> dict[str, Any]:
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action,
-                "automatic": automatic, "counts": counts, "details": list(gaps) + ([out["headline"]] if out else [])}
+                "automatic": automatic, "counts": counts, "details": details,
+                "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
+                "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
 
     if status in ("completed", "archived"):
         return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
@@ -101,16 +144,26 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(VERIFYING, "Every part is built; the final check is about to run.", "Orchestrator starts it by itself.", automatic=True)
     if not gaps:
         return result(COMPLETE, "All required checks passed.")
-    why, next_step = _explain(gaps)
+    if blocked:  # a required check could not run: the implementation is not at fault, the environment is
+        first = blocked[0]
+        return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
+                      "Resolve that, then retry. Your implementation is saved.", action=RETRY if not check else {"action": "final_check", "label": RETRY["label"]})
+    state, why, next_step = _explain(gaps)
     action = None
     if check is not None and check["state"] == "failed":
-        action = {"action": "fix_part", "label": "Make a part to fix it"}
+        state, action = FAILED, {"action": "fix_part", "label": "Fix issues"}
         next_step = "Orchestrator can make a part that fixes what failed."
     elif check is not None and check["state"] == "unverified":
-        action = {"action": "final_check", "label": "Retry verification"}
+        action = {"action": "final_check", "label": RETRY["label"]}
         if check.get("recoverable"):
             next_step = "Orchestrator already tried again by itself. Retry verification."
-    return result(INCOMPLETE, why, next_step, action=action)
+    elif state == FAILED:
+        action = {"action": "debug", "label": "Fix issues"}
+    elif state in (INCOMPLETE, OUTDATED) and check is None:
+        action = RETRY  # a single job: check it again without building anything
+    elif state in (INCOMPLETE, OUTDATED) and check is not None and "Retry verification" in next_step:
+        action = {"action": "final_check", "label": RETRY["label"]}
+    return result(state, why, next_step, action=action)
 
 
 def current_head(root: Path, branch: str | None = None) -> str | None:
@@ -142,7 +195,7 @@ def for_job(root: Path, runtime_dir: Path, job: dict[str, Any]) -> dict[str, Any
         LOG.warning("Could not summarize verification for %s: %s", job.get("job_id"), exc)
         return {"state": INCOMPLETE, "headline": HEADLINES[INCOMPLETE], "why": "Verification could not be read.",
                 "next": "Open the details, or retry the job.", "action": None, "automatic": False, "counts": "",
-                "details": [f"{type(exc).__name__}: {exc}"]}
+                "tally": None, "verified": [], "uncertain": [], "details": [f"{type(exc).__name__}: {exc}"]}
 
 
 def reconcile_parts(parts: dict[str, Any] | None, summary: dict[str, Any] | None) -> dict[str, Any] | None:

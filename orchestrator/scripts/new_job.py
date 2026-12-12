@@ -1633,7 +1633,10 @@ def _plan(args_override: list[str] | None = None) -> None:
             needs_test_cases = args.job_type in ("feature", "bug", "coverage") and not args.stitch
             test_case_context = ""
             if needs_test_cases:
-                test_case_context = tc.PLANNER_INSTRUCTIONS + "\n" + tc.library_index(ROOT, query=raw_input_text)
+                test_case_context = tc.PLANNER_INSTRUCTIONS + "\n" + tc.library_index(
+                    ROOT, query=raw_input_text, likely_files=boundaries.plan_files((existing_job or {}).get("plan")),
+                    invariants=boundaries.relevant_invariants(
+                        boundaries.of_record(architecture.load_decision(ROOT))["invariants"], raw_input_text))
                 prompt_template = f"{prompt_template}\n{test_case_context}"
             # The product's own documents (brief, use cases and non-goals, journey, screens, decisions, plan) come first,
             # so each plan is judged against what the product is for. It is part of the template, so retries keep it.

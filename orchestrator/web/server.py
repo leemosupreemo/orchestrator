@@ -8514,6 +8514,8 @@ ACTIONS: dict[str, Action] = {
     "execute": Action("Run now", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r)), fields=["job"]),
     "resume": Action("Retry job", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume"),
                      confirm="Starts the job again from where it stopped. Finished work is kept and the AI models run again, which uses your AI quota.", fields=["job"]),
+    "retry_verification": Action("Retry verification", lambda p, r: orchestrator_argv("script", "worker_run.py", _job_path(p, r), "--resume", "--verify-only"),
+                                 fields=["job"]),  # runs the build and checks again; the finished work is kept, nothing is rebuilt or re-planned
     "debug": Action("Run fix", build_debug, fields=["job", "logs", "feedback"]),
     "answer": Action("Answer", build_answer, fields=["job", "answer"]),
     "confirm_prerequisite": Action(

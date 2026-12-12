@@ -172,11 +172,11 @@ def integrated_quality(job: dict[str, Any], parts: list[dict[str, Any]], commit:
 def reusable_evidence(job_ids: list[str], commit: str, job: dict[str, Any]) -> str | None:
     """The job whose recorded build-and-test evidence is for exactly `commit` with nothing uncommitted, if any."""
     from run_build_and_tests import verification_requirements
+    from orchestrator import test_commands
     requirements = verification_requirements(ROOT, job)
     if requirements is None:
         return None
-    required = {check["name"] for check in requirements["checks"]
-                if check["required"] or (requirements["verification_mode"] == "assist" and check["parallel_verify"])}
+    required = test_commands.mandatory_names(requirements["checks"], requirements["verification_mode"])
     for job_id in job_ids:
         try:
             evidence = json.loads((OUTPUT_DIR / job_id / "verified.json").read_text(encoding="utf-8"))

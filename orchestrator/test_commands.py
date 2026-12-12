@@ -205,11 +205,34 @@ def setup_fingerprint(config: Any) -> str:
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def missing_required(commands: list[ExtraTestCommand], results: list[dict[str, Any]]) -> list[str]:
-    """The required per-job checks of `commands` that have no result: a check that was filtered out before it ran
+def is_mandatory(check: Any, mode: str = "off") -> bool:
+    """The one rule for whether a per-job check must pass before a job can be verified or completed: it is `required`, or
+    verification mode is "assist" and it is one of the split (`parallel_verify`) checks. `check` is an ExtraTestCommand or
+    its dict form in recorded requirements. Selecting, running, recording, reusing and completing all ask this."""
+    get = check.get if isinstance(check, dict) else lambda key, default=None: getattr(check, key, default)
+    if get("tier", "per-job") != "per-job":
+        return False
+    return bool(get("required")) or (mode == "assist" and bool(get("parallel_verify")))
+
+
+def mandatory_names(checks: Any, mode: str = "off") -> set[str]:
+    """Names of the mandatory checks among `checks` (commands or their dict form)."""
+    names = ((check.get("name") if isinstance(check, dict) else getattr(check, "name", None), check) for check in checks)
+    return {name for name, check in names if isinstance(name, str) and is_mandatory(check, mode)}
+
+
+def mandatory_for(config: Any) -> tuple[list[str], list[str]]:
+    """The mandatory per-job check names under `config` and any problems reading its configuration. A configuration that
+    can't be read mandates nothing it can name, so callers must treat the problems as "cannot verify"."""
+    commands, errors = from_config(config)
+    return sorted(mandatory_names(commands, getattr(config, "verification_mode", "off"))), errors
+
+
+def missing_required(commands: list[ExtraTestCommand], results: list[dict[str, Any]], mode: str = "off") -> list[str]:
+    """The mandatory per-job checks of `commands` that have no result: a check that was filtered out before it ran
     must fail the job, never pass it by absence."""
     reported = {result.get("name") for result in results}
-    return [command.name for command in commands if command.required and command.tier == "per-job" and command.name not in reported]
+    return [name for name in sorted(mandatory_names(commands, mode)) if name not in reported]
 
 
 def _inside(root: Path, cwd: str) -> bool:
@@ -488,6 +511,29 @@ def unexplained_skips(counts: dict[str, Any], optional: tuple[str, ...] | list[s
     if not isinstance(names, list) or len(names) != counts["skipped_count"]:
         return True
     return [name for name in names if not any(test_was_reported(pattern, [name]) for pattern in optional)]
+
+
+MAIN_SUITE_LIMIT = ("The project's test output counts its tests but doesn't name them, so a skipped test can't be shown to be "
+                    "optional. To allow a skip, run those tests as a required check that writes a JUnit or TRX report and "
+                    "list the test in its optional_skips.")
+
+
+def main_suite_problem(counts: dict[str, Any] | None, automated_cases: bool) -> str | None:
+    """Why the project's own full test run (its `test_command`, judged by the counts in its output) doesn't verify the job,
+    or None. The same rules as a required check, with what its output can show: failures fail it; a run that only skipped
+    tests verified nothing; and when planned automated cases depend on the run, any skip fails it, because it can't be shown
+    that the skipped tests aren't theirs. Skips elsewhere are allowed but stay in the record (`skipped_count`)."""
+    if not counts:
+        return None
+    if automated_cases and counts["failed_count"]:
+        return "Planned automated cases are not verified: the project test run reported failures or skipped tests."
+    if not counts["skipped_count"]:
+        return None
+    if automated_cases:
+        return "Planned automated cases are not verified: the project test run reported failures or skipped tests. " + MAIN_SUITE_LIMIT
+    if not counts["passed_count"]:
+        return "The project's test run skipped every test, so nothing was verified. " + MAIN_SUITE_LIMIT
+    return None
 
 
 def passed(results: list[dict[str, Any]]) -> bool:

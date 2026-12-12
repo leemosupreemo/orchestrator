@@ -39,8 +39,9 @@ CASE_TYPE_LABELS = {"functionality": "Functionality", "user-interface": "User in
                     "integration": "Integration", "usability": "Usability", "database": "Database",
                     "security": "Security", "user-acceptance": "User acceptance"}
 MANUAL_TYPES = ("usability", "user-acceptance")
-CASE_SCOPES = ("unit", "integration", "end-to-end", "system")
-CASE_PURPOSES = ("functional", "regression", "contract", "recovery", "concurrency", "security", "accessibility", "performance", "acceptance")
+CASE_SCOPES = ("unit", "component", "integration", "end-to-end", "system")
+CASE_PURPOSES = ("functional", "regression", "contract", "recovery", "concurrency", "security", "accessibility", "performance",
+                 "acceptance", "negative", "boundary", "ai-evaluation")
 CASE_METHODS = ("automated", "manual")
 # Older libraries and planners used unit/integration/ui/manual; these still read correctly.
 _TYPE_ALIASES = {
@@ -110,7 +111,7 @@ def case_dimensions(case: dict[str, Any]) -> dict[str, str]:
     defaults = {"scope": scope, "purpose": purpose, "method": "manual" if category in MANUAL_TYPES else "automated"}
     for key, valid in (("scope", CASE_SCOPES), ("purpose", CASE_PURPOSES), ("method", CASE_METHODS)):
         if key in case:
-            value = _text(case[key]).lower()
+            value = re.sub(r"[\s_]+", "-", _text(case[key]).lower())  # "AI evaluation" and "ai_evaluation" read as ai-evaluation
             if value not in valid:
                 raise TestCaseError(f"{key} must be one of {', '.join(valid)}")
             defaults[key] = value
@@ -174,6 +175,7 @@ def normalize_cases(raw: Any, issue_number: Any, source_job: str | None = None,
             "steps": _list(item.get("steps")),
             "expected": expected,
             "covers": _list(item.get("covers")),
+            **({"invariant": _text(item.get("invariant"))[:300]} if _text(item.get("invariant")) else {}),
             **({"checks": _list(item["checks"])} if "checks" in item else {}),
             # Unit/integration test(s) or test group (suite, test plan) that cover this case.
             "tests": _list(item.get("tests")) if dimensions["method"] == "automated" else [],
@@ -372,6 +374,8 @@ def create_or_update_library_case(root: Path, case_data: dict[str, Any], is_new:
         "steps": _list(case_data["steps"] if "steps" in case_data else (old_case or {}).get("steps")),
         "expected": expected,
         "covers": _list(case_data["covers"] if "covers" in case_data else (old_case or {}).get("covers")),
+        **({"invariant": _text(case_data["invariant"] if "invariant" in case_data else (old_case or {}).get("invariant"))[:300]}
+           if _text(case_data["invariant"] if "invariant" in case_data else (old_case or {}).get("invariant")) else {}),
         **({"checks": _list(case_data["checks"])} if "checks" in case_data else {}),
         "tests": (_list(case_data["tests"] if "tests" in case_data else (old_case or {}).get("tests"))
                   if dimensions["method"] == "automated" else []),
@@ -622,14 +626,15 @@ TEST_CASE_SCHEMA = """  "test_cases": [
       "area": "string (feature area, e.g. Lobby, Checkout; reuse an existing area name when one fits)",
       "title": "string (what are you testing? short and action-oriented, e.g. \"Log in with valid password\")",
       "type": "functionality|user-interface|performance|integration|usability|database|security|user-acceptance",
-      "scope": "unit|integration|end-to-end|system",
-      "purpose": "functional|regression|contract|recovery|concurrency|security|accessibility|performance|acceptance",
+      "scope": "unit|component|integration|end-to-end|system",
+      "purpose": "functional|regression|contract|recovery|concurrency|security|accessibility|performance|acceptance|negative|boundary|ai-evaluation",
       "method": "automated|manual",
       "priority": "high|medium|low",
       "preconditions": ["string (what is needed before starting, e.g. \"User has an active account\")"],
       "steps": ["string (the exact actions, one per item, in order, e.g. \"Enter email\", \"Enter password\", \"Click submit\")"],
       "expected": "string (what should happen at the end, e.g. \"The dashboard loads\")",
       "covers": ["string (the acceptance criterion text this case verifies, copied verbatim)"],
+      "invariant": "OPTIONAL string: a rule that must always hold (e.g. an item is never in two inventories) when this case guards one",
       "checks": ["OPTIONAL: names of existing required per-job test commands that must pass for this case"],
       "tests": ["string (REQUIRED for automated cases: existing or planned test, suite, or test plan in this project)"],
       "task": "integer (OPTIONAL, feature plans only: 1-based number of the task that implements it)"
@@ -659,7 +664,9 @@ Rules:
 - Each case is written as four plain things: a short, action-oriented `title`; `preconditions` (what is needed
   before starting); numbered-in-order `steps` (the exact actions); and the `expected` result. Nothing else is needed
   to read it.
-- Separately record `scope` (unit, integration, end-to-end, system), `purpose` (what risk the case addresses), and
+- Separately record `scope` (unit, component, integration, end-to-end, system), `purpose` (the one main risk the case
+  addresses: functional, regression, contract, recovery, concurrency, security, accessibility, performance, acceptance,
+  negative, boundary or ai-evaluation; these help choose tests, no category is required), and
   `method` (automated or manual). The legacy `type` is a category, not the execution method. Automate usability and
   accessibility checks when practical; reserve manual checks for observations that need a person. Give manual cases clear
   steps. Every automated case must be tied to real tests via `tests`: reuse an existing suite or test when it already covers the
@@ -668,6 +675,13 @@ Rules:
   the qualified test (suite and method) or suite reported there in `tests`. Do not invent command names or require new
   configuration to create a job.
 - Keep cases concrete and independently checkable; the builder implements or extends the assigned tests.
+- When the change introduces or alters a rule that must always hold (an action is never applied twice, a charge is never
+  made twice, one user never reads another's records), put that rule in the `invariant` of the case that guards it. When
+  the library below already lists a case that guards the rule, reuse its test in `tests` instead of writing another.
+- For a bug, the plan's regression case (purpose `regression`, with the `steps` that make the bug happen and the `expected`
+  result) is its reproduction: write the test so it fails on the unfixed code, then fix. Keep it small; a minor bug needs
+  no investigation. When it can't be reproduced or reproducing it doesn't apply (a typo, a layout fix), add
+  `"reproduction": {{"status": "unable_to_reproduce" or "not_applicable", "reason": "why"}}` to the plan instead.
 - Plans without adequate test cases are sent back to you.
 """
 
@@ -715,30 +729,53 @@ def issue_section(cases: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def library_index(root: Path, limit: int = 40, query: str = "") -> str:
-    """Compact list of existing cases for the planner, so it extends rather than duplicates."""
+def _case_tokens(case: dict[str, Any], tokens: Any) -> tuple[set[str], set[str], set[str]]:
+    """The words of what a library case says it covers, of the rule it protects, and of where it lives and what runs it."""
+    return (tokens(" ".join(_list(case.get("covers")))), tokens(_text(case.get("invariant"))),
+            tokens(f"{case.get('area', '')} {case.get('title', '')} {' '.join(_list(case.get('tests')))}"))
+
+
+def library_tier(case: dict[str, Any], want: set[str], files: set[str], rules: set[str], tokens: Any) -> int:
+    """How directly a library case bears on a request, 1 (most) to 6 (not at all):
+    1 it covers a requirement the request names; 2 it protects an enduring rule the request touches; 3 it is a regression
+    test of behaviour the request touches; 4 it is tested in a component the plan changes; 5 another functional match."""
+    covers, invariant, where = _case_tokens(case, tokens)
+    if want & covers:
+        return 1
+    if (invariant & (want | files)) or len(rules & (covers | invariant | where)) >= 2:
+        return 2
+    near = (want | files) & (covers | where)
+    if case.get("purpose") == "regression" and near:
+        return 3
+    if files & where:
+        return 4
+    if want & where:
+        return 5
+    return 6
+
+
+def library_index(root: Path, limit: int = 40, query: str = "", *, likely_files: Iterable[str] = (),
+                  invariants: Iterable[str] = ()) -> str:
+    """Compact list of existing cases for the planner, so it extends rather than duplicates. With more than `limit`, the
+    ones that bear most on the request come first (`library_tier`), then the newest of the rest, and a closer match is never
+    displaced by a newer case that has nothing to do with it."""
+    from orchestrator import reuse_brief
     cases = load_library(root)
     if not cases:
         return ""
     selected = cases
     if len(cases) > limit:
-        keywords = {
-            w.lower()
-            for w in re.findall(r"[A-Za-z0-9_]{4,}", query or "")
-            if w.lower() not in {"vision", "summary", "feature", "should", "with", "that", "from", "this"}
-        }
-        if keywords:
-            matched = [
-                c for c in cases
-                if any(k in f"{c.get('area', '')} {c.get('title', '')} {' '.join(c.get('tests') or [])}".lower() for k in keywords)
-            ]
-            unmatched = [c for c in cases if c not in matched]
-            selected = (matched + unmatched[-max(0, limit - len(matched)):])[-limit:]
-        else:
-            selected = cases[-limit:]
+        want, files = reuse_brief.tokens(query or ""), reuse_brief.tokens(" ".join(likely_files))
+        touched = [reuse_brief.tokens(text) for text in invariants]
+        rules = set().union(*(words for words in touched if words & (want | files)))  # only the rules this request touches
+        ranked = sorted(enumerate(cases), key=lambda item: (library_tier(item[1], want, files, rules, reuse_brief.tokens), -item[0]))
+        selected = [case for _, case in ranked[:limit]]
     lines = ["Existing test case library (reuse or extend; don't duplicate):"]
     for c in selected:
-        lines.append(f"- {c['id']} [{c.get('area')}/{c.get('type')}] {c.get('title')}")
+        tests = _list(c.get("tests"))
+        rule = _text(c.get("invariant"))
+        lines.append(f"- {c['id']} [{c.get('area')}/{c.get('type')}] {c.get('title')}"
+                     + (f" (always holds: {rule[:120]})" if rule else "") + (f" (test: {tests[0]})" if tests else ""))
     if len(cases) > len(selected):
         lines.append(f"- ... ({len(cases) - len(selected)} more library cases omitted for brevity)")
     return "\n".join(lines) + "\n"

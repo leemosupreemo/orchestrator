@@ -196,22 +196,47 @@ def definition_of_done(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _changed_setup(recorded: Any, config: Any) -> str | None:
-    """Why evidence recorded under `recorded` (a `test_commands.setup_fingerprint`) no longer applies to `config`, or
-    None. Evidence from before the setup was recorded, or a caller without a config, is not judged."""
-    if config is None or not isinstance(recorded, str) or not recorded:
+# Gaps that only running the build and checks again can close: the checks were recorded under another setup (or before setups
+# were recorded), or their configuration needs fixing first. Nothing about the implementation is in question.
+OUTDATED_SETUP_MARKERS = ("setup changed since this job was verified", "recorded before required checks were tracked")
+AUTO_VERIFICATION_RETRIES = 1  # the checks are rerun by themselves this many times before a person is asked
+
+
+def outdated_setup(gaps: list[str]) -> bool:
+    """Whether the first reason a job can't complete is that its checks were run under a setup that no longer applies."""
+    return bool(gaps) and any(marker in gaps[0] for marker in OUTDATED_SETUP_MARKERS)
+
+
+def _changed_setup(recorded: Any, config: Any, job: dict[str, Any] | None = None) -> str | None:
+    """Why the job's recorded evidence (`recorded`, a `test_commands.setup_fingerprint`) cannot authorize completion under
+    `config`, or None. A job already completed or archived is history and is left alone, as is a caller without a config.
+    An active job is refused when the configuration can't be read, when its evidence was recorded under another setup, and
+    when its evidence has no fingerprint at all while mandatory checks apply: the fingerprint is never generated for
+    evidence that was collected without one."""
+    if config is None or str((job or {}).get("status") or "") in ("completed", "archived"):
         return None
     from orchestrator import test_commands
-    if recorded == test_commands.setup_fingerprint(config):
-        return None
-    return "The project's build, test or check setup changed since this job was verified. Run the checks again."
+    mandatory, problems = test_commands.mandatory_for(config)
+    if problems:
+        return "The project's verification configuration can't be read (" + "; ".join(problems[:2]) + "). Fix it, then run the checks again."
+    if isinstance(recorded, str) and recorded:
+        if recorded == test_commands.setup_fingerprint(config):
+            return None
+        return "The project's build, test or check setup changed since this job was verified. Run the checks again."
+    if mandatory:
+        return ("This job's verification was recorded before required checks were tracked (" + ", ".join(mandatory[:3])
+                + "). Run the checks again.")
+    return None
 
 
-def _missing_reproducer(job: dict[str, Any], plan: dict[str, Any], test_cases: Any) -> str | None:
-    """A bug fix keeps its reproduction: at least one automated regression case that says how to make the bug happen
-    (`steps`) and what should happen instead (`expected`), so the fix stays checkable after the report is forgotten."""
-    if str(job.get("type") or "") not in ("bug", "bug-fix"):
-        return None
+BUG_TYPES = ("bug", "bug-fix")
+NO_REPRODUCTION = {"unable_to_reproduce": "Unable to reproduce", "not_applicable": "Not applicable"}
+
+
+def _reproducers(plan: dict[str, Any], test_cases: Any) -> list[dict[str, Any]]:
+    """The plan's automated regression cases that say how to make the bug happen (`steps`) and what should happen instead
+    (`expected`)."""
+    found = []
     for case in plan.get("test_cases") or []:
         if not isinstance(case, dict) or test_cases.is_manual(case):
             continue
@@ -220,9 +245,56 @@ def _missing_reproducer(job: dict[str, Any], plan: dict[str, Any], test_cases: A
         except test_cases.TestCaseError:
             continue
         if purpose == "regression" and test_cases._list(case.get("steps")) and str(case.get("expected") or "").strip():
-            return None
+            found.append(case)
+    return found
+
+
+def _declared_no_reproduction(plan: dict[str, Any]) -> tuple[str, str] | None:
+    """A bug fix may say, with a reason, that its failure could not be reproduced or that reproducing it does not apply
+    (a typo, a wording or layout fix): that is the alternative evidence, and a claim with no reason is not one."""
+    declared = plan.get("reproduction")
+    if not isinstance(declared, dict):
+        return None
+    status, reason = str(declared.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_"), str(declared.get("reason") or "").strip()
+    return (status, reason) if status in NO_REPRODUCTION and reason else None
+
+
+def _missing_reproducer(job: dict[str, Any], plan: dict[str, Any], test_cases: Any) -> str | None:
+    """A bug fix keeps its reproduction: an automated regression case that says how to make the bug happen and what should
+    happen instead, so the fix stays checkable after the report is forgotten; or, when that is impractical, a stated reason
+    (unable to reproduce, or not applicable)."""
+    if str(job.get("type") or "") not in BUG_TYPES or _reproducers(plan, test_cases) or _declared_no_reproduction(plan):
+        return None
     return ("This bug fix has no automated regression test case that keeps its reproduction. Add one (purpose regression, "
-            "with the steps that reproduce the bug and the expected result), then complete the job.")
+            "with the steps that reproduce the bug and the expected result), or say why it can't be reproduced "
+            "(reproduction: status unable_to_reproduce or not_applicable, with a reason), then complete the job.")
+
+
+def reproduction(job: dict[str, Any]) -> dict[str, str] | None:
+    """Where a bug fix stands on its reproduction, from evidence the job already holds, or None for other jobs:
+    `reproduced_before_fix` (a test assigned to the regression case is on record as failing before the fix, and the job's
+    tests now pass), `verified_after_fix` (the regression case's tests pass now, but nothing shows they failed first; this
+    is never reported as a reproduction), `unable_to_reproduce` or `not_applicable` (with the stated reason), or
+    `unrecorded`."""
+    if str(job.get("type") or "") not in BUG_TYPES:
+        return None
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    from orchestrator import test_commands
+    from orchestrator.scripts import test_cases
+    if declared := _declared_no_reproduction(plan):
+        return {"status": declared[0], "label": NO_REPRODUCTION[declared[0]], "reason": declared[1]}
+    cases = _reproducers(plan, test_cases)
+    if not cases:
+        return {"status": "unrecorded", "label": "No reproduction recorded", "reason": ""}
+    history = (job.get("correction_budget") or {}).get("history") if isinstance(job.get("correction_budget"), dict) else []
+    failed_first = [str(name) for entry in history or [] if isinstance(entry, dict) for name in entry.get("failing_tests") or []]
+    assigned = [test for case in cases for test in test_cases._list(case.get("tests"))]
+    passing = str(job.get("test_status") or "").lower() == "passed"
+    if passing and any(test_commands.test_was_reported(test, failed_first) for test in assigned):
+        return {"status": "reproduced_before_fix", "label": "Reproduced before the fix, verified after", "reason": ""}
+    if passing:
+        return {"status": "verified_after_fix", "label": "Verified after the fix (not shown failing first)", "reason": ""}
+    return {"status": "unrecorded", "label": "No reproduction recorded", "reason": ""}
 
 
 def _unmapped_requirements(job: dict[str, Any]) -> str | None:
@@ -273,6 +345,10 @@ def missing_completion_evidence(
         except Exception:
             pass
 
+    if blocked := job.get("verification_blocked"):
+        names = ", ".join(str(b.get("name")) for b in blocked if isinstance(b, dict))
+        return [f"Required checks could not run ({names or 'unknown'}): their environment is unavailable. Resolve it and run the checks again."]
+
     if gap := _unmapped_requirements(job):
         return [gap]
 
@@ -286,13 +362,13 @@ def missing_completion_evidence(
         parent_fp = ov_parent.get("fingerprint") or ov_parent.get("requirements")
         if not parent_fp or parent_fp != job_parts.fingerprint(job):
             return ["Integrated parent verification is missing or stale after parts or requirements changed."]
-        if gap := _changed_setup(ov_parent.get("setup"), config):
+        if gap := _changed_setup(ov_parent.get("setup"), config, job):
             return [gap]
         if find is not None and not job_parts.outcome_done(job, find):
             return ["One or more parent requirements or child parts are not yet fulfilled."]
         return []
 
-    if str(job.get("test_status") or "").lower() == "passed" and (gap := _changed_setup(job.get("verification_setup"), config)):
+    if gap := _changed_setup(job.get("verification_setup"), config, job):
         return [gap]
     ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
     mandatory = criteria(job, limit=None)
