@@ -18,7 +18,8 @@ Required schema:
   "acceptance_criteria": ["string"],
   "complexity": "simple|complex",
   "recommended_job_type": "test-audit",
-  "likely_files": ["string"]
+  "likely_files": ["string"],
+  "new_files": ["string (each test file this creates, also in likely_files; [] when none)"]
 }
 
 Guidelines:

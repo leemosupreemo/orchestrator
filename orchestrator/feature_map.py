@@ -93,6 +93,7 @@ def prompt(prd_text: str, existing: list[dict[str, Any]], layout: str, level: st
 Match the document's own words and level of detail. Do not invent facts, users or numbers it doesn't give.
 
 Each epic should be something that can be built and shipped on its own: small enough for one or a few jobs, large enough to matter to a user.
+Size the breakdown to the product, not to a checklist: never split or pad to reach a count. An epic is a whole outcome someone can use, so do not split one outcome into its parts: for a small product (tic-tac-toe, a to-do list) one epic is a playable or usable whole, and detecting a win and detecting a draw, or a board and its turns, belong together. Split only where the pieces can be built and used apart, depend on different things, or carry different risk or uncertainty. Before you answer, merge any epics that the same job would always build together or that no one could use separately; a large product keeps as many epics as it has independently valuable capabilities.
 Order matters: an epic should depend only on what it truly needs, so independent ones can be built in parallel. Two epics must not own the same code.
 Do not repeat a feature that already exists; you may depend on one. Do not propose again any epic listed under "Epics already decided".
 

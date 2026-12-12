@@ -2715,21 +2715,67 @@ def non_goal_violations(non_goals: list[Any], plan: dict[str, Any]) -> list[tupl
     return found
 
 
+# The one format a plan declares the files it creates in: `new_files`, a list of repo-relative paths, on the plan and on each task.
+# Models spell it in other ways (the planner prompts used to give them no field at all); `declared_new_files` reads every
+# spelling below and `canonical_new_files` rewrites the plan to the one format, so what is declared is judged the same way
+# wherever it came from. A declaration covers exactly the paths it names, never a sibling or a directory.
+NEW_FILE_KEYS = ("new_files", "creates", "create", "files_to_create", "new_file_paths", "created_files", "new_paths")
+_NEW_MARK = re.compile(r"\s*[\(\[]\s*new(?:\s+file)?\s*[\)\]]\s*$|^\s*(?:new|create)\s*:\s*", re.I)
+
+
+def _declared_path(item: Any) -> str:
+    """A repo-relative path from one declaration: "a/b.py", "./a/b.py", "a/b.py (new)" or {"path": "a/b.py"}; "" for anything else."""
+    if isinstance(item, dict):
+        item = next((item.get(k) for k in ("path", "file", "name") if isinstance(item.get(k), str)), "")
+    if not isinstance(item, str):
+        return ""
+    path = _NEW_MARK.sub("", item.strip()).strip().strip("`'\"").strip()
+    path = re.sub(r"^(?:\./)+", "", path).lstrip("/")
+    return path if path and not path.endswith("/") and not any(c in path for c in "*?<>|\n") else ""
+
+
+def _declarations(holder: Any) -> set[str]:
+    out: set[str] = set()
+    if isinstance(holder, dict):
+        for key in NEW_FILE_KEYS:
+            value = holder.get(key)
+            for item in value if isinstance(value, list) else [value] if isinstance(value, (str, dict)) else []:
+                if path := _declared_path(item):
+                    out.add(path)
+    return out
+
+
+def declared_new_files(plan: dict[str, Any], tasks: list[dict[str, Any]] | None = None) -> set[str]:
+    """Every path the plan declares it creates, in whichever spelling (`NEW_FILE_KEYS`), on the plan or on any task."""
+    found = _declarations(plan)
+    for task in tasks if tasks is not None else plan.get("tasks") or []:
+        found |= _declarations(task)
+    return found
+
+
+def canonical_new_files(plan: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite the plan's new-file declarations to the one format (`new_files`, sorted, repo-relative) on the plan and on each
+    task, dropping the other spellings. Declares nothing that wasn't declared; returns the plan."""
+    for holder in [plan, *[t for t in plan.get("tasks") or [] if isinstance(t, dict)]]:
+        paths = sorted(_declarations(holder))
+        for key in NEW_FILE_KEYS:
+            holder.pop(key, None)
+        if paths:
+            holder["new_files"] = paths
+    return plan
+
+
 def _file_explicitly_declared_new(rel: str, plan: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
     """Validate new-file declarations individually per path (one new file never excuses another)."""
     rel_norm = rel.lstrip("/")
     name_norm = Path(rel_norm).name
-    declared_new = {str(p).strip().lstrip("/") for p in (plan.get("new_files") or []) if isinstance(p, str)}
-    if rel_norm in declared_new:
+    if rel_norm in declared_new_files(plan, tasks):
         return True
     create_pat = re.compile(
         rf"\b(?:create|new file|add file|introduce)\b[^\n]*?(?:{re.escape(rel_norm)}|{re.escape(name_norm)})",
         re.I,
     )
     for t in tasks:
-        creates = {str(p).strip().lstrip("/") for p in (t.get("creates") or []) if isinstance(p, str)}
-        if rel_norm in creates:
-            return True
         t_files = {str(p).strip().lstrip("/") for p in (t.get("files") or []) if isinstance(p, str)}
         t_text = f"{t.get('title') or ''} {t.get('description') or ''}"
         if (rel_norm in t_files or name_norm in t_text) and create_pat.search(t_text):
@@ -2852,7 +2898,9 @@ def grounding_gaps(
         if isinstance(st, dict) and st.get("path"):
             spath = str(st["path"])
             reps = [str(r).strip().lstrip("/") for r in (st.get("replacements") or []) if str(r).strip()]
-            if not any(r in observed for r in reps) and (spath in referenced_files or spath in plan_txt):
+            # A path the plan says it creates isn't stale: the spec only listed it as evidence before it existed (a new product's plan).
+            creating = not (root / spath.lstrip("/")).exists() and _file_explicitly_declared_new(spath, plan, tasks)
+            if not creating and not any(r in observed for r in reps) and (spath in referenced_files or spath in plan_txt):
                 hint = f" Inspect candidate replacement(s): {', '.join(reps[:2])}." if reps else ""
                 add("path", f"Plan references stale path '{spath}' without observed inspection of its replacement.{hint}", reps)
 

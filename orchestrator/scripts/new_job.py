@@ -478,6 +478,7 @@ def grounding_check(
     """The plan's grounding gaps judged on what planning has observed so far, and a fingerprint of exactly what that was
     (the plan and the live observations) so an unchanged snapshot is never evaluated twice. Observations are read fresh on
     every call, so inspection a corrective revision just did is seen, and anything the repository has since changed is not."""
+    living_spec.canonical_new_files(plan)  # however the model spelled the files it creates, they are judged in one format
     observations = current_tool_observations(job_id, ROOT)
     if isinstance(spec, dict) and spec.get("evidence"):
         living_spec.verify_evidence_paths(spec, ROOT, tool_evidence=observations)

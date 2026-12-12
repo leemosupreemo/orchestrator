@@ -15,6 +15,7 @@ Required schema:
   "complexity": "simple|complex",
   "recommended_job_type": "bug-fix|bug-investigate",
   "likely_files": ["string"],
+  "new_files": ["string (each path the fix creates, also in likely_files; [] when none)"],
   "test_recommendations": ["string"],
   "clarification_needed": "string (OPTIONAL: if you cannot form a solid plan without more info. Under 80 words: your recommendation, why you are blocked, and what each answer changes.)"
 }

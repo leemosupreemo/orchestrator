@@ -144,6 +144,15 @@ class DetailAndTechniqueTests(unittest.TestCase):
         for name in ("story_map", "wbs", "list"):
             self.assertIn(f'"{name}"', thin)
 
+    def test_the_prompt_guides_granularity_by_outcome_and_complexity_and_sets_no_hard_cap(self):
+        text = feature_map.prompt(self.RICH, [], "", "detailed")
+        self.assertIn("whole outcome someone can use", text)
+        self.assertIn("detecting a win and detecting a draw", text)
+        self.assertIn("merge any epics that the same job would always build together", text)
+        self.assertIn("as many epics as it has independently valuable capabilities", text)
+        many = {"features": [{"name": f"Epic {i}", "summary": "s", "requirements": ["r"]} for i in range(12)]}
+        self.assertEqual(len(feature_map.parse(json.dumps(many), [], "detailed")["features"]), 12)       # nothing in code cuts the list down
+
     def test_the_prompt_includes_an_attached_source_document(self):
         self.assertIn("Refunds need a manager", feature_map.prompt(self.FAIR, [], "", "detailed", "Refunds need a manager"))
 

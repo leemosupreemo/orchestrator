@@ -38,7 +38,8 @@ Required JSON schema:
       "title": "string",
       "description": "string",
       "acceptance_criteria": ["string"],
-      "likely_files": ["string (VERIFIED PATHS ONLY)"],
+      "likely_files": ["string (VERIFIED PATHS ONLY, plus the new files this task creates)"],
+      "new_files": ["string (each path this task CREATES, also listed in likely_files; [] when it creates none)"],
       "tests": ["string (Tests the builder should add or run; a guide only: the job is done when the project's own build and tests pass)"],
       "complexity": "small|medium|large",
       "depends_on": [1]
@@ -51,7 +52,7 @@ For each task, set `depends_on` to a list of 1-based task numbers that must fini
 For each task, set complexity from the work itself, not the size of the parent job. Use "small" only for a localized, low-risk change such as adjusting spacing, positioning, colors, or copy in a few UI files, or a similarly contained change with clear acceptance criteria. Do not mark cross-cutting changes, data/schema changes, security/authentication, or changes with unclear requirements as small. Use "medium" for ordinary feature work and "large" for broad or technically risky work.
 
 ### GUIDELINES
-- **Groundedness**: Every file in `likely_files` must have been verified to exist or its parent directory confirmed for new files. Verified code, manifests, and asset files always take precedence over stale labels in `README.md` or comments—record the verified path in `assumptions` rather than asking the user to resolve a README mismatch.
+- **Groundedness**: Every file in `likely_files` must have been verified to exist, or be declared in the task's `new_files` with its parent directory confirmed (or created by an earlier task). A file that does not exist and is not in `new_files` is read as a stale path to correct. Verified code, manifests, and asset files always take precedence over stale labels in `README.md` or comments—record the verified path in `assumptions` rather than asking the user to resolve a README mismatch.
 - **TDD Integration**: Ensure tasks include clear instructions for writing tests before production code.
 - **Vertical slices, not layers**: Order the tasks so that after the FIRST task something real runs end to end, even if it is the simplest version of the feature. Never plan "build the data layer, then the API, then the UI". Each later task adds one capability on top of something that already works, and each one ends with the build and tests passing.
 - **One task by default**: Plan a single task unless the work has clearly separate parts that each need their own build-and-test checkpoint (roughly more than 6 files, or two capabilities where the second builds on the first). Tuning, polish and fixes are one task.

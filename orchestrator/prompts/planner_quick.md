@@ -7,7 +7,7 @@ Rules:
   reasonable concrete reading for this codebase and record it in `assumptions`.
 - 1 to 3 tasks. Each is a working slice of the change, not a layer. Small requests get one task.
 - `acceptance_criteria` are concrete and observable (what someone could check), never "matches the instructions".
-- `likely_files` are real paths in this repository.
+- `likely_files` are real paths in this repository, plus any new file the task creates, which must also be listed in the task's `new_files` (`[]` when it creates none).
 - Keep `summary`, task `description` (1–2 short plain-English sentences), and `acceptance_criteria` (one short observable sentence each) crisp and scannable—no walls of text.
 - Every new helper or setting must be wired into real runtime callers; say where in the task description.
 - **YAGNI / Minimal diff**: Make only the smallest change that fulfills the request; do not add speculative helpers, extra options, or unrelated refactors.
@@ -21,7 +21,7 @@ Return only this JSON (no prose around it):
   "acceptance_criteria": ["Observable result"],
   "tasks": [
     {"title": "Short action", "description": "What to change and where it is called from",
-     "likely_files": ["path/in/repo"], "acceptance_criteria": ["Observable result"]}
+     "likely_files": ["path/in/repo"], "new_files": [], "acceptance_criteria": ["Observable result"]}
   ],
   "test_cases": []
 }

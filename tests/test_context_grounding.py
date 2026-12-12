@@ -90,6 +90,10 @@ class ContextGroundedDecisionMakingTests(unittest.TestCase):
             gaps = living_spec.evaluate_context_grounding(plan, verified, root)
             self.assertTrue(any("stale path" in g for g in gaps), gaps)
 
+            # A plan that CREATES a path the spec listed as evidence before it existed (a new product) isn't told it is stale.
+            creating = {"summary": "Add the game", "tasks": [{"title": "Create src/old_recovery.py", "creates": ["src/old_recovery.py"], "files": ["src/old_recovery.py"]}]}
+            self.assertFalse(any("stale path" in g for g in living_spec.evaluate_context_grounding(creating, verified, root)))
+
             # An entry nothing marks as a tool observation (a model's own list of files) never establishes it...
             untagged = living_spec.verify_evidence_paths(
                 {"evidence": [{"path": "src/job_recovery.py", "kind": "code"}]}, root,

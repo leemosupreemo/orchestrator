@@ -117,7 +117,8 @@ Return a single JSON object matching this schema:
       "title": "Include when pass is 'combined' (single-slice request with no blocking ambiguity)",
       "description": "1-2 short plain-English sentences explaining what changes and why (no file path dumps or walls of text)",
       "acceptance_criteria": ["One short observable sentence per criterion"],
-      "likely_files": ["verified/path/in/repo"],
+      "likely_files": ["verified/path/in/repo", "path/of/a/new/file/this/task/creates"],
+      "new_files": ["path/of/each/new/file/this/task/creates ([] when it creates none; every other likely_files path must already exist)"],
       "tests": ["SpecificTestSuite/testMethod"],
       "complexity": "small|medium|large",
       "depends_on": []
