@@ -243,3 +243,22 @@ already listed in `tests/known_failures.txt`. The 13 skips need something opt-in
 auth emulator, Firestore update recovery (3), native package managers (`bun`, `poetry`), `shellcheck` and `git-lfs`. The other
 commands in `build-test-commands.md` run subsets of the full suite, which this run covers. No test was weakened or removed.
 
+
+## Final validation record (Initiative B)
+
+Candidate commit `11b5f53` (the commit after it changes documentation only), run in a clean worktree on 2026-12-11, starting
+from `37a7eb0`. Logs: `~/.orchestrator/validation/11b5f53/` (`core.log`, `full.log`, `compileall.log`, `node.log`).
+
+| Command | Ran | Passed | Failed | Skipped | Expected failures |
+| --- | --- | --- | --- | --- | --- |
+| `python3 -m compileall -q orchestrator tests` | - | exit 0 | - | - | - |
+| `node --check orchestrator/web/static/app.js` | - | exit 0 | - | - | - |
+| `python3 scripts/republish.py --dry-run --core` | 844 | 844 | 0 | 0 | 0 |
+| `python3 scripts/republish.py --dry-run` | 6,021 | 6,007 | 1 (known, 0 new) | 13 | 0 |
+
+The one failure is the same known `test_run_progress` test as in Initiative A; the 13 skips are the same opt-in or missing-tool
+cases. Core grew from 718 to 844 tests with the new modules. No test was weakened or removed.
+
+Not done: real application trials (a reproducible bug fix and a multi-component feature through live models). They spend live
+model quota and create branches in a real application, so they are run only when asked. Until they are, Initiative B is
+implementation complete, validation pending.
