@@ -8108,6 +8108,27 @@ function architectLineHtml(o) {
 }
 // ---- end job page links
 
+// The job's verification in four words (verification_status.py): Complete, Verifying, Verification incomplete or Decision
+// needed, why, and what happens next. Everything technical sits behind "View verification details".
+function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
+  if (!v || !v.state) return "";
+  const tone = { complete: "done", verifying: "working", incomplete: "attention", decision: "attention" }[v.state] || "neutral";
+  const button = v.action && jobId && typeof act === "function"
+    ? `<div><button type="button" class="btn small${primary ? " primary" : ""}" ${act(v.action.action, { job: jobId })}>${esc(v.action.label)}</button></div>` : "";
+  const details = (v.details || []).filter(Boolean);
+  const next = v.next ? `<p>${v.automatic ? "" : "Next step: "}${esc(v.next)}</p>` : "";
+  return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
+    <div class="card-b stack">
+      <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
+      ${v.counts ? `<p class="muted">${esc(v.counts)}</p>` : ""}
+      ${next}
+      ${button}
+      ${details.length ? `<details class="fold"><summary class="linklike muted">View verification details ›</summary>
+        <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
+    </div>
+  </section>`;
+}
+
 pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
@@ -9103,6 +9124,8 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
         ${steerHtml}
         ${machineDiskLineHtml}
       </section>`}
+
+      ${verificationStatusHtml(data.verification_status, s.id, { primary: !heroAction })}
 
       ${outputPicturesCard(outputs)}
 

@@ -299,6 +299,14 @@ def fingerprint(job: dict[str, Any]) -> str:
 
 VERIFY_STALE = 3 * 3600   # a final verification "running" longer than this died with its process
 WAIT_RETRY = 10 * 60      # a check waiting for a part to be merged looks again this often
+AUTO_RETRIES = 1          # a final verification that didn't finish (the review failed to run) is tried again by itself this often
+
+
+def retry_pending(job: dict[str, Any], check: dict[str, Any]) -> bool:
+    """A final verification that stopped for a reason a repeat may fix (the review didn't run or couldn't be read) and
+    hasn't used its automatic retries: Orchestrator tries again before a person is asked."""
+    return (check.get("state") == "unverified" and bool(check.get("recoverable"))
+            and int(job.get("verification_retries") or 0) < AUTO_RETRIES)
 
 
 def verification(job: dict[str, Any], now: float | None = None, *, latest_part_at: float = 0.0) -> dict[str, Any]:
@@ -347,6 +355,8 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
     if check["state"] == "unverified":
         if check.get("missing_outcome_base") and bool(job.get("outcome_base")):
             return True  # prerequisite (starting commit) is now available
+        if retry_pending(job, check):
+            return (time.time() if now is None else now) - float(check.get("finished_at") or check.get("at") or 0) >= WAIT_RETRY
         return float(check.get("at") or 0) < last_completed_at(job, find)
     return check["state"] in ("none", "stale") or float(check.get("at") or 0) < last_completed_at(job, find)
 

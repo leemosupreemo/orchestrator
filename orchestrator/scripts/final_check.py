@@ -401,9 +401,14 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
             result=final_result,
             **({"reason": unverified_reason} if unverified_reason else {}),
             **({"missing_outcome_base": True} if verdict.get("missing_outcome_base") else {}),
+            # the review didn't run or couldn't be read: a repeat may well fix it, unlike a review that found problems
+            **({"recoverable": True} if final_result == "unverified" and (verdict.get("error") or verdict.get("unreadable_review")) else {}),
         )
     record["finished_at"] = now()
-    private_files.update_json(path, lambda latest: {**latest, "outcome_verification": record})
+    # Automatic retries used on a verification that didn't finish; any other outcome starts the count again.
+    private_files.update_json(path, lambda latest: {
+        **latest, "outcome_verification": record,
+        "verification_retries": int(latest.get("verification_retries") or 0) + 1 if record.get("recoverable") else 0})
     return record
 
 

@@ -3699,6 +3699,21 @@ class JobDetailExtrasTests(unittest.TestCase):
             {"label": "Pull request #141", "url": "https://github.com/acme/app/pull/141"},
         ])
 
+    def test_job_detail_carries_the_four_state_verification_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_project(root)
+            job_file = root / ".orchestrator" / "jobs" / "20260922-bug-1.json"
+            job = json.loads(job_file.read_text())
+            job.update({"status": "review-needed", "test_status": "passed"})
+            job_file.write_text(json.dumps(job))
+            detail = ui.job_detail(root, "20260922-bug-1")
+        self.assertIn("verification_status", detail)
+        found = detail["verification_status"]
+        self.assertIn(found["state"], ("complete", "verifying", "incomplete", "decision"))
+        self.assertEqual(found["headline"], {"complete": "Complete", "verifying": "Verifying",
+                                              "incomplete": "Verification incomplete", "decision": "Decision needed"}[found["state"]])
+
     def test_repo_web_url_forms(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

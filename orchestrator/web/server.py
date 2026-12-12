@@ -74,6 +74,7 @@ from orchestrator import experience_loop
 from orchestrator import living_spec
 from orchestrator import project_chat
 from orchestrator import controller_lease
+from orchestrator import verification_status
 from orchestrator import folder_lock
 from orchestrator import job_overlap
 from orchestrator import parallel_mece
@@ -4272,6 +4273,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         except OSError:
             pass
     docs = job_documents(out_dir, root=root, job=job)
+    verification = verification_status.for_job(root, runtime_dir(root), job)
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     return {
         "summary": job_summary(path, job, _feature_names(root)),
@@ -4299,7 +4301,8 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "delivery": run_result.delivery_report(job, root),
         "problem": job_problem_for(job, out_dir),  # what needs fixing, in words, for a job waiting on a fix
         "parent": job_stub(root, job.get("parent_job_id")),
-        "parts": job_parts_view(root, job),
+        "parts": verification_status.reconcile_parts(job_parts_view(root, job), verification),
+        "verification_status": verification,  # Complete, Verifying, Verification incomplete or Decision needed
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
         "inherits": part_inherits(root, job),

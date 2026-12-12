@@ -623,6 +623,19 @@ class FinalCheckTests(unittest.TestCase):
         record, calls, _ = self.run_check()
         self.assertEqual((record.get("reused"), calls), (None, [self.head]))
 
+    def test_a_review_that_did_not_run_is_recoverable_and_counts_its_automatic_retries(self):
+        record, _, saved = self.run_check(verdict={"error": "The reviewer timed out."})
+        self.assertEqual((record["result"], record.get("recoverable")), ("unverified", True))
+        self.assertEqual(json.loads(self.path.read_text())["verification_retries"], 1)
+        self.run_check(verdict={"error": "The reviewer timed out."})
+        self.assertEqual(json.loads(self.path.read_text())["verification_retries"], 2)
+        record, _, _ = self.run_check()  # a review that ran: the count starts again
+        self.assertEqual((record["result"], json.loads(self.path.read_text())["verification_retries"]), ("passed", 0))
+
+    def test_a_review_that_found_problems_is_not_recoverable(self):
+        record, _, _ = self.run_check(verdict={"verdict": "request_changes", "needs_changes": True, "feedback": "No."})
+        self.assertNotIn("recoverable", record)
+
     def test_failing_tests_or_a_review_that_wants_changes_fail_it(self):
         record, _, _ = self.run_check(checks={"build_ok": True, "test_ok": False})
         self.assertEqual((record["result"], record["review"]), ("failed", {"skipped": "The build or tests failed first."}))

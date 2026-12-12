@@ -321,6 +321,12 @@ Only ten of an architecture's (up to thirty) invariants are shown to a planner o
 sharing the most words with the request and the files its plan names, in the order they were recorded, so a late invariant
 reaches the change it governs.
 
+A job page shows its verification in four words under the headline: **Complete** (all required checks passed, with how many
+passed and how many optional checks were skipped), **Verifying** (Orchestrator is checking, or retrying by itself), **Verification
+incomplete** (why, and the one step to take, such as **Retry verification**) and **Decision needed** (what you must decide and
+what each choice costs). Requirement ids, skipped-test declarations, evidence and logs are under **View verification details**.
+A final verification whose review failed to run is retried once automatically, ten minutes later, before you are asked.
+
 A job planned with test cases must still account for every acceptance criterion when it is completed or merged: each
 criterion listed in some case's `covers`, and each automated case with `tests` assigned. This is judged on the plan as it is
 then, so a plan approved with "Test cases need attention", or edited or re-planned since, cannot complete until **Edit plan**

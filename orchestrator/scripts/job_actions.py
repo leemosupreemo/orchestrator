@@ -98,18 +98,8 @@ def drop_worktree(job: dict, force: bool = False) -> None:
 
 
 def _current_git_head(root: Path, branch: str | None = None) -> str | None:
-    try:
-        ref = str(branch or "HEAD")
-        res = subprocess.run(["git", "-C", str(root), "rev-parse", ref], capture_output=True, text=True, timeout=5)
-        if res.returncode == 0 and res.stdout.strip():
-            return res.stdout.strip()
-        if branch:
-            res2 = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
-            if res2.returncode == 0 and res2.stdout.strip():
-                return res2.stdout.strip()
-    except Exception:
-        pass
-    return None
+    from orchestrator import verification_status
+    return verification_status.current_head(root, branch)
 
 
 def merge(path: Path) -> int:
