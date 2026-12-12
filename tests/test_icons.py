@@ -26,7 +26,7 @@ class IconTests(unittest.TestCase):
         self.assertRegex(css, r"\.btn\.icon-only \{[^}]*width: var\(--control-md\);[^}]*height: var\(--control-md\);[^}]*padding: 0;")
         app = (STATIC / "app.js").read_text()
         start = app.index("function runHeader(")
-        header = app[start:start + 2500]
+        header = app[start:start + 3500]
         self.assertIn('<summary class="btn icon-only" aria-label="Share log"', header)
         self.assertIn('class="btn icon-only danger" data-stop', header)
         self.assertIn('#i-share', header)  # the menu both copies and exports the log

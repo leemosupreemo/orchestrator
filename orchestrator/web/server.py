@@ -320,6 +320,7 @@ class PtySession:
         self.job_id: str | None = None
         self.job_title = ""  # what the run page names the job by: its title, not an ID like "job-1"
         self.action_params: dict[str, Any] | None = None
+        self.recovery_of: str = ""  # the earlier run this one was started from the page of, to pick the job back up
         self.result_job: str | None = None
         self.replaced_job = None  # a waiting epic job this run's planning swapped for the planned one
         self.started = time.time()
@@ -731,6 +732,7 @@ class PtySession:
             "stop_reason": getattr(self, "stop_reason", ""),
             "stop_requested_at": getattr(self, "stop_requested_at", 0.0),
             "job": self.job_id, "job_title": self.job_title, "result_job": self.result_job, "replaced_job": self.replaced_job,
+            **({"recovery_of_run_id": self.recovery_of} if getattr(self, "recovery_of", "") else {}),
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
             "waiting": self.running and idle > IDLE_PROMPT_SECONDS and self._looks_like_prompt(),
             "last_line": self._last_line(), "error_summary": self._error_summary(), "idle": int(idle), "result": self.result,
@@ -12600,6 +12602,7 @@ class UIHandler(BaseHTTPRequestHandler):
             # A job is building in this folder on its own branch: switching or pulling here would pull it out from under it.
             raise UIError(f"“{busy.get('title') or 'A job'}” is working in the project folder on its branch. "
                           "Switch branches or pull once it finishes.", HTTPStatus.CONFLICT)
+        recovery_of = str(params.pop("recovery_of", "") or "").strip()[:120]  # bookkeeping: not part of what the action is asked to do
         request = dict(params) if key == "new_job" else None  # as asked, before building the run adds its own keys
         argv = action.build(params, root)
         title = action.title
@@ -12616,6 +12619,11 @@ class UIHandler(BaseHTTPRequestHandler):
             # A run this app didn't start (the command line, or before a restart), or one on another computer, still controls the job.
             where = "" if holder.get("machine") == controller_lease.machine_name() else f" on {holder.get('machine')}"
             raise UIError(f"This job already has a run in progress{where}. Wait for it to finish, or stop it first.", HTTPStatus.CONFLICT)
+        if job_id and recovery_of and not side:
+            # Asked from a run's page: the job's own state decides whether that run is still the one to recover from.
+            current = read_json_file(resolve_job_path(root, job_id))
+            if why := job_runs.stale_recovery(current, job_runs.for_job(runtime_dir(root), job_id, []), recovery_of):
+                raise UIError(why, HTTPStatus.CONFLICT)
         if job_id:
             job_title = job_summary(resolve_job_path(root, job_id), read_json_file(resolve_job_path(root, job_id)))["title"]
             title = f"{action.title} · {job_title}"
@@ -12633,6 +12641,7 @@ class UIHandler(BaseHTTPRequestHandler):
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
+            session.recovery_of = recovery_of if job_id and not side else ""
             session.action_params = {k: v for k, v in params.items() if k != "job"} or None
         if job_id and not side and key not in ("delete_job", "discard", "export_job"):
             try:

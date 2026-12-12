@@ -100,6 +100,8 @@ def record(runtime: Path, run: dict[str, Any]) -> Path | None:
         data["stop_requested_at"] = run["stop_requested_at"]
     if run.get("resumable_action"):
         data["resumable_action"] = str(run["resumable_action"])[:40]
+    if run.get("recovery_of_run_id"):
+        data["recovery_of_run_id"] = str(run["recovery_of_run_id"])[:120]  # which earlier run this one picked the job back up from
     if isinstance(result, dict) and result.get("partial"):
         data["partial"] = True
     if isinstance(run.get("progress"), dict):
@@ -437,6 +439,18 @@ def task_runs(runtime: Path, job_id: str, tasks: list[Any], runs: list[dict[str,
         for index in matched:
             groups[index].append(run)
     return groups
+
+
+def stale_recovery(job: dict[str, Any], runs: list[dict[str, Any]], run_id: str) -> str:
+    """Why picking a job back up from the page of run `run_id` is out of date, or "" when it is not. A run page is a record of one
+    attempt: once the job is complete, or has had a newer run of its own, what that page offers is no longer the job's next move.
+    `runs` is `for_job`'s answer (newest first, with `side` set for errands). A run that is not on record can't be judged here."""
+    if str(job.get("status") or "") in ("completed", "archived") or job.get("archived"):
+        return "This job is already complete."
+    latest = next((r for r in runs if not r.get("side")), None)
+    if latest and latest.get("id") != run_id and any(r.get("id") == run_id for r in runs):
+        return "This run is out of date: the job has had a newer run since. Open the job to see what to do now."
+    return ""
 
 
 def relationship(runs: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, Any]:

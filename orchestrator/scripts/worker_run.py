@@ -2234,7 +2234,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
 
             if os.environ.get("AI_DEBUG_CHILD") == "1":
                 print("\n⚠️ The tests still fail after this fix attempt. The job stays open on its branch and nothing is lost. "
-                      "It does not retry by itself: press Run another fix (or open the job and describe what you saw) to try again.")
+                      "It does not retry by itself: press Fix issues (or open the job and describe what you saw) to try again.")
                 return
 
             failure_sig = str(job.get("last_error") or "")

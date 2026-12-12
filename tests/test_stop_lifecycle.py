@@ -348,7 +348,7 @@ vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
           null,
           null
         );
-        const updateFn = appSrc.slice(appSrc.indexOf('function updateRunStatus('), appSrc.indexOf('function updateRunStatus(') + 1200);
+        const updateFn = appSrc.slice(appSrc.indexOf('function updateRunStatus('), appSrc.indexOf('function updateRunStatus(') + 2600);
         console.log(JSON.stringify({ html, staleHtml, pendingHtml, hasStoppedGuard: updateFn.includes('r.exit_code !== 0 && !r.stopped') }));
         """
         proc = subprocess.run(["node", "-e", script, str(APP_JS), str(RUN_PROGRESS_JS)], capture_output=True, text=True)

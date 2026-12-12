@@ -1,0 +1,372 @@
+"""A run's page is a diagnostic view of one attempt. What it offers to do about the job comes from the job's own state, the same
+recommendation the job page shows, and only while that run is the one to recover from. Run through the real page functions."""
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[1] / "orchestrator/web/static"
+
+PRELUDE = r"""
+const fs = require('fs'), path = require('path');
+const dir = process.argv[1];
+const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
+  const start = source.indexOf(`function ${name}(`);
+  const end = source.indexOf('\n}', start) + 2;
+  eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
+}
+require(path.join(dir, 'html.js'));
+globalThis.window = globalThis;
+require(path.join(dir, 'run-progress.js'));
+globalThis.esc = Html.escape;
+globalThis.attrJSON = (o) => esc(JSON.stringify(o));
+globalThis.plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+globalThis.act = (action, params) => `data-action="${action}" data-params='${JSON.stringify(params || {})}'`;
+globalThis.stoppingRuns = new Set();
+globalThis.runPill = () => '';
+globalThis.ToolConnect = { providerFromText: () => ({ id: 'codex', label: 'Codex' }) };
+globalThis.current = { page: 'run' };
+globalThis.state = { jobs: [], you: { role: 'owner' } };
+Date.now = () => 1000000;
+
+// The job as its page sees it: failed by run r2, which is its latest; r1 is an earlier attempt.
+const jobData = (over = {}) => ({
+  job: { status: 'human-needed', interrupted_run: { run_id: 'r2', action: 'execute' }, ...(over.job || {}) },
+  summary: { state: { label: 'Needs a fix', group: 'needs_you', next: { action: 'debug', label: 'Fix issues', params: { feedback: 'x' } }, ...(over.state || {}) },
+             ...(over.summary || {}) },
+  runs: over.runs || [],
+  job_runs: over.job_runs || [{ id: 'r2', side: false }, { id: 'r1', side: false }],
+  ...(over.top || {}),
+});
+const failed = (id, error, extra = {}) => ({ id, job: 'job-1', action: 'execute', running: false, exit_code: 1, started: 100, ended: 200,
+  title: 'Build', error_summary: error, progress: {}, ...extra });
+const actions = (html) => [...html.matchAll(/data-action="([a-z_]+)"/g)].map((m) => m[1]);
+"""
+
+
+class RunPageRecoveryTests(unittest.TestCase):
+    def run_node(self, body):
+        result = subprocess.run(["node", "-e", PRELUDE + body, str(STATIC)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_the_rule_for_every_situation_a_job_can_be_in(self):
+        got = self.run_node(r"""
+const kind = (run, data) => runRecovery(run, data).kind;
+const r2 = { id: 'r2', job: 'job-1', running: false }, r1 = { id: 'r1', job: 'job-1', running: false };
+console.log(JSON.stringify({
+  interrupted: runRecovery(r2, jobData()),
+  older: kind(r1, jobData()),
+  completed: kind(r2, jobData({ job: { status: 'completed' } })),
+  archived: kind(r2, jobData({ summary: { archived: true } })),
+  done: kind(r2, jobData({ state: { group: 'done' } })),
+  moved: kind(r2, jobData({ job: { moved_to: 'Air' } })),
+  remote: kind(r2, jobData({ top: { remote: { machine: 'Air' } } })),
+  active: runRecovery(r1, jobData({ runs: [{ id: 'r9', running: true }] })),
+  unknown: kind(r2, null),
+  noNext: kind(r2, jobData({ state: { next: null } })),
+  standalone: kind({ id: 'b1', action: 'build', running: false }, null),
+  stillRunning: kind({ ...r2, running: true }, jobData()),
+  notOnRecord: kind({ id: 'old', job: 'job-1', running: false }, jobData()),
+  errandsIgnored: kind(r2, jobData({ job_runs: [{ id: 'preview', side: true }, { id: 'r2', side: false }] })),
+}));""")
+        self.assertEqual(got["interrupted"]["kind"], "next")
+        self.assertEqual((got["interrupted"]["action"], got["interrupted"]["label"]), ("debug", "Fix issues"))
+        self.assertEqual(got["older"], "superseded")
+        self.assertEqual((got["completed"], got["archived"], got["done"]), ("completed", "completed", "completed"))
+        self.assertEqual((got["moved"], got["remote"]), ("moved", "moved"))
+        self.assertEqual((got["active"]["kind"], got["active"]["runId"]), ("active", "r9"))
+        self.assertEqual(got["unknown"], "unknown", "no mutating action until the job's state is loaded")
+        self.assertEqual(got["noNext"], "none")
+        self.assertEqual((got["standalone"], got["stillRunning"]), ("standalone", "standalone"))
+        self.assertEqual(got["notOnRecord"], "next", "a run that isn't on record can't be judged older; the server still checks it")
+        self.assertEqual(got["errandsIgnored"], "next", "an errand beside the job does not make the work run older")
+
+    def test_a_failed_run_that_is_current_offers_the_jobs_own_next_step_not_a_replay_of_itself(self):
+        got = self.run_node(r"""
+globalThis.state.jobs = [];
+const html = runStatus(failed('r2', 'fatal: compilation error in main.swift'), null, jobData());
+console.log(JSON.stringify({ acts: actions(html), html }));""")
+        self.assertEqual(got["acts"].count("debug"), 1, "the job's Fix issues")
+        self.assertNotIn("execute", got["acts"], "not a replay of the run's own action")
+        self.assertIn('"recovery_of":"r2"', got["html"], "started as a recovery of this run, so the server can check it is still the one")
+        self.assertIn('"job":"job-1"', got["html"])
+        self.assertIn("compilation error in main.swift", got["html"], "the diagnosis stays")
+
+    def test_the_same_failure_on_an_older_runs_page_offers_no_action_only_the_way_to_the_job(self):
+        got = self.run_node(r"""
+const cases = {};
+for (const [name, error] of Object.entries({
+  generic: 'fatal: compilation error in main.swift', quota: 'You have hit the usage limit for today',
+  lock: "fatal: Unable to create '/repo/.git/index.lock': File exists", thinking: 'thinking: model active, deep reasoning',
+  signin: 'OAuth access token has expired. Please re-authenticate to continue',
+})) {
+  const html = runStatus(failed('r1', error), null, jobData());
+  cases[name] = { acts: actions(html), recover: /data-recover=|data-auto-recover|data-rerun-action|data-attempt-fix/.test(html),
+                  view: html.includes('View job'), moved: /A later run has taken over/.test(html) };
+}
+console.log(JSON.stringify(cases));""")
+        for name, case in got.items():
+            self.assertEqual(case["acts"], [], f"{name}: an older run's page starts nothing")
+            self.assertFalse(case["recover"], f"{name}: and starts no environment or git recovery either")
+            self.assertTrue(case["view"] and case["moved"], f"{name}: it says the job moved on and links to it")
+
+    def test_environment_fixes_on_the_current_run_carry_on_with_the_jobs_next_step(self):
+        got = self.run_node(r"""
+const lock = runStatus(failed('r2', "fatal: Unable to create '/repo/.git/index.lock': File exists"), null, jobData());
+const quota = runStatus(failed('r2', 'You have hit the usage limit for today'), null, jobData());
+const thinking = runStatus(failed('r2', 'thinking: model active, deep reasoning'), null, jobData());
+console.log(JSON.stringify({ lock, quota, thinking }));""")
+        self.assertIn('data-recover="git-unlock-index"', got["lock"], "the environment fix itself is still offered")
+        self.assertIn('data-rerun-action="debug"', got["lock"], "and goes on with the job's next step, not this run's action")
+        self.assertIn("recovery_of", got["lock"])
+        self.assertNotIn('data-rerun-action="execute"', got["lock"])
+        self.assertIn('data-action="debug"', got["quota"])
+        self.assertIn("Retry with available AI", got["quota"])
+        self.assertIn('data-auto-recover="5" data-action="debug"', got["thinking"])
+
+    def test_the_api_key_form_continues_with_the_jobs_next_step_and_is_absent_from_an_older_run(self):
+        got = self.run_node(r"""
+const error = 'Error: missing api key for the provider';
+const current = runStatus(failed('r2', error), null, jobData());
+const older = runStatus(failed('r1', error), null, jobData());
+const nothingNext = runStatus(failed('r2', error), null, jobData({ state: { next: null } }));
+console.log(JSON.stringify({ current, older, nothingNext }));""")
+        form = got["current"]
+        self.assertIn("inline-apikey-form", form)
+        self.assertIn('data-rerun-action="debug"', form)
+        self.assertIn("recovery_of", form)
+        self.assertNotIn('data-rerun-action="execute"', form)
+        self.assertNotIn("inline-apikey-form", got["older"], "an older run offers no form that restarts the job")
+        self.assertNotIn("data-rerun-action", got["nothingNext"], "a job with no next step is not restarted by replaying the run")
+        self.assertIn("View job", got["nothingNext"])
+
+    def test_a_finished_job_or_one_on_another_computer_or_with_a_run_going_offers_only_a_link(self):
+        got = self.run_node(r"""
+const view = (data) => { const html = runStatus(failed('r2', 'fatal: compilation error'), null, data); return { acts: actions(html), html }; };
+console.log(JSON.stringify({
+  completed: view(jobData({ job: { status: 'completed' } })),
+  moved: view(jobData({ job: { moved_to: 'MacBook Air' } })),
+  active: view(jobData({ runs: [{ id: 'r9', running: true }] })),
+  unknown: view(null),
+}));""")
+        for name, case in got.items():
+            self.assertEqual(case["acts"], [], f"{name}: nothing that changes the job")
+        self.assertIn("Job complete", got["completed"]["html"])
+        self.assertIn("Open job on that computer", got["moved"]["html"])
+        self.assertIn('href="#/runs/r9"', got["active"]["html"])
+        self.assertIn("View active run", got["active"]["html"])
+        self.assertIn("Checking where the job stands", got["unknown"]["html"])
+
+    def test_a_successful_runs_next_step_is_the_jobs_and_only_while_it_is_current(self):
+        got = self.run_node(r"""
+const ok = (id, data) => runStatus({ id, job: 'job-1', action: 'debug', running: false, exit_code: 0, started: 100, ended: 200, title: 'Fix',
+  progress: {}, result: { headline: 'Tests still failing', tone: 'warn', next: { action: 'debug', label: 'Run fix again', params: { stale: true } } } }, null, data);
+const current = ok('r2', jobData({ state: { next: { action: 'merge', label: 'Merge', params: {} } } }));
+const older = ok('r1', jobData());
+const alone = runStatus({ id: 'x', action: 'build', running: false, exit_code: 0, started: 100, ended: 200, title: 'Build', progress: {},
+  result: { headline: 'Built with warnings', tone: 'warn', next: { action: 'add_tests', label: 'Add tests', params: {} } } }, null, null);
+console.log(JSON.stringify({ current, older, alone }));""")
+        self.assertIn('data-action="merge"', got["current"], "the job's own next step, not the label the run carried")
+        self.assertNotIn("stale", got["current"])
+        self.assertNotIn('data-action="debug"', got["older"])
+        self.assertIn("View job", got["older"])
+        self.assertIn('data-action="add_tests"', got["alone"], "a run that belongs to no job keeps its own next step")
+
+    def test_a_stopped_run_with_no_job_state_offers_nothing_to_resume_until_the_job_is_loaded(self):
+        got = self.run_node(r"""
+const stopped = { id: 'r2', job: 'job-1', action: 'execute', running: false, stopped: true, stop_reason: 'user', ended: 1700000000, progress: {} };
+const unknown = runStatus(stopped, null, null);
+const known = runStatus(stopped, null, { state: { label: 'Paused by you', reason: 'Saved.', paused_by_user: { run_id: 'r2' }, next: { action: 'resume', label: 'Resume job' } } });
+const noNext = runStatus(stopped, null, { state: { label: 'Paused by you', reason: 'Saved.', paused_by_user: { run_id: 'r2' } } });
+console.log(JSON.stringify({ unknown, known, noNext }));""")
+        self.assertEqual(sorted(set(__import__("re").findall(r'data-action="([a-z_]+)"', got["unknown"]))), [])
+        self.assertIn("Checking where the job stands", got["unknown"])
+        self.assertIn('data-action="resume"', got["known"])
+        self.assertIn('"recovery_of":"r2"', got["known"])
+        self.assertNotIn("data-action", got["noNext"], "it no longer guesses a step from the run's own action")
+        self.assertIn("Back to job", got["noNext"])
+
+    def test_every_finished_run_of_a_job_reads_the_jobs_state_not_only_a_stopped_one(self):
+        app = (STATIC / "app.js").read_text(encoding="utf-8")
+        refresh = app[app.index("function updateRunStatus("):][:4200]
+        self.assertIn("refreshRunJob(r, container, targetJob);", refresh)
+        self.assertIn("refreshRunJob(r, container, targetJob, { every: 10000 });", refresh, "and again while the page stays open")
+        self.assertNotIn("targetJob && r.stopped &&", refresh)
+
+
+class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
+    """The run says what happened to that attempt; the job says where it stands and what happens next."""
+
+    def run_node(self, body):
+        result = subprocess.run(["node", "-e", PRELUDE + body, str(STATIC)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def card(self, run, data, extra=""):
+        return self.run_node(extra + f"console.log(JSON.stringify(runStatus({run}, null, {data})));")
+
+    def assertText(self, text, html, msg=None):
+        self.assertIn(text, html.replace("&#39;", "'").replace("&#x27;", "'"), msg)
+
+    @staticmethod
+    def outside_details(html):
+        import re
+        return re.sub(r"<details.*?</details>", "", html, flags=re.S)
+
+    def test_scenario_1_a_usage_limit_is_an_interruption_and_the_job_says_what_to_do(self):
+        html = self.card("failed('r2', 'You have hit the usage limit for today')",
+                         "jobData({ state: { label: 'Waiting on AI', reason: 'Completed work is saved.', next: { action: 'resume', label: 'Continue job', params: {} } } })")
+        self.assertIn("Run interrupted", html)
+        self.assertIn("The AI provider reached its usage limit.", html)
+        self.assertIn("Job now", html)
+        self.assertIn("Waiting on AI", html)
+        self.assertIn("Completed work is saved.", html, "the job's own words, from its own record")
+        self.assertNotRegex(html, r">Failed<", "an exhausted quota is not a failure")
+        self.assertEqual(html.count('data-action="resume"'), 1, "one primary action")
+
+    def test_scenario_2_tests_that_failed_are_named_and_the_detail_is_collapsed(self):
+        html = self.card("failed('r2', 'AssertionError: expected 3 got 4 in test_scoring.py', { result: { headline: '2 tests failed', tone: 'bad', details: ['test_scoring', 'test_bonus'] } })",
+                         "jobData({ state: { label: 'Needs a fix' } })")
+        self.assertIn("Tests failed", html)
+        self.assertIn("Needs a fix", html)
+        self.assertIn('data-action="debug"', html)
+        self.assertIn('<details class="run-outcome-technical"><summary', html)
+        self.assertNotIn("<details class=\"run-outcome-technical\" open", html)
+        self.assertNotIn("AssertionError", self.outside_details(html), "raw output belongs under Error details")
+        self.assertIn("AssertionError: expected 3 got 4", html)
+
+    def test_scenario_3_verification_that_could_not_run_is_blocked_not_failed(self):
+        html = self.card("failed('r2', 'connection refused: the test server is not running', { action: 'retry_verification' })",
+                         "jobData({ state: { label: 'Verification blocked', reason: 'Start the server before retrying.', next: { action: 'retry_verification', label: 'Retry verification', params: {} } } })")
+        self.assertIn("Verification blocked", html)
+        self.assertIn("Start the server before retrying.", html)
+        self.assertIn('data-action="retry_verification"', html)
+        self.assertIn("Retry verification", html)
+        self.assertNotRegex(html, r">Failed<")
+
+    def test_scenario_4_a_later_run_going_makes_an_older_failure_history_with_a_link_to_the_live_one(self):
+        html = self.card("failed('r1', 'You have hit the usage limit for today')", "jobData({ runs: [{ id: 'r9', running: true }] })")
+        self.assertIn("Run interrupted", html)
+        self.assertIn("Running now", html)
+        self.assertIn("A later attempt is in progress.", html)
+        self.assertIn('href="#/runs/r9"', html)
+        self.assertNotIn("data-action", html, "nothing here starts anything")
+        self.assertNotRegex(html, r'class="banner[^"]*(failed|attention)', "history is not an alarm")
+
+    def test_scenario_5_a_failure_the_job_has_since_got_past_is_history_not_a_blocker(self):
+        html = self.card("failed('r1', 'AssertionError: expected 3 got 4', { result: { headline: '3 tests failed', tone: 'bad', details: ['a', 'b', 'c'] } })",
+                         "jobData({ job: { status: 'completed' } })")
+        self.assertIn("Tests failed", html)
+        self.assertIn("Job complete", html)
+        self.assertIn("It finished after this run.", html)
+        self.assertIn('href="#/jobs/job-1"', html)
+        self.assertNotIn("data-action", html)
+        self.assertNotRegex(html, r'class="banner[^"]*(failed|attention)')
+
+    def test_scenario_6_a_run_that_completed_does_not_say_the_job_did(self):
+        html = self.card("{ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 100, ended: 200, title: 'Build', progress: {}, result: { headline: 'Implementation finished', tone: 'ok' } }",
+                         "jobData({ job: { status: 'executing' }, state: { label: 'Awaiting verification', group: 'working', next: { action: 'retry_verification', label: 'Verify', params: {} } } })")
+        self.assertIn("Implementation finished", html)
+        self.assertNotIn("Job complete", html, "an exit code never says the job is done")
+        bare = self.card("{ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 100, ended: 200, title: 'Build', progress: {} }",
+                         "jobData({ job: { status: 'executing' }, state: { label: 'Awaiting verification', group: 'working' } })")
+        self.assertIn("Run completed", bare, "with nothing more to say it says the run completed, never that the job did")
+        self.assertNotIn("Job execution complete", bare)
+        self.assertNotIn("Job execution complete", html)
+        self.assertIn("Awaiting verification", html)
+        self.assertEqual(html.count('data-action="retry_verification"'), 1)
+
+    def test_the_vocabulary_for_each_way_a_run_can_end(self):
+        got = self.run_node(r"""
+const data = jobData({ state: { label: 'Waiting', next: { action: 'resume', label: 'Resume job', params: {} } } });
+const user = runStatus({ id: 'r2', job: 'job-1', action: 'execute', running: false, stopped: true, stop_reason: 'user', progress: {} }, null, data);
+const unrecorded = runStatus({ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: -15, progress: {} }, null, data);
+const lost = runStatus(failed('r2', 'ssh: connection lost to MacBook-Air'), null, data);
+const unknown = runStatus({ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: 3, progress: {} }, null, data);
+const build = runStatus(failed('r2', 'error: cannot find type Foo in scope', { action: 'build', job: 'job-1' }), null, data);
+console.log(JSON.stringify({ user, unrecorded, lost, unknown, build }));""")
+        self.assertIn("Stopped by you", got["user"])
+        self.assertIn("Run interrupted", got["unrecorded"])
+        self.assertText("Why it ended isn't recorded.", got["unrecorded"], "an unknown reason is said to be unknown, not guessed")
+        self.assertIn("Connection lost", got["lost"])
+        self.assertIn("Run failed", got["unknown"])
+        self.assertText("The cause isn't recorded.", got["unknown"])
+        self.assertIn("Build failed", got["build"])
+        for name, html in got.items():
+            self.assertNotIn("Job complete", html, name)
+
+    def test_work_is_called_saved_only_when_the_run_recorded_it(self):
+        got = self.run_node(r"""
+const data = jobData({ state: { label: 'Paused', next: { action: 'resume', label: 'Resume job', params: {} } } });
+const base = { id: 'r2', job: 'job-1', action: 'execute', running: false, stopped: true, stop_reason: 'user', progress: {} };
+console.log(JSON.stringify({ saved: runStatus({ ...base, result: { partial: true } }, null, data), plain: runStatus(base, null, data) }));""")
+        self.assertIn("Completed work is saved.", got["saved"])
+        self.assertNotIn("saved", got["plain"].lower())
+
+    def test_a_run_of_no_job_keeps_its_own_wording_and_has_no_job_line(self):
+        html = self.run_node(r"""console.log(JSON.stringify(runStatus({ id: 'b1', action: 'build', running: false, exit_code: 1, started: 100, ended: 200,
+  title: 'Build', progress: {}, error_summary: 'error: cannot find type Foo in scope' }, null, null)));""")
+        self.assertNotIn("Job now", html)
+        self.assertNotIn("run-outcome", html)
+
+    def test_the_card_is_drawn_again_from_the_job_when_the_job_moves_on(self):
+        got = self.run_node(r"""
+for (const name of ['runJobSignature', 'refreshRunJob']) {
+  const start = source.indexOf(`function ${name}(`);
+  eval(source.slice(start, source.indexOf('\n}', start) + 2).replace(`function ${name}`, `globalThis.${name} = function`));
+}
+const drawn = []; let now = 1000; Date.now = () => now;
+const stage = { queue: [], reply: null };
+globalThis.api = () => Promise.resolve(stage.reply);
+globalThis.setRunStatusHtml = (c, html, o) => drawn.push([html, o]);
+globalThis.wireRunGuidance = () => {};
+globalThis.runStatus = Object.assign((r, vc, data) => `card:${data.job.status}`, { _jobCache: new Map() });
+const container = {}, r = { id: 'r1' };
+(async () => {
+  const wait = () => new Promise((ok) => setTimeout(ok, 0));
+  runStatus._jobCache.set('j', { job: { status: 'blocked' } });
+  stage.reply = { job: { status: 'blocked' } };
+  refreshRunJob(r, container, 'j', { every: 10000 }); await wait();           // nothing changed: nothing redrawn
+  const unchanged = drawn.length;
+  now += 5000; stage.reply = { job: { status: 'executing' } };
+  refreshRunJob(r, container, 'j', { every: 10000 }); await wait();           // too soon: not asked
+  const tooSoon = drawn.length;
+  now += 6000;
+  refreshRunJob(r, container, 'j', { every: 10000 }); await wait();           // the job moved on: card and action drawn again together
+  console.log(JSON.stringify({ unchanged, tooSoon, drawn, cached: runStatus._jobCache.get('j').job.status }));
+})();""")
+        self.assertEqual((got["unchanged"], got["tooSoon"]), (0, 0))
+        self.assertEqual(len(got["drawn"]), 1)
+        self.assertEqual(got["drawn"][0][0], "card:executing")
+        self.assertEqual(got["cached"], "executing")
+
+
+class RunCardLayoutTests(unittest.TestCase):
+    """The card's regions: the run's facts, the job's settings, the one action. The action is contextual; the settings are persistent."""
+
+    def test_the_action_row_is_right_aligned_and_full_width_on_a_phone(self):
+        css = (STATIC / "style.css").read_text(encoding="utf-8")
+        row = css[css.index(".run-status-actions {"):][:400]
+        self.assertIn("justify-content: flex-end;", row)
+        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.run-status-actions \{ flex-direction: column-reverse; align-items: stretch; \}\s*\.run-status-actions \.btn \{ width: 100%;")
+        self.assertRegex(css, r"\.job-settings \{[^}]*border-top: 1px solid var\(--border\)")
+
+    def test_the_fix_action_is_called_fix_issues_everywhere(self):
+        root = STATIC.parents[1]
+        for path in ("run_result.py", "scripts/worker_run.py"):
+            self.assertNotIn("Run another fix", (root / path).read_text(encoding="utf-8"), path)
+        self.assertIn('"label": "Fix issues"', (root / "run_result.py").read_text(encoding="utf-8"))
+
+    def test_the_fix_button_is_not_part_of_the_settings_group(self):
+        app = (STATIC / "app.js").read_text(encoding="utf-8")
+        component = app[app.index("function jobSettingsHtml("):app.index("// The run card's settings:")]
+        self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
+        card = app[app.index("function runStatus("):app.index("function runOutcome(")]
+        self.assertLess(card.index("${runJobSwitches(r, runCardJob(r, jobData), recovery)}"), card.index('<div class="run-status-actions">${primaryAction}</div>'))
+
+
+if __name__ == "__main__":
+    unittest.main()

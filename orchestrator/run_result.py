@@ -401,9 +401,9 @@ def fix_attempt_outcome(job: dict[str, Any], text: str, action: str, code: int |
     details = [why]
     if paused and job.get("debug_pause_reason"):
         details.append(str(job["debug_pause_reason"])[:MAX_LINE])
-    details.append("The job is still open on its branch and nothing is lost. It does not retry by itself: press Run another fix, or open the job and describe what you saw.")
+    details.append("The job is still open on its branch and nothing is lost. It does not retry by itself: press Fix issues, or open the job and describe what you saw.")
     result = _result(headline, details, "warn")
-    result["next"] = {"label": "Run another fix", "action": "debug", "params": {"job": job["job_id"]}}
+    result["next"] = {"label": "Fix issues", "action": "debug", "params": {"job": job["job_id"]}}
     return result
 
 

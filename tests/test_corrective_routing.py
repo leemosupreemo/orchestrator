@@ -311,7 +311,7 @@ class ActionTests(unittest.TestCase):
         app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
         app_src = app_path.read_text(encoding="utf-8")
         # Extract runFailureGuidance and run it in node
-        start = app_src.index("function runFailureGuidance(r)")
+        start = app_src.index("function runFailureGuidance(r")
         end = app_src.index("\nfunction ", start + 10)
         fn_src = app_src[start:end]
         script = f"""

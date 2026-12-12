@@ -121,7 +121,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 
 ## Design tokens: spacing, type and radius
 
-`style.css` defines three scales next to the colour tokens. Use them; do not write raw `px` for padding, margin, gap, font-size or border-radius.
+`style.css` defines three scales next to the colour tokens. Use them; do not write raw `px` for padding, margin, gap, font-size or border-radius. **`style.css` is the authority for every number**: the table below is a reading aid, and `tests/test_design_consistency.py` fails when a value here differs from the CSS, so change the CSS first and the table to match, never the other way round. (The 2026-11-07 type spec under `docs/superpowers/specs/` records how the system was reached; its numbers are superseded.)
 
 | Scale | Tokens |
 |---|---|
@@ -129,7 +129,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 | Type size | `--type-display` 24, `--type-page` 18, `--type-section` 16, `--type-body` 14, `--type-secondary` 12, `--type-tag` 11 |
 | Type weight | `--weight-regular` 400, `--weight-medium` 550, `--weight-semibold` 600, `--weight-bold` 650 |
 | Radius | `--r-xs` 4, `--r-sm` 6, `--r-md` 8, `--r-lg` 12 (cards; `--radius`), `--r-pill` |
-| Control height | `--control-xs` 28 (inline), `--control-sm` 32 (small buttons), `--control-md` 38 (default), `--control-lg` 44 (touch), `--control-xl` 48 |
+| Control height | `--control-xs` 28 (inline), `--control-sm` 32 (small buttons), `--control-md` 40 (default), `--control-lg` 44 (touch), `--control-xl` 48 |
 | Shadow | `--shadow` (cards), `--shadow-2` (menus, popovers), `--shadow-3` (dialogs, drawers) |
 | Layer | `--z-raised`, `--z-inner`, `--z-sticky`, `--z-float`, `--z-header`, `--z-palette`, `--z-drawer`, `--z-menu`, `--z-toast`; a backdrop is its layer minus one |
 
@@ -171,8 +171,8 @@ Callout and hero containers (`.job-hero`, `.banner`, `.notice`) frame actionable
   - The hero title (`.job-hero-title`) is an `h2` in the subsection role (`--type-body`, `--weight-bold`), line-height 1.3. It never uses a tiny pill badge for the container's title.
   - The description (`.job-hero-reason` or banner body) uses `--type-body`. Spacing between title and description is `--space-1` (4px) to keep them grouped.
 - **Button sizing & proportions**:
-  - Hero action buttons use standard `.btn.primary` (`min-height: 38px`, padding `--space-2` `--space-4`), not bloated 48px `.big` buttons. On phones (`<= 760px`), primary actions stretch to full width with `min-height: 44px`.
-  - Banners use `.btn.small` (`min-height: 32px`).
+  - Hero action buttons use standard `.btn.primary` (`min-height: var(--control-md)`, padding `--space-2` `--space-4`), not bloated 48px `.big` buttons. On phones (`<= 760px`), primary actions stretch to full width with `min-height: 44px`.
+  - Banners use `.btn.small` (`min-height: var(--control-sm)`).
 - **Container geometry & vertical rhythm**:
   - Border radius uses `--radius` (`--r-lg`, 12px).
   - Every container (`.card`, `.job-hero`, `.banner`, `.run-status`, `.notice`, `.rec-callout`, `.project-card`, `.account-card`, `.signin-card`, `dialog form`, `.stat`, `.skeleton-card`, `.np-section-card`, `.configuration-chooser-group`, `.run-timeline`) follows the canonical 4-tier vertical rhythm tokens defined in `:root` (with mobile overrides at `<= 760px`):
@@ -185,7 +185,7 @@ Callout and hero containers (`.job-hero`, `.banner`, `.notice`) frame actionable
   - Completed steps highlight green (`--ok` / `--ok-soft`), the current active step highlights yellow (`--warn` / `--warn-soft`), blocked or failed steps highlight red (`--bad` / `--bad-soft`), and upcoming steps remain muted. Subsequent fix/re-plan cycles partially reset downstream steps, and iteration **Version history** (with `Undo last iteration` and assumed defaults: only real guesses, `product_hypothesis` or `default_assumption`, one row each with a `#i-pencil` button that adds the change to the steer box, reopening an archived job first, or says why it can't) folds along the bottom of `.job-stepper`. `Document` is auto-skipped on `quick-fix`, `bug-fix`, `bug-investigate`, `coverage`, `test-audit`, and `tests-only` jobs unless docs changed.
   - The hero card leads with its title (what's needed, e.g. "Approve plan"), says why and what to look at, and shows the active-run `Now:` line (`.job-hero-next-preview`), latest meaningful AI/tool activity (`.job-hero-activity`), **View run** and **Stop** actions while running, and remaining machine disk space (`.job-hero-disk`, from `GET /api/state` `disk_free_bytes`) along the bottom only when disk space is directly relevant (low disk space or disk-blocked) (no separate `activeRunCard` above the stepper). When automatically stopped/blocked, the hero surfaces only the stop reason and recovery actions (hiding unrelated feedback/YOLO banners). On failures/blockers, a `#i-copy` icon button sits top-right on the title row to copy failure details and the latest run log in one click, and machine-scoped blockers (including low disk space from structured blockers, `last_error`, unreported run failures, or live `state.disk_low`, followed by consolidated missing toolchains/packages/services behind a single catch-all **Set up environment…** / **Install `<Tool>`…** button rather than per-dependency button spam, taking priority before showing **Run fix** / **Resume** / **Start**) offer **Free up space** or **Set up environment…** and a capability-verified 1-click **Run on `<Peer Name>`** failover button when an eligible online peer is available; sign-in blockers hide the fix input and **Run fix** button. On review-ready / decide jobs, `.job-decide-routes` provides explicit **Build again**, **Frame again**, **Try again**, and **Pause / Close** redirect actions alongside the primary release button, and `.job-review-summary` sits as a full-width band inside `.job-hero`. No badge row above the title.
   - The **Questions** card (`#clarify` when active, `#clarify-history` fold when answered) auto-expands when unanswered questions exist, shows only unanswered questions labeled `Blocking` / `Non-blocking` (folding previously answered items), places a right-aligned `#i-download` dropdown menu (**Copy chat** / **Export chat**) on the title row, and puts status flags (`blocking`, `non-blocking`, `auto-answered`) on a row below the title.
-  - On Run pages, the status banner includes remaining machine disk space (`Disk space`) only when directly relevant (low disk space or a disk-related message) and monotonic activity-driven task progress (`step_fraction` advancing on observed AI/tool activity before `BUILDING`); the live Timeline filters spinner/hook noise to display up to 3 recent meaningful activity updates under the active model call; finished runs place a `#i-refresh` rerun icon and `#i-share` copy/export log menu in the upper-right header.
+  - On Run pages, the status banner includes remaining machine disk space (`Disk space`) only when directly relevant (low disk space or a disk-related message) and monotonic activity-driven task progress (`step_fraction` advancing on observed AI/tool activity before `BUILDING`); the live Timeline filters spinner/hook noise to display up to 3 recent meaningful activity updates under the active model call; finished runs place a `#i-share` copy/export log menu in the upper-right header, and a `#i-refresh` rerun icon only for a run that belongs to no job (a build, a test run). A run of a job is a record of one attempt: what its page offers to do about the job comes from the job's own state (`runRecovery` in `app.js`, the same `state.next` the job page shows), is started as a recovery of that run (`recovery_of`), and is replaced by a link (View job, View active run, Open job on that computer) when the job has moved on, is complete, is on another computer or has a run going; with the job's state not loaded yet, it offers nothing that changes the job. A failure keeps its diagnosis on an older run's page but not its recovery controls. A finished run of a job says three things, kept apart (`runOutcome`/`runOutcomeHtml`): what happened to that attempt (history), **Job now** (read from the job, so a failure a later run settled reads as history, in neutral colours, not as a blocker), and the one action the job offers; raw errors, provider text and commands sit collapsed under **Error details**, work is called saved only when the run recorded it, and a reason nobody recorded is said to be unrecorded. Words: *Stopped by you*; *Run interrupted* (quota, an unexpected end); *Connection lost*; *Build failed* / *Tests failed* (genuine failures; `Failed` is reserved for them); *Verification blocked*; *Decision needed*; *Run completed* (never *Job complete*, which only the job's own state may say). The page re-reads the job every ten seconds and draws status and action together from the same copy. The card has three regions, top to bottom: what happened (and the job's state), the run's facts (machine, models, elapsed), the job's **Job settings** (one subtly labelled group, `jobSettingsHtml`, with the switches **YOLO** and **Free AI only**, the same component, names and order on the job page and the run card), and at the foot one right-aligned action row (full width on a phone) holding the contextual primary action from the job's state (*Fix issues*, *Continue job*, *Retry verification*, *View job*), never beside the switches. The settings are the job's, not the run's: they show only on the run the job is on now (greyed out while it runs), and not on a run the job has moved past, a finished job, a job on another computer or while the job is not loaded.
   - On Documentation, **Gaps** rows use uniform right-aligned primary **Fix** buttons opening a chooser modal (Use AI, Write manually, or Import file); **Repository docs** places `#i-download` export in its card header; job and feature snapshots live on their respective pages.
   - On AI Tools, provider rows and supported-model trees start collapsed by default, tool abilities scan silently in the background (showing only usage-limit holds), and the "AI models updated" toast advances its baseline on first display so it does not repeat across reloads.
   - The **Progress** card clearly separates task completion count, active/next builder task, remaining tasks, and verification status.
@@ -237,3 +237,43 @@ Everything the app tells you appears the same way: a short message over the top 
 ## Computer cards state one thing and offer one thing
 
 A computer's card in **Manage computers…** shows its name, one status, when it takes jobs from your other computers, and at most one primary button, chosen in one place (`Account.machineState`). Connection, saved work and fitness to take work are reported separately; a check or repair in progress is never shown as a failure and never offers a repair, and one that outlives `Account.CHECK_TIMEOUT` becomes **Connection unavailable**. Everything technical (hardware, versions, AI inventory, snapshot age, connection provider) is in **Computer details**, and choices are in **Computer settings**: both are dialogs, so a poll that redraws the cards never closes them, and the redraw keeps open menus and focus. There is one flat **⋯** menu per card: no nested menus, and what the card already offers as its main button is not repeated in it. Saved (snapshot) data stays reachable when a computer is offline and is always marked read-only and possibly out of date.
+
+## Canonical component patterns
+
+One pattern, one rendering helper, one behaviour. A new screen reuses these before it adds a variant, and a new variant needs a shown need (a state no existing pattern can express).
+
+| Pattern | Anatomy and rules | Rendered by |
+|---|---|---|
+| **Status card** (a run's page, a job's hero) | Top to bottom: **what happened** (a short heading and one sentence in the product's words, technical text collapsed under *Error details*), **the facts** (machine, models, elapsed: read-only, compact), **settings** (the job's, one labelled group), then **one action row** at the foot. The run says what happened; the job says what happens next. Tone follows what still matters: a failure the job has got past is plain, not red. | `runStatus`, `runOutcome` / `runOutcomeHtml` |
+| **Settings group** | A subtly labelled group (`Job settings`) of switches that persist on the job: *YOLO*, *Free AI only*. Same component, names, order and tooltips wherever it appears; it is the job's, so it is not offered from a record of an earlier attempt. It never holds a button. | `jobSettingsHtml` |
+| **Action row** | Contextual actions only (*Fix issues*, *Continue job*, *Retry verification*, *View job*), chosen from the job's state in one place, at the foot of the card, right-aligned (full width on a phone), the primary last. Never beside the switches; never two competing recoveries. | `runRecovery`, `.run-status-actions` |
+| **Metadata row** | A `dl` of label over value (`.run-status-details`): labels are upper-case `--type-tag`, values `--type-secondary`; nothing editable in it. | `.run-status-details` |
+| **Empty state** | One line of what is missing, one of what to do, one primary button; no illustration needed. | `.empty`, `.empty-state` in `style.css` |
+| **Toast / dialog / menu / list / progress** | As described in their sections here. | their shared helpers |
+
+## Keeping the system consistent
+
+- New UI reuses the tokens and the patterns above. A repeated control (the same switch, row, menu or recovery button on two screens) is drawn by one helper and handled by one listener, not copied.
+- A change is reviewed in the context of the screen it lands on, in its states (a failed run, not only the default job page).
+- A material UI regression gets a permanent test: of the rendered markup where that is what broke, not only of the CSS.
+- A visual finding needs visual evidence (a capture at 360, 430 and 1440 px, light and dark); a code-only reading may not claim one.
+- When an established pattern changes on purpose, this document changes in the same commit.
+- Finding priority: **P0** a misleading status, contradictory actions, an inaccessible control, an unsafe recovery; **P1** inconsistent layout, terminology, grouping or hierarchy; **P2** spacing and polish. Fix P0 and material P1 by pattern, in the shared helper, never page by page.
+
+## Design audit coverage
+
+A page counts as reviewed only when the states below were captured and looked at, not when its URL was. Reviews run at 360, 430 and 1440 px, light and dark, with the extra interaction states where they apply.
+
+| Area | States that must be captured |
+|---|---|
+| Home | job rows (running, needs you, done), project status, navigation |
+| Job detail | planning, building, paused, failed, blocked, review-ready, complete |
+| Run detail | active, interrupted, failed, successful, historical (the job has moved on) |
+| New job | intake, refinement, attachments, options |
+| Product | requirements, architecture, features |
+| Configuration | settings, switches, provider connections |
+| Machines | online, offline, syncing, unavailable |
+| Tests and verification | results, failures, recovery |
+| Activity | run history, status consistency |
+| Git and delivery | branch controls, progress, destructive actions |
+| Dialogs and notifications | confirmations, errors, success, loading |

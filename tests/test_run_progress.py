@@ -450,6 +450,7 @@ globalThis.setHeader = globalThis.hydrateAuthImages = globalThis.wireImagePrevie
 const fs = require('fs'), assert = require('node:assert/strict');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const start = src.indexOf('function setRunStatusHtml(');
+globalThis.keepLoopsSmooth = () => {};  // (animations are tested on their own)
 eval(src.slice(start, src.indexOf('\n}', start) + 2).replace('function setRunStatusHtml', 'globalThis.setRunStatusHtml = function'));
 // a stand-in card: innerHTML makes fresh, closed <details>, as the browser does
 const container = {details: [{open: false}, {open: true}], querySelectorAll(sel) { assert.equal(sel, 'details'); return this.details; },
@@ -466,7 +467,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -490,14 +491,26 @@ assert.equal((html.match(/20%/g) || []).length >= 1, true);
 const yolo = html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)[0], free = html.match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(yolo, /checked/); assert.match(yolo, /disabled data-why="Available when this run finishes"/);
 assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Available when this run finishes"/);
-// finished: both can be changed again, and a free-only project shows Free on and fixed
-html = runStatus({...run, running: false, exit_code: 1});
+// the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
+assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
+assert.ok(html.indexOf('run-status-details') < html.indexOf('job-settings'), 'settings follow the run facts');
+// finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
+const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
+const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
+html = runStatus(done1, null, job());
 assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
+assert.ok(html.indexOf('job-settings') < html.indexOf('run-status-actions'), 'the action is last, apart from the switches');
+assert.match(html, /run-status-actions">[^]*Fix issues/);
 state.free_only = true;
-const fixed = runStatus({...run, running: false, exit_code: 1}).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
+const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
-state.free_only = false; state.jobs[0].status = 'completed';
-assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}), /data-job-yolo/);
+state.free_only = false;
+// a run the job has moved past is a record: no settings, and no recovery action
+const older = runStatus(done1, null, job({job_runs: [{id: 'r9', side: false}, {id: 'r1', side: false}]}));
+assert.doesNotMatch(older, /data-job-yolo|Job settings|Fix issues/);
+// no job data yet: nothing that changes the job
+assert.doesNotMatch(runStatus(done1), /data-job-yolo/);
+assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job({job: {status: 'completed'}, summary: {id: 'job-1', status: 'completed'}})), /data-job-yolo/);
 """
         result = subprocess.run(["node", "-e", script, str(static)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -507,7 +520,7 @@ assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}), /data-job
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -545,7 +558,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus', 'updateRunStatus', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'updateRunStatus', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -791,7 +804,7 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;

@@ -6032,7 +6032,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("justify-content: center;", css[css.index(".run-status-guidance-actions {"):css.index(".run-status-guidance-actions {") + 200])
         # visual_check has dedicated failure guidance
         js = self.js
-        guidance = js[js.index("function runFailureGuidance(r) {"):js.index("function runStatus(")]
+        guidance = js[js.index("function runFailureGuidance(r"):js.index("function runStatus(")]
         self.assertIn('r.action === "visual_check"', guidance)
         self.assertIn("Swift package resolution required", guidance)
 
@@ -8592,7 +8592,9 @@ const run = (extra) => runHeader({id: 'r1', action: 'plan_epic', running: false,
 assert(!run({exit_code: 0, result_job: 'job-9'}).includes('data-action="plan_epic"'));
 assert(!run({exit_code: 0}).includes('data-action="plan_epic"'), 'a saved run has no result_job');
 assert(!run({exit_code: 1, result_job: 'job-9'}).includes('data-action="plan_epic"'));
-assert(run({exit_code: 1}).includes('data-action="plan_epic"'), 'planning that made nothing can be run again');
+assert(!run({exit_code: 1}).includes('data-action="plan_epic"'), 'a run of a job offers no generic rerun: the job says how to plan again');
+const alone = runHeader({id: 'r2', action: 'plan_epic', running: false, exit_code: 1, title: 'Plan epic'}).actions;
+assert(alone.includes('data-action="plan_epic"'), 'planning that belongs to no job and made nothing can be run again');
 """
         result = subprocess.run(["node", "-e", script, str(PACKAGE_ROOT / "orchestrator/web/static/app.js")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -8763,6 +8765,7 @@ const runPill = () => '';
 const runItem = () => '';
 const phaseProgressBarHtml = () => '';
 const jobHeaderActions = () => '';
+const jobSettingsHtml = () => '';
 const jobRunsCard = () => '';
 const jobChangeSummary = () => '';
 const overlapAdviceHtml = () => '';
@@ -9159,6 +9162,7 @@ const act = (a) => `data-action="${a}"`;
 const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jobHeaderActions = () => '';
+const jobSettingsHtml = () => '';
 const jobContextRail = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = () => '';
@@ -9261,6 +9265,7 @@ const act = (a) => `data-action="${a}"`;
 const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jobHeaderActions = () => '';
+const jobSettingsHtml = () => '';
 const jobContextRail = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = (runs) => `<section class="card mb-16" id="job-runs">${runs.length}</section>`;
@@ -10107,7 +10112,7 @@ class KeychainUnlockTests(ServerTestCase):
         self.assertIn("macOS Keychain is locked", js)
         self.assertIn("keychain-unlock-form", js)
         self.assertIn("keychain/unlock", js)
-        self.assertIn("Rerun job", js)
+        self.assertIn("function runRecovery(", js)  # what a run of a job offers is the job's to say, not a replay of the run
         self.assertIn("Back to job", js)
         self.assertIn("wireKeychainUnlock", js)
         self.assertIn(".secrets/project-secrets.zsh", js)
@@ -10132,9 +10137,10 @@ eval(code.slice(code.indexOf('function planMade'), code.indexOf('function openIm
 eval(code.slice(code.indexOf('function runFailureGuidance'), code.indexOf('function runStatus')));
 
 const hdr1 = runHeader({ id: 'r1', running: false, job: 'job-123', action: 'execute', title: 'Build' });
-assert(hdr1.actions.includes('job-123'), 'Header rerun icon preserves job');
-assert(hdr1.actions.includes('aria-label="Rerun job"'), 'Header rerun icon has Rerun job label');
-assert(hdr1.actions.includes('#i-refresh'), 'Header rerun icon uses loop refresh icon');
+assert(!hdr1.actions.includes('#i-refresh'), 'A run of a job has no generic rerun icon: the state of the job says what to do next');
+assert(!hdr1.actions.includes('data-action="execute"'), 'it would replay an action the job may have moved past');
+const hdr0 = runHeader({ id: 'r0', running: false, action: 'build', title: 'Build' });
+assert(hdr0.actions.includes('aria-label="Rerun"') && hdr0.actions.includes('#i-refresh'), 'A build that belongs to no job can still be run again');
 
 const res1 = runFailureGuidance({
   exit_code: 1,

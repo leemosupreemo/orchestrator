@@ -208,7 +208,7 @@ class WiringTests(unittest.TestCase):
     def test_hero_reason_clamps_long_problem_with_show_more_and_debug_steer_has_hint(self):
         import subprocess
         app = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn('hint: "Nothing is running. Leave blank to let the AI try again, or add notes to guide the next fix."', app)
+        self.assertNotIn("Nothing is running. Leave blank to let the AI try again", app)
         self.assertIn('problem && !problem.sign_in ? (typeof clamped === "function" ? clamped(effectiveHeroReason, 240) : esc(effectiveHeroReason))', app)
         # Verify in Node that clamped + conciseReasonText never cut mid-word and always keep full text accessible.
         clamp_start = app.index("function clamped(")

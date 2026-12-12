@@ -378,7 +378,7 @@ class FixAttemptOutcomeTests(unittest.TestCase):
         out = rr.summarize("resume", "FAIL: test_slope (tests.T)\nAssertionError: 3 != 4\n" + self.TAIL, 0, job=dict(self.JOB), root=Path("."))
         self.assertEqual(out["headline"], "The tests still fail after this fix attempt")
         self.assertEqual(out["tone"], "warn")
-        self.assertEqual(out["next"], {"label": "Run another fix", "action": "debug", "params": {"job": "job-7"}})
+        self.assertEqual(out["next"], {"label": "Fix issues", "action": "debug", "params": {"job": "job-7"}})
         self.assertIn("test_slope", out["details"][0])
         self.assertIn("does not retry by itself", out["details"][-1])
 
@@ -404,7 +404,7 @@ class FixAttemptOutcomeTests(unittest.TestCase):
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('doneNext ? "Needs your next step"', app)
         self.assertIn('doneNext ? "Not finished: the job needs another fix attempt"', app)
-        self.assertIn('${act(doneNext.action, doneNext.params || {})}>${esc(doneNext.label)}</button>', app)
+        self.assertIn('${act(doneNext.action, recovery.kind === "next" ? { job: recovery.target, ...doneNext.params } : doneNext.params || {})}>${esc(doneNext.label)}</button>', app)
 
 
 if __name__ == "__main__":

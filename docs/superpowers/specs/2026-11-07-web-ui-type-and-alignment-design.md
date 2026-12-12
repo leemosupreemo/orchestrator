@@ -2,6 +2,8 @@
 
 Date: 2026-11-07. Branch: `web-ui` (the vanilla JS app in `orchestrator/web/static/`).
 
+> **Superseded values.** The sizes in this spec (28/22/18/15/13 px) are the design as first proposed. The system that shipped uses the tokens in `style.css` (24/18/16/14/12 px; default control 40 px), which are authoritative; see `docs/web-ui-conventions.md`.
+
 ## Why
 
 Titles, subtitles, labels and secondary text look different from page to page, and content inside a card does not

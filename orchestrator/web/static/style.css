@@ -802,9 +802,15 @@ a.item:hover { background: var(--panel-2); }
 .run-status-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-2);
   width: 100%;
+  margin-top: var(--space-1);
+}
+@media (max-width: 760px) {
+  .run-status-actions { flex-direction: column-reverse; align-items: stretch; }
+  .run-status-actions .btn { width: 100%; justify-content: center; }
 }
 
 .run-status-guidance {
@@ -831,6 +837,14 @@ a.item:hover { background: var(--panel-2); }
   color: var(--text);
   line-height: 1.5;
 }
+/* A finished run of a job: what happened to the attempt, then (apart from it) where the job stands now. Red is for a failure that still
+   matters; history and interruptions are plain. */
+.run-outcome { display: flex; flex-direction: column; gap: var(--container-sub-gap); min-width: 0; }
+.run-outcome .run-status-guidance-title { color: var(--text); }
+.banner.failed .run-outcome .run-status-guidance-title { color: var(--bad); }
+.run-outcome-job { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
+.run-outcome-technical > summary { cursor: pointer; font-size: var(--type-secondary); }
+.run-outcome-pre { margin: var(--space-1) 0 0; padding: var(--container-pad-y) var(--container-pad-x); max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: var(--type-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); user-select: text; }
 .run-status-guidance-actions {
   display: flex;
   align-items: center;
@@ -3308,7 +3322,9 @@ dialog h2 {
 .yolo-switch input:checked + span { color: var(--ok); }
 .yolo-switch:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .yolo-switch input:disabled { cursor: not-allowed; }
-.run-status-switches { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); }
+/* A job's persistent settings: one subtly labelled group, in its own region, apart from the run's facts above and its action below. */
+.job-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); width: 100%; padding-top: var(--container-sub-gap); border-top: 1px solid var(--border); }
+.job-settings-label { font-size: var(--type-tag); font-weight: var(--weight-bold); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 /* Home: YOLO all sits apart from the job filters, at the far end of the row. */
 /* Home's Jobs header: the title and YOLO all on one row, YOLO all at the far right; on desktop the filters sit between them. */
 .home-jobs-h > h2 { order: 0; }
@@ -6377,4 +6393,5 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 .ask-ai-error-details { min-width: 0; max-width: 100%; }
 .ask-ai-error-details summary { cursor: pointer; }
 .ask-ai-error-details .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-2); }
-.job-yolo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+.job-yolo { margin-bottom: var(--space-3); }
+.job-yolo .job-settings { border-top: 0; padding-top: 0; }  /* on the job page the group stands alone, with no card above it */

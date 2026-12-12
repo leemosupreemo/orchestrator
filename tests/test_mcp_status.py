@@ -1024,7 +1024,7 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
         for snippet in (
             'fullText.includes("oauth access token has expired")',
             'fullText.includes("re-authenticate to continue")',
-            '...(targetJob ? { retry_job: targetJob, retry_action: r.action || "execute" } : {})',
+            '...(targetJob ? { retry_job: targetJob, retry_action: rerun("").action, retry_params: { ...(recovery?.kind === "next" ? recovery.params : {}), recovery_of: r.id } } : {})',  # the job's next step, started as a recovery of this run
             'Sign in to ${oauthLabel}',
             'ToolConnect.providerFromText(fullText)',  # one list of tools for the card and the dialog
             'if (params.retry_job && params.retry_action)',
