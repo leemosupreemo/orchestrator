@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));

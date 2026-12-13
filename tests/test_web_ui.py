@@ -710,13 +710,13 @@ Promise.all([enqueue('first'), enqueue('second')]).then(() => {
             "completed": ["first", "second"],
         })
 
-    def test_project_select_change_navigates_to_home(self):
+    def test_project_select_change_keeps_product_and_ask_ai_routes(self):
         app_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         start = app_js.index('matches("#project-select, .home-project-select, .mobile-project-select")')
         end = app_js.index("showSigningIn", start)
         handler_code = app_js[start:end]
-        # Home (or Product, when you are on it) is where the switch lands; the skeleton shows at once, see switchProject
-        self.assertIn('await switchProject(val, location.hash.startsWith("#/product") ? "#/product" : "#/");', handler_code)
+        # Home is the default. Product and Ask AI stay on the same view for the selected project.
+        self.assertIn('current.page === "ask-ai" ? "#/ask-ai" : location.hash.startsWith("#/product") ? "#/product" : "#/"', handler_code)
 
 
 class FakeTunnelProcess:
@@ -5814,7 +5814,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("background: var(--panel-2);", self.css)
         self.assertIn(".branch-meta-row {", self.css)
         self.assertIn(".branch-meta-tag {", self.css)
-        # Shows loading spinner overlay over job card while in progress
+        # Stopping uses an overlay with a static status indicator.
         self.assertIn('live-run-overlay', self.js)
         self.assertIn('role="status"', self.js)
         self.assertIn('aria-busy="true"', self.js)
@@ -5825,7 +5825,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('.live-run { position: relative;', self.css)
         self.assertIn('.live-run.stopping { pointer-events: none; }', self.css)
         self.assertIn('.live-run-overlay {', self.css)
-        self.assertIn('.live-run-overlay .spinner {', self.css)
+        self.assertIn('activityView.renderIcon("stopping")', self.js)
 
 
     def test_back_button_chevron_beside_title_without_text(self):
@@ -6148,7 +6148,7 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_working_on_it_is_a_prominent_spinner_with_a_timer(self):
         page = self.js[self.js.index("pages.product = async"):self.js.index("async function hydrateAuthImages")]
         busy = page[page.index("const busy ="):][:900]
-        for part in ('class="prd-busy"', 'class="spinner"', 'role="status"', "data-elapsed", "Math.floor"):
+        for part in ('class="prd-busy"', 'activityView.renderLoading()', 'role="status"', "data-elapsed", "Math.floor"):
             self.assertIn(part, busy, part)
         css = self.css[self.css.index(".prd-busy {"):][:400]
         self.assertIn("var(--accent)", css)  # in the accent colour, on its soft tint
@@ -6852,6 +6852,7 @@ class PackagesApiTests(ServerTestCase):
         script = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const app = fs.readFileSync(process.argv[1], 'utf8');
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
 const packages = ['suggested', 'planned'].map((status, i) => ({
   id: String(i), name: `com.unity.package${i}`, ecosystem: 'unity', version: '2.4.3', status
 }));
@@ -6862,6 +6863,7 @@ const requests = [], buttons = packages.map(p => ({
   addEventListener(event, handler) { this.click = handler; }
 }));
 const context = {
+  activityView: RunProgressView,
   pages: {}, state: {you: {role: 'owner'}, actions: {}, runs: []}, location: {},
   api: async (path, options) => {
     if (path === 'packages' && !options) return data;
@@ -8787,6 +8789,11 @@ for (const issue of [null, {sign_in: {provider: 'claude', name: 'Claude'}}]) {
         script = r"""
 const fs = require('fs');
 const source = fs.readFileSync(process.argv[1], 'utf8');
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+const activityView = RunProgressView;
+const runConnected = () => true;
+const presentingRun = r => r;
+
 require(process.argv[2]);
 const esc = Html.escape, pages = {};
 const state = { project: { dirty_files: 0, languages: [] }, you: { role: 'owner' }, runs: [] };
@@ -9186,6 +9193,11 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
 const fs = require('fs');
 const assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+const activityView = RunProgressView;
+const runConnected = () => true;
+const presentingRun = r => r;
+
 require(process.argv[2]);
 const esc = Html.escape, pages = {};
 const state = { project: { dirty_files: 0, languages: [] }, you: { role: 'owner' }, runs: [] };
@@ -9294,6 +9306,11 @@ eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
         script = r"""
 const fs = require('fs'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+const activityView = RunProgressView;
+const runConnected = () => true;
+const presentingRun = r => r;
+
 const htmlJs = fs.readFileSync(process.argv[2], 'utf8');
 eval(htmlJs);
 const pages = {};

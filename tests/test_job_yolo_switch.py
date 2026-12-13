@@ -125,7 +125,7 @@ console.log(JSON.stringify({
         self.assertIn('"free_only": only_free_models(job.get("allowed_models"))', (STATIC.parent / "server.py").read_text(encoding="utf-8"))
 
     def test_the_run_card_shows_one_progress_bar_while_running(self):
-        self.assertIn("const stageListHasBar = typeof RunProgressView", APP)  # its bar and percentage are already at the top
+        self.assertIn("const stageListHasBar = Boolean(progressView && r.running)", APP)  # its bar and percentage are already at the top
         self.assertIn("${numbered && !stageListHasBar ?", APP)  # so the bottom bar only shows when nothing above has one
 
     def test_the_row_has_styles_and_reuses_the_existing_switch(self):

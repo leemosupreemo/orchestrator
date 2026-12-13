@@ -238,8 +238,8 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
 const RPV = ctx.window.RunProgressView;
 
 const stoppingState = RPV.computeProgress({ running: true, stopping: true, progress: { percent: 45, retrying: true } });
-const stoppingOrb = RPV.orbState({ running: true, stopping: true });
-const pausedOrbHtml = RPV.renderOrb({ running: false, stopped: true });
+const stoppingOrb = RPV.runActivity({ running: true, stopping: true });
+const pausedOrbHtml = RPV.renderHero(RPV.runActivity({ running: false, stopped: true }));
 const details = RPV.renderDetails({
   running: false,
   stopped: true,
@@ -252,10 +252,10 @@ console.log(JSON.stringify({ stoppingState, stoppingOrb, pausedOrbHtml, details 
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         out = json.loads(proc.stdout)
         self.assertFalse(out["stoppingState"]["indeterminate"])
-        self.assertFalse(out["stoppingState"]["retrying"])
+        self.assertEqual(out["stoppingState"]["activity"], "stopping")
         self.assertEqual(out["stoppingState"]["percent"], 45)
         self.assertEqual(out["stoppingOrb"], "stopping")
-        self.assertIn("is-static", out["pausedOrbHtml"])
+        self.assertNotIn("run-spin", out["pausedOrbHtml"])
         self.assertIn("#i-pause", out["pausedOrbHtml"])
         self.assertIn("1/2 tasks", out["details"])
 
@@ -275,7 +275,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(rpvSrc, ctx);
-ctx.RunProgressView = ctx.window.RunProgressView;
+ctx.globalThis.RunProgressView = ctx.RunProgressView = ctx.window.RunProgressView;
 const fnStart = appSrc.indexOf('function runStatus(');
 const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
 vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
@@ -328,7 +328,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(rpvSrc, ctx);
-ctx.RunProgressView = ctx.window.RunProgressView;
+ctx.globalThis.RunProgressView = ctx.RunProgressView = ctx.window.RunProgressView;
 const fnStart = appSrc.indexOf('function runStatus(');
 const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
 vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);

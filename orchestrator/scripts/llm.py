@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector
+from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, emit_progress
 from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files, model_context_budget_chars
 from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import usage_limits, ai_tool_updates
@@ -1493,6 +1493,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if expired and not response_problem and current_model not in retested_sign_ins:
                 retested_sign_ins.add(current_model)
                 print(f"🔁 {current_model}'s sign-in had expired. Trying it once more...", flush=True)
+                emit_progress("retry", model=current_model, reason="Sign-in expired", scheduled=True)
                 time.sleep(SIGN_IN_RETRY_AFTER)
                 attempted_models.pop()
                 idx -= 1

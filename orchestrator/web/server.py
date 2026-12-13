@@ -140,7 +140,7 @@ OWNER_ONLY_ACTIONS = {"server_setup_profile", "server_start", "server_stop", "se
 NON_AI_SESSION_ACTIONS = {
     "setup_environment", "install_tool",
     "server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker",
-    "build", "test", "test_suite", "test_plan",
+    "build", "test", "test_suite", "test_plan", "test_command", "coverage",
     "git_pull", "git_push", "git_checkout", "stash_checkout", "git_new_branch",
     "signing_import", "signing_secure", "signing_copy",
     "logs_pull", "logs_tail", "logs_setup",
@@ -673,11 +673,15 @@ class PtySession:
     def summary(self) -> dict[str, Any]:
         self._follow_planned_epic()
         idle = time.time() - self.last_output if self.running else 0
+        uses_ai = self.action not in NON_AI_SESSION_ACTIONS and not str(self.action or "").startswith(("server_", "git_"))
+        waiting = self.running and idle > IDLE_PROMPT_SECONDS and self._looks_like_prompt()
         with self._cond:
-            progress = self._progress.snapshot(running=self.running)
+            progress = self._progress.snapshot(
+                running=self.running, frozen=waiting or getattr(self, "stopping", False) or self.stopped,
+            )
             task_refs = {job: sorted(ids) for job, ids in self._timeline.task_refs.items()}
             task_attempts = {job: attempts.copy() for job, attempts in self._timeline.task_attempts.items()}
-        if not progress.get("models") and self.action not in NON_AI_SESSION_ACTIONS and not str(self.action or "").startswith(("server_", "git_")):
+        if not progress.get("models") and uses_ai:
             assigned: list[str] = []
             target_job = self.job_id or self.result_job
             if not target_job and self.argv:
@@ -729,6 +733,7 @@ class PtySession:
             "id": self.id, "action": self.action, "title": self.title, "summary": summary_text,
             "command": " ".join(_display_argv(self.argv)), "started": self.started,
             "ended": self.ended, "running": self.running, "exit_code": self.exit_code,
+            "uses_ai": uses_ai,
             "stopping": bool(self.running and getattr(self, "stopping", False)),
             "stopped": bool(not self.running and self.stopped),
             "stop_reason": getattr(self, "stop_reason", ""),
@@ -736,7 +741,7 @@ class PtySession:
             "job": self.job_id, "job_title": self.job_title, "result_job": self.result_job, "replaced_job": self.replaced_job,
             **({"recovery_of_run_id": self.recovery_of} if getattr(self, "recovery_of", "") else {}),
             # Quiet for a while with a prompt-shaped last line: probably waiting on you.
-            "waiting": self.running and idle > IDLE_PROMPT_SECONDS and self._looks_like_prompt(),
+            "waiting": waiting,
             "last_line": self._last_line(), "error_summary": self._error_summary(), "idle": int(idle), "result": self.result,
             "progress": progress,
             "task_refs": task_refs,
@@ -1529,9 +1534,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         return state("working", "working", "Working", str(active_run.get("title") or "").strip() or "An AI run is working on this job.")
     waiting = job.get("waiting_for")
     if isinstance(waiting, dict) and worker_alive(job) is not False:  # see folder_lock: one job works in a project folder at a time
-        return state("working", "working", "Waiting",
+        return {**state("working", "working", "Waiting",
                      f"Waiting for “{waiting.get('title') or 'another job'}” to finish. One job works in the project folder at a time; "
-                     "this one starts on its own after that.")
+                     "this one starts on its own after that."), "waiting_for_resources": True}
     blocker = job.get("blocker")
     blocker_statuses = ("human-needed", "planned", "designing", "planning", "awaiting-plan", "executing", "debugging", "verifying")
     if status in blocker_statuses and isinstance(blocker, dict) and blocker.get("kind") and not active_run and worker_alive(job) is not True:

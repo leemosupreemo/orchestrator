@@ -15,6 +15,7 @@ from orchestrator import job_runs, living_spec
 
 COMPLETE, RUNNING, QUEUED, READY = "complete", "running", "queued", "ready"
 WAITING_TASK, WAITING_PREREQUISITE = "waiting_task", "waiting_prerequisite"
+WAITING_INPUT = "waiting"
 
 
 def _title(task: Any, index: int) -> str:
@@ -23,15 +24,17 @@ def _title(task: Any, index: int) -> str:
 
 
 def _attempts(runs: list[dict[str, Any]], job_id: str) -> dict[str, str]:
-    """Each task id's live state from the runs: "running" or "queued" (a wave's task waiting for a free slot)."""
+    """Read each live attempt, including queued and input-blocked members of a wave."""
     live: dict[str, str] = {}
-    for run in runs:
+    for run in sorted(runs, key=lambda row: row.get("run_type") != "task"):
         if run.get("status") not in ("running", "waiting", "queued"):
             continue
         for task_id, attempt in ((run.get("task_attempts") or {}).get(job_id) or {}).items():
             state = (attempt or {}).get("status")
-            if state in ("running", "queued"):
-                live[task_id] = "queued" if run.get("status") == "queued" or state == "queued" else "running"
+            if state in (RUNNING, QUEUED):
+                live.setdefault(task_id, QUEUED if QUEUED in (run["status"], state) else (
+                    WAITING_INPUT if run["status"] == "waiting" else RUNNING
+                ))
     return live
 
 
@@ -54,10 +57,13 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
     done = {int(i) for i in (job.get("completed_task_indices") or []) if str(i).isdigit()}
     job_done = str(job.get("status") or "") in ("completed", "archived")
     live = _attempts(runs, str(job.get("job_id") or ""))
-    # Only while the job is building does an active controlling run mean a task is being worked on: planning, verifying and
-    # reviewing are controlling runs too, and none of them is a task.
-    controller_active = str(job.get("status") or "") == "executing" and any(
-        r.get("status") in ("running", "waiting") and r.get("run_type", "controller") == "controller" and not r.get("side") for r in runs)
+    # Older single-task controllers may only identify their task in the progress record.
+    controller_tasks = {
+        p["step"] - 1: r["status"] for r in reversed(runs)
+        if r.get("status") in (RUNNING, WAITING_INPUT) and r.get("run_type", "controller") == "controller" and not r.get("side")
+        and isinstance((p := r.get("progress")), dict) and p.get("step_kind") == "task"
+        and type(p.get("step")) is int and p.get("step_through") in (None, p["step"])
+    } if job.get("status") == "executing" else {}
     graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job))
     blocked_by = [(p, {str(x) for x in (p.get("requirement_ids") or [])}) for p in (prerequisites or []) if p.get("requirement_ids")]
 
@@ -69,7 +75,7 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
                                  "state": READY, "waiting_on": [], "requirement_ids": reqs}
         if i in done or job_done:
             entry["state"] = COMPLETE
-        elif live.get(task_id or "") in ("running", "queued"):
+        elif task_id in live:
             entry["state"] = live[task_id]
         else:
             held = [p for p, ids in blocked_by if ids & set(reqs)]
@@ -81,21 +87,20 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
                 entry.update(state=WAITING_TASK, waiting_on=[f"Task {d + 1}" for d in waits])
         entries.append(entry)
 
-    if controller_active and not any(e["state"] == RUNNING for e in entries):
-        # one task at a time (no wave): the controller is working on the first one that isn't waiting
-        first = next((e for e in entries if e["state"] == READY), None)
-        if first:
-            first["state"] = RUNNING
+    if not live and not any(r.get("run_type") == "task" and r.get("status") in (RUNNING, QUEUED, WAITING_INPUT) for r in runs):
+        for i, status in controller_tasks.items():
+            if 0 <= i < len(entries) and entries[i]["state"] == READY:
+                entries[i]["state"] = status
 
     machines = sorted({str(r["machine"]) for r in runs if r.get("status") == "running" and r.get("machine")})
     counts = {state: sum(1 for e in entries if e["state"] == state)
-              for state in (COMPLETE, RUNNING, QUEUED, READY, WAITING_TASK, WAITING_PREREQUISITE)}
+              for state in (COMPLETE, RUNNING, QUEUED, READY, WAITING_TASK, WAITING_PREREQUISITE, WAITING_INPUT)}
     known = requirement_ids(job)
     problems = [f"Task {i + 1} names {rid}, which is not a requirement of this job."
                 for i, task in enumerate(tasks) if known
                 for rid in sorted(living_spec.task_requirement_ids(task, stated_only=True) - known)]
     return {"tasks": entries,
             "summary": {"total": len(entries), "done": counts[COMPLETE], "running": counts[RUNNING], "queued": counts[QUEUED],
-                        "ready": counts[READY], "waiting": counts[WAITING_TASK] + counts[WAITING_PREREQUISITE],
+                        "ready": counts[READY], "waiting": counts[WAITING_TASK] + counts[WAITING_PREREQUISITE] + counts[WAITING_INPUT],
                         "waiting_on_prerequisite": counts[WAITING_PREREQUISITE], "machines": machines},
             "problems": problems}

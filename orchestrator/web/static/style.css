@@ -569,31 +569,22 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 .pill.attention, .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.failed, .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .pill.working, .pill.run, .pill.partial { background: var(--accent-soft); color: var(--accent); }
-.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: var(--space-2); animation: pulse 1.6s infinite; }
-@keyframes pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
-/* Running: a ring with one bright arc that turns, in the text's colour, sized to the text beside it. */
+/* Shared activity marks keep their footprint when work starts or stops. */
+.activity-status { display: inline-flex; align-items: center; gap: var(--space-1); }
+.activity-status-icon { width: 14px; height: 14px; flex: 0 0 14px; }
+.activity-hero-slot {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px;
+}
+.activity-hero-slot .activity-status-icon { width: 20px; height: 20px; }
 .run-spin {
-  display: inline-block; width: .9em; height: .9em; margin-right: var(--space-1); vertical-align: -.12em; flex-shrink: 0;
+  display: inline-block; width: 14px; height: 14px; flex: 0 0 14px; vertical-align: -.12em;
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%;
   animation: spin .9s linear infinite;
 }
-/* A job page's banner while it runs: a bar that sweeps along its bottom edge (no overflow clipping, so menus still show). */
-.job-hero.is-running { position: relative; }
-.job-hero.is-running::after {
-  /* A bar that slides along the edge by transform (compositor-only, so it stays smooth); it turns back at either end instead of running past it. */
-  content: ""; position: absolute; left: var(--radius); width: 35%; bottom: 0; height: 3px; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  will-change: transform;
-  animation: run-sweep 1.6s ease-in-out infinite alternate;
-}
-.job-hero.is-running .job-hero-title { display: inline-flex; align-items: center; }
-.job-hero.is-running .job-hero-title .run-spin { color: var(--accent); }
-/* The bar is 35% of the hero wide, so 170% of its own width carries it to just short of the far end. */
-@keyframes run-sweep { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(170%, 0, 0); } }
+.job-hero-title { display: flex; align-items: center; gap: var(--space-2); }
+.job-hero-title .activity-hero-slot[data-activity-state="failed"] { color: var(--bad); }
 @media (prefers-reduced-motion: reduce) {
   .run-spin { animation: none; border-color: currentColor; border-right-color: transparent; }
-  .job-hero.is-running::after { animation: none; width: auto; right: var(--radius); background: var(--accent); opacity: .4; will-change: auto; }
 }
 
 /* State-aware breathing AI orb (36px) for top status cards */
@@ -606,9 +597,7 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
   width: 36px;
   height: 36px;
   flex: 0 0 36px;
-  margin-right: var(--space-2);
   border-radius: 50%;
-  transition: opacity var(--motion-slow) ease;
 }
 .ai-orb-halo {
   position: absolute;
@@ -643,20 +632,6 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
   background: color-mix(in srgb, var(--orb-color) 70%, #fff);
   box-shadow: 0 0 6px color-mix(in srgb, var(--orb-color) 65%, transparent);
 }
-.ai-orb-check {
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  stroke: var(--accent-ink);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-  opacity: 0;
-  transform: scale(0.6);
-  transition: opacity var(--motion-slow) ease, transform var(--motion-slow) ease;
-}
-
 .ai-orb[data-orb-state="thinking"] .ai-orb-halo { animation: orb-breathe 2.8s ease-in-out infinite; }
 .ai-orb[data-orb-state="thinking"] .ai-orb-core { animation: orb-breathe 2.8s ease-in-out infinite; }
 .ai-orb[data-orb-state="thinking"] .ai-orb-orbit { animation: orb-orbit 2.8s linear infinite; }
@@ -668,19 +643,9 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 .ai-orb[data-orb-state="verifying"] .ai-orb-core { animation: orb-pulse 2.2s ease-in-out infinite; }
 .ai-orb[data-orb-state="verifying"] .ai-orb-orbit { opacity: 0.45; animation: orb-orbit 2.4s linear infinite; }
 
-.ai-orb[data-orb-state="waiting"] { --orb-color: var(--warn); }
-.ai-orb[data-orb-state="waiting"] .ai-orb-halo { animation: orb-intermittent 3s ease-in-out infinite; }
-.ai-orb[data-orb-state="waiting"] .ai-orb-core { animation: orb-intermittent 3s ease-in-out infinite; }
-.ai-orb[data-orb-state="waiting"] .ai-orb-orbit { opacity: 0; }
-
-.ai-orb[data-orb-state="paused"] { --orb-color: var(--muted); opacity: 0.55; }
-.ai-orb[data-orb-state="paused"] .ai-orb-core { box-shadow: none; transform: scale(0.88); }
-.ai-orb[data-orb-state="paused"] .ai-orb-orbit { opacity: 0; }
-
-.ai-orb[data-orb-state="complete"] { --orb-color: var(--ok); }
-.ai-orb[data-orb-state="complete"] .ai-orb-core { width: 24px; height: 24px; box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 35%, transparent); }
-.ai-orb[data-orb-state="complete"] .ai-orb-orbit { opacity: 0; }
-.ai-orb[data-orb-state="complete"] .ai-orb-check { opacity: 1; transform: scale(1); }
+.ai-orb:is([data-orb-state="starting"], [data-orb-state="retrying"]) .ai-orb-orbit {
+  animation: orb-orbit 2.2s linear infinite;
+}
 
 @keyframes orb-breathe {
   0%, 100% { transform: scale(0.92); opacity: 0.85; }
@@ -693,10 +658,6 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 @keyframes orb-pulse {
   0%, 100% { transform: scale(0.95); opacity: 0.82; }
   50% { transform: scale(1.1); opacity: 1; }
-}
-@keyframes orb-intermittent {
-  0%, 60%, 100% { transform: scale(0.88); opacity: 0.45; }
-  30% { transform: scale(1.02); opacity: 0.9; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-orb *, .ai-orb::before, .ai-orb::after { animation: none !important; transition: none !important; }
@@ -1416,7 +1377,7 @@ dialog h2 {
 .ai-step-text { display: flex; flex-direction: column; gap: 2px; }
 .ai-step-icon { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: var(--type-tag); font-weight: var(--weight-bold); }
 .ai-step.is-active { color: var(--text); }
-.ai-step.is-active .ai-step-icon { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+.ai-step.is-active .ai-step-icon { border-color: transparent; color: var(--accent); }
 .ai-step.is-done, .ai-step.is-skipped { color: var(--text); }
 .ai-step.is-done .ai-step-icon { border-color: var(--ok); background: var(--ok); color: var(--ok-solid-ink); }
 .ai-step.is-done .ai-step-icon::before { content: "✓"; }
@@ -2527,12 +2488,6 @@ dialog h2 {
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
 }
-.live-run-overlay .spinner {
-  width: 22px;
-  height: 22px;
-  border-width: 3px;
-  flex: 0 0 auto;
-}
 .live-run-overlay-text {
   font-size: var(--type-secondary);
   font-weight: var(--weight-medium);
@@ -3107,20 +3062,7 @@ dialog h2 {
   gap: var(--space-3);
   margin-top: var(--space-1);
 }
-.progress-bar-container {
-  flex: 1;
-  height: 12px;
-  background: var(--panel-2);
-  border-radius: var(--r-pill);
-  overflow: hidden;
-  border: 1px solid var(--border);
-}
-.progress-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: var(--r-pill);
-  transition: width var(--motion-slow) ease;
-}
+.tasks-progress-wrap .live-run-progress { flex: 1; max-width: none; margin: 0; }
 .progress-text {
   font-size: var(--type-secondary);
   font-weight: var(--weight-medium);
@@ -5383,18 +5325,6 @@ dialog.dialog-image-viewer #dialog-body {
   opacity: 0.55;
   cursor: default;
 }
-.feedback-btn-spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-top-color: currentColor;
-  border-radius: 50%;
-  animation: feedback-spin 0.8s linear infinite;
-}
-@keyframes feedback-spin {
-  to { transform: rotate(360deg); }
-}
 .feedback-choice-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -6402,3 +6332,13 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 .ask-ai-error-details .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-2); }
 .job-yolo { margin-bottom: var(--space-3); }
 .job-yolo .job-settings { border-top: 0; padding-top: 0; }  /* on the job page the group stands alone, with no card above it */
+
+/* A hidden tab doesn't need to paint activity animations. */
+html[data-activity-hidden] :is(.run-spin, .spinner, .ai-orb *, .live-run-progress-fill, .skeleton, .skeleton-title),
+html[data-activity-hidden] body.route-loading::before { animation-play-state: paused !important; }
+html[data-activity-offline] #view :is(.activity-status .run-spin, .activity-hero-slot .spinner, .ai-orb *, .live-run-progress-fill) { animation: none !important; }
+.live-run.stopping .live-run-progress.is-indeterminate { visibility: hidden; }
+.live-run.stopping .run-spin, [data-activity-frozen] .run-spin { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .live-run-progress.is-indeterminate .live-run-progress-fill { animation: none; opacity: 0; }
+}

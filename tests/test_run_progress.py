@@ -14,6 +14,23 @@ from orchestrator.web.run_progress import RunProgress
 
 
 class RunProgressTests(unittest.TestCase):
+    def test_scheduled_retry_becomes_active_when_the_model_starts(self):
+        progress = RunProgress()
+        progress.feed(b'[progress] {"event":"retry","model":"m","scheduled":true}\n')
+        self.assertTrue(progress.snapshot()["retry"]["scheduled"])
+        progress.feed(b"Running LLM (m)\n")
+        current = progress.snapshot()
+        self.assertTrue(current["retrying"])
+        self.assertNotIn("scheduled", current["retry"])
+
+    def test_frozen_snapshot_keeps_the_last_measurement(self):
+        progress = RunProgress()
+        progress.feed(b"[2/3] Creating job\n")
+        before = progress.snapshot()["percent"]
+        progress.feed(b"[3/3] Scheduling job\n")
+        self.assertEqual(progress.snapshot(frozen=True)["percent"], before)
+        self.assertGreater(progress.snapshot()["percent"], before)
+
     def test_planning_milestones_advance_before_the_next_numbered_step(self):
         progress = RunProgress()
         progress.feed(b"[1/3] Planning feature\n")
@@ -369,6 +386,48 @@ class RunProgressTests(unittest.TestCase):
 
 
 class RunStatusRenderingTests(unittest.TestCase):
+    def test_shared_activity_states_only_animate_live_work(self):
+        source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/run-progress.js"
+        script = r"""
+require(process.argv[1]);
+const assert = require('node:assert/strict'), p = RunProgressView;
+const active = {running:true, uses_ai:true, progress:{stage:'build', percent:45}};
+const scenarios = [
+  [{starting:true}, {}, 'starting', true],
+  [{...active, progress:{calls:[{model:'m'}]}}, {}, 'thinking', true],
+  [active, {}, 'executing', true],
+  [{...active, progress:{stage:'verify'}}, {}, 'verifying', true],
+  [{...active, progress:{retrying:true}}, {}, 'retrying', true],
+  [{...active, progress:{retrying:true,retry:{scheduled:true}}}, {}, 'retry-scheduled', false],
+  [active, {waitingForResources:true}, 'waiting-resources', false],
+  [{...active, queued:true}, {}, 'queued', false],
+  [{...active, waiting:true}, {}, 'input', false],
+  [{...active, waiting:true, stopping:true}, {}, 'stopping', false],
+  [{stopped:true}, {}, 'paused', false],
+  [{exit_code:0}, {}, 'complete', false],
+  [{exit_code:1}, {}, 'failed', false],
+  [active, {connected:false}, 'offline', false],
+];
+for (const [run, options, key, motion] of scenarios) {
+  assert.equal(p.runActivity(run, options), key);
+  assert.equal(p.renderStatus(key, String).includes('run-spin'), motion);
+  assert.equal(p.renderHero(key,{ai:true}).includes('ai-orb'), motion);
+  if (!motion) assert(!p.renderCompact(run, String, options).includes('is-indeterminate'));
+}
+assert(p.renderHero('executing').includes('spinner'));
+assert.equal(p.jobActivity({state:{label:'Building'},active_run:true}), '');
+assert.equal(p.jobActivity({state:{label:'Building'},active_run:true},null,{connected:false}), 'offline');
+assert.equal(p.jobActivity({state:{blocker_kind:'disk_full'}}),'blocked');
+assert.equal(p.runActivity({...active,progress:{label:'Paused by you'}}), 'starting');
+assert.equal(p.computeProgress({...active,waiting:true}).percent,45);
+assert.equal(p.computeProgress({...active,progress:{percent:null,step:2,total:4},stopping:true}).percent,null);
+assert.equal(p.taskActivity({state:'running'},'input'),'executing');  // a sibling waiting does not stop a live worker
+assert.equal(p.taskActivity({state:'queued'},'executing'),'queued');
+assert.equal(p.taskActivity({state:'waiting'},'executing'),'input');
+"""
+        result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_home_job_row_has_no_status_container_and_running_now_shows_step_and_elapsed(self):
         source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
         script = r"""
@@ -381,6 +440,10 @@ for (const name of ['testsClass', 'splitJobTitle', 'jobTableRow', 'liveRunCard',
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+globalThis.activityView = globalThis.RunProgressView;
+globalThis.runConnected = () => true;
+globalThis.presentingRun = (r) => r;
 globalThis.esc = Html.escape;
 { const at = source.indexOf('const partOfText ='); eval(source.slice(at, source.indexOf('\n', at)).replace('const partOfText', 'globalThis.partOfText')); }
 globalThis.pill = (tone, label) => `<span class="pill ${tone}">${label}</span>`;
@@ -424,6 +487,10 @@ for (const name of ['finishRunStatus', 'runFailureGuidance', 'nextStep']) {
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = ${prefix}function`));
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+globalThis.activityView = globalThis.RunProgressView;
+globalThis.runConnected = () => true;
+globalThis.presentingRun = (r) => r;
 globalThis.esc = Html.escape;
 globalThis.act = (action) => `data-action="${action}"`;
 globalThis.plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -467,7 +534,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -520,13 +587,17 @@ assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job(
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+globalThis.activityView = globalThis.RunProgressView;
+globalThis.runConnected = () => true;
+globalThis.presentingRun = (r) => r;
 globalThis.esc = Html.escape;
 globalThis.plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 globalThis.act = (action) => `data-action="${action}"`;
@@ -539,7 +610,7 @@ const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'debug
 const banner = runStatus(run);
 assert.match(banner, /<strong class="run-status-step">Task 1 of 2<\/strong>/);
 assert.match(banner, /run-status-stage">Add &lt;login&gt;</);
-assert.match(banner, /<li>Implement<\/li><li aria-current="step">Build<\/li><li>Test<\/li>/);
+assert.match(banner, /aria-current="step">Build<\/li>/);
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, ended: 900}), /run-status-stages/);
 assert.match(runStatus({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
 globalThis.runHeader = Object.assign(() => ({}), {families: new Map([['r1', {job_runs: [{id: 'r1', label: 'Fix attempt 6'}]}]])});
@@ -547,7 +618,7 @@ assert.match(runStatus(run), /Fix attempt 6 · Task 1 of 2/);
 assert.match(runStatus({...run, progress: {}}), /<strong class="run-status-step">Fix attempt 6<\/strong>/);
 assert.match(runStatus({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
 const card = liveRunCard(run);
-for (const part of ['Task 1 of 2', 'Building', 'Completed tasks: 0 of 2']) assert(card.includes(part), part);
+for (const part of ['Task 1 of 2', 'Building', 'Progress: 0%']) assert(card.includes(part), part);
 assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/);
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
@@ -558,13 +629,17 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+globalThis.activityView = globalThis.RunProgressView;
+globalThis.runConnected = () => true;
+globalThis.presentingRun = (r) => r;
 globalThis.esc = Html.escape;
 globalThis.plural = (n, word, many = `${word}s`) => `${n} ${Number(n) === 1 ? word : many}`;
 globalThis.act = (action) => `data-action="${action}"`;
@@ -597,15 +672,15 @@ let html = runStatus({...run, summary: 'Improve test coverage toward 80%', progr
 for (const part of ['Improve test coverage toward 80%', 'mac-mini (active)', '2 planned · working on 2 of 2: b.py']) assert(html.includes(part), part);
 assert.match(runStatus(run), /Assigning a machine/);
 html = runStatus(run);
-for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'run-status-pct', '10%']) assert(html.includes(part), part);
+for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'run-progress-pct', '10%']) assert(html.includes(part), part);
 assert.match(html, /<strong class="run-status-step">Step 2 of 10<\/strong>/);
 assert.doesNotMatch(html, /Add &lt;login&gt;|run-status-task/);
 const first = runStatus({...run, progress: {step: 1, total: 3, step_fraction: 0.4}});
 assert.match(first, /Step 1 of 3/);
 assert.match(first, /value="13" max="100"/);
-assert.match(first, /run-status-pct">13%/);
+assert.match(first, /run-progress-pct muted">13%/);
 const last = runStatus({...run, progress: {step: 100, total: 100, step_fraction: 0.9}});
-assert.match(last, /run-status-pct">99%/);
+assert.match(last, /run-progress-pct muted">99%/);
 const slow = runStatus({...run, progress: {label: 'Waiting for claude-opus-4-7', agents: 1, models: ['gpt-5.4', 'claude-opus-4-7'], active_models: ['claude-opus-4-7'],
   calls: [{model: 'claude-opus-4-7', age: 485, timeout: 1200}],
   failed: [{model: 'gpt-5.4', reason: "Not supported <here>"}, {model: 'o1', reason: "couldn't start (is it installed?)"}]}});
@@ -808,13 +883,17 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
 }
 require(require('path').join(require('path').dirname(process.argv[1]), 'html.js'));
+require(require('path').join(require('path').dirname(process.argv[1]), 'run-progress.js'));
+globalThis.activityView = globalThis.RunProgressView;
+globalThis.runConnected = () => true;
+globalThis.presentingRun = (r) => r;
 globalThis.esc = Html.escape;
 globalThis.plural = (n, word, many = `${word}s`) => `${n} ${Number(n) === 1 ? word : many}`;
 globalThis.act = (action) => `data-action="${action}"`;
@@ -848,7 +927,7 @@ assert(!serverDone.includes('Waiting for every service'), 'Stale waiting line sh
 assert(!serverDone.includes('<dt>Models</dt>'), 'Non-AI server runs should omit Models row');
 assert(serverDone.includes('<dt>Machine</dt><dd data-run-machines>Leemos-MBP</dd>'));
 assert(serverDone.includes('<dt>Elapsed</dt><dd data-run-elapsed>4s</dd>'));
-assert(serverDone.includes('<dt>Disk space</dt><dd data-run-disk class="text-bad">14.0 GB free</dd>'));
+assert.match(serverDone, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/span>/);
 
 // When disk space is healthy and the run isn't about disk space, omit the Disk space item.
 globalThis.state = { disk_free_bytes: 19.0 * (1024 ** 3), disk_low: false };
@@ -980,14 +1059,14 @@ assert(details.includes("Test (skipped)"));
 assert(details.includes("Verify (retrying)"));
 const indet = globalThis.RunProgressView.renderCompact({{ id: "r2", running: true, progress: {{ indeterminate: true, percent: null }} }}, Html.escape);
 assert(indet.includes("is-indeterminate"));
-assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ calls: [{{ model: "m1" }}] }} }}), "thinking");
-assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "executing");
-assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ stage: "verify", label: "Verifying changes" }} }}), "verifying");
-assert.equal(globalThis.RunProgressView.orbState({{ running: true, progress: {{ retrying: true }} }}), "waiting");
-assert.equal(globalThis.RunProgressView.orbState({{ running: false, stopped: true, progress: {{}} }}), "paused");
-assert.equal(globalThis.RunProgressView.orbState({{ running: false, exit_code: 0, progress: {{}} }}), "complete");
-const completeOrb = globalThis.RunProgressView.renderOrb({{ running: false, exit_code: 0, progress: {{}} }});
-assert(completeOrb.includes('data-orb-state="complete"') && completeOrb.includes("ai-orb-check"));
+assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ calls: [{{ model: "m1" }}] }} }}), "thinking");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "executing");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "verify", label: "Verifying changes" }} }}), "verifying");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ retrying: true }} }}), "retrying");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: false, stopped: true, progress: {{}} }}), "paused");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: false, exit_code: 0, progress: {{}} }}), "complete");
+const completeOrb = globalThis.RunProgressView.renderHero("complete");
+assert(completeOrb.includes('data-activity-state="complete"') && completeOrb.includes("#i-check"));
 """
         import json as _json
         script = script.replace(f"const snap = {snap!r};", f"const snap = {_json.dumps(snap)};")

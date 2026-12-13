@@ -73,7 +73,6 @@ class FeedbackFrontendFileTests(unittest.TestCase):
         self.assertIn(".feedback-title", css)
         self.assertIn(".feedback-textarea", css)
         self.assertIn(".feedback-submit-btn", css)
-        self.assertIn(".feedback-btn-spinner", css)
         self.assertIn(".feedback-improve-box", css)
         self.assertIn(".feedback-job-list", css)
         self.assertNotIn(".feedback-type-tab", css)

@@ -450,19 +450,34 @@ const prdStatusPill = (sections) => {
   return `<span class="pill ${tone}" title="${filled} of ${sections.length} sections filled in">${label}</span>`;
 };
 const pill = (tone, label) => `<span class="pill ${esc(tone)}">${esc(label)}</span>`;
-// A small turning ring that says "this is running right now" (a job building, or a run in progress).
-const runningMark = `<span class="run-spin" aria-hidden="true"></span>`;
-const jobIsRunning = (j) => Boolean(j.active_run) || j.state?.label === "Building" || j.state?.label === "Fixing";
-const jobPill = (j) => j.active_run ? `<span class="pill working">${runningMark}Working</span>`
-  : jobIsRunning(j) ? `<span class="pill working">${runningMark}${esc(j.state.label)}</span>` : pill(j.state.tone, j.state.label);
+// Live session data supplies activity. A job summary's active_run flag alone does not.
+const activityView = globalThis.RunProgressView;
+const runningMark = activityView?.renderLoading({ compact: true }) || "";
+const runConnected = () => typeof connectionLost === "undefined" || !connectionLost;
+function presentingRun(r) {
+  if (!r) return null;
+  const id = r.job || r.result_job;
+  const job = id && typeof state !== "undefined" ? state.jobs?.find((j) => j.id === id) : null;
+  const stopping = r.stopping || (typeof stoppingRuns !== "undefined" && stoppingRuns.has(r.id));
+  const waitingForResources = r.waiting_for_resources || job?.state?.waiting_for_resources;
+  return stopping || waitingForResources ? { ...r, stopping, waiting_for_resources: waitingForResources } : r;
+}
+
+function jobPill(j) {
+  const remote = j.remote_machine;
+  const live = typeof state !== "undefined" && !remote
+    ? state.runs?.find((r) => r.running && !SIDE_RUNS.has(r.action) && (r.job === j.id || r.result_job === j.id)) : null;
+  const connected = remote ? remote.reachable === true : runConnected();
+  const key = activityView.jobActivity(j, presentingRun(live), { connected });
+  return activityView.renderStatus(key, esc, { label: live || key === "offline" ? activityView.labelFor(key) : j.state.label,
+    ...(key ? {} : { tone: j.state.tone }) });
+}
 
 function runPill(r) {
-  if (r.running) {
-    if (r.stopping) return pill("attention", "Stopping…");
-    return r.waiting ? pill("attention", "Waiting for you") : `<span class="pill working">${runningMark}Running</span>`;
-  }
-  if (r.action === "console" || r.stopped) return pill("attention", r.stop_reason === "user" ? "Paused by you" : "Stopped");
-  return r.exit_code === 0 ? pill("done", "Finished") : pill("failed", `Failed (exit ${r.exit_code})`);
+  const key = activityView.runActivity(presentingRun(r), { connected: runConnected() });
+  const label = key === "paused" && r.stop_reason === "user" ? "Paused by you"
+    : key === "complete" ? "Finished" : activityView.labelFor(key) || "Status unavailable";
+  return activityView.renderStatus(key, esc, { label });
 }
 
 function renderLanguagesBar(languages, { className = "", maxLabels = 3 } = {}) {
@@ -677,7 +692,7 @@ async function tryAutoFailoverAction(action, params) {
 }
 
 let runTransitioning = false;
-function showRunTransition(title) {
+function showRunTransition(title, { ai = false } = {}) {
   runTransitioning = true;
   ++routeToken;
   cleanup.forEach((fn) => { try { fn(); } catch {} });
@@ -687,7 +702,8 @@ function showRunTransition(title) {
   document.body.classList.add("route-loading");
   view.setAttribute("aria-busy", "true");
   setHeader({ title: title || "Starting…", sub: "", actions: "" });
-  view.innerHTML = loadingSkeleton("run");
+  const key = activityView.runActivity({ starting: true });
+  view.innerHTML = `<section class="banner working run-status" aria-label="Run status"><div class="row align-center gap-8">${activityView.renderHero(key, { ai })}<strong>${esc(activityView.labelFor(key))}</strong></div></section>`;
 }
 
 async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "", onSuccess = null } = {}) {
@@ -739,12 +755,12 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
   if (button) {
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
-    button.innerHTML = `<svg class="icon icon-sm spin" aria-hidden="true"><use href="#i-refresh"/></svg> Starting…`;
+    button.innerHTML = `${activityView.renderLoading({ compact: true })} Starting…`;
   }
   const stayOnJobPage = Boolean(stayOnJob && params?.job);
   const transitionTitle = optimisticRunTitle || (action === "debug" || action === "fix" ? "Starting fix…" : "");
   const showSkeleton = Boolean(transitionTitle) && !stayOnJobPage;
-  if (showSkeleton) showRunTransition(transitionTitle);
+  if (showSkeleton) showRunTransition(transitionTitle, { ai: action === "debug" || action === "fix" });
   try {
     if (await tryAutoFailoverAction(action, params)) { runTransitioning = false; return; }
     const { run } = await api("runs", { method: "POST", body: { action, params, ...terminalSize() } });
@@ -927,7 +943,7 @@ function addProjectsDialog(trackedProjects) {
         <small class="muted">Add any discovered codebases to your tracked projects.</small>
       </div>
       <div id="project-discovery-list" class="project-discovery-list" aria-live="polite">
-        <div class="project-discovery-status"><span class="pill working"><span class="dot"></span>Scanning for projects...</span></div>
+        <div class="project-discovery-status"><span class="pill working">${activityView.renderLoading({ compact: true })}Scanning for projects...</span></div>
       </div>
     </div>
     <div id="panel-github" role="tabpanel" aria-labelledby="tab-github" class="dialog-tab-panel" hidden>
@@ -1006,7 +1022,7 @@ function addProjectsDialog(trackedProjects) {
       : `<div class="project-discovery-status muted">${githubRepos.length ? "No repositories match." : "No repositories found on this GitHub account."}</div>`;
   };
   const showGithubRepos = async () => {
-    githubList.innerHTML = `<div class="project-discovery-status"><span class="pill working"><span class="dot"></span>Loading your repositories...</span></div>`;
+    githubList.innerHTML = `<div class="project-discovery-status"><span class="pill working">${activityView.renderLoading({ compact: true })}Loading your repositories...</span></div>`;
     try {
       const data = await api("projects/github");
       githubRepos = data.repos || [];
@@ -1030,7 +1046,7 @@ function addProjectsDialog(trackedProjects) {
   };
 
   const showScanResults = async () => {
-    list.innerHTML = `<div class="project-discovery-status"><span class="pill working"><span class="dot"></span>Scanning for projects...</span></div>`;
+    list.innerHTML = `<div class="project-discovery-status"><span class="pill working">${activityView.renderLoading({ compact: true })}Scanning for projects...</span></div>`;
     try {
       const { discovered } = await api("projects/scan", { method: "POST", body: {}, signal: AbortSignal.timeout(60000) });
       lastDiscovered = discovered || [];
@@ -1506,15 +1522,16 @@ async function stopJob(runId, stopBtn) {
     const heroTitle = heroEl.querySelector(".job-hero-title");
     const heroReason = heroEl.querySelector(".job-hero-reason");
     if (heroTitle) {
-      const orb = typeof RunProgressView !== "undefined" ? RunProgressView.renderOrb({ ...(run || {}), stopping: true }, { label: "Stopping…" }) : "";
-      heroTitle.innerHTML = `${orb}Stopping…`;
+      const pending = { ...(run || {}), running: true, stopping: true };
+      const key = activityView.runActivity(pending);
+      heroTitle.innerHTML = `${activityView.renderHero(key)}${esc(activityView.labelFor(key))}`;
     }
     if (heroReason) heroReason.textContent = "Stopping the AI and saving available progress.";
   }
   const nextStepEl = document.querySelector("#next-step");
   if (nextStepEl && current.page === "run" && current.args[0] === runId) {
-    const frozenDetails = typeof RunProgressView !== "undefined" && run ? RunProgressView.renderDetails({ ...run, stopping: true }, esc) : "";
-    nextStepEl.innerHTML = `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><span class="ai-orb" data-orb-state="stopping" role="img" aria-label="Stopping"></span><strong>Stopping…</strong></div><p class="muted">Stopping the AI and saving available progress.</p>${frozenDetails}</div></div>`;
+    $("#run-timeline")?.setAttribute("data-activity-frozen", "");
+    setRunStatusHtml(nextStepEl, runStatus({ ...(run || {}), id: runId, running: true, stopping: true }));
   }
 
   const liveRunEl = stopBtn?.closest(".live-run") || Array.from(document.querySelectorAll(".live-run")).find((el) => el.dataset.runId === runId);
@@ -1526,7 +1543,7 @@ async function stopJob(runId, stopBtn) {
       overlay.className = "live-run-overlay";
       overlay.setAttribute("role", "status");
       overlay.setAttribute("aria-label", "Stopping…");
-      overlay.innerHTML = '<div class="spinner" aria-hidden="true"></div><span class="live-run-overlay-text">Stopping…</span>';
+      overlay.innerHTML = `${activityView.renderIcon("stopping")}<span class="live-run-overlay-text">Stopping…</span>`;
       liveRunEl.prepend(overlay);
     }
   }
@@ -1848,6 +1865,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     outageStartedAt = 0;
     if (connectionLost) {
       connectionLost = false;
+      document.documentElement.removeAttribute("data-activity-offline");
       ConnectionLog.add("reconnected", { down_ms: Date.now() - connectionLostAt });
       clearMessage("connection");
       notify("success", "Back online.", { id: "connection-restored", timeout: 2500 });
@@ -1882,6 +1900,7 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     const reopening = !state.project && Account.active();
     if (pollFailures >= 2 && !connectionLost && !reopening) { // two misses in a row: say so, rather than showing stale data silently
       connectionLost = true;
+      document.documentElement.setAttribute("data-activity-offline", "");
       connectionLostAt = Date.now();
       ConnectionLog.add("connection_lost", { failures: pollFailures, error: e.message, ua: navigator.userAgent });
       notify("warning", Account.active() ? "Lost the connection to your computer. Reconnecting…" : "Can't reach Orchestrator. Check that it's running and that you're online.", { id: "connection", sticky: true });
@@ -1901,13 +1920,15 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     return;
   }
   const running = state.runs.filter((r) => r.running && !isBackgroundRun(r));
-  const waiting = running.filter((r) => r.waiting).length;
+  const waiting = running.filter((r) => activityView.runActivity(presentingRun(r)) === "input").length;
+  const executing = running.filter((r) => activityView.animated(activityView.runActivity(presentingRun(r)))).length;
   const badge = $("#running-badge");
   if (badge) {
     badge.hidden = running.length === 0;
-    badge.textContent = waiting || running.length;
-    badge.classList.toggle("working", waiting === 0);
-    badge.title = waiting ? `${waiting} waiting for you` : `${running.length} running`;
+    badge.textContent = running.length;
+    badge.classList.toggle("working", executing > 0 && waiting === 0);
+    badge.title = [executing ? `${executing} active` : "", waiting ? `${waiting} waiting for you` : "",
+      running.length - executing - waiting ? `${running.length - executing - waiting} on hold` : ""].filter(Boolean).join(" · ");
   }
   // Device logs and simulator checks only mean something for a project that builds an app.
   const navDevlogs = document.querySelector('.nav [data-route="devlogs"]');
@@ -4393,7 +4414,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {}) {
   const target = r.action === "plan_epic" && r.result_job ? r.result_job : r.job || r.result_job; // planning removes the epic's waiting job
   const isStopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
   const overlayHtml = isStopping
-    ? `<div class="live-run-overlay" role="status" aria-label="Stopping…"><div class="spinner" aria-hidden="true"></div><span class="live-run-overlay-text">Stopping…</span></div>`
+    ? `<div class="live-run-overlay" role="status" aria-label="Stopping…">${activityView.renderIcon("stopping")}<span class="live-run-overlay-text">Stopping…</span></div>`
     : "";
   const p = r.progress || {};
   const numbered = Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total;
@@ -4405,14 +4426,12 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {}) {
     p.feedback_impact || "",
     p.gate_state || "",
     `${elapsed(r.started)} elapsed`,
-    r.waiting ? "Waiting for you" : r.idle > 30 ? `Quiet for ${elapsed(Date.now() / 1000 - r.idle)}` : "",
+    !r.waiting && r.idle > 30 ? `Quiet for ${elapsed(Date.now() / 1000 - r.idle)}` : "",
   ].filter(Boolean);
   const rawDoing = p.activity || p.task || p.label || "";
   const isUpdatingIssue = (text) => /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(text || "").trim());
   const doing = isUpdatingIssue(rawDoing) ? "" : rawDoing;
-  const progressHtml = typeof RunProgressView !== "undefined"
-    ? (onJobPage ? RunProgressView.renderDetails(r, esc) : RunProgressView.renderCompact(r, esc))
-    : (numbered ? `<progress class="live-run-progress" value="${p.step - 1}" max="${p.total}" aria-label="Completed ${p.step_kind === "task" ? "tasks" : "steps"}: ${p.step - 1} of ${p.total}"></progress>` : "");
+  const progressHtml = activityView[onJobPage ? "renderDetails" : "renderCompact"](presentingRun(r), esc, { connected: runConnected() });
   return `<div class="live-run ${r.waiting ? "waiting" : ""} ${isStopping ? "stopping" : ""}" data-run-id="${esc(r.id)}" ${isStopping ? 'aria-busy="true"' : ""}>
     ${overlayHtml}
     <a class="main-col" href="#/runs/${encodeURIComponent(r.id)}">
@@ -4616,7 +4635,7 @@ async function wireAskAi(chat, opts) {
     draw();
     const log = chat.querySelector(".ask-ai-thread");
     log.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant is-pending"><span class="chat-who">AI</span>
-      <div class="chat-text"><span class="run-spin" aria-hidden="true"></span> <span class="ask-ai-stage">Asking ${esc(data.tiers[tier].model)}…</span></div></div>`);
+      <div class="chat-text">${activityView.renderLoading({ compact: true })} <span class="ask-ai-stage">Asking ${esc(data.tiers[tier].model)}…</span></div></div>`);
     log.scrollTop = log.scrollHeight;
     input.value = "";
     sendMode(true);
@@ -4899,7 +4918,7 @@ async function openDiskSpace(jobId = "", machineName = "", { running = false } =
       $("#dialog-ok").textContent = btnLabel;
       $("#dialog-ok").disabled = true;
       $("#dialog-body").innerHTML = `<div class="stack gap-12" aria-busy="true" aria-label="${esc(label)}">
-        <div class="row align-center gap-8"><span class="run-spin" aria-hidden="true"></span><strong>${esc(label)}</strong></div>
+        <div class="row align-center gap-8">${activityView.renderLoading({ compact: true })}<strong>${esc(label)}</strong></div>
         <div class="skeleton skeleton-line skeleton-w-70"></div>
         <div class="skeleton-card skeleton-flush">
           <div class="skeleton-row"><div class="skeleton-row-main"><div class="skeleton skeleton-line skeleton-w-70"></div><div class="skeleton skeleton-line skeleton-w-30"></div></div></div>
@@ -7300,7 +7319,7 @@ async function signInWithSentry() {
   wait.hidden = false;
   wait.innerHTML = `<p>In the Sentry tab, check that it shows this code, then approve:</p>
     <div class="sentry-code mono" aria-label="Code">${esc(s.user_code)}</div>
-    <p class="muted" role="status"><span class="spinner inline-spinner" aria-hidden="true"></span>Waiting for you to approve… <a href="${esc(s.url)}" target="_blank" rel="noopener">Open Sentry again ↗</a></p>`;
+    <p class="muted" role="status">${activityView.renderIcon("input")}Waiting for you to approve… <a href="${esc(s.url)}" target="_blank" rel="noopener">Open Sentry again ↗</a></p>`;
   let interval = Math.max(1, s.interval || 5) * 1000;
   const until = Date.now() + (s.expires_in || 600) * 1000;
   while (Date.now() < until && wait.isConnected) {
@@ -7338,7 +7357,10 @@ async function setUpFreeAi() {
   const setRow = (id, cls, detail) => {
     const el = row(id);
     if (!el) return;
-    el.className = `ai-step ${cls}`;
+    if (el.className !== `ai-step ${cls}`) {
+      el.className = `ai-step ${cls}`;
+      el.querySelector(".ai-step-icon").innerHTML = cls === "is-active" ? activityView.renderLoading({ compact: true }) : "";
+    }
     if (detail !== undefined) el.querySelector("[data-step-detail]").textContent = detail;
   };
   let reached = -1;
@@ -7358,6 +7380,7 @@ async function setUpFreeAi() {
   try {
     result = await waitForTask(await api("ai-providers/free", { method: "POST", body: {} }), { onProgress: (r) => advance(r.stage, r.detail) });
   } catch (err) {
+    if (reached >= 0) setRow(FREE_AI_STEPS[reached][0], "is-failed");
     if (out) out.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`;
     if (ok) { ok.hidden = false; ok.textContent = "Close"; }
     return;
@@ -7654,7 +7677,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
   // The job page itself, from its last shared copy: the same page, state and wording as for a job kept here. What the other
   // computer's state means is worked out here by the page's own rules, never taken from the snapshot's label.
   let jobPage = null;
-  try { jobPage = await pages.job([jobId], null, { asRemote: true }); } catch { jobPage = null; }
+  try { jobPage = await pages.job([jobId], null, { asRemote: true, remoteReachable: machine?.reachable === true }); } catch { jobPage = null; }
   if (jobPage?.stale) return jobPage;
   if (jobPage?.remote) {
     const remoteInfo = jobPage.remote;
@@ -7829,6 +7852,12 @@ function jobRunRow(r, hidden = false, attempt = null) {
     paused: ["Paused", "attention"],
   };
   const [label, tone] = taskStatus[attempt?.status] || RUN_STATUS[r.status] || RUN_STATUS.unknown;
+  const liveRun = typeof state !== "undefined" ? state.runs?.find((run) => run.id === r.id && run.running) : null;
+  const progressView = globalThis.RunProgressView;
+  const activity = attempt && attempt.status !== "running"
+    ? ({ passed: "complete", incomplete: "input", failed: "failed", paused: "paused" })[attempt.status]
+    : progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
+      { connected: typeof runConnected !== "function" || runConnected() });
   const detail = attempt ? attempt.detail : r.status === "running" && r.now ? `Now: ${r.now}` : r.headline || "";
   const thisHost = typeof state !== "undefined" ? state.project?.computer?.name : "";
   const hostNote = r.machine && r.machine !== thisHost ? `on ${r.machine}` : "";
@@ -7836,7 +7865,7 @@ function jobRunRow(r, hidden = false, attempt = null) {
   return `<a${hidden ? " hidden" : ""} class="item job-run-row${r.side ? " is-side" : ""}" href="#/runs/${encodeURIComponent(r.id)}" data-run-row="${esc(r.id)}">
     <div class="main-col"><div class="title">${esc(r.label)}${r.side ? ` <span class="muted">(side errand)</span>` : ""}</div>
       <div class="meta">${meta.map(esc).join(" · ")}</div></div>
-    <div class="side"><span class="pill ${tone}">${esc(label)}</span></div></a>`;
+    <div class="side">${progressView?.renderStatus(activity, esc, { label: liveRun && activity && (!attempt || attempt.status === "running") ? progressView.labelFor(activity) : label, ...(liveRun && activity ? {} : { tone }) }) || `<span class="pill ${tone}">${esc(label)}</span>`}</div></a>`;
 }
 
 const JOB_RUNS_SHOWN = 5;
@@ -7855,7 +7884,12 @@ function jobRunTableRow(r, { hidden = false, number = null } = {}) {
     r.status === "running" && r.now ? `Now: ${r.now}` : (r.headline || ""),
   ].filter(Boolean);
   const metaHtml = metaParts.map(esc).join(" · ");
-  const pillHtml = `<span class="pill ${tone}">${esc(label)}</span>`;
+  const liveRun = typeof state !== "undefined" ? state.runs?.find((run) => run.id === r.id && run.running) : null;
+  const progressView = globalThis.RunProgressView;
+  const activity = progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
+    { connected: typeof runConnected !== "function" || runConnected() });
+  const pillHtml = progressView?.renderStatus(activity, esc, { label: liveRun && activity ? progressView.labelFor(activity) : label, ...(liveRun && activity ? {} : { tone }) })
+    || `<span class="pill ${tone}">${esc(label)}</span>`;
   const typeTag = `<span class="job-type-tag">${esc(stage)}</span>`;
   return `
     <a${hidden ? " hidden" : ""} class="job-table-row job-run-row${r.side ? " is-side" : ""}" href="#/runs/${encodeURIComponent(r.id)}" data-run-row="${esc(r.id)}">
@@ -8156,7 +8190,7 @@ function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   </section>`;
 }
 
-pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
+pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
   try {
@@ -8270,6 +8304,8 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   const problem = !activeRun && s.state.next?.action === "debug" && data.problem ? data.problem : null; // what needs fixing, in words
   const next = s.state.next;
   const isStoppingActive = activeRun && (stoppingRuns.has(activeRun.id) || Boolean(activeRun.stopping));
+  const heroActivity = activityView.jobActivity({ ...job, ...s }, asRemote ? null : presentingRun(activeRun),
+    { connected: asRemote ? remoteReachable : runConnected() });
   const signIn = problem?.sign_in || s.state.sign_in; // a failed fix's sign-in, or a blocker that needs one
   const signInAction = !activeRun && signIn
     ? `<button type="button" class="btn small primary" ${act("ai_connect", {
@@ -8301,7 +8337,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     : "";
   const heroAction = activeRun
     ? `<a class="btn small" href="#/runs/${encodeURIComponent(activeRun.id)}">View run</a>${isStoppingActive
-      ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true"><span class="spinner inline-spinner" aria-hidden="true"></span>Stopping…</button>`
+      ? `<button class="btn small danger" data-stop="${esc(activeRun.id)}" data-why="Already stopping." disabled aria-busy="true">${activityView.renderIcon("stopping")}Stopping…</button>`
       : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
@@ -8600,10 +8636,6 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   const currentTaskIndex = currentTaskActive
     ? (pausedIdx >= 0 && pausedIdx < tasks.length && !done.has(String(pausedIdx)) ? pausedIdx : firstUndoneIdx)
     : -1;
-  const currentTaskBadgeText = activeRun ? "In progress"
-    : status === "debugging" ? "Fixing"
-    : status === "human-needed" && pausedIdx === currentTaskIndex ? "Paused"
-    : "Current";
   const runsById = new Map((jobRuns || []).map((run) => [run.id, run]));
   const runBreakdown = data.run_breakdown || job.run_breakdown || null;
   const groupByTaskIndex = new Map();
@@ -8621,15 +8653,14 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     const detail = typeof t === "object" && t && t.title && t.description ? t.description : "";
     const key = typeof t === "object" && t ? String(t.id ?? i) : String(i);
     const isDone = done.has(key) || done.has(String(i));
-    const hasLiveRunningAttempt = !isDone && Boolean(t?.run_history_id && (jobRuns || []).some(
-      (r) => r.status === "running" && r.task_attempts?.[id]?.[t.run_history_id]?.status === "running"
-    ));
-    const isWaiting = !isDone && ["waiting_task", "waiting_prerequisite"].includes(ts?.state);
-    const isCurrent = !isDone && !isWaiting && (i === currentTaskIndex || hasLiveRunningAttempt || ts?.state === "running");
-    const stateBadge = ts?.state === "queued" ? `<span class="pill neutral task-state-badge" title="Waiting for a free slot on this computer">Queued</span>`
-      : ts?.state === "waiting_task" ? `<span class="pill neutral task-state-badge" title="Starts once ${esc(ts.waiting_on.join(", "))} is done">Waiting for ${esc(ts.waiting_on.join(", "))}</span>`
-      : ts?.state === "waiting_prerequisite" ? `<span class="pill attention task-state-badge" title="The job stays unfinished until this is met">Waiting: ${esc(ts.waiting_on[0])}${ts.waiting_on.length > 1 ? ` +${ts.waiting_on.length - 1}` : ""}</span>`
-      : "";
+    const taskPhase = asRemote && ts?.state === "running"
+      ? (remoteReachable ? "" : "offline") : activityView.taskActivity(ts, heroActivity);
+    const isWaiting = ["waiting-resources", "input", "queued", "offline"].includes(taskPhase);
+    const isCurrent = !isDone && !isWaiting && (i === currentTaskIndex || ts?.state === "running");
+    const waitingOn = ts?.waiting_on || [];
+    const stateBadge = taskPhase && !isDone ? activityView.renderStatus(taskPhase, esc, {
+      label: waitingOn.length ? `Waiting for ${waitingOn.join(", ")}` : activityView.labelFor(taskPhase),
+    }) : "";
     const taskGroup = groupByTaskIndex.get(i);
     const waveBadge = taskGroup && (runBreakdown?.waves > 1 || runBreakdown?.parallel)
       ? `<span class="pill ${taskGroup.parallel ? "working" : "neutral"} task-wave-badge" title="${esc(
@@ -8649,7 +8680,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
         <hr><button class="btn small" data-task-op="remove" data-i="${i}">Remove</button></div></details></div>` : "";
     const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" role="img" aria-label="${isDone ? "Done" : isCurrent ? "Current step" : "To do"}">${isDone ? "✓" : i + 1}</span>`;
-    const currentBadge = isCurrent ? `<span class="pill working task-current-badge">${esc(hasLiveRunningAttempt ? "In progress" : currentTaskBadgeText)}</span>` : "";
+    const currentBadge = isCurrent && !stateBadge ? `<span class="pill neutral task-current-badge">${heroActivity === "paused" ? "Paused" : "Current"}</span>` : "";
     const whereHtml = placementLineHtml(placementByTask.get(i + 1));
     const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
     const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml;
@@ -8710,9 +8741,12 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   const partTone = { complete: "done", building: "working", planning: "working", feedback: "attention", set_aside: "neutral", blocked: "attention", missing: "attention", held: "attention" };
   const decomposedListHtml = decomposedParts ? (() => {
     const pRows = decomposedParts.parts.map((p) => {
+      const partRun = (state.runs || []).find((r) => r.running && !SIDE_RUNS.has(r.action) && (r.job || r.result_job) === (p.job_id || p.id));
+      const partKey = partRun && !asRemote ? activityView.runActivity(presentingRun(partRun), { connected: runConnected() })
+        : ({ complete: "complete", blocked: "blocked", feedback: "input", held: "waiting-resources" })[p.state] || "";
       const row = `<div class="part-row">
         <span class="part-name">${p.number ? `Part ${p.number} · ` : ""}${p.own || decomposedParts.preview || p.state === "missing" ? esc(p.title || "This job") : `<a href="#/jobs/${encodeURIComponent(p.job_id || p.id)}">${esc(p.title)}</a>`}${p.serves === false ? ` <span class="muted" title="It owns none of this job's requirements: check it belongs here">· owns no requirement</span>` : ""}${(p.contract || []).length ? ` <span class="muted" title="What this part's contract is missing: its planner fills it in, or revise the plan">· ${esc(p.contract.join(", "))}</span>` : ""}</span>
-        <span class="pill ${partTone[p.state] || "neutral"}">${esc(p.label)}</span>${id && p.state === "missing" ? outcomeButton(id, "set_aside", p.id, "Set aside on purpose…")
+        ${activityView.renderStatus(partKey, esc, { label: partRun && !asRemote ? activityView.labelFor(partKey) : p.label, ...(partKey ? {} : { tone: partTone[p.state] || "neutral" }) })}${id && p.state === "missing" ? outcomeButton(id, "set_aside", p.id, "Set aside on purpose…")
           : id && p.decided ? outcomeButton(id, "set_aside", p.id, "Undo", { undo: true }) : ""}</div>`;
       const nested = p.own && tasksSectionHtml ? `<div class="part-own-tasks">${tasksSectionHtml}</div>` : "";
       return `<li class="part-item">${row}${nested}</li>`;
@@ -8832,16 +8866,11 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
   const copyFailureBtnHtml = hasJobFailure
     ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
     : "";
-  const effectiveHeroState = isStoppingActive
-    ? { ...s.state, status: s.status, label: "Stopping…" }
-    : { ...s.state, status: s.status };
-  const heroOrbHtml = typeof RunProgressView !== "undefined"
-    ? RunProgressView.renderOrb(activeRun ? { ...activeRun, ...(isStoppingActive ? { stopping: true } : {}) } : null, effectiveHeroState)
-    : ((activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? runningMark : "");
+  const heroOrbHtml = activityView.renderHero(heroActivity, { ai: activityView.usesAI(activeRun) });
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
     ? `<span class="muted"> · Stopped at ${esc(new Date(Number(s.state.paused_by_user.at) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>`
     : "";
-  const heroTitleHtml = `<h2 class="job-hero-title">${heroOrbHtml}${esc(isStoppingActive ? "Stopping…" : (s.state.label || s.status))}${pausedAtNote}</h2>`;
+  const heroTitleHtml = `<h2 class="job-hero-title">${heroOrbHtml}${esc(activeRun || heroActivity === "offline" ? activityView.labelFor(heroActivity) : (s.state.label || s.status))}${pausedAtNote}</h2>`;
 
   const rawClarifyHistory = Array.isArray(job.clarification_history) ? job.clarification_history : [];
   const runById = new Map((jobRuns || []).map((r) => [r.id, r]));
@@ -8988,7 +9017,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
     return "";
   };
   const renderStepBtn = ({ p, idx }) => `<button type="button" class="job-step ${p.state}" data-scroll-to="${idx === 0 && reviewingPlan ? "#plan-section" : phaseTargets[idx]}" ${idx === currentPhaseIndex ? 'aria-current="step"' : ""} title="${esc(`${p.title}: ${p.subtitle}`)}">
-    <span class="job-step-title">${esc(p.title)}</span>
+    <span class="job-step-title">${idx === currentPhaseIndex && activityView.animated(heroActivity) ? activityView.renderLoading({ compact: true }) : ""}${esc(p.title)}</span>
   </button>`;
   const topSteps = stepperItems.slice(0, stepperItems.length >= 5 ? 3 : 2);
   const bottomSteps = stepperItems.slice(topSteps.length).reverse();
@@ -9081,7 +9110,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
 
       ${reviewingPlan ? "" : diskBlocked ? `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}">
         <div class="job-hero-main">
-          <h2 class="job-hero-title">Low disk space</h2>
+          <h2 class="job-hero-title">${activityView.renderHero("blocked")}Low disk space</h2>
           <p class="job-hero-reason">${esc(diskBlockedReason)}</p>
           ${s.state.steps?.length ? s.state.steps.map((step) => `<p class="job-hero-reason muted">${esc(step)}</p>`).join("") : ""}
         </div>
@@ -9089,7 +9118,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
         ${machineDiskLineHtml}
       </section>` : toolBlocked ? `<section id="job-hero" tabindex="-1" class="job-hero tone-failed">
         <div class="job-hero-main">
-          <h2 class="job-hero-title">${esc(toolBlockedTitle)}</h2>
+          <h2 class="job-hero-title">${activityView.renderHero("blocked")}${esc(toolBlockedTitle)}</h2>
           <p class="job-hero-reason">${esc(toolBlockedReason)}</p>
           ${toolBlockedSteps.map((step) => `<p class="job-hero-reason muted">${esc(step)}</p>`).join("")}
         </div>
@@ -9122,7 +9151,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
           }
           return next && !diskBlocked ? `<button type="button" class="btn primary" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>` : "";
         })()}</div>
-      </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}${(activeRun && !activeRun.waiting) || s.state.label === "Building" || s.state.label === "Fixing" ? " is-running" : ""}">
+      </section>` : `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}">
         ${copyFailureBtnHtml ? `<div class="job-hero-head">${heroTitleHtml}${copyFailureBtnHtml}</div>` : ""}
         <div class="job-hero-main">
           ${copyFailureBtnHtml ? "" : heroTitleHtml}
@@ -9140,7 +9169,7 @@ pages.job = async ([id], _query, { asRemote = false } = {}) => { // asRemote: sh
           ${s.state.blocker ? `<details class="fold"><summary class="linklike muted">What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}
           ${runRel?.unreported ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
-          ${showTaskBar ? `<div class="tasks-progress-wrap"><div class="progress-bar-container" role="progressbar" aria-label="Tasks built" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${tasksPct}"><div class="progress-bar-fill" style="width: ${tasksPct}%"></div></div><span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
+          ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
           ${!autoStopped && uxWarning ? `<p class="job-hero-reason"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}
         </div>
         ${heroAction && !steer?.primary ? `<div class="job-hero-action">${heroAction}</div>` : ""}
@@ -14176,8 +14205,8 @@ pages.product = async (_, query) => {
       };
       const busy = (text, onCancel, since = Date.now()) => {
         const started = since;
-        panel().innerHTML = `<div class="prd-busy" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div>
-          <div><strong>${esc(text)}</strong><div class="prd-busy-sub">This can take a few minutes. <span data-elapsed>${Math.floor((Date.now() - started) / 1000)}s</span></div></div>
+        panel().innerHTML = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
+          <div><strong>${esc(text)}</strong><div class="prd-busy-sub">This can take a few minutes. <span data-elapsed aria-hidden="true">${Math.floor((Date.now() - started) / 1000)}s</span></div></div>
           ${onCancel ? `<button type="button" class="btn small danger" id="prd-busy-cancel" aria-label="Cancel drafting" title="Stop drafting">Cancel</button>` : ""}</div>`;
         const el = panel().querySelector("[data-elapsed]");
         const timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); el.textContent = `${Math.floor((Date.now() - started) / 1000)}s`; }, 1000);
@@ -14614,7 +14643,7 @@ function epicsSection(initial, { onPrdChanged }) {
     if (!box) return;
     working = { abort: new AbortController() };
     technique = $("#epic-technique")?.value || technique;
-    box.innerHTML = busy = `<div class="prd-busy" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div>
+    box.innerHTML = busy = `<div class="prd-busy" role="status" aria-live="polite">${activityView.renderLoading()}
       <div><strong>Reading your requirements and breaking them down…</strong><div class="prd-busy-sub">This can take a minute. It carries on if you leave this page.</div></div>
       <button type="button" class="btn small danger" id="epic-break-cancel">Cancel</button></div>`;
     $("#epic-break")?.setAttribute("data-why", "Already breaking it down.");
@@ -14851,7 +14880,7 @@ function testCaseSummaryHtml(summary) {
   const kinds = Object.entries(summary.by_type || {}).filter(([, n]) => n).map(([t, n]) => `${n} ${tcTypeLabel(t).toLowerCase()}`).join(" · ");
   const pct = summary.covered_pct;
   return `<div class="stack">
-    ${pct === null ? "" : `<div class="tasks-progress-wrap"><div class="progress-bar-container"><div class="progress-bar-fill" style="width: ${pct}%"></div></div>
+    ${pct === null ? "" : `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: pct }, { className: "live-run-progress", label: "Automated coverage" })}
       <span class="progress-text">${summary.covered}/${summary.automated} automated covered</span></div>`}
     <div class="muted">${esc(kinds)}${summary.manual ? ` (${summary.manual} checked by hand)` : ""}</div></div>`;
 }
@@ -19007,7 +19036,7 @@ function runHeader(r, family = null) {
           + `<button class="btn small" data-run-log="diagnostics" data-run-id="${esc(r.id)}" data-name="${esc(r.title)}">Export diagnostics (JSON)</button>`
           + `</div></details>`)
       + (r.running
-        ? `<button class="btn icon-only danger" data-stop="${esc(r.id)}" aria-label="${isStopping ? "Stopping" : "Stop"}" title="${isStopping ? "Stopping…" : "Stop"}" ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? '<span class="spinner inline-spinner" aria-hidden="true"></span>' : '<svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>'}</button>`
+        ? `<button class="btn icon-only danger" data-stop="${esc(r.id)}" aria-label="${isStopping ? "Stopping" : "Stop"}" title="${isStopping ? "Stopping…" : "Stop"}" ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? globalThis.RunProgressView?.renderIcon("stopping") || "" : '<svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>'}</button>`
         : ""),
   };
 }
@@ -19720,10 +19749,12 @@ function runStatus(r, vc = null, jobData = null) {
   if (!r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
     return nextStep(r, vc);
   }
-  if (r.running && (stoppingRuns.has(r.id) || r.stopping)) {
-    const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails({ ...r, stopping: true }, esc) : "";
-    return `<div class="banner attention run-status"><div class="stack gap-8"><div class="row align-center gap-8"><strong>Stopping…</strong></div><p class="muted">Stopping the AI and saving available progress.</p>${details}</div></div>`;
-  }
+  const progressView = globalThis.RunProgressView;
+  const liveRun = typeof presentingRun === "function" ? presentingRun(r)
+    : r.running && stoppingRuns.has(r.id) ? { ...r, stopping: true } : r;
+  const connected = typeof runConnected === "function" ? runConnected() : true;
+  const activity = progressView?.runActivity(liveRun, { connected });
+  const workActive = r.running && (progressView ? progressView.animated(activity) : !r.waiting && !liveRun.stopping);
   if (!r.running && (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130)) {
     const target = r.result_job || r.job;
     const cachedJob = !jobData && target && typeof runStatus !== "undefined" ? runStatus._jobCache?.get(target) : null;
@@ -19763,14 +19794,14 @@ function runStatus(r, vc = null, jobData = null) {
     const stoppedAt = r.ended || r.stop_requested_at;
     const when = stoppedAt ? ` · Stopped at ${esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}` : "";
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
-    const details = typeof RunProgressView !== "undefined" ? RunProgressView.renderDetails(r, esc) : "";
+    const details = progressView?.renderDetails(r, esc) || "";
     // What happened to this run, and apart from it where the job stands now. Completed work is only called saved when the run recorded it.
     const said = { ...outcome, detail: `${outcome.detail}${r.result?.partial ? " Completed work is saved." : ""}` };
     const tone = isHistoricalStaleRun || outcome.historical ? "" : "attention";
-    return `<div class="banner${tone ? ` ${tone}` : ""} run-status"><div class="stack gap-8"><div class="row align-center gap-8"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pause"/></svg><strong>${esc(outcome.heading)}</strong><span class="muted">${when}</span></div>${runOutcomeHtml(said, { heading: false })}${restartNote ? `<p>${esc(restartNote)}</p>` : ""}${details}${actions}</div></div>`;
+    return `<div class="banner${tone ? ` ${tone}` : ""} run-status"><div class="stack gap-8"><div class="row align-center gap-8">${progressView?.renderHero("paused") || ""}<strong>${esc(outcome.heading)}</strong><span class="muted">${when}</span></div>${runOutcomeHtml(said, { heading: false })}${restartNote ? `<p>${esc(restartNote)}</p>` : ""}${details}${actions}</div></div>`;
   }
   const p = r.progress || {};
-  const stopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
+  const stopping = Boolean(liveRun.stopping);
   const failed = Boolean(!r.running && r.exit_code !== 0);
   const done = Boolean(!r.running && r.exit_code === 0);
   // A finished run of a job: what it may offer is the job's to say (runRecovery), so the job's state is read here, from the page's data
@@ -19896,8 +19927,8 @@ function runStatus(r, vc = null, jobData = null) {
     : recovery.kind === "next" ? { action: recovery.action, label: recovery.label, params: { ...recovery.params, recovery_of: r.id } }
     : null;
   const historicalNote = done && runNext && !["standalone", "next"].includes(recovery.kind) ? recovery : null;
-  const status = stopping ? "Stopping…" : r.waiting ? "Waiting for you" : r.running ? "Running" : failed ? (outcome?.pill || "Failed") : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : "Completed";
-  const tone = stopping || r.waiting || caveat || flagged || partial ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : "done";
+  const status = r.running ? (progressView?.labelFor(activity) || (r.waiting ? "Waiting for you" : "Running")) : failed ? (outcome?.pill || "Failed") : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : "Completed";
+  const tone = stopping || r.waiting || caveat || flagged || partial || (r.running && activity && !progressView.animated(activity)) ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : "done";
   const numbered = !planReviewWaiting && ((Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total) || (done && r.action === "coverage"));
   const workCompleted = done && !partial && !flagged && !doneNext && !planReviewWaiting;
   const currentStep = workCompleted && numbered ? (p.total || 5) : (p.step || 1);
@@ -19908,13 +19939,13 @@ function runStatus(r, vc = null, jobData = null) {
   // The job's own name for this run ("Fix attempt 6"), once its history has loaded.
   const runLabel = typeof runHeader === "function" ? runHeader.families?.get(r.id)?.job_runs?.find((x) => x.id === r.id)?.label || "" : "";
   const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", counter].filter(Boolean).join(" · ");
-  const stageList = typeof RunProgressView !== "undefined" && r.running
-    ? RunProgressView.renderDetails(r, esc)
+  const stageList = progressView && r.running
+    ? progressView.renderDetails(liveRun, esc, { connected })
     : (r.running && inTask && p.stage
       ? `<ol class="run-status-stages" aria-label="Stages of this task">${[["implement", "Implement"], ["build", "Build"], ["test", "Test"]]
         .map(([key, label]) => `<li${key === p.stage ? ' aria-current="step"' : ""}>${label}</li>`).join("")}</ol>`
       : "");
-  const stageListHasBar = typeof RunProgressView !== "undefined" && r.running; // its bar and percentage are already at the top of the card
+  const stageListHasBar = Boolean(progressView && r.running); // its bar and percentage are already at the top of the card
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
     : r.action === "server_start" ? "Server started"
@@ -19966,7 +19997,7 @@ function runStatus(r, vc = null, jobData = null) {
     : assignedModels;
   const activeCount = Number.isInteger(p.agents) ? p.agents : activeModels.length;
 
-  const calls = r.running && Array.isArray(p.calls) ? p.calls : []; // model calls in flight, with how long each has been going
+  const calls = workActive && Array.isArray(p.calls) ? p.calls : []; // model calls in flight, with how long each has been going
   const ageText = (secs) => (secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m`);
   const modelList = (entries, format) => {
     const limit = 3;
@@ -19979,7 +20010,9 @@ function runStatus(r, vc = null, jobData = null) {
   } else if (displayModels.length) {
     const list = modelList([...new Set(displayModels)], esc);
     if (r.running) {
-      if (activeCount > 0) {
+      if (!workActive) {
+        modelsText = `${list} (last reported)`;
+      } else if (activeCount > 0) {
         modelsText = `${list} (working)`;
       } else if (recordedModels.length) {
         modelsText = `${list} (idle)`;
@@ -19989,7 +20022,7 @@ function runStatus(r, vc = null, jobData = null) {
     } else {
       modelsText = list;
     }
-  } else if (r.running && activeCount > 0) {
+  } else if (workActive && activeCount > 0) {
     modelsText = `${activeCount} active`;
   } else if (nonAiActions.has(r.action)) {
     modelsText = "None (local run)";
@@ -20045,20 +20078,21 @@ function runStatus(r, vc = null, jobData = null) {
     : (nonAiActions.has(r.action) || omitModelsActions.has(r.action)) ? "This Mac (local run)"
     : r.running ? "Assigning a machine…" : "None recorded";
   const machineLabel = machines.length > 1 ? "Machines" : "Machine";
-  const machineItem = `<div><dt>${machineLabel}</dt><dd data-run-machines>${esc(machineText)}${machines.length && r.running ? " (active)" : ""}</dd></div>`;
+  const machineItem = `<div><dt>${machineLabel}</dt><dd data-run-machines>${esc(machineText)}${machines.length && workActive ? " (active)" : ""}</dd></div>`;
   const hideModelsRow = isOmitModels && !calls.length && !displayModels.length && !(r.running && activeCount > 0);
   const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd>${modelsText}</dd></div>`;
   const summaryItem = r.summary ? `<div><dt>Summary</dt><dd>${esc(r.summary)}</dd></div>` : "";
   const suites = Array.isArray(p.suites) ? p.suites : []; // the new test suites a coverage plan set out to add
   const suiteNow = Number.isInteger(p.suite) && p.suite > 0 && p.suite <= suites.length ? p.suite : 0;
   const suiteText = !suites.length ? ""
-    : `${suites.length} planned${suiteNow && !done ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
+    : `${suites.length} planned${suiteNow && workActive ? ` · working on ${suiteNow} of ${suites.length}: ${suites[suiteNow - 1].split("/").pop()}` : ""}`;
   const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
   const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
   const skippedItem = skipped.length
     ? `<div><dt>Skipped models</dt><dd data-run-skipped><details><summary>${plural(skipped.length, "model")} couldn't run</summary><ul class="run-status-skipped">${skipped.map((f) => `<li><strong>${esc(f.model)}</strong>: ${esc(f.reason)}</li>`).join("")}</ul></details></dd></div>`
     : "";
-  const stateText = r.waiting ? "Waiting for input" : stopping ? "Stopping…" : "";
+  const stateText = stopping ? "Stopping the run and saving available progress"
+    : activity === "offline" ? "Showing the last reported progress" : r.waiting ? "Waiting for input" : "";
   const stateItem = stateText ? `<div><dt>State</dt><dd>${esc(stateText)}</dd></div>` : "";
   const specStageText = p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth} input)` : ""}` : "";
   const specStageItem = specStageText && !done ? `<div><dt>Pipeline stage</dt><dd data-run-spec-stage>${esc(specStageText)}</dd></div>` : "";
@@ -20070,7 +20104,8 @@ function runStatus(r, vc = null, jobData = null) {
   const diskItem = runDiskSpaceHtml(r);
 
   return `<section class="banner ${tone} run-status" aria-label="Run status">
-    <div class="run-status-heading" role="status" aria-live="polite">
+    <div class="run-status-heading">
+      ${progressView?.renderHero(activity, { ai: progressView.usesAI(r) }) || ""}
       <div class="run-status-heading-main">
         ${stepText ? `<strong class="run-status-step">${esc(stepText)}</strong>` : ""}
         <strong class="run-status-stage">${esc(headerText)}</strong>
@@ -20105,7 +20140,7 @@ function runStatus(r, vc = null, jobData = null) {
     </dl>
     ${numbered && !stageListHasBar ? `
       <div class="run-status-progress-wrap">
-        <progress class="run-status-progress" value="${pct}" max="100" aria-label="Run progress: ${pct}%">${pct}%</progress>
+        ${progressView?.renderBar({ percent: pct }, { className: "run-status-progress", label: "Run progress" }) || ""}
         <span class="run-status-pct">${pct}%</span>
       </div>` : ""}
     ${runJobSwitches(r, runCardJob(r, jobData), recovery)}
@@ -20282,7 +20317,7 @@ function wireKeychainUnlock(container) {
       if (!pwd) return;
       if (unlockBtn) {
         unlockBtn.disabled = true;
-        unlockBtn.innerHTML = `<svg class="icon icon-sm spin" aria-hidden="true"><use href="#i-refresh"/></svg> Unlocking…`;
+        unlockBtn.innerHTML = `${activityView.renderLoading({ compact: true })} Unlocking…`;
       }
       if (pwdInput) pwdInput.disabled = true;
       if (resultEl) resultEl.hidden = true;
@@ -20454,7 +20489,7 @@ function wireAutoRecovery(container) {
       }
       const origHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = `<svg class="icon icon-sm spin" aria-hidden="true"><use href="#i-refresh"/></svg> Recovering…`;
+      btn.innerHTML = `${activityView.renderLoading({ compact: true })} Recovering…`;
       try {
         const recoverBody = btn.dataset.recoverBody ? JSON.parse(btn.dataset.recoverBody) : {};
         const res = await api(`recovery/${encodeURIComponent(op)}`, { method: "POST", body: recoverBody });
@@ -20548,7 +20583,7 @@ function wireApiKeyForm(container) {
 
       if (saveBtn) {
         saveBtn.disabled = true;
-        saveBtn.innerHTML = `<svg class="icon icon-sm spin" aria-hidden="true"><use href="#i-refresh"/></svg> Saving…`;
+        saveBtn.innerHTML = `${activityView.renderLoading({ compact: true })} Saving…`;
       }
       if (valInput) valInput.disabled = true;
       if (providerSelect) providerSelect.disabled = true;
@@ -20607,7 +20642,7 @@ function wireGitAuthForm(container) {
       if (!token) return;
       if (saveBtn) {
         saveBtn.disabled = true;
-        saveBtn.innerHTML = `<svg class="icon icon-sm spin" aria-hidden="true"><use href="#i-refresh"/></svg> Saving…`;
+        saveBtn.innerHTML = `${activityView.renderLoading({ compact: true })} Saving…`;
       }
       if (userInput) userInput.disabled = true;
       if (tokenInput) tokenInput.disabled = true;
@@ -20690,14 +20725,9 @@ function wireRunGuidance(container) {
 }
 
 // The card is rebuilt whenever the run's progress changes; a section the person opened (Skipped models, a result's details) stays open.
-// A redraw builds new elements, and a CSS animation on a new element starts from its beginning: the sweeping bar under a running
-// job, the spinner and the orb would jump back every time the page refreshes. Every looping animation is locked to the page's
-// clock instead (start time 0), so a new copy is at the same point in its cycle the old one had reached and the swap can't be seen.
+// Use the shared animation clock after replacing progress markup so the indicator does not restart on every poll.
 function keepLoopsSmooth(root) {
-  if (!root || typeof root.getAnimations !== "function") return;
-  for (const animation of root.getAnimations({ subtree: true })) {
-    if (animation.effect?.getComputedTiming?.().iterations === Infinity) animation.startTime = 0;
-  }
+  globalThis.RunProgressView?.alignAnimations(root);
 }
 
 // True while the person has text selected inside `node`. Redrawing it then would clear the selection and close the Copy menu.
@@ -20747,6 +20777,16 @@ function refreshRunJob(r, container, targetJob, { every = 0 } = {}) {
 function updateRunStatus(r) {
   const container = $("#next-step");
   if (!container) return;
+  const progressView = globalThis.RunProgressView;
+  if (progressView) {
+    const connected = typeof runConnected !== "function" || runConnected();
+    const run = typeof presentingRun === "function" ? presentingRun(r) : r;
+    const key = progressView.runActivity(run, { connected });
+    const announcement = $("#run-activity-announcement");
+    const label = progressView.labelFor(key);
+    if (announcement && announcement.textContent !== label) announcement.textContent = label;
+    $("#run-timeline")?.toggleAttribute?.("data-activity-frozen", !progressView.animated(key));
+  }
   if (!r.running) {
     if (typeof setHeader === "function" && typeof runHeader === "function") {
       setHeader(runHeader(r));
@@ -20782,7 +20822,7 @@ function updateRunStatus(r) {
     }
     return;
   }
-  const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, runDiskSpaceHtml(r)]);
+  const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml(r)]);
   if (container.runStatusSignature !== signature && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
     container.runStatusSignature = signature;
   } else {
@@ -20934,15 +20974,16 @@ function runStepEvent(e) {
   return `<div class="run-step-event">${e.status === "running" ? `Asking ${esc(e.model)}` : `Asked ${esc(e.model)}`}${e.seconds != null ? ` · ${secondsText(e.seconds)}` : ""}</div>`;
 }
 
-function runStepHtml(step, open, lines, { entering = false, extending = false } = {}) {
+function runStepHtml(step, open, lines, { entering = false, extending = false, activity = "" } = {}) {
   const running = step.status === "running";
+  const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : step.status === "failed" ? "failed" : "";
   const icon = RUN_STEP_ICONS[step.kind] || "i-terminal";
   return `<li class="run-step is-${esc(step.status)}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${running ? ' aria-current="step"' : ""}>
-    <span class="run-step-icon" aria-hidden="true">${step.status === "failed" ? `<svg class="icon"><use href="#i-alert"/></svg>` : `<svg class="icon"><use href="#${icon}"/></svg>`}</span>
+    <span class="run-step-icon" aria-hidden="true"><svg class="icon"><use href="#${icon}"/></svg></span>
     <div class="run-step-main">
       <button type="button" class="run-step-head" data-step-toggle="${step.id}" aria-expanded="${open}" data-why="No output for this step."${step.lines ? "" : " disabled"}>
         <span class="run-step-title">${esc(step.title)}${step.of ? ` <span class="run-step-of">${esc(step.of)}</span>` : ""}${step.lines ? `<svg class="icon run-step-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>` : ""}</span>
-        <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${running ? runningMark : ""}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
+        <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${stepActivity ? activityView.renderStatus(stepActivity, esc) : ""}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
       </button>
       ${step.events.map(runStepEvent).join("")}
       ${running && !open ? (step.recent?.length > 1
@@ -20965,6 +21006,8 @@ function wireRunTimeline(id, { saved = false } = {}) {
   const draw = () => {
     if (!data) return;
     const steps = data.steps || [];
+    const live = state.runs?.find((r) => r.id === id);
+    const activity = activityView.runActivity(presentingRun(live), { connected: runConnected() });
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const prevScroll = new Map();
     box.querySelectorAll(".run-step[data-step] .run-step-output").forEach((pre) => {
@@ -20977,7 +21020,7 @@ function wireRunTimeline(id, { saved = false } = {}) {
         const next = steps[idx + 1];
         const entering = enteringIds.has(s.id);
         const extending = Boolean(next && enteringIds.has(next.id) && !entering);
-        return runStepHtml(s, open.has(s.id), outputs.get(s.id), { entering, extending });
+        return runStepHtml(s, open.has(s.id), outputs.get(s.id), { entering, extending, activity });
       }).join("")}</ol>`
       : `<div class="empty">${data.running ? "Starting…" : "This run printed nothing."}</div>`;
     box.querySelectorAll(".run-step[data-step] .run-step-output").forEach((pre) => {
@@ -20990,6 +21033,7 @@ function wireRunTimeline(id, { saved = false } = {}) {
         pre.scrollTop = savedPos.top;
       }
     });
+    keepLoopsSmooth(box);
     for (const s of steps) seenSteps.add(s.id);
     initialized = true;
     if (data.running && nearBottom) box.scrollTop = box.scrollHeight;
@@ -21000,11 +21044,17 @@ function wireRunTimeline(id, { saved = false } = {}) {
   };
   const refresh = async () => {
     if (stopped) return;
+    if (document.hidden && data?.running && !saved) {
+      timer = setTimeout(refresh, 2000);
+      return;
+    }
     try { data = await api(`runs/${encodeURIComponent(id)}/timeline`); }
     catch (e) {
       if (!data) box.innerHTML = `<div class="notice">${e.status === 404 ? "The step-by-step view needs a newer Orchestrator on this computer. The Terminal tab has the full output." : esc(Errors.explain(e.message))}</div>`;
+      if (data?.running && !saved && !stopped) timer = setTimeout(refresh, 2000);
       return;
     }
+    if (stopped) return;
     if (!autoOpened && !data.running) { // a failed run opens the step it failed in and any step that logged errors
       autoOpened = true;
       const steps = data.steps || [];
@@ -21015,7 +21065,7 @@ function wireRunTimeline(id, { saved = false } = {}) {
     const live = (data.steps || []).filter((s) => open.has(s.id) && (s.status === "running" || !outputs.has(s.id)));
     await Promise.all(live.map((s) => loadLines(s.id)));
     draw();
-    if (data.running && !saved) timer = setTimeout(refresh, 2000);
+    if (data.running && !saved && !stopped) timer = setTimeout(refresh, 2000);
   };
   box.addEventListener("click", async (e) => {
     const head = e.target.closest("[data-step-toggle]");
@@ -21077,6 +21127,7 @@ pages.run = async ([id]) => {
   return {
     ...runHeader(run, family),
     html: `
+      <div id="run-activity-announcement" class="sr-only" role="status"></div>
       <div id="next-step">${runStatus(run, vc, jobData)}</div>
       <div id="run-plan-review"></div>
       <div class="run-stream">
@@ -21086,7 +21137,7 @@ pages.run = async ([id]) => {
             <button type="button" role="tab" aria-selected="false" data-run-tab="terminal"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg>Terminal</button>
           </div>
         </div>
-        <section class="run-timeline" id="run-timeline" aria-label="Steps" aria-live="polite"></section>
+        <section class="run-timeline" id="run-timeline" aria-label="Steps"></section>
         <div class="term-wrap" id="term-wrap" hidden>
           <div class="term" id="term"></div>
           <div class="keybar" id="keybar" aria-label="Terminal keys" ${run.running ? "" : "hidden"}>${KEYS.map(([label], i) => `<button class="btn small" data-key="${i}">${esc(label)}</button>`).join("")}</div>
@@ -22016,6 +22067,7 @@ async function tick() {
 window.addEventListener("hashchange", route);
 trackFirstUseAndSession();
 document.addEventListener("visibilitychange", () => {
+  document.documentElement.toggleAttribute("data-activity-hidden", document.hidden);
   if (document.hidden) return;
   setupFetched = 0;
   tick().catch(() => {}); // retry on the next poll if the connection is unavailable

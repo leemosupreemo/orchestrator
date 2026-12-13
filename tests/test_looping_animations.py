@@ -1,4 +1,4 @@
-"""A live refresh redraws the page, and a CSS animation on a new element restarts: the running job's sweeping bar, the spinner and
+"""A live refresh redraws the page, and a CSS animation on a new element restarts: the progress bar, the spinner and
 the orb jumped back to the start every few seconds. Looping animations are locked to the page clock after each redraw."""
 import json
 import subprocess
@@ -12,7 +12,7 @@ class LoopingAnimationTests(unittest.TestCase):
     def test_only_looping_animations_are_locked_to_the_page_clock(self):
         start = APP.index("function keepLoopsSmooth(")
         src = APP[start:APP.index("// True while the person has text selected", start)]
-        script = src + """
+        script = "require(process.argv[1]);\n" + src + """
 const make = (iterations) => ({ startTime: null, effect: { getComputedTiming: () => ({ iterations }) } });
 const sweep = make(Infinity), spin = make(Infinity), reveal = make(1), bare = { startTime: null };
 let asked;
@@ -21,7 +21,7 @@ keepLoopsSmooth(root);
 keepLoopsSmooth(null); keepLoopsSmooth({});  // a page or browser without the API is left alone
 console.log(JSON.stringify({ sweep: sweep.startTime, spin: spin.startTime, reveal: reveal.startTime, bare: bare.startTime, asked }));
 """
-        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", script, str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/run-progress.js")], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
                          {"sweep": 0, "spin": 0, "reveal": None, "bare": None, "asked": {"subtree": True}},

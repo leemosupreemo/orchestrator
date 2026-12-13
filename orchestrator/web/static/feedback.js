@@ -341,7 +341,7 @@
               ${ready ? "" : "disabled"}
               ${ready ? "" : `title="${hasText ? "Enter a valid contact email to be eligible for the prize." : "Write something in the field above before sending."}"`}
             >
-              ${submitting ? '<span class="feedback-btn-spinner" aria-hidden="true"></span>' : '<svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>'}
+              ${submitting ? root.RunProgressView?.renderLoading({ compact: true }) || "" : '<svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>'}
               <span>${submitting ? "Sending…" : isSupport ? "Send message" : "Send feedback"}</span>
             </button>
             <button type="button" class="btn ghost" id="feedback-modal-cancel">Cancel</button>

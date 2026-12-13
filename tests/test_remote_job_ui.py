@@ -149,7 +149,7 @@ class OneJobPageTests(unittest.TestCase):
 
     def test_it_renders_the_job_page_and_adds_the_notice_to_it(self):
         page = self.page()
-        self.assertIn("pages.job([jobId], null, { asRemote: true })", page)
+        self.assertIn("pages.job([jobId], null, { asRemote: true, remoteReachable:", page)
         self.assertIn("RemoteJob.bannerHtml(", page)
         self.assertIn("jobPage.html", page)
         self.assertIn("jobPage.after?.()", page)

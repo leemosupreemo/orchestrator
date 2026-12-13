@@ -73,7 +73,7 @@
       : `<button type="button" class="btn primary" data-remote-continue>Continue on this computer</button>`;
     return `<section class="remote-notice notice ${view.connection.tone === "warn" ? "warn" : ""}" role="status" aria-label="Where this job is kept">
       <div class="remote-notice-main">
-        <strong>${esc(view.connection.text)}</strong>
+        <strong>${view.connection.tone === "warn" ? root.RunProgressView?.renderIcon("offline") || "" : ""}${esc(view.connection.text)}</strong>
         <span class="muted">${esc(view.sync.text)}</span>
         ${view.freshness.length ? `<span class="muted t-secondary remote-notice-fresh">${view.freshness.map(esc).join(" · ")}</span>` : ""}
       </div>

@@ -64,17 +64,31 @@ class StateTests(unittest.TestCase):
         states, _ = self.states(job(tasks, done=[0]), prereqs=[{"id": "F", "summary": "x", "requirement_ids": ["R-2"]}])
         self.assertEqual(states, ["complete"])
 
-    def test_with_no_wave_the_first_ready_task_is_the_one_being_worked_on(self):
+    def test_controller_progress_identifies_the_single_task_being_worked_on(self):
         pair = job([task(1, "A"), task(2, "B", depends_on=["A"])])
-        self.assertEqual(self.states(pair, [run("ctl")])[0], ["running", "waiting_task"])
+        progress = {"step_kind": "task", "step": 1}
+        self.assertEqual(self.states(pair, [{**run("ctl"), "progress": progress}])[0], ["running", "waiting_task"])
+        self.assertEqual(self.states(pair, [run("ctl")])[0], ["ready", "waiting_task"])
         self.assertEqual(self.states(pair)[0], ["ready", "waiting_task"])  # nothing running: nothing is claimed to be
         for status in ("planning", "verifying", "review-needed", "human-needed", "debugging"):
-            self.assertEqual(self.states({**pair, "status": status}, [run("ctl")])[0], ["ready", "waiting_task"], status)  # not building: no task is
+            self.assertEqual(self.states({**pair, "status": status}, [{**run("ctl"), "progress": progress}])[0], ["ready", "waiting_task"], status)  # not building: no task is
 
     def test_the_computers_working_on_the_job_are_named(self):
         _, out = self.states(job([task(1, "A", ["a"]), task(2, "B", ["b"])]),
                              [run("ctl", machine="Pro"), run("w", attempts={TID[1]: {"status": "running"}}, run_type="task", machine="Air")])
         self.assertEqual(out["summary"]["machines"], ["Air", "Pro"])
+
+    def test_parallel_attempts_keep_their_own_activity(self):
+        tasks = [task(i, f"Task {i}") for i in range(1, 5)]
+        runs = [
+            run("ctl", attempts={TID[1]: {"status": "running"}},
+                progress={"step_kind": "task", "step": 1, "step_through": 4}),
+            run("t1", run_type="task", attempts={TID[0]: {"status": "running"}}),
+            run("t2", run_type="task", status="waiting", attempts={TID[1]: {"status": "running"}}),
+            run("t3", run_type="task", attempts={TID[2]: {"status": "running"}}),
+            run("t4", run_type="task", status="queued", attempts={TID[3]: {"status": "queued"}}),
+        ]
+        self.assertEqual(self.states(job(tasks), runs)[0], ["running", "waiting", "running", "queued"])
 
     def test_a_task_that_states_a_requirement_the_job_does_not_have_is_a_problem_but_a_mention_is_not(self):
         tasks = [task(1, "Real", covers=["R-1"]), task(2, "Ghost", covers=["R-9"]), task(3, "Mentions AC-4 and R-8 in passing")]
@@ -123,7 +137,7 @@ class ServerAndPageTests(ServerTestCase):
         self.assertIn("tasks complete</strong>", APP)
         self.assertIn("data-task-progress", APP)
         self.assertIn("const taskStates = data.task_states", APP)
-        for text in ('"Queued"', "Waiting for ${esc(ts.waiting_on.join", "Waiting: ${esc(ts.waiting_on[0])}", "task-requirements"):
+        for text in ("activityView.taskActivity(ts", "Waiting for ${waitingOn.join", "task-requirements"):
             self.assertIn(text, APP)
         self.assertIn('queued: ["Queued", "neutral"]', APP)
 

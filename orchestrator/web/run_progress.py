@@ -344,6 +344,7 @@ class RunProgress:
                 "model": str(meta.get("model") or "").strip(),
                 "attempt": att,
                 "reason": detail,
+                **({"scheduled": True} if meta.get("scheduled") is True else {}),
             }
             if stage_id:
                 self._ensure_stage(stage_id, "retrying", label=label, detail=detail, attempt=att)
@@ -518,6 +519,8 @@ class RunProgress:
 
             start = re.search(r"Running LLM \(([^,)]+)(?:,\s*timeout=(\d+)s)?", line)
             if start:
+                if self.retry and self.retry.get("scheduled"):
+                    self.retry.pop("scheduled")
                 model = start[1].strip()
                 self.active.append(model)
                 self.calls.append({"model": model, "since": time.time(), "timeout": int(start[2]) if start[2] else 0})
@@ -620,17 +623,20 @@ class RunProgress:
             return max(0, min(99, round(((tests_passed + tests_failed) / tests_total) * 100)))
         return None
 
-    def snapshot(self, running: bool = True) -> dict:
+    def snapshot(self, running: bool = True, *, frozen: bool = False) -> dict:
         active = self.active if running else []
         now = time.time()
         calls = [{"model": c["model"], "age": int(now - c["since"]), "timeout": c["timeout"]} for c in self.calls] if running else []
-        percent = self._compute_percent(running)
+        percent = self._compute_percent(running or frozen)
+        if frozen:
+            percent = getattr(self, "_display_percent", percent)
+        self._display_percent = percent
         return {
             "calls": calls,
             "failed": list(self.failed),
             "stall": self.stall if running else 0,
             "percent": percent,
-            "indeterminate": bool(running and percent is None),
+            "indeterminate": bool(running and not frozen and percent is None),
             "retrying": bool(running and self.retrying),
             **({"retry": dict(self.retry)} if running and self.retry else {}),
             **({"stages": [dict(self.stages[sid]) for sid in self.stage_order if sid in self.stages]} if self.stage_order else {}),
