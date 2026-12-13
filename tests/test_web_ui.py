@@ -1112,6 +1112,35 @@ assert.match(arch, /Full review notes/);
 
 
 class ProjectTitleTests(unittest.TestCase):
+    def test_home_poll_waits_for_dropdowns_even_when_opened_during_fetch(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const code = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const start = code.indexOf('function homeDropdownInUse(');
+let open = false, focused = false, openDuringFetch = false, polls = 0, draws = 0;
+const document = {
+  hidden: false, activeElement: {matches: () => focused},
+  querySelector: (selector) => open && selector.includes('.home-health-inline[open]'),
+};
+const $ = () => null, view = {querySelector: () => null, contains: () => false};
+const routeToken = 0, projectSwitch = false, state = {project: {}};
+const current = {page: 'home', args: []}, LIVE = new Set(['home']);
+const refreshState = async () => { polls++; }, loadSetup = async () => {};
+const pages = {home: async () => { if (openDuringFetch) open = true; return {}; }};
+const signatureOf = () => 'changed', apply = () => { draws++; };
+const poll = eval(code.slice(start, code.indexOf('window.addEventListener("hashchange"', start)) + '\ntick');
+(async () => {
+  open = true; await poll(); assert.equal(draws, 0);
+  open = false; focused = true; await poll(); assert.equal(draws, 0);
+  focused = false; openDuringFetch = true; await poll(); assert.equal(draws, 0);
+  open = false; openDuringFetch = false; await poll(); assert.equal(draws, 1);
+  assert.equal(polls, 4);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        app = PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js"
+        result = subprocess.run(["node", "-e", script, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_home_names_the_project_without_a_second_switcher_and_branch_is_labelled(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         js, css, html = (static / "app.js").read_text(), (static / "style.css").read_text(), (static / "index.html").read_text()
@@ -10345,9 +10374,11 @@ assert.equal(g5.recoveryAction, "git-prune-worktrees");
 assert(g5.action.includes('data-recover="git-prune-worktrees"'));
 
 // 6. Disk space exhausted
+globalThis.state = { disk_low: false }; // The console has room, but the retry computer has not been checked.
 const g6 = runFailureGuidance({ exit_code: 1, error_summary: "fatal error: No space left on device while writing cache", job: "j1", action: "build" });
 assert.equal(g6.recoveryAction, "disk-space");
 assert(g6.action.includes('data-disk-space'));
+assert(g6.action.includes('Check disk space'));
 assert(!g6.action.includes('Rerun'));
 const diskPackage = runFailureGuidance({ exit_code: 1, error_summary: "OSError: [Errno 28] Write failed", action: "package_update", job: "j1" });
 assert.equal(diskPackage.recoveryAction, "disk-space");
@@ -10361,6 +10392,32 @@ assert.equal(g7.isApiKey, true);
 const g8 = runFailureGuidance({ exit_code: 1, error_summary: "To authenticate, run: gh auth login", job: "j1", action: "execute" });
 assert.equal(g8.isGhAuth, true);
 assert(g8.secondary.includes("gh auth login --web"));
+"""
+        result = subprocess.run(
+            ["node", "-e", script, str(PACKAGE_ROOT / "orchestrator/web/static/app.js")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_active_run_offers_disk_recovery_at_the_build_limit(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function runDiskSpaceHtml(');
+const esc = String;
+const limit = 15 * 1024 ** 3;
+const state = {disk_required_bytes: limit};
+const render = eval('(' + source.slice(start, source.indexOf('\n}', start) + 2) + ')');
+const run = {job: 'job-27', running: true};
+for (const [free, show] of [[limit + 1, false], [limit, true], [limit - 1, true], [0, true], [null, false]]) {
+  state.disk_free_bytes = free;
+  const html = render(run);
+  assert.match(html, /Space available/);
+  assert.equal(html.includes('Free up space'), show);
+  if (show) assert.match(html, /data-job="job-27"/);
+}
+state.disk_free_bytes = limit - 1;
+assert.doesNotMatch(render({...run, running: false}), /Free up space/);
 """
         result = subprocess.run(
             ["node", "-e", script, str(PACKAGE_ROOT / "orchestrator/web/static/app.js")],

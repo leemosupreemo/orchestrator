@@ -1735,7 +1735,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             if _disk_space.is_disk_error(error):
                 disk_blocker = {"kind": "disk_full", "title": "Low disk space", "detail": error}
                 remote_disk = root is not None and assigned_ssh_machine(root, job)
-                if root is not None and not remote_disk and blockers.is_cleared(disk_blocker, root):
+                if root is not None and not remote_disk and _disk_space.status(root, runtime_dir(root))["needed_bytes"] == 0:
                     return state("needs_you", "attention", "Blocker cleared",
                                  "Low disk space has been addressed. Resume carries on from where it stopped.", "resume", "Resume")
                 blocked = state("needs_you", "failed", "Low disk space", error, "resume", "Try again")

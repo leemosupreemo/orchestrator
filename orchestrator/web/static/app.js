@@ -1839,7 +1839,10 @@ async function refreshState({ opening = false, isCurrent = () => true, switching
     renderPackagesBadge();
     const viewerRole = state.you?.role || "owner";
     ConfigurationPages.applyRole(viewerRole, document);
-    if (configurationMenu) configurationMenu.innerHTML = ConfigurationPages.renderMenu(viewerRole);
+    if (configurationMenu && configurationMenu.dataset.viewerRole !== viewerRole) {
+      configurationMenu.innerHTML = ConfigurationPages.renderMenu(viewerRole);
+      configurationMenu.dataset.viewerRole = viewerRole;
+    }
     consecutiveAuthFailures = 0;
     pollFailures = 0;
     outageStartedAt = 0;
@@ -2161,9 +2164,14 @@ function renderProjectSelect(select) {
 function setMobileProjectTitle(name, kind) {
   const mobileTitle = $("#mobile-title");
   if (!mobileTitle) return;
-  mobileTitle.innerHTML = `<span class="project-title-switch"><span class="mobile-title-name">${esc(name || "")}</span>${kindPill(kind)}<span class="project-title-chevron" aria-hidden="true"></span>
+  const html = `<span class="project-title-switch"><span class="mobile-title-name">${esc(name || "")}</span>${kindPill(kind)}<span class="project-title-chevron" aria-hidden="true"></span>
     <select class="mobile-project-select" aria-label="Switch project"></select></span>`;
-  renderProjectSelect($(".mobile-project-select"));
+  // Keep the native picker mounted across polls, even while its options are populated.
+  if (mobileTitle.dataset.html !== html || !mobileTitle.querySelector(".mobile-project-select")) {
+    mobileTitle.innerHTML = html;
+    mobileTitle.dataset.html = html;
+  }
+  renderProjectSelect(mobileTitle.querySelector(".mobile-project-select"));
 }
 
 // The new project's view, straight away: its name in the headers and the page's shape while its data loads.
@@ -4112,11 +4120,27 @@ function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" 
   const subEl = $("#page-sub");
   subEl.innerHTML = sub;
   subEl.hidden = !sub;
-  $("#topbar-actions").innerHTML = actions;
+  setHeaderActions(actions);
   // A page's status control (Home's setup health) also sits at the right of the phone header, the very top of the screen.
   const end = $("#mobile-header-end");
   if (end) { end.innerHTML = status; end.toggleAttribute("aria-hidden", !status); }
   document.title = Notifications.tabTitle(`${title} · Orchestrator`, state.inbox_count || 0);
+}
+
+function setHeaderActions(actions) {
+  const bar = $("#topbar-actions");
+  // Polls can change the status without changing the controls. Keep those DOM nodes and their focus.
+  if (bar.renderedActions === actions) return;
+  const share = bar.querySelector("details[data-run-share]");
+  const focused = share?.contains(document.activeElement)
+    ? Array.from(share.querySelectorAll("summary, button")).indexOf(document.activeElement) : -1;
+  bar.innerHTML = actions;
+  bar.renderedActions = actions;
+  const nextShare = bar.querySelector("details[data-run-share]");
+  if (share && nextShare && share.dataset.runShare === nextShare.dataset.runShare) {
+    nextShare.open = share.open;
+    if (focused >= 0) nextShare.querySelectorAll("summary, button")[focused]?.focus({ preventScroll: true });
+  }
 }
 
 // ---------------------------------------------------------------- shared pieces
@@ -4365,7 +4389,7 @@ function elapsed(ts) {
 }
 
 // A running task: status, how long, its newest output line, and open/stop.
-function liveRunCard(r, { onJobPage = false } = {}) {
+function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {}) {
   const target = r.action === "plan_epic" && r.result_job ? r.result_job : r.job || r.result_job; // planning removes the epic's waiting job
   const isStopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
   const overlayHtml = isStopping
@@ -4398,7 +4422,7 @@ function liveRunCard(r, { onJobPage = false } = {}) {
       ${doing ? `<div class="live-run-doing">${esc(doing)}</div>` : ""}
     </a>
     <div class="row">
-      ${onJobPage ? "" : `<a class="btn small" href="#/runs/${encodeURIComponent(r.id)}">Details</a>`}
+      ${showDetails ? `<a class="btn small" href="#/runs/${encodeURIComponent(r.id)}">Details</a>` : ""}
       ${onJobPage || !target ? "" : `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Job</a>`}
       <button class="btn small danger" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button></div></div>`;
 }
@@ -4853,11 +4877,11 @@ async function openOllamaModelsModal() {
   }
 }
 
-async function openDiskSpace(jobId = "", machineName = "") {
+async function openDiskSpace(jobId = "", machineName = "", { running = false } = {}) {
   const query = new URLSearchParams();
   if (jobId) query.set("job", jobId);
   if (machineName) query.set("machine", machineName);
-  if (state.you?.role !== "member") query.set("caches", "1");
+  if (!running && state.you?.role !== "member") query.set("caches", "1");
   let outcome = "";
   let outcomeTone = "ok";
   const dlg = $("#dialog");
@@ -4900,7 +4924,7 @@ async function openDiskSpace(jobId = "", machineName = "") {
   };
   try {
     for (;;) {
-      const loader = showLoading(outcome ? "Rechecking disk space…" : "Checking disk space and caches…", "Checking…");
+      const loader = showLoading(outcome ? "Rechecking disk space…" : running ? "Checking disk space…" : "Checking disk space and caches…", "Checking…");
       let report;
       try {
         report = await api(`recovery/disk-space?${query}`, { signal: loader.signal });
@@ -4914,7 +4938,7 @@ async function openDiskSpace(jobId = "", machineName = "") {
       if (dlg && !dlg.open) return;
       if (report.remote_machine) {
         const msg = jobId
-          ? `This job ran on <strong>${esc(report.remote_machine)}</strong>.`
+          ? `This job is assigned to <strong>${esc(report.remote_machine)}</strong>. Disk space has not been verified there.`
           : `<strong>${esc(report.remote_machine)}</strong> is a remote computer.`;
         await formDialog("Free up disk space", `<p>${msg} Open Orchestrator on that computer or clear space in its system storage settings.</p>`, "Done", { compact: true, cancelLabel: "Close" });
         return;
@@ -4930,15 +4954,15 @@ async function openDiskSpace(jobId = "", machineName = "") {
             <span>${esc(cache.tool || "Xcode")} · ${esc(cache.name)}${cache.bytes === null ? "" : ` · ${esc(formatBytes(cache.bytes))}`}</span></label>`;
       const osTag = String(report.os || state?.project?.computer?.os || (typeof navigator !== "undefined" ? (navigator.userAgentData?.platform || navigator.platform || "") : "")).toLowerCase();
       const extraSpaceHint = osTag.includes("darwin") || osTag.includes("mac")
-        ? "To clear additional space (downloads, large files, and Trash), open macOS System Settings → General → Storage."
+        ? "To free space (downloads, large files, and Trash), open macOS System Settings → General → Storage."
         : osTag.includes("win")
           ? "To clear additional space (downloads, large files, and Recycle Bin), open Windows Settings → System → Storage."
           : osTag.includes("linux")
-            ? "To clear additional space (downloads, large files, and Trash), check your system's storage settings or Disk Usage Analyzer."
-            : "To clear additional space, remove unused downloads, large files, or empty the Trash on this computer.";
+            ? "To free space (downloads, large files, and Trash), check your system's storage settings or Disk Usage Analyzer."
+            : "To free space, remove unused downloads, large files, or empty the Trash on this computer.";
       const neededGb = (Math.ceil((report.needed_bytes / 1024 ** 3) * 10) / 10).toFixed(1).replace(/\.0$/, "");
       const body = `<div class="stack gap-12">
-        ${needsSpace ? `<p class="text-bad"><strong>Free at least ${esc(neededGb)} GB to continue.</strong></p>` : `<p><strong>Enough space is available to continue.</strong> (${esc(gb(report.free_bytes))} free)</p>`}
+        ${needsSpace ? `<p class="text-bad"><strong>Free at least ${esc(neededGb)} GB to continue.</strong></p>` : report.needed_bytes === 0 ? `<p><strong>Enough space is available to continue.</strong> (${esc(gb(report.free_bytes))} free)</p>` : "<p>Disk space could not be verified.</p>"}
         ${outcome ? `<div role="status" class="notice ${outcomeTone === "bad" ? "bad" : "ok"} wrap-anywhere">${esc(outcome)}</div>` : ""}
         ${verySafe.length ? `<fieldset class="field"><legend>Very safe to clean</legend>
           ${verySafe.map(renderCacheRow).join("")}
@@ -4946,7 +4970,7 @@ async function openDiskSpace(jobId = "", machineName = "") {
         ${usuallySafe.length ? `<fieldset class="field"><legend>Usually safe <span class="muted">(slower to rebuild)</span></legend>
           ${usuallySafe.map(renderCacheRow).join("")}
         </fieldset>` : ""}
-        ${!caches.length ? "<p>No removable temporary files (≥1 MB) found on the project volume.</p>" : ""}
+        ${running ? "<p>You can free space in system storage settings while the job runs. Build cache cleanup is available after active jobs finish.</p>" : !caches.length ? "<p>No removable temporary files (≥1 MB) found on the project volume.</p>" : ""}
         <p class="t-secondary">${esc(extraSpaceHint)}</p>
       </div>`;
       const answer = formDialog("Free up disk space", body, "Check again", { cancelLabel: "Close" });
@@ -4989,7 +5013,7 @@ document.addEventListener("click", (e) => {
   if (diskButton) {
     e.preventDefault();
     diskButton.disabled = true;
-    void openDiskSpace(diskButton.dataset.job, diskButton.dataset.machine).finally(() => { diskButton.disabled = false; });
+    void openDiskSpace(diskButton.dataset.job, diskButton.dataset.machine, { running: diskButton.hasAttribute("data-disk-running") }).finally(() => { diskButton.disabled = false; });
     return;
   }
   const attemptFix = e.target.closest?.("[data-attempt-fix]");
@@ -6198,7 +6222,7 @@ pages.home = async (_, query) => {
 
   const runningBanner = runningRuns.length
     ? `<section class="card mb-16"><div class="card-h"><h2>Running now</h2><span class="count">${runningRuns.length}</span></div>
-        <div class="list">${runningRuns.map(liveRunCard).join("")}</div></section>`
+        <div class="list">${runningRuns.map((run) => liveRunCard(run, { showDetails: false })).join("")}</div></section>`
     : "";
 
   const productComplete = Boolean(product?.sections?.length && product.sections.every((x) => x.filled));
@@ -18978,7 +19002,7 @@ function runHeader(r, family = null) {
     sub: runTaskSub ? `<span class="status-line"><span>${esc(runTaskSub)}</span></span>` : "",
     actions: rerunBtn
       + ((typeof state !== "undefined" && state.you?.role === "member") ? "" // logs are private to owners
-        : `<details class="more"><summary class="btn icon-only" aria-label="Share log" title="Copy or export log"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></summary><div class="more-menu">`
+        : `<details class="more" data-run-share="${esc(r.id)}"><summary class="btn icon-only" aria-label="Share log" title="Copy or export log"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></summary><div class="more-menu">`
           + `<button class="btn small" data-run-log="copy" data-path="${esc(log)}">Copy log</button>`
           + `<button class="btn small" data-run-log="export" data-path="${esc(log)}" data-name="${esc(r.title)}">Export log</button>`
           + `<button class="btn small" data-run-log="diagnostics" data-run-id="${esc(r.id)}" data-name="${esc(r.title)}">Export diagnostics (JSON)</button>`
@@ -19123,20 +19147,11 @@ function runFailureGuidance(r, recovery = null) {
   };
 
   if (/no space left on device|\benospc\b|\berrno 28\b|not enough (?:free )?(?:disk )?space|insufficient (?:free )?disk space|low disk space|\bdisk (?:is )?full\b|ran out of (?:free |disk )space|disk space exhausted/i.test(fullText)) {
-    if (typeof state !== "undefined" && state?.disk_low === false) {
-      return {
-        recoveryAction: "disk-space-cleared",
-        title: "Disk space is now available",
-        detail: "This earlier run stopped due to low disk space, but enough space is available now.",
-        action: targetJob ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "",
-        secondary: "",
-      };
-    }
     return {
       recoveryAction: "disk-space",
       title: "Low disk space",
-      detail: "You must free up space before running this job.",
-      action: `<button type="button" class="btn small primary" data-disk-space data-job="${esc(targetJob || "")}">Free up space</button>`,
+      detail: "This run stopped because it ran short of disk space. Check available space on the computer that will retry it.",
+      action: `<button type="button" class="btn small primary" data-disk-space data-job="${esc(targetJob || "")}">Check disk space</button>`,
       secondary: targetJob ? `<a class="btn small" href="#/jobs/${encodeURIComponent(targetJob)}">Back to job</a>` : "",
     };
   }
@@ -19687,6 +19702,18 @@ if (typeof document !== "undefined") document.addEventListener("change", (e) => 
   if (input) void changeJobSwitch(input);
 });
 
+function runDiskSpaceHtml(r) {
+  const disk = typeof state === "undefined" ? null : state;
+  const free = disk?.disk_free_bytes;
+  const required = disk?.disk_required_bytes;
+  const available = Number.isFinite(free) ? `${(free / (1024 ** 3)).toFixed(1)} GB` : "Unavailable";
+  const atLimit = Number.isFinite(free) && Number.isFinite(required) && free <= required;
+  const action = r.running && atLimit
+    ? `<button type="button" class="btn small" data-disk-space data-disk-running data-job="${esc(r.job || r.result_job || "")}">Free up space</button>`
+    : "";
+  return `<div><dt>Space available</dt><dd class="row wrap align-center gap-8"><span data-run-disk class="${atLimit ? "text-bad" : ""}">${esc(available)}</span>${action}</dd></div>`;
+}
+
 function runStatus(r, vc = null, jobData = null) {
   if (r.action === "console") {
     return `<div class="banner"><p>Console connection was stopped.</p></div>`;
@@ -20041,14 +20068,7 @@ function runStatus(r, vc = null, jobData = null) {
   const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
   const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
 
-  const freeBytes = typeof state !== "undefined" && typeof state?.disk_free_bytes === "number" && Number.isFinite(state.disk_free_bytes)
-    ? state.disk_free_bytes
-    : null;
-  const diskRelevant = Boolean(state?.disk_low)
-    || /disk space|no space left|enospc|gb free/i.test(`${r.result?.headline || ""} ${(r.result?.details || []).join(" ")} ${r.summary || ""}`);
-  const diskItem = freeBytes != null && diskRelevant
-    ? `<div><dt>Disk space</dt><dd data-run-disk class="${state?.disk_low ? "text-bad" : ""}">${esc((freeBytes / (1024 ** 3)).toFixed(1))} GB free</dd></div>`
-    : "";
+  const diskItem = runDiskSpaceHtml(r);
 
   return `<section class="banner ${tone} run-status" aria-label="Run status">
     <div class="run-status-heading" role="status" aria-live="polite">
@@ -20763,7 +20783,7 @@ function updateRunStatus(r) {
     }
     return;
   }
-  const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title]);
+  const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, runDiskSpaceHtml(r)]);
   if (container.runStatusSignature !== signature && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
     container.runStatusSignature = signature;
   } else {
@@ -21887,7 +21907,7 @@ async function route() {
     if (token !== routeToken) return;
     if (projectDownloads.pending()) return; // Keep download progress visible while real Home data loads.
     $("#page-sub").hidden = true;
-    $("#topbar-actions").innerHTML = "";
+    setHeaderActions("");
     $("#page-title").classList.add("skeleton-title");
     view.innerHTML = loadingSkeleton(r.page);
   }, 120);
@@ -21943,6 +21963,13 @@ async function route() {
   }
 }
 
+function homeDropdownInUse() {
+  return Boolean(
+    document.querySelector(".home-health-inline[open], .machine-picker:not([hidden]) .machine-picker-menu:not([hidden]), #configuration-context-menu:not([hidden])")
+    || document.activeElement?.matches("select.home-project-select, select.mobile-project-select, #project-select, #computer-select")
+  );
+}
+
 // Live pages refresh in place — but never under the user's hands.
 async function tick() {
   const token = routeToken;
@@ -21969,6 +21996,7 @@ async function tick() {
     $("#dialog")?.open
     || $("#preview-update-dialog")?.open
     || document.querySelector("details.more[open]")
+    || (current.page === "home" && homeDropdownInUse())
     || view.querySelector?.("details.diff-file[open], details.diffstat-details[open], details.raw[open]")
     || view.querySelector?.(".job-swipe-wrap.is-open, .job-swipe-wrap.is-swiping, .job-swipe-wrap.is-leaving")  // mid-swipe or archiving
     || (current.page !== "ux-review" && view.contains?.(document.activeElement) && document.activeElement?.matches?.("input, textarea, select"))

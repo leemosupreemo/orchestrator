@@ -23,6 +23,13 @@ class DiskSpaceTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertEqual(blockers.detect(reason)["kind"], "disk_full")
 
+    def test_build_preflight_reports_small_shortfalls_in_mib(self):
+        free = 15 * disk_space.GIB - 2 * disk_space.MIB - 1
+        with patch.object(disk_space.shutil, "disk_usage", return_value=type("Usage", (), {"free": free})):
+            message = disk_space.low_disk_message(Path("."))
+        self.assertIn("15.0 GiB free (rounded)", message)
+        self.assertIn("Free at least 3 MiB", message)
+
     def test_cleanup_only_removes_selected_generated_cache(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

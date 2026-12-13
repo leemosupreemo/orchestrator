@@ -53,9 +53,11 @@ def low_disk_message(root: Path, runtime: Path | None = None) -> str:
     report = status(root, runtime)
     if not report["needed_bytes"]:
         return ""
+    needed = report["needed_bytes"]
+    shortfall = f"{math.ceil(needed / MIB)} MiB" if needed < GIB else f"{math.ceil(needed / GIB)} GiB"
     return (f"Not enough disk space on this computer. {report['volume']} has "
-            f"{report['free_bytes'] / GIB:.1f} GB free. Builds need {report['required_bytes'] / GIB:g} GB. "
-            f"Free at least {math.ceil(report['needed_bytes'] / GIB)} GB.")
+            f"{report['free_bytes'] / GIB:.1f} GiB free (rounded). "
+            f"Builds need {report['required_bytes'] / GIB:g} GiB. Free at least {shortfall}.")
 
 
 def derived_data_root() -> Path:
