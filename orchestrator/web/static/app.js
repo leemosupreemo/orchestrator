@@ -13675,7 +13675,7 @@ pages.product = async (_, query) => {
     const designs = s.id === "look" ? [...s.body.matchAll(/\]\((designs\/[^)\s]+)\)/g)].map((m) => m[1]).filter((d) => DESIGN_IMAGE.test(d)) : [];
     // Filled sections are blue, ones still to write are yellow (blank sections show a placeholder in the body).
     return `<section class="card mb-16 prd-sec ${s.filled ? "is-filled" : "is-empty"}" id="sec-${s.id}"><div class="card-h"><h2>${esc(s.title)}</h2>
-        <button type="button" class="btn small" data-prd-edit="${s.id}">Edit</button></div>
+        <button type="button" class="btn small ghost icon-only" data-prd-edit="${s.id}" aria-label="${esc(`Edit ${s.title}`)}" title="Edit"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button></div>
       <div class="card-b stack" data-prd-body="${s.id}">
         ${s.filled ? `<div class="md" data-expandable="280">${Markdown.render(s.body)}</div>` : s.id === "look" ? `<p class="field-placeholder">${renderLookHint(s.hint)}</p>` : `<p class="field-placeholder">${esc(s.hint)}</p>`}
         ${designs.length ? `<div class="prd-designs">${designs.map((d) => `<figure class="prd-design"><img alt="${esc(d.replace("designs/", ""))}" data-auth-src="product/design/${esc(d.replace("designs/", ""))}"></figure>`).join("")}</div>` : ""}
