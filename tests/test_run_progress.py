@@ -558,7 +558,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'updateRunStatus', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -617,7 +617,7 @@ assert.doesNotMatch(fresh, /run-slow-hint|Skipped models/);  // nothing to say u
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, progress: {...run.progress, calls: [{model: 'm', age: 500, timeout: 600}]}}), /run-slow-hint/);
 const flagged = runStatus({...run, running: false, exit_code: 0, progress: {label: 'Reading the model\'s answer', models: ['gpt-5.4', 'claude-opus-4-7'], failed: [{model: 'gpt-5.4', reason: 'Not supported'}]},
   result: {headline: '4 test files added with 49 tests, not checked yet', details: ['Location: Tests/'], tone: 'warn', partial: true}});
-for (const part of ['Partially complete', '4 test files added with 49 tests', 'Location: Tests/', 'claude-opus-4-7']) assert(flagged.includes(part), part);
+for (const part of ['Interrupted', '4 test files added with 49 tests', 'Location: Tests/', 'claude-opus-4-7']) assert(flagged.includes(part), part);
 assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4/);  // not where it was, and not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
 assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
@@ -628,8 +628,8 @@ assert.doesNotMatch(planning, /Step .* of|undefined|NaN/);
 assert.match(runStatus({...run, running: false, exit_code: 1}), /banner failed/);
 assert.match(runStatus({...run, running: false, exit_code: 0}), /banner done/);
 const stoppedJobRun = runStatus({...run, job: 'job-1', action: 'execute', running: false, stopped: true});
-assert.match(stoppedJobRun, /Run was stopped/);
-assert.match(stoppedJobRun, /Resume/);
+assert.match(stoppedJobRun, /Run interrupted/);  // a stop nobody recorded as the person's is an interruption (runOutcome)
+assert.match(stoppedJobRun, /Checking where the job stands/);  // the run says what happened; what to do next is the job's, shown once it loads (runRecovery)
 assert.doesNotMatch(stoppedJobRun, /Open job/);
 const completedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 0, progress: {step: 5, total: 5, label: 'Coverage measurement complete'}});
 assert.match(completedCov, /pill done/);
@@ -715,7 +715,11 @@ assert.match(emptySuites, /data-action="add_tests"/); // one click on the Tests 
 
 let replacements = 0;
 const clock = {textContent: ''};
+globalThis.keepLoopsSmooth = () => {};  // (animations are tested on their own)
+globalThis.selectionInside = () => false;
+globalThis.refreshRunJob = () => {};  // reading where the job stands is the job page's data, tested with runRecovery
 const panel = {set innerHTML(value) { replacements++; this.html = value; },
+  querySelectorAll: () => [],
   querySelector: selector => selector === '[data-run-elapsed]' ? clock : {}};
 globalThis.$ = selector => selector === '#next-step' ? panel : {};
 updateRunStatus(run);
