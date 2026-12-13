@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ROOT, OUTPUT_DIR, PROMPTS_DIR, now_iso, read_json, write_json, write_text, run_shell, print_phase, StatusBar, analyze_debug_loop_convergence, get_job_test_summary, can_attempt_correction, start_correction_attempt
-from llm import run_llm, extract_json_block
+from llm import run_llm, extract_json_block, extract_json_object
 from model_router import ModelRole
 from reference_artifacts import reference_context
 from cloud_logs import CloudLogsError, is_log_ref, resolve_log_ref
@@ -539,7 +539,7 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
         if debug_thoughts:
             print(f"      - Debugger analysis: {debug_thoughts}")
 
-        plan = json.loads(json_output)
+        plan = extract_json_object(raw_output)
         job["debug_proposal"] = plan
         if isinstance(plan.get("targeted_tests"), list):
             job["targeted_tests"] = [str(t).strip() for t in plan["targeted_tests"] if str(t).strip()][:10]

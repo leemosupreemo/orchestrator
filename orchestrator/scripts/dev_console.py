@@ -33,6 +33,7 @@ from llm import SUPPORTED_MODELS, DEFAULT_FALLBACKS, run_llm, extract_json_block
 from model_router import ModelRole
 from model_registry import get_all_models, ModelTier
 from probe_machine import load_machines, probe_machine
+from orchestrator import integration_check
 from orchestrator.project_config import PACKAGE_ROOT, PROJECT_CONFIG
 
 from orchestrator import __version__
@@ -3741,6 +3742,11 @@ def archive_job(job: dict[str, Any], status: str = "completed"):
     print(f"      - Archiving job {job.get('job_id')}...")
     job["status"] = status
     job["completed_at"] = now_iso()
+    # What this job delivered, so a combined check can later confirm it reached the base (integration_check). The merge paths
+    # record it before deleting the branch; here, only a branch with commits of its own counts.
+    branch, base = job.get("branch"), job.get("base_branch") or PROJECT_CONFIG.base_branch
+    if status == "completed" and not job.get("delivered_commit") and branch and branch != base and integration_check.commits_beyond(ROOT, base, branch):
+        job["delivered_commit"] = integration_check.commit_of(ROOT, branch)
     
     job_path = Path(job["_path"])
     archive_path = ARCHIVE_DIR / job_path.name
@@ -4165,8 +4171,9 @@ def handle_merge_cleanup(job: dict[str, Any]):
 
     # 1. Mark draft PRs ready for review automatically so Merge & complete actually completes on GitHub
     try:
-        pr_view = subprocess.check_output(["gh", "pr", "view", str(pr_number), "--json", "isDraft"], cwd=str(ROOT)).decode("utf-8")
+        pr_view = subprocess.check_output(["gh", "pr", "view", str(pr_number), "--json", "isDraft,headRefOid"], cwd=str(ROOT)).decode("utf-8")
         is_draft = json.loads(pr_view).get("isDraft", False)
+        job["delivered_commit"] = json.loads(pr_view).get("headRefOid") or job.get("delivered_commit")
         if is_draft:
             print(f"      - Marking PR #{pr_number} ready for review...")
             ready_res = subprocess.run(["gh", "pr", "ready", str(pr_number)], cwd=str(ROOT), capture_output=True, text=True)
@@ -4181,6 +4188,8 @@ def handle_merge_cleanup(job: dict[str, Any]):
         print(f"      - Note: Could not verify PR draft status: {e}")
 
     # 2. Attempt Merge
+    if not job.get("delivered_commit") and (head := integration_check.commit_of(ROOT, branch)):
+        job["delivered_commit"] = head  # gh couldn't say: the local branch, read before the merge deletes it
     print(f"      - Merging PR #{pr_number}...")
     merge_res = subprocess.run(["gh", "pr", "merge", str(pr_number), "--merge", "--delete-branch"], cwd=str(ROOT))
 
@@ -4225,6 +4234,7 @@ def handle_local_merge(job: dict[str, Any]):
     """Merge & complete without a pull request (plain git): merge the job's branch into its base on this computer."""
     branch = job["branch"]
     base = job.get("base_branch") or PROJECT_CONFIG.base_branch
+    job["delivered_commit"] = integration_check.commit_of(ROOT, branch) or job.get("delivered_commit")  # before the branch is deleted
     if branch == base:  # the job worked on the base branch itself: nothing to merge
         archive_path = archive_job(job)
         print(f"\n✅ The changes are already on {base}. Archived to {archive_path.name}")

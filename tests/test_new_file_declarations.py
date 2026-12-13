@@ -82,6 +82,16 @@ class UndeclaredFilesStillFailTests(unittest.TestCase):
         plan = {"summary": "A game", "tasks": [task(title="Create the board", likely_files=["game/rules.py"])]}
         self.assertTrue(says_missing(gaps(plan), "game/rules.py"))
 
+    def test_prose_naming_a_file_in_one_directory_says_nothing_about_the_same_name_elsewhere(self):
+        def plan(text, *likely):
+            return {"summary": "A game", "tasks": [task(description=text, likely_files=list(likely), files=list(likely))]}
+        for text in ("Create frontend/config.py", "Create config.py", "Create backend/config.py.bak", "Create old/backend/config.py"):
+            self.assertTrue(says_missing(gaps(plan(text, "backend/config.py")), "backend/config.py"), text)
+        for text in ("Create backend/config.py", "Create `./backend/config.py`.", "create /backend/config.py, then use it"):
+            self.assertFalse(says_missing(gaps(plan(text, "backend/config.py")), "backend/config.py"), text)
+        self.assertTrue(says_missing(gaps(plan("Create frontend/config.py", "config.py")), "config.py"))  # the root file isn't that one
+        self.assertFalse(says_missing(gaps({"summary": "Introduce backend/config.py for settings", "tasks": [task(likely_files=["backend/config.py"])]}), "backend/config.py"))
+
     def test_a_stale_path_the_plan_edits_is_still_stale(self):
         spec = {"stale_references": [{"path": "game/gone.py", "reason": "missing", "replacements": ["game/old.py"], "inspected": False}]}
         plan = {"summary": "Fix it", "tasks": [task(title="Call it in game/gone.py", likely_files=["game/gone.py"])]}

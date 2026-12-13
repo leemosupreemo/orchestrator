@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from common import OUTPUT_DIR, PROMPTS_DIR, ROOT, read_json, write_text, print_phase, StatusBar, format_clarification_history, format_investigation_history
-from llm import run_llm, extract_json_block
+from llm import run_llm, extract_json_object
 from model_router import ModelRole, resolve_builder_model
 from run_build_and_tests import require_build_space, run_build_and_tests
 from reference_artifacts import reference_context
@@ -399,17 +399,23 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         _prof = profile_job(job.get("type", "feature"), brief)
         _is_ui = _ds.is_ui_job(ROOT, job=job, changed_files=likely_files)
         _complexity = "small" if _prof.complexity == SIMPLE else "high" if _prof.complexity == COMPLEX else None
-        output, actual_builder, session_id = run_llm(
-            resolve_builder_model(job), 
-            full_prompt, 
-            cwd=ROOT, 
-            timeout=1200, 
-            allowed_models=job.get("allowed_models"),
-            role=ModelRole.BUILDER,
-            job_type=job["type"], job_id=job.get("job_id"),
-            is_ui=_is_ui,
-            complexity=_complexity,
-        )
+        from common import fold_commits_since, head_position
+        head_before = head_position(ROOT)
+        try:
+            output, actual_builder, session_id = run_llm(
+                resolve_builder_model(job),
+                full_prompt,
+                cwd=ROOT,
+                timeout=1200,
+                allowed_models=job.get("allowed_models"),
+                role=ModelRole.BUILDER,
+                job_type=job["type"], job_id=job.get("job_id"),
+                is_ui=_is_ui,
+                complexity=_complexity,
+            )
+        finally:
+            if folded := fold_commits_since(head_before, ROOT):
+                print(f"      - The builder committed its own work ({folded} commit(s)); made it uncommitted again so it is checked and committed as usual.")
 
         if builder_check.writes_blocked(output) and not builder_check.changed(tree_before, builder_check.tree_fingerprint(ROOT)):
             # Its own report says the AI tool refused every write, and the working tree agrees. Building and testing now would only
@@ -437,8 +443,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
     import json
     parsed_output = {}
     try:
-        json_output = extract_json_block(output)
-        parsed_output = json.loads(json_output)
+        parsed_output = extract_json_object(output)
         
         # Check for clarification needed from builder
         from common import classify_clarification
@@ -480,7 +485,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
     build_ok, test_ok = run_build_and_tests(job, summary_file, **assist_options)
     
     # Return parsed output dictionary so callers can inspect what was built
-    final_parsed = parsed_output if isinstance(parsed_output, dict) else {}
+    final_parsed = parsed_output
     final_parsed["_test_execution"] = job.get("_test_execution") or {}
     final_parsed["_verified_case_ids"] = job.get("_verified_case_ids") or []
         

@@ -42,6 +42,31 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("these go back to planning instead of to another fix of the same code", prompt)
 
 
+class SayingThereIsNothingAndWhyTests(unittest.TestCase):
+    """A live tic-tac-toe run: an approving review wrote "None. The change stays inside the package..." under Architectural
+    problems, and the job was sent back to planning as if the approach were wrong."""
+
+    def parsed(self, section, heading="Architectural problems"):
+        return review_ready.parse_review_outcome(f"## {heading}\n{section}\n## Acceptance criteria\n- Play works: **Met** (web.py:1)\n## Verdict\nApprove")
+
+    def test_an_explanation_after_none_is_not_a_finding(self):
+        for section in ("None. The change stays inside the existing `wordgame` package, adds one module and leaves scoring "
+                        "untouched, reusing the single styling path (`web.py`) rather than adding a second one.",
+                        "- None: the page only calls the rules module.", "**None.**\n\nThe layering follows the approved design.\nNothing is duplicated.",
+                        "None (the change adds no subsystem).", "None — it reuses `apply_move`.", "N/A. A one-line change."):
+            for heading in ("Architectural problems", "Blockers"):
+                got = self.parsed(section, heading)
+                self.assertEqual((got["architectural"], got["has_blockers"], got["needs_changes"], got["approve"] if "approve" in got else True),
+                                 ([], False, False, True), section)
+
+    def test_something_reported_after_none_is_still_read(self):
+        for section in ("None, except that GameState duplicates LobbyStore (game.py:40).",
+                        "None. However, game.py:40 duplicates LobbyStore; extend it instead.",
+                        "None.\n- [A-1] Duplicates LobbyStore in GameState (game.py:40); extend LobbyStore instead.",
+                        "None of the rules live in game.py: web.py:40 duplicates them, so extend game.py instead."):
+            self.assertTrue(self.parsed(section)["architectural"], section)
+
+
 class ReviewComplexityConsequenceTests(unittest.TestCase):
     """The reviewer holds complexity to the same materiality policy as the plan review: an indicator alone is a concern,
     a demonstrated consequence (or a genuinely redundant implementation) is what triggers corrective work."""

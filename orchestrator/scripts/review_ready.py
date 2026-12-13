@@ -139,8 +139,26 @@ def _review_sections(text: str) -> dict[str, list[str]]:
     return found
 
 
+# "None." followed by why ("None. The change stays inside the package...") says there is nothing, like a bare "None". A turn in
+# that explanation ("None, but...", "None. However...") or a tagged finding means something is being reported after all.
+_NOTHING_BUT_WHY = re.compile(r"^\s*(?:[-*•]\s*)?[*_`]*(?:none|n/a)\b[*_`]*\s*(?:[.:;,(—–]|-\s)", re.I)
+_REPORTS_AFTER_ALL = re.compile(r"\[[A-Z]{1,3}-\d+\]|(?:^|[.;:,(—–]\s*)[*_`]*(?:but|however|except|although|though|apart from|other than|aside from)\b", re.I)
+_LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s")
+
+
 def _none(line: str) -> bool:
-    return re.sub(r"[\s.*`_-]+", "", line).lower() in ("", "none", "na", "n/a")
+    if re.sub(r"[\s.*`_-]+", "", line).lower() in ("", "none", "na", "n/a"):
+        return True
+    return bool(_NOTHING_BUT_WHY.match(line)) and not _REPORTS_AFTER_ALL.search(line)
+
+
+def _findings(lines: list[str]) -> list[str]:
+    """What a review section actually reports. A section that opens by saying there is nothing, and lists no items after,
+    reports nothing however long its explanation runs."""
+    body = [l.strip() for l in lines if l.strip()]
+    if body and _none(body[0]) and not any(_LIST_ITEM.match(l) or _REPORTS_AFTER_ALL.search(l) for l in body[1:]):
+        return []
+    return [l for l in body if not _none(l)]
 
 
 def _crit_norm(s: str) -> str:
@@ -169,7 +187,8 @@ def merge_reviews(reviews: list[str], expected: list[str | dict[str, Any]] | Non
         found = _review_sections(text)
         for key in merged:
             merged[key] += [f"{line.rstrip()} (section {n})" if key != "acceptance criteria" else line.rstrip()
-                            for line in found.get(key, []) if not _none(line)]
+                            for line in (found.get(key, []) if key == "acceptance criteria" else _findings(found.get(key, [])))
+                            if not _none(line)]
         verdict_text = " ".join(found.get("verdict", [])).lower()
         verdicts.append(next((v for v in VERDICT_ORDER if re.search(rf"\b{v}\b", verdict_text)), ""))
     settled = re.compile(r"\bmet\b", re.I)
@@ -268,7 +287,7 @@ def _extract_blocker_ids(
 
     for line in blockers_lines:
         clean = line.strip().lstrip("-*• ").strip()
-        if clean and re.sub(r"[\s.*`_-]+", "", clean).lower() not in ("", "none", "na", "n/a"):
+        if clean and not _none(clean):
             _add("B:" + stable_finding_key(clean))
     for arch in architectural:
         if arch:
@@ -369,11 +388,7 @@ def parse_review_outcome(
     text = str(review or "")
     sections = _review_sections(text)
 
-    raw_blockers_lines = [l.strip() for l in sections.get("blockers", []) if l.strip()]
-    nonempty_blockers = [
-        l for l in raw_blockers_lines
-        if re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
-    ]
+    nonempty_blockers = _findings(sections.get("blockers", []))
     blockers_lines: list[str] = []
     unsupported_blockers: list[str] = []
     demoted_stylistic: list[str] = []
@@ -390,10 +405,7 @@ def parse_review_outcome(
     has_blockers = bool(blockers_body)
 
     # Architectural problems: require material defect/standard violation grounded in artifacts; demote stylistic or route unsupported to verification.
-    raw_architectural = [
-        l.strip().lstrip("-*• ").strip() for l in sections.get("architectural problems", [])
-        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
-    ]
+    raw_architectural = [l.lstrip("-*• ").strip() for l in _findings(sections.get("architectural problems", []))]
     architectural: list[str] = []
     for arch in raw_architectural:
         mat = classify_finding_materiality(arch, observed_artifacts=observed_artifacts)
@@ -403,16 +415,9 @@ def parse_review_outcome(
             demoted_stylistic.append(arch)
         else:
             unsupported_blockers.append(arch)
-    non_blocking_findings = [
-        l.strip().lstrip("-*• ").strip()
-        for l in (sections.get("medium-risk concerns", []) + sections.get("non-blocking", []))
-        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
-    ]
-    optional_improvements = [
-        l.strip().lstrip("-*• ").strip()
-        for l in (sections.get("minor suggestions", []) + sections.get("optional improvements", []) + sections.get("suggestions", []))
-        if l.strip() and re.sub(r"[\s.*`_-]+", "", l).lower() not in ("", "none", "na", "n/a")
-    ] + demoted_stylistic
+    non_blocking_findings = [l.lstrip("-*• ").strip() for key in ("medium-risk concerns", "non-blocking") for l in _findings(sections.get(key, []))]
+    optional_improvements = [l.lstrip("-*• ").strip() for key in ("minor suggestions", "optional improvements", "suggestions")
+                             for l in _findings(sections.get(key, []))] + demoted_stylistic
 
     unmet_criteria = [
         l.strip()

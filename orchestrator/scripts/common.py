@@ -1505,6 +1505,31 @@ def _directory_marker(base: Path, rel: str) -> str:
     return f"submodule:{staged[1]}:{git('rev-parse', 'HEAD', cwd=base / rel)}"
 
 
+def head_position(root: Path | None = None) -> tuple[str, str]:
+    """(commit, branch) checked out at `root`; the branch is "HEAD" when detached. Empty strings when git can't say."""
+    out = []
+    for args in (["rev-parse", "--verify", "--quiet", "HEAD"], ["rev-parse", "--abbrev-ref", "HEAD"]):
+        res = subprocess.run(["git", *args], cwd=str(root or ROOT), capture_output=True, text=True)
+        out.append(res.stdout.strip() if res.returncode == 0 else "")
+    return out[0], out[1]
+
+
+def fold_commits_since(before: tuple[str, str], root: Path | None = None) -> int:
+    """Turn commits made since `before` (a `head_position`) back into uncommitted changes, keeping every file as it is, and
+    return how many there were. A builder that commits its own work leaves nothing to see or to commit per task. Only a plain
+    move forward on the same branch is undone: never after a branch switch or a rewrite, nor once a remote has the commits."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=str(root or ROOT), capture_output=True, text=True)
+    start, branch = before
+    now, current = head_position(root)
+    if not start or now == start or current != branch or git("merge-base", "--is-ancestor", start, now).returncode != 0:
+        return 0
+    if git("branch", "-r", "--contains", now).stdout.strip():
+        return 0
+    count = int(git("rev-list", "--count", f"{start}..{now}").stdout.strip() or 0)
+    return count if git("reset", "--soft", start).returncode == 0 else 0
+
+
 PROJECT_CONFIG_FILE = ".orchestrator/project.json"
 
 

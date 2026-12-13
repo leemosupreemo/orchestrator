@@ -228,6 +228,26 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(result[:2], (True, True))
         self.build.assert_called_once()
 
+    def test_a_builder_that_commits_its_own_work_leaves_it_to_be_checked(self):
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        start = git("rev-parse", "HEAD")
+
+        def commits_it(*args, **kwargs):
+            (self.root / "new_file.py").write_text("x")
+            git("add", "new_file.py")
+            git("commit", "-qm", "builder's own")
+            return '{"summary": "done"}', "model-x", "sess"
+
+        with patch.object(run_builder, "run_llm", side_effect=commits_it):
+            run_builder.run_builder(self.job_path)
+        self.assertEqual(git("rev-parse", "HEAD"), start)
+        self.assertIn("A  new_file.py", git("status", "--porcelain"))
+
+    def test_a_reply_holding_only_a_list_is_unreadable_not_a_crash(self):
+        self.llm_answer = 'I clicked cells [0,3,1,4,2] and X won.'
+        build_ok, test_ok, _summary, output = run_builder.run_builder(self.job_path)
+        self.assertEqual((build_ok, test_ok, output.get("summary")), (True, True, None))
+
     def test_resuming_does_not_reuse_a_summary_from_a_run_that_wrote_nothing(self):
         summary = self.out / "j" / "builder_summary.md"
         summary.parent.mkdir(parents=True)

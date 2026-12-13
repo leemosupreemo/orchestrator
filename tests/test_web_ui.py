@@ -3186,7 +3186,11 @@ class ReadApiTests(ServerTestCase):
         self.assertEqual((sorted(combine["branches"]), combine["result"], combine["stale"]), (["ai/one", "ai/two"], None, False))
         from orchestrator import integration_check as ic
         heads = ic.branch_heads(self.root, ["ai/one", "ai/two"])
-        ic.save_result(runtime, "feat", {"status": "pass", "base_head": run("rev-parse", "main"), "heads": heads, "merged": ["ai/one", "ai/two"]})
+        saved = {"status": "pass", "base_head": run("rev-parse", "main"), "heads": heads, "merged": ["ai/one", "ai/two"]}
+        ic.save_result(runtime, "feat", saved)  # saved before results listed their jobs: it can't show it covered them
+        _, data = self.request("GET", "/api/features")
+        self.assertTrue(next(f for f in data["features"] if f["id"] == "feat")["combine"]["stale"])
+        ic.save_result(runtime, "feat", {**saved, "jobs": ["20260922-comb-1", "20260922-comb-2"]})
         _, data = self.request("GET", "/api/features")
         self.assertFalse(next(f for f in data["features"] if f["id"] == "feat")["combine"]["stale"])
         run("checkout", "-q", "ai/one")

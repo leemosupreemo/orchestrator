@@ -51,6 +51,7 @@ EXTRA_JOB_FIELDS = (
     # what a job's outcome is worked out from (job_parts): parts, their evidence, and the person's decisions about them
     "subtask_job_ids", "replaces", "part_key", "outcome_base", "outcome_verification", "review_outcome", "completed_at",
     "waived", "parts_set_aside", "unplaced_parts", "merge_confirmed", "intake",
+    "delivered_commit",  # what a finished job delivered, for the combined check of its feature (integration_check)
     # related work that isn't part of the job (job_lineage.RELATIONS)
     "discovered_in", "follow_up_to", "supersedes",
     "intake_measures",  # how making it went (intake.measures)

@@ -7,13 +7,17 @@ a milestone's criteria are met, what could still be better is kept apart and nev
 """
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator import features, integration_check, milestones
 from tests.milestone_helpers import show
 from tests.test_web_ui import UI_HEADERS, ServerTestCase
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))  # dev_console imports its neighbours by name
 
 
 def check(runtime, feature_id, status="pass", at=1000.0, **extra):
@@ -131,7 +135,8 @@ class AnEpicOfSeveralJobsNeedsPositiveEvidenceTests(CompletionCase):
 
 
 class TheCombinationOfMergedJobsIsCheckedOnTheBaseTests(unittest.TestCase):
-    """Two jobs already merged leave no branches to combine; the check then builds and tests the base as it stands."""
+    """Jobs already merged leave no branches to combine; the check then builds and tests the base as it stands, and counts only
+    when every job of the epic can be shown to be in what was tested."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -139,34 +144,148 @@ class TheCombinationOfMergedJobsIsCheckedOnTheBaseTests(unittest.TestCase):
         self.repo = Path(self._tmp.name) / "repo"
         self.repo.mkdir()
         for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"]):
-            subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
-        (self.repo / "app.txt").write_text("ok")
-        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-q", "-m", "start"], cwd=self.repo, check=True, capture_output=True)
+            self.git(*args)
+        self.commit("app.txt", "start")
 
-    def verify(self, jobs, test="test -f app.txt", branches=()):
-        return integration_check.verify(self.repo, "main", list(branches), None, test, jobs=jobs)
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, message):
+        (self.repo / name).write_text("ok")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def job(self, jid, merge=False, message=None, delete=True, status="completed", record=True):
+        """A job with one commit on its own branch; `merge` merges it into main as Merge & complete does."""
+        branch = f"job/{jid}"
+        self.git("checkout", "-q", "-b", branch, "main")
+        head = self.commit(f"{jid}.txt", jid)
+        self.git("checkout", "-q", "main")
+        if merge:
+            self.git("merge", "-q", "--no-ff", "-m", message or f"Merge {branch}: {jid}", branch)
+            if delete:
+                self.git("branch", "-q", "-d", branch)
+        return {"id": jid, "branch": branch, "status": status, **({"delivered_commit": head} if record and merge else {})}
+
+    def verify(self, jobs, test="test -f app.txt"):
+        return integration_check.verify(self.repo, "main", integration_check.branches_of(jobs), None, test, jobs=jobs)
+
+    def missing(self, result):
+        return {m["job"]: m["why"] for m in result.get("unaccounted") or []}
 
     def test_with_merged_jobs_the_base_is_built_and_tested_and_that_is_evidence(self):
-        result = self.verify(jobs=2)
-        self.assertEqual(result["status"], "pass")
-        self.assertTrue(result["test"]["ran"])
+        result = self.verify([self.job("a", merge=True), self.job("b", merge=True)], test="test -f a.txt && test -f b.txt")
+        self.assertEqual((result["status"], result["jobs"]), ("pass", ["a", "b"]))
         self.assertTrue(integration_check.proves(result))
 
     def test_a_base_that_fails_its_tests_is_a_failure_not_a_pass(self):
-        result = self.verify(jobs=2, test="test -f missing.txt")
+        result = self.verify([self.job("a", merge=True), self.job("b", merge=True)], test="test -f missing.txt")
         self.assertEqual(result["status"], "test-failed")
         self.assertTrue(integration_check.blocking(result))
 
+    def test_a_job_that_was_never_built_is_not_passed_over(self):
+        result = self.verify([self.job("a", merge=True), {"id": "b", "branch": "job/b", "status": "planned"}])
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIn("hasn't been built", self.missing(result)["b"])
+        self.assertFalse(integration_check.proves(result))
+        self.assertFalse(integration_check.blocking(result))  # nothing was shown broken
+        self.assertIn("b: it hasn't been built", integration_check.why_not_proof(result))
+
+    def test_a_branch_with_nothing_committed_is_not_the_jobs_work(self):
+        self.git("branch", "job/b")
+        result = self.verify([self.job("a", merge=True), {"id": "b", "branch": "job/b", "status": "debugging"}])
+        self.assertIn("no committed changes", self.missing(result)["b"])
+
+    def test_a_branch_left_behind_by_a_finished_job_is_combined(self):
+        jobs = [self.job("a", merge=True), self.job("b")]  # b marked complete, never merged
+        result = self.verify(jobs, test="test -f a.txt && test -f b.txt")
+        self.assertEqual((result["status"], result["merged"]), ("pass", ["job/b"]))
+
+    def test_a_finished_job_whose_branch_is_gone_and_commit_never_reached_the_base_is_missing(self):
+        jobs = [self.job("a", merge=True), self.job("b")]
+        jobs[1]["delivered_commit"] = self.git("rev-parse", "job/b")  # merged on the server; this computer's main is behind
+        self.git("branch", "-q", "-D", "job/b")
+        result = self.verify(jobs)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIn("isn't in main", self.missing(result)["b"])
+        jobs[1].pop("delivered_commit")
+        self.assertIn("nothing shows its changes reached main", self.missing(self.verify(jobs))["b"])
+
+    def test_jobs_merged_before_commits_were_recorded_are_found_by_their_merge_commit(self):
+        local = self.job("a", merge=True, record=False)
+        pr = {**self.job("b", merge=True, record=False, message="Merge pull request #12 from me/job/b"), "pr_number": 12}
+        self.assertEqual(self.verify([local, pr])["status"], "pass")
+        other = {**pr, "pr_number": 1, "branch": "job/nope"}  # #1 is not #12
+        self.assertEqual(list(self.missing(self.verify([local, other]))), ["b"])
+
+    def test_a_job_added_after_the_check_makes_it_out_of_date(self):
+        result = self.verify([self.job("a", merge=True), self.job("b", merge=True)])
+        head = self.git("rev-parse", "main")
+        self.assertFalse(integration_check.is_stale(result, head, {}, ["a", "b"]))
+        self.assertTrue(integration_check.is_stale(result, head, {}, ["a", "b", "c"]))
+        self.assertTrue(integration_check.is_stale({k: v for k, v in result.items() if k != "jobs"}, head, {}, ["a", "b"]))
+
     def test_one_job_still_has_nothing_to_combine(self):
-        result = self.verify(jobs=1)
+        result = self.verify([self.job("a", merge=True)])
         self.assertEqual(result["status"], "nothing")
         self.assertFalse(integration_check.proves(result))
 
     def test_a_project_with_no_commands_passes_but_proves_nothing(self):
-        result = integration_check.verify(self.repo, "main", [], None, None, jobs=2)
+        result = self.verify([self.job("a", merge=True), self.job("b", merge=True)], test=None)
         self.assertEqual(result["status"], "pass")
         self.assertFalse(integration_check.proves(result))
+
+
+class AFinishedJobRecordsWhatItDeliveredTests(unittest.TestCase):
+    """Merge & complete deletes the branch, so the commit is recorded first; it is what a later combined check looks for."""
+
+    def setUp(self):
+        TheCombinationOfMergedJobsIsCheckedOnTheBaseTests.setUp(self)
+        import dev_console
+        self.dc = dev_console
+        self.done = self.repo.parent / "archive"
+        self.done.mkdir()
+        for name, value in (("ROOT", self.repo), ("ARCHIVE_DIR", self.done)):
+            patcher = patch.object(dev_console, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    git = TheCombinationOfMergedJobsIsCheckedOnTheBaseTests.git
+    commit = TheCombinationOfMergedJobsIsCheckedOnTheBaseTests.commit
+    job = TheCombinationOfMergedJobsIsCheckedOnTheBaseTests.job
+
+    def archived(self, fields):
+        path = self.repo.parent / f"{fields['job_id']}.json"
+        path.write_text(json.dumps(fields))
+        with patch("builtins.print"):
+            return json.loads(self.dc.archive_job({**fields, "_path": str(path)}).read_text())
+
+    def test_marking_a_job_complete_records_its_branchs_commit(self):
+        self.job("a")
+        saved = self.archived({"job_id": "a", "branch": "job/a", "base_branch": "main"})
+        self.assertEqual(saved["delivered_commit"], self.git("rev-parse", "job/a"))
+
+    def test_a_job_with_nothing_committed_records_nothing(self):
+        self.git("branch", "job/a")
+        self.assertNotIn("delivered_commit", self.archived({"job_id": "a", "branch": "job/a", "base_branch": "main"}))
+
+    def test_a_local_merge_records_the_commit_before_deleting_the_branch(self):
+        self.job("a")
+        head = self.git("rev-parse", "job/a")
+        path = self.repo.parent / "a.json"
+        job = {"job_id": "a", "branch": "job/a", "base_branch": "main", "_path": str(path)}
+        path.write_text("{}")
+        def merge(branch, base, message):
+            self.git("merge", "-q", "--no-ff", "-m", message, branch)
+            return True, "merged"
+        with patch.object(self.dc, "merge_branch_locally", merge), patch.object(self.dc, "is_ai_branch", return_value=True), \
+                patch.object(self.dc, "_back_to_menu"), patch("builtins.print"), \
+                patch("orchestrator.integrations_sync.notify_job_event"):
+            self.dc.handle_local_merge(job)
+        saved = json.loads((self.done / "a.json").read_text())
+        self.assertEqual(saved["delivered_commit"], head)
+        self.assertEqual(self.git("branch", "--list", "job/a"), "")
 
 
 class ABrokenCombinationReopensTests(CompletionCase):
@@ -311,10 +430,12 @@ class TheAppCanShowAndCheckTests(ServerTestCase):
         self.assertEqual(res.status, 400)
         self.assertIn("Nothing shows that this epic's 2 jobs work together", data["error"])
         head = ui.git(self.root, "rev-parse", "refs/heads/main")
-        integration_check.save_result(self.rt, self.lobby, {"at": 1.0, "status": "pass", "base_head": head, "heads": {}, "conflicts": [],
+        integration_check.save_result(self.rt, self.lobby, {"at": 1.0, "status": "pass", "base_head": head, "heads": {}, "conflicts": [], "jobs": ["copy-1", "copy-2"],
                                                             "build": {"ran": False}, "test": {"ran": True, "ok": True}})
         self.assertEqual(self.post(f"/api/features/{self.lobby}", {"status": "complete"})[0].status, 200)
         self.post(f"/api/features/{self.lobby}", {"status": "planned"})
+        integration_check.save_result(self.rt, self.lobby, {**integration_check.load_result(self.rt, self.lobby), "jobs": ["copy-1"]})
+        self.assertIn("out of date", self.post(f"/api/features/{self.lobby}", {"status": "complete"})[1]["error"])  # a job it never saw
         integration_check.save_result(self.rt, self.lobby, {"at": 2.0, "status": "pass", "base_head": "an-older-commit", "heads": {}, "conflicts": [],
                                                             "build": {"ran": False}, "test": {"ran": True, "ok": True}})      # the base moved since
         res, data = self.post(f"/api/features/{self.lobby}", {"status": "complete"})

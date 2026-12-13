@@ -2766,21 +2766,16 @@ def canonical_new_files(plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def _file_explicitly_declared_new(rel: str, plan: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
-    """Validate new-file declarations individually per path (one new file never excuses another)."""
-    rel_norm = rel.lstrip("/")
-    name_norm = Path(rel_norm).name
+    """Validate new-file declarations individually per path (one new file never excuses another). A declaration in prose, as older
+    plans made it, has to name the whole repo-relative path: "create frontend/config.py" says nothing about backend/config.py."""
+    rel_norm = re.sub(r"^(?:\./)+", "", rel).lstrip("/")
     if rel_norm in declared_new_files(plan, tasks):
         return True
     create_pat = re.compile(
-        rf"\b(?:create|new file|add file|introduce)\b[^\n]*?(?:{re.escape(rel_norm)}|{re.escape(name_norm)})",
-        re.I,
+        rf"(?i:\b(?:create|new file|add file|introduce)\b)[^\n]*?(?<![\w./-])(?:\./|/)?{re.escape(rel_norm)}(?![\w/-]|\.\w)"
     )
-    for t in tasks:
-        t_files = {str(p).strip().lstrip("/") for p in (t.get("files") or []) if isinstance(p, str)}
-        t_text = f"{t.get('title') or ''} {t.get('description') or ''}"
-        if (rel_norm in t_files or name_norm in t_text) and create_pat.search(t_text):
-            return True
-    return bool(create_pat.search(str(plan.get("summary") or "")))
+    texts = [f"{t.get('title') or ''} {t.get('description') or ''}" for t in tasks] + [str(plan.get("summary") or "")]
+    return any(create_pat.search(text) for text in texts)
 
 
 # A task that brings a new helper, component or abstraction into being, wherever it will live: new file or existing one.

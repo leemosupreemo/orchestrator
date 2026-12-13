@@ -2651,7 +2651,7 @@ def features_overview(root: Path) -> dict[str, Any]:
     rolled = feature_store.rollup(features, jobs + archived)
     base = read_json_file(runtime_dir(root) / "project.json").get("base_branch") or "main"
     for f in rolled:
-        f["combine"] = combine_view(root, jobs, {f["id"]}, f["id"], base)
+        f["combine"] = combine_view(root, jobs + archived, {f["id"]}, f["id"], base)
         f["mece"] = parallel_mece.evaluate_feature_coverage(f, raw_jobs)
     return {"features": rolled, "archived_jobs": archived, "overlaps": feature_store.overlaps(features, jobs, files),
             "unassigned": [j["id"] for j in jobs if not j.get("feature") and j["state"]["group"] != "done"]}
@@ -2678,14 +2678,13 @@ def milestones_overview(root: Path) -> dict[str, Any]:
 def combine_view(root: Path, jobs: list[dict[str, Any]], feature_ids: set[str], key: str, base: str) -> dict[str, Any]:
     """Do these features' open job branches work together (integration_check)? Their branches, the last check's result
     (stored under `key`: a feature's id, or the plan's), and whether a branch or the base has moved on since."""
-    branches = []
-    for j in jobs:
-        if j.get("feature") in feature_ids and j.get("branch") and j["status"] not in ("discarded", "archived") and j["branch"] not in branches:
-            branches.append(j["branch"])
+    mine = [j for j in jobs if j.get("feature") in feature_ids and j.get("status") != "discarded"]
+    branches = integration_check.branches_of(mine)
     result = integration_check.load_result(runtime_dir(root), key)
     base_head = git(root, "rev-parse", f"refs/heads/{base}")
+    ids = None if key == integration_check.PLAN_KEY else [j["id"] for j in mine]  # an epic's check must account for every job of it
     return {"branches": branches, "result": result,
-            "stale": integration_check.is_stale(result, base_head, integration_check.branch_heads(root, branches))}
+            "stale": integration_check.is_stale(result, base_head, integration_check.branch_heads(root, branches), ids)}
 
 
 def epics_overview(root: Path) -> dict[str, Any]:

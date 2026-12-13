@@ -91,6 +91,14 @@ for m in all_m:
 
 DEFAULT_FALLBACKS = get_prioritized_models()
 
+def extract_json_object(text: str) -> dict:
+    """The JSON object a model replied with. A reply holding only a list, a string or a number is unreadable, like broken JSON."""
+    parsed = json.loads(extract_json_block(text), strict=False)
+    if not isinstance(parsed, dict):
+        raise json.JSONDecodeError("The reply is not a JSON object", str(text)[:200], 0)
+    return parsed
+
+
 def extract_json_block(text: str) -> str:
     # Strip ANSI escape sequences (CSI, OSC, cursor controls) so they do not break JSON decoding
     text = re.sub(r'\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])|\^\[\[?[A-Za-z0-9_~]*', '', text).strip()
