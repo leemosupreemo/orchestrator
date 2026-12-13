@@ -1,4 +1,5 @@
 import tempfile
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -8,6 +9,23 @@ from orchestrator import blockers, disk_space
 
 
 class DiskSpaceTests(unittest.TestCase):
+    def test_xcode_window_does_not_block_cleanup_but_build_processes_do(self):
+        for tool in ("Xcode", "SwiftPM"):
+            for processes, busy in (
+                (["Xcode"], False),
+                (["Xcode", "xcodebuild"], True),
+                (["XCBBuildService"], True),
+                (["swift-frontend"], True),
+            ):
+                with self.subTest(tool=tool, processes=processes):
+                    def pgrep(args, **kwargs):
+                        self.assertEqual(args[:2], ["pgrep", "-x"])
+                        matched = any(re.fullmatch(args[2], process) for process in processes)
+                        return subprocess.CompletedProcess(args, 0 if matched else 1)
+
+                    with patch.object(disk_space.subprocess, "run", side_effect=pgrep):
+                        self.assertEqual(disk_space.tool_is_active(tool), busy)
+
     def test_builder_floor_uses_the_tightest_volume(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

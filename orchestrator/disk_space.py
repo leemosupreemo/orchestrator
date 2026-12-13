@@ -244,8 +244,9 @@ def clear_caches(root: Path, ids: list[str]) -> tuple[list[str], list[str]]:
 
 def tool_is_active(tool: str) -> bool:
     patterns = {
-        "Xcode": ("-x", "Xcode|xcodebuild|XCBBuildService|swift-build|swift-frontend"),
-        "SwiftPM": ("-x", "Xcode|xcodebuild|XCBBuildService|swift|swift-build|swift-test|swiftc|swift-frontend"),
+        # An open editor alone shouldn't block cleanup. Check the processes that build or compile.
+        "Xcode": ("-x", "xcodebuild|XCBBuildService|swift-build|swiftc|swift-frontend"),
+        "SwiftPM": ("-x", "xcodebuild|XCBBuildService|swift|swift-build|swift-test|swiftc|swift-frontend"),
         # Exclude Unity.Licensing.Client: Unity Hub/Editor leaves that license IPC daemon running
         # in the background indefinitely, and it does not use project/editor build caches.
         "Unity": ("-x", "Unity|UnityShaderCompiler|UnityPackageManager"),
