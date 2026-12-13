@@ -2191,7 +2191,7 @@ document.addEventListener("change", async (e) => {
     await projectDownloads.download(repo);
     return;
   }
-  await switchProject(val, location.hash.startsWith("#/product") ? "#/product" : "#/");
+  await switchProject(val, current.page === "ask-ai" ? "#/ask-ai" : location.hash.startsWith("#/product") ? "#/product" : "#/");
   if (!projectSwitch && state.project) e.target.value = state.project.root; // a switch that failed puts the picker back
 });
 
@@ -4439,7 +4439,6 @@ function runItem(r) {
 // kind. Each question is sent with the project as it is now (requirements, attached documents, notes, Git history, jobs),
 // so whichever model answers knows the same things. The conversation is saved with the project.
 const ASK_AI_TIER_KEY = "orchestrator_ask_ai_tier";
-let askAiRun = null; // the question being answered: { controller, task }
 
 function askAiTierButton(id, t, chosen) {
   const skipped = (t.skipped || []).map((x) => `${x.model}: ${x.reason}`).join("\n");
@@ -4484,32 +4483,25 @@ function askAiThread(dlg, messages) {
   log.scrollTop = log.scrollHeight;
 }
 
-async function openAskAi(opts = {}) {
-  let dlg = document.getElementById("ask-ai");
-  if (!dlg) {
-    dlg = document.createElement("dialog");
-    dlg.id = "ask-ai";
-    dlg.className = "ask-ai";
-    dlg.setAttribute("aria-label", "Ask AI");
-    document.body.append(dlg);
-    dlg.addEventListener("close", () => askAiRun?.controller.abort());
-    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }); // a click on the backdrop
-  }
-  dlg.innerHTML = `<div class="ask-ai-box">
-    <header class="ask-ai-head">
-      <span aria-hidden="true"></span>
-      <h2 class="ask-ai-project">${homeProjectTitle(state.project || { name: "Project" }).replace('class="home-project-select"', 'class="ask-ai-project-select"')}</h2>
-      <div class="ask-ai-head-actions">
-        <details class="more" data-ask-ai-export-menu hidden>
+let askAiEntry = null;
+function openAskAi(opts = {}) {
+  askAiEntry = opts;
+  if (current.page === "ask-ai") void route();
+  else location.hash = "#/ask-ai";
+}
+
+function askAiPage() {
+  const opts = askAiEntry || {};
+  askAiEntry = null;
+  const project = state.project || { name: "Project" };
+  const actions = `<details class="more" data-ask-ai-export-menu hidden>
           <summary class="btn small ghost icon-only" aria-label="Export chat" title="Export chat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg></summary>
           <div class="more-menu">
             <button type="button" class="btn small" data-ask-ai-export="copy">Copy chat</button>
             <button type="button" class="btn small" data-ask-ai-export="download">Export chat</button>
           </div>
-        </details>
-        <button type="button" class="dialog-close-btn" aria-label="Close" data-ask-ai-close>✕</button>
-      </div>
-    </header>
+        </details>`;
+  const html = `<section class="ask-ai-box" aria-label="Ask AI">
     <fieldset class="ask-ai-tiers" aria-label="Kind of AI"><legend class="sr-only">Kind of AI</legend><span class="muted">Loading…</span></fieldset>
     <div class="ask-ai-problems" aria-live="polite" hidden></div>
     <div class="ask-ai-check muted" aria-live="polite"></div>
@@ -4521,20 +4513,25 @@ async function openAskAi(opts = {}) {
         <button type="submit" class="btn primary ask-ai-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
       </div>
       <span class="muted t-secondary ask-ai-status">Enter to send · Shift+Enter for a new line</span>
-    </form></div>`;
-  if (!dlg.open) dlg.showModal();
-  // The same title dropdown as Home's: the project's name, opening the project list. Switching reloads this chat for the new project.
-  const projectSelect = dlg.querySelector(".ask-ai-project-select");
-  renderProjectSelect(projectSelect);
-  projectSelect.addEventListener("change", async () => {
-    const val = projectSelect.value;
-    if (val === "__manage__") { dlg.close(); projectDownloads.leave(); location.hash = "#/projects"; return; }
-    if (val.startsWith("github:")) { dlg.close(); await projectDownloads.download(val.slice("github:".length)); return; }
-    await switchProject(val, location.hash.startsWith("#/product") ? "#/product" : "#/");
-    if (state.project?.root === val) openAskAi(); // this project's own conversation
-    else if (state.project) projectSelect.value = state.project.root; // a switch that failed puts the picker back
-  });
-  const form = dlg.querySelector(".ask-ai-form");
+    </form></section>`;
+  return {
+    title: project.name,
+    titleHtml: homeProjectTitle(project),
+    actions,
+    html,
+    after: () => {
+      renderProjectSelect($(".home-project-select"));
+      void wireAskAi(view.querySelector(".ask-ai-box"), opts);
+    },
+  };
+}
+
+async function wireAskAi(chat, opts) {
+  let active = true;
+  let activeRun = null;
+  const listeners = new AbortController();
+  cleanup.push(() => { active = false; listeners.abort(); activeRun?.controller.abort(); });
+  const form = chat.querySelector(".ask-ai-form");
   const input = form.message;
   const send = form.querySelector('button[type="submit"]');
   // An up arrow sends and a square stops: only the icon and its accessible name change.
@@ -4544,35 +4541,37 @@ async function openAskAi(opts = {}) {
     send.title = stopping ? "Stop" : "Send";
     send.querySelector("use").setAttribute("href", stopping ? "#i-stop" : "#i-arrow-up");
   };
-  const status = dlg.querySelector(".ask-ai-status");
-  const errorBox = dlg.querySelector(".ask-ai-error");
-  const tiersBox = dlg.querySelector(".ask-ai-tiers");
-  const exportMenu = dlg.querySelector("[data-ask-ai-export-menu]");
+  const status = chat.querySelector(".ask-ai-status");
+  const errorBox = chat.querySelector(".ask-ai-error");
+  const tiersBox = chat.querySelector(".ask-ai-tiers");
+  const exportMenu = $("#topbar-actions").querySelector("[data-ask-ai-export-menu]");
+  if (exportMenu) { exportMenu.hidden = true; exportMenu.open = false; }
   let messages = [];
   const draw = () => {
-    askAiThread(dlg, messages);
+    askAiThread(chat, messages);
     if (exportMenu) exportMenu.hidden = !messages.length;
   };
-  input.focus();
 
   let data;
   try { data = await api("chat"); }
   catch (e) {
+    if (!active) return;
     tiersBox.innerHTML = "";
-    dlg.querySelector(".ask-ai-thread").innerHTML = `<div class="notice bad">${e.status === 404
+    chat.querySelector(".ask-ai-thread").innerHTML = `<div class="notice bad">${e.status === 404
       ? "Ask AI needs a newer Orchestrator on this computer. Update it, restart it, then try again."
       : esc(Errors.explain(e.message))}</div>`;
     input.disabled = send.disabled = true;
     return;
   }
+  if (!active) return;
   messages = data.messages || [];
   let saved = opts.tier || ""; try { saved = saved || localStorage.getItem(ASK_AI_TIER_KEY) || ""; } catch { /* no storage: use the default */ }
-  const checkBox = dlg.querySelector(".ask-ai-check");
+  const checkBox = chat.querySelector(".ask-ai-check");
   const drawTiers = (checking = false) => {
     const current = tiersBox.querySelector("input:checked")?.value || saved;
     const chosen = data.tiers[current]?.available ? current : data.tiers[data.default]?.available ? data.default : ["balanced", "free", "complex"].find((t) => data.tiers[t].available);
     tiersBox.innerHTML = `<legend class="sr-only">Kind of AI</legend>${["free", "balanced", "complex"].map((id) => askAiTierButton(id, data.tiers[id], chosen)).join("")}`;
-    const problemBox = dlg.querySelector(".ask-ai-problems");
+    const problemBox = chat.querySelector(".ask-ai-problems");
     problemBox.innerHTML = askAiProblemsHtml(data.problems);
     problemBox.hidden = !(data.problems || []).length;
     checkBox.innerHTML = askAiCheckLine(data, checking);
@@ -4592,7 +4591,7 @@ async function openAskAi(opts = {}) {
       data.tiers = result.tiers || data.tiers;
       data.problems = result.problems || data.problems;
     } catch (e) { if (e.status !== 404) toast(e.message, true); }
-    finally { checking = false; if (dlg.open) { drawTiers(); tierNote(); } }
+    finally { checking = false; if (active) { drawTiers(); tierNote(); } }
   };
   drawTiers();
   const tierNote = () => {
@@ -4609,13 +4608,13 @@ async function openAskAi(opts = {}) {
 
   const ask = async (question) => {
     const tier = tiersBox.querySelector("input:checked")?.value;
-    if (!question || !tier || askAiRun) return;
+    if (!question || !tier || activeRun || !active) return;
     if (errorBox) { errorBox.hidden = true; errorBox.textContent = ""; }
     const controller = new AbortController();
-    askAiRun = { controller };
+    const run = activeRun = { controller };
     messages = [...messages, { role: "user", text: question }];
     draw();
-    const log = dlg.querySelector(".ask-ai-thread");
+    const log = chat.querySelector(".ask-ai-thread");
     log.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant is-pending"><span class="chat-who">AI</span>
       <div class="chat-text"><span class="run-spin" aria-hidden="true"></span> <span class="ask-ai-stage">Asking ${esc(data.tiers[tier].model)}…</span></div></div>`);
     log.scrollTop = log.scrollHeight;
@@ -4623,7 +4622,8 @@ async function openAskAi(opts = {}) {
     sendMode(true);
     try {
       const started = await api("chat", { method: "POST", body: { message: question, tier } });
-      askAiRun.task = started.task;
+      run.task = started.task;
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       let streamText = "";
       const pendingMsg = log.querySelector(".chat-msg.assistant.is-pending");
       const tierLabel = { free: "Free", balanced: "Balanced", complex: "Complex" }[tier] || "";
@@ -4645,7 +4645,7 @@ async function openAskAi(opts = {}) {
         onChunk,
         onProgress: (r) => {
           if (!streamText) {
-            const stage = dlg.querySelector(".ask-ai-stage");
+            const stage = chat.querySelector(".ask-ai-stage");
             if (stage && r.stage) stage.textContent = `${r.detail || r.stage}${r.elapsed ? ` · ${clockTime(r.elapsed)}` : ""}`;
             if (r.stage === "Waiting for an answer" && r.detail?.endsWith(" is researching")) {
               const nextModel = r.detail.replace(/\s+is researching$/, "").trim();
@@ -4668,30 +4668,31 @@ async function openAskAi(opts = {}) {
         if (errorBox) { errorBox.textContent = msg; errorBox.hidden = false; }
         else toast(msg, true);
       }
-      else if (askAiRun?.task) api(`product/task/${encodeURIComponent(askAiRun.task)}/cancel`, { method: "POST", body: {} }).catch(() => {});
+      else if (run.task) api(`product/task/${encodeURIComponent(run.task)}/cancel`, { method: "POST", body: {} }).catch(() => {});
     } finally {
-      askAiRun = null;
+      activeRun = null;
       sendMode(false);
-      if (dlg.open) { draw(); input.focus(); }
-      // A model that just failed is left out from now on; one that answered is checked.
-      api("chat").then((fresh) => { if (dlg.open && fresh?.tiers) { data.tiers = fresh.tiers; data.problems = fresh.problems; drawTiers(); tierNote(); } }).catch(() => {});
+      if (active) {
+        draw(); input.focus();
+        // Recheck the model list after the answer.
+        api("chat").then((fresh) => { if (active && fresh?.tiers) { data.tiers = fresh.tiers; data.problems = fresh.problems; drawTiers(); tierNote(); } }).catch(() => {});
+      }
     }
   };
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (askAiRun) { askAiRun.controller.abort(); return; } // Send is Stop while waiting
+    if (activeRun) { activeRun.controller.abort(); return; } // Send is Stop while waiting
     ask(input.value.trim());
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
-  dlg.querySelector(".ask-ai-thread").addEventListener("click", (e) => {
+  chat.querySelector(".ask-ai-thread").addEventListener("click", (e) => {
     const starter = e.target.closest("[data-ask-ai-starter]");
     if (starter) ask(starter.textContent.trim());
   });
-  dlg.querySelector("[data-ask-ai-close]").addEventListener("click", () => dlg.close());
-  dlg.querySelectorAll("[data-ask-ai-export]").forEach((btn) => btn.addEventListener("click", async () => {
+  exportMenu?.querySelectorAll("[data-ask-ai-export]").forEach((btn) => btn.addEventListener("click", async () => {
     exportMenu?.removeAttribute("open");
     if (!messages.length) return;
     const projName = state.project?.name || "project";
@@ -4713,8 +4714,7 @@ async function openAskAi(opts = {}) {
       URL.revokeObjectURL(url);
       toast("Exported chat.");
     }
-  }));
-  dlg.addEventListener("click", (e) => { if (e.target.closest("[data-ask-ai-fix]")) dlg.close(); }); // the link then opens AI tools behind it
+  }, { signal: listeners.signal }));
   if (opts?.prompt) {
     if (tiersBox.querySelector("input:checked")?.value) void ask(opts.prompt);
     else input.value = opts.prompt;
@@ -5119,7 +5119,7 @@ document.addEventListener("change", (e) => {
 // Each page returns { title, sub, actions, html, after? }. Pages in LIVE are
 // re-rendered by the poll when their output changes.
 
-const pages = {};
+const pages = { "ask-ai": askAiPage };
 const LIVE = new Set(["home", "preview", "job", "activity", "git", "ux-review"]);
 
 async function createReleaseTag() {
@@ -8111,7 +8111,7 @@ if (typeof document !== "undefined") document.addEventListener("click", async (e
   el.disabled = true;
   try {
     const out = await api(`jobs/${encodeURIComponent(el.dataset.job)}/scope-answer`, { method: "POST", body: { scope: el.dataset.scopeAnswer } });
-    if (out.ask) { openAskAi({ prompt: out.ask }); location.hash = "#/"; return; }
+    if (out.ask) { openAskAi({ prompt: out.ask }); return; }
     if (out.run && out.scope !== "production") { toast(`Started a ${out.scope === "mockup" ? "Design" : "Tests"} job in its place`); location.hash = `#/runs/${encodeURIComponent(out.run.id)}`; return; }
     toast(out.run ? "Approved: it carries on" : "Its plan is ready for you to approve"); await route();
   } catch (err) { toast(err.message, true); el.disabled = false; }
@@ -21738,7 +21738,7 @@ function routeParent(r) {
   if (r.page === "delivery-setup") return "#/delivery";
   if (["connections", "projects"].includes(r.page)) return "#/config";
   if (r.page === "ux-review") return "#/checkup";
-  if (["git", "help", "readiness", "checkup", "devlogs", "setup"].includes(r.page)) return "#/";
+  if (["git", "help", "readiness", "checkup", "devlogs", "setup", "ask-ai"].includes(r.page)) return "#/";
   // A link into part of a top-level page ("Edit in Product" from Analytics, a section from Home) gets a Back to where it
   // came from (the navigation stack is updated before this runs).
   if (r.page === "product" && DEEP_LINK_KEYS.some((k) => r.query?.has(k))) return navStack.length > 1 ? navStack[navStack.length - 2] : "#/";

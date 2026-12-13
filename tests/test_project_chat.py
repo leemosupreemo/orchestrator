@@ -367,7 +367,7 @@ class PageTests(unittest.TestCase):
         line = app[app.index("function statusLine"):][:2000]
         self.assertIn('class="ask-ai-btn" data-ask-ai aria-label="Ask AI about this project"', line)
         self.assertIn('<symbol id="i-chat"', (self.STATIC / "index.html").read_text())
-        panel = app[app.index("async function openAskAi"):][:9000]
+        panel = app[app.index("async function wireAskAi"):][:9000]
         self.assertIn('name="ask-ai-tier"', app[app.index("function askAiTierButton"):][:600])
         for bit in ('api("chat")', "waitForTask(started", "Ask AI needs a newer Orchestrator on this computer",
                     "ASK_AI_TIER_KEY", "sendMode(true)", "streamTask(started"):  # Send becomes Stop while waiting

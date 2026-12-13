@@ -12,7 +12,7 @@ STATIC = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
 
 def ask_ai_source() -> str:
     app = (STATIC / "app.js").read_text()
-    return app[app.index("async function openAskAi("):]
+    return app[app.index("function openAskAi("):]
 
 
 class AskAiButtonMarkupTests(unittest.TestCase):
@@ -68,42 +68,22 @@ class AskAiButtonMarkupTests(unittest.TestCase):
         self.assertIn(".ask-ai-send.is-stop", css)
 
 
-class AskAiHeaderTests(unittest.TestCase):
-    """The top of the chat is the project's title dropdown, centred, like Home's: no "Ask AI" heading and no "About <project>" line."""
-
-    def header(self) -> str:
+class AskAiPageTests(unittest.TestCase):
+    def test_chat_uses_the_standard_page_header_and_keeps_export(self):
         source = ask_ai_source()
-        start = source.index('<header class="ask-ai-head">')
-        return source[start:source.index("</header>", start)]
+        page = source[source.index("function askAiPage("):source.index("async function wireAskAi(")]
+        self.assertIn('titleHtml: homeProjectTitle(project)', page)
+        self.assertIn('data-ask-ai-export="copy"', page)
+        self.assertIn('data-ask-ai-export="download"', page)
+        self.assertIn('<section class="ask-ai-box" aria-label="Ask AI">', page)
+        self.assertNotIn('showModal', page)
+        self.assertIn('const pages = { "ask-ai": askAiPage };', source)
 
-    def test_there_is_no_about_line_and_no_ask_ai_heading(self):
-        header = self.header()
-        self.assertNotIn("About ", header)
-        self.assertNotIn(">Ask AI<", header)
-
-    def test_the_header_holds_the_project_dropdown_between_an_empty_cell_and_the_buttons(self):
-        header = self.header()
-        self.assertIn("homeProjectTitle(", header)
-        self.assertLess(header.index('aria-hidden="true"></span>'), header.index("ask-ai-project"))
-        self.assertLess(header.index("ask-ai-project"), header.index("data-ask-ai-close"))
-
-    def test_the_dropdown_is_centred_by_a_three_column_header(self):
-        css = (STATIC / "style.css").read_text()
-        head = re.search(r"\.ask-ai-head \{([^}]*)\}", css).group(1)
-        self.assertIn("grid-template-columns: 1fr auto 1fr", head)
-        self.assertIn("justify-self: center", re.search(r"\.ask-ai-head h2 \{([^}]*)\}", css).group(1))
-
-    def test_the_dialog_still_has_a_name_for_screen_readers(self):
-        self.assertIn('dlg.setAttribute("aria-label", "Ask AI")', ask_ai_source() + (STATIC / "app.js").read_text())
-
-    def test_switching_project_in_the_chat_loads_that_projects_conversation(self):
-        source = ask_ai_source()
-        handler = source[source.index("projectSelect.addEventListener"):]
-        handler = handler[:handler.index("const form =")]
-        self.assertIn("switchProject(", handler)
-        self.assertIn("openAskAi()", handler)  # and not the previous project's thread
-        self.assertIn('"__manage__"', handler)
-        self.assertIn("github:", handler)
+    def test_chat_has_a_back_destination_and_project_switch_keeps_the_chat_route(self):
+        source = (STATIC / "app.js").read_text()
+        self.assertIn('"setup", "ask-ai"].includes(r.page)) return "#/"', source)
+        self.assertIn('current.page === "ask-ai" ? "#/ask-ai"', source)
+        self.assertIn('listeners.abort(); activeRun?.controller.abort();', source)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")

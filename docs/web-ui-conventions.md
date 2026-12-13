@@ -242,6 +242,8 @@ A computer's card in **Manage computers…** shows its name, one status, when it
 
 ## Canonical component patterns
 
+Ask AI uses the standard page header, Back link, and mobile bottom bar. The project picker stays in the header next to the chat export action, and the conversation scrolls above the composer.
+
 One pattern, one rendering helper, one behaviour. A new screen reuses these before it adds a variant, and a new variant needs a shown need (a state no existing pattern can express).
 
 | Pattern | Anatomy and rules | Rendered by |
