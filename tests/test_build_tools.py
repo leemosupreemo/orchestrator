@@ -413,7 +413,7 @@ console.log(JSON.stringify({{ startupHtml, homeHtml }}));
         html_js = (STATIC / "html.js").read_text(encoding="utf-8")
         dur_start = app_js.index("function runDuration(")
         dur_src = app_js[dur_start:app_js.index("function runFailureGuidance(", dur_start)]
-        rs_start = app_js.index("function runStatus(")
+        rs_start = app_js.index("function runDiskSpaceHtml(")
         rs_src = app_js[rs_start:app_js.index("function wireKeychainUnlock(", rs_start)]
         script = f"""
 {html_js}

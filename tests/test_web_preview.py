@@ -227,10 +227,10 @@ class ProjectKindTests(unittest.TestCase):
     def test_the_phone_header_name_switches_projects_like_the_sidebar(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         app, css = (static / "app.js").read_text(), (static / "style.css").read_text()
-        fn = app[app.index("function setMobileProjectTitle"):][:700]
+        fn = app[app.index("function setMobileProjectTitle"):].split("\n}\n", 1)[0]
         self.assertIn('class="mobile-project-select"', fn)
         self.assertIn('aria-label="Switch project"', fn)
-        self.assertIn('renderProjectSelect($(".mobile-project-select"))', fn)
+        self.assertIn('renderProjectSelect(mobileTitle.querySelector(".mobile-project-select"))', fn)
         self.assertIn(".mobile-project-select { position: absolute; inset: 0;", css)
 
     def test_the_tests_page_counts_suites_in_their_card_and_says_how_to_measure_coverage(self):
@@ -360,10 +360,11 @@ console.log(JSON.stringify([
         self.assertIn("syncDiskState(result);", disk_fn)
         self.assertIn('$("#dialog-cancel").textContent = "Close";', disk_fn)
         self.assertIn('formDialog("Free up disk space", body, "Check again", { cancelLabel: "Close" })', disk_fn)
-        self.assertIn("function liveRunCard(r, { onJobPage = false } = {})", source)
+        self.assertIn("function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {})", source)
         self.assertIn("job-hero-next-preview", source)
-        self.assertIn('recoveryAction: "disk-space-cleared"', source)
-        self.assertIn('title: "Disk space is now available"', source)
+        # Room on this computer says nothing about the one that retries, so an old disk failure still asks to check.
+        self.assertIn('recoveryAction: "disk-space",', source)
+        self.assertNotIn("disk-space-cleared", source)
 
     def test_low_disk_takes_priority_over_run_fix_on_job_page(self):
         import json as _json, subprocess as _sp

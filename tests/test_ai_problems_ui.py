@@ -26,8 +26,9 @@ class AskAiNoticeTests(unittest.TestCase):
         self.assertIn("data.problems = result.problems || data.problems;", APP)
         self.assertIn("data.problems = fresh.problems;", APP)
 
-    def test_following_the_link_closes_the_chat_so_ai_tools_is_what_you_see(self):
-        self.assertIn('e.target.closest("[data-ask-ai-fix]")) dlg.close()', APP)
+    def test_following_the_link_leaves_the_chat_page_for_ai_tools(self):
+        self.assertIn('<a href="#/config/ai" data-ask-ai-fix>', APP)
+        self.assertIn('const pages = { "ask-ai": askAiPage };', APP)  # a page, so no dialog stays on top
 
 
 class AiToolsPageTests(unittest.TestCase):

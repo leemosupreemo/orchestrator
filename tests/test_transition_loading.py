@@ -99,7 +99,7 @@ const render=deferred();context.LIVE=new Set(['home']);context.signingIn=false;
 context.current={page:'home',args:[],query:{},rendered:''};context.loadSetup=async()=>{};
 context.view.querySelector=()=>null;context.view.contains=()=>false;context.document.querySelector=()=>null;
 context.pages={home:()=>render.promise};context.signatureOf=r=>r.html;context.apply=r=>{view.innerHTML=r.html;};
-vm.runInContext(source.slice(source.indexOf('async function tick()'),source.indexOf('window.addEventListener("hashchange"')),context);
+vm.runInContext(source.slice(source.indexOf('function homeDropdownInUse()'),source.indexOf('window.addEventListener("hashchange"')),context);
 (async()=>{
  const poll=context.tick();await new Promise(setImmediate);
  const transition=TRANSITION;
@@ -110,7 +110,7 @@ vm.runInContext(source.slice(source.indexOf('async function tick()'),source.inde
 '''.replace("TRANSITION", json.dumps(transition)))
                 self.assertEqual(out, {"skeleton": True})
 
-    def test_launch_server_transitions_immediately_to_run_skeleton_and_restores_on_error(self):
+    def test_launch_server_transitions_immediately_to_run_status_and_restores_on_error(self):
         script = r'''
 const fs = require('fs'), vm = require('vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');
@@ -124,6 +124,7 @@ const context = {
   },
   location: { hash: '#/' },
   view,
+  esc: (s) => String(s ?? ''),
   cleanup: [() => {}],
   routeToken: 1,
   state: { actions: {}, runs: [] },
@@ -139,6 +140,8 @@ const context = {
   api: (path) => path === 'servers/job-test-readiness' ? Promise.resolve({ missing: [] }) : new Promise((resolve, reject) => { pendingApi = { resolve, reject }; }),
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), context);
+context.activityView = context.RunProgressView;
 const skelStart = source.indexOf('let runTransitioning = false;');
 const skelEnd = source.indexOf('function formDialog(', skelStart);
 vm.runInContext(source.slice(skelStart, skelEnd), context);
@@ -147,7 +150,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   const immediate = {
     page: context.document.body.dataset.page,
     loadingClass: classes.has('route-loading'),
-    skeleton: view.innerHTML.includes('data-kind="run"'),
+    starting: view.innerHTML.includes('data-activity-state="starting"'),
     header: headers[headers.length - 1]?.title,
     transitioning: vm.runInContext('runTransitioning', context),
   };
@@ -166,7 +169,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   await new Promise(setImmediate);
   const debugImmediate = {
     page: context.document.body.dataset.page,
-    skeleton: view.innerHTML.includes('data-kind="run"'),
+    starting: view.innerHTML.includes('data-orb-state="starting"'),
     header: headers[headers.length - 1]?.title,
   };
   await new Promise(setImmediate);
@@ -176,14 +179,15 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   console.log(JSON.stringify({ immediate, afterSuccess, routes: routes.length, errToast: toasts[0]?.m, debugImmediate, debugAfter }));
 })().catch((e) => { console.error(e); process.exitCode = 1; });
 '''
-        result = subprocess.run(["node", "-e", script, str(APP)], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(["node", "-e", script, str(APP), str(APP.with_name("run-progress.js"))],
+                                capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual(out, {
             "immediate": {
                 "page": "run",
                 "loadingClass": True,
-                "skeleton": True,
+                "starting": True,
                 "header": "Starting Game Server…",
                 "transitioning": True,
             },
@@ -192,7 +196,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
             "errToast": "Docker failed",
             "debugImmediate": {
                 "page": "run",
-                "skeleton": True,
+                "starting": True,
                 "header": "Starting fix…",
             },
             "debugAfter": {"hash": "#/runs/run-fix-99", "transitioning": False},

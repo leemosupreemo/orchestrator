@@ -305,7 +305,7 @@ console.log(JSON.stringify({{ rendered, short, twoSentencesOut: conciseReasonTex
         html_js = (STATIC / "html.js").read_text(encoding="utf-8")
         dur_start = app.index("function runDuration(")
         dur_src = app[dur_start:app.index("function runFailureGuidance(", dur_start)]
-        rs_start = app.index("function runStatus(")
+        rs_start = app.index("function runDiskSpaceHtml(")
         rs_src = app[rs_start:app.index("function wireKeychainUnlock(", rs_start)]
         script = f"""
 {html_js}

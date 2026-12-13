@@ -42,6 +42,7 @@ const listeners = {};
 const context = vm.createContext({
   Date, document: {
     hidden: false, activeElement: null,
+    documentElement: { toggleAttribute: () => {} },
     querySelector: () => null,
     addEventListener: (name, handler) => { listeners[name] = handler; },
   },
@@ -62,7 +63,7 @@ const context = vm.createContext({
 });
 vm.runInContext(source.slice(source.indexOf('let setupState ='), source.indexOf('function setupItem(')), context);
 // Analytics calls (trackWebEvent, trackFirstUseAndSession, ...) sit at the top level of this stretch; they are not under test.
-vm.runInContext(source.slice(source.indexOf('async function tick()'), source.indexOf('const connBtn =')).replace(/^track\w*\(.*\);?$/gm, ''), context);
+vm.runInContext(source.slice(source.indexOf('function homeDropdownInUse()'), source.indexOf('const connBtn =')).replace(/^track\w*\(.*\);?$/gm, ''), context);
 (async () => {
   if (process.argv[2] === 'pending') {
     const pending = vm.runInContext('tick()', context);

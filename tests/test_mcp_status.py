@@ -814,7 +814,7 @@ pages.job = async () => { throw new Error('Not found'); };  // no shared copy of
   const stoppingRuns = new Set();
   const nonAiActions = new Set(['update_local']);
   const runDuration = () => '1s';
-  const runStatusStart = code.indexOf('function runStatus(');
+  const runStatusStart = code.indexOf('function runDiskSpaceHtml(');
   const runStatusEnd = code.indexOf('function wireKeychainUnlock');
   eval(code.slice(runStatusStart, runStatusEnd));
   savePendingUpdateResume({ type: 'import-remote', job: remoteJob });
