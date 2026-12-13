@@ -115,9 +115,9 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - One `h1` (the header). It takes focus on navigation so screen readers announce the page.
 - Interactive targets are at least about 32px tall (44px on phones for primary controls).
 - It works at 390px: nothing overflows, and anything reachable on desktop is reachable from the
-  phone tab bar (Home, Product, New job, Activity, Projects) or the drawer behind the menu button, which holds
-  everything else. New job is the tab bar's centre button on phones and Home's header button on wider screens; there
-  is no floating button.
+  phone tab bar (Home, Product, Create, Activity, Tests) or the drawer behind the menu button. The bar floats above the
+  phone's safe area in a slightly translucent capsule, with an opaque surface when reduced transparency is requested.
+  Create is the centre tab on phones and Home's header button on wider screens.
 - Errors show what happened and what to do next (`errors.js`).
 - It is reachable from the command palette (`Cmd/Ctrl+K`): add it to `PALETTE_PAGES`.
 
@@ -182,6 +182,7 @@ Callout and hero containers (`.job-hero`, `.banner`, `.notice`) frame actionable
     2. **Below title to first content**: `--container-title-gap` (`12px` desktop / `10px` mobile) — consistent whether a container uses a separate header row (`.job-hero-head`, `.run-status-heading`, `.dialog-header`, `.project-card-header`) or an inline heading (`.job-hero-main > .job-hero-title`, `.card-b > h3`).
     3. **Between related sub-content items**: `--container-sub-gap` (`8px`).
     4. **Larger divides between distinct sections**: `--container-section-gap` (`16px` desktop / `12px` mobile) — used between sibling sections (`.view`, `.stack`, `.card-b.stack`, `#dialog-body.stack`) and around full-width section dividers (`.job-steer`, `.job-review-summary`, `.job-decide-routes`, `.run-status-details`, `.project-card-actions`, `.dialog-actions`, `.setup-group`, `.arch-change`).
+  - Rendered Markdown uses the same spacing tokens for headings and text blocks. List items have a small gap, and the first and last blocks sit flush with the content inset.
 - **Job lifecycle stepper & next step clarity**:
   - Every job detail page presents a 5-phase cyclical oval lifecycle stepper (`.job-stepper` / `.job-oval`): top arc `Plan → Build → Verify`, right curved connector down to bottom arc `Document → Decide`, a dashed left curved return arrow closing the loop back to `Plan`, and a clean, muted `Iteration #` hub (`.job-oval-center`, grey on every iteration) in the center (with step and cycle details in tooltips rather than sub-text or step icons).
   - Completed steps highlight green (`--ok` / `--ok-soft`), the current active step highlights yellow (`--warn` / `--warn-soft`), blocked or failed steps highlight red (`--bad` / `--bad-soft`), and upcoming steps remain muted. Subsequent fix/re-plan cycles partially reset downstream steps, and iteration **Version history** (with `Undo last iteration` and assumed defaults: only real guesses, `product_hypothesis` or `default_assumption`, one row each with a `#i-pencil` button that adds the change to the steer box, reopening an archived job first, or says why it can't) folds along the bottom of `.job-stepper`. `Document` is auto-skipped on `quick-fix`, `bug-fix`, `bug-investigate`, `coverage`, `test-audit`, and `tests-only` jobs unless docs changed.

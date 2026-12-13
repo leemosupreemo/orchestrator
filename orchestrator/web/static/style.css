@@ -60,6 +60,7 @@
   --r-md: 8px;
   --r-lg: 12px;
   --r-pill: 999px;
+  --tabbar-clearance: calc(88px + env(safe-area-inset-bottom));
   --radius: var(--r-lg);
   --clamp: 320px;
   /* Screen widths (media queries can't use variables): 760px phone layout, 480px small phones, 860px the product page header. */
@@ -1499,9 +1500,12 @@ dialog h2 {
   .mobile-header-end { display: flex; justify-content: flex-end; }
   .tabbar {
     display: grid; grid-template-columns: repeat(5, 1fr); align-items: stretch;
-    position: fixed; inset: auto 0 0 0; z-index: var(--z-sticky);
-    padding: var(--space-1) max(var(--space-1), env(safe-area-inset-right)) calc(var(--space-1) + env(safe-area-inset-bottom)) max(var(--space-1), env(safe-area-inset-left));
-    background: var(--panel); border-top: 1px solid var(--border);
+    position: fixed; z-index: var(--z-sticky);
+    inset: auto max(var(--space-3), env(safe-area-inset-right)) calc(var(--space-2) + env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+    max-width: 480px; margin-inline: auto; padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border); border-radius: var(--r-pill); box-shadow: var(--shadow-2);
+    background: var(--panel); background: color-mix(in srgb, var(--panel) 92%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   }
   .tabbar a {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-0);
@@ -1517,6 +1521,9 @@ dialog h2 {
   .tabbar .badge { position: absolute; top: 0; left: calc(50% + 6px); margin: 0; min-width: 18px; font-size: var(--type-tag); }
   .tabbar-new .icon { width: 32px; height: 32px; padding: var(--space-1); border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); stroke-width: 2.5; }
   .tabbar-new.active { color: var(--accent); }
+  @media (prefers-reduced-transparency: reduce) {
+    .tabbar { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
   .projects-actions { width: 100%; }
   .projects-actions > .btn { min-height: var(--control-lg); padding: var(--space-2) var(--space-2); font-size: var(--type-secondary); gap: var(--space-1); }
   .term { height: calc(100vh - 380px); min-height: 240px; }
@@ -3194,8 +3201,8 @@ dialog h2 {
 .setup-panel-b { overflow: auto; padding-bottom: var(--space-2); }
 .setup-panel-more { margin: var(--space-2) var(--space-4) 0; }
 @media (max-width: 760px) {
-  .setup-fab { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .setup-panel { left: 16px; right: 16px; bottom: calc(128px + env(safe-area-inset-bottom)); width: auto; }
+  .setup-fab { right: 16px; bottom: var(--tabbar-clearance); }
+  .setup-panel { left: 16px; right: 16px; bottom: calc(var(--tabbar-clearance) + 56px); width: auto; }
 }
 
 /* Configuration navigation and menu */
@@ -3891,13 +3898,16 @@ fieldset.field > legend { padding: 0; margin-bottom: var(--space-2); }
 /* Product documents */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .md { line-height: 1.6; overflow-wrap: anywhere; }
-.md h2, .md h3, .md h4 { margin: var(--space-5) 0 var(--space-2); }
-.md h2:first-child { margin-top: 0; }
-.md p { margin: 0 0 var(--space-3); }
-.md ul, .md ol { margin: 0 0 var(--space-3); padding-left: var(--space-6); }
-.md blockquote { margin: 0 0 var(--space-3); padding: var(--space-1) var(--space-3); border-left: 3px solid var(--border); color: var(--muted); }
+.md :where(h1, h2, h3, h4) { margin: var(--container-section-gap) 0 var(--container-sub-gap); }
+.md :where(p, ul, ol, pre, blockquote, table) { margin: 0 0 var(--container-title-gap); }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md ul, .md ol { padding-left: var(--space-6); }
+.md li + li { margin-top: var(--space-1); }
+.md blockquote { padding: var(--space-1) var(--space-3); border-left: 3px solid var(--border); color: var(--muted); }
+.md blockquote > :last-child { margin-bottom: 0; }
 .md pre { padding: var(--space-3) var(--space-3); background: var(--panel-2); border-radius: var(--r-md); overflow-x: auto; }
-.md table { border-collapse: collapse; margin: 0 0 var(--space-3); }
+.md table { border-collapse: collapse; }
 .md th, .md td { border: 1px solid var(--border); padding: var(--space-1) var(--space-3); text-align: left; }
 .md code { font-family: var(--mono); font-size: 0.9em; }
 #pd-text { font-family: var(--mono); font-size: var(--type-secondary); width: 100%; }
@@ -4480,7 +4490,7 @@ body[data-page="run"] .topbar-actions {
     min-height: 0;
     overflow: hidden;
     padding-top: calc(64px + env(safe-area-inset-top) + var(--space-2));
-    padding-bottom: calc(56px + env(safe-area-inset-bottom) + var(--space-2));
+    padding-bottom: var(--tabbar-clearance);
     padding-left: var(--space-3);
     padding-right: var(--space-3);
   }
