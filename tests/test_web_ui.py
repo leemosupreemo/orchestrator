@@ -1588,6 +1588,11 @@ process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(rel
         self.assertLess(html.index("Connect an existing installation"), html.index("Connect a remote Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
 
+    def test_account_text_boxes_name_their_type_so_the_app_styles_them(self):
+        source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "account.js").read_text()
+        untyped = [tag for tag in re.findall(r"<input\b[^\n]*", source) if 'type="' not in tag]
+        self.assertEqual(untyped, [])  # style.css styles input[type=text]; without the type the browser's own look shows
+
     def test_an_unreachable_computer_names_its_host_in_a_wrapping_address(self):
         endpoint = "https://very-long-generated-name-for-a-quick-tunnel.trycloudflare.com/x?token=secret"
         result = self.run_account_script(f"""

@@ -331,7 +331,7 @@
         <li>On that computer, run <code>orchestrator connect</code>. It shows a code.</li>
         <li>Enter the code here:
           <form class="row gap-12 account-code-form" data-account-form="code">
-            <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"
+            <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"
                    placeholder="ABCD-2345" aria-label="Code from orchestrator connect" value="${escapeHtml(pendingCodeValue ? formatCode(pendingCodeValue) : "")}" class="mono">
             <button type="submit" class="btn primary">Add computer</button>
           </form></li>
@@ -379,7 +379,7 @@
         <h2>Connect an existing installation</h2>
         <p class="muted">Already have Orchestrator? Run <code>orchestrator connect</code> on that Mac, then enter its code.</p>
         <form class="row gap-12 account-code-form" data-account-form="code">
-          <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
+          <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
           <button type="submit" class="btn">Connect Mac</button>
         </form>
       </section>
@@ -404,7 +404,7 @@
     return `<div class="account-steps">
         <p class="muted">For a Mac you reach over SSH, like a Mac mini in a closet. It needs automatic login for the user Orchestrator runs as.</p>
         <form class="row gap-12" data-account-form="enroll">
-          <input name="project" autocomplete="off" spellcheck="false" class="mono" aria-label="Project: a git URL or a folder on that Mac"
+          <input type="text" name="project" autocomplete="off" spellcheck="false" class="mono" aria-label="Project: a git URL or a folder on that Mac"
                  placeholder="git@github.com:you/app.git or ~/Projects/app">
           <button type="submit" class="btn">Make a command</button>
         </form>
