@@ -402,12 +402,14 @@
   function renderMacSetup(value, {remote = MAC_APP_RELEASED, local = null} = {}) {
     const release = macRelease(value);
     const install = escapeHtml(QUICK_INSTALL_COMMAND);
+    // With this Mac found, connecting it is the main thing to do; the other ways are about another one.
+    const [a, lead] = local ? ["another", ""] : ["a", " primary"];
     const command = `<div class="account-install-command">
           <code class="mono" data-cli-quick>${install}</code>
-          <button type="button" class="btn ${release ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button type="button" class="btn ${release || local ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
     const choices = `<section class="account-method">
-          <h2>Connect a Mac that has Orchestrator</h2>
+          <h2>Connect ${a} Mac that has Orchestrator</h2>
           <p class="muted">On that Mac, run <code class="mono">orchestrator connect</code>.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
@@ -415,9 +417,9 @@
           </form>
       </section>
       <section class="account-method">
-        <h2>Install Orchestrator on a Mac</h2>
+        <h2>Install Orchestrator on ${a} Mac</h2>
         <div class="stack" data-mac-downloads>${release ? `
-          <div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
+          <div class="row gap-12"><a class="btn${lead}" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
           <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
           ${command}`}</div>
@@ -427,12 +429,9 @@
         <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
         <div data-nearby-results aria-live="polite"></div>
       </div>`;
-    // Found on this Mac: that comes first, and the choices for any other computer wait behind one line.
     return `<div class="stack mac-setup">
-      ${local ? `${renderLocalMac(local)}
-      <details class="account-add" data-account-expansion="different"><summary>Connect a different computer</summary>
-        <div class="stack">${choices}</div>
-      </details>` : choices}
+      ${local ? renderLocalMac(local) : ""}
+      ${choices}
     </div>`;
   }
 

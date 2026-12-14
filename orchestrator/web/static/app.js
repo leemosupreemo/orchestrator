@@ -2717,7 +2717,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       const downloads = view.querySelector(".mac-setup [data-mac-downloads]");
       if (!downloads) return;
       const template = document.createElement("template");
-      template.innerHTML = Account.renderMacSetup(macRelease);
+      template.innerHTML = Account.renderMacSetup(macRelease, {local: view.querySelector(".account-local") ? localMac : null});
       downloads.replaceChildren(...template.content.querySelector("[data-mac-downloads]").childNodes);
       const install = view.querySelector(".mac-setup [data-cli-install]");
       if (install) install.textContent = template.content.querySelector("[data-cli-install]").textContent;

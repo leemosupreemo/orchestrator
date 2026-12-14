@@ -1604,7 +1604,11 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Connected to another account", out["other"])
         self.assertIn("Connect to this account", out["other"])
         self.assertIn("Mac &lt;1&gt;", out["other"])
-        self.assertLess(out["other"].index("connect-local"), out["other"].index("Connect a different computer"))
+        # This Mac first, then the ways to add another one, laid out flat with only this Mac's button leading.
+        self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", out["other"]),
+                         ["Mac &lt;1&gt;", "Connect another Mac that has Orchestrator", "Install Orchestrator on another Mac"])
+        self.assertNotIn("<summary>Connect", out["other"])
+        self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', out["other"])), 1)
         self.assertIn("Not connected", out["loose"])
         self.assertIn("Connect this Mac", out["loose"])
         self.assertIn("connect-local", out["beside"])

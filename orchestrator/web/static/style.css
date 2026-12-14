@@ -4260,7 +4260,7 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .account-method { display: flex; flex-direction: column; gap: var(--space-2); }
 .account-method h2 { margin: 0; font-size: var(--type-body); font-weight: var(--weight-semibold); }
 .account-method p { margin: 0; }
-.account-method + .account-method { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.account-method + .account-method, .account-local + .account-method { border-top: 1px solid var(--border); padding-top: var(--space-4); }
 .account-local { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; } /* this Mac, found */
 .account-local h2 { margin: 0; font-size: var(--type-body); font-weight: var(--weight-semibold); }
 .account-local p { margin: 0; }
