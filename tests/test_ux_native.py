@@ -69,7 +69,8 @@ class AndroidTests(unittest.TestCase):
         (shots, problem), _ = self.capture(FakeAdb(devices="List of devices attached\n"))
         self.assertEqual(shots, [])
         self.assertIn("No Android emulator or device is running", problem)
-        (shots, problem), _ = self.capture(FakeAdb(devices="List of devices attached\n"), cfg={"avd": "Pixel_8"}, popen=MagicMock())
+        with patch.object(native, "find_emulator", return_value=None):  # not one installed on this computer
+            (shots, problem), _ = self.capture(FakeAdb(devices="List of devices attached\n"), cfg={"avd": "Pixel_8"}, popen=MagicMock())
         self.assertIn("emulator program wasn't found", problem)  # no emulator binary next to the fake adb
         with tempfile.TemporaryDirectory() as tmp, patch.object(native, "find_adb", return_value=None):
             self.assertIn("adb wasn't found", native.capture_android(Path(tmp), self.CFG, Path(tmp), run=FakeAdb(), log=lambda _: None)[1])

@@ -89,6 +89,8 @@ class CandidateTests(unittest.TestCase):
         (self.owner / ".gitattributes").write_text("asset filter=lfs\n")
         (self.owner / "asset").write_text("version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 10\n")
         snapshot = candidate.create(self.owner, self.base, [".gitattributes", "asset"])
+        # The object was never uploaded, on purpose: an installed git-lfs would refuse the push before the checkout.
+        git(self.owner, "config", "core.hooksPath", "/dev/null")
         worktree = self.root / "attempt"
         with candidate.publish(self.owner, "origin", snapshot) as ref:
             with self.assertRaises(candidate.CandidateError):

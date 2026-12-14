@@ -62,7 +62,7 @@ def working_tree_revision() -> str:
     return head + ("+dirty" if head and git_out("status", "--porcelain", "--untracked-files=no").strip() else "")
 
 
-PREVIEW_START_TIMEOUT = 45.0
+PREVIEW_START_TIMEOUT = 120.0  # a server that dies is reported at once; a slow computer can take over a minute to start one
 
 
 def _project_json_data() -> dict:

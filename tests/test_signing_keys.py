@@ -33,9 +33,10 @@ class TempWorld(unittest.TestCase):
         self.root, self.remote_root = base / "project", base / "remote-project"
         for folder in (self.home, self.remote_home, self.root, self.remote_root):
             folder.mkdir()
-        patcher = patch.object(Path, "home", return_value=self.home)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # Both: "~" in a path expands from HOME, not from Path.home().
+        for patcher in (patch.object(Path, "home", return_value=self.home), patch.dict(os.environ, {"HOME": str(self.home)})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.remote = Machine("The Air", "air.local", str(self.remote_root))
         self.local = Machine("local")
         self.messages: list[str] = []
