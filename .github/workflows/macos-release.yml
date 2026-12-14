@@ -43,9 +43,10 @@ jobs:
           python-version: "3.12"
 
       - name: Test
+        timeout-minutes: 60  # a test waiting for input would otherwise hold the machine for hours
         run: |
           python3 -m compileall -q orchestrator tests
-          python3 -m unittest discover -s tests
+          python3 -m unittest discover -v -s tests  # -v: the log names the test that hangs
           swift test --package-path desktop/macos
 
       - name: Assemble the app
