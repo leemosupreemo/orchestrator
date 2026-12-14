@@ -259,5 +259,81 @@ class JsonRetryTests(unittest.TestCase):
         self.assertEqual(parsed["summary"], "Audit persistence and state")
 
 
+class FormatRepairTests(unittest.TestCase):
+    """A reply in the wrong format is reformatted, not rebuilt, and what it cost is recorded."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [patch.dict(os.environ, {"ORCHESTRATOR_USER_STATE_DIR": self.tmp.name}),
+                        patch.object(llm, "LOGS_DIR", Path(self.tmp.name))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    BUILD = 'Build it.\nReply with a single JSON object with these fields:\n{"summary": "what changed", "test_command": "how"}\n'
+
+    def run_build(self, replies, prompt=None, role=ModelRole.BUILDER):
+        calls = []
+
+        def fake(model, sent, cwd, timeout, **options):
+            calls.append((sent, cwd, options))
+            return replies.pop(0)
+
+        with patch.object(llm, "_run_llm_single", side_effect=fake):
+            out, _, _ = llm.run_llm(MODEL, prompt or self.BUILD, allowed_models=[MODEL], role=role)
+        return out, calls
+
+    def test_a_finished_build_reported_in_prose_is_reformatted_not_rebuilt(self):
+        out, calls = self.run_build(["Done: added the button and ran the tests.", '{"summary": "added the button"}'])
+        self.assertEqual(out, '{"summary": "added the button"}')
+        sent, cwd, options = calls[1]
+        self.assertIn("FORMAT CORRECTION", sent)
+        self.assertIn('"test_command": "how"', sent)
+        self.assertIn("added the button and ran the tests", sent)
+        self.assertNotIn("Build it.", sent)  # the task isn't sent again
+        # In an empty folder, without the right to edit, and with the project read-only.
+        self.assertTrue(cwd and cwd != llm.ROOT)
+        self.assertIsNone(options.get("role"))
+        self.assertTrue(options["protected_paths"])
+
+    def test_broken_json_is_reformatted_for_any_role_but_a_cut_off_or_described_answer_is_asked_again(self):
+        broken = '{"summary": "a "quoted" word"}'
+        _, calls = self.run_build([broken, '{"summary": "a quoted word"}'], role=ModelRole.PLANNER)
+        self.assertNotIn("Build it.", calls[1][0])
+        for reply in ('{"summary": "cut off", "tasks": [{"title": "x"', "I wrote the plan to plan.json."):
+            _, calls = self.run_build([reply, '{"summary": "ok"}'], role=ModelRole.PLANNER)
+            self.assertTrue(calls[1][0].startswith("Build it."), reply)
+
+    def test_a_reformat_that_finds_nothing_falls_back_to_asking_again(self):
+        out, calls = self.run_build(["I saved my answer to a file.", "{}", '{"summary": "ok"}'])
+        self.assertEqual(out, '{"summary": "ok"}')
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(calls[2][0].startswith("Build it."))
+
+    def test_a_trailing_comma_costs_no_extra_call(self):
+        reply = '{"summary": "ok, ]", "files": ["a",],}'
+        self.assertEqual(json.loads(llm.extract_json_block(reply)), {"summary": "ok, ]", "files": ["a"]})  # text is left alone
+        _, calls = self.run_build([reply])
+        self.assertEqual(len(calls), 1)
+
+    def test_the_attempt_log_counts_every_call_and_keeps_reported_tokens_apart_from_estimates(self):
+        def fake(model, sent, cwd, timeout, **options):
+            llm._note_call("codex exec", "not json", "tokens used\n12,345\n")
+            return replies.pop(0)
+
+        replies = ["I saved my answer to a file.", "{}", '{"summary": "ok"}']
+        with patch.object(llm, "_run_llm_single", side_effect=fake):
+            llm.run_llm(MODEL, self.BUILD, allowed_models=[MODEL], role=ModelRole.BUILDER)
+        rows = [json.loads(line) for line in (llm.LOGS_DIR / "model-attempts.jsonl").read_text().splitlines()]
+        usage = next(r for r in rows if r["kind"] == "attempt")["usage"]
+        self.assertEqual((usage["calls"], usage["provider_tokens"], usage["provider_calls"]), (3, 37035, 3))
+        self.assertGreater(usage["prompt_chars"], 2 * len(self.BUILD))
+        self.assertGreater(usage["est_input_tokens"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

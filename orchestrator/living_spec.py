@@ -1042,6 +1042,14 @@ def _clean_raw_request(raw: str) -> str:
     return text
 
 
+def without_restated(request: str, stated: str) -> str:
+    """`request` without the long original request when `stated` (the intent block) already quotes it word for word."""
+    cleaned = _clean_raw_request(request)
+    if len(cleaned) >= 200 and cleaned in stated and cleaned in request:
+        return request.replace(cleaned, "(Same as the original request quoted in this prompt.)", 1)
+    return request
+
+
 def ensure_intent_baseline(
     job: dict[str, Any],
     *,
@@ -1349,24 +1357,29 @@ def intent_comparison_block(
     return "\n".join(lines) + "\n\n"
 
 
-def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any]) -> str:
+def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: str = "") -> str:
     """Format the synthesized Living Feature Spec and ready story for Pass B repository-aware task planning."""
     ready = spec.get("ready_story") or {"title": spec.get("title", ""), "summary": spec.get("intent", ""), "acceptance_criteria": []}
+    def said(value: Any) -> bool:  # already worded in the intent block sent with this one: refer to it, don't repeat it
+        value = str(value or "").strip()
+        return bool(value) and value in stated
+
     lines = [
         "\n### PASS B: EXECUTION PLAN FROM LIVING FEATURE SPEC ###",
         "Pass A has synthesized the Living Feature Spec and evaluated ambiguity and risk.",
         "Decompose ONLY the Ready Story below into concrete implementation tasks (at most 5 tasks and ~12 files, as vertical slices) and test cases.",
-        f"- **Intent**: {spec.get('intent', '')}",
-        f"- **Expected Outcome**: {spec.get('expected_outcome', '')}",
+        *([] if said(spec.get("intent")) else [f"- **Intent**: {spec.get('intent', '')}"]),
+        *([] if said(spec.get("expected_outcome")) else [f"- **Expected Outcome**: {spec.get('expected_outcome', '')}"]),
         f"- **Planning Depth**: {spec.get('planning_depth', 'partial')}",
-        f"- **Ready Story to Plan Now**: {ready.get('title')} — {ready.get('summary')}",
+        f"- **Ready Story to Plan Now**: {ready.get('title')}" + ("" if said(ready.get("summary")) else f" — {ready.get('summary')}"),
     ]
     if ready.get("covers"):
         lines.append(f"- **The Ready Story Owns**: {', '.join(ready['covers'])} (plan it so each of these is met)")
     if spec.get("functional_requirements"):
         lines.append("\n**Functional Requirements (with provenance):**")
         for r in spec["functional_requirements"]:
-            lines.append(f"- {r['id'] + ' ' if r.get('id') else ''}[{r['provenance']}] {r['text']} (source: {r['source']})")
+            wording = "wording above" if r.get("id") and said(r.get("text")) else r["text"]
+            lines.append(f"- {r['id'] + ' ' if r.get('id') else ''}[{r['provenance']}] {wording} (source: {r['source']})")
     if spec.get("success_criteria"):
         lines.append("\n**Feature Success Criteria (Explicit or Implied):**")
         for sc in spec["success_criteria"]:
@@ -1383,13 +1396,13 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any]) -> str:
         lines.append("\n**Acceptance Criteria to Satisfy & Cover with Test Cases:**")
         for a in spec["acceptance_criteria"]:
             lines.append(f"- [{a['provenance']}] {a['text']}")
-    if spec.get("non_goals"):
+    if unsaid := [ng for ng in spec.get("non_goals") or [] if not said(ng.get("text"))]:
         lines.append("\n**Non-Goals (MUST NOT be built):**")
-        for ng in spec["non_goals"]:
+        for ng in unsaid:
             lines.append(f"- [{ng['provenance']}] {ng['text']}")
-    if spec.get("assumptions"):
+    if unsaid := [a for a in spec.get("assumptions") or [] if not said(a.get("text"))]:
         lines.append("\n**Resolved Assumptions & Defaults:**")
-        for a in spec["assumptions"]:
+        for a in unsaid:
             reason = f" — {a['reason']}" if a.get("reason") else ""
             lines.append(f"- [inferred] {a['text']}{reason}")
     if risk_result.get("investigations"):

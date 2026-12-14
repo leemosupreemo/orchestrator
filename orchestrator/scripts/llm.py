@@ -11,9 +11,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any, Callable
 
 from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, emit_progress
 from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files, model_context_budget_chars
@@ -129,8 +131,9 @@ def extract_json_block(text: str) -> str:
 
     def _strip_comments(value: str) -> str:
         # A URL or source-code comment inside a JSON string is literal content.
-        return re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*',
-                      lambda match: "" if match.group().startswith("//") else match.group(), value).strip()
+        value = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*',
+                       lambda match: "" if match.group().startswith("//") else match.group(), value)
+        return re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])', lambda match: match.group(1) or "", value).strip()
 
     # 1. Try markdown fences (all blocks)
     fenced_blocks = re.findall(r"```(?:json)?\s*(.*?)```", text, re.S)
@@ -829,6 +832,9 @@ _ROLE_KEEP_ORDER: dict[str, tuple[str, ...]] = {
 }
 
 
+TARGET_PROMPT_CHARS = 60_000   # past this, reference material a model can open itself is left out, unless the work is complex
+
+
 def _parse_ctx_attrs(attr_str: str) -> tuple[str, str, str]:
     """Parse canonical (priority, category, source_id) from an explicit `ctx:begin` header."""
     priority = "essential"
@@ -966,11 +972,21 @@ def budget_prompt_context(
             omitted_cats.append(sec["category"])
             reasons.append("small_job")
 
-    budget_info = model_context_budget_chars(model_id, role=role, correction=correction) if model_id else {"known": False, "budget_chars": None, "source": "unknown"}
-    budget_chars = budget_info.get("budget_chars")
-
     def _current_text() -> str:
         return "".join(s["text"] for s in sections if not s["dropped"])
+
+    # A large window is no reason to send everything: aim lower, dropping only supplementary blocks (largest first).
+    if complexity != "high":
+        for sec in sorted((s for s in sections if s["explicit"] and s["priority"] == "supplementary"), key=lambda s: -len(s["text"])):
+            if len(_current_text()) <= TARGET_PROMPT_CHARS:
+                break
+            if not sec["dropped"]:
+                sec["dropped"] = True
+                omitted_cats.append(sec["category"])
+                reasons.append("target")
+
+    budget_info = model_context_budget_chars(model_id, role=role, correction=correction) if model_id else {"known": False, "budget_chars": None, "source": "unknown"}
+    budget_chars = budget_info.get("budget_chars")
 
     if isinstance(budget_chars, int) and len(_current_text()) > budget_chars:
         # 1. Omit supplementary explicit sections first.
@@ -1016,6 +1032,7 @@ def budget_prompt_context(
         "budget_source": budget_info.get("source", "unknown"),
         "retained": retained_cats,
         "omitted": omitted_unique,
+        "chars_by_category": {c: sum(len(s["text"]) for s in sections if not s["dropped"] and s["category"] == c) for c in retained_cats},
         "reason": reason_str,
         "essential_exceeded": essential_exceeded,
     }
@@ -1060,6 +1077,60 @@ JSON_REMINDER = (
     "Your previous reply was not a single JSON object. Reply again with ONLY the JSON object, as plain text in your message. "
     "Do not write it to a file, do not use tools, and do not add commentary before or after it."
 )
+
+
+_SCHEMA_MARKER_RE = re.compile(r"single JSON object|JSON schema|MUST be a valid JSON object|matching this schema", re.I)
+
+JSON_REPAIR = (
+    "### FORMAT CORRECTION ###\n"
+    "The work is finished; only its report is in the wrong format. Restate the reply below as ONE JSON object of the expected "
+    "shape, as plain text in your message. This is formatting only: do not use tools, read or write files, or redo any work. "
+    "Take every value from the reply. Never add, guess or complete one: leave out a field the reply doesn't state. Keep "
+    "everything it says about unfinished work, failures or missing evidence. Do not write it to a file."
+)
+
+
+def _reply_schema(prompt: str) -> str:
+    """The reply shape a prompt asks for: the braced block that follows where it names one. Empty when it shows none."""
+    marker = _SCHEMA_MARKER_RE.search(prompt)
+    start = prompt.find("{", marker.end()) if marker else -1
+    if start < 0 or start - marker.end() > 600:
+        return ""
+    depth = 0
+    for i in range(start, len(prompt)):
+        depth += {"{": 1, "}": -1}.get(prompt[i], 0)
+        if not depth:
+            return prompt[start:i + 1]
+    return ""
+
+
+def format_repair_prompt(prompt: str, reply: str, role: str | None) -> str | None:
+    """A small formatting-only request when the answer is already in the reply. None when it may not be (cut off, or a plan
+    or verdict that was only described or written to a file), so the task is asked again in full."""
+    schema = _reply_schema(prompt)
+    body = re.sub(r"^json\s*", "", str(reply or "").strip().strip("`").strip())
+    if not schema or not body:
+        return None
+    cut_off = "{" in body and (not body.endswith("}") or body.count("{") > body.count("}"))
+    if body.startswith("{"):
+        if cut_off:
+            return None
+    # In prose, only a builder's reply is a report: its work is in the project. Anything else may hold only part of the answer.
+    elif role != ModelRole.BUILDER or body.count("{") > body.count("}"):
+        return None
+    return f"{JSON_REPAIR}\n\n### EXPECTED SHAPE ###\n{schema}\n\n### REPLY TO RESTATE ###\n{reply}\n"
+
+
+# What the provider says a call used. Only Codex prints it in the text mode these calls run in; others are estimated.
+_usage = threading.local()
+_CODEX_TOKENS_RE = re.compile(r"^\s*tokens used:?\s*\n?\s*(\d[\d,]*)\s*$", re.I | re.M)
+
+
+def _note_call(cmd: str, stdout: str, stderr: str) -> None:
+    """Keep the whole reply (a formatting repair needs what the model said, not only the braces found in it) and the usage."""
+    _usage.reply = re.sub(r'\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])', '', stdout).strip()
+    found = _CODEX_TOKENS_RE.findall(stderr) if "codex exec" in cmd else []
+    _usage.tokens = int(found[-1].replace(",", "")) if found else None
 
 
 def _is_free_only_allowlist(allowed_models: list[str] | None) -> bool:
@@ -1264,7 +1335,23 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     def report(result: str) -> None:
         if audit:
-            audit.record(current_model, result, time.monotonic() - started, format_retry=format_retry)
+            audit.record(current_model, result, time.monotonic() - started, format_retry=format_retry, usage=spent)
+
+    def call(sent: str, where: Path | None, **options) -> str:
+        """One provider call, counted whether or not it answers: retries are part of what the work cost."""
+        spent["calls"] += 1
+        spent["prompt_chars"] += len(sent)
+        spent["est_input_tokens"] += (len(sent) + 2) // 3
+        _usage.tokens = _usage.reply = None
+        try:
+            reply = _run_llm_single(current_model, sent, where, timeout, **options)
+            spent["output_chars"] += len(reply or "")
+            spent["est_output_tokens"] += (len(reply or "") + 2) // 3
+            return reply
+        finally:
+            if (tokens := getattr(_usage, "tokens", None)) is not None:
+                spent["provider_tokens"] = spent.get("provider_tokens", 0) + tokens
+                spent["provider_calls"] = spent.get("provider_calls", 0) + 1
 
     protection = {"protected_paths": protected_paths} if protected_paths else {}
     last_error = None
@@ -1317,6 +1404,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             continue
         attempted_models.append(current_model)
         started = time.monotonic()
+        spent: dict[str, Any] = {"calls": 0, "prompt_chars": 0, "output_chars": 0, "est_input_tokens": 0, "est_output_tokens": 0}
         format_retry = False
         fallback_note = "Attempting fallback..." if idx < len(attempts) else "No fallback models remain."
         capture = ToolEventCapture()
@@ -1355,7 +1443,9 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     print(f"⏭️  {err_msg}; trying larger allowed model...", flush=True)
                     continue
                 raise last_error
-            raw_output = _run_llm_single(current_model, attempt_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
+            spent["context_chars"] = ctx_stats.get("chars_by_category", {})
+            raw_output = call(attempt_prompt, cwd, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
+            full_reply = getattr(_usage, "reply", None) or raw_output
             
             # Validation: if role expects JSON, verify we have it but DO NOT overwrite raw_output
             if role in [ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER, ModelRole.VERIFIER]:
@@ -1368,40 +1458,58 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                         attempt_errors.append((current_model, str(exc)[:160]))
                         continue
                     format_retry = True
-                    # Agentic models often do the work, then write the answer to a file or describe it in prose.
-                    # Ask the SAME model once to restate it as plain JSON before moving on to another model;
-                    # with only one model allowed (a free-only setup) there is no other to move on to.
-                    problem = f"returned an unusable {role} response: {exc}" if response_problem else "produced invalid JSON"
-                    print(f"⚠️  {current_model} {problem.rstrip('.')}. Asking for a corrected response...")
-                    if on_chunk:
-                        on_chunk(None)
-                    try:
-                        corr_prompt, corr_stats = budget_prompt_context(
-                            attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""),
-                            "", cwd, role, model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity, correction=True,
-                        )
-                        if corr_stats["essential_exceeded"]:
-                            err_msg = f"Essential context ({corr_stats['final_chars']} chars) exceeds {current_model} correction budget ({corr_stats['budget_chars']} chars)"
-                            last_error = RuntimeError(f"Error: {err_msg}; split the job or choose a larger allowed model.")
-                            attempt_errors.append((current_model, "essential context exceeds correction window"))
-                            if idx < len(attempts):
-                                print(f"⏭️  {err_msg}; trying larger allowed model...", flush=True)
-                                continue
-                            raise last_error
-                        raw_output = _run_llm_single(current_model, corr_prompt, cwd, timeout, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
-                        validate_reply(raw_output)
-                    except ValueError as exc2:
-                        reason = f"returned an unusable {role} response" if response_problem else "produced invalid JSON"
-                        print(f"⚠️  {current_model} {reason}: {exc2} {fallback_note}")
-                        # The headline comes first and starts with "Error:", which is the line summarize_cli_error picks. Otherwise
-                        # the person is told only "Expecting value: line 1 column 1", with no model and no hint it was the answer's format.
-                        last_error = RuntimeError(f"Error: {current_model} {reason} ({exc2}).")
-                        attempt_errors.append((current_model, str(exc2)[:160] if response_problem else "invalid JSON"))
-                        report("invalid_json")
+                    repair = format_repair_prompt(prompt, full_reply, role) if isinstance(exc, json.JSONDecodeError) else None
+                    if repair:
+                        print(f"⚠️  {current_model}'s reply wasn't valid JSON. Asking it to reformat the reply; the work isn't redone...")
                         if on_chunk:
                             on_chunk(None)
-                        continue
-            
+                        try:
+                            # An empty folder to work in, and the project read-only: a formatting request can change nothing.
+                            with tempfile.TemporaryDirectory(prefix="orchestrator-reformat-") as scratch:
+                                repaired = extract_json_block(call(repair, Path(scratch), session_id=session_id, raw=True,
+                                                                   protected_paths=[Path(cwd or ROOT), *(protected_paths or [])]))
+                            if not json.loads(repaired, strict=False):
+                                raise ValueError("the reply holds no result")
+                            validate_reply(repaired)
+                            raw_output = repaired
+                        except (ValueError, RuntimeError) as bad:
+                            print(f"        [retry] Reformatting didn't work ({str(bad)[:160]}); asking for the answer again.")
+                            repair = None
+                    if not repair:
+                        # Agentic models often do the work, then write the answer to a file or describe it in prose.
+                        # Ask the SAME model once to restate it as plain JSON before moving on to another model;
+                        # with only one model allowed (a free-only setup) there is no other to move on to.
+                        problem = f"returned an unusable {role} response: {exc}" if response_problem else "produced invalid JSON"
+                        print(f"⚠️  {current_model} {problem.rstrip('.')}. Asking for a corrected response...")
+                        if on_chunk:
+                            on_chunk(None)
+                        try:
+                            corr_prompt, corr_stats = budget_prompt_context(
+                                attempt_prompt + JSON_REMINDER + (f"\nCorrect this problem: {exc}" if response_problem else ""),
+                                "", cwd, role, model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity, correction=True,
+                            )
+                            if corr_stats["essential_exceeded"]:
+                                err_msg = f"Essential context ({corr_stats['final_chars']} chars) exceeds {current_model} correction budget ({corr_stats['budget_chars']} chars)"
+                                last_error = RuntimeError(f"Error: {err_msg}; split the job or choose a larger allowed model.")
+                                attempt_errors.append((current_model, "essential context exceeds correction window"))
+                                if idx < len(attempts):
+                                    print(f"⏭️  {err_msg}; trying larger allowed model...", flush=True)
+                                    continue
+                                raise last_error
+                            raw_output = call(corr_prompt, cwd, role=role, session_id=session_id, images=images, on_chunk=on_chunk, **protection)
+                            validate_reply(raw_output)
+                        except ValueError as exc2:
+                            reason = f"returned an unusable {role} response" if response_problem else "produced invalid JSON"
+                            print(f"⚠️  {current_model} {reason}: {exc2} {fallback_note}")
+                            # The headline comes first and starts with "Error:", which is the line summarize_cli_error picks. Otherwise
+                            # the person is told only "Expecting value: line 1 column 1", with no model and no hint it was the answer's format.
+                            last_error = RuntimeError(f"Error: {current_model} {reason} ({exc2}).")
+                            attempt_errors.append((current_model, str(exc2)[:160] if response_problem else "invalid JSON"))
+                            report("invalid_json")
+                            if on_chunk:
+                                on_chunk(None)
+                            continue
+
             # Clear any prior recorded failure for this model now that it answered cleanly.
             try:
                 from orchestrator.project_chat import load_checks, record_check
@@ -2070,6 +2178,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     full_stdout = "".join(stdout_chunks)
     full_stderr = "".join(stderr_chunks)
     
+    _note_call(cmd, full_stdout, full_stderr)
     print(f"        [output] Received {len(full_stdout)} chars in {duration:.1f}s")
 
     full_log = (

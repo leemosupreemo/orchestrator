@@ -302,6 +302,20 @@ class ContextBudgetingTests(unittest.TestCase):
         self.assertEqual(used, "large-corr")
         self.assertNotIn(("small-corr", True), invoked)
 
+    def test_a_large_prompt_drops_reference_material_even_when_the_window_is_big(self) -> None:
+        docs = "<!-- ctx:begin priority=supplementary category=project_docs source=docs -->\n" + "d" * 40_000 + "\n<!-- ctx:end -->\n"
+        rules = "<!-- ctx:begin priority=relevant category=architecture source=arch -->\n" + "a" * 40_000 + "\n<!-- ctx:end -->\n"
+        prompt = "TASK\n" + rules + docs
+        sent, stats = llm_mod.budget_prompt_context(prompt, role="planner", model_id=None)
+        self.assertNotIn("d" * 40_000, sent)
+        self.assertIn("a" * 40_000, sent)          # only supplementary material is dropped before the window is full
+        self.assertIn("OMITTED SUPPORTING DOCS", sent)
+        self.assertIn("target", stats["reason"])
+        self.assertEqual(set(stats["chars_by_category"]), set(stats["retained"]))
+        # Complex work and prompts under the target keep everything.
+        self.assertIn("d" * 40_000, llm_mod.budget_prompt_context(prompt, role="planner", complexity="high")[0])
+        self.assertIn("d" * 1000, llm_mod.budget_prompt_context("TASK\n" + docs.replace("d" * 40_000, "d" * 1000), role="planner")[0])
+
     def test_deduplication_preserves_highest_priority(self) -> None:
         prompt = (
             "### ORIGINAL REQUEST ###\nBuild X\n"

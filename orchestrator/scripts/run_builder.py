@@ -21,7 +21,9 @@ class BuilderClarificationNeeded(RuntimeError):
         super().__init__(f"Builder clarification needed: {question}")
 
 
-def make_brief(job: dict) -> str:
+def make_brief(job: dict, for_model: bool = False) -> str:
+    """The job's brief. `for_model` leaves out what only helps a person read it: notes for empty parts, and the
+    simplicity reminder the builder prompt already states in full."""
     plan = job["plan"]
     verification = job.get("verification")
     references = reference_context(job)
@@ -54,28 +56,29 @@ def make_brief(job: dict) -> str:
     # job page; the builder reads the same text), so "Likely files:" with nothing under it never looks like a gap.
     def items(values: Any, empty: str) -> str:
         values = [str(v).strip() for v in (values or []) if str(v).strip()] if isinstance(values, list) else []
-        return "\n".join(f"- {v}" for v in values) if values else f"_{empty}_"
+        return "\n".join(f"- {v}" for v in values) if values else "" if for_model else f"_{empty}_"
 
     def text(value: Any, empty: str) -> str:
         value = str(value or "").strip()
-        return value if value else f"_{empty}_"
+        return value if value else "" if for_model else f"_{empty}_"
 
     def part(title: str, body: str) -> str:
-        return f"## {title}\n\n{body.strip()}\n"
+        return f"## {title}\n\n{body.strip()}\n" if body.strip() else ""
 
-    issue = f"#{job['issue_number']}" if job.get("issue_number") else "_No issue linked._"
-    head = f"**Issue:** {issue}  \n**Title:** {job.get('title') or '_Untitled_'}\n"
+    issue = f"**Issue:** #{job['issue_number']}  \n" if job.get("issue_number") else "" if for_model else "**Issue:** _No issue linked._  \n"
+    head = f"{issue}**Title:** {job.get('title') or '_Untitled_'}\n"
     from orchestrator import living_spec
     grounding_text = living_spec.grounding_brief_part(plan)
     extras = "\n".join(x.strip() for x in (clarification_text, investigation_text, grounding_text) if x and x.strip())
     files = part("Likely files", items(plan.get("likely_files"), "None listed yet: the builder works out which files to change."))
     from orchestrator import acceptance
+    done_when = "_None listed: done when the summary above is met and the tests pass._"
     ac_items = acceptance.criteria(job, limit=None)
     if ac_items:
         ac_lines = [f"[{c['id']}] {'[asked for by the person] ' if c['person'] else ''}{c['text']}" for c in ac_items]
-        criteria = part("Acceptance criteria", items(ac_lines, "None listed: done when the summary above is met and the tests pass."))
+        criteria = part("Acceptance criteria", items(ac_lines, "") or done_when)
     else:
-        criteria = part("Acceptance criteria", items(plan.get("acceptance_criteria"), "None listed: done when the summary above is met and the tests pass."))
+        criteria = part("Acceptance criteria", items(plan.get("acceptance_criteria"), "") or done_when)
 
     if job["type"] in {"bug-fix", "bug-investigate"}:
         sections = [
@@ -109,7 +112,7 @@ def make_brief(job: dict) -> str:
         title = "Feature task brief"
     body = "\n".join(x for x in sections if x)
     simplicity_note = "Prefer reusing or extending existing code over adding parallel helpers; when replacing an approach, delete the superseded code rather than keeping both, and avoid speculative abstractions."
-    return f"# {title}\n\n{head}\n{body}\n{simplicity_note}\n\n{references}\n"
+    return f"# {title}\n\n{head}\n{body}\n{'' if for_model else simplicity_note}\n\n{references}\n"
 
 def inspect_progress(job: dict) -> bool:
     """Returns True if work appears already done based on git/logs."""
@@ -239,7 +242,7 @@ def run_builder(job_path: Path, resume: bool = False) -> tuple[bool, bool, Path]
             test_index = generate_test_index(test_dir, likely_files=likely_files)
 
         prompt_template = (PROMPTS_DIR / prompt_name).read_text(encoding="utf-8")
-        brief = make_brief(job)
+        brief = make_brief(job, for_model=True)
 
         stack_context = f"""
 ### PROJECT STACK CONTEXT

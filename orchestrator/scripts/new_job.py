@@ -1740,15 +1740,16 @@ def _plan(args_override: list[str] | None = None) -> None:
                 job=existing_job,
                 assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
             )
+            planner_raw = living_spec.without_restated(safe_raw_input, planner_intent_block)
             if reuse_existing_spec:
                 spec = dict(existing_job["spec"])
                 risk_result = risk_engine.evaluate(spec, root=ROOT)
-                pass_b_block = living_spec.pass_b_context(spec, risk_result)
-                llm_input = f"{pass_b_prompt_template}\n{planner_intent_block}{pass_b_block}\nRaw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+                pass_b_block = living_spec.pass_b_context(spec, risk_result, stated=planner_intent_block)
+                llm_input = f"{pass_b_prompt_template}\n{planner_intent_block}{pass_b_block}\nRaw input:\n{planner_raw}{extra_input}{revision_context}\n"
             elif use_two_pass:
-                llm_input = living_spec.pass_a_prompt(spec_prompt_template, safe_raw_input, extra_input=f"{planner_intent_block}{extra_input}", revision_context=revision_context)
+                llm_input = living_spec.pass_a_prompt(spec_prompt_template, planner_raw, extra_input=f"{planner_intent_block}{extra_input}", revision_context=revision_context)
             else:
-                llm_input = f"{prompt_template}\n\n{planner_intent_block}Raw input:\n{safe_raw_input}{extra_input}{revision_context}\n"
+                llm_input = f"{prompt_template}\n\n{planner_intent_block}Raw input:\n{planner_raw}{extra_input}{revision_context}\n"
         
             llm_sessions = []
         
@@ -1931,7 +1932,6 @@ def _plan(args_override: list[str] | None = None) -> None:
             if is_pass_a_only and not clarification:
                 print("[spec] " + json.dumps({"stage": "Pass B · Execution planning", "depth": spec.get("planning_depth", ""), "label": "Planning execution tasks"}), flush=True)
                 print(f"      - Pass A Intent Gate passed ({risk_result.get('behavior', 'proceed')}). Running Pass B execution planner with {planner}...", flush=True)
-                pass_b_block = living_spec.pass_b_context(spec, risk_result)
                 pass_b_revision = revision_context
                 if clarification_history and not asked_so_far:
                     pass_b_revision += f"\n\n{format_clarification_history(clarification_history)}\n"
@@ -1939,7 +1939,8 @@ def _plan(args_override: list[str] | None = None) -> None:
                     raw_input=raw_input_text, spec=spec, job=existing_job,
                     assigned_requirement_ids=((existing_job or {}).get("story") or {}).get("covers") if existing_job else None,
                 )
-                pass_b_input = f"{pass_b_prompt_template}\n{pass_b_intent}{pass_b_block}\nRaw input:\n{raw_input_text}{extra_input}{pass_b_revision}\n"
+                pass_b_block = living_spec.pass_b_context(spec, risk_result, stated=pass_b_intent)
+                pass_b_input = f"{pass_b_prompt_template}\n{pass_b_intent}{pass_b_block}\nRaw input:\n{living_spec.without_restated(raw_input_text, pass_b_intent)}{extra_input}{pass_b_revision}\n"
                 llm_raw_output, actual_planner, sid = run_llm(planner, pass_b_input, cwd=ROOT, allowed_models=allowed_models, role=ModelRole.PLANNER, job_type=args.job_type, job_id=active_job_id, preferred_model=actual_planner, response_problem=execution_plan_problem if use_two_pass else None, is_ui=_plan_ui, complexity=_plan_comp)
                 llm_sessions.append({"id": sid, "model": actual_planner})
                 llm_output = extract_json_block(llm_raw_output)

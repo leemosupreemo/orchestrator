@@ -264,6 +264,17 @@ def _format_criteria_block(items: list[dict[str, Any]]) -> str:
     )
 
 
+def without_repeated_criteria(brief: str, criteria_block: str) -> str:
+    """The brief without its criteria list when the review's own criteria block already states every line of it."""
+    listed = re.search(r"(?m)^## Acceptance criteria\n\n(?:- .*\n)+(?=\n|\Z)", brief)
+    if not listed or not criteria_block:
+        return brief
+    texts = [re.sub(r"^- (?:\[[^\]]+\] )?(?:\[asked for by the person\] )?(?:[A-Za-z]+-?\d+: )?", "", line) for line in listed.group().splitlines()[2:]]
+    if not all(text in criteria_block for text in texts):
+        return brief
+    return brief[:listed.start()] + brief[listed.end():]
+
+
 def _blocker_has_concrete_evidence(line: str, observed_artifacts: set[str] | None) -> bool:
     """Verify blocking findings describe a concrete material defect grounded in observed artifacts."""
     return classify_finding_materiality(line, observed_artifacts=observed_artifacts) == "material"
@@ -776,15 +787,26 @@ def main() -> None:
     )
     ac_block_for_prompt = _format_criteria_block(pending_expected) if prior_valid_ov else acceptance.block(job, limit=None)
     corrective_focus = build_corrective_review_focus(job if isinstance(job, dict) else None, prior_valid_ov, pending_expected)
-    head = f"""{reviewer_prompt}
-{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design_context}{delegation}{intent_block}{lessons_block}Brief:
+    brief = without_repeated_criteria(brief, ac_block_for_prompt)
+
+    def head(design: str) -> str:
+        return f"""{reviewer_prompt}
+{prd.context_block(ROOT, "reviewer")}{architecture.context_block(ROOT, "reviewer")}{design}{delegation}{intent_block}{lessons_block}Brief:
 {brief}
 {ac_block_for_prompt}{corrective_focus}{warnings_block}{ux_block}{quality_block(job, commit)}
 PR metadata:
 {pr_json}
 """
-    prompts = [head + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
-        head + f"\nDiff (Section {n} of {len(parts)}; the other sections hold the rest of the files listed above):\n{part}\n"
+    def section_design(part: str) -> str:  # in a divided diff, sections with no interface files need no design rules
+        try:
+            from orchestrator import design_system
+            files = re.findall(r"^\+\+\+ b/(.+)$", part, re.M)
+            return design_context if not files or design_system.is_ui_job(ROOT, changed_files=files) else ""
+        except Exception:
+            return design_context
+
+    prompts = [head(design_context) + f"\nDiff:\n{parts[0]}\n"] if len(parts) == 1 else [
+        head(section_design(part)) + f"\nDiff (Section {n} of {len(parts)}; the other sections hold the rest of the files listed above):\n{part}\n"
         for n, part in enumerate(parts, 1)]
 
     try:

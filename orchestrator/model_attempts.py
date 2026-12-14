@@ -79,9 +79,11 @@ class AttemptAudit:
         except OSError:
             pass  # A failure to record evidence must not stop a job.
 
-    def record(self, model: str, result: str, elapsed: float, *, format_retry: bool = False):
+    def record(self, model: str, result: str, elapsed: float, *, format_retry: bool = False, usage: dict | None = None):
+        """`usage`: what was sent and received across this attempt's calls. `est_*` are estimates from characters;
+        `provider_tokens` is present only when the provider reported it (for `provider_calls` of the calls)."""
         self._append(kind="attempt", model=model, result=result, elapsed_seconds=round(elapsed, 3),
-                     format_retry=format_retry)
+                     format_retry=format_retry, **({"usage": usage} if usage and usage.get("calls") else {}))
 
     def finish(self, actual: str | None):
         self._append(kind="shadow", recommended_model=self.recommended, actual_model=actual, basis=self.basis,
