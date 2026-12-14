@@ -1478,7 +1478,7 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('download href=', result['missing'])
         self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
-        self.assertNotIn('<details', result['missing'])  # pairing an existing install is in plain sight, not folded
+        self.assertEqual(result['missing'].count('<details'), 2)  # one for each way to add a Mac, opened by the person
 
     def run_account_script(self, source: str, preload: str = ""):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -1559,7 +1559,7 @@ process.stdout.write(JSON.stringify({
             self.assertIn('data-account-action="refresh"', result[key])
             self.assertNotIn("Connect a computer", result[key])
         self.assertIn("Connect a computer", result["empty"])  # once they've said what they're building
-        self.assertIn("Connect a Mac to build, test and run your projects.", result["empty"])
+        self.assertNotIn("account-sub", result["empty"])  # with no computers, the install section says what to do
         self.assertIn("Copy install command", result["empty"])
         self.assertNotIn("Advanced: command-line installation", result["empty"])
         self.assertIn("web.app/install.sh | sh</code>", result["empty"])  # the one-command install is offered first
@@ -1570,9 +1570,12 @@ process.stdout.write(JSON.stringify({
         self.assertIn('data-account-action="claim">Connect Mac', result["pair"])
         self.assertIn("a@x.com", result["pair"])
         self.assertIn("Connect this Mac?", result["pair"])
-        # Routes by the person's situation, both visible; installing is the one primary action.
-        for heading in ("<h2>Install Orchestrator</h2>", "<h2>Connect an existing installation</h2>"):
-            self.assertIn(heading, result["empty"])
+        # The person picks their situation first; a Mac that already has Orchestrator comes first, and the Terminal
+        # command shows only under installing.
+        summaries = re.findall(r"<summary>([^<]*)</summary>", result["empty"])
+        self.assertEqual(summaries, ["Connect a Mac that has Orchestrator", "Install Orchestrator on a Mac"])
+        self.assertNotIn(" open>", result["empty"])
+        self.assertGreater(result["empty"].index("install.sh | sh"), result["empty"].index("Install Orchestrator on a Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', result["empty"])), 1)
         self.assertNotIn("Connect a remote Mac", result["empty"])
 
@@ -1585,7 +1588,7 @@ process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(rel
         self.assertLess(html.index("Download for Apple Silicon"), html.index("Install using Terminal instead"))
         self.assertIn('class="btn primary" href="https://example.com/arm64.dmg"', html)
         self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
-        self.assertLess(html.index("Connect an existing installation"), html.index("Connect a remote Mac"))
+        self.assertLess(html.index("Connect a Mac that has Orchestrator"), html.index("Connect a remote Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
 
     def test_account_text_boxes_name_their_type_so_the_app_styles_them(self):
@@ -6151,8 +6154,45 @@ class AccessibilityStaticTests(unittest.TestCase):
         refresh_fn = js[js.index("async function refreshState("):js.index("async function refreshState(") + 600]
         self.assertIn('view.querySelector(".signin-card:not(.signing-in)")', refresh_fn)
         gate_fn = js[js.index("function showSignInGate"):js.index("function showSignInGate") + 400]
-        self.assertIn('view.querySelector(".signin-card:not(.signing-in)")', gate_fn)
+        gate_fn = js[js.index("function showSignInGate"):js.index("function showSignInGate") + 700]
+        self.assertIn('view.querySelector(".signin-card:not(.signing-in):not(.account-card)")', gate_fn)
         self.assertIn("signin-gate-message", gate_fn)
+
+    def test_signing_out_from_the_computers_screen_shows_the_sign_in_page(self):
+        js = (self.STATIC / "app.js").read_text()
+        start = js.index("function showSignInGate")
+        head = js[start:js.index("setHeader(", start)]  # everything that can return before the page is drawn
+        script = head + """return true; }
+const drawn = {};
+for (const card of ["signin-card account-card", "signin-card signing-in", "signin-card signin-plain", "signin-card email-confirm-card"]) {
+  const has = card.split(" ");
+  globalThis.signInMessage = () => {};
+  globalThis.$ = () => null;
+  globalThis.view = { querySelector: (sel) => [...sel.matchAll(/:not\\(\\.([\\w-]+)\\)/g)].every((m) => !has.includes(m[1])) ? {} : null };
+  drawn[has[1]] = showSignInGate() === true;
+}
+process.stdout.write(JSON.stringify(drawn));"""
+        out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, {"account-card": True, "signing-in": True, "signin-plain": False, "email-confirm-card": False})
+
+    def test_signing_out_leaves_no_way_to_continue_as_the_account_just_left(self):
+        js = (self.STATIC / "app.js").read_text()
+        start = js.index("async function signOut()")
+        script = js[start:js.index("\n}\n", start) + 3] + """
+let user = "a@x.com", card = null, signingIn = false, state = {};
+const view = { replaceChildren: () => { card = null; } };
+globalThis.showSignInGate = () => { card ||= { offers: user }; };  // a card already showing is left alone
+globalThis.stopAccountPoll = globalThis.endSigningIn = () => {};
+globalThis.api = async () => {};
+globalThis.disablePush = async () => {};
+globalThis.localStorage = { removeItem() {} };
+globalThis.window = { firebase: { auth: true }, location: { href: "https://x.example/" }, history: {} };
+globalThis.firebase = { auth: () => ({ signOut: async () => { user = null; } }) };
+globalThis.document = { querySelectorAll: () => [] };
+signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(0); });
+"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=30).stdout
+        self.assertEqual(json.loads(out), {"offers": None})
 
     def test_action_icons_and_guidance_centering(self):
         # Action icons (play, alert, refresh, trash, key) are defined in index.html

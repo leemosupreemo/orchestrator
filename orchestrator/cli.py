@@ -2684,11 +2684,50 @@ def fix_command(args: argparse.Namespace) -> int:
         return run_script("new_job.py", script_args)
 
 
-def connect_command(name: str | None, status_only: bool = False) -> int:
+def _confirmation_browser():
+    """Opens the confirmation page here, when a person at this Mac can see it; otherwise the printed link is used."""
+    if os.environ.get("SSH_CONNECTION") or not sys.stdout.isatty():
+        return None
+    import webbrowser
+
+    return webbrowser.open
+
+
+def _switch_account(machine: dict[str, Any], name: str | None, asked: bool) -> int:
+    from orchestrator import account
+
+    print(f"Connected to {machine.get('owner_email')} as \"{machine.get('name')}\".")
+    interactive = sys.stdin.isatty()
+    if not asked and not interactive:
+        print("To move this computer to a different account: orchestrator connect --switch")
+        return 0
+    print("Moving it to a different account disconnects the one above. Whoever uses the new account can open this "
+          "computer's projects, jobs and logs and run work here. Emails listed under Who can sign in, and your git email, "
+          "keep their access.")
+    if not asked and input("Connect to a different account instead? [y/N] ").strip().lower() not in {"y", "yes"}:
+        print("Nothing changed.")
+        return 0
+    try:
+        new, removed = account.switch_account(machine, name, open_url=_confirmation_browser())
+    except account.AccountError as exc:
+        print(f"Couldn't switch: {exc} Still connected to {machine.get('owner_email')}.")
+        return 1
+    except KeyboardInterrupt:
+        print(f"\nStopped. Connected to {(account.load_machine() or machine).get('owner_email')}.")
+        return 1
+    print(f"Connected to {new['owner_email']}. Sign in at {account.HOSTED_APP_URL} with that account.")
+    if not removed:
+        print(f"Couldn't reach the old account: remove this computer there too ({machine.get('owner_email')}).")
+    return 0
+
+
+def connect_command(name: str | None, status_only: bool = False, switch: bool = False) -> int:
     from orchestrator import account
 
     machine = account.load_machine()
-    if status_only or machine:
+    if machine and not status_only:
+        return _switch_account(machine, name, switch)
+    if status_only:
         if machine:
             print(f"Connected to {machine.get('owner_email')} as \"{machine.get('name')}\".")
             print(f"Sign in at {account.HOSTED_APP_URL} while `orchestrator ui` runs here. `orchestrator disconnect` removes it.")
@@ -2696,7 +2735,7 @@ def connect_command(name: str | None, status_only: bool = False) -> int:
         print("Not connected. Run `orchestrator connect` to add this computer to your account.")
         return 1
     try:
-        machine = account.connect(name)
+        machine = account.connect(name, open_url=_confirmation_browser())
     except account.AccountError as exc:
         print(f"Couldn't connect: {exc}")
         return 1
@@ -2967,6 +3006,7 @@ def _main(argv: list[str] | None = None) -> int:
     connect_parser = subparsers.add_parser("connect", help="Add this computer to your account, to use it from the web app")
     connect_parser.add_argument("--name", help="What to call this computer in the web app (default: its hostname)")
     connect_parser.add_argument("--status", action="store_true", help="Show which account this computer is connected to")
+    connect_parser.add_argument("--switch", action="store_true", help="Move this computer to a different account")
     subparsers.add_parser("disconnect", help="Remove this computer from your account")
     enroll_parser = subparsers.add_parser("enroll", help="Set up a Mac nobody sits at over SSH, with a token from Add a Mac")
     enroll_parser.add_argument("--token", help="The one-time token from Add a Mac in the web app")
@@ -3135,7 +3175,7 @@ def _main(argv: list[str] | None = None) -> int:
             print(exc)
             return 1
     if args.command == "connect":
-        return connect_command(args.name, args.status)
+        return connect_command(args.name, args.status, args.switch)
     if args.command == "disconnect":
         return disconnect_command()
     if args.command == "enroll":

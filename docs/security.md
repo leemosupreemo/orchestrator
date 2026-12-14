@@ -17,6 +17,10 @@ Some actions are the owner's only. A member who tries one is refused, and the re
 
 ## Pairing computers
 
+- A computer belongs to one account at a time. Moving it (`orchestrator connect`) needs someone at its Terminal to agree
+  and the new account to confirm. The old account's tickets stop at once and its sign-ins within seconds, unless its email
+  is still allowed another way (**Who can sign in**, or the computer's git email). The new account can then open the
+  computer's projects, jobs and logs.
 - A pairing code has 8 characters, lasts 10 minutes and can be claimed once; codes are rate limited per address.
 - An enrollment token (remote setup over SSH, not yet offered in the app) lasts 15 minutes, works once, and only its hash
   is stored.

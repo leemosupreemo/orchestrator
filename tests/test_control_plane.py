@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import http.client
+import contextlib
+import io
+import time
 import json
 import os
 import sys
@@ -18,6 +21,7 @@ if str(PACKAGE_ROOT) not in sys.path:
 
 import control_plane as cp  # noqa: E402
 from orchestrator import account  # noqa: E402
+from orchestrator import cli
 from orchestrator.web import server as ui  # noqa: E402
 
 ALICE = {"uid": "u-alice", "email": "Alice@Example.com", "email_verified": True}
@@ -737,13 +741,144 @@ class EndToEndTests(unittest.TestCase):
 
     def connect_as(self, user_token="alice-token"):
         printed: list[str] = []
+        return account.connect("Studio Mac", out=printed.append, sleep=self.confirming(printed, user_token)), printed
 
+    def confirming(self, printed, user_token):
         def sleep(_):  # the person confirms the code while the computer waits
             code = next(line.split(": ")[1].split()[0].replace("-", "") for line in printed if "Your code" in line)
             if self.plane.store.get("pairings", code)["status"] == "waiting":
                 self.plane.handle("POST", "/cp/pair/claim", {"authorization": f"Bearer {user_token}"}, {"code": code}, verify_user)
+        return sleep
 
-        return account.connect("Studio Mac", out=printed.append, sleep=sleep), printed
+    def switch_to(self, previous, user_token="bob-token", **options):
+        printed: list[str] = []
+        return account.switch_account(previous, out=printed.append, sleep=self.confirming(printed, user_token), **options)
+
+    def computers_of(self, user_token):
+        _, listed = self.plane.handle("GET", "/cp/machines", {"authorization": f"Bearer {user_token}"}, {}, verify_user)
+        return [m["id"] for m in listed["machines"]]
+
+    def serve(self):
+        server = ui.UIServer(("127.0.0.1", 0), self.root, token="owner-token")
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def test_switching_accounts_moves_the_computer_and_leaves_one_registration(self):
+        first, _ = self.connect_as()
+        opened = []
+        second, removed = self.switch_to(first, open_url=opened.append)
+        self.assertTrue(removed)
+        self.assertEqual((second["owner_email"], second["name"]), ("bob@example.com", "Studio Mac"))
+        self.assertEqual(account.load_machine()["machine_id"], second["machine_id"])
+        self.assertEqual(self.computers_of("alice-token"), [])
+        self.assertEqual(self.computers_of("bob-token"), [second["machine_id"]])
+        self.assertIn("/#/connect?code=", opened[0])
+        sources = ui.allowed_auth_sources(self.root)
+        self.assertEqual(sources.get("bob@example.com"), "account")
+        self.assertNotIn("alice@example.com", sources)
+
+    def test_after_a_switch_the_previous_accounts_sign_in_and_tickets_stop_working(self):
+        first, _ = self.connect_as()
+        account.heartbeat(first, "https://studio.run.example.com")
+        _, issued = self.plane.handle("POST", "/cp/machine/ticket", {"authorization": "Bearer alice-token"},
+                                      {"machine_id": first["machine_id"]}, verify_user)
+        server = self.serve()
+
+        def request(method, path, headers, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request(method, path, body=body, headers={"Content-Type": "application/json", "X-Orchestrator-UI": "1", **headers})
+            res = conn.getresponse()
+            try:
+                return res.status, json.loads(res.read())
+            finally:
+                conn.close()
+
+        with patch.object(ui, "ALLOWED_EMAILS_CACHE_SECONDS", 0):
+            status, data = request("POST", "/api/auth", {}, json.dumps({"ticket": issued["ticket"]}))
+            self.assertEqual(status, 200, data)
+            signed_in = {"Authorization": f"Bearer {data['token']}"}
+            self.assertEqual(request("GET", "/api/state", signed_in)[0], 200)
+            unused = account.verify_ticket
+            second, _ = self.switch_to(first)
+            self.assertEqual(request("GET", "/api/state", signed_in)[0], 401)
+        with self.assertRaises(account.AccountError):
+            unused(issued["ticket"], second)
+
+    def test_a_switch_nobody_confirms_changes_nothing(self):
+        first, _ = self.connect_as()
+
+        def give_up(_):
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            account.switch_account(first, out=lambda _: None, sleep=give_up)
+        self.assertEqual(account.load_machine()["machine_id"], first["machine_id"])
+        self.assertEqual(self.computers_of("alice-token"), [first["machine_id"]])
+
+    def test_a_late_reply_to_the_old_pairing_leaves_the_new_one(self):
+        first, _ = self.connect_as()
+        second, _ = self.switch_to(first)
+        with self.assertRaises(account.AccountError) as caught:
+            account.heartbeat(first, "")  # sent before the switch finished, answered after it
+        self.assertEqual(caught.exception.status, 410)
+        self.assertEqual(account.load_machine()["machine_id"], second["machine_id"])
+
+    def test_a_browser_that_cannot_open_does_not_stop_pairing(self):
+        def no_browser(_):
+            raise OSError("no browser")
+
+        printed: list[str] = []
+        machine = account.connect("Studio Mac", out=printed.append, sleep=self.confirming(printed, "alice-token"),
+                                  open_url=no_browser)
+        self.assertEqual(machine["owner_email"], "alice@example.com")
+
+    def test_the_server_picks_up_a_connection_made_after_it_started(self):
+        server = self.serve()
+        thread = server.start_heartbeat(lambda: "https://studio.run.example.com", interval=.01)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server._stopping.set)
+
+        def reported(machine):
+            for _ in range(500):
+                if self.plane.store.get("machines", machine["machine_id"]).get("last_seen"):
+                    return True
+                time.sleep(.01)
+            return False
+
+        first, _ = self.connect_as()
+        self.assertTrue(reported(first), "connecting needed a restart")
+        second, _ = self.switch_to(first)
+        self.assertTrue(reported(second), "switching needed a restart")
+        self.assertTrue(thread.is_alive())
+
+    def test_connect_on_a_connected_computer_switches_only_when_asked(self):
+        first, _ = self.connect_as()
+        switched = ({**first, "owner_email": "bob@example.com"}, True)
+
+        def run(*, tty, answer="", switch=False, result=switched):
+            out = io.StringIO()
+            stdin = type("In", (), {"isatty": lambda self: tty})()
+            with patch.object(cli.sys, "stdin", stdin), patch("builtins.input", return_value=answer), \
+                    patch.object(account, "switch_account", side_effect=[result]) as moved, contextlib.redirect_stdout(out):
+                code = cli.connect_command(None, switch=switch)
+            return code, moved.called, out.getvalue()
+
+        code, moved, text = run(tty=False)
+        self.assertEqual((code, moved), (0, False))
+        self.assertIn("orchestrator connect --switch", text)
+        code, moved, text = run(tty=True, answer="")
+        self.assertEqual((code, moved), (0, False))
+        self.assertIn("projects, jobs and logs", text)  # what the new account will be able to see
+        self.assertIn("Nothing changed", text)
+        self.assertEqual(run(tty=True, answer="y")[:2], (0, True))
+        self.assertEqual(run(tty=False, switch=True)[:2], (0, True))
+        code, _, text = run(tty=False, switch=True, result=account.AccountError("That code expired."))
+        self.assertEqual(code, 1)
+        self.assertIn("Still connected to alice@example.com", text)
+        _, _, text = run(tty=False, switch=True, result=(switched[0], False))
+        self.assertIn("remove this computer there too", text)
 
     def test_connect_heartbeat_and_ticket_sign_in(self):
         machine, printed = self.connect_as()

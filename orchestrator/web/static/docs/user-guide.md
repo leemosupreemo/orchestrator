@@ -873,14 +873,14 @@ The hosted app lists computers connected to your account, including computers in
    curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh
    ```
 
-3. Follow the installer prompts. It displays a connection code and a link. Open the link and confirm the Mac while signed in to the account you want to use. Alternatively, on the website, enter the code under **Connect an existing installation** and select **Connect Mac**.
+3. Follow the installer prompts. It displays a connection code and a link. Open the link and confirm the Mac while signed in to the account you want to use. Alternatively, on the website, open **Connect a Mac that has Orchestrator**, enter the code and select **Connect Mac**.
 4. Let the installer finish. It starts Orchestrator at login. The Mac appears in your computer list when its connection is ready. You can then open the hosted app on your computer or phone.
 
 The profile menu on the computer list opens **Account settings** (your avatar), **Preferences** (appearance and notifications on this device), documentation, support and sign out. Appearance and avatars are saved in the current browser. When no computer is connected, support opens your email app with the message addressed to the support team.
 
 The same process works for your first Mac. Each remote Mac connects over the internet, so neither SSH access nor Tailscale is required for account pairing and hosted access. Other machine-to-machine tasks may require their own network access.
 
-The installer checks for Python 3.11+, Git, pipx and cloudflared, and installs missing dependencies where supported. To skip the login service, append `-s -- --no-service` to the `sh` command. Use `-s -- --dry-run` to see the planned steps. If Orchestrator is already installed, run `orchestrator connect` on that Mac to see its account status or start pairing.
+The installer checks for Python 3.11+, Git, pipx and cloudflared, and installs missing dependencies where supported. To skip the login service, append `-s -- --no-service` to the `sh` command. Use `-s -- --dry-run` to see the planned steps. Running the command again on a Mac that is set up and running changes nothing; add `-s -- --reinstall` to install it again.\n\n**A Mac that already has Orchestrator** doesn't need installing again. Run `orchestrator connect` on it and confirm in the browser page it opens (or type its code on the website). If it is connected to a different account, it says which one and asks before moving (`--switch` skips the question). Your projects, settings and AI sign-ins stay on the Mac. Nothing changes until the new account confirms; the previous account then loses the Mac, and whoever uses the new account can open its projects, jobs and logs. Emails listed under **Who can sign in**, and the git email, keep their access. Sharing one Mac between two accounts isn't supported; to give someone else access, add their email under **Who can sign in**.
 
 `orchestrator connect --status` shows which account the computer is on, and `orchestrator disconnect` removes it. See [Control plane](control-plane.md) for how it works.
 

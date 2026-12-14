@@ -77,6 +77,10 @@ def forget_machine() -> None:
         pass
 
 
+def _still_paired_as(machine: dict[str, Any]) -> bool:
+    return (load_machine() or {}).get("machine_id") == machine.get("machine_id")
+
+
 def default_name() -> str:
     name = socket.gethostname().split(".")[0]
     return name.replace("-", " ") if name else "My computer"
@@ -147,17 +151,24 @@ def finish_pairing(pairing: dict, claimed: dict) -> dict:
 
 
 def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep,
-            poll_every: float = 3.0) -> dict[str, Any]:
-    """Pair this computer with an account: show a code, wait for someone signed in to confirm it, keep the secret."""
+            poll_every: float = 3.0, open_url: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    """Pair this computer with an account: show a code, wait for someone signed in to confirm it, keep the secret.
+    `open_url` opens the confirmation page; the printed link and code work without it."""
     started = start_pairing(name)
     code = started["code"]
     out("")
     out(f"  Connect this Mac: {started['name']}")
-    out(f"  Open {HOSTED_APP_URL}/#/connect?code={code} and confirm the Mac and your account.")
+    link = f"{HOSTED_APP_URL}/#/connect?code={code}"
+    out(f"  Open {link} and confirm the Mac and your account.")
     out(f"  Your code: {format_code(code)} (enter this on the website if needed)")
     out(f"  The code expires in {started['expires_in'] // 60} minutes.")
     out("  Waiting for confirmation…")
     out("")
+    if open_url:
+        try:
+            open_url(link)
+        except Exception:  # no browser to open here: the link above is enough
+            pass
     deadline = time.time() + started["expires_in"] + 30
     while time.time() < deadline:
         sleep(poll_every)
@@ -170,6 +181,17 @@ def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: 
         if result.get("status") == "claimed":
             return finish_pairing(started, result)
     raise AccountError("The pairing code expired. Run `orchestrator connect` again.", 410)
+
+
+def switch_account(previous: dict[str, Any], name: str | None = None, **options: Any) -> tuple[dict[str, Any], bool]:
+    """Move this computer to the account that confirms a new code, then take it off the one it was on. Until someone
+    confirms, nothing changes. Returns (the new pairing, whether the old account dropped this computer)."""
+    machine = connect(name or previous.get("name"), **options)
+    try:
+        call("machine/leave", machine=previous)
+    except AccountError as exc:
+        return machine, exc.status in (401, 410)  # already gone there
+    return machine, True
 
 
 def valid_connection_command(command: Any, now: float | None = None) -> bool:
@@ -219,7 +241,7 @@ def heartbeat(machine: dict[str, Any], endpoint: str, running: int = 0, update_s
     try:
         return call("machine/heartbeat", body, machine=machine)
     except AccountError as exc:
-        if exc.status == 410:
+        if exc.status == 410 and _still_paired_as(machine):  # not a pairing that has since replaced this one
             forget_machine()
         raise
 

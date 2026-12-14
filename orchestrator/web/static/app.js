@@ -3523,7 +3523,8 @@ function signInMessage(message, kind = "error") {
 
 function showSignInGate(message, kind = "error") {
   signInMessage(message, kind);
-  const existingCard = view.querySelector(".signin-card:not(.signing-in)");
+  // A sign-in form already showing stays as typed. The computers screen uses the same card, and signing out must replace it.
+  const existingCard = view.querySelector(".signin-card:not(.signing-in):not(.account-card)");
   if (existingCard) {
     $("#signin-gate-message")?.replaceChildren(); // nothing is said inside the card any more
     return;
@@ -4139,6 +4140,7 @@ async function signOut() {
   state = { project: null, runs: [], actions: {} };
   for (const badge of document.querySelectorAll("#running-badge, .tabbar .badge")) badge.hidden = true;
   endSigningIn();
+  view.replaceChildren(); // the page drawn above still offered "Continue as …" for the account just left
   showSignInGate();
 }
 

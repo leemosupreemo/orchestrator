@@ -9007,18 +9007,16 @@ class UIServer(ThreadingHTTPServer):
             sync_health.record("jobs", False, str(exc))
             return sent  # offline or a bad job file: the next check tries again
 
-    def start_heartbeat(self, endpoint: Callable[[], str], interval: float = account.HEARTBEAT_SECONDS) -> threading.Thread | None:
+    def start_heartbeat(self, endpoint: Callable[[], str], interval: float = account.HEARTBEAT_SECONDS) -> threading.Thread:
         # Also reports how many runs are going, so the account can say so if this computer disappears mid-run.
-        """While this computer is paired, tell the control plane it is up and where to reach it."""
-        if account.load_machine() is None:
-            return None
-
+        """While this computer is paired, tell the control plane it is up and where to reach it. It waits while it isn't,
+        so connecting it, or moving it to another account, needs no restart."""
         last_sync = [0.0]
 
         def beat() -> bool:
             machine = account.load_machine()
             if machine is None:
-                return False
+                return True
             try:
                 manager = self.connection_manager
                 connection = {"connection": manager.status(), "connection_ack": manager.ack_id} if manager else {}
@@ -9064,10 +9062,10 @@ class UIServer(ThreadingHTTPServer):
                             pass
             except account.AccountError as exc:
                 sync_health.record("account", False, f"{exc.status or ''} {exc}")
-                if exc.status == 410:
+                if exc.status != 410:
+                    print(f"  Account heartbeat: {exc}", flush=True)
+                elif account.load_machine() is None:  # not merely the pairing this one replaced
                     print("  This computer was removed from its account. Run `orchestrator connect` to add it again.", flush=True)
-                    return False
-                print(f"  Account heartbeat: {exc}", flush=True)
             except Exception as exc:  # offline and the like: said on Home after a while (sync_health), tried again next beat
                 sync_health.record("account", False, str(exc))
             return True
@@ -9079,7 +9077,7 @@ class UIServer(ThreadingHTTPServer):
             while not self._stopping.wait(SNAPSHOT_CHECK_SECONDS):
                 machine = account.load_machine()
                 if machine is None:
-                    return
+                    continue
                 before = sent
                 sent = self.send_snapshot_if_changed(machine, sent)
                 if sent != before:
@@ -14001,9 +13999,9 @@ def _serve(args: argparse.Namespace, root: Path) -> int:
         else:
             print(f"  Account: connected to {machine.get('owner_email')}, but not reachable from {HOSTED_APP_URL} "
                   "until it has an https address (--tunnel, or --public-url https://…).")
-        server.start_heartbeat(reachable_url)
     else:
         print("  Tip: run `orchestrator connect` to sign in to this computer from anywhere with Google.")
+    server.start_heartbeat(reachable_url)
     server.start_self_update()
     threading.Thread(target=auto_discover_local_projects, daemon=True, name="project-discovery").start()
     if not args.no_open:

@@ -29,6 +29,8 @@ Browser ── hosted app (static UI + Firebase sign-in)
 
 Codes expire after 10 minutes and can be claimed once. An account can have up to 20 computers.
 
+A computer belongs to one account. Running `orchestrator connect` on a connected one offers to move it: it pairs with the new account first, saves the new secret, then leaves the old account with the old one. Nothing changes if the new code is never confirmed. A running server notices the new pairing without a restart.
+
 ## Opening a computer
 
 1. The hosted app lists the account's computers (`GET /cp/machines`). One is online when it reported in the last 3 minutes, and reachable when it also has an `https://` address.

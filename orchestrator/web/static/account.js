@@ -363,26 +363,23 @@
           <code class="mono" data-cli-quick>${install}</code>
           <button type="button" class="btn ${release ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
-    const confirm = `<p class="muted">Then confirm the Mac in your browser. It shows here once it's ready.</p>`;
     return `<div class="stack mac-setup">
-      <section class="account-method">
-        <h2>Install Orchestrator</h2>
+      <details class="account-add account-method" data-account-expansion="existing"><summary>Connect a Mac that has Orchestrator</summary>
+        <div class="stack">
+          <p class="muted">On that Mac, run <code class="mono">orchestrator connect</code>.</p>
+          <form class="row gap-12 account-code-form" data-account-form="code">
+            <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
+            <button type="submit" class="btn">Connect Mac</button>
+          </form>
+        </div>
+      </details>
+      <details class="account-add account-method" data-account-expansion="install"><summary>Install Orchestrator on a Mac</summary>
         <div class="stack" data-mac-downloads>${release ? `
-          <p class="muted">Set up a new Mac.</p>
           <div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
-          <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}${confirm}</details>` : `
-          <p class="muted">Set up a new Mac: paste this into its Terminal.</p>
-          ${command}${confirm}`}</div>
-      </section>
-      <section class="account-method">
-        <h2>Connect an existing installation</h2>
-        <p class="muted">Already have Orchestrator? Run <code>orchestrator connect</code> on that Mac, then enter its code.</p>
-        <form class="row gap-12 account-code-form" data-account-form="code">
-          <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
-          <button type="submit" class="btn">Connect Mac</button>
-        </form>
-      </section>
+          <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
+          ${command}`}</div>
+      </details>
       ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
         <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
@@ -613,11 +610,9 @@
           <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Connect a computer"}</h1>
           ${renderProfileMenu({email, displayName})}
         </div>
-        <p class="muted account-sub">${failedLoad
+        ${failedLoad || list.length ? `<p class="muted account-sub">${failedLoad
           ? "Your computers couldn't be retrieved right now."
-          : list.length
-            ? "Orchestrator is installed on these connected computers."
-            : "Connect a Mac to build, test and run your projects."}</p>
+          : "Orchestrator is installed on these connected computers."}</p>` : ""}
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
