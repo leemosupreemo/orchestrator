@@ -1613,6 +1613,13 @@ document.addEventListener("scroll", placeOpenMenus, true);
 document.addEventListener("pointerdown", (e) => {
   document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
 }, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const profile = document.querySelector("details.account-profile[open]");
+  if (!profile) return;
+  profile.open = false;
+  profile.querySelector("summary")?.focus();
+});
 
 document.addEventListener("click", (e) => {
   // Close any open "More" menu when clicking outside it or on one of its items.
@@ -2035,7 +2042,8 @@ function renderMachinePicker(select, machines, current) {
       select.value = opt.dataset.machineValue;
       select.onchange?.();
     });
-    document.addEventListener("click", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); });
+    // pointerdown, not click: phones don't send a click for a tap on plain page (the same as the "More" menus).
+    document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); }, true);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { close(); trigger.focus(); } });
   }
   picker.hidden = false;
@@ -2637,18 +2645,20 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   try { connected = Boolean(getToken() && getBackendUrl()); } catch { /* storage blocked */ }
   const backName = state.project?.computer?.name || "your project";
   const avatarKey = `orchestrator_avatar:${email.toLowerCase()}`;
+  let panel = ""; // "settings" or "preferences" while one of those views covers the computers list
   const updateProfileControls = () => {
-    const trigger = view.querySelector(".account-profile-trigger");
     let avatar = "";
     try { avatar = localStorage.getItem(avatarKey) || ""; } catch { /* storage blocked */ }
-    if (trigger && avatar.startsWith("data:image/")) {
-      const image = document.createElement("img");
-      image.src = avatar;
-      image.alt = "";
-      trigger.replaceChildren(image);
-    } else if (trigger && avatar) {
-      trigger.textContent = avatar;
-    }
+    view.querySelectorAll("[data-profile-avatar]").forEach((slot) => {
+      if (avatar.startsWith("data:image/")) {
+        const image = document.createElement("img");
+        image.src = avatar;
+        image.alt = "";
+        slot.replaceChildren(image);
+      } else {
+        slot.textContent = avatar || Account.initials(displayName, email);
+      }
+    });
     const notifications = view.querySelector("[data-profile-notifications]");
     if (notifications) notifications.textContent = `Notifications: ${Notifications.enabled() ? "On" : "Off"}`;
   };
@@ -2663,7 +2673,10 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
     const focused = accountFocusKey(document.activeElement);
-    view.innerHTML = Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
+    view.innerHTML = panel ? Account.renderSettings(panel, { email, displayName })
+      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
+    const nearby = view.querySelector("[data-nearby-computers]");
+    if (nearby && connected) nearby.hidden = false;
     const themeSelect = view.querySelector("[data-account-theme]");
     if (themeSelect) themeSelect.value = themePreference();
     updateProfileControls();
@@ -2679,8 +2692,11 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     return done.finally(() => { body.onclick = null; $("#dialog-cancel").hidden = false; });
   };
   render(machines, message, troubleshoot, loadError);
-  const nearby = view.querySelector("[data-nearby-computers]");
-  if (nearby && connected) nearby.hidden = false;
+  const showPanel = (next) => {
+    panel = next;
+    render(machines, message, troubleshoot, loadError);
+    view.querySelector(next ? ".account-back" : ".account-profile-trigger")?.focus?.({ preventScroll: true });
+  };
   fetch("/releases/macos.json", {cache: "no-store"})
     .then((response) => response.ok ? response.json() : null)
     .then((release) => {
@@ -2710,7 +2726,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
         render(fresh, message, troubleshoot);
         let remembered = null;
         try { remembered = localStorage.getItem(Account.MACHINE_KEY); } catch { /* storage blocked */ }
-        const pick = !chosen && location.hash !== "#/computers" && !message && !troubleshoot && Account.pickMachine(fresh, remembered);
+        const pick = !chosen && !panel && location.hash !== "#/computers" && !message && !troubleshoot && Account.pickMachine(fresh, remembered);
         if (pick) return enterMachine(pick);
       }
     } catch { /* keep the last list */ }
@@ -2760,7 +2776,10 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     const button = event.target.closest("[data-account-action]");
     if (!button || button.disabled) return;
     const action = button.dataset.accountAction;
-    if (action === "support") {
+    button.closest?.("details.account-profile")?.removeAttribute("open"); // before any redraw, which would keep it open
+    if (action === "open-settings" || action === "open-preferences" || action === "close-panel") {
+      showPanel(action === "close-panel" ? "" : action.slice("open-".length));
+    } else if (action === "support") {
       if (connected) {
         Feedback.open({ initialStep: "feedback", category: "support", userName: displayName || email, contactEmail: email });
       } else {
@@ -2777,8 +2796,6 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       try {
         if (button.dataset.avatar) localStorage.setItem(avatarKey, button.dataset.avatar);
         else localStorage.removeItem(avatarKey);
-        const trigger = view.querySelector(".account-profile-trigger");
-        if (!button.dataset.avatar && trigger) trigger.textContent = (displayName || email || "?").trim().charAt(0).toUpperCase();
         updateProfileControls();
       } catch { toast("Couldn't save your avatar on this device.", "warning"); }
     } else if (action === "notifications") {
@@ -5536,11 +5553,11 @@ document.addEventListener("toggle", (event) => {
     : event.target.closest?.(".home-health-inline");
   if (details?.open) requestAnimationFrame(() => positionHomeHealthPopover(details));
 }, true);
-document.addEventListener("click", (event) => {
+document.addEventListener("pointerdown", (event) => { // not click, which phones don't send for a tap on plain page
   document.querySelectorAll?.(".home-health-inline[open]")?.forEach((details) => {
     if (!details.contains(event.target)) details.open = false;
   });
-});
+}, true);
 document.addEventListener("scroll", repositionOpenHomeHealthPopovers, true);
 if (typeof window !== "undefined") window.addEventListener("resize", repositionOpenHomeHealthPopovers);
 

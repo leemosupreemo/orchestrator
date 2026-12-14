@@ -354,26 +354,40 @@
     return value;
   }
 
-  function renderMacSetup(value) {
+  // Ways in by the person's situation: a new Mac, one that already runs Orchestrator, or one reached over SSH (once
+  // released). The same block serves first-time setup and "Add computer". Only one button is primary: installing.
+  function renderMacSetup(value, {remote = MAC_APP_RELEASED} = {}) {
     const release = macRelease(value);
+    const install = escapeHtml(QUICK_INSTALL_COMMAND);
+    const command = `<div class="account-install-command">
+          <code class="mono" data-cli-quick>${install}</code>
+          <button type="button" class="btn ${release ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        </div>`;
+    const confirm = `<p class="muted">Then confirm the Mac in your browser. It shows here once it's ready.</p>`;
     return `<div class="stack mac-setup">
+      <section class="account-method">
+        <h2>Install Orchestrator</h2>
+        <div class="stack" data-mac-downloads>${release ? `
+          <p class="muted">Set up a new Mac.</p>
+          <div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
+          <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
+          <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}${confirm}</details>` : `
+          <p class="muted">Set up a new Mac: paste this into its Terminal.</p>
+          ${command}${confirm}`}</div>
+      </section>
+      <section class="account-method">
+        <h2>Connect an existing installation</h2>
+        <p class="muted">Already have Orchestrator? Run <code>orchestrator connect</code> on that Mac, then enter its code.</p>
+        <form class="row gap-12 account-code-form" data-account-form="code">
+          <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
+          <button type="submit" class="btn">Connect Mac</button>
+        </form>
+      </section>
+      ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
         <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
         <div data-nearby-results aria-live="polite"></div>
       </div>
-      <div data-mac-downloads>${release ? `<div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Install on Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Install on Intel</a></div><p class="muted">Open the download, move Orchestrator to Applications, and connect this Mac.</p>` : `
-        <p>Copy this command into Terminal for every Mac you want to use.</p>
-        <div class="account-install-command">
-          <code class="mono" data-cli-quick>${escapeHtml(QUICK_INSTALL_COMMAND)}</code>
-          <button type="button" class="btn ghost icon-only" data-account-action="copy-cmd" data-cmd="${escapeHtml(QUICK_INSTALL_COMMAND)}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
-        </div>`}</div>
-      <details class="account-add"><summary>Connect with a code</summary>
-        <p class="muted">Enter the code shown in Terminal on the Mac you want to connect. To get a code, run <code>orchestrator connect</code> on that Mac.</p>
-        <form class="row gap-12 account-code-form" data-account-form="code">
-          <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
-          <button type="submit" class="btn primary">Connect Mac</button>
-        </form>
-      </details>
     </div>`;
   }
 
@@ -392,7 +406,7 @@
         <form class="row gap-12" data-account-form="enroll">
           <input name="project" autocomplete="off" spellcheck="false" class="mono" aria-label="Project: a git URL or a folder on that Mac"
                  placeholder="git@github.com:you/app.git or ~/Projects/app">
-          <button type="submit" class="btn primary">Make a command</button>
+          <button type="submit" class="btn">Make a command</button>
         </form>
         <div data-enroll-result></div>
       </div>`;
@@ -527,6 +541,65 @@
     return `${m.reachable && outdated(m.api_version) ? `<p class="muted">${code(`This computer runs an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}`)}</p>` : ""}${renderTroubleshoot(help)}`;
   }
 
+  function initials(displayName, email) {
+    const words = String(displayName || "").trim().split(/\s+/).filter(Boolean);
+    const letters = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || email || "?")[0];
+    return letters.toUpperCase();
+  }
+
+  function profileIdentity(email, displayName) {
+    return `<span class="account-profile-who">${displayName ? `<strong>${escapeHtml(displayName)}</strong>` : ""}<span class="muted">${escapeHtml(email)}</span></span>`;
+  }
+
+  // Navigation only: every row goes somewhere or does one thing. Settings live on their own views (renderSettings).
+  function renderProfileMenu({email = "", displayName = ""}) {
+    const avatar = escapeHtml(initials(displayName, email));
+    return `<details class="more account-profile" data-account-expansion="profile">
+            <summary class="btn ghost icon-only account-profile-trigger" aria-label="Profile" title="Profile" data-profile-avatar>${avatar}</summary>
+            <div class="more-menu account-profile-menu">
+              <div class="account-profile-identity"><span class="account-avatar" aria-hidden="true" data-profile-avatar>${avatar}</span>${profileIdentity(email, displayName)}</div>
+              <hr>
+              <button type="button" class="btn" data-account-action="open-settings">Account settings</button>
+              <button type="button" class="btn" data-account-action="open-preferences">Preferences</button>
+              <hr>
+              <a class="btn" href="/guide.html" target="_blank" rel="noopener noreferrer" data-account-action="documentation">Documentation</a>
+              <button type="button" class="btn" data-account-action="support">Contact support</button>
+              <hr>
+              <button type="button" class="btn account-sign-out" data-account-action="sign-out">Sign out</button>
+            </div>
+          </details>`;
+  }
+
+  // The "settings" (who you are) and "preferences" (how this device behaves) views of the computers screen.
+  function renderSettings(panel, {email = "", displayName = ""} = {}) {
+    const title = panel === "preferences" ? "Preferences" : "Account settings";
+    const body = panel === "preferences" ? `<label class="field">Appearance
+          <select data-account-theme>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select></label>
+        <div class="field">On this device<button type="button" class="btn" data-account-action="notifications" data-profile-notifications>Notifications</button></div>`
+      : `<div class="account-profile-identity"><span class="account-avatar" aria-hidden="true" data-profile-avatar>${escapeHtml(initials(displayName, email))}</span>${profileIdentity(email, displayName)}</div>
+        <div class="field">Avatar on this device
+          <div class="profile-avatars" role="group" aria-label="Choose an avatar">
+            <button type="button" data-account-action="avatar" data-avatar="🌟" aria-label="Star">🌟</button>
+            <button type="button" data-account-action="avatar" data-avatar="🌱" aria-label="Sprout">🌱</button>
+            <button type="button" data-account-action="avatar" data-avatar="🐱" aria-label="Cat">🐱</button>
+            <button type="button" data-account-action="avatar" data-avatar="🚀" aria-label="Rocket">🚀</button>
+            <button type="button" data-account-action="avatar" data-avatar="" aria-label="Use initials">Initials</button>
+          </div>
+          <label class="btn">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-upload hidden></label>
+        </div>`;
+    return `<div class="signin-wrap"><div class="signin-card account-card">
+      <div class="topbar-title-row account-title-row">
+        <button type="button" class="back-link account-back" data-account-action="close-panel" aria-label="Back to your computers" title="Back to your computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        <h1 class="account-title">${title}</h1>
+      </div>
+      <div class="stack gap-16">${body}</div>
+    </div></div>`;
+  }
+
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
   function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
@@ -538,46 +611,18 @@
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
           <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Connect a computer"}</h1>
-          <details class="account-profile" data-account-expansion="profile">
-            <summary class="btn ghost icon-only account-profile-trigger" aria-label="Profile" title="Profile">${escapeHtml((displayName || email || "?").trim().charAt(0).toUpperCase())}</summary>
-            <div class="account-profile-menu">
-              ${displayName ? `<strong>${escapeHtml(displayName)}</strong>` : ""}
-              <span class="muted">${escapeHtml(email)}</span>
-              <button type="button" class="btn ghost" data-account-action="support">Contact support</button>
-              <a class="btn ghost" href="/guide.html" target="_blank" rel="noopener noreferrer">Documentation</a>
-              <details>
-                <summary>Avatar</summary>
-                <div class="profile-avatars" aria-label="Choose an avatar">
-                  <button type="button" data-account-action="avatar" data-avatar="🌟" aria-label="Star">🌟</button>
-                  <button type="button" data-account-action="avatar" data-avatar="🌱" aria-label="Sprout">🌱</button>
-                  <button type="button" data-account-action="avatar" data-avatar="🐱" aria-label="Cat">🐱</button>
-                  <button type="button" data-account-action="avatar" data-avatar="🚀" aria-label="Rocket">🚀</button>
-                  <button type="button" data-account-action="avatar" data-avatar="" aria-label="Use initial">Initial</button>
-                </div>
-                <label class="btn ghost">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-upload hidden></label>
-              </details>
-              <button type="button" class="btn ghost" data-account-action="notifications" data-profile-notifications>Notifications</button>
-              <label for="account-theme">Appearance</label>
-              <select id="account-theme" data-account-theme>
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-              <button type="button" class="btn ghost" data-account-action="sign-out">Sign out</button>
-            </div>
-          </details>
+          ${renderProfileMenu({email, displayName})}
         </div>
         <p class="muted account-sub">${failedLoad
           ? "Your computers couldn't be retrieved right now."
           : list.length
             ? "Orchestrator is installed on these connected computers."
-            : "Orchestrator runs on your machines for optimal efficiency. Connect your computers to add available resources."}</p>
+            : "Connect a Mac to build, test and run your projects."}</p>
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
         : list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release)}</details>` : `<p class="muted">No computers connected yet.</p>${renderMacSetup(release)}`}
-      ${macAppReleased ? `<details class="fold account-add"><summary>Add a Mac nobody sits at</summary>${addMacSteps()}</details>` : ""}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : renderMacSetup(release, {remote: macAppReleased})}
     </div></div>`;
   }
 
@@ -671,7 +716,7 @@
 
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
-    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup,
+    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
     safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,

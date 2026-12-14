@@ -15,6 +15,8 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 ## Where actions live
 
 - Page-level actions: top right of the page header.
+- The profile menu is for navigation: an identity header, then rows that each open one place or do one thing. No controls,
+  folds or submenus inside it; settings live on their own views.
 - Item-level actions: on the item (card header or row), not in a separate toolbar.
 - Destructive actions are last in a menu, styled as dangerous. Prefer **Undo** (10 seconds) over a
   confirmation dialog when the action can be reversed; keep the confirmation when it can't

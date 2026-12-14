@@ -979,6 +979,76 @@ class SignInPrivacyTests(unittest.TestCase):
         self.assertIn("showAccountScreen(machines, message, troubleshoot, { chosen: list })", js)
         self.assertIn("const pick = !chosen && ", js)
 
+    def test_every_context_menu_closes_on_a_tap_outside_it(self):
+        static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
+        app, config = (static / "app.js").read_text(), (static / "configuration.js").read_text()
+        # pointerdown, because phones send no click for a tap on plain page: More menus (the profile menu is one),
+        # the computer picker, the setup health popover and the configuration menu.
+        for handler in ('document.querySelectorAll("details.more[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });',
+                        'document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); }, true);',
+                        'document.addEventListener("pointerdown", (event) => { // not click'):
+            self.assertIn(handler, app)
+        self.assertIn('document.addEventListener("pointerdown", onPointerDown);', config)
+
+    def test_profile_rows_open_their_view_and_back_returns_to_the_computers(self):
+        static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
+        script = r"""
+const fs = require('fs'), assert = require('node:assert/strict');
+require(process.argv[2]); require(process.argv[3]);
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function showAccountScreen(');
+const code = source.slice(start, source.indexOf('// The token is shown once', start));
+const view = { innerHTML: '', contains: () => false, querySelector: () => null, querySelectorAll: () => [] };
+const document = { body: { classList: { add() {} }, removeAttribute() {} }, activeElement: null, querySelector: () => null };
+const window = {}, localStorage = { getItem: () => null }, state = {}, location = { hash: '#/computers' };
+const Notifications = { tabTitle: (t) => t, enabled: () => false }, $ = () => null, setHeader = () => {};
+const getToken = () => '', getBackendUrl = () => '', themePreference = () => 'dark', stopAccountPoll = () => {};
+const fetch = () => new Promise(() => {}), setInterval = () => 0;
+let accountScreenGeneration = 0, accountPoll = null, signingIn = false, menuClosed = 0;
+eval(code);
+showAccountScreen([]);
+const tap = (action) => view.onclick({ target: { closest: () => ({
+  dataset: { accountAction: action }, closest: () => ({ removeAttribute: () => { menuClosed++; } }) }) } });
+(async () => {
+  assert(view.innerHTML.includes('Connect a computer'));
+  await tap('open-settings');
+  assert(view.innerHTML.includes('>Account settings</h1>') && view.innerHTML.includes('data-avatar-upload'));
+  await tap('close-panel');
+  assert(view.innerHTML.includes('Connect a computer'));
+  await tap('open-preferences');
+  assert(view.innerHTML.includes('>Preferences</h1>') && view.innerHTML.includes('data-account-theme'));
+  assert.equal(menuClosed, 3);
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(static / "app.js"), str(static / "html.js"), str(static / "account.js")],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_profile_menu_only_navigates_and_settings_have_their_own_views(self):
+        static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
+        script = """
+require(process.argv[1]); require(process.argv[2]);
+const who = {email: 'n@x.com', displayName: 'Neema <M> Meskin'};
+process.stdout.write(JSON.stringify({
+  list: Account.renderMachines([], who),
+  settings: Account.renderSettings('settings', who),
+  preferences: Account.renderSettings('preferences', who),
+  initials: [Account.initials('Neema Meskin', 'a@x.com'), Account.initials('', 'zed@x.com'), Account.initials('Cher', '')],
+}));"""
+        out = json.loads(subprocess.run(["node", "-e", script, str(static / "html.js"), str(static / "account.js")],
+                                        check=True, capture_output=True, text=True).stdout)
+        menu = out["list"][out["list"].index('<div class="more-menu account-profile-menu">'):out["list"].index("</details>")]
+        for nested in ("<details", "<summary", "<select", "<input"):
+            self.assertNotIn(nested, menu)
+        rows = re.findall(r'data-account-action="([a-z-]+)"', menu)
+        self.assertEqual(rows, ["open-settings", "open-preferences", "documentation", "support", "sign-out"])
+        self.assertIn("Neema &lt;M&gt; Meskin", menu)
+        self.assertIn("data-avatar-upload", out["settings"])
+        self.assertNotIn("data-account-theme", out["settings"])
+        for bit in ("data-account-theme", "data-profile-notifications", 'data-account-action="close-panel"'):
+            self.assertIn(bit, out["preferences"])
+        self.assertEqual(out["initials"], ["NM", "Z", "C"])
+
     def test_the_computers_page_opened_from_the_app_has_a_way_back(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
         script = """
@@ -1408,7 +1478,7 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('download href=', result['missing'])
         self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
-        self.assertIn('<details', result['missing'])
+        self.assertNotIn('<details', result['missing'])  # pairing an existing install is in plain sight, not folded
 
     def run_account_script(self, source: str, preload: str = ""):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -1489,7 +1559,7 @@ process.stdout.write(JSON.stringify({
             self.assertIn('data-account-action="refresh"', result[key])
             self.assertNotIn("Connect a computer", result[key])
         self.assertIn("Connect a computer", result["empty"])  # once they've said what they're building
-        self.assertIn("No computers connected yet", result["empty"])
+        self.assertIn("Connect a Mac to build, test and run your projects.", result["empty"])
         self.assertIn("Copy install command", result["empty"])
         self.assertNotIn("Advanced: command-line installation", result["empty"])
         self.assertIn("web.app/install.sh | sh</code>", result["empty"])  # the one-command install is offered first
@@ -1500,7 +1570,23 @@ process.stdout.write(JSON.stringify({
         self.assertIn('data-account-action="claim">Connect Mac', result["pair"])
         self.assertIn("a@x.com", result["pair"])
         self.assertIn("Connect this Mac?", result["pair"])
-        self.assertIn("Connect with a code", result["empty"])
+        # Routes by the person's situation, both visible; installing is the one primary action.
+        for heading in ("<h2>Install Orchestrator</h2>", "<h2>Connect an existing installation</h2>"):
+            self.assertIn(heading, result["empty"])
+        self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', result["empty"])), 1)
+        self.assertNotIn("Connect a remote Mac", result["empty"])
+
+    def test_a_released_mac_app_leads_and_terminal_and_ssh_stay_as_alternatives(self):
+        result = self.run_account_script("""
+const artifact = (arch) => ({url: `https://example.com/${arch}.dmg`, sha256: "a".repeat(64)});
+const release = {version: "1.0.0", build: 1, commit: "b".repeat(40), minimum_macos: "14.0", arm64: artifact("arm64"), x86_64: artifact("x86_64")};
+process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(release, {remote: true})}));""")
+        html = result["html"]
+        self.assertLess(html.index("Download for Apple Silicon"), html.index("Install using Terminal instead"))
+        self.assertIn('class="btn primary" href="https://example.com/arm64.dmg"', html)
+        self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
+        self.assertLess(html.index("Connect an existing installation"), html.index("Connect a remote Mac"))
+        self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
 
     def test_an_unreachable_computer_names_its_host_in_a_wrapping_address(self):
         endpoint = "https://very-long-generated-name-for-a-quick-tunnel.trycloudflare.com/x?token=secret"
@@ -1511,6 +1597,8 @@ process.stdout.write(JSON.stringify({{html}}));""")
         self.assertIn(">very-long-generated-name-for-a-quick-tunnel.trycloudflare.com</code>", result["html"])  # the host, not the token
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".account-card code.account-address { white-space: normal; overflow-wrap: anywhere; }", css)
+        self.assertIn(".account-card .account-install-command code { white-space: normal; overflow-wrap: anywhere; }", css)
+        self.assertIn(".account-card details > summary.account-profile-trigger::before { content: none; }", css)
 
     def test_machines_and_computers_share_one_menu_entry(self):
         source = """
