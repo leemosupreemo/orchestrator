@@ -4448,7 +4448,7 @@ function elapsed(ts) {
 }
 
 // A running task: status, how long, its newest output line, and open/stop.
-function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {}) {
+function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing = true } = {}) {
   const target = r.action === "plan_epic" && r.result_job ? r.result_job : r.job || r.result_job; // planning removes the epic's waiting job
   const isStopping = stoppingRuns.has(r.id) || Boolean(r.stopping);
   const overlayHtml = isStopping
@@ -4476,7 +4476,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {}) {
       <div class="live-run-head"><span class="title">${esc(r.title)}</span>${runPill(r)}</div>
       <div class="meta">${facts.map(esc).join(" · ")}</div>
       ${progressHtml}
-      ${doing ? `<div class="live-run-doing">${esc(doing)}</div>` : ""}
+      ${doing && showDoing ? `<div class="live-run-doing">${esc(doing)}</div>` : ""}
     </a>
     <div class="row">
       ${showDetails ? `<a class="btn small" href="#/runs/${encodeURIComponent(r.id)}">Details</a>` : ""}
@@ -6279,7 +6279,7 @@ pages.home = async (_, query) => {
 
   const runningBanner = runningRuns.length
     ? `<section class="card mb-16"><div class="card-h"><h2>Running now</h2><span class="count">${runningRuns.length}</span></div>
-        <div class="list">${runningRuns.map((run) => liveRunCard(run, { showDetails: false })).join("")}</div></section>`
+        <div class="list">${runningRuns.map((run) => liveRunCard(run, { showDetails: false, showDoing: false })).join("")}</div></section>`
     : "";
 
   const productComplete = Boolean(product?.sections?.length && product.sections.every((x) => x.filled));
@@ -7619,6 +7619,31 @@ async function stopRemoteRunAndTakeOver(machine, machineLabel, rj, jobId, onProg
   return takeOverJob(freshRj, machineLabel);
 }
 
+// A job another computer is working on is watched there, not described from here: move to that computer and open the run.
+// Its connection is checked first, so one this browser can't reach leaves you where you are (false).
+let goingToRunOf = "";
+async function goToRunOn(machine, jobId) {
+  const jobHash = `#/jobs/${encodeURIComponent(jobId)}`;
+  if (localStorage.getItem(Account.MACHINE_KEY) === machine.id) { location.replace(jobHash); return true; } // already there
+  if (goingToRunOf === jobId) return true; // the page refreshed while we were on the way
+  goingToRunOf = jobId;
+  try {
+    const from = location.hash;
+    const session = await openPeerSession(machine);
+    const { runs = [] } = await peerApi(session, "runs");
+    if (location.hash !== from) return true; // they went somewhere else meanwhile
+    const run = runs.find((r) => r.running && (r.job === jobId || r.result_job === jobId));
+    const hash = run ? `#/runs/${encodeURIComponent(run.id)}` : jobHash;
+    history.replaceState(null, "", hash); // Back returns to where you were, not here (which would switch again)
+    void enterMachine(machine, { hash });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    goingToRunOf = "";
+  }
+}
+
 // Set while the page for a job kept on another computer is open: its buttons bring the job here first (pages["remote-job"]).
 let remoteJobPage = null;
 
@@ -7656,7 +7681,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
       : ", offline";
   // One job, whichever computer it's on: when the other computer is online and not actively running it, bring it here
   // straight away and open it on this machine (latest record, branch and unfinished work; ownership goes up so there's
-  // never a second copy). Offline copies pause to warn about unsynced work; active runs offer switching there or stopping & taking over.
+  // never a second copy). Offline copies pause to warn about unsynced work. While it is running there, we go there instead.
   if ((machine?.online || machine?.reachable) && !rj.active_run && !recentHandoffs.has(jobId)) {  // not one just handed there
     const id = await takeOverJob(rj, machineLabel);
     if (id) {
@@ -7667,6 +7692,7 @@ pages["remote-job"] = async ([machineId, jobId]) => {
     }
   }
   const busy = Boolean(rj.active_run);
+  if (busy && accountActive && machine?.reachable && await goToRunOn(machine, jobId)) return { stale: true };
   const canReachPeer = Boolean(machine && (machine.online || machine.reachable));
   const wip = rj.record?.wip_backup || rj.wip_backup || null;
   const remoteView = (info = {}) => RemoteJob.describe({
@@ -9055,7 +9081,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return "";
   };
   const renderStepBtn = ({ p, idx }) => `<button type="button" class="job-step ${p.state}" data-scroll-to="${idx === 0 && reviewingPlan ? "#plan-section" : phaseTargets[idx]}" ${idx === currentPhaseIndex ? 'aria-current="step"' : ""} title="${esc(`${p.title}: ${p.subtitle}`)}">
-    <span class="job-step-title">${idx === currentPhaseIndex && activityView.animated(heroActivity) ? activityView.renderLoading({ compact: true }) : ""}${esc(p.title)}</span>
+    <span class="job-step-title">${esc(p.title)}</span>
   </button>`;
   const topSteps = stepperItems.slice(0, stepperItems.length >= 5 ? 3 : 2);
   const bottomSteps = stepperItems.slice(topSteps.length).reverse();

@@ -468,6 +468,7 @@ assert.doesNotMatch(row, /run-status|Step 2 of 10|Click for details/);
 assert.match(row, /href="#\/jobs\/job-1"/);
 const card = liveRunCard(run);
 for (const part of ['Step 2 of 10', '2m elapsed', 'Add &lt;login&gt;', 'live-run-progress']) assert(card.includes(part), part);
+assert(!liveRunCard(run, {showDoing: false}).includes('Add &lt;login&gt;')); // Home's Running now leaves the activity line out
 assert(!liveRunCard({...run, progress: {}}).includes('Step '));
 assert.match(liveRunCard({...run, waiting: true}), /Waiting for you/);
 """

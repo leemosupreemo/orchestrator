@@ -360,7 +360,7 @@ console.log(JSON.stringify([
         self.assertIn("syncDiskState(result);", disk_fn)
         self.assertIn('$("#dialog-cancel").textContent = "Close";', disk_fn)
         self.assertIn('formDialog("Free up disk space", body, "Check again", { cancelLabel: "Close" })', disk_fn)
-        self.assertIn("function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage } = {})", source)
+        self.assertIn("function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing = true } = {})", source)
         self.assertIn("job-hero-next-preview", source)
         # Room on this computer says nothing about the one that retries, so an old disk failure still asks to check.
         self.assertIn('recoveryAction: "disk-space",', source)

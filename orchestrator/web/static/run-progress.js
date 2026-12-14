@@ -113,7 +113,6 @@
     if (!ai) return `<span class="activity-hero-slot" data-activity-state="${key}" aria-hidden="true">${renderLoading()}</span>`;
     return `<span class="ai-orb" data-orb-state="${key}" aria-hidden="true">
       <span class="ai-orb-halo"></span><span class="ai-orb-core"></span>
-      <span class="ai-orb-orbit"><span class="ai-orb-dot"></span></span>
     </span>`;
   }
 

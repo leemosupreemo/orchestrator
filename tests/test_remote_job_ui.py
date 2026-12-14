@@ -186,9 +186,57 @@ class OneJobPageTests(unittest.TestCase):
         self.assertIn("if (view.confirmFirst)", page)
         self.assertIn("RemoteJob.confirmHtml(view.confirm)", page)
 
+    def test_a_job_running_elsewhere_is_opened_there_instead_of_being_described(self):
+        page = self.page()
+        switch = "if (busy && accountActive && machine?.reachable && await goToRunOn(machine, jobId)) return { stale: true };"
+        self.assertIn(switch, page)
+        self.assertLess(page.index(switch), page.index("RemoteJob.bannerHtml("))
+
     def test_the_script_is_loaded_before_the_app(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
         self.assertLess(html.index('src="remote-job.js"'), html.index('src="app.js"'))
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js required")
+class GoingToTheComputerRunningTheJobTests(unittest.TestCase):
+    """goToRunOn: the real function, with the browser and the other computer stood in for."""
+
+    def go(self, *, current="here", runs=(), unreachable=False, wandered=False):
+        start = APP.index('let goingToRunOf = "";')
+        source = APP[start:APP.index("// Set while the page for a job kept on another computer is open", start)]
+        script = f"""
+const moves = [];
+const Account = {{ MACHINE_KEY: "m" }};
+const localStorage = {{ getItem: () => {json.dumps(current)} }};
+const location = {{ hash: "#/remote-job/there/j1", replace: (h) => moves.push(["replace", h]) }};
+const history = {{ replaceState: (_s, _t, h) => {{ location.hash = h; moves.push(["history", h]); }} }};
+const openPeerSession = async () => {{ if ({json.dumps(unreachable)}) throw new Error("blocked"); if ({json.dumps(wandered)}) location.hash = "#/activity"; return {{}}; }};
+const peerApi = async () => ({{ runs: {json.dumps(list(runs))} }});
+const enterMachine = async (machine, options) => moves.push(["enter", machine.id, options.hash]);
+{source}
+(async () => {{
+  const handled = await goToRunOn({{ id: "there" }}, "j1");
+  console.log(JSON.stringify({{ handled, moves }}));
+}})();
+"""
+        res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def test_it_switches_to_that_computer_and_opens_the_run(self):
+        out = self.go(runs=[{"id": "old", "job": "j1", "running": False}, {"id": "r2", "job": "j1", "running": True}])
+        self.assertEqual(out, {"handled": True, "moves": [["history", "#/runs/r2"], ["enter", "there", "#/runs/r2"]]})
+
+    def test_a_run_that_just_finished_opens_the_job_there(self):
+        out = self.go(runs=[{"id": "r1", "job": "other", "running": True}])
+        self.assertEqual(out["moves"][-1], ["enter", "there", "#/jobs/j1"])
+
+    def test_a_computer_this_browser_cannot_reach_leaves_you_where_you_are(self):
+        self.assertEqual(self.go(unreachable=True), {"handled": False, "moves": []})
+
+    def test_nothing_moves_if_you_are_already_there_or_have_gone_elsewhere(self):
+        self.assertEqual(self.go(current="there")["moves"], [["replace", "#/jobs/j1"]])
+        self.assertEqual(self.go(wandered=True), {"handled": True, "moves": []})
 
 
 if __name__ == "__main__":
