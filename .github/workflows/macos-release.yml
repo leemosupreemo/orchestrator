@@ -50,7 +50,9 @@ jobs:
           swift test --package-path desktop/macos
 
       - name: Assemble the app
-        run: python3 packaging/macos/build.py --arch ${{ matrix.arch }} --output build --version "${{ inputs.version }}" --build-number "${{ inputs.build_number }}" --development
+        run: |
+          python3 -m pip install "setuptools>=70.1"  # build.py builds the wheel without isolation; this Python has none
+          python3 packaging/macos/build.py --arch ${{ matrix.arch }} --output build --version "${{ inputs.version }}" --build-number "${{ inputs.build_number }}" --development
 
       - name: Smoke-test the bundled agent
         if: matrix.arch == 'arm64'
