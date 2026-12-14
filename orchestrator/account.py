@@ -43,6 +43,10 @@ class AccountError(Exception):
         self.status = status
 
 
+class ConnectionDeclined(AccountError):
+    """Someone at this computer said no to the account asking for it."""
+
+
 def control_url() -> str:
     return (os.environ.get(CONTROL_URL_ENV) or f"{HOSTED_APP_URL}/cp").rstrip("/")
 
@@ -151,11 +155,15 @@ def finish_pairing(pairing: dict, claimed: dict) -> dict:
 
 
 def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep,
-            poll_every: float = 3.0, open_url: Callable[[str], Any] | None = None) -> dict[str, Any]:
+            poll_every: float = 3.0, open_url: Callable[[str], Any] | None = None,
+            on_code: Callable[[str], Any] | None = None, approve: Callable[[str], bool] | None = None) -> dict[str, Any]:
     """Pair this computer with an account: show a code, wait for someone signed in to confirm it, keep the secret.
-    `open_url` opens the confirmation page; the printed link and code work without it."""
+    `open_url` opens the confirmation page; the printed link and code work without it. `approve`, given the email of
+    the account that confirmed, can still refuse it, and then nothing here changes."""
     started = start_pairing(name)
     code = started["code"]
+    if on_code:
+        on_code(code)
     out("")
     out(f"  Connect this Mac: {started['name']}")
     link = f"{HOSTED_APP_URL}/#/connect?code={code}"
@@ -179,6 +187,12 @@ def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: 
                 raise
             continue  # a dropped connection: keep waiting
         if result.get("status") == "claimed":
+            if approve and not approve(str(result.get("owner_email") or "").lower()):
+                try:
+                    call("machine/leave", machine=result)  # undo the claim: that account never gets this computer
+                except AccountError:
+                    pass  # it holds an entry that can't be reached; its owner can remove it
+                raise ConnectionDeclined("The connection wasn't approved on this Mac.")
             return finish_pairing(started, result)
     raise AccountError("The pairing code expired. Run `orchestrator connect` again.", 410)
 

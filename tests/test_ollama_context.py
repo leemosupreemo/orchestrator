@@ -18,6 +18,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_ROOT / "orchestrator" / "scripts"))
 
 from orchestrator import ollama_api  # noqa: E402
+from orchestrator.web.local_server import LocalHTTPServer  # noqa: E402
 from orchestrator.scripts import ollama_generate  # noqa: E402
 
 
@@ -52,7 +53,7 @@ class FakeOllama:
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
         self.address = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

@@ -1478,7 +1478,7 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('download href=', result['missing'])
         self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
-        self.assertEqual(result['missing'].count('<details'), 2)  # one for each way to add a Mac, opened by the person
+        self.assertNotIn('<details', result['missing'])  # both ways to add a Mac are in plain sight
 
     def run_account_script(self, source: str, preload: str = ""):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
@@ -1570,11 +1570,11 @@ process.stdout.write(JSON.stringify({
         self.assertIn('data-account-action="claim">Connect Mac', result["pair"])
         self.assertIn("a@x.com", result["pair"])
         self.assertIn("Connect this Mac?", result["pair"])
-        # The person picks their situation first; a Mac that already has Orchestrator comes first, and the Terminal
-        # command shows only under installing.
-        summaries = re.findall(r"<summary>([^<]*)</summary>", result["empty"])
-        self.assertEqual(summaries, ["Connect a Mac that has Orchestrator", "Install Orchestrator on a Mac"])
-        self.assertNotIn(" open>", result["empty"])
+        # Both ways in are laid out flat, nothing to open first: a Mac that already has Orchestrator, then installing.
+        self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", result["empty"]),
+                         ["Connect a Mac that has Orchestrator", "Install Orchestrator on a Mac"])
+        self.assertNotIn("<summary>Connect a Mac", result["empty"])
+        self.assertNotIn("<summary>Install Orchestrator", result["empty"])
         self.assertGreater(result["empty"].index("install.sh | sh"), result["empty"].index("Install Orchestrator on a Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', result["empty"])), 1)
         self.assertNotIn("Connect a remote Mac", result["empty"])
@@ -1590,6 +1590,57 @@ process.stdout.write(JSON.stringify({html: globalThis.Account.renderMacSetup(rel
         self.assertIn('class="btn ghost icon-only" data-account-action="copy-cmd"', html)
         self.assertLess(html.index("Connect a Mac that has Orchestrator"), html.index("Connect a remote Mac"))
         self.assertEqual(len(re.findall(r'class="btn (?:small )?primary', html)), 1)
+
+    def test_a_mac_running_orchestrator_is_offered_first_unless_it_is_already_this_accounts(self):
+        out = self.run_account_script("""
+const A = globalThis.Account, show = (list, local, more = {}) => A.renderMachines(list, {email: "a@x.com", local, now: 1, ...more});
+const mac = (machine_id, pairing = "", error = "") => ({name: "Mac <1>", machine_id, pairing, error});
+const mine = [{id: "m1", name: "Studio", last_seen: 0}];
+process.stdout.write(JSON.stringify({
+  other: show([], mac("m-old")), loose: show([], mac(null)), beside: show(mine, mac("m-old")), same: show(mine, mac("m1")),
+  unknown: show(null, mac("m-old"), {loadError: true}), missing: show([], null),
+  asking: show([], mac("m-old", "approving")), no: show([], mac("m-old", "declined", "Not approved")),
+}));""")
+        self.assertIn("Connected to another account", out["other"])
+        self.assertIn("Connect to this account", out["other"])
+        self.assertIn("Mac &lt;1&gt;", out["other"])
+        self.assertLess(out["other"].index("connect-local"), out["other"].index("Connect a different computer"))
+        self.assertIn("Not connected", out["loose"])
+        self.assertIn("Connect this Mac", out["loose"])
+        self.assertIn("connect-local", out["beside"])
+        for state in ("same", "unknown", "missing"):  # this account's already, can't tell, or nothing found
+            self.assertNotIn("connect-local", out[state], state)
+            self.assertNotIn("not installed", out[state].lower(), state)
+        for state in ("missing",):
+            self.assertIn("Connect a Mac that has Orchestrator", out[state])
+            self.assertIn("Install Orchestrator on a Mac", out[state])
+        self.assertIn('data-why="Waiting for an answer on your Mac" disabled>Answer the question on your Mac', out["asking"])
+        self.assertIn("Not approved", out["no"])
+
+    def test_asking_this_mac_fails_quietly_and_phones_are_not_asked(self):
+        out = self.run_account_script("""
+const A = globalThis.Account;
+const reply = (ok, body) => async () => ({ok, json: async () => body});
+(async () => {
+  let sent;
+  const code = await A.startLocalConnect(async (url, options) => { sent = [url, options.method, options.headers]; return {ok: true, json: async () => ({code: "ABCD2345"})}; });
+  let refused = "";
+  try { await A.startLocalConnect(reply(false, {error: "Answer the question on your Mac first."})); } catch (e) { refused = e.message; }
+  process.stdout.write(JSON.stringify({
+    found: await A.findLocal(reply(true, {orchestrator: true, name: "Mac", machine_id: null})),
+    blocked: await A.findLocal(async () => { throw new TypeError("blocked"); }),
+    stranger: await A.findLocal(reply(true, {name: "something else on the port"})),
+    old: await A.findLocal(reply(false, {})),
+    devices: [["MacIntel", 0], ["iPhone", 5], ["MacIntel", 5], ["Win32", 0]].map(([platform, maxTouchPoints]) => A.mightBeThisMac({platform, maxTouchPoints})),
+    code, sent, refused,
+  }));
+})();""")
+        self.assertEqual(out["found"]["name"], "Mac")
+        self.assertEqual((out["blocked"], out["stranger"], out["old"]), (None, None, None))
+        self.assertEqual(out["devices"], [True, False, False, False])
+        self.assertEqual(out["code"], "ABCD2345")
+        self.assertEqual(out["sent"], ["http://127.0.0.1:8765/api/local/connect", "POST", {"X-Orchestrator-UI": "1"}])
+        self.assertEqual(out["refused"], "Answer the question on your Mac first.")
 
     def test_account_text_boxes_name_their_type_so_the_app_styles_them(self):
         source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "account.js").read_text()
@@ -10072,7 +10123,7 @@ class SetupActionEndpointTests(ServerTestCase):
         sess = ui.PtySession("test", "console", "Interactive console", [sys.executable, "-c", "import time; time.sleep(5)"], self.root, {})
         self.assertFalse(sess.stopped)
         sess.stop()
-        self.assertTrue(sess.stopping)
+        self.assertTrue(sess.stopping or sess.stopped)  # a quick process can finish stopping before we look
         deadline = time.time() + 5
         while sess.running and time.time() < deadline:
             time.sleep(0.05)

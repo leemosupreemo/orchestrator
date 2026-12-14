@@ -29,6 +29,8 @@ Browser ── hosted app (static UI + Firebase sign-in)
 
 Codes expire after 10 minutes and can be claimed once. An account can have up to 20 computers.
 
+On a Mac that already runs Orchestrator, the hosted app finds it at `http://127.0.0.1:8765/api/local/status` and offers **Connect to this account** (`orchestrator/local_connect.py`): the local server gets a code, the page confirms it, and the Mac asks its owner before saving anything. A browser may block that request or ask permission first, so finding nothing says nothing about what is installed.
+
 A computer belongs to one account. Running `orchestrator connect` on a connected one offers to move it: it pairs with the new account first, saves the new secret, then leaves the old account with the old one. Nothing changes if the new code is never confirmed. A running server notices the new pairing without a restart.
 
 ## Opening a computer

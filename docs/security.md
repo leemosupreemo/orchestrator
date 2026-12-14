@@ -21,6 +21,10 @@ Some actions are the owner's only. A member who tries one is refused, and the re
   and the new account to confirm. The old account's tickets stop at once and its sign-ins within seconds, unless its email
   is still allowed another way (**Who can sign in**, or the computer's git email). The new account can then open the
   computer's projects, jobs and logs.
+- The hosted app's page on the same Mac may ask the local server whether Orchestrator is there, and may ask it to connect.
+  It answers only that page's origin, only on a loopback address and never through a tunnel, and says nothing about whose
+  the computer is. Because other accounts on the Mac can reach the port too, nothing changes until someone answers a box
+  on the screen of whoever runs Orchestrator; closing it or not answering means no.
 - A pairing code has 8 characters, lasts 10 minutes and can be claimed once; codes are rate limited per address.
 - An enrollment token (remote setup over SSH, not yet offered in the app) lasts 15 minutes, works once, and only its hash
   is stored.

@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from unittest import mock  # noqa: E402
 
 from orchestrator.scripts import dev_preview  # noqa: E402
+from orchestrator.web import local_server  # noqa: E402
 from orchestrator.web import server  # noqa: E402
+from orchestrator.web.local_server import LocalHTTPServer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,8 +64,7 @@ class DevServerTests(unittest.TestCase):
             (folder / "public" / "index.html").write_text("<h1>Hi</h1>")
             setup, server = dev_preview.dev_commands(folder, {})
             self.assertEqual(setup, [])
-            self.assertIn("http.server", server)
-            self.assertEqual(server[server.index("--directory") + 1], str(folder / "public"))
+            self.assertEqual(server[-2:], [local_server.__file__, str(folder / "public")])
 
     def test_nothing_to_run_says_what_to_do_instead_of_listing_the_projects_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +210,7 @@ class PreviewProxyTests(unittest.TestCase):
     def setUp(self):
         import socket
         import threading
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from http.server import BaseHTTPRequestHandler
 
         class DevServer(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -240,7 +241,7 @@ class PreviewProxyTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), DevServer)
+        self.upstream = LocalHTTPServer(("127.0.0.1", 0), DevServer)
         threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
         self.proxy = dev_preview.start_proxy(f"http://localhost:{self.upstream.server_address[1]}/")
         self.port = int(self.proxy.rsplit(":", 1)[1].strip("/"))
@@ -415,7 +416,7 @@ class RemotePreviewTests(unittest.TestCase):
 
     def setUp(self):
         import threading
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from http.server import BaseHTTPRequestHandler
 
         class App(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -429,7 +430,7 @@ class RemotePreviewTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.app = ThreadingHTTPServer(("127.0.0.1", 0), App)
+        self.app = LocalHTTPServer(("127.0.0.1", 0), App)
         threading.Thread(target=self.app.serve_forever, daemon=True).start()
         self.key = "secret-key-123"
         self.proxy = dev_preview.start_proxy(f"http://localhost:{self.app.server_address[1]}/", lambda: self.key)

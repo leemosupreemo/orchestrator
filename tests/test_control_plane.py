@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import contextlib
 import io
+import subprocess
 import time
 import json
 import os
@@ -10,7 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +22,8 @@ if str(PACKAGE_ROOT) not in sys.path:
 
 import control_plane as cp  # noqa: E402
 from orchestrator import account  # noqa: E402
-from orchestrator import cli
+from orchestrator import cli, local_connect
+from orchestrator.web.local_server import LocalHTTPServer  # noqa: E402
 from orchestrator.web import server as ui  # noqa: E402
 
 ALICE = {"uid": "u-alice", "email": "Alice@Example.com", "email_verified": True}
@@ -722,7 +724,7 @@ class EndToEndTests(unittest.TestCase):
         base = Path(self.tmp.name)
         self.plane = cp.ControlPlane(cp.MemoryStore())
         handler = type("H", (_PlaneHandler,), {"plane": self.plane})
-        self.cp_server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.cp_server = LocalHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=self.cp_server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.env = patch.dict(os.environ, {
             "ORCHESTRATOR_USER_STATE_DIR": str(base / "state"),
@@ -852,6 +854,103 @@ class EndToEndTests(unittest.TestCase):
         second, _ = self.switch_to(first)
         self.assertTrue(reported(second), "switching needed a restart")
         self.assertTrue(thread.is_alive())
+
+    def page(self, server, method="GET", path="status", headers=None, origin=account.HOSTED_APP_URL):
+        """What the hosted app's page on this Mac sends."""
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        sent = {"Origin": origin, **({"X-Orchestrator-UI": "1"} if method == "POST" else {}), **(headers or {})}
+        conn.request(method, f"/api/local/{path}", headers=sent)
+        res = conn.getresponse()
+        try:
+            return res.status, json.loads(res.read() or b"{}"), res.headers
+        finally:
+            conn.close()
+
+    def connect_from_the_page(self, answer, user_token="bob-token"):
+        server, asked = self.serve(), []
+
+        def ask(message):
+            asked.append(message)
+            return answer
+
+        server.local_pairing = local_connect.LocalPairing(on_connected=server._account_connected, ask=ask, poll_every=.01)
+        status, started, _ = self.page(server, "POST", "connect")
+        self.assertEqual(status, 200, started)
+        self.plane.handle("POST", "/cp/pair/claim", {"authorization": f"Bearer {user_token}"}, {"code": started["code"]}, verify_user)
+        server.local_pairing._thread.join(5)
+        return server, asked
+
+    def test_the_page_learns_that_orchestrator_is_here_but_not_whose_it_is(self):
+        server = self.serve()
+        status, found, headers = self.page(server)
+        self.assertEqual((status, found["orchestrator"], found["machine_id"]), (200, True, None))
+        self.assertEqual(headers["Access-Control-Allow-Origin"], account.HOSTED_APP_URL)
+        first, _ = self.connect_as()
+        _, found, _ = self.page(server)
+        self.assertEqual((found["machine_id"], found["name"]), (first["machine_id"], "Studio Mac"))
+        self.assertNotIn("alice@example.com", json.dumps(found))
+        for headers, origin in (({}, "https://elsewhere.example"), ({}, "http://localhost:3000"),
+                                ({"CF-Connecting-IP": "203.0.113.9"}, account.HOSTED_APP_URL),
+                                ({"X-Forwarded-For": "100.64.0.2"}, account.HOSTED_APP_URL)):
+            with self.subTest(headers=headers, origin=origin):
+                self.assertEqual(self.page(server, headers=headers, origin=origin)[0], 404)
+
+    def test_connecting_from_the_page_moves_the_computer_once_the_mac_says_yes(self):
+        first, _ = self.connect_as()
+        server, asked = self.connect_from_the_page(True)
+        self.assertIn("bob@example.com", asked[0])
+        self.assertIn("alice@example.com will lose this Mac", asked[0])
+        self.assertEqual(account.load_machine()["owner_email"], "bob@example.com")
+        self.assertEqual((self.computers_of("alice-token"), len(self.computers_of("bob-token"))), ([], 1))
+        self.assertEqual(self.page(server)[1]["pairing"], "connected")
+
+    def test_saying_no_on_the_mac_leaves_everything_as_it_was(self):
+        first, _ = self.connect_as()
+        server, asked = self.connect_from_the_page(False)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(account.load_machine()["machine_id"], first["machine_id"])
+        self.assertEqual(self.computers_of("alice-token"), [first["machine_id"]])
+        self.assertEqual(self.computers_of("bob-token"), [])
+        self.assertEqual(self.page(server)[1]["pairing"], "declined")
+
+    def test_an_unconnected_computer_also_asks_before_it_connects(self):
+        _, asked = self.connect_from_the_page(False)
+        self.assertNotIn("will lose", asked[0])
+        self.assertIsNone(account.load_machine())
+        self.assertEqual(self.computers_of("bob-token"), [])
+
+    def test_the_browser_may_send_the_connect_request_only_from_the_hosted_app(self):
+        server = self.serve()
+        for origin, expected in ((account.HOSTED_APP_URL, 204), ("https://elsewhere.example", 403)):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request("OPTIONS", "/api/local/connect", headers={"Origin": origin})
+            self.assertEqual(conn.getresponse().status, expected, origin)
+            conn.close()
+
+    def test_only_the_hosted_page_can_start_a_connection(self):
+        server = self.serve()
+        with patch.object(account, "start_pairing") as start:
+            self.assertEqual(self.page(server, "POST", "connect", origin="https://elsewhere.example")[0], 404)
+            self.assertEqual(self.page(server, "POST", "connect", origin="http://localhost:3000")[0], 404)
+            self.assertEqual(self.page(server, "POST", "connect", headers={"X-Orchestrator-UI": "0"})[0], 404)
+            self.assertEqual(self.page(server, "GET", "connect")[0], 404)
+        start.assert_not_called()
+
+    def test_the_box_on_the_mac_means_no_unless_connect_is_chosen(self):
+        def answer(**result):
+            done = subprocess.CompletedProcess([], result.get("code", 0), result.get("said", ""), "")
+            with patch.object(local_connect.subprocess, "run", return_value=done) as run:
+                return local_connect.ask_on_this_mac('x" & do shell script "boom'), run.call_args.args[0]
+
+        allowed, command = answer(said="Connect\n")
+        self.assertTrue(allowed)
+        self.assertEqual(command[-1], 'x" & do shell script "boom')  # passed as a value, never as script
+        self.assertNotIn("boom", command[2])
+        self.assertIn('default button "Cancel"', command[2])
+        self.assertFalse(answer(said="")[0])   # no answer in time
+        self.assertFalse(answer(code=1)[0])    # Cancel, or no screen to ask on
+        with patch.object(local_connect.subprocess, "run", side_effect=OSError):
+            self.assertFalse(local_connect.ask_on_this_mac("?"))
 
     def test_connect_on_a_connected_computer_switches_only_when_asked(self):
         first, _ = self.connect_as()

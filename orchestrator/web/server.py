@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from types import SimpleNamespace
@@ -87,11 +87,13 @@ from orchestrator import plan_run
 from orchestrator import ux_review
 from orchestrator.design_system import DESIGN_APPS
 from orchestrator import inbox as inbox_view
+from orchestrator import local_connect
 from orchestrator import task_revert
 from orchestrator import preflight
 from orchestrator import integration_check
 from orchestrator import home_status
 from orchestrator import new_job_form
+from orchestrator.web.local_server import LocalHTTPServer
 from orchestrator import notifier, slack_alerts
 from orchestrator import plan_edit
 from orchestrator import prd as prd_doc
@@ -8742,7 +8744,7 @@ def get_or_create_ui_token(supplied: str | None = None) -> str:
     return token
 
 
-class UIServer(ThreadingHTTPServer):
+class UIServer(LocalHTTPServer):
     daemon_threads = True
     # A page load opens a burst of connections (index, ~16 scripts, styles, the first API calls). The socketserver
     # default backlog of 5 overflowed on first load and the extra connections were reset, so a script never loaded
@@ -8803,6 +8805,7 @@ class UIServer(ThreadingHTTPServer):
         self._boot_commit = self_update.current_commit()
         from orchestrator.web.browser_grants import BrowserGrantStore
         self.browser_grants = BrowserGrantStore()
+        self.local_pairing = local_connect.LocalPairing(on_connected=self._account_connected)
         if shared:
             for name in ("token", "sign_ins", "audit", "requests_log", "client_log", "gate", "sessions", "tasks", "_used_tickets",
                          "_ticket_lock", "_repository_lock", "_repository_check_tasks", "_home_status_tasks", "_publishing_jobs", "_stopping", "browser_grants", "bootstrap_enabled", "_plan_lock", "_plan_sessions", "_idempotent_runs", "_idempotent_projects", "on_reset_tunnel", "trigger_heartbeat", "connection_manager", "_state_sync_wake", "wake_state_sync", "_boot_commit"):
@@ -8869,6 +8872,13 @@ class UIServer(ThreadingHTTPServer):
 
     def forget_allowed_emails(self) -> None:
         self._email_sources = None
+
+    def _account_connected(self) -> None:
+        """Someone approved a connection on this Mac, from the hosted app's page."""
+        self.forget_allowed_emails()  # the previous account's sign-ins stop now, not when the cache runs out
+        self.audit.record("account_connected", (account.load_machine() or {}).get("owner_email") or "unknown")
+        if self.trigger_heartbeat:
+            self.trigger_heartbeat()
 
     def use_ticket_nonce(self, nonce: str, expires: float) -> bool:
         """True the first time a ticket is presented; False on any replay while it is still valid."""
@@ -10026,6 +10036,20 @@ class UIHandler(BaseHTTPRequestHandler):
             return token, None, "access token"
         raise UIError("Access token or ID token required", HTTPStatus.BAD_REQUEST)
 
+    def _local_route(self, method: str, path: str) -> None:
+        """For the hosted app's page on this Mac, before anyone has signed in (orchestrator/local_connect.py)."""
+        if not local_connect.from_this_mac(self.headers, self.client_address[0], self.server.allowed_origins):
+            self._error(HTTPStatus.NOT_FOUND, "Not found")
+        elif method == "GET" and path == "/api/local/status":
+            self._json(self.server.local_pairing.status())
+        elif method == "POST" and path == "/api/local/connect" and self.headers.get("X-Orchestrator-UI") == "1":
+            try:
+                self._json(self.server.local_pairing.start())
+            except account.AccountError as exc:
+                self._error(exc.status or HTTPStatus.BAD_GATEWAY, str(exc))
+        else:
+            self._error(HTTPStatus.NOT_FOUND, "Not found")
+
     def _dispatch_inner(self, method: str) -> None:
         if not self._host_ok():
             self._error(HTTPStatus.FORBIDDEN, "Unexpected Host header")
@@ -10043,6 +10067,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 nonce = nonces[0]
                 proof = hmac.new(self.server.token.encode(), ("connection-health:" + nonce).encode(), hashlib.sha256).hexdigest()
                 self._json({"nonce": nonce, "proof": proof})
+                return
+            if url.path in ("/api/local/status", "/api/local/connect"):
+                self._local_route(method, url.path)
                 return
             if url.path == "/desktop/open":
                 if not self.server.desktop_listener or method != "GET":

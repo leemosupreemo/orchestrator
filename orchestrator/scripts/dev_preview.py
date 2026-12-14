@@ -26,7 +26,7 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from http.cookies import SimpleCookie
 import hmac
@@ -38,6 +38,7 @@ if not __package__:  # started by file path (UX review's temporary preview): fin
 
 from orchestrator import worktrees
 from orchestrator.scripts.web_preview import channel_name, git
+from orchestrator.web import local_server
 
 ADDRESS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+[^\s\x1b'\"]*")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -225,7 +226,7 @@ def remote_key_from(path: Path) -> Callable[[], str]:
     return key
 
 
-class ProxyServer(ThreadingHTTPServer):
+class ProxyServer(local_server.LocalHTTPServer):
     daemon_threads = True
     # A page load opens a burst of connections for scripts and styles; socketserver's default backlog of 5 resets the extras.
     request_queue_size = 128
@@ -308,7 +309,7 @@ def dev_commands(folder: Path, config: dict[str, Any]) -> tuple[list[list[str]],
         site = next((folder / d for d in SITE_FOLDERS if (folder / d / "index.html").is_file()), None)
         if site is None:
             raise ValueError(NOT_FOUND)
-        return [], [sys.executable, "-u", "-m", "http.server", "--bind", "127.0.0.1", "--directory", str(site), "0"]
+        return [], [sys.executable, "-P", "-u", local_server.__file__, str(site)]
     # The project's own package manager, from its lockfile; without one, npm is told not to write one.
     if (folder / "pnpm-lock.yaml").is_file():
         install, run = ["pnpm", "install", "--frozen-lockfile"], ["pnpm", "run"]

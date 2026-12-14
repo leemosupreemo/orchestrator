@@ -2646,6 +2646,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   const backName = state.project?.computer?.name || "your project";
   const avatarKey = `orchestrator_avatar:${email.toLowerCase()}`;
   let panel = ""; // "settings" or "preferences" while one of those views covers the computers list
+  let localMac = null; // Orchestrator on the Mac showing this page, once it answers
   const updateProfileControls = () => {
     let avatar = "";
     try { avatar = localStorage.getItem(avatarKey) || ""; } catch { /* storage blocked */ }
@@ -2674,7 +2675,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
     const focused = accountFocusKey(document.activeElement);
     view.innerHTML = panel ? Account.renderSettings(panel, { email, displayName })
-      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, back: chosen && connected ? backName : "", loadError: errState });
+      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, back: chosen && connected ? backName : "", loadError: errState });
     const nearby = view.querySelector("[data-nearby-computers]");
     if (nearby && connected) nearby.hidden = false;
     const themeSelect = view.querySelector("[data-account-theme]");
@@ -2692,6 +2693,16 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     return done.finally(() => { body.onclick = null; $("#dialog-cancel").hidden = false; });
   };
   render(machines, message, troubleshoot, loadError);
+  // Is Orchestrator on this Mac? Asked once the screen is up, and again while the answer is yes.
+  const findThisMac = async () => {
+    const found = await Account.findLocal();
+    // The answer can arrive after a computer was opened: never draw over that.
+    if (generation !== accountScreenGeneration || !document.querySelector(".account-card")) return;
+    if (JSON.stringify(found) === JSON.stringify(localMac)) return;
+    localMac = found;
+    render(machines, message, troubleshoot, loadError);
+  };
+  if (Account.mightBeThisMac()) findThisMac();
   const showPanel = (next) => {
     panel = next;
     render(machines, message, troubleshoot, loadError);
@@ -2715,6 +2726,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   let last = JSON.stringify(machines);
   accountPoll = setInterval(async () => {
     if (!document.querySelector(".account-card")) return stopAccountPoll();
+    if (localMac) findThisMac();
     try {
       const { machines: fresh } = await cpApi("machines");
       accountMachines = fresh || [];
@@ -2922,6 +2934,13 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     } else if (action === "copy-enroll") {
       const command = view.querySelector("[data-enroll-command]")?.textContent || "";
       try { await navigator.clipboard.writeText(command); toast("Copied"); } catch { toast("Select the command and copy it.", "warning"); }
+    } else if (action === "connect-local") {
+      button.disabled = true;
+      try {
+        const code = await Account.startLocalConnect();
+        await cpApi("pair/claim", { method: "POST", body: { code } }); // the click is the account's yes; the Mac asks next
+        await findThisMac();
+      } catch (err) { toast(err.message, true); button.disabled = false; }
     } else if (action === "refresh") {
       openAccount({ list: true });
     } else if (action === "sign-out") {

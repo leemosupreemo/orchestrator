@@ -165,6 +165,49 @@
     return code.length === CODE_LENGTH ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
   }
 
+  // The Orchestrator on this computer, when this page is open on a Mac that runs it (orchestrator/local_connect.py).
+  const LOCAL_SERVICE = "http://127.0.0.1:8765";
+
+  // An iPad says it is a Mac; its touch screen says otherwise.
+  function mightBeThisMac(nav = root.navigator) {
+    return /Mac/.test(nav?.platform || "") && !(nav?.maxTouchPoints > 1);
+  }
+
+  // null whenever we can't tell (not running, another port, a browser that blocks the check), which never means
+  // "not installed". The long limit leaves time to answer the browser's own question about this computer's network.
+  async function findLocal(request = (...args) => root.fetch(...args)) {
+    try {
+      const reply = await request(`${LOCAL_SERVICE}/api/local/status`, {cache: "no-store", signal: AbortSignal.timeout(60000)});
+      const found = reply.ok ? await reply.json() : null;
+      return found?.orchestrator === true && typeof found.name === "string" ? found : null;
+    } catch { return null; }
+  }
+
+  // Asks this Mac for a connection code; the page confirms it, then the Mac asks its owner.
+  async function startLocalConnect(request = (...args) => root.fetch(...args)) {
+    const reply = await request(`${LOCAL_SERVICE}/api/local/connect`,
+      {method: "POST", headers: {"X-Orchestrator-UI": "1"}, signal: AbortSignal.timeout(45000)});
+    const data = await reply.json().catch(() => ({}));
+    if (!reply.ok || !data.code) throw new Error(data.error || "Couldn't start connecting. Try again.");
+    return data.code;
+  }
+
+  // This Mac, if it runs Orchestrator and isn't one of the signed-in account's computers.
+  function otherLocal(local, machines) {
+    return local && !(machines || []).some((m) => m.id === local.machine_id) ? local : null;
+  }
+
+  function renderLocalMac(local) {
+    const approving = local.pairing === "approving";
+    return `<section class="account-local">
+        <h2>${escapeHtml(local.name)}</h2>
+        <p class="muted">Orchestrator installed · ${local.machine_id ? "Connected to another account" : "Not connected"}</p>
+        ${["declined", "failed"].includes(local.pairing) && local.error ? `<p class="account-message" role="alert">${escapeHtml(local.error)}</p>` : ""}
+        <button type="button" class="btn primary" data-account-action="connect-local" data-why="Waiting for an answer on your Mac"${approving ? " disabled" : ""}>${approving
+          ? "Answer the question on your Mac" : local.machine_id ? "Connect to this account" : "Connect this Mac"}</button>
+      </section>`;
+  }
+
   // A code from #/connect?code=…, kept for the visit so it survives a full-page sign-in.
   function pendingCode(storage = root.sessionStorage, hash = root.location?.hash || "") {
     const [path, qs] = hash.replace(/^#/, "").split("?");
@@ -356,35 +399,40 @@
 
   // Ways in by the person's situation: a new Mac, one that already runs Orchestrator, or one reached over SSH (once
   // released). The same block serves first-time setup and "Add computer". Only one button is primary: installing.
-  function renderMacSetup(value, {remote = MAC_APP_RELEASED} = {}) {
+  function renderMacSetup(value, {remote = MAC_APP_RELEASED, local = null} = {}) {
     const release = macRelease(value);
     const install = escapeHtml(QUICK_INSTALL_COMMAND);
     const command = `<div class="account-install-command">
           <code class="mono" data-cli-quick>${install}</code>
           <button type="button" class="btn ${release ? "ghost" : "primary"} icon-only" data-account-action="copy-cmd" data-cmd="${install}" aria-label="Copy install command" title="Copy install command"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
         </div>`;
-    return `<div class="stack mac-setup">
-      <details class="account-add account-method" data-account-expansion="existing"><summary>Connect a Mac that has Orchestrator</summary>
-        <div class="stack">
+    const choices = `<section class="account-method">
+          <h2>Connect a Mac that has Orchestrator</h2>
           <p class="muted">On that Mac, run <code class="mono">orchestrator connect</code>.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
             <button type="submit" class="btn">Connect Mac</button>
           </form>
-        </div>
-      </details>
-      <details class="account-add account-method" data-account-expansion="install"><summary>Install Orchestrator on a Mac</summary>
+      </section>
+      <section class="account-method">
+        <h2>Install Orchestrator on a Mac</h2>
         <div class="stack" data-mac-downloads>${release ? `
           <div class="row gap-12"><a class="btn primary" href="${escapeHtml(release.arm64.url)}">Download for Apple Silicon</a><a class="btn" href="${escapeHtml(release.x86_64.url)}">Intel Mac</a></div>
           <p class="muted">Move Orchestrator to Applications, open it and choose Connect this Mac, then confirm in your browser. It shows here once it's ready.</p>
           <details class="account-add" data-account-expansion="terminal"><summary>Install using Terminal instead</summary>${command}</details>` : `
           ${command}`}</div>
-      </details>
+      </section>
       ${remote ? `<details class="account-add" data-account-expansion="remote"><summary>Connect a remote Mac</summary>${addMacSteps()}</details>` : ""}
       <div data-nearby-computers hidden>
         <button type="button" class="btn" data-account-action="find-nearby">Find nearby computers</button>
         <div data-nearby-results aria-live="polite"></div>
-      </div>
+      </div>`;
+    // Found on this Mac: that comes first, and the choices for any other computer wait behind one line.
+    return `<div class="stack mac-setup">
+      ${local ? `${renderLocalMac(local)}
+      <details class="account-add" data-account-expansion="different"><summary>Connect a different computer</summary>
+        <div class="stack">${choices}</div>
+      </details>` : choices}
     </div>`;
   }
 
@@ -538,6 +586,9 @@
     return `${m.reachable && outdated(m.api_version) ? `<p class="muted">${code(`This computer runs an older Orchestrator${m.version ? ` (${m.version})` : ""}. ${m.updatable ? APP_UPDATE_HINT : UPDATE_HINT}`)}</p>` : ""}${renderTroubleshoot(help)}`;
   }
 
+  // The computer screens come before any computer is open, so the app's own header isn't there to say where you are.
+  const ACCOUNT_BAR = `<header class="account-bar"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></header>`;
+
   function initials(displayName, email) {
     const words = String(displayName || "").trim().split(/\s+/).filter(Boolean);
     const letters = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || email || "?")[0];
@@ -588,7 +639,7 @@
           </div>
           <label class="btn">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-upload hidden></label>
         </div>`;
-    return `<div class="signin-wrap"><div class="signin-card account-card">
+    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div class="topbar-title-row account-title-row">
         <button type="button" class="back-link account-back" data-account-action="close-panel" aria-label="Back to your computers" title="Back to your computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
         <h1 class="account-title">${title}</h1>
@@ -598,12 +649,13 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
     const rows = list.map((m) => machineCard(m, {troubleshoot, now})).join("");
+    const here = failedLoad ? null : otherLocal(local, list); // without the list, we can't say whose it is
     const unmatchedTrouble = troubleshoot && !list.some((m) => troubleshoot.machine?.id === m.id);
-    return `<div class="signin-wrap"><div class="signin-card account-card">
+    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
@@ -616,8 +668,8 @@
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
-        : list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : renderMacSetup(release, {remote: macAppReleased})}
+        : list.length ? `${here ? renderLocalMac(here) : ""}<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : renderMacSetup(release, {remote: macAppReleased, local: here})}
     </div></div>`;
   }
 
@@ -664,7 +716,7 @@
       </article>`;
     });
 
-    return `<div class="signin-wrap"><div class="signin-card account-card">
+    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
           <button type="button" class="back-link" data-account-action="back-machines" aria-label="Back to all computers" title="Back to all computers"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
@@ -691,7 +743,7 @@
   }
 
   function renderPair(preview, codeValue, {email = ""} = {}) {
-    return `<div class="signin-wrap"><div class="signin-card account-card">
+    return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <h2 class="account-title">Connect this Mac?</h2>
         <p class="muted account-sub">Code <span class="mono">${escapeHtml(formatCode(codeValue))}</span></p>
@@ -711,7 +763,7 @@
 
   root.Account = {
     HOSTED_ORIGINS, INSTALL_COMMAND, QUICK_INSTALL_COMMAND, MACHINE_KEY, CODE_LENGTH, REQUIRED_RUNNER_API, UPDATE_HINT, UPDATE_PROGRESS, READINESS_FIXES, readinessFixes, MAC_APP_RELEASED,
-    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials,
+    enrollCommand, renderEnroll, outdated, macRelease, renderMacSetup, renderSettings, initials, mightBeThisMac, findLocal, startLocalConnect,
     isHosted, active, normalizeCode, formatCode, pendingCode, clearPendingCode, pickMachine, orderedMachines, machineState, ROLES, CHECK_TIMEOUT,
     safeFunnelSetupURL, renderComputerSettings, renderComputerDetails, renderReadiness, renderConnectionHelp,
     renderMachines, offerLines, subscriptionRows, roleControl, renderPair, renderSnapshot, providerSignInWorks, migratePendingIdea,
