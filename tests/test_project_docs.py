@@ -149,5 +149,21 @@ class RelatedDocsTests(unittest.TestCase):
             self.assertEqual(pd.related_files(Path(tmp), {"ai_modified_files": [".claude/helpers/statusline.cjs"]}), [])
 
 
+class ContextRetrievalTests(unittest.TestCase):
+    def test_the_map_and_notes_come_first_and_a_cut_document_names_its_sections(self):
+        import tempfile
+        from orchestrator import project_docs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "a-first-alphabetically.md").write_text("# A\n" + "a" * 3000)
+            (root / "docs" / "index.md").write_text("# Map\n" + "m" * 3000 + "\n## Recovery\n\n## Security\n")
+            (root / "AGENTS.md").write_text("Rules")
+            block = project_docs.context_block(root)
+        self.assertLess(block.index("### AGENTS.md"), block.index("### docs/index.md"))
+        self.assertLess(block.index("### docs/index.md"), block.index("### docs/a-first-alphabetically.md"))
+        self.assertIn("Sections: Recovery · Security", block)
+
+
 if __name__ == "__main__":
     unittest.main()

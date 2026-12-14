@@ -139,7 +139,8 @@ Needs the Blaze plan (Cloud Functions) and Firestore enabled on the project.
 
 ```bash
 cd cloud/functions && python3.12 -m venv venv && ./venv/bin/pip install -r requirements.txt && cd ../..
-firebase deploy --only firestore:rules,functions:control-plane,hosting --project swift-orch-web-20260923
+firebase deploy --only firestore:rules,functions:control-plane --project swift-orch-web-20260923
+python3 scripts/republish.py   # the web app: never a bare hosting deploy
 ```
 
 The Python venv must be built with Python 3.12 (the function's runtime): the CLI runs `python3.12` from it.

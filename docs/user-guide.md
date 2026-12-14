@@ -936,10 +936,10 @@ overlap, responsiveness, contrast, dark mode, focus). The checklist is
   **Fix top issues** turns the major ones into a job. A pass that couldn't capture screenshots finishes as "Completed with notes" (yellow)
   and says only the code was read; in a project with no interface files it skips the model calls and reports
   "Nothing to review".
-- **Change check.** After the code review, every job whose diff touches interface files (HTML, CSS, JSX/TSX, Vue,
+- **Change check.** Before the code review, every job whose diff touches interface files (HTML, CSS, JSX/TSX, Vue,
   Svelte, SwiftUI views, storyboards, scripts in UI folders, or anything matching `ui_review.paths`) gets the same
   checklist on just what it changed. The job page shows a "UX and design check" card, and the hero warns before you
-  merge when something major was found. It is a prompt to look, never a gate.
+  merge when something major was found. It never blocks a merge by itself.
   It judges the change next to the screens around it, and for a meaningful change to an existing screen it also shows
   the reviewer how the same screens looked before. Only findings that name the screen, element and state, say what
   it costs the person using it, and rest on a screenshot of this exact version or on code the job changed can ask for a

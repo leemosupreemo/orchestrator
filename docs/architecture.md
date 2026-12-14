@@ -1,17 +1,71 @@
 # Architecture
 
-The Swift Orchestrator is a Python-based multi-agent system designed to automate the development lifecycle of Swift and Xcode projects. It coordinates various AI agents to perform tasks ranging from planning and design to implementation, testing, and delivery.
+Orchestrator plans and builds software with the AI tools you already use. It runs on your own computer, works on a
+project's Git repository, and keeps the project's jobs on that computer. It isn't limited to Swift and Xcode (see
+[generic projects](generic-projects.md)). Other references: [documentation map](index.md).
 
 ## System Overview
 
-The orchestrator operates as a standalone CLI tool that can be integrated into any Swift repository. It manages state via local job files and leverages external AI providers for cognitive tasks.
+Three ways in, one engine:
 
-### Key Components
+- **Web app** (`orchestrator/web/`): the main interface. `orchestrator ui` serves it on your computer; the hosted copy
+  reaches your computers from anywhere ([control plane](control-plane.md)).
+- **Mac app** (`desktop/macos/`): a menu-bar app that runs the same server. It isn't released yet
+  ([macOS desktop](macos-desktop.md)).
+- **Command line** (`orchestrator/cli.py`): setup, the interactive console and scripts.
 
-1.  **CLI Entry Point (`orchestrator/cli.py`)**: The primary interface for users to interact with the orchestrator.
+A job is planned by `scripts/new_job.py`, started by `scripts/schedule_job.py` and carried out by `scripts/worker_run.py`,
+which builds, tests, reviews and opens the pull request. (`scripts/agent_loop.py` is an earlier loop that nothing in the
+product runs.)
+
+## Product and Execution Hierarchy
+
+The one description of how these relate; other guides link here.
+
+| Level | What it is | Optional? | Record | How its state is known |
+|---|---|---|---|---|
+| Product | Requirements, approved architecture, decisions | The documents are optional | `docs/product/prd.md` (seed), `docs/architecture.json`, decisions | n/a |
+| Milestone | A measurable product outcome, needing some epics | Yes | `milestones.py` | Derived from its epics and evidence, never set by hand |
+| Epic / Feature | A major capability; owns paths | Yes | `epics.py` (the breakdown you approve), `features.py` | Reopens when new work is attached |
+| Job | An approved outcome with acceptance criteria; may have parts | No | `.orchestrator/jobs/<id>.json` | `status` is execution; a job with parts has its outcome worked out (`job_parts.py`) |
+| Task | One unit of implementation in a job's plan | A job may have one | `plan.tasks` | `task_states.py` |
+| Run | One process doing part of a job (plan, build, fix, merge) | No | `logs/ui/<run id>.json` (`job_runs.py`) | Its process and exit |
+| Task run | One attempt at one task inside a controlling run | Only for tasks | run events (`run_events.py`) | Keeps its identity across re-planning |
+
+- **Requirements** belong to the product document and to each job's spec. A part inherits its parent job's intent,
+  constraints, non-goals and the requirements it covers (`job_lineage.py`).
+- **Dependencies:** milestones (`depends_on`), features (build order), parts, and tasks (`depends_on`).
+- **Completion:** `acceptance.missing_completion_evidence` is the one authority on whether a job can be completed. Parts,
+  milestones and the page's verification wording are all views over that evidence.
+- **How much planning a request gets** (one change up to a large product) is decided by `scope_level.py`.
+
+## Who Owns Each Rule
+
+Change the owner; don't restate its rule elsewhere.
+
+| Responsibility | Canonical implementation |
+|---|---|
+| What the person asked for | `living_spec.py` (intent baseline) |
+| Planning depth | `scope_level.py` |
+| Whether a plan may start | `oversight.py` (`dispatch_block`) |
+| Whether a job is complete | `acceptance.py` |
+| Mandatory checks | `test_commands.py`, `quality_gate.py` |
+| Who controls a job | `controller_lease.py` (across computers: `account.job_epoch`) |
+| Task state | `task_states.py` |
+| Bringing task results into the project | `wave_integration.py` |
+| Verification wording | `verification_status.py` |
+| What a model is sent | `scripts/llm.py` ([context management](context-management.md)) |
+| Design context and precedence | `design_system.py`, defaults in `prompts/ux_defaults.md` |
+| UX review | `ux_review.py` |
+| Questions from agents | `scripts/common.py` (`route_question`), `risk_engine.py` |
+| Atomic private files | `private_files.py` |
+
+## Key Components
+
+1.  **Interfaces**: see [System Overview](#system-overview).
 2.  **Project Config (`orchestrator/project_config.py`)**: Manages project-specific settings, Xcode configurations, and worker definitions.
 3.  **Adaptive Specification & Planning Pipeline (`orchestrator/living_spec.py`, `orchestrator/risk_engine.py`, `orchestrator/scripts/new_job.py`)**: Normalizes everything from a two-sentence prompt to a full PRD into a versioned **Living Feature Spec**, evaluates uncertainty and risk deterministically, and plans in two passes.
-4.  **Agent Loop (`orchestrator/scripts/agent_loop.py`)**: The core execution engine that sequences agent tasks.
+4.  **Scheduler and worker (`orchestrator/scripts/schedule_job.py`, `orchestrator/scripts/worker_run.py`)**: Start an approved job and carry it through building, checks, review and delivery.
 5.  **LLM Integration (`orchestrator/scripts/llm.py`)**: Provides a unified interface to multiple AI providers (Antigravity, Claude, OpenAI, Ollama) with cross-worktree 15-minute timeout cooldowns (`AttemptAudit.recent_cooldowns`), preference for the preceding step's working model, 3-tier role- and model-capacity-aware context budgeting (`budget_prompt_context`, `model_context_budget_chars` reusing `ollama_api.window_chars`, `[context]` telemetry), provenance-aware handoff checkpoints (`tool_evidence`, `model_conclusions`, revision/file-scoped `decisions`, deferred planning draft cleanup), pruned workspace file lists (`common.list_workspace_files`), structured-event activity timeouts, and `[efficiency]` telemetry.
 6.  **Job Management**: State is persisted in `.orchestrator/jobs/` as JSON files, allowing for asynchronous execution and recovery. How a job stops, recovers, is backed up and moves between computers: [Job recovery and ownership](job-recovery.md).
 7.  **Live Run Status & Timeline (`orchestrator/web/run_progress.py`, `orchestrator/web/run_timeline.py`)**: Streams worker phases, adaptive planning stages (`[spec]`), gate checkpoints (`[gate]`), and active model calls into the web UI's live status container and step timeline, with persistent log filtering (`filter_persistent_log_chunk`) and unified `Stopping…` → `Paused by you` state transitions.

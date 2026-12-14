@@ -386,7 +386,8 @@ def context_block(root: Path, *, max_files: int = 12, per_file_chars: int = 2000
     from orchestrator import prd
     parts: list[str] = []
     used = 0
-    for entry in project_files(root):
+    first = ("AGENTS.md", "README.md", "docs/index.md", "docs/architecture.md")  # the notes and the map, before the budget runs out
+    for entry in sorted(project_files(root), key=lambda e: first.index(e["path"]) if e["path"] in first else len(first)):
         rel = entry["path"]
         if rel == prd.PATH:
             continue
@@ -398,7 +399,9 @@ def context_block(root: Path, *, max_files: int = 12, per_file_chars: int = 2000
             continue
         snippet = raw[:per_file_chars].rstrip()
         if len(raw) > per_file_chars:
-            snippet += "\n…(truncated)"
+            # Cut short: name the sections, so the model can open the one it needs instead of reading the whole file.
+            names = " · ".join(re.findall(r"(?m)^##\s+(.+?)\s*$", raw))[:400]
+            snippet = raw[:per_file_chars * 3 // 4].rstrip() + "\n…(truncated)" + (f"\nSections: {names}" if names else "")
         snippet = re.sub(r"<!--\s*(ctx:(?:begin|end)\b)", r"<!-- literal-\1", snippet)
         section = f"### {rel}\n{snippet}"
         if parts and used + len(section) > max_total_chars:

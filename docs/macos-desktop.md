@@ -72,7 +72,7 @@ Signed mode runs in the protected `macos-release` environment and needs:
 Publishing comes after that and is deliberate. For **Add a Mac**, also copy `packaging/macos/install-mac.sh` and a release record to the hosted folder (`orchestrator/web/static/install-mac.sh` and `releases/macos.json`) and set `MAC_APP_RELEASED = true` in `account.js`; a test requires all three together. The record is:
 
 ```json
-{"version": "0.2.0",
+{"version": "0.2.0", "build": 2, "commit": "FULL_40_CHARACTER_SOURCE_COMMIT", "minimum_macos": "13.0",
  "arm64": {"url": "https://…/Orchestrator-0.2.0-arm64.dmg", "sha256": "…"},
  "x86_64": {"url": "https://…/Orchestrator-0.2.0-x86_64.dmg", "sha256": "…"}}
 ```
@@ -122,8 +122,10 @@ Publication order:
 1. Build, sign, notarize, and validate app images from the selected commit.
 2. Finish clean-machine acceptance and generate the matching release manifest.
 3. Publish the versioned GitHub release, both images, and the signed Sparkle update feed.
-4. Stage static website files from that same commit with the generated manifest. Verify both
-   artifact URLs are reachable before deploying Firebase Hosting from that staging directory.
+4. Check both artifact URLs are reachable. Commit the generated manifest as
+   `orchestrator/web/static/releases/macos.json` and publish with `python3 scripts/republish.py`, never a bare
+   `firebase deploy --only hosting`. If other web changes have landed since the release commit, publish from a branch
+   made from it.
 5. Walk through installation and pairing from a fresh browser account. Keep the previous
    release artifacts available for rollback.
 

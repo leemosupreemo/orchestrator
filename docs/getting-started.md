@@ -10,7 +10,7 @@ The quickest way in, on your Mac:
 curl -fsSL https://swift-orch-web-20260923.web.app/install.sh | sh
 ```
 
-It installs what's missing, adds the computer to your account (you confirm a code in the browser) and starts Orchestrator at login. Then open **https://swift-orch-web-20260923.web.app** from any device and sign in. Your code and files stay on your computer; the site only knows which computers are on your account. Home starts with a four-step checklist until you're set up: a project, Git, an AI model, and an enabled machine. Start a new project there to answer a few questions about what you're building; each answer goes into the product requirements, and **Break it down** turns them into epics to approve (each becomes a job that waits until you plan it, and can be sent to Jira).
+It installs what's missing, adds the computer to your account (you confirm a code in the browser) and starts Orchestrator at login. Then open **https://swift-orch-web-20260923.web.app** from any device and sign in. Your code stays in your folders and your repository; the AI tools you choose send what they read to their providers, and your account keeps some job and setup records so your computers can work together ([what leaves your computer](security.md#what-leaves-your-computer)). Home starts with a four-step checklist until you're set up: a project, Git, an AI model, and an enabled machine. Start a new project there to answer a few questions about what you're building; each answer goes into the product requirements, and **Break it down** turns them into epics to approve (each becomes a job that waits until you plan it, and can be sent to Jira).
 
 Prefer the terminal? Everything below works there too.
 
