@@ -6,6 +6,7 @@ Git runs only in throwaway repositories here, never in this checkout."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,36 @@ class OwnershipTests(unittest.TestCase):
         self.assertNotIn("moved_to", job)
         self.assertEqual((job["status"], job["pr_number"], job["imported_from_machine"]), ("review-needed", 17, "MacBook Air"))
         self.assertGreater(job["imported_at"], 0)
+
+    def hand_over(self, status="human-needed", **fields):
+        raw = {"job_id": "j1", "title": "Grass", "status": status, **fields}
+        with mock.patch("shutil.which", return_value=None):  # no git fetch in a test
+            return ui.import_remote_job(self.root, {"job": raw, "source_machine_name": "Mac"})
+
+    def test_a_job_handed_straight_back_is_taken_before_this_computer_hears_it_left(self):
+        # Another computer took the job and handed it back seconds later: nothing has told this one, so its copy isn't
+        # marked moved. Keeping it (as was done) left both copies marked moved, and the job ran nowhere.
+        self.path.write_text(json.dumps({"job_id": "j1", "title": "Grass", "status": "debugging", "owner_epoch": 8}))
+        res = self.hand_over(owner_epoch=9)
+        job = json.loads(self.path.read_text())
+        self.assertFalse(res["already_existed"])
+        self.assertEqual((job["status"], job["owner_epoch"], job.get("moved_to")), ("human-needed", 10, None))
+        # ...so when the giver marks its copy moved (its number goes to 10), this one isn't behind it
+        self.assertEqual(ui.apply_moved_jobs({"j1": {"to": "Mac", "epoch": 9}}, roots=[self.root]), [])
+
+    def test_a_copy_no_newer_than_the_one_here_is_not_taken(self):
+        self.path.write_text(json.dumps({"job_id": "j1", "title": "Grass", "status": "debugging", "owner_epoch": 9}))
+        for epoch in (9, 3):
+            self.assertTrue(self.hand_over(owner_epoch=epoch)["already_existed"], epoch)
+        self.assertEqual(json.loads(self.path.read_text())["status"], "debugging")
+
+    def test_an_older_copy_still_running_here_is_not_replaced(self):
+        running = {"job_id": "j1", "title": "Grass", "status": "debugging", "owner_epoch": 8,
+                   "controller": {"run_id": "r1", "machine": ui.controller_lease.machine_name(), "pid": os.getpid(), "owner_epoch": 8}}
+        self.path.write_text(json.dumps(running))
+        with self.assertRaisesRegex(ui.UIError, "still running its older copy"):
+            self.hand_over(owner_epoch=9)
+        self.assertEqual(json.loads(self.path.read_text()), running)
 
     def handler(self):
         handler = ui.UIHandler.__new__(ui.UIHandler)

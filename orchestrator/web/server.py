@@ -3001,9 +3001,14 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         nonlocal imported, taking_back, shared_brief
         if (folder / "archive" / target.name).exists():
             raise UIError("This job is archived on this computer. Restore it from Archived on Home instead.")
-        taking_back = bool(older.get("moved_to"))  # the remote copy is newer
+        # The incoming copy is newer: this one moved away, or it has a lower ownership number and hasn't heard yet (a job
+        # handed back within a heartbeat of leaving). Keeping the old copy then left neither computer owning the job.
+        taking_back = bool(older.get("moved_to")) or (target.exists() and account.job_epoch(raw) > account.job_epoch(older))
         if target.exists() and not taking_back:
             return older
+        if target.exists() and not older.get("moved_to") and controller_lease.blocking_holder(older):
+            raise UIError("This computer is still running its older copy of this job. Stop that run, then try again. "
+                          "Nothing was moved.", HTTPStatus.CONFLICT)
         if running := controller_lease.takeover_conflict(raw):  # nothing can ask the other computer in the moment, so wait for its run
             minutes = max(1, round((controller_lease.TAKEOVER_GRACE - (time.time() - float(running.get("at") or 0))) / 60)) \
                 if isinstance(running.get("at"), (int, float)) else 15
