@@ -33,6 +33,9 @@ import hmac
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from typing import Any, Callable
 
+if not __package__:  # started by file path (UX review's temporary preview): find this copy, installed or not
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from orchestrator import worktrees
 from orchestrator.scripts.web_preview import channel_name, git
 

@@ -192,7 +192,8 @@ class BlockerAndRecoveryTests(unittest.TestCase):
             with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=True):
                 self.assertEqual(opencode_providers.quota_recovery_state(job, primary, root), {})
             with mock.patch("orchestrator.opencode_providers.has_available_route", return_value=False), \
-                 mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()):
+                 mock.patch("orchestrator.opencode_providers.detect_opencode_auth", return_value=set()), \
+                 mock.patch("orchestrator.opencode_providers._opencode_bin", return_value="/usr/local/bin/opencode"):
                 st = opencode_providers.quota_recovery_state(job, primary, root, settings={})
                 self.assertTrue(st["free_ai_exhausted"])
                 self.assertTrue(st["auto_resume_enabled"])

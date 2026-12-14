@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
+from tests import tool_stubs
+
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = PACKAGE_ROOT / "orchestrator" / "scripts"
 
@@ -25,6 +27,7 @@ VERIFIER_PROMPTS: list[str] = []
 
 class E2EWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
+        tool_stubs.install(self, "claude", "codex")  # planning needs a model this computer can run
         # Create a temporary project root
         self.test_dir = tempfile.TemporaryDirectory(prefix="orchestrator-e2e-")
         self.root = Path(self.test_dir.name)

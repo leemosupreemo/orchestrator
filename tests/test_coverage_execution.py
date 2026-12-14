@@ -1,4 +1,5 @@
 """Regressions for a failed Xcode invocation masquerading as 95% coverage."""
+import importlib.util
 import io
 import json
 import sys
@@ -133,6 +134,7 @@ class CoverageExecutionTests(unittest.TestCase):
         self.assertEqual(job_actions.coverage(), 1)
         self.assertNotIn('overall_coverage_pct', dev_console.get_coverage_data())
 
+    @unittest.skipUnless(importlib.util.find_spec("coverage"), "coverage.py isn't installed")
     def test_web_python_coverage_uses_real_runner_and_exits_without_menu_pause(self):
         self.configure(False)
         self.stack.enter_context(patch.object(dev_console.sys.stdin, 'isatty', return_value=True))

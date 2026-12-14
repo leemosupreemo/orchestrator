@@ -12,6 +12,10 @@ from unittest.mock import patch
 from orchestrator import cli
 
 
+# The wizard requires a GitHub sign-in; without one it would start a real `gh auth login` and wait for a person.
+SIGNED_IN = (True, [{"host": "github.com", "user": "tester", "active": True}], "tester")
+
+
 class WizardUXTests(unittest.TestCase):
     def test_text_accepts_s_q_and_spaces_in_paths(self):
         with patch('orchestrator.scripts.common.get_key', side_effect=[*'src/sql', 'space', *'tests', 'enter']), redirect_stdout(io.StringIO()):
@@ -23,7 +27,7 @@ class WizardUXTests(unittest.TestCase):
 
     def run_wizard(self, root, keys, result=0, extra=()):
         output = io.StringIO()
-        with patch.dict(os.environ, {'ORCHESTRATOR_USER_STATE_DIR': str(root / 'user-state')}), patch('orchestrator.scripts.common.get_key', side_effect=keys), patch('orchestrator.cli.run_script', return_value=result), redirect_stdout(output):
+        with patch.dict(os.environ, {'ORCHESTRATOR_USER_STATE_DIR': str(root / 'user-state')}), patch('orchestrator.scripts.common.get_key', side_effect=keys), patch('orchestrator.cli.run_script', return_value=result), patch('orchestrator.scripts.dev_console.get_github_auth_info', return_value=SIGNED_IN), redirect_stdout(output):
             status = cli.main(['wizard', '--root', str(root), '--models', 'codex', *extra])
         return status, output.getvalue()
 
@@ -98,7 +102,7 @@ class WizardUXTests(unittest.TestCase):
                 (root / 'pyproject.toml').write_text('[project]\nname="example"\n')
                 output = io.StringIO()
                 keys = ['enter', 'k', 'enter', 'enter', 'enter'] if apply else ['enter', 'k', 'enter', 'enter', 'c', 'enter']
-                with patch.dict(os.environ, {'ORCHESTRATOR_USER_STATE_DIR': str(root / 'user-state')}), patch('orchestrator.cli.check_cli_auth', return_value=(False, 'Not authenticated')), patch('orchestrator.cli.prompt_radio', return_value='OpenAI Codex (openai_api_key)'), patch('orchestrator.cli.prompt_password', return_value='test-key-not-a-secret'), patch('orchestrator.scripts.common.get_key', side_effect=keys), patch('orchestrator.cli.run_script', return_value=0), redirect_stdout(output):
+                with patch.dict(os.environ, {'ORCHESTRATOR_USER_STATE_DIR': str(root / 'user-state')}), patch('orchestrator.cli.check_cli_auth', return_value=(False, 'Not authenticated')), patch('orchestrator.scripts.dev_console.get_github_auth_info', return_value=SIGNED_IN), patch('orchestrator.cli.prompt_radio', return_value='OpenAI Codex (openai_api_key)'), patch('orchestrator.cli.prompt_password', return_value='test-key-not-a-secret'), patch('orchestrator.scripts.common.get_key', side_effect=keys), patch('orchestrator.cli.run_script', return_value=0), redirect_stdout(output):
                     self.assertEqual(cli.main(['wizard', '--root', str(root)]), 0)
                 settings_file = root / '.orchestrator/config/settings.json'
                 self.assertNotIn('test-key-not-a-secret', output.getvalue())
