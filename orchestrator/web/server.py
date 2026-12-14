@@ -85,6 +85,7 @@ from orchestrator import job_sync, model_outcomes, product_sync, state_ref, sync
 from orchestrator import self_update
 from orchestrator import plan_run
 from orchestrator import ux_review
+from orchestrator.design_system import DESIGN_APPS
 from orchestrator import inbox as inbox_view
 from orchestrator import task_revert
 from orchestrator import preflight
@@ -3563,7 +3564,7 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
     return found
 
 
-TICKET_APPS, DESIGN_APPS, PROBLEM_APPS = {"jira", "trello"}, {"figma"}, {"sentry", "unity"}
+TICKET_APPS, PROBLEM_APPS = {"jira", "trello"}, {"sentry", "unity"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 

@@ -241,6 +241,12 @@ class PromptAndResultTests(unittest.TestCase):
                      "design.header-anatomy", "design.fields", "design.native-controls"):
             self.assertIn(item, ux.CHECK_IDS)
 
+    def test_reviews_of_the_product_and_of_a_change_get_the_shared_ux_defaults(self):
+        from orchestrator import design_system
+        # Both kinds of review build their prompt here.
+        prompt = ux.build_prompt("check", scope="s", ask="", conventions=("", ""), shots=[], shot_dir=None, code="", limits=[])
+        self.assertIn(design_system.ux_defaults(), prompt)
+
     def test_screens_and_conventions_reach_the_prompt(self):
         text = ux.build_prompt("CHECKLIST", scope="One change", ask="Add a filter", conventions=("docs/ui.md", "Rule"),
                                shots=[{"file": "home-390-light.png", "route": "/", "width": 390, "dark": False}],
@@ -529,6 +535,17 @@ class CorrectiveFindingEvidenceTests(unittest.TestCase):
         self.assertEqual(self.correctable(reviewed(finding(severity=1))), [])
         self.assertEqual(self.correctable(reviewed(finding(item="design.tokens"))), [])      # looks, not behavior
         self.assertEqual(self.correctable(reviewed(finding(item=""))), [])
+
+    def test_behaviour_defects_correct_but_looks_stay_advice(self):
+        code_only = {"evidence": f"{CARD}:12 has no way to dismiss it"}
+        for item in ("ux.menus", "ux.status", "ux.words", "design.focus"):
+            self.assertEqual(len(self.correctable(reviewed(finding(item=item, **code_only), shots=[]))), 1, item)
+        for item in ("design.tokens", "design.hierarchy", "design.sizing"):
+            self.assertEqual(self.correctable(reviewed(finding(item=item))), [], item)
+        # Spacing corrects only when it gets in the way, and only from a capture that shows it.
+        self.assertEqual(self.correctable(reviewed(finding(item="design.spacing", severity=2))), [])
+        self.assertEqual(len(self.correctable(reviewed(finding(item="design.spacing", severity=3)))), 1)
+        self.assertEqual(self.correctable(reviewed(finding(item="design.spacing", **code_only), shots=[])), [])
 
     def test_a_visual_claim_needs_a_screenshot_that_exists_in_this_review(self):
         invented = finding(evidence="alerts-1440-dark.png shows the buttons overlapping")

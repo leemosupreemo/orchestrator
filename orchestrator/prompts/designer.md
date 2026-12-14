@@ -46,7 +46,7 @@ You MUST output valid JSON only. Do not include any text before or after the JSO
 ```
 
 ## Guidelines
-1. **Be Opinionated**: Provide a strong aesthetic direction that fits the product, audience, and existing app style.
+1. **Follow first, then fill**: A supplied design or direction governs what it defines. Where it and the request are silent, choose a clear direction that fits the product, audience and existing app style, and use the UX defaults for behavior and states.
 2. **Interactive**: Describe how the UI feels to touch and move.
 3. **Structured**: Use standard design system language.
 4. **Context Aware**: Reference existing components like `BolsterLogic`, `Audio`, or `Effects` if they are relevant to the visual output.

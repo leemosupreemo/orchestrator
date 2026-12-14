@@ -532,7 +532,12 @@ shows how the production gate handled identical changes with and without enforce
 
 ## UX And Design Review
 
-A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, one primary action,
+**UX defaults.** For work that touches the interface, planning, building and both reviews share one short set of good
+practice (`orchestrator/prompts/ux_defaults.md`): menus that close on an outside tap, forms that keep what you typed,
+status that is true, and so on. It only fills what you left open. Your request and the designs you attach as designs come
+first, then your project's design rules, then these defaults; a screenshot of a problem isn't treated as a design.
+
+A checklist review of your product's screens, in two parts: **UX** (how it works: status, wording, a clear action hierarchy,
 progressive disclosure, navigation and a way back from every detail page, empty states, errors, forms, short action
 labels, long content behind "Show more") and **Design** (how it looks: hierarchy, tokens, spacing, alignment, sizes,
 section headers that read as titles, one header layout, consistent field labels, no unstyled browser controls,

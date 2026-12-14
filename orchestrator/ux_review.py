@@ -39,11 +39,14 @@ CHECKLIST = {
                "design.motion", "design.focus"],
 }
 CHECK_IDS = {i for ids in CHECKLIST.values() for i in ids}
+# Behaviour and usability defects only; how something merely looks stays advice.
 CORRECTABLE_UX_ITEMS = frozenset({
     "ux.control-semantics", "ux.say-once", "ux.action-labels", "ux.grouping",
     "ux.no-duplicate-actions", "ux.one-primary", "ux.errors", "ux.empty-states",
-    "ux.forms", "ux.destructive",
+    "ux.forms", "ux.destructive", "ux.status", "ux.words", "ux.menus",
+    "design.focus", "design.overlap", "design.spacing",
 })
+MIN_SEVERITY = {"design.spacing": 3}  # uneven spacing matters only when it gets in the way of reading
 
 
 # The interaction states a capture plan can name. A change names only the ones it introduces or materially affects.
@@ -74,7 +77,7 @@ def _shot_names(shot: dict[str, Any]) -> set[str]:
 
 # What a finding rests on depends on what it claims. How something looks needs a capture that shows it; how something behaves needs
 # the changed code that does it, or a capture of the state where it happens. A test name proves nothing: its result is not here.
-VISUAL_ITEMS = frozenset({"ux.grouping", "ux.one-primary"})
+VISUAL_ITEMS = frozenset({"ux.grouping", "ux.one-primary", "design.overlap", "design.spacing"})
 
 
 def finding_evidence(f: dict[str, Any], record: dict[str, Any], revision: str = "", root: Path | None = None) -> dict[str, list[str]]:
@@ -117,7 +120,7 @@ def correctable_ux_findings(job: dict[str, Any] | None, revision: str = "", root
         if not isinstance(f, dict) or f.get("item") not in CORRECTABLE_UX_ITEMS:
             continue
         try:
-            if int(f.get("severity") or 0) < 2:
+            if int(f.get("severity") or 0) < MIN_SEVERITY.get(f["item"], 2):
                 continue
         except (TypeError, ValueError):
             continue
@@ -513,8 +516,16 @@ def shot_label(shot: dict[str, Any]) -> str:
 def build_prompt(checklist: str, *, scope: str, ask: str, conventions: tuple[str, str], shots: list[dict[str, Any]],
                  shot_dir: Path | None, code: str, limits: list[str]) -> str:
     shot_lines = "\n".join(f"- {shot_dir / s['file']} ({shot_label(s)})" for s in shots) if shots and shot_dir else "None."
+    from orchestrator import design_system  # here: design_system builds on this module
     conv_path, conv_text = conventions
     return f"""{checklist}
+
+## UX defaults
+
+The shared practice behind planning and building. It fills gaps only; the request, supplied designs and the project's
+own conventions win.
+
+{design_system.ux_defaults()}
 
 ## Scope
 

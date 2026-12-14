@@ -88,10 +88,56 @@ class TestDesignSystem(unittest.TestCase):
         self.assertEqual(mode, "explicit")
 
         mode, _ = design_system.design_precedence({"type": "design", "title": "Profile screen"})
-        self.assertEqual(mode, "explicit")
+        self.assertEqual(mode, "default")  # asking for a design supplies none
 
         mode, _ = design_system.design_precedence({"title": "Redesign settings navigation", "files": ["specs/new.png"]})
         self.assertEqual(mode, "redesign")
+
+    def test_precedence_follows_what_the_material_is_for_not_its_file_type(self) -> None:
+        def mode(**job):
+            return design_system.design_precedence({"title": "Fix the card", **job})[0]
+
+        # A screenshot or a link on its own is not a specification.
+        self.assertEqual(mode(files=["shot.png"]), "default")
+        self.assertEqual(mode(urls=["https://example.com/issue/4"]), "default")
+        self.assertEqual(mode(reference_artifacts=[{"path": "a.png", "role": "problem"}]), "default")
+        # Handed over as a design, or asked to be followed.
+        self.assertEqual(mode(reference_artifacts=[{"path": "a.png", "role": "design"}]), "explicit")
+        self.assertEqual(mode(external_links=[{"provider": "figma"}]), "explicit")
+        self.assertEqual(mode(raw_input="VISION: Build it from https://www.figma.com/design/abc"), "explicit")
+        self.assertEqual(mode(raw_input="VISION: Match the attached mockup"), "explicit")
+        for request in ("Implement the design", "Implement the approved design", "Build this from the design spec"):
+            self.assertEqual(mode(raw_input=f"VISION: {request}"), "explicit", request)
+        # Words about design tools or the design standard supply nothing.
+        for request in ("Implement Figma sign-in", "Follow the design system", "Build a wireframe editor"):
+            self.assertEqual(mode(raw_input=f"VISION: {request}"), "default", request)
+        # A direction, not a specification.
+        self.assertEqual(mode(raw_input="VISION: x\n\nPREFERRED LOOK AND FEEL: calm and editorial"), "inspiration")
+        self.assertEqual(mode(raw_input="DESIGN VISION: x\nPREFERRED VIBE: minimalist"), "default")
+        self.assertEqual(mode(summary="Inspired by https://www.figma.com/design/abc"), "inspiration")
+
+    def test_ui_detection_reads_the_request_but_not_attached_logs(self) -> None:
+        root = Path("/nonexistent")
+        self.assertTrue(design_system.is_ui_job(root, {"raw_input": "VISION: Add a profile dropdown"}))
+        logs = "VISION: Retry the sync\n\n## Attachments\n\n### Log: a.log\n```\nview form dialog\n```"
+        self.assertFalse(design_system.is_ui_job(root, {"raw_input": logs}))
+        self.assertFalse(design_system.is_ui_job(root, {"title": "Retry the sync", "urls": ["https://example.com/4"]}))
+
+    def test_ui_work_gets_the_ux_defaults_and_other_work_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for audience in ("planner", "designer", "builder", "reviewer"):
+                block = design_system.context_block(root, audience, job={"title": "Add a profile dropdown"})
+                self.assertIn(design_system.ux_defaults(), block, audience)
+                self.assertIn("then the UX defaults", block)
+            self.assertIn("a preference is not a blocker", block)  # the code reviewer
+            self.assertEqual(design_system.context_block(root, "planner", job={"title": "Retry the sync"}), "")
+
+    def test_the_starter_standard_does_not_copy_the_universal_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _, text = design_system.ensure_standard(Path(tmp), write=False)
+            self.assertIn("Project Decisions", text)
+            self.assertNotIn("Escape", text)
 
     def test_parallel_ensure_standard_is_race_safe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

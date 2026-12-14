@@ -1671,13 +1671,9 @@ def _plan(args_override: list[str] | None = None) -> None:
             try:
                 from orchestrator import design_system
                 design_role = "designer" if (args.stitch or args.job_type == "design") else "planner"
-                design_job = existing_job or {
-                    "type": args.job_type,
-                    "summary": raw_input_text,
-                    "vibe": getattr(args, "vibe", "") or "",
-                    "urls": getattr(args, "urls", None) or [],
-                    "files": getattr(args, "files", None) or [],
-                }
+                # As raw_input, so attached logs don't count as the request and its "look and feel" line is read.
+                design_job = {"type": args.job_type, **(existing_job or {}),
+                              "raw_input": (existing_job or {}).get("raw_input") or raw_input_text}
                 design_context = design_system.context_block(ROOT, design_role, job=design_job)
                 if design_context:
                     prompt_template = f"{prompt_template}\n{design_context}"
@@ -1767,7 +1763,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             _plan_comp = "small" if _plan_prof.complexity == _SIMPLE_P else "high" if _plan_prof.complexity == _COMPLEX_P else None
             try:
                 from orchestrator import design_system as _ds
-                _plan_ui = _ds.is_ui_job(ROOT, job={"type": args.job_type, "raw_input": raw_input_text, "urls": getattr(args, "urls", None), "files": getattr(args, "files", None)})
+                _plan_ui = _ds.is_ui_job(ROOT, job={"type": args.job_type, "raw_input": raw_input_text})
             except Exception:
                 _plan_ui = None
             active_job_id = (existing_job or {}).get("job_id") or f"draft-{os.getpid()}-{int(time.time())}"

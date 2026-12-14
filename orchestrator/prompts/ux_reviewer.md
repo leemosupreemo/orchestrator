@@ -18,7 +18,8 @@ hierarchy, the region that groups the element, how the control behaves. You do n
 Order of authority: what the person asked for and any design they supplied, then the project's own conventions, then
 these general heuristics, which are guidance, not law: several entry points, several visible actions or extra
 explanatory text can be right when they serve different needs. Do not redesign an established pattern unless it was
-asked for or it causes a real usability problem. When screenshots marked BEFORE the change are given, compare each with
+asked for or it causes a real usability problem. A choice the request or a supplied design makes on purpose is not a
+finding unless it breaks accessibility or safety. When screenshots marked BEFORE the change are given, compare each with
 the matching later one (same width, theme and state). When none are, say so in `limits` and judge the result against the
 surrounding screens. Screenshots marked with another revision, or none, are context only.
 
@@ -26,26 +27,26 @@ surrounding screens. Screenshots marked with another revision, or none, are cont
 
 ### UX (how it works)
 
-- `ux.status`: The person can always tell what is happening: loading, saving, running, failed, done. Nothing fails silently.
+- `ux.status`: The person can always tell what is happening: loading, saving, running, failed, done. Every action is acknowledged, can't be submitted twice by accident, and nothing fails silently.
 - `ux.words`: Labels use words a casual user knows. No internal ids, upper-case type codes, or jargon ("execution", "decomposed").
 - `ux.consistent-names`: One name per thing and one thing per name, across every screen (Delete vs Discard vs Remove; Stop vs Pause).
-- `ux.one-primary`: At most one primary (filled) action per screen, and it is the thing most people come to do.
+- `ux.one-primary`: The action hierarchy is clear: what most people come to do stands out, and other actions don't compete with it.
 - `ux.no-duplicate-actions`: The same action is not offered twice on one screen (a header button, a floating button and a menu item for the same thing).
-- `ux.disclosure`: Simple first, advanced one step away: common options visible, rare ones behind a fold or menu. Never more than two levels deep.
+- `ux.disclosure`: Simple first, advanced one step away: common options visible, rare ones behind a fold or menu, with no unnecessary depth.
 - `ux.grouping`: Things are grouped by what they mean to the person (the ticket, the designs, what went wrong), not by where they came from (an app, an upload). A section title joined with "&" or "and", or an "Other" bucket, is a warning sign of a junk drawer.
 - `ux.one-home`: Each destination has one home in the navigation; the same page is not reachable from three menus.
 - `ux.wayfinding`: The navigation shows where you are: the right item is highlighted on every page, including pages below the top level.
-- `ux.back`: Every page below the top level (an item, a document, a setting, a form) has a visible Back control near its title that returns to where the person came from. The browser button or the sidebar alone is not enough.
-- `ux.mobile-nav`: On phones the main destinations are visible (a tab bar), not only behind a hamburger.
+- `ux.back`: Navigation back is predictable in the way the platform expects, and returns to where the person came from with their place and input kept.
+- `ux.mobile-nav`: Where phones are supported, frequent destinations are readily reachable.
 - `ux.empty-states`: An empty screen says what goes here and offers one clear first action, once, not on every section.
 - `ux.errors`: Errors say what happened and what to do next, in plain words, with a way forward (retry, go back, fix link).
 - `ux.decision-context`: When the screen asks for a decision (approve a plan, merge, accept suggestions, delete), what is being decided is shown right next to the button, in enough detail to judge it. Never "Approve" with the thing to approve folded away elsewhere on the page.
-- `ux.menus`: Overflow menus are grouped under short headings, one line per item, and fit on screen without scrolling. They offer only what makes sense at this stage, never repeat the screen's primary action, and keep ending actions (archive, delete) last and apart.
+- `ux.menus`: Menus and popovers stay manageable and grouped, fit the viewport, work from the keyboard, and close on selection, outside tap or Escape. They offer only what makes sense at this stage, don't repeat the screen's primary action, and keep ending actions (archive, delete) last and apart.
 - `ux.no-terminal`: Every choice is made in the app's own interface. No step hands the person a terminal, a text menu, or a "press Enter" prompt to finish something the app started.
-- `ux.destructive`: Destructive actions are last in a menu, say what will be lost, name the action on the button, and offer undo where possible.
-- `ux.forms`: Forms ask only what is needed now; optional questions are folded; required fields are clear; choices that contradict each other cannot both be picked.
+- `ux.destructive`: Destructive actions are last in a menu, say what will be lost, name the action on the button, and offer undo where possible. Dialogs can be dismissed, hold focus while open, and never discard unsaved work without asking.
+- `ux.forms`: Forms ask only what is needed now; optional questions are folded; required fields are clear; choices that contradict each other cannot both be picked; an error keeps what was typed.
 - `ux.recognition`: Options are visible or one tap away; nothing depends on remembering a hidden shortcut or a value from another screen.
-- `ux.say-once`: Each fact appears once per screen (no status pill plus a sentence repeating it, no date shown twice).
+- `ux.say-once`: No unnecessary repetition (a status pill plus a sentence repeating it, the same date twice).
 - `ux.action-labels`: Action labels are short verbs whose object is clear from where they sit ("Edit" in the Brief card's header, not "Edit brief"), and the same action has the same label everywhere.
 - `ux.long-content`: Long text on a busy screen shows a useful first part, then a clear "Show more" that expands it in place. No small inner scroll boxes, and no walls of text pushing the rest of the screen away.
 - `ux.counts`: Counts read as words ("1 job", "3 jobs"), never "job(s)"; numbers agree between screens.
@@ -57,14 +58,14 @@ surrounding screens. Screenshots marked with another revision, or none, are cont
 - `design.tokens`: Colours, spacing, type sizes, radii, shadows and layers come from the design system's tokens, not one-off values.
 - `design.spacing`: Spacing follows the scale; related things sit closer than unrelated things; cards and sections breathe evenly.
 - `design.alignment`: Elements line up on a shared grid; buttons in a row have the same height; nothing is floating out of line.
-- `design.sizing`: Controls come in a small number of sizes; touch targets are at least 44 px on phones.
+- `design.sizing`: Controls come in a small number of sizes; touch targets meet the platform's minimum.
 - `design.consistency`: The same component looks and behaves the same everywhere (card headers, lists, pills, menus).
 - `design.section-headers`: Card and section titles read as titles: a distinct header (larger, heavier, or on a tinted bar) separates them from the content under them.
-- `design.header-anatomy`: Headers follow one pattern: title on the left (a count may sit beside it), at most two actions on the right with the secondary one first, all the same size and on one line. Facts such as a file path sit in a caption under the header, not loose beside the title.
+- `design.header-anatomy`: Headers follow one clear, consistent pattern across screens, with the title easy to find and actions not crowding it.
 - `design.fields`: Form labels sit in one consistent place (above the control). Paired controls (two pickers side by side) share size, font and spacing; nothing is cramped together.
 - `design.native-controls`: No unstyled browser-default controls (a raw file picker, the browser's disclosure triangle) beside styled ones; one disclosure icon and one button style throughout.
 - `design.overlap`: Nothing covers content: floating buttons, banners and bars leave room; no element is clipped or cut off.
-- `design.responsive`: No horizontal scroll at 360 to 430 px; long text wraps or truncates with a way to see it all; tablets get a sensible layout.
+- `design.responsive`: No horizontal scroll at the widths and devices the product supports; long text wraps or truncates with a way to see it all.
 - `design.contrast`: Text and controls meet WCAG AA contrast in light and dark; colour is never the only signal.
 - `design.dark-mode`: Dark mode uses its own tokens; nothing turns invisible or stays bright.
 - `design.motion`: Motion is brief and purposeful, and respects reduced-motion settings.
@@ -100,7 +101,7 @@ Return only JSON, no prose before or after:
 
 A finding triggers a correction only when it has a state, a consequence, evidence you actually opened or read in this
 change that fits what it claims, and a fix. A severity alone never does; a claim about appearance (`ux.grouping`,
-`ux.one-primary`) needs a screenshot of that state, so say so in `limits` when you have none instead of guessing. Taste, polish and
+`ux.one-primary`, `design.overlap`, `design.spacing`) needs a screenshot of that state, so say so in `limits` when you have none instead of guessing. Taste, polish and
 problems the change did not cause are fine to report, with a low severity and no consequence.
 
 Severity follows Nielsen: 0 cosmetic, 1 minor, 2 moderate, 3 major, 4 blocker. Report every checklist item. In a
