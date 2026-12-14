@@ -2,8 +2,11 @@
 Git runs only in throwaway repositories."""
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -62,6 +65,38 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(worktrees.remove(self.repo, kept))  # uncommitted work: kept
         self.assertTrue(worktrees.remove(self.repo, kept, force=True))
         self.assertFalse(kept.exists())
+
+    def test_a_checkout_killed_while_git_was_making_it_is_made_again(self):
+        started = self.tmp / "checking-out"
+        (self.repo / ".gitattributes").write_text("b.txt filter=stall\n")
+        (self.repo / "b.txt").write_text("b")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "second")
+        git(self.repo, "config", "filter.stall.smudge", f"touch '{started}'; sleep 60")  # holds the checkout part way
+        kept = self.tmp / "kept"
+        making = subprocess.Popen(["git", "worktree", "add", "--detach", str(kept), "main"], cwd=self.repo,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.time() + 30
+        while not started.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        os.killpg(making.pid, signal.SIGKILL)
+        making.wait()
+        git(self.repo, "config", "--unset", "filter.stall.smudge")
+        self.assertTrue((kept / ".git").exists())  # it looks like a checkout
+        self.assertFalse((kept / "b.txt").exists())  # but isn't a whole one
+        worktrees.ensure(self.repo, kept, "main")
+        self.assertEqual((kept / "b.txt").read_text(), "b")
+
+    def test_what_a_killed_removal_left_is_moved_aside_and_the_checkout_made_again(self):
+        kept = worktrees.ensure(self.repo, self.tmp / "kept", "main")
+        (kept / "half.txt").write_text("left behind")
+        (kept / ".git").unlink()
+        self.assertFalse(worktrees.remove(self.repo, kept, force=True))  # what a build does first: git can't remove it
+        worktrees.ensure(self.repo, kept, "main")
+        self.assertTrue((kept / "a.txt").exists())
+        self.assertFalse((kept / "half.txt").exists())
+        [aside] = self.tmp.glob("kept.leftover-*")
+        self.assertEqual((aside / "half.txt").read_text(), "left behind")
 
     def test_where_a_branch_is_checked_out(self):
         self.assertEqual(worktrees.checked_out_in(self.repo, "main").resolve(), self.repo.resolve())

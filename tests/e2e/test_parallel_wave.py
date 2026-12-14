@@ -495,6 +495,14 @@ class StoppedWaveTests(unittest.TestCase):
         session.stop(reason="user")
         cls.stopped_output = first.communicate(timeout=60)[0]
         session.exit_code = first.returncode
+        # A git command the stopped run had just started can outlive it, still deleting a task's checkout: wait for the whole group.
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                os.killpg(first.pid, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
         cls.leftovers = cls.leave_half_finished_edits(p, Path(job).stem)
         cls.after_stop = json.loads(Path(job).read_text())
         from orchestrator import job_runs

@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterator
 
@@ -49,9 +50,32 @@ def scratch(root: Path, ref: str, prefix: str = "orchestrator-", *, disable_hook
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _clear_unfinished(root: Path, path: Path) -> None:
+    """Clears away a kept checkout that was cut short (a crash, a forced stop) while git was making or removing it."""
+    if not path.is_dir() or not any(path.iterdir()):
+        return
+    link = path / ".git"
+    if not link.exists():
+        # A removal killed part way: git won't remove what's left, or make a checkout over it. Kept, in case it holds anything.
+        aside = path.with_name(f"{path.name}.leftover-{time.time_ns()}")
+        path.rename(aside)
+        print(f"Moved an unfinished checkout aside: {aside}")
+        return
+    try:
+        admin = path / link.read_text(encoding="utf-8").split("gitdir:", 1)[1].strip()
+        unfinished = (admin / "locked").read_text(encoding="utf-8").strip() == "initializing"  # held only while git checks out
+    except (OSError, IndexError):
+        return
+    if unfinished:  # its files are only partly there, and `remove` won't touch a locked checkout
+        result = _git(root, "worktree", "remove", "--force", "--force", str(path))
+        if result.returncode != 0:
+            raise WorktreeError(f"Couldn't clear an unfinished checkout at {path}: {(result.stderr or result.stdout).strip()[-300:]}")
+
+
 def ensure(root: Path, path: Path, ref: str = "HEAD") -> Path:
-    """A checkout kept at `path`: made at `ref` if it isn't there yet, otherwise left as it is."""
+    """A checkout kept at `path`: made at `ref` if it isn't there yet (or was never finished), otherwise left as it is."""
     path = Path(path)
+    _clear_unfinished(root, path)
     if (path / ".git").exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)

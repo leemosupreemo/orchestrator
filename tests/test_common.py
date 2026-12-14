@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -624,8 +625,14 @@ class MarkdownFormatterTests(unittest.TestCase):
         self.assertIn("-destination 'platform=iOS Simulator,name=iPhone 16'", new_cmd)
 
     def test_get_fallback_simulator_destinations(self) -> None:
-        fallbacks = common.get_fallback_simulator_destinations("platform=iOS Simulator,id=MY-ID,arch=arm64")
-        self.assertTrue(len(fallbacks) > 0)
+        # A made-up device list: asking this computer for its real one took 82 s on a fresh build machine.
+        devices = {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+            {"udid": "OFF-ID", "name": "iPhone 15", "state": "Shutdown", "isAvailable": True},
+            {"udid": "ON-ID", "name": "iPhone 14", "state": "Booted", "isAvailable": True}]}}
+        with patch.object(common.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(devices))) as run:
+            fallbacks = common.get_fallback_simulator_destinations("platform=iOS Simulator,id=MY-ID,arch=arm64")
+        self.assertEqual(run.call_args.args[0][:3], ["xcrun", "simctl", "list"])
+        self.assertEqual(fallbacks[:2], ["platform=iOS Simulator,id=MY-ID", "platform=iOS Simulator,id=ON-ID"])  # the booted one next
         self.assertIn("platform=iOS Simulator,id=MY-ID", fallbacks)
         self.assertIn("platform=iOS Simulator,name=iPhone 16", fallbacks)
         self.assertIn("platform=iOS Simulator,OS=latest", fallbacks)
