@@ -142,5 +142,49 @@ class JobReferenceApiTests(ServerTestCase):
         self.assertEqual([r.get("description") for r in params["_attachments"]["refs"]], ["Seat order", None])
 
 
+class ProjectReferenceTests(JobReferenceApiTests):
+    """Saved once for the project, offered to every job. (The job tests above run again with one saved: it changes none of them.)"""
+
+    def setUp(self):
+        super().setUp()
+        _, data = self.post("/api/project-references", {"urls": ["https://x.test/style"], "description": "Colours and spacing"})
+        self.saved = data["references"][0]
+
+    def test_it_is_offered_to_every_job_and_used_with_its_purpose(self):
+        _, files = self.request("GET", "/api/new-job/context-files")
+        self.assertEqual((files["groups"][0]["label"], files["groups"][0]["files"][0]["path"]), ("Project references", self.saved["id"]))
+        _, data = self.send({"project_references": [self.saved["id"]]})
+        self.assertEqual((data["references"][0]["url"], data["references"][0]["description"]), ("https://x.test/style", "Colours and spacing"))
+        params = {"type": "feature", "summary": "Add rematch", "project_references": [self.saved["id"]]}
+        ui.build_new_job(params, self.root)
+        self.assertEqual(params["_attachments"]["refs"][0]["description"], "Colours and spacing")
+        self.assertEqual(self.send({"project_references": ["r-gone"]})[0].status, 400)
+
+    def test_changing_or_removing_it_leaves_jobs_that_use_it_alone(self):
+        self.send({"project_references": [self.saved["id"]]})
+        _, data = self.post(f"/api/project-references/{self.saved['id']}", {"name": "Style guide"})
+        self.assertEqual((data["references"][0]["name"], data["references"][0]["description"]), ("Style guide", "Colours and spacing"))
+        _, data = self.post(f"/api/project-references/{self.saved['id']}/remove", {})
+        self.assertEqual(data["references"], [])
+        self.assertEqual(self.job()["reference_artifacts"][0]["url"], "https://x.test/style")
+
+    def test_one_added_to_a_job_can_be_saved_for_the_others(self):
+        _, data = self.send({"uploads": [self.upload["path"]], "description": "Seat order", "share": True})
+        self.assertIn("other jobs", data["message"])
+        _, data = self.request("GET", "/api/project-references")
+        self.assertEqual([(r["name"], r["description"]) for r in data["references"]][1:], [("notes.md", "Seat order")])
+        _, page = self.request("GET", f"/api/jobs/{self.JOB}")
+        self.assertEqual(page["project_reference_count"], 2)
+
+    def test_prompts_list_it_in_a_line_without_its_contents_and_once(self):
+        self.post("/api/project-references", {"uploads": [self.upload["path"]], "description": "Seat order"})
+        runtime = self.root / ".orchestrator"
+        text = references.project_index(runtime)
+        self.assertIn("Colours and spacing (`https://x.test/style`)", text)
+        self.assertIn(self.upload["path"], text)
+        self.assertNotIn("Seats fill clockwise", text)
+        self.assertNotIn("x.test/style", references.project_index(runtime, {"reference_artifacts": [{"url": "https://x.test/style"}]}))
+
+
 if __name__ == "__main__":
     unittest.main()

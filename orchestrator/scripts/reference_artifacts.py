@@ -102,15 +102,16 @@ def reference_context(job: dict, *, added_since_planned: bool = False) -> str:
     artifacts = [*(job.get("reference_artifacts") or []), *references.waiting(OUTPUT_DIR.parent, str(job.get("job_id") or ""))]
     if added_since_planned:
         artifacts = [a for a in artifacts if a.get("added_at")]
+    shared = "" if added_since_planned else references.project_index(OUTPUT_DIR.parent, job)
     if not artifacts:
-        return ""
+        return shared
 
-    sections = ["\n## Reference Artifacts\n"]
+    sections = [shared, "\n## Reference Artifacts\n"]
     for index, artifact in enumerate(artifacts, start=1):
         artifact_type = artifact.get("type", "reference")
         path = artifact.get("path")
         url = artifact.get("url")
-        note = artifact.get("note")
+        note = artifact.get("description") or artifact.get("note")
         name = f" ({artifact['name']})" if artifact.get("name") else ""
         sections.append(f"\n### Reference {index}: {artifact_type}{name}\n")
         if path:

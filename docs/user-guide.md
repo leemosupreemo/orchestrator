@@ -1349,6 +1349,9 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   works at any point in the job, with an optional note on what it's for. Nothing runs, restarts or re-plans: one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
   **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
+  **Project references**, on the Product page, are saved once for every job: tick **Make available to other jobs in this project** when
+  adding one to a job, or add it there. The AI is told each one's name, purpose and location on every job, and opens it when the work
+  needs it. They stay on the computer you add them on. Removing one leaves the jobs already using it as they are.
 - **Tasks & Runs.** **Tasks** appear above Plan with completion, details, editing controls, and how many runs worked on each task (unattributed work runs attach to the job's current task). Feature-task runs also show each task's outcome and the checks or changed files behind it. Directly below Tasks, the **Runs** table uses the same layout as the Jobs table, showing the latest 5 runs with a **Show more** button up to 25 runs.
 - **Plan.** The opening bullets summarize the job's scope, acceptance criteria, and constraints. **Full brief** opens the complete Markdown and lets you download it. **Edit brief** updates the saved brief the reviewer reads. When the job is ready for a revision, select **Revise the plan using this brief** to send your edits to the planner. Approve the revised plan before the builder runs it.
 - **Categorized More (`⋯`) menu.** Actions are grouped under **Work on this job**, **Share & export**, **Settings**, and **Finish or remove** (only showing groups with available actions). **Download ZIP** fetches the job bundle with authentication whether you're using localhost or the hosted web app.

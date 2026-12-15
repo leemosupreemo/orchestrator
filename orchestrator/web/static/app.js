@@ -9321,7 +9321,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${reviewingPlan ? planCardHtml : ""}
       </div>
 
-      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived))}
+      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count)}
 
       <div class="job-body">
       ${inheritsHtml(data.inherits)}
@@ -10064,6 +10064,7 @@ function njEvidenceItems(params) {
     ...(params.logs || []).map((v) => ({ field: "logs", value: v, name: base(v) })),
     ...(params.files || []).map((v) => ({ field: "files", value: v, name: base(v) })),
     ...(params.project_files || []).map((v) => ({ field: "project_files", value: v, name: base(v) })),
+    ...(params.project_references || []).map((v) => ({ field: "project_references", value: v, name: "Project reference" })),
     ...(params.urls || []).map((v) => ({ field: "urls", value: v, name: v })),
     ...(params.links || []).map((v) => ({ field: "links", value: v, name: v.ref || v.title || v.url || "Link" })),
   ];
@@ -10076,7 +10077,7 @@ function njBugEvidence(bugs, items) {
 // One bug's params: the report's, with only the evidence ticked for it.
 function njBugParams(params, bug, items, ticked) {
   const out = { ...params, summary: bug.summary, repro: bug.repro || "", expected: bug.expected || "" };
-  for (const field of ["logs", "files", "project_files", "urls", "links"]) if (field in params) out[field] = [];
+  for (const field of ["logs", "files", "project_files", "project_references", "urls", "links"]) if (field in params) out[field] = [];
   ticked.forEach((j) => { const it = items[j]; if (it) out[it.field] = [...(out[it.field] || []), it.value]; });
   return out;
 }
@@ -10633,6 +10634,7 @@ pages.new = async (_, query) => {
           if (v.text) { try { v.files.push({ ...await uploadFile(new File([v.text], "pasted.txt", { type: "text/plain" })), source: "upload" }); } catch (err) { toast(`Pasted text: ${err.message}`, true); } }
           const all = [...v.files, ...v.urls.map((url) => ({ path: url, name: url, source: "link" })),
             ...v.links.map((l) => ({ path: `${l.provider}:${l.ref}`, name: `${PROVIDER_LABEL[l.provider] || l.provider} · ${l.ref}`, source: "app", link: l }))];
+          if (v.share) { try { await api("project-references", { method: "POST", body: { ...referenceBody(v), text: "", description: note } }); } catch (err) { toast(`Not saved for other jobs: ${err.message}`, true); } }
           all.forEach((f) => { if (!mine().some((m) => m.path === f.path)) mine().push({ ...f, note }); });
           chips();
           return;
@@ -10846,7 +10848,7 @@ pages.new = async (_, query) => {
         const v = st.v;
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
           feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
-          project_files: of("project").map((u) => u.path), urls: of("link").map((u) => u.path),
+          project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), urls: of("link").map((u) => u.path),
           reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
         const onScreen = njContextParams(v, shown(), st.logs);  // only the context on screen
         Object.assign(params, onScreen, { urls: [...params.urls, ...(onScreen.urls || [])] });
@@ -13760,10 +13762,11 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
 }
 
 pages.product = async (_, query) => {
-  const [p0, integrationsData0, epicsData] = await Promise.all([
+  const [p0, integrationsData0, epicsData, saved] = await Promise.all([
     api("product"),
     api("integrations").catch(() => ({ integrations: [] })),
     api("epics").catch(() => null),
+    api("project-references").then((d) => d.references, () => null), // null: an older server without them
   ]);
   let p = p0, integrationsData = integrationsData0;
   let connectedApps = (integrationsData?.integrations || []).filter((i) => i.connected);
@@ -13843,6 +13846,7 @@ pages.product = async (_, query) => {
         <div class="card-b stack"><div class="muted">The fields above are short summaries. These are the full documents you imported; jobs read them when they need the detail.</div>
         <div class="list">${p.sources.map((d) => `<div class="item"><div class="main-col"><div class="title">${esc(d.label)}</div><div class="meta mono">docs/product/${esc(d.target)}</div></div>
           <div class="side"><button type="button" class="btn small ghost" data-prd-source="${esc(d.target.replace("source/", ""))}">Download</button></div></div>`).join("")}</div></div></section>` : ""}
+      ${saved ? projectReferencesHtml(saved) : ""}
       ${epics ? epics.html() : ""}
       <section class="card mb-16 prd-sec" id="sec-architecture"><div class="card-h"><h2>Architecture</h2></div>
         <div class="card-b stack" id="arch-section"><div class="muted">Loading…</div></div></section>
@@ -18024,38 +18028,46 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
 
 const REF_ICON = { file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
 
-function referenceRowHtml(jobId, r, readOnly) {
+// `at`: where its list lives on the server, jobs/<id>/references or project-references.
+function referenceRowHtml(at, r, readOnly) {
   const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
   const name = esc(r.name || "Untitled");
   const meta = [r.detail, r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
   const can = readOnly ? [] : r.can || [];
   const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
-  return `<div class="item reference-item" data-ref-job="${esc(jobId)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
+  return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
     ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
     <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
       <div class="meta">${esc(meta)}</div>
       ${r.available === false ? `<div class="meta warn">File not found on this computer. Replace it, or remove it from the job.</div>` : ""}
       ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}</div>
     ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
-      <div class="more-menu">${item("edit", "Edit…")}${item("replace", "Replace…")}${item("remove", "Remove from job")}</div></details>` : ""}</div>`;
+      <div class="more-menu">${item("edit", "Edit…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
 }
 
 // Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
-function jobReferencesHtml(jobId, refs, readOnly = false) {
+function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0) {
   refs = refs || [];
+  const at = `jobs/${encodeURIComponent(jobId)}/references`;
   if (!refs.length && readOnly) return "";
   const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small" data-ref-add="${esc(jobId)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div>`;
   return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" aria-label="References"><section class="card rail-card">
     <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
-    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(jobId, r, readOnly)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}</section></aside>`;
+    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
+    ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
 }
 
+// The project's own: saved once, listed for the AI on every job, and offered in the dialog's project menu.
+const projectReferencesHtml = (refs) => `<section class="card mb-16" id="sec-references"><div class="card-h"><h2>Project references${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>
+    <div class="card-actions"><button type="button" class="btn small" data-ref-add-project><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div></div>
+    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml("project-references", r, false)).join("")}</div>` : `<div class="empty">Files, links or notes every job can use, such as a style guide or an API reference.</div>`}</section>`;
+
 // The one Add reference dialog. Say where it is; what it is gets worked out. Returns what was picked, or null:
-// { files: [{path, name, size, source}], urls: [], links: [{provider, ref, title}], text, description }
-async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, hint = "" } = {}) {
+// { files: [{path, name, size, source}], urls: [], links: [{provider, ref, title}], text, description, share }
+async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, project = false, hint = "" } = {}) {
   const [picker, groups] = await Promise.all([
     apps ? linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }) : { html: "", wire() {} },
-    api("new-job/context-files").then((d) => d.groups || [], () => []),
+    api("new-job/context-files").then((d) => (d.groups || []).filter((g) => !project || g.files[0]?.source !== "reference"), () => []),
   ]);
   const picked = [];
   let uploading = 0;
@@ -18069,6 +18081,7 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
     ${picker.html}
     <details class="fold ref-text"><summary>Paste text</summary><label class="field"><span class="sr-only">Text</span><textarea name="text" rows="5" spellcheck="false" maxlength="200000" placeholder="Notes, a log, an error message…"></textarea></label></details>
     ${single ? "" : `<label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>`}
+    ${single || project ? "" : `<label class="check"><input type="checkbox" name="share"><span>Make available to other jobs in this project</span></label>`}
     ${hint ? `<small class="hint-text">${esc(hint)}</small>` : ""}`, ok);
   picker.wire();
   const body = $("#dialog-body"), dialog = $("#dialog"), form = $("#dialog-form"), input = $("#ref-files"), drop = $("#ref-drop");
@@ -18101,7 +18114,7 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
     const value = (name) => form.elements[name]?.value?.trim() || "";
     let links = [];
     try { links = JSON.parse(value("links") || "[]"); } catch { /* none */ }
-    return { files: [...picked], urls: value("url").split(/\s+/).filter(Boolean), links, text: value("text"), description: value("description") };
+    return { files: [...picked], urls: value("url").split(/\s+/).filter(Boolean), links, text: value("text"), description: value("description"), share: Boolean(form.elements.share?.checked) };
   };
   // Keeps the dialog, and what was typed in it, open until there is something to add.
   const onSubmit = (e) => {
@@ -18118,18 +18131,28 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
   return result && answered;
 }
 
-const referenceBody = (v) => ({ uploads: v.files.filter((f) => f.source !== "project").map((f) => f.path), project_files: v.files.filter((f) => f.source === "project").map((f) => f.path), urls: v.urls, links: v.links, text: v.text });
+const referenceBody = (v) => {
+  const of = (source) => v.files.filter((f) => f.source === source).map((f) => f.path);
+  return { uploads: of("upload"), project_files: of("project"), project_references: of("reference"), urls: v.urls, links: v.links, text: v.text };
+};
+
+async function addProjectReferences() {
+  const v = await pickReferences({ title: "Add project reference", apps: false, project: true, hint: "Every job is told about it and opens it when it's needed." });
+  if (!v) return;
+  try { toast((await api("project-references", { method: "POST", body: { ...referenceBody(v), description: v.description } })).message); route(); }
+  catch (err) { toast(err.message, true); }
+}
 
 async function addReferencesToJob(jobId) {
   const v = await pickReferences({ hint: "It's added to this job. Nothing runs or restarts." });
   if (!v) return;
-  try { const res = await api(`jobs/${encodeURIComponent(jobId)}/references`, { method: "POST", body: { ...referenceBody(v), description: v.description } }); toast(res.message || "Added"); route(); }
+  try { const res = await api(`jobs/${encodeURIComponent(jobId)}/references`, { method: "POST", body: { ...referenceBody(v), description: v.description, share: v.share } }); toast(res.message || "Added"); route(); }
   catch (err) { toast(err.message, true); }
 }
 
 async function changeReference(row, what) {
-  const { refJob, refId, refName, refKind, refDescription } = row.dataset;
-  const path = `jobs/${encodeURIComponent(refJob)}/references/${encodeURIComponent(refId)}`;
+  const { refAt, refId, refName, refKind, refDescription } = row.dataset;
+  const path = `${refAt}/${encodeURIComponent(refId)}`, project = refAt === "project-references";
   let body = {}, done = "Saved";
   if (what === "edit") {
     const v = await formDialog("Edit reference", `${refKind === "app" ? `<p>${esc(refName)}</p>` : `<label class="field"><span>Name</span><input type="text" name="name" maxlength="200" required value="${esc(refName)}"></label>`}
@@ -18137,16 +18160,17 @@ async function changeReference(row, what) {
     if (!v) return;
     body = { ...(v.name ? { name: v.name } : {}), description: v.description || "" };
   } else if (what === "replace") {
-    const v = await pickReferences({ title: `Replace ${refName}`, ok: "Replace", single: true, apps: false, hint: "Its description stays. The old file isn't deleted." });
+    const v = await pickReferences({ title: `Replace ${refName}`, ok: "Replace", single: true, apps: false, project, hint: "Its description stays. The old file isn't deleted." });
     if (!v) return;
     body = referenceBody(v); done = "Replaced";
-  } else done = "Removed from this job. The original is kept.";
+  } else done = `Removed from this ${project ? "project. Jobs already using it keep it" : "job. The original is kept"}.`;
   try { await api(what === "remove" ? `${path}/remove` : path, { method: "POST", body }); toast(done); route(); } catch (err) { toast(err.message, true); }
 }
 
 document.addEventListener("click", (e) => {
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
   if (add) void addReferencesToJob(add.dataset.refAdd);
+  if (e.target.closest("[data-ref-add-project]")) void addProjectReferences();
   if (act) void changeReference(act.closest(".reference-item"), act.dataset.refDo);
 });
 

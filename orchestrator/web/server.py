@@ -3640,6 +3640,11 @@ def reference_sources(root: Path, body: dict[str, Any]) -> list[dict[str, Any]]:
         if not re.fullmatch(r"https?://\S{1,2000}", url):
             raise UIError("A link starts with http:// or https://")
         found.append({"url": url, "name": url, "type": "figma_url" if "figma.com" in urlparse(url).netloc else "url_reference"})
+    for rid in given("project_references"):  # one saved for the project, used on this job with its name and purpose
+        saved_ref = next((r for r in references.of_project(runtime_dir(root)) if references.ref_id(r) == rid), None)
+        if saved_ref is None:
+            raise UIError("That project reference isn't there any more.")
+        found.append({k: saved_ref[k] for k in ("path", "url", "type", "name", "description", "note") if saved_ref.get(k)})
     text = _text(body, "text", limit=200_000)
     if text:
         saved = save_upload(root, "pasted.txt", text.encode("utf-8"))
@@ -3655,6 +3660,40 @@ def job_references(root: Path, job: dict[str, Any], job_id: str) -> list[dict[st
     late = references.waiting(runtime, job_id)
     shown = {**job, "reference_artifacts": [*(job.get("reference_artifacts") or []), *late]} if late else job
     return references.records(shown, root, runtime, [resolve_linked_log(root, ref) for ref in linked_logs(job)])
+
+
+def project_references(root: Path) -> list[dict[str, Any]]:
+    runtime = runtime_dir(root)
+    return references.records({"reference_artifacts": references.of_project(runtime)}, root, runtime)
+
+
+def change_project_references(root: Path, body: dict[str, Any], *, ref: str = "", remove: bool = False) -> dict[str, Any]:
+    """Save references for every job of the project, or change or remove one. Jobs already using one keep their own copy of it."""
+    sources = reference_sources(root, body) if not remove else []
+    if ref and len(sources) > 1:
+        raise UIError("Replace a reference with one thing.")
+    if not ref and not sources:
+        raise UIError("Choose a file, a document or a link, or paste some text.")
+    added = 0
+
+    def change(saved: dict[str, Any]) -> None:
+        nonlocal added
+        if not ref:
+            added = references.add(saved, sources, _text(body, "description", limit=1000))
+        else:
+            _change_reference(saved, ref, body, remove, sources, "This project doesn't have that reference any more.")
+
+    references.update_project(runtime_dir(root), change)
+    return {"references": project_references(root),
+            "message": "" if ref else "Saved for every job in this project." if added else "This project already has that."}
+
+
+def _change_reference(holder: dict[str, Any], ref: str, body: dict[str, Any], remove: bool, sources: list[dict[str, Any]], gone: str) -> None:
+    changed = references.remove(holder, ref) if remove else references.update(
+        holder, ref, name=_text(body, "name", limit=200) or None, description=_text(body, "description", limit=1000) if "description" in body else None,
+        source=sources[0] if sources else None)
+    if not changed:
+        raise UIError(gone, HTTPStatus.NOT_FOUND)
 
 
 def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str = "", remove: bool = False, running: bool = False) -> dict[str, Any]:
@@ -3681,10 +3720,8 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
         held = references.settle(runtime, job, job_id)
         if not ref:
             added = references.add(job, sources, description)
-        elif not (references.remove(job, ref) if remove else references.update(
-                job, ref, name=_text(body, "name", limit=200) or None, description=description if "description" in body else None,
-                source=sources[0] if sources else None)):
-            raise UIError("That reference isn't on this job any more.", HTTPStatus.NOT_FOUND)
+        else:
+            _change_reference(job, ref, body, remove, sources, "That reference isn't on this job any more.")
 
     if running:
         job = read_json_file(path)
@@ -3696,6 +3733,11 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     if not ref:
         missing = next((p["summary"] for p in blockers.unresolved_external_prerequisites(job, root)), "")
         message = references.when_used(job, running=running, missing=missing) if added or links else "This job already has that."
+        if body.get("share") and sources:
+            references.update_project(runtime, lambda saved: references.add(saved, sources, description) and None)
+            message += " It's saved for the project's other jobs too."
+            if links:
+                message += " Items from connected apps stay with this job."
     return {"references": job_references(root, job, job_id), "message": message}
 
 
@@ -4375,6 +4417,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
+        "project_reference_count": len(references.of_project(runtime_dir(root))),
         "references": [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)],  # its files are on that computer
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,
@@ -6338,7 +6381,9 @@ def context_files(root: Path) -> dict[str, Any]:
             continue
         uploads.append({"path": str(path.relative_to(root)), "name": upload_display_name(path), "detail": f"{path.stat().st_size} bytes",
                         "size": path.stat().st_size, "source": "upload"})
-    groups = [{"label": "This project's documents", "files": docs}, {"label": "Attached to earlier jobs", "files": uploads}]
+    saved = [{"path": r["id"], "name": r["name"], "detail": r["description"] or r["detail"], "source": "reference"}
+             for r in project_references(root) if r["available"] is not False]
+    groups = [{"label": "Project references", "files": saved}, {"label": "This project's documents", "files": docs}, {"label": "Attached to earlier jobs", "files": uploads}]
     return {"groups": [g for g in groups if g["files"]]}
 
 
@@ -6406,7 +6451,8 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     for rel in log_rels + [r for r in file_rels if as_log(r)]:
         path = runtime_file(root, rel)
         logs.append((upload_display_name(path), path.read_text(encoding="utf-8", errors="replace")))
-    refs = reference_sources(root, {"uploads": [r for r in file_rels if not as_log(r)], "project_files": params.get("project_files"), "urls": params.get("urls")})
+    refs = reference_sources(root, {"uploads": [r for r in file_rels if not as_log(r)], "project_files": params.get("project_files"), "urls": params.get("urls"),
+                                    "project_references": params.get("project_references")})
     # What the person said each one is for, by its path or address (a connected app's item: "provider:ref")
     said = params.get("reference_notes") if isinstance(params.get("reference_notes"), dict) else {}
     notes = [(upload_display_name(Path(str(key))) if "://" not in str(key) else str(key), note.strip()[:1000])
@@ -11731,6 +11777,10 @@ class UIHandler(BaseHTTPRequestHandler):
             # .../references adds, .../references/<id> changes one, .../references/<id>/remove takes it off the job
             self._json(change_references(root, parts[1], self._body(), ref=parts[3] if len(parts) > 3 else "", remove=len(parts) == 5,
                                          running=parts[1] in self.server.sessions.running_job_ids()))
+        elif method == "GET" and parts == ["project-references"]:
+            self._json({"references": project_references(root)})
+        elif method == "POST" and len(parts) in (1, 2, 3) and parts[0] == "project-references" and parts[2:] in ([], ["remove"]):
+            self._json(change_project_references(root, self._body(), ref=parts[1] if len(parts) > 1 else "", remove=len(parts) == 3))
         elif method == "GET" and parts == ["job-image"]:
             target = job_image(root, (query.get("path") or [""])[0])
             if not target:

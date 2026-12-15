@@ -1655,6 +1655,9 @@ def _plan(args_override: list[str] | None = None) -> None:
             product_context = prd.context_block(ROOT)
             if product_context:
                 prompt_template = f"{prompt_template}\n{product_context}"
+            from orchestrator import references
+            if project_refs := references.project_index(OUTPUT_DIR.parent, existing_job):
+                prompt_template = f"{prompt_template}\n{project_refs}"
             # The approved architecture is a constraint on every plan; an undecided new project gets a warning instead of a silent pick.
             arch_context = architecture.context_block(ROOT, "planner")
             if arch_context:

@@ -68,7 +68,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   Always that word and **Add reference**, with its label showing. One dialog (`pickReferences`) adds them everywhere; it asks
   where the thing is and, optionally, what it's for, never what type it is. A job page lists them in one place
   (`jobReferencesHtml`) and offers **Add reference** when there are none. Adding one never starts, restarts or re-plans a
-  job; the toast says when it will be read. Removing one never deletes the original, and says so.
+  job; the toast says when it will be read. The project's own (`projectReferencesHtml`, Product page) use the same rows and dialog. Removing one never deletes the original, and says so.
 
 - **The roadmap follows the scope** (`FeaturePlan.renderRoadmap`): it appears only for a product planned as milestones, above the Epics section. Now and Next show in full (progress, criteria, blockers, decisions, one **Next:** line); Later is one line each, so nothing far off is planned in detail early. The computer works out what is blocked and what to do next (`milestones.annotate`); the page never decides. Its buttons are small and secondary, since the page's one primary action belongs to the plan.
 

@@ -8,6 +8,9 @@ While a run works on the job, what is added waits in a file beside it (`wait`): 
 would write over the addition. The prompts read that file too (`waiting`), so the next step sees it, and `settle` moves it onto the
 record once nothing is running.
 
+The project's own references (`of_project`) are kept in `.orchestrator/references.json` in the same shape, so the same functions
+read and change them. Using one on a job copies its record, not its file. Every prompt lists them in a line each (`project_index`).
+
 A record: {id, name, kind, storage, description, detail, size?, available, url?, file?, image?, can}
     kind      file, link, app or log
     storage   copy (an upload Orchestrator keeps), project (a file of the project, used where it is), link, app
@@ -199,6 +202,35 @@ def settled(runtime: Path, job_id: str, before: list[dict[str, Any]]) -> None:
     done = {ref_id(r) for r in before}
     private_files.update_json(_waiting_file(runtime, job_id), lambda now: {
         **now, "reference_artifacts": [r for r in now.get("reference_artifacts") or [] if ref_id(r) not in done]}, indent=2)
+
+
+def _project_file(runtime: Path) -> Path:
+    return runtime / "references.json"
+
+
+def of_project(runtime: Path) -> list[dict[str, Any]]:
+    """The references saved for every job of the project."""
+    try:
+        saved = json.loads(_project_file(runtime).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    return [r for r in saved.get("reference_artifacts") or [] if isinstance(r, dict)]
+
+
+def update_project(runtime: Path, change: Any) -> None:
+    from orchestrator import private_files
+    private_files.update_json(_project_file(runtime), change, indent=2)
+
+
+def project_index(runtime: Path, job: dict[str, Any] | None = None) -> str:
+    """The project's references for a prompt: what each is for and where it is, never its contents. The job's own are left out."""
+    have = [r for r in (job or {}).get("reference_artifacts") or [] if isinstance(r, dict)]
+    lines = [f"- {r.get('name') or r.get('path') or r.get('url')}" + (f": {r['description']}" if r.get("description") else "")
+             + f" (`{r.get('path') or r.get('url')}`)"
+             for r in of_project(runtime) if not any(_same_source(r, old) for old in have)]
+    if not lines:
+        return ""
+    return "\n## Project references\nSaved for every job of this project. Open one only when this work needs it.\n" + "\n".join(lines) + "\n"
 
 
 def when_used(job: dict[str, Any], *, running: bool = False, missing: str = "") -> str:
