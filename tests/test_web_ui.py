@@ -9076,7 +9076,7 @@ after();
         dialog = self.source[start:self.source.index("// ---------------------------------------------------------------- start a new project", start)]
         self.assertNotIn("What is it?", dialog)  # what it is gets worked out
         self.assertNotIn("runAction", dialog)
-        self.assertEqual(self.source.count("await pickReferences("), 4)  # a new job, an existing one, the project, and Replace: one dialog
+        self.assertEqual(self.source.count("await pickReferences("), 5)  # a new job, an existing one, the project, Replace, and Choose on this computer: one dialog
 
     def test_a_plan_waiting_for_approval_is_shown_under_the_decision(self):
         self.assertIn('id="plan-section"', self.source)

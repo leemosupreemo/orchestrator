@@ -12,8 +12,9 @@ The project's own references (`of_project`) are kept in `.orchestrator/reference
 read and change them. Using one on a job copies its record, not its file. Every prompt lists them in a line each (`project_index`).
 
 A record: {id, name, kind, storage, description, detail, size?, available, url?, file?, image?, can}
-    kind      file, link, app or log
-    storage   copy (an upload Orchestrator keeps), project (a file of the project, used where it is), link, app
+    kind      file, folder, link, app or log
+    storage   copy (an upload Orchestrator keeps), project (a file of the project, used where it is), link, app,
+              local (on a computer, never uploaded: local_references.py)
     can       what may be done with it on the job page: edit, replace, remove
     available False when the file can't be found on this computer, None when that can't be checked here"""
 from __future__ import annotations
@@ -25,6 +26,8 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from orchestrator import local_references
+
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 KINDS = {"copy": "Uploaded file", "project": "Project document", "link": "Link", "log": "Log"}
 
@@ -33,12 +36,12 @@ def ref_id(ref: dict[str, Any]) -> str:
     """The reference's id; one recorded before they had ids gets the same one every time it is read."""
     if ref.get("id"):
         return str(ref["id"])
-    seed = "\n".join(str(ref.get(k) or "") for k in ("path", "url", "provider", "ref", "added_at"))
+    seed = "\n".join(str(ref.get(k) or "") for k in ("path", "url", "provider", "ref", "added_at")) + (json.dumps(ref["locations"]) if ref.get("locations") else "")
     return "r-" + hashlib.sha256(seed.encode()).hexdigest()[:12]
 
 
 def _same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    return (a.get("path") or "", a.get("url") or "") == (b.get("path") or "", b.get("url") or "")
+    return all((a.get(k) or "") == (b.get(k) or "") for k in ("path", "url", "locations"))
 
 
 def _stored_name(path: str) -> str:
@@ -72,7 +75,14 @@ def records(job: dict[str, Any], root: Path, runtime: Path, logs: list[dict[str,
             name = _stored_name(path) if path else url
         row: dict[str, Any] = {"id": ref_id(ref), "name": name, "description": "" if note == name else note, "available": None,
                                "can": ["edit", "replace", "remove"]}
-        if path:
+        if local_references.is_local(ref):
+            here, where = local_references.here(ref), local_references.computers(ref)
+            mine = local_references.this_computer() in where
+            row.update(kind="folder" if ref.get("type") == "local_folder" else "file", storage="local", available=bool(here) if mine else None,
+                       detail=f"{'Folder' if ref.get('type') == 'local_folder' else 'File'} on {', '.join(where)}", elsewhere=not mine)
+            if not mine:
+                row["can"] = [*row["can"], "locate"]
+        elif path:
             target = Path(path) if Path(path).is_absolute() else root / path
             inside = runtime.resolve() in target.resolve().parents
             row.update(kind="file", storage="copy" if inside else "project", available=target.is_file())
@@ -122,7 +132,7 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
             continue
         ref["id"] = rid
         if source is not None:
-            for key in ("path", "url", "type", "provider", "ref", "name"):
+            for key in ("path", "url", "type", "provider", "ref", "name", "locations"):
                 ref.pop(key, None)
             ref.update(source)
             ref["added_at"] = datetime.now().isoformat()  # what an earlier plan read is not what is there now
@@ -135,6 +145,17 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
         if isinstance(link, dict) and ref_id(link) == rid and source is None:
             if description is not None:
                 link["description"] = description
+            return True
+    return False
+
+
+def locate(job: dict[str, Any], rid: str, source: dict[str, Any]) -> bool:
+    """Say where a local reference is on one more computer; its other places, name and description stay."""
+    for ref in job.get("reference_artifacts") or []:
+        if ref_id(ref) == rid and ref.get("locations") and source.get("locations"):
+            ref["id"] = rid
+            new = source["locations"]
+            ref["locations"] = [x for x in ref["locations"] if x.get("computer") != new[0]["computer"]] + new
             return True
     return False
 
@@ -226,7 +247,7 @@ def project_index(runtime: Path, job: dict[str, Any] | None = None) -> str:
     """The project's references for a prompt: what each is for and where it is, never its contents. The job's own are left out."""
     have = [r for r in (job or {}).get("reference_artifacts") or [] if isinstance(r, dict)]
     lines = [f"- {r.get('name') or r.get('path') or r.get('url')}" + (f": {r['description']}" if r.get("description") else "")
-             + f" (`{r.get('path') or r.get('url')}`)"
+             + (f" ({local_references.prompt_line(r)})" if local_references.is_local(r) else f" (`{r.get('path') or r.get('url')}`)")
              for r in of_project(runtime) if not any(_same_source(r, old) for old in have)]
     if not lines:
         return ""

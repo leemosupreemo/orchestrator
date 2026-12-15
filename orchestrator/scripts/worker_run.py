@@ -3074,7 +3074,7 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
     if mode == "off" or not job.get("task_profiles"):
         return
     try:
-        from orchestrator import fleet, inventory, placement, step_timings, workspace_readiness
+        from orchestrator import fleet, inventory, local_references, placement, step_timings, workspace_readiness
         helpers = {str(m.get("name") or "").lower(): m for m in ssh_machines()
                    if m.get("execution_mode") == "ssh" and m.get("enabled") and m.get("name")}
         readiness = {name: workspace_readiness.best_level(workspace_readiness.remote(m)) for name, m in helpers.items()}
@@ -3088,7 +3088,11 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
             """The job's builder's first-time rate here at this task's level, once it has a record (model_stats)."""
             stats = (record.get(str(job.get("builder") or "")) or {}).get(shape.get("reasoning") or "") or {}
             return stats.get("first_time") if stats.get("tasks", 0) >= 3 else None
-        fresh = {p.get("task"): placement.decide(p, found, history, now, job.get("job_id"), share, first_time(p))
+
+        def able(shape: dict) -> list[dict]:
+            """The computers, with what each lacks of the local references this task needs."""
+            return [{**c, "lacks": "" if c.get("here") else local_references.missing(job, c["name"], shape.get("task"))} for c in found]
+        fresh = {p.get("task"): placement.decide(p, able(p), history, now, job.get("job_id"), share, first_time(p))
                  for p in job["task_profiles"] if only is None or p.get("task") in only}
         kept = [d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") not in fresh]
         job["placement"] = {"mode": mode, "at": now,
@@ -3832,6 +3836,10 @@ def run_local(job_path: Path, resume: bool = False) -> int:
                         holder_run_id=holder.get("run_id"), holder_machine=holder.get("machine"))
         return 2
     if why := oversight.dispatch_block(approval_job, ROOT, resuming=resume):  # its plan needs a current approval
+        print(f"\n⛔ Not started: {why}", flush=True)
+        return 2
+    from orchestrator import local_references
+    if why := local_references.missing(approval_job):
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     warn_overlaps_elsewhere(Path(job_path))

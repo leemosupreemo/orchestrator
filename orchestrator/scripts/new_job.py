@@ -1655,9 +1655,12 @@ def _plan(args_override: list[str] | None = None) -> None:
             product_context = prd.context_block(ROOT)
             if product_context:
                 prompt_template = f"{prompt_template}\n{product_context}"
-            from orchestrator import references
+            from orchestrator import local_references, references
             if project_refs := references.project_index(OUTPUT_DIR.parent, existing_job):
                 prompt_template = f"{prompt_template}\n{project_refs}"
+            if local_references.mentioned(raw_input_text + revision_context):
+                prompt_template += ("\nA job's files and folders on a computer limit where it can run. When only some tasks need one, list its "
+                                    'exact name in those tasks\' "references" (an array of strings); the others may then run elsewhere.\n')
             # The approved architecture is a constraint on every plan; an undecided new project gets a warning instead of a silent pick.
             arch_context = architecture.context_block(ROOT, "planner")
             if arch_context:

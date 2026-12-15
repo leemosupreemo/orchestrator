@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import living_spec, plan_notes, references
+from orchestrator import living_spec, local_references, plan_notes, references
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import verification_status
@@ -3577,6 +3577,8 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
     free = free_bytes / disk_space.GIB if free_bytes is not None else None
     machines = [m for m in read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
     found = run_check.blockers(job, machines, free, run_check.MIN_DISK_GB, run_check.model_names_overlap)
+    if job.get("status") in run_check.CHECKED_STATUSES and (lacks := local_references.missing(job)):
+        found.insert(0, {"id": "local-reference", "text": lacks, "fix": "", "route": ""})
     if job.get("status") in run_check.CHECKED_STATUSES and run_check.switches_branches(job) and run_check.runs_from(root):
         found.insert(0, {"id": "self_checkout", "text": run_check.SELF_CHECKOUT_TEXT, "fix": "", "route": ""})
     if job.get("status") in run_check.CHECKED_STATUSES:
@@ -3644,7 +3646,12 @@ def reference_sources(root: Path, body: dict[str, Any]) -> list[dict[str, Any]]:
         saved_ref = next((r for r in references.of_project(runtime_dir(root)) if references.ref_id(r) == rid), None)
         if saved_ref is None:
             raise UIError("That project reference isn't there any more.")
-        found.append({k: saved_ref[k] for k in ("path", "url", "type", "name", "description", "note") if saved_ref.get(k)})
+        found.append({k: saved_ref[k] for k in ("path", "url", "locations", "type", "name", "description", "note") if saved_ref.get(k)})
+    for chosen in body.get("local") or [] if isinstance(body.get("local"), list) else []:  # used where it is, on a computer
+        try:
+            found.append(local_references.record(chosen, root))
+        except local_references.LocalReferenceError as exc:
+            raise UIError(str(exc))
     text = _text(body, "text", limit=200_000)
     if text:
         saved = save_upload(root, "pasted.txt", text.encode("utf-8"))
@@ -3689,7 +3696,7 @@ def change_project_references(root: Path, body: dict[str, Any], *, ref: str = ""
 
 
 def _change_reference(holder: dict[str, Any], ref: str, body: dict[str, Any], remove: bool, sources: list[dict[str, Any]], gone: str) -> None:
-    changed = references.remove(holder, ref) if remove else references.update(
+    changed = references.remove(holder, ref) if remove else references.locate(holder, ref, sources[0]) if body.get("locate") and sources else references.update(
         holder, ref, name=_text(body, "name", limit=200) or None, description=_text(body, "description", limit=1000) if "description" in body else None,
         source=sources[0] if sources else None)
     if not changed:
@@ -6452,17 +6459,24 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         path = runtime_file(root, rel)
         logs.append((upload_display_name(path), path.read_text(encoding="utf-8", errors="replace")))
     refs = reference_sources(root, {"uploads": [r for r in file_rels if not as_log(r)], "project_files": params.get("project_files"), "urls": params.get("urls"),
-                                    "project_references": params.get("project_references")})
+                                    "project_references": params.get("project_references"), "local": params.get("local")})
     # What the person said each one is for, by its path or address (a connected app's item: "provider:ref")
     said = params.get("reference_notes") if isinstance(params.get("reference_notes"), dict) else {}
     notes = [(upload_display_name(Path(str(key))) if "://" not in str(key) else str(key), note.strip()[:1000])
              for key, note in list(said.items())[:REFERENCES_AT_ONCE * 2] if isinstance(note, str) and note.strip()]
+    local_lines: list[str] = []
     for ref in refs:
-        files.append((ref["name"], ref["type"], ref.get("path") or ref["url"]))
-        note = said.get(ref.get("path") or ref["url"])
+        where =ref.get("path") or ref.get("url") or ref["locations"][0]["path"]
+        if ref.get("locations"):
+            local_lines.append(f"- {ref['name']}: {local_references.prompt_line(ref)}")
+        else:
+            files.append((ref["name"], ref["type"], where))
+        note = said.get(where)
         if isinstance(note, str) and note.strip():
             ref["description"] = note.strip()[:1000]
     spec += new_job_form.attachments_block(logs, files, notes)
+    if local_lines:
+        spec += "\n\n## Files and folders on a computer\n" + "\n".join(local_lines)
     all_logs = [str(runtime_file(root, r).relative_to(safe_resolve(root))) for r in log_rels + [r for r in file_rels if as_log(r)]]
     params["_attachments"] = {"logs": all_logs, "refs": refs}
 
@@ -11777,6 +11791,16 @@ class UIHandler(BaseHTTPRequestHandler):
             # .../references adds, .../references/<id> changes one, .../references/<id>/remove takes it off the job
             self._json(change_references(root, parts[1], self._body(), ref=parts[3] if len(parts) > 3 else "", remove=len(parts) == 5,
                                          running=parts[1] in self.server.sessions.running_job_ids()))
+        elif parts[0] == "local-files" and parts[1:] in ([], ["allow"], ["disallow"]) and method == ("GET" if len(parts) == 1 else "POST"):
+            # Folders on this computer references may use: browse the allowed ones; only the owner decides which those are.
+            try:
+                if len(parts) == 2:
+                    self._require_owner("choose which folders references can use")
+                    path = _text(self._body(), "path", required=True, limit=2000)
+                    local_references.allow(path) if parts[1] == "allow" else local_references.disallow(path)
+                self._json(local_references.browse((query.get("path") or [""])[0] if len(parts) == 1 else ""))
+            except local_references.LocalReferenceError as exc:
+                raise UIError(str(exc))
         elif method == "GET" and parts == ["project-references"]:
             self._json({"references": project_references(root)})
         elif method == "POST" and len(parts) in (1, 2, 3) and parts[0] == "project-references" and parts[2:] in ([], ["remove"]):

@@ -98,7 +98,7 @@ def attach_reference_artifact(job: dict, source: str, note: str = "") -> dict:
 def reference_context(job: dict, *, added_since_planned: bool = False) -> str:
     """The job's references as the AI reads them, with any added while it was running. `added_since_planned`: only those added to
     the job after it was made; the ones it was made with are in its request already."""
-    from orchestrator import references
+    from orchestrator import local_references, references
     artifacts = [*(job.get("reference_artifacts") or []), *references.waiting(OUTPUT_DIR.parent, str(job.get("job_id") or ""))]
     if added_since_planned:
         artifacts = [a for a in artifacts if a.get("added_at")]
@@ -114,6 +114,8 @@ def reference_context(job: dict, *, added_since_planned: bool = False) -> str:
         note = artifact.get("description") or artifact.get("note")
         name = f" ({artifact['name']})" if artifact.get("name") else ""
         sections.append(f"\n### Reference {index}: {artifact_type}{name}\n")
+        if local_references.is_local(artifact):
+            sections.append(f"- {local_references.prompt_line(artifact)}\n")
         if path:
             sections.append(f"- Path: `{path}`\n")
         if url:

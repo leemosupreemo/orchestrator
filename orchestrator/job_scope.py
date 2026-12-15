@@ -26,7 +26,7 @@ def protect_command(command: str, roots: list[Path]) -> str:
         for path in paths:
             args += ["--ro-bind", path, path]
         return shlex.join([*args, "--", "/bin/sh", "-c", command])
-    raise RuntimeError("Design and Tests jobs require a read-only project sandbox (sandbox-exec on macOS or bubblewrap on Linux). No model or tests were started.")
+    raise RuntimeError("This job needs files kept read-only, which takes sandbox-exec (macOS) or bubblewrap (Linux). No model or tests were started.")
 
 
 def _relative_path(raw: str) -> PurePosixPath:

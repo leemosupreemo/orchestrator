@@ -35,6 +35,8 @@ def exclusion(candidate: dict[str, Any], profile: dict[str, Any], now: float) ->
     """Why `candidate` can't take the task, or "" when it can."""
     inv = candidate.get("inventory") or {}
     name = candidate.get("name") or "That computer"
+    if candidate.get("lacks"):
+        return str(candidate["lacks"])
     if not candidate.get("here"):
         if not candidate.get("online"):
             return f"{name} is offline."

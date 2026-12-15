@@ -1922,6 +1922,13 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
 
     actual_session_id = session_id or str(uuid.uuid4())
     cmd = get_llm_command(model, prompt_file, role=role, session_id=actual_session_id, images=images, web=web)
+    from orchestrator import local_references
+    if local := local_references.named_in(prompt, cwd or ROOT):
+        cmd = local_references.opened(cmd, local)
+        if "codex exec" in cmd and not protected_paths:
+            cmd = local_references.confined_codex(cmd)  # macOS can't put a sandbox around one that has its own
+        else:
+            protected_paths = [*(protected_paths or []), *local]
     if protected_paths:
         from orchestrator.job_scope import protect_command
         if "codex exec" in cmd:

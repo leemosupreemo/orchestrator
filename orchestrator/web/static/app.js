@@ -7495,6 +7495,7 @@ function jobStartBlockers(blockers, canRecheck = true, jobId = "", envSetup = nu
     "build-tool": "Build command unavailable",
     "test-tool": "Test command unavailable",
     "manifest-deps": "Project packages missing",
+    "local-reference": "A file or folder it needs isn't available here",
     "no-machine": "No worker set up",
     "machine-not-allowed": "No eligible worker",
     "model-not-on-machine": "No compatible model",
@@ -10065,6 +10066,7 @@ function njEvidenceItems(params) {
     ...(params.files || []).map((v) => ({ field: "files", value: v, name: base(v) })),
     ...(params.project_files || []).map((v) => ({ field: "project_files", value: v, name: base(v) })),
     ...(params.project_references || []).map((v) => ({ field: "project_references", value: v, name: "Project reference" })),
+    ...(params.local || []).map((v) => ({ field: "local", value: v, name: base(v.path) })),
     ...(params.urls || []).map((v) => ({ field: "urls", value: v, name: v })),
     ...(params.links || []).map((v) => ({ field: "links", value: v, name: v.ref || v.title || v.url || "Link" })),
   ];
@@ -10077,7 +10079,7 @@ function njBugEvidence(bugs, items) {
 // One bug's params: the report's, with only the evidence ticked for it.
 function njBugParams(params, bug, items, ticked) {
   const out = { ...params, summary: bug.summary, repro: bug.repro || "", expected: bug.expected || "" };
-  for (const field of ["logs", "files", "project_files", "project_references", "urls", "links"]) if (field in params) out[field] = [];
+  for (const field of ["logs", "files", "project_files", "project_references", "local", "urls", "links"]) if (field in params) out[field] = [];
   ticked.forEach((j) => { const it = items[j]; if (it) out[it.field] = [...(out[it.field] || []), it.value]; });
   return out;
 }
@@ -10848,7 +10850,7 @@ pages.new = async (_, query) => {
         const v = st.v;
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
           feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
-          project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), urls: of("link").map((u) => u.path),
+          project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), local: of("local").map(({ path, computer, folder }) => ({ path, computer, folder })), urls: of("link").map((u) => u.path),
           reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
         const onScreen = njContextParams(v, shown(), st.logs);  // only the context on screen
         Object.assign(params, onScreen, { urls: [...params.urls, ...(onScreen.urls || [])] });
@@ -18026,23 +18028,23 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
 // ---- References: the files, links and text a person gives the AI. One dialog adds them everywhere (a new job and an existing
 // one); the job page lists them. The server says what each one is and what may be done with it (orchestrator/references.py).
 
-const REF_ICON = { file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
+const REF_ICON = { folder: "i-folder", file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
 
 // `at`: where its list lives on the server, jobs/<id>/references or project-references.
 function referenceRowHtml(at, r, readOnly) {
   const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
   const name = esc(r.name || "Untitled");
-  const meta = [r.detail, r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
+  const meta = [r.detail, r.storage === "local" && r.available ? "Available" : "", r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
   const can = readOnly ? [] : r.can || [];
   const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
   return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
     ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
     <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
       <div class="meta">${esc(meta)}</div>
-      ${r.available === false ? `<div class="meta warn">File not found on this computer. Replace it, or remove it from the job.</div>` : ""}
+      ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
       ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}</div>
     ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
-      <div class="more-menu">${item("edit", "Edit…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
+      <div class="more-menu">${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
 }
 
 // Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
@@ -18062,9 +18064,60 @@ const projectReferencesHtml = (refs) => `<section class="card mb-16" id="sec-ref
     <div class="card-actions"><button type="button" class="btn small" data-ref-add-project><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div></div>
     ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml("project-references", r, false)).join("")}</div>` : `<div class="empty">Files, links or notes every job can use, such as a style guide or an API reference.</div>`}</section>`;
 
+// The dialog's "on a computer" part: the folders allowed on this computer, or on another of the account's, opened one level at a time
+// by that computer itself. `choose` gets { path, name, computer, folder, source: "local" }.
+async function wireLocalPicker(box, choose) {
+  const here = state.project?.computer?.name || "This computer";
+  const owner = state.you?.role !== "member";
+  let others = [], session = null;
+  try {
+    const mine = localStorage.getItem(Account.MACHINE_KEY) || "";
+    if (Account.active()) others = ((await cpApi("machines", { signal: AbortSignal.timeout(4000) })).machines || []).filter((m) => m.id && m.id !== mine && m.reachable && m.name !== here);
+  } catch { /* signed out, or storage blocked: this computer only */ }
+  const ask = (path, body) => session ? peerApi(session, path, body ?? null, body ? "POST" : "GET") : api(path, body ? { method: "POST", body } : {});
+  box.innerHTML = `${others.length ? `<label class="field"><span>Computer</span><select class="local-computer"><option value="">${esc(here)}</option>${others.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("")}</select></label>` : ""}
+    <div class="local-list" aria-live="polite"></div>
+    <small class="hint-text">Read-only. It stays on that computer and nothing is uploaded, but the AI tools you use can read it and send what they read to their provider.</small>`;
+  const list = box.querySelector(".local-list");
+  const row = (d, f) => `<div class="item reference-item"><svg class="icon" aria-hidden="true"><use href="#${f.folder ? "i-folder" : "i-doc"}"/></svg>
+      <div class="main-col"><div class="title">${f.folder && !f.missing ? `<button type="button" class="linklike" data-local-open="${esc(f.path)}">${esc(f.name)}</button>` : esc(f.name)}</div>${d.path ? "" : `<div class="meta">${esc(f.missing ? `${f.path} · not found` : f.path)}</div>`}</div>
+      ${f.missing ? "" : `<button type="button" class="btn small" data-local-use="${esc(f.path)}"${f.folder ? ' data-local-folder="1"' : ""} aria-label="Use ${esc(f.name)}">Use</button>`}
+      ${!d.path && owner ? `<button type="button" class="btn small ghost" data-local-disallow="${esc(f.path)}" title="Jobs can't use anything in it any more. The folder itself isn't touched.">Stop allowing</button>` : ""}</div>`;
+  const draw = (d) => {
+    list.dataset.computer = d.computer;
+    list.innerHTML = `${d.path ? `<div class="row gap-8 align-center local-at"><button type="button" class="btn small" data-local-open="${esc(d.parent)}">Back</button><span class="mono">${esc(d.path)}</span><span class="spacer"></span><button type="button" class="btn small" data-local-use="${esc(d.path)}" data-local-folder="1">Use this folder</button></div>` : ""}
+      <div class="list">${d.entries.map((f) => row(d, f)).join("") || `<div class="empty">${d.path ? "Nothing here that can be used." : `No folders are allowed on ${esc(d.computer)} yet.`}</div>`}</div>
+      ${d.more ? `<small class="hint-text">Only the first 500 are shown. Open a folder inside it, or use this one.</small>` : ""}
+      ${d.path ? "" : owner ? `<div class="row gap-8 local-allow"><input type="text" class="local-path" placeholder="/Users/you/Games/DAoC" aria-label="Folder on ${esc(d.computer)}" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" class="btn small" data-local-allow>Allow folder</button></div>` : `<small class="hint-text">The owner chooses which folders can be used.</small>`}`;
+  };
+  const show = async (path, body) => {
+    try { draw(await ask(path, body)); }
+    catch (err) { if (list.querySelector(".list")) toast(err.message, true); else list.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  };
+  const open = (path = "") => show(`local-files${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  box.querySelector(".local-computer")?.addEventListener("change", async (e) => {
+    list.innerHTML = `<div class="empty">Connecting…</div>`;
+    const machine = others.find((m) => m.id === e.target.value);
+    try { session = machine ? await openPeerSession(machine) : null; await open(); } catch (err) { list.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  });
+  const allow = () => { const path = list.querySelector(".local-path")?.value.trim(); if (path) void show("local-files/allow", { path }); };
+  list.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest(".local-path")) { e.preventDefault(); allow(); } });
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if ("localOpen" in b.dataset) void open(b.dataset.localOpen);
+    else if ("localAllow" in b.dataset) allow();
+    else if (b.dataset.localDisallow) void show("local-files/disallow", { path: b.dataset.localDisallow });
+    else if (b.dataset.localUse) {
+      b.textContent = "Chosen";
+      choose({ path: b.dataset.localUse, name: b.dataset.localUse.split("/").pop(), computer: list.dataset.computer, folder: Boolean(b.dataset.localFolder), source: "local" });
+    }
+  });
+  await open();
+}
+
 // The one Add reference dialog. Say where it is; what it is gets worked out. Returns what was picked, or null:
 // { files: [{path, name, size, source}], urls: [], links: [{provider, ref, title}], text, description, share }
-async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, project = false, hint = "" } = {}) {
+async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, project = false, local = false, hint = "" } = {}) {
   const [picker, groups] = await Promise.all([
     apps ? linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }) : { html: "", wire() {} },
     api("new-job/context-files").then((d) => (d.groups || []).filter((g) => !project || g.files[0]?.source !== "reference"), () => []),
@@ -18079,6 +18132,7 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
       <div class="upload-chips row" id="ref-chips" aria-live="polite"></div></div>
     <label class="field"><span>Link</span><input type="text" name="url" inputmode="url" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     ${picker.html}
+    <details class="fold ref-local"><summary>File or folder on a computer</summary><div class="local-picker"><div class="empty">Loading…</div></div></details>
     <details class="fold ref-text"><summary>Paste text</summary><label class="field"><span class="sr-only">Text</span><textarea name="text" rows="5" spellcheck="false" maxlength="200000" placeholder="Notes, a log, an error message…"></textarea></label></details>
     ${single ? "" : `<label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>`}
     ${single || project ? "" : `<label class="check"><input type="checkbox" name="share"><span>Make available to other jobs in this project</span></label>`}
@@ -18087,9 +18141,9 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
   const body = $("#dialog-body"), dialog = $("#dialog"), form = $("#dialog-form"), input = $("#ref-files"), drop = $("#ref-drop");
   const chips = () => {
     const box = body.querySelector("#ref-chips"); if (!box) return;
-    box.innerHTML = picked.map((f, i) => `<span class="chip">${esc(f.name)}${f.size ? ` · ${esc(formatBytes(f.size))}` : ""}<button type="button" data-ref-drop="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`).join("") + (uploading ? `<span class="muted">Uploading…</span>` : "");
+    box.innerHTML = picked.map((f, i) => `<span class="chip">${esc(f.name)}${f.size ? ` · ${esc(formatBytes(f.size))}` : f.computer ? ` · on ${esc(f.computer)}` : ""}<button type="button" data-ref-drop="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`).join("") + (uploading ? `<span class="muted">Uploading…</span>` : "");
   };
-  const keep = (f) => { if (single) picked.length = 0; if (!picked.some((p) => p.path === f.path)) picked.push(f); chips(); };
+  const keep = (f) => { if (single) picked.length = 0; if (!picked.some((p) => p.path === f.path && p.computer === f.computer)) picked.push(f); chips(); };
   const take = async (files) => {
     for (const file of single ? [...files].slice(0, 1) : [...files]) {
       if (file.size > NJ_UPLOAD_LIMIT) { toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
@@ -18108,7 +18162,12 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
     e.target.value = "";
   });
   body.querySelector("#ref-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-ref-drop]"); if (b) { picked.splice(Number(b.dataset.refDrop), 1); chips(); } });
+  if (local) { // asking only where something is on a computer
+    for (const el of [drop, body.querySelector("#ref-project-file"), form.elements.url?.closest("label"), body.querySelector(".ref-text")]) if (el) el.hidden = true;
+    body.querySelector(".ref-local").open = true;
+  }
   const onPaste = (e) => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void take(files); } };
+  body.querySelector(".ref-local").addEventListener("toggle", () => void wireLocalPicker(body.querySelector(".local-picker"), keep), { once: true });
   let answered = null;
   const answer = () => {
     const value = (name) => form.elements[name]?.value?.trim() || "";
@@ -18133,7 +18192,8 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
 
 const referenceBody = (v) => {
   const of = (source) => v.files.filter((f) => f.source === source).map((f) => f.path);
-  return { uploads: of("upload"), project_files: of("project"), project_references: of("reference"), urls: v.urls, links: v.links, text: v.text };
+  return { uploads: of("upload"), project_files: of("project"), project_references: of("reference"), urls: v.urls,
+    local: v.files.filter((f) => f.source === "local").map(({ path, computer, folder }) => ({ path, computer, folder })), links: v.links, text: v.text };
 };
 
 async function addProjectReferences() {
@@ -18159,6 +18219,11 @@ async function changeReference(row, what) {
       <label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" value="${esc(refDescription)}"></label>`, "Save");
     if (!v) return;
     body = { ...(v.name ? { name: v.name } : {}), description: v.description || "" };
+  } else if (what === "locate") {
+    const v = await pickReferences({ title: `Where is ${refName} on this computer?`, ok: "Use this", single: true, apps: false, project, local: true, hint: "Work that needs it can then run here too." });
+    if (!v) return;
+    if (v.files[0]?.source !== "local") { toast("Choose it under File or folder on a computer.", "warning"); return; }
+    body = { ...referenceBody(v), locate: true }; done = "It can be used there too.";
   } else if (what === "replace") {
     const v = await pickReferences({ title: `Replace ${refName}`, ok: "Replace", single: true, apps: false, project, hint: "Its description stays. The old file isn't deleted." });
     if (!v) return;

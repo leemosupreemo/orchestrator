@@ -13,6 +13,7 @@ from typing import Any
 
 from common import CONFIG_DIR, ROOT, is_disk_full_error, now_iso, read_json, run, write_json, print_phase
 from model_registry import get_model
+from orchestrator import local_references
 from orchestrator.run_check import MIN_DISK_GB, equivalent_model_names, model_names_overlap  # noqa: F401
 from probe_machine import load_machines, probe_machine
 from worker_tools import remote_env_prefix, remote_import_check_command
@@ -301,6 +302,9 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
             continue
         if machine.get("takes_jobs") is False:  # a helper only: checks and explain mode, never a whole job
             ineligible.append((machine, "Helps with checks only (takes_jobs is false)"))
+            continue
+        if lacks := local_references.missing(job, "" if machine.get("execution_mode", "local") == "local" else machine["name"]):
+            ineligible.append((machine, lacks))
             continue
         if machine["name"] in out_of_space:
             ineligible.append((machine, "Ran out of disk space earlier on this job"))
