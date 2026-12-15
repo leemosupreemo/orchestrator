@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 from orchestrator import builder_check
 from orchestrator.job_scope import TEST_TYPES, is_test_file
@@ -315,6 +315,56 @@ def _unmapped_requirements(job: dict[str, Any]) -> str | None:
             + " Add or fix the test cases (Edit plan), then complete the job.")
 
 
+def verification_records(job: dict[str, Any]) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
+    """Looks up the review's record of a requirement, by its id, else its wording."""
+    by_id: dict[str, dict[str, Any]] = {}
+    by_text: dict[str, dict[str, Any]] = {}
+    ov = job.get("outcome_verification")
+    for rec in ov if isinstance(ov, list) else []:
+        if not isinstance(rec, dict):
+            continue
+        rid = str(rec.get("id") or "").strip()
+        rtxt = _text(rec.get("text"), max_chars=None).lower()
+        if rid:
+            by_id[rid] = rec
+        if rtxt:
+            by_text[rtxt] = rec
+    return lambda req: by_id.get(str(req.get("id") or "").strip()) or by_text.get(_text(req.get("text"), max_chars=None).lower())
+
+
+def _require_binding(job: dict[str, Any], mandatory: list[dict[str, Any]], head: str | None) -> bool:
+    """Historical records without commit bindings cannot authorize a *new* completion decision when `head` is known."""
+    return bool(head and str(job.get("status") or "") not in ("completed", "archived") and (job.get("review_outcome") or mandatory))
+
+
+def evidence_stale(job: dict[str, Any], mandatory: list[dict[str, Any]], head: str | None) -> str:
+    """Why the job's review no longer speaks for its current code and requirements, or ""."""
+    from orchestrator import oversight
+    current, why = oversight.review_current(job, head=head, require_binding=_require_binding(job, mandatory, head))
+    return "" if current else str(why or "changed")
+
+
+def record_gap(req: dict[str, Any], rec: dict[str, Any] | None, job: dict[str, Any], mandatory: list[dict[str, Any]],
+               head: str | None) -> str | None:
+    """Why the review's record doesn't prove this requirement on the current code, or None when it does."""
+    rid = str(req.get("id") or "").strip()
+    rtxt = _text(req.get("text"), max_chars=None).lower()
+    name = f"Requirement {rid or req.get('text')}"
+    if not rec:
+        return f"{name} has no verification record."
+    if rtxt and _text(rec.get("text"), max_chars=None).lower() != rtxt:
+        return f"{name} wording changed after verification."
+    if str(rec.get("status") or "").lower() != "met":
+        return f"{name} is {rec.get('status') or 'unverified'}."
+    if str(rec.get("evidence_kind") or "").lower() == "unsupported" or not str(rec.get("evidence") or "").strip():
+        return f"{name} is missing supporting evidence."
+    if head and not rec.get("reviewed_commit") and _require_binding(job, mandatory, head):
+        return f"{name} evidence is not bound to current commit."
+    if head and rec.get("reviewed_commit") and rec.get("reviewed_commit") != head:
+        return f"{name} evidence is stale for current commit."
+    return None
+
+
 def missing_completion_evidence(
     job: dict[str, Any],
     *,
@@ -385,10 +435,8 @@ def missing_completion_evidence(
         return [gap]
     ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
     mandatory = criteria(job, limit=None)
-    # Historical records without commit bindings cannot authorize a *new* completion decision when `head` is known.
-    require_binding = bool(head and str(job.get("status") or "") not in ("completed", "archived") and (ro or mandatory))
-    current, why_stale = oversight.review_current(job, head=head, require_binding=require_binding)
-    if not current:
+    require_binding = _require_binding(job, mandatory, head)
+    if why_stale := evidence_stale(job, mandatory, head):
         return [f"Verification is stale ({why_stale})."]
 
     if str(job.get("test_status") or "").lower() == "failed" or (job.get("_test_execution") or {}).get("empty_tests"):
@@ -423,35 +471,8 @@ def missing_completion_evidence(
         return []
     if not isinstance(ov, list) or not ov:
         return ["Missing outcome verification records for mandatory requirements."]
-    by_id: dict[str, dict[str, Any]] = {}
-    by_text: dict[str, dict[str, Any]] = {}
-    for rec in ov:
-        if not isinstance(rec, dict):
-            continue
-        rid = str(rec.get("id") or "").strip()
-        rtxt = _text(rec.get("text"), max_chars=None).lower()
-        if rid:
-            by_id[rid] = rec
-        if rtxt:
-            by_text[rtxt] = rec
-    gaps: list[str] = []
-    for req in mandatory:
-        rid = str(req.get("id") or "").strip()
-        rtxt = _text(req.get("text"), max_chars=None).lower()
-        rec = by_id.get(rid) or by_text.get(rtxt)
-        if not rec:
-            gaps.append(f"Requirement {rid or req.get('text')} has no verification record.")
-        elif rtxt and _text(rec.get("text"), max_chars=None).lower() != rtxt:
-            gaps.append(f"Requirement {rid or req.get('text')} wording changed after verification.")
-        elif str(rec.get("status") or "").lower() != "met":
-            gaps.append(f"Requirement {rid or req.get('text')} is {rec.get('status') or 'unverified'}.")
-        elif str(rec.get("evidence_kind") or "").lower() == "unsupported" or not str(rec.get("evidence") or "").strip():
-            gaps.append(f"Requirement {rid or req.get('text')} is missing supporting evidence.")
-        elif head and not rec.get("reviewed_commit") and require_binding:
-            gaps.append(f"Requirement {rid or req.get('text')} evidence is not bound to current commit.")
-        elif head and rec.get("reviewed_commit") and rec.get("reviewed_commit") != head:
-            gaps.append(f"Requirement {rid or req.get('text')} evidence is stale for current commit.")
-    return gaps
+    record_for = verification_records(job)
+    return [gap for req in mandatory if (gap := record_gap(req, record_for(req), job, mandatory, head))]
 
 
 def canonical_completion_state(
@@ -464,25 +485,9 @@ def canonical_completion_state(
 ) -> dict[str, Any]:
     """Single canonical completion state derived from reconciled evidence and mandatory requirements (P0.7)."""
     gaps = missing_completion_evidence(job, root=root, head=head, find=find, config=config)
-    mandatory = criteria(job, limit=None)
-    ov = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), list) else []
-    by_id = {str(r.get("id") or "").strip(): r for r in ov if isinstance(r, dict) and r.get("id")}
-    by_text = {_text(r.get("text"), max_chars=None).lower(): r for r in ov if isinstance(r, dict) and r.get("text")}
-
-    met = blocked = failed = unverified = 0
-    for req in mandatory:
-        rid = str(req.get("id") or "").strip()
-        rtxt = _text(req.get("text"), max_chars=None).lower()
-        rec = by_id.get(rid) or by_text.get(rtxt) or {}
-        st = str(rec.get("status") or "unverified").lower()
-        if st == "met":
-            met += 1
-        elif st in ("blocked", "missing_assets"):
-            blocked += 1
-        elif st == "failed":
-            failed += 1
-        else:
-            unverified += 1
+    from orchestrator import blockers, requirement_status
+    tally = requirement_status.counts(requirement_status.rows(
+        job, find=find, head=head, prerequisites=blockers.unresolved_external_prerequisites(job, root)))
 
     findings = ((job.get("verification") or {}).get("findings") or []) if isinstance(job.get("verification"), dict) else []
     resolved_findings = sum(
@@ -499,11 +504,11 @@ def canonical_completion_state(
         "complete": not gaps,
         "gaps": gaps,
         "requirements": {
-            "total": len(mandatory),
-            "met": met,
-            "blocked": blocked,
-            "failed": failed,
-            "unverified": unverified,
+            "total": sum(tally.values()) - tally["waived"],
+            "met": tally["verified"],
+            "blocked": tally["blocked"],
+            "failed": tally["failed"],
+            "unverified": tally["unverified"] + tally["not_implemented"],
         },
         "resolved_findings_count": resolved_findings,
         "active_findings_count": active_findings,

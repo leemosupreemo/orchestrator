@@ -592,6 +592,8 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
   .run-spin { animation: none; border-color: currentColor; border-right-color: transparent; }
 }
 
+.requirement-group > summary { cursor: pointer; padding: 4px 0; }
+.requirement-group > .assumptions { margin: 4px 0 8px; }
 .list { display: flex; flex-direction: column; }
 .item {
   display: flex; align-items: center; gap: var(--container-title-gap); padding: var(--container-header-y) var(--container-pad-x); border-top: 1px solid var(--border);

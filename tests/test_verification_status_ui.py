@@ -9,7 +9,7 @@ SCRIPT = r"""
 const fs = require('fs');
 const assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-const start = source.indexOf('function verificationStatusHtml(');
+const start = source.indexOf('const REQUIREMENT_STATUS = {');
 const end = source.indexOf('pages.job = async', start);
 assert(start > 0 && end > start, 'the card renderer is in app.js');
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from orchestrator import recovery_policy
+from orchestrator import recovery_policy, verification_status
 from orchestrator.web import server
 
 APP = Path(server.__file__).parent / "static" / "app.js"
@@ -37,7 +37,7 @@ class RecoveryActionTests(unittest.TestCase):
         cases += [finding("human_decision", "Which layout?"), {**finding("human_decision", "Which layout?"), "status": "planned"}, QUESTION, {}]
         known = set(server.ACTIONS) | dialogs()
         self.assertIn("answer", dialogs())
-        offered = {recovery_policy.RETRY_VERIFICATION["action"]}
+        offered = {verification_status.RETRY["action"]}
         with tempfile.TemporaryDirectory() as tmp:
             for case in cases:
                 for root in (None, Path(tmp)):

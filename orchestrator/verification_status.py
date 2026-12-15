@@ -100,7 +100,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
               now: float | None = None) -> dict[str, Any] | None:
     """The summary for `job`, or None when there is nothing to say yet (still being planned or built). `state` is one of
     verified, checking, failed, incomplete, blocked, outdated or decision."""
-    from orchestrator import acceptance, job_parts
+    from orchestrator import acceptance, blockers, job_parts, requirement_status
     status = str(job.get("status") or "")
     if status in QUIET:
         return None
@@ -123,11 +123,12 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     details += [f"{name}: passed on its exit status only; it reported no tests" if name in unshown else f"{name}: passed" for name in passed] + [f"{name}: failed" for name in failed] + [f"{b['name']}: {b['reason']}" for b in blocked]
 
     def result(state: str, why: str, next_step: str = "", *, action: dict[str, str] | None = None, automatic: bool = False) -> dict[str, Any]:
-        return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action,
+        return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action, "requirements": requirements,
                 "automatic": automatic, "counts": counts, "details": details,
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
                 "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
 
+    requirements = requirement_status.rows(job, find=find, head=head, prerequisites=blockers.unresolved_external_prerequisites(job, root))
     final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
         return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
@@ -153,6 +154,10 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
                       "Resolve that, then retry. Your implementation is saved.",
                       action=RETRY if not check else final_retry if job_parts.ready_for_final_check(out) else None)
+    unbuilt = sum(1 for r in requirements if r["status"] == requirement_status.NOT_IMPLEMENTED)
+    if out is None and unbuilt and not checks and not job.get("review_outcome"):  # it stopped before anything could be verified
+        return result(INCOMPLETE, f"Work on {_plural(unbuilt, 'requirement')} isn't finished, so there is nothing to verify yet.",
+                      "Finish the work; verification follows by itself.")
     state, why, next_step = _explain(gaps)
     action = None
     if check is not None and check["state"] == "failed":

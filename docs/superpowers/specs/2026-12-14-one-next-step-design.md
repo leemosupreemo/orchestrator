@@ -1,6 +1,6 @@
 # One next step: job clarity and recovery
 
-Status: step 1 built; steps 2 to 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
+Status: steps 1 and 2 built; steps 3 and 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
 
 ## Problem
 
@@ -59,7 +59,8 @@ Each step ships on its own and leaves the app consistent.
 
 ### 2. Say what is left, per requirement
 
-- One function returns a row per requirement, for single jobs and jobs of parts alike:
+- Built (`requirement_status.py`, `tests/test_requirement_status.py`): one function returns a row per requirement, for single jobs
+  and jobs of parts alike. It shares the completion gate's own rule, so the two can't disagree:
 
 | Status | Meaning |
 | --- | --- |
@@ -67,12 +68,14 @@ Each step ships on its own and leaves the app consistent.
 | Unverified | Built, not yet proven |
 | Failed | A check ran and failed |
 | Blocked | Something it needs is unavailable |
-| Not implemented | Work remains |
+| Work remains (`not_implemented`) | It isn't built yet |
 | Waived | Set aside on purpose, with a reason |
 
 - A check that never started leaves the requirement Unverified, never Failed.
 - Derived when read; no stored data is migrated. Both shapes of `outcome_verification` are accepted.
-- Job page: a headline, "What remains", the last attempt in one sentence, the one button, and technical details collapsed.
+- Job page: the Verification card has "What remains", grouped by status; failed and blocked requirements are spelled out, the rest
+  fold. A job that stopped before anything could be verified is told to finish the work, not offered a check. The last attempt in
+  one sentence stays in the job header, and the single button is step 3.
 - Only the job's own requirements count. A product goal the job never took on (working textures in the zone, for a job that
   corrects the evidence record) is not shown as unfinished work of that job.
 

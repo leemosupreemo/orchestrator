@@ -13,7 +13,6 @@ from orchestrator import acceptance, architect_recovery, blockers, living_spec, 
 
 # Every action here must be one the page or the server runs (tests/test_recovery_actions.py). What has no flow behind it gets
 # no button: `user_action` says what is needed instead.
-RETRY_VERIFICATION = {"action": "retry_verification", "label": "Retry verification"}
 
 
 def _answer_action(job: dict[str, Any], label: str) -> dict[str, Any] | None:
@@ -178,7 +177,7 @@ def build_recovery_policy(
                 "user_action": summary.get("next") or "Retry verification or provide verification inputs.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
-                "primary_action": summary.get("action") or RETRY_VERIFICATION,
+                "primary_action": summary.get("action"),
             })
 
     # Partition tasks to see if independent work can still run.

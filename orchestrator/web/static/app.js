@@ -8232,6 +8232,26 @@ function architectLineHtml(o) {
 // The job's verification in one card (verification_status.py): what was verified, what remains uncertain and what to do
 // next, under one of Verified, Checking, Tests failed, Verification incomplete / blocked / outdated or Decision needed.
 // Test names, commands, skips and raw reasons sit behind "Technical details".
+// What is left of a job, one row per requirement (requirement_status.py works out each status; the page only words it).
+const REQUIREMENT_STATUS = {
+  failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Work remains", "neutral"],
+  unverified: ["Unverified", "attention"], waived: ["Waived", "neutral"], verified: ["Verified", "done"],
+};
+function requirementsLeftHtml(rows) {
+  if (!Array.isArray(rows) || !rows.length) return "";
+  // Grouped by status, in the order given (what needs attention first). Only failed and blocked ones are spelled out at once.
+  const groups = [...new Set(rows.map((r) => r.status))].map((status) => {
+    const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"];
+    const items = rows.filter((r) => r.status === status);
+    return `<details class="requirement-group" data-requirement-status="${esc(status)}"${["failed", "blocked"].includes(status) ? " open" : ""}>
+      <summary><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(plural(items.length, "requirement"))}</span></summary>
+      <ul class="assumptions">${items.map((r) => `<li>${esc(r.text)}${r.why ? `<div class="muted t-secondary">${esc(r.why)}</div>` : ""}</li>`).join("")}</ul></details>`;
+  }).join("");
+  const verified = rows.filter((r) => r.status === "verified").length;
+  const settled = rows.every((r) => ["verified", "waived"].includes(r.status));
+  return `<div class="stack gap-4"><div class="row wrap gap-8"><strong>${settled ? "Requirements" : "What remains"}</strong><span class="muted">${verified} of ${esc(plural(rows.length, "requirement"))} verified</span></div>${groups}</div>`;
+}
+
 function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed" }[v.state] || "attention";
@@ -8247,7 +8267,7 @@ function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">
       <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
-      ${tally}${verified}${uncertain}${next}${button}
+      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements)}${next}${button}
       ${details.length ? `<details class="fold"><summary class="linklike muted">Technical details \u203a</summary>
         <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
     </div>
