@@ -149,6 +149,31 @@ class WaiverTests(unittest.TestCase):
         self.assertEqual([r["status"] for r in requirement_status.rows(record)], ["unverified", "verified"])
         self.assertEqual(settled(record)["next"], verification_status.RETRY)
 
+    def test_a_waiver_settles_what_the_last_review_said_about_that_requirement_only(self):
+        from orchestrator import acceptance
+        from orchestrator.scripts.review_ready import parse_review_outcome
+        base = job("review-needed", proven=True)
+        wanted = acceptance.criteria(base, limit=None)
+        kept, waived = wanted
+
+        def reviewed(kept_says="Met, seen in app.py:12", blockers="None", **over):
+            text = (f"## Blockers\n{blockers}\n\n## Acceptance criteria\n- {kept['id']}: {kept['text']}: {kept_says}\n"
+                    f"- {waived['id']}: {waived['text']}: Can't tell, the files are missing\n\n## Verdict\nApprove")
+            outcome = parse_review_outcome(text, expected_criteria=wanted)
+            return {**base, "review_outcome": {**base["review_outcome"], **outcome, **over}, "outcome_verification":
+                    [{**base["outcome_verification"][0], **r} for r in outcome["outcome_verification"]]}
+
+        def gaps(record):
+            return acceptance.missing_completion_evidence({**record, "waived": {waived["id"]: {"reason": "No files"}}})
+
+        self.assertTrue(acceptance.missing_completion_evidence(reviewed()))  # not waived: it holds the job
+        self.assertEqual(gaps(reviewed()), [])
+        self.assertTrue(gaps(reviewed(kept_says="Can't tell")))
+        self.assertTrue(gaps(reviewed(kept_says="Not met, it crashes")))
+        self.assertTrue(gaps(reviewed(unreviewed_files=["big.py"])))
+        self.assertTrue(gaps(reviewed(unsupported_blockers=["It may be slow"])))
+        self.assertTrue(gaps(reviewed(needs_changes=True)))
+
     def test_a_prerequisite_stops_blocking_once_all_it_held_up_is_waived(self):
         record = job("review-needed", proven=True, **finding("external_prerequisite", requirement_ids=["FR-2"]))
         self.assertEqual(settled(record)["next"]["action"], "confirm_prerequisite")

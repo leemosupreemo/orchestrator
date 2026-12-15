@@ -366,6 +366,24 @@ def record_gap(req: dict[str, Any], rec: dict[str, Any] | None, job: dict[str, A
     return None
 
 
+def _left_open(job: dict[str, Any], review: dict[str, Any], waived: dict[str, Any]) -> tuple[bool, list[Any]]:
+    """(whether the review lacks evidence, the criteria it couldn't confirm), without those the person has since waived. Its
+    "lacks evidence" is lifted only when waived criteria are all it was about: files nobody read or claims nobody proved still count."""
+    unverified = review.get("unverified_criteria") or []
+    lacking = bool(review.get("missing_evidence"))
+    ov = job.get("outcome_verification")
+    lines, names = set(), []  # how the review words a waived criterion: its own line on it, or a note ending in its id and wording
+    for rec in ov if isinstance(ov, list) else []:
+        if isinstance(rec, dict) and str(rec.get("id") or "").strip() in waived:
+            lines.add(str(rec.get("evidence") or ""))
+            names.append(f" {rec['id']}: {rec.get('text') or ''}")
+    if not names or not isinstance(unverified, list):
+        return lacking, unverified
+    left = [u for u in unverified if str(u) not in lines and not str(u).endswith(tuple(names))]
+    only_waived = bool(unverified) and not left and not review.get("unsupported_blockers") and not review.get("unreviewed_files")
+    return lacking and not only_waived, left
+
+
 def missing_completion_evidence(
     job: dict[str, Any],
     *,
@@ -450,18 +468,20 @@ def missing_completion_evidence(
 
     if ro.get("unreadable_review"):
         return ["Review verdict was unreadable; cannot verify outcomes."]
-    if ro.get("missing_evidence"):
+    waived = job.get("waived") if isinstance(job.get("waived"), dict) else {}
+    lacking, unverified = _left_open(job, ro, waived)
+    if lacking:
         return ["Acceptance criteria lack verification evidence."]
     if ro.get("needs_changes"):
         return ["Review requested changes or found unmet criteria."]
-    if ro.get("unmet_criteria") or ro.get("unverified_criteria"):
+    if ro.get("unmet_criteria") or unverified:
         return ["Some mandatory acceptance criteria remain unmet or unverified."]
     ov = job.get("outcome_verification")
     if isinstance(ov, list):
         ov_gaps = [
             f"Requirement {r.get('id') or r.get('text')} is {r.get('status') or 'unverified'}."
             for r in ov
-            if isinstance(r, dict) and (
+            if isinstance(r, dict) and str(r.get("id") or "").strip() not in waived and (
                 str(r.get("status") or "").lower() != "met"
                 or str(r.get("evidence_kind") or "").lower() == "unsupported"
                 or (head and not r.get("reviewed_commit") and require_binding)

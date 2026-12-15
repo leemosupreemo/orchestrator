@@ -339,7 +339,9 @@ costs). While work is left it says **Not started**: checks run when the work is
 finished. It says **Checking** only while a run is building, testing or reviewing the finished work, not while it does something
 else, such as opening a pull request. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
 Open one for its acceptance criteria and the evidence for each; it passes only when all of them do. **Passed with waiver**
-means the rest passed and you waived a condition, which was accepted without being verified. An acceptance criterion from an older
+means the rest passed and you waived a condition, which was accepted without being verified. What the last review said
+about a waived condition no longer holds the job; anything else it raised still does, such as changes it asked for or files it
+didn't read. An acceptance criterion from an older
 plan that doesn't clearly belong to one requirement gets a line of its own. A finished job also lists its
 **Known limitations**: what passing doesn't prove. What to do next is at the top of the page, not here.
 Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Test results and evidence**, which

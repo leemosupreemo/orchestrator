@@ -137,7 +137,6 @@ class OutcomeTests(unittest.TestCase):
         summary = verification_status.summarize(of)
         self.assertEqual(summary["why"], "1 requirement not met: Rewrite the acceptance record so every claim matches a fresh run.")
         of["waived"] = {"AC-3": {"reason": "Later"}}
-        of["outcome_verification"].pop()  # the next review doesn't judge what was waived
         found = self.show(of)
         self.assertEqual([(found[r]["status"], found[r]["waived"]) for r in ("R-1", "R-2")], [("verified", 0), ("verified", 1)])
         done = verification_status.summarize(of)
