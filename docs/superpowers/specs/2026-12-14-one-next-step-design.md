@@ -90,7 +90,7 @@ Each step ships on its own and leaves the app consistent.
 - Home judges by the job's record alone; the job page also looks at the branch and the project's checks, so it can be stricter.
 - The table is the order the two together give, with one difference: "None of these" is not logged.
 - It covers the whole life of a job, so the table includes the planning and finishing states `job_state` handles today.
-- Home works this out for every job, so it must not run git or read logs per row. Measured on 23 jobs: 1,802 ms before, 1,827 after.
+- Home works this out for every job, so it must not run git or read logs per row. Measured: the same before and after, within noise.
 - First matching row wins:
 
 | Condition | What the person gets |

@@ -142,6 +142,20 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual([key for key, _ in started], ["resume"])
         server.audit.record.assert_called_once_with("blocked_job_resumed", "Orchestrator", ip="server", job="ready", blocker="usage_limit")
 
+    def test_a_job_list_asks_whether_a_blocker_cleared_only_where_the_answer_matters(self):
+        """The check can run a git status of the whole project: an archived job never needs it, a blocked one needs it once."""
+        job = {"job_id": "j", "status": "human-needed", "blocker": {"kind": "job_work", "title": "Other work", "detail": "d", "at": 100.0}}
+        with mock.patch.object(blockers, "is_cleared", return_value=False) as asked:
+            self.assertEqual(ui.job_state(job, Path("/p"), archived=True)["label"], "Archived")
+            asked.assert_not_called()
+            self.assertEqual(ui.job_state({**job, "paused_by_user": {"at": 200.0}}, Path("/p"))["label"], "Paused by you")  # paused since
+            asked.assert_not_called()
+            self.assertEqual(ui._job_state_core(job, Path("/p"))["label"], "Other work")
+            self.assertEqual(asked.call_count, 1)
+            self.assertEqual(ui._job_state_core({**job, "paused_by_user": {"at": 50.0}}, Path("/p"))["label"], "Other work")
+            asked.return_value = True
+            self.assertEqual(ui._job_state_core({**job, "paused_by_user": {"at": 50.0}}, Path("/p"))["label"], "Paused by you")
+
     def test_the_servers_own_loop_resumes_them(self):
         source = (ROOT / "orchestrator" / "web" / "server.py").read_text(encoding="utf-8")
         loop = source[source.index("    def start_notifier("):source.index("    def _plan_inputs(")]

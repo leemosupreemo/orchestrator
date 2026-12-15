@@ -1497,12 +1497,10 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     from orchestrator import blockers as _blockers
     paused_meta = job.get("paused_by_user") if isinstance(job.get("paused_by_user"), dict) else None
     raw_blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
-    blocker_cleared = bool(raw_blocker and root is not None and _blockers.is_cleared(raw_blocker, root, job=job))
-    active_blocker = None if blocker_cleared else raw_blocker
-    manual_pause_after_blocker = bool(
-        paused_meta and (not active_blocker or float(paused_meta.get("at") or 0) > _blocker_timestamp(active_blocker))
-    )
-    if paused_meta and manual_pause_after_blocker and not active_run and status not in {"completed", "archived", "discarded"}:
+    # Whether a blocker has cleared can take a git status of the whole project, so it is asked last, and only of a paused job.
+    if (paused_meta and not active_run and status not in {"completed", "archived", "discarded"}
+            and (not raw_blocker or float(paused_meta.get("at") or 0) > _blocker_timestamp(raw_blocker)
+                 or (root is not None and _blockers.is_cleared(raw_blocker, root, job=job)))):
         done = len(set(job.get("completed_task_indices") or [])) or len(job.get("completed_tasks") or [])
         total = len(tasks)
         resume_action, resume_params = _resolve_interrupted_resume(job)
