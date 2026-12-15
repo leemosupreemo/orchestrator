@@ -25,12 +25,14 @@ Required JSON schema:
 {
   "title": "string (Format: [Subsystem] Short Description)",
   "summary": "string (High-level summary of the implementation strategy)",
+  "overview": {"objective": "What this job does for the person, in one plain sentence", "done_when": "What must hold before it counts as done, in one plain sentence"},
   "impact_analysis": "string (Description of affected components and regression risks)",
   "research_findings": "string (Summary of discovered files and patterns)",
-  "assumptions": ["string"],
+  "assumptions": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
+  "limitations": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
 ...
-  "constraints": ["string"],
-  "risks": ["string"],
+  "constraints": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
+  "risks": [{"summary": "Plain, under 15 words", "text": "Full technical wording", "severity": "high|medium|low"}],
   "execution_scope": "string: production | mockup | tests | report. What the REQUEST asks this job to make: production (the app's code changes) unless the request asks for no change to the app's code: only mockups or designs (mockup), only tests (tests), or only an answer, explanation, investigation or report (report)",
   "clarification_needed": "string (OPTIONAL: if you cannot form a solid plan without more info. Under 80 words: your recommendation, why you are blocked, and what each answer changes.)",
   "tasks": [
@@ -59,6 +61,13 @@ For each task, set complexity from the work itself, not the size of the parent j
 - **One job stays small**: At most 5 tasks and about 12 files in total. If the request needs more, plan only the first working slices that fit, and put the rest in a top-level `deferred` array, one short line each, as follow-up jobs. Keep `assumptions` and `risks` to the 3 that matter most each; a person reads this plan to approve it.
 - **Serve the product**: If a "Product context" section is present, say in `summary` which of its core features this serves, keep inside what it says under "Not this", match the look and feel it describes, and note in `assumptions` or `risks` anything that would contradict it.
 - **Plain, scannable writing**: Write `title`, `description`, and `acceptance_criteria` in plain English for a human reviewer, never dense walls of text. Keep each task `description` to 1–2 short sentences (under ~30 words) explaining what changes and why—put file paths in `likely_files` and test commands in `tests`, not in the prose. Keep each `acceptance_criteria` item to one short, observable sentence.
+- **Plan notes**: Each note has a plain `summary` for the person (under 15 words, no paths, commands, ids or error text) and a `text` with the exact commands, paths, test names and evidence the builder needs. Put each fact in one list only, once:
+  - `risks`: something that could go wrong and affect this job's outcome, with a `severity` judged by its impact on the job's objective. An existing test, a convention or "none" is not a risk.
+  - `assumptions`: something you could not confirm and the plan relies on.
+  - `constraints`: a rule the implementation must follow.
+  - `limitations`: an established limit on what this job can achieve or prove. It does not stop the job. Something that does stop it goes in `clarification_needed`.
+  When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Leave a list empty when it has nothing.
+- **Overview**: `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks. Keep task `title`s as plain.
 - **UX behavior**: For UI work, put the behavior that matters for this feature (including what the request left open, per the UX defaults) into the task's `acceptance_criteria`. No separate tasks for individual UX principles, and no styling values.
 - **Minimalism (YAGNI)**: Build only what directly delivers the requested user value. Prefer one surgical task over broad refactors; do not add speculative helpers, configuration flags, or "just in case" abstractions unless explicitly requested. Put nice-to-haves in `deferred`.
 - **No Hallucinations**: If you don't find a file, don't invent one. Use your tools to find it.

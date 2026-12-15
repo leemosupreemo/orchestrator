@@ -28,7 +28,7 @@ assert(html.includes('Core functionality, Existing regression tests'), 'what was
 assert(html.includes('<strong>Multiplayer recovery</strong>'), 'what remains uncertain');
 assert(html.includes('What’s left:') && html.includes('Your implementation is saved'), 'what is left');
 assert(!html.includes('<button'), 'the card reports; the one button is in the header');
-assert(html.includes('<details class="fold"><summary class="linklike muted">Technical details'), 'technical details are folded');
+assert(html.includes('<details class="fold"><summary class="muted">Technical details'), 'technical details are folded');
 assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw reasons live inside the fold');
 assert(html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>raw</b>'), 'details are escaped');
 assert(html.includes('class="pill attention"'), 'blocked asks for attention');

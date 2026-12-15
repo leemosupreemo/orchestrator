@@ -1,0 +1,123 @@
+{
+ "plan": {
+  "assumptions": [
+   "No authorized local client source is available to regenerate missing CamelotHills converted lod000/tex000 textures in this job; texture regeneration remains blocked (fresh verify_zone reports terrain_source/fixture_source NOT_RUN without a client source).",
+   "No runtime/device NPC evidence is available, and the required fresh verify_zone command is run without a private dump argument so spawn_data/spawn_models/runtime proof stays NOT_RUN/blocked in fresh output (existing local dump, if any, is not runtime/device proof and must not be cited as validation).",
+   "The exact texture_assets error text recorded is copied from the fresh `python3 tools/verify_zone.py --zone-name CamelotHills --json .local/verification/CamelotHills/acceptance.json` run performed during execution (currently observed: `ValueError: 128 referenced texture PNGs missing on disk: textures/converted/lod000/lod00-00_dds.png, textures/converted/lod000/lod00-01_dds.png, textures/converted/lod000/lod00-02_dds.png, textures/converted/lod000/lod00-03_dds.png, textures/converted/lod000/lod00-04_dds.png`).",
+   "No authorized local client source is available to regenerate missing CamelotHills converted lod000/tex000 textures in this workspace/job. (No client source path was provided and verify_zone reports terrain_source/fixture_source NOT_RUN due to unavailable required source input.)",
+   "No private spawn dump and no runtime/device evidence are available for CamelotHills NPC verification in this workspace; `.local/baseline/2026-10-25/baseline.sql.gz` is absent locally. (The dump file is not present in the workspace and the current/fresh verify_zone runs report spawn_data/spawn_models/runtime checks NOT_RUN without provided evidence.)",
+   "The exact texture_assets error text to record must be copied from the fresh `python3 tools/verify_zone.py --zone-name CamelotHills` run performed during execution; the currently observed local error is the 128-missing-lod000 PNG ValueError. (User feedback requires citing the exact fresh verify_zone error text; the live run already confirms the expected FAIL class but the final record must match the run actually executed.)",
+   "No. Treat as a blocked evidence-correction slice: keep/add the symlink fail-closed test, correct the acceptance record to fresh fail-closed/NOT_RUN evidence, and state blockers explicitly. (High-confidence interpretation for 'Should this job claim CamelotHills textures/NPCs are in place after fixing the gate/docs?')",
+   "The working tree already contains `test_texture_assets_fail_closed_on_symlinked_texture_path` in tests/build_integrity/test_zone_acceptance_checks.py; preserve it and rerun build-integrity tests rather than duplicating it. (High-confidence, low-risk convention)"
+  ],
+  "constraints": [
+   "Do not mark CamelotHills READY or claim textures/NPCs are in place without required evidence; missing inputs remain FAIL/NOT_RUN and overall UNVERIFIED.",
+   "Do not fabricate texture bytes, spawn dumps, runtime/device evidence, hashes, or report contents; cite only fresh-produced evidence.",
+   "Cite the exact fresh verify_zone texture_assets error text; do not hand-count. Do not weaken existing texture_assets checks/cases or revert uncommitted fail-closed texture gate changes.",
+   "Keep/preserve the symlink fail-closed test in tests/build_integrity/test_zone_acceptance_checks.py using temp fixtures only; it must assert texture_assets fails for a referenced converted texture PNG symlink and must not depend on local CamelotHills assets.",
+   "Do not fabricate texture bytes, spawn dumps, runtime/device evidence, hashes, or report contents; keep only fresh-produced evidence.",
+   "Cite the exact fresh verify_zone texture_assets error text; do not hand-count. Do not weaken existing texture_assets checks/cases.",
+   "The symlink test must use the existing temp-fixture harness in tests/build_integrity/test_zone_acceptance_checks.py and assert texture_assets fails for a referenced converted texture PNG symlink (isolated; no local CamelotHills assets).",
+   "Treat the uncommitted fail-closed texture gate changes as the change under review; do not revert or weaken them."
+  ],
+  "risks": [
+   "The fresh verify_zone texture_assets error text/count could differ on a later run; the record must copy the text from the run actually executed.",
+   "The acceptance record contains contradictory stale spawn/runtime PASS claims; leaving any behind would falsely imply CamelotHills is ready or NPCs are proven.",
+   "Unrelated dirty working-tree files exist; the change must not revert or mix them into this evidence correction."
+  ]
+ },
+ "spec": {
+  "assumptions": [
+   {
+    "provenance": "inferred",
+    "reason": "No client source path was provided and verify_zone reports terrain_source/fixture_source NOT_RUN due to unavailable required source input.",
+    "source": "agent_inference",
+    "text": "No authorized local client source is available to regenerate missing CamelotHills converted lod000/tex000 textures in this workspace/job."
+   },
+   {
+    "provenance": "inferred",
+    "reason": "The dump file is not present in the workspace and the current/fresh verify_zone runs report spawn_data/spawn_models/runtime checks NOT_RUN without provided evidence.",
+    "source": "agent_inference",
+    "text": "No private spawn dump and no runtime/device evidence are available for CamelotHills NPC verification in this workspace; `.local/baseline/2026-10-25/baseline.sql.gz` is absent locally."
+   },
+   {
+    "provenance": "inferred",
+    "reason": "User feedback requires citing the exact fresh verify_zone error text; the live run already confirms the expected FAIL class but the final record must match the run actually executed.",
+    "source": "agent_inference",
+    "text": "The exact texture_assets error text to record must be copied from the fresh `python3 tools/verify_zone.py --zone-name CamelotHills` run performed during execution; the currently observed local error is the 128-missing-lod000 PNG ValueError."
+   },
+   {
+    "provenance": "inferred",
+    "reason": "High-confidence interpretation for 'Should this job claim CamelotHills textures/NPCs are in place after fixing the gate/docs?'",
+    "source": "risk_engine",
+    "text": "No. Treat as a blocked evidence-correction slice: keep/add the symlink fail-closed test, correct the acceptance record to fresh fail-closed/NOT_RUN evidence, and state blockers explicitly."
+   },
+   {
+    "provenance": "inferred",
+    "reason": "High-confidence, low-risk convention",
+    "source": "risk_engine",
+    "text": "The working tree already contains `test_texture_assets_fail_closed_on_symlinked_texture_path` in tests/build_integrity/test_zone_acceptance_checks.py; preserve it and rerun build-integrity tests rather than duplicating it."
+   }
+  ],
+  "constraints": [
+   {
+    "provenance": "explicit",
+    "source": "user_prompt",
+    "text": "Do not mark CamelotHills READY or claim textures/NPCs are in place without required evidence; missing inputs remain FAIL/NOT_RUN and overall UNVERIFIED."
+   },
+   {
+    "provenance": "explicit",
+    "source": "user_prompt",
+    "text": "Do not fabricate texture bytes, spawn dumps, runtime/device evidence, hashes, or report contents; keep only fresh-produced evidence."
+   },
+   {
+    "provenance": "explicit",
+    "source": "user_prompt",
+    "text": "Cite the exact fresh verify_zone texture_assets error text; do not hand-count. Do not weaken existing texture_assets checks/cases."
+   },
+   {
+    "provenance": "explicit",
+    "source": "user_prompt",
+    "text": "The symlink test must use the existing temp-fixture harness in tests/build_integrity/test_zone_acceptance_checks.py and assert texture_assets fails for a referenced converted texture PNG symlink (isolated; no local CamelotHills assets)."
+   },
+   {
+    "provenance": "explicit",
+    "source": "user_prompt",
+    "text": "Treat the uncommitted fail-closed texture gate changes as the change under review; do not revert or weaken them."
+   }
+  ]
+ },
+ "risk_assessment": {
+  "decisions": [
+   {
+    "action": "proceed",
+    "confidence": "high",
+    "evidence": [
+     "docs/verification/CamelotHills-acceptance.md",
+     "tools/zone_acceptance_checks.py",
+     "tests/build_integrity/test_zone_acceptance_checks.py",
+     "docs/verification/zone-acceptance-standard.md"
+    ],
+    "id": "dec-1",
+    "impact": "high",
+    "proposed_default": "No. Treat as a blocked evidence-correction slice: keep/add the symlink fail-closed test, correct the acceptance record to fresh fail-closed/NOT_RUN evidence, and state blockers explicitly.",
+    "question": "Should this job claim CamelotHills textures/NPCs are in place after fixing the gate/docs?",
+    "resolvable_by": "default_assumption",
+    "reversibility": "easy"
+   },
+   {
+    "action": "proceed",
+    "confidence": "high",
+    "evidence": [
+     "tests/build_integrity/test_zone_acceptance_checks.py"
+    ],
+    "id": "dec-2",
+    "impact": "low",
+    "proposed_default": "The working tree already contains `test_texture_assets_fail_closed_on_symlinked_texture_path` in tests/build_integrity/test_zone_acceptance_checks.py; preserve it and rerun build-integrity tests rather than duplicating it.",
+    "question": "Is the symlink negative test missing?",
+    "resolvable_by": "repo_inspection",
+    "reversibility": "easy"
+   }
+  ]
+ }
+}

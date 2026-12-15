@@ -2222,7 +2222,7 @@ process.stdout.write(JSON.stringify({html: page.html}));
     def test_job_page_says_why_auto_picked_its_models(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn("conciseReasonText", js)
-        self.assertIn('<details class="hero-error-details"><summary class="linklike muted">Error details</summary>', js)
+        self.assertIn('<details class="hero-error-details"><summary class="muted">Error details</summary>', js)
         self.assertNotIn("Stage &amp; model details", js)
 
     def test_team_roles_default_to_auto_and_keep_a_chosen_model(self):
@@ -9045,7 +9045,7 @@ const block = source.slice(source.indexOf('let aiAbilities ='), source.indexOf('
 eval(block);
 pages.job(['j1']).then(res => {
   if (!res || !res.html || !res.html.includes('Did the thing')) throw new Error('Missing plan summary');
-  if (!res.html.includes('<li>Did the thing</li>') || res.html.includes('id="brief-section"')) throw new Error('Brief should appear only as bullets in the Plan');
+  if (!res.html.includes('<p class="plan-objective">Did the thing</p>') || res.html.includes('id="brief-section"')) throw new Error('The objective should appear only in the Plan');
   if (!res.html.includes('job-hero tone-done')) throw new Error('Merge status container should be green (tone-done)');
   if (!res.html.includes('id="job-steer" data-mode="iterate"') || !res.html.includes('>Request changes</button>')) throw new Error('Ready to merge should offer the Tell-the-AI box as Request changes');
   if (res.html.includes('>Progress<')) throw new Error('Redundant Progress card should be omitted during review without tasks');
@@ -9109,7 +9109,7 @@ after();
         card = self.job_page[start:self.job_page.index("const architectConcerns", start)]
         self.assertIn("${planBriefHtml}", card)
         self.assertIn('class="plan-size"', card)  # tasks, files and how big
-        self.assertIn('<details class="task-detail">', self.job_page)  # description, done-when and files fold away
+        self.assertIn('<details class="fold task-card"', self.job_page)  # description, done-when and files fold away
         # a plan past the budget leads with splitting it; approving it anyway is the quiet option
         self.assertIn('act("splinter_job", { job: s.id })', card)
         self.assertIn("${next.label} anyway", self.job_page)
@@ -9440,7 +9440,7 @@ const api = async () => mockData;
 
 const start = source.indexOf('pages.job = async ([id]');
 const pageEnd = source.indexOf('\npages.', start + 20);
-eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
+eval(source.slice(source.indexOf('function planOverview('), pageEnd));
 
 (async () => {
   // 1. Quick-fix with no doc files: auto-skips Document (4 steps: Plan, Build, Verify, Finalize)
@@ -9473,7 +9473,7 @@ eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
   const r2 = await pages.job(['f1']);
   assert.equal((r2.html.match(/class="item task-row/g) || []).length, 1, 'renders each task once');
   const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"'), r2.html.indexOf('id="results-section"'));
-  assert(tasksCard.includes('>1 run</summary>') && tasksCard.includes('#/runs/r2'), 'shows the expandable matched run');
+  assert(tasksCard.includes('>1 run · View run history</summary>') && tasksCard.includes('#/runs/r2'), 'shows the expandable matched run');
   assert(tasksCard.includes('Needs verification') && tasksCard.includes('Missing &lt;planned&gt; test'), 'renders task evidence safely');
   assert(!tasksCard.includes('#/runs/r1'), 'omits unrelated runs');
   assert(r2.html.includes('data-iterating="1"'), 'marks stepper as iterating');
@@ -9548,7 +9548,7 @@ const api = async () => mockData;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const start = source.indexOf('pages.job = async ([id]');
 const pageEnd = source.indexOf('\npages.', start + 20);
-eval(source.slice(source.indexOf('function planBriefItems('), pageEnd));
+eval(source.slice(source.indexOf('function planOverview('), pageEnd));
 
 (async () => {
   mockData = {
@@ -9657,9 +9657,9 @@ eval(source.slice(start, end));
 
     def test_plan_contains_brief_bullets_with_access_to_full_markdown(self):
         self.assertNotIn('id="brief-section"', self.job_page)
-        self.assertIn('<ul class="assumptions plan-brief-items">', self.job_page)
+        self.assertIn('${planOverviewHtml(briefDoc.text, job)}', self.job_page)
         self.assertIn('${planBriefHtml}', self.job_page)
-        self.assertIn('data-brief-full>Full brief', self.job_page)
+        self.assertIn('data-brief-full>View full plan', self.job_page)
         self.assertIn('data-brief-edit', self.job_page)
         self.assertIn('api(`${briefEndpoint}?full=1`)', self.job_page)
         self.assertIn('downloadText(`${s.id}-brief.md`, text)', self.job_page)
@@ -9667,21 +9667,29 @@ eval(source.slice(start, end));
         self.assertIn('runAction("revise", { job: id, from_brief: true })', self.job_page)
 
     @unittest.skipUnless(shutil.which("node"), "node is required")
-    def test_brief_bullets_cap_length_and_use_edited_scope(self):
-        source = self.source.split("function planBriefItems(", 1)[1].split("pages.job = async", 1)[0]
-        markdown = ("# Feature brief\n**Issue:** #123\n## Summary\nImprove the grass in Camelot Hills.\n"
-                    "## Acceptance criteria\n- " + "Measure both views. " * 24 +
-                    "\n- Check the device.\n- A third check.\n## Constraints\n- Keep the budget.\n- Another constraint.")
-        script = "function planBriefItems(" + source + """
-const items = planBriefItems(process.argv[1], {summary: "Old scope"});
-process.stdout.write(JSON.stringify(items));
-"""
-        items = json.loads(subprocess.run(["node", "-e", script, markdown], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(len(items), 4)
-        self.assertEqual(items[0], "Improve the grass in Camelot Hills.")
-        self.assertLessEqual(len(items[1]), 150)
-        self.assertTrue(items[1].endswith("…"))
-        self.assertEqual(items[2:], ["Check the device.", "Keep the budget."])
+    def test_plan_overview_prefers_plain_wording_and_an_edited_brief(self):
+        source = self.source.split("function planOverview(", 1)[1].split("function planOverviewHtml(", 1)[0]
+        script = "function planOverview(" + source + "\nprocess.stdout.write(JSON.stringify(planOverview(...JSON.parse(process.argv[1]))));"
+
+        def overview(markdown, job):
+            return json.loads(subprocess.run(["node", "-e", script, json.dumps([markdown, job])], capture_output=True, text=True, check=True).stdout)
+
+        brief = "# Feature brief\n**Issue:** #1\n## Summary\nFail-closed slice.\n## Acceptance criteria\n- [AC-1] [asked for by the person] Check **both** views.\n- A second check."
+        plan = {"summary": "Fail-closed slice."}
+        self.assertEqual(overview(brief, {"plan": {**plan, "overview": {"objective": "Make the report honest.", "done_when": "It matches a fresh check."}}}),
+                         {"objective": "Make the report honest.", "doneWhen": "It matches a fresh check.", "more": 0})
+        self.assertEqual(overview(brief, {"plan": plan, "spec": {"intent": "Report only what was checked."}}),
+                         {"objective": "Report only what was checked.", "doneWhen": "Check both views.", "more": 1})
+        technical = brief.replace("Check **both** views.", "tests/a.py covers it.").replace("A second check.", "verify_zone passes.")
+        self.assertEqual({k: v for k, v in overview(technical, {"plan": plan}).items() if k != "objective"}, {"doneWhen": "", "more": 2})
+        edited = brief.replace("Fail-closed slice.", "Improve the grass.")
+        self.assertEqual(overview(edited, {"plan": {**plan, "overview": {"objective": "Old", "done_when": "Old"}}, "spec": {"intent": "Old"}})["objective"],
+                         "Improve the grass.")
+        self.assertEqual(overview("", {"plan": {}}), {"objective": "", "doneWhen": "", "more": 0})
+
+    def test_creating_buttons_say_what_they_create_and_folds_are_not_links(self):
+        self.assertIn('data-task-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>', self.job_page)
+        self.assertNotRegex(self.source, r'<summary class="[^"]*linklike')
 
     def test_add_existing_project_modal_is_tabbed_with_mobile_exit_controls(self):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"

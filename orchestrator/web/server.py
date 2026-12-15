@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import living_spec
+from orchestrator import living_spec, plan_notes
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import verification_status
@@ -4375,7 +4375,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "cruft": job_cruft(root, job),
         "quality": job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else None,  # the worker's quality_gate verdict
         "plan_size": plan_size.measure(job.get("plan")),
-        "plan_notes": living_spec.plan_notes(job),
+        "plan_notes": plan_notes.for_page(job),
         "spec": job.get("spec"),
         "risk_assessment": job.get("risk_assessment"),
         "experience": experience_loop.experience_summary(job),

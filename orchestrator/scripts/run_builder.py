@@ -104,6 +104,8 @@ def make_brief(job: dict, for_model: bool = False) -> str:
             part("Summary", text(plan.get("summary"), "No summary given.")),
             extras,
             criteria,
+            *[part(title, items(plan.get(key), "")) for title, key in (("Constraints", "constraints"), ("Known limitations", "limitations"),
+                                                                        ("Assumptions", "assumptions")) if plan.get(key)],
             files,
         ]
         title = "Quick task brief" if quick else "Feature task brief"

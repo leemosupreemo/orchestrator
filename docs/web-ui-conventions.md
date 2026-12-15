@@ -22,6 +22,22 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   confirmation dialog when the action can be reversed; keep the confirmation when it can't
   (Discard job deletes a branch).
 
+## Plain words first, detail on request
+
+- The page shows what a person needs to decide or to follow the work; what the AI needs to do it is stored in full and one
+  press away. Never shorten the stored text to make the page shorter: give it a summary beside it (`plan.overview`,
+  `plan["note_labels"]`, written by the planner).
+- A count sits inside the thing it counts ("8 runs" in the task they ran for), and a status beside the item it describes. A
+  forecast is never worded like a count of what happened ("Built one after another", not "2 runs").
+- Current work comes before history; history starts folded.
+- Anything that opens in place is a `<details>` with the standard chevron (`.fold`), and only when there is more to show. It is
+  never styled as a link: a link goes somewhere.
+- A group with nothing in it is left out, not shown as "None".
+- Plan notes (`orchestrator/plan_notes.py`): a **risk** could affect the outcome and has a severity, or says "Not rated"; an
+  **assumption** is unconfirmed; a **constraint** is a rule to follow; a **known limitation** is what the job can't achieve or
+  prove, and doesn't stop it; a **blocker** does stop it, and is shown at the top of the job, not here; everything else is
+  **technical details**.
+
 ## Cards
 
 - The header is a title bar (tinted, section-title heading): the title on the left, a count may sit beside it, actions on
@@ -31,6 +47,8 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - Labels are one verb when the card names the object: **Edit**, **Raw**, **Add**, **Attach…**, **Run**. Name the object
   only when it would be unclear next to the title ("Edit" on the Brief card, not "Edit brief"). The button's tooltip
   can say it in full.
+- A button that creates something is the plus icon and what it creates ("+ Add task"), on the right of the heading it adds
+  to. Never a plus on its own.
 - Facts about the content (where a file lives, when it changed) go in a `.card-caption` strip under the header, never
   loose in the header.
 - In a folding card the header is the toggle, so its actions go at the bottom inside the fold.

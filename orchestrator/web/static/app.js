@@ -4251,7 +4251,7 @@ function checkpointRowHtml(c, jobId) {
     outcomeButton(jobId, "checkpoint", "latest", "Go ahead anyway…")}${button("revise", "Revise remaining parts…")}` : "";
   const state = c.resolved ? `Gone ahead: ${c.resolved.reason}` : c.unavailable ? c.summary : `${CHECKPOINT_SAID[c.decision] || c.decision}: ${c.summary || ""}`;
   return `<li class="part-row"><span class="part-name">Architect checkpoint</span><span class="${c.needs_person ? "" : "muted"}">${esc(state)}${actions}</span></li>${
-    findings ? `<li class="part-row"><details class="fold"><summary class="linklike muted">Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
+    findings ? `<li class="part-row"><details class="fold"><summary class="muted">Findings (${shown.length})</summary><ul class="assumptions">${findings}</ul></details></li>` : ""}`;
 }
 function outcomeButton(jobId, op, target, label, { undo = false, decision = "" } = {}) {
   return ` <button type="button" class="btn small ghost" data-outcome-op="${esc(op)}" data-job="${esc(jobId)}" data-target="${esc(target)}"${undo ? " data-undo=\"1\"" : ""}${decision ? ` data-decision="${esc(decision)}"` : ""}>${esc(label)}</button>`;
@@ -4331,7 +4331,7 @@ function partsSectionHtml(parts, jobId = "") {
     : parts.complete
       ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
       : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
-  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
+  const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="muted">${esc(reqSummary)}</summary>
       <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
         <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
   return `<section class="card mb-16" id="job-parts">
@@ -6071,7 +6071,7 @@ pages.home = async (_, query) => {
       <p><strong>${computerName ? `Sync problems on ${esc(computerName)}` : "Sync problems on this computer"}</strong></p>
       <ul>${failures}</ul>
       ${advice}
-      <details class="fold"><summary class="linklike muted">Sync details</summary><ul class="muted">${rows}</ul></details>
+      <details class="fold"><summary class="muted">Sync details</summary><ul class="muted">${rows}</ul></details>
     </section>`;
   }
   const download = projectDownloads.pending();
@@ -7232,7 +7232,7 @@ function clarificationThread(history) {
         ? `<ul class="clarify-points">${points.map((pt) => `<li>${esc(pt)}</li>`).join("")}</ul>`
         : paragraphs(rawBody);
       const extraNotes = points.length && (numbered?.lead?.length > 100 || rawBody.length > 260)
-        ? `<details class="fold clarify-context"><summary class="linklike muted">Full review notes</summary><div class="clarify-context-body">${paragraphs(rawBody)}</div></details>`
+        ? `<details class="fold clarify-context"><summary class="muted">Full review notes</summary><div class="clarify-context-body">${paragraphs(rawBody)}</div></details>`
         : "";
       return `<p class="clarify-ask">${esc(ask)}</p>${bullets}${extraNotes}`;
     }
@@ -7246,7 +7246,7 @@ function clarificationThread(history) {
       if (qIdx > 0) {
         const askText = sentences.slice(qIdx).join(" ");
         const ctxText = sentences.slice(0, qIdx).join(" ");
-        return `<p class="clarify-ask">${esc(askText)}</p><details class="fold clarify-context"><summary class="linklike muted">Context</summary><div class="clarify-context-body">${paragraphs(ctxText)}</div></details>`;
+        return `<p class="clarify-ask">${esc(askText)}</p><details class="fold clarify-context"><summary class="muted">Context</summary><div class="clarify-context-body">${paragraphs(ctxText)}</div></details>`;
       }
     }
     return paragraphs(question);
@@ -7462,21 +7462,28 @@ function backupNote(job) {
   return `<p class="job-hero-reason text-bad">Not backed up to GitHub: ${[branch, wip].filter(Boolean).join(" and ")}. Another computer can't continue from them yet. <span class="muted">(${esc(String(err).split("\n").pop())})</span> It tries again by itself.</p>`;
 }
 
+// The plan's notes (plan_notes.for_page): one plain line each, opening to the full wording only when there is more to read.
+// Severity is the planner's; a risk it didn't rate says so, and is never shown as low.
 function jobPlanNotes(groups) {
-  if (!groups.length) return "";
-  const count = groups.reduce((total, group) => total + group.items.length, 0);
-  const high = groups.find(group => group.label === "High risk")?.items.length || 0;
-  const sections = groups.map(({ label, items }) => `<div><strong>${esc(label)}</strong>
-    <ul class="assumptions wrap-anywhere">${items.map(({ text, reason }) => {
-      const end = label === "Constraints" ? -1 : text.search(/[.!?]\s+(?=[A-Z])/);
-      const summary = end < 0 ? text : text.slice(0, end + 1);
-      const details = [end < 0 ? "" : text.slice(end + 1).trim(), reason].filter(Boolean);
-      return details.length
-        ? `<li><details class="fold"><summary class="linklike">${esc(summary)}</summary>
-            ${details.map(detail => `<p class="muted t-secondary m-0">${esc(detail)}</p>`).join("")}</details></li>`
-        : `<li>${esc(summary)}</li>`;
-    }).join("")}</ul></div>`).join("");
-  return `<details class="fold plan-notes"><summary class="card-h"><h2>Plan notes <span class="count">${high ? `${high} high risk` : count}</span></h2></summary>
+  const shown = groups.filter((group) => group.items.length);
+  if (!shown.length) return "";
+  const risks = shown.find((group) => group.kind === "risks")?.items || [];
+  const high = risks.filter((risk) => risk.severity === "high").length, unrated = risks.filter((risk) => !risk.severity).length;
+  const headline = !risks.length ? "" : high ? `<span class="pill attention">${high} high ${high === 1 ? "risk" : "risks"}</span>`
+    : `<span class="muted t-secondary">${unrated ? `${risks.length} ${risks.length === 1 ? "risk" : "risks"}` : "No high risks identified"}</span>`;
+  const tone = { high: "attention", medium: "neutral", low: "neutral" };
+  const row = (item, isRisk) => {
+    const severity = isRisk ? (item.severity ? `<span class="pill ${tone[item.severity]}">${item.severity[0].toUpperCase()}${item.severity.slice(1)}</span>` : `<span class="muted t-secondary">Not rated</span>`) : "";
+    const line = `<span>${esc(item.summary || item.text)}</span>${severity}`, detail = item.detail || item.reason;
+    return detail ? `<li><details class="fold"><summary>${line}</summary><p class="muted t-secondary">${esc(detail)}</p></details></li>` : `<li class="plan-note">${line}</li>`;
+  };
+  const about = { limitations: "What this job can't achieve or prove. These don't stop it from finishing." };
+  const sections = shown.map(({ kind, label, items }) => {
+    const list = `<ul class="plan-note-list wrap-anywhere">${items.map((item) => row(item, kind === "risks")).join("")}</ul>`;
+    return kind === "technical" ? `<details class="fold"><summary><strong>${esc(label)}</strong></summary>${list}</details>`
+      : `<div><h3>${esc(label)}</h3>${about[kind] ? `<p class="muted t-secondary">${esc(about[kind])}</p>` : ""}${list}</div>`;
+  }).join("");
+  return `<details class="fold plan-notes"><summary class="card-h"><h2>Plan notes</h2>${headline}</summary>
     <div class="card-b stack">${sections}</div></details>`;
 }
 
@@ -7519,7 +7526,7 @@ function jobStartBlockers(blockers, canRecheck = true, jobId = "", envSetup = nu
     <div class="t-secondary">${esc(summary)}</div>
     ${blockers.some(b => b.id === "low-disk") || catchAllBtn ? `<div class="row wrap gap-8">${blockers.some(b => b.id === "low-disk") ? `<button type="button" class="btn small" data-disk-space data-job="${esc(jobId)}">Free up space</button>` : ""}${catchAllBtn}</div>` : ""}
     <details class="fold">
-      <summary class="linklike">Startup details</summary>
+      <summary>Startup details</summary>
       <ul class="assumptions wrap-anywhere">${details}</ul>
       ${canRecheck ? '<button type="button" class="btn small ghost" id="job-startup-recheck">Check again</button>' : ""}
     </details>
@@ -7855,7 +7862,7 @@ function placementMeasuresHtml(p) {
     ${p.jobs_waited ? `<div class="card-b muted">Waiting to start: ${p.jobs_waited} of ${p.jobs_started} jobs waited for the project folder, typically ${secs(p.median_wait)}.</div>` : ""}
     ${p.if_act?.tasks ? `<div class="card-b muted">If Act had been on: ${p.if_act.would_move} of ${p.if_act.tasks} decided tasks would have moved, about ${secs(p.if_act.saving_seconds)}${p.if_act.share != null ? ` (${pct(p.if_act.share)})` : ""} sooner by the estimates.</div>` : ""}
     ${p.trial?.act && p.trial?.explain ? `<div class="card-b muted">Trial: jobs that acted reached a passing result in ${secs(p.trial.act.median_to_result)} (${p.trial.act.jobs}), jobs that didn't in ${secs(p.trial.explain.median_to_result)} (${p.trial.explain.jobs}).</div>` : ""}
-    ${models ? `<details class="fold card-b"><summary class="linklike muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
+    ${models ? `<details class="fold card-b"><summary class="muted">Models on this project</summary><ul class="muted">${models}</ul></details>` : ""}
   </section>`;
 }
 
@@ -8022,7 +8029,7 @@ function overlapAdviceHtml(overlaps, { readyHere = false, idle = true } = {}) {
   const files = overlaps.map((x) => `<li>${link(x)}: ${x.files.map((f) => `<span class="mono">${esc(f)}</span>`).join(", ")}${x.count > x.files.length ? `, +${x.count - x.files.length} more` : ""}</li>`).join("");
   return `<div class="job-hero-reason job-overlap"><p>${advice}${others.length ? ` ${others.length === 1 ? "One more job also overlaps" : `${others.length} more jobs also overlap`}.` : ""}</p>
     ${actions ? `<div class="row wrap gap-8">${actions}</div>` : ""}
-    <details class="fold"><summary class="linklike muted">Which files?</summary><ul class="muted">${files}</ul></details></div>`;
+    <details class="fold"><summary class="muted">Which files?</summary><ul class="muted">${files}</ul></details></div>`;
 }
 
 function meceCoverageHtml(mece) {
@@ -8037,7 +8044,7 @@ function meceCoverageHtml(mece) {
     items.push(`<li><strong>Multiple sibling jobs:</strong> ${esc(ov.requirement)}${names ? ` (${names})` : ""}</li>`);
   }
   return `<div class="job-hero-reason job-mece"><p>Sibling coverage check: ${esc(cov.summary)}</p>
-    ${items.length ? `<details class="fold"><summary class="linklike muted">Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
+    ${items.length ? `<details class="fold"><summary class="muted">Coverage details</summary><ul class="muted">${items.join("")}</ul></details>` : ""}</div>`;
 }
 
 function jobChangeSummary(otherDocs, changes, max = 220) {
@@ -8129,8 +8136,11 @@ function jobDocsOutlineHtml({ docFilesChanged = [], docsIndex = null } = {}) {
 
 // The AI tools' reviews offered on jobs (tool_abilities.py), read once per visit; the AI tools page keeps the scan fresh.
 let aiAbilities = { highlights: [], loaded: false };
-function planBriefItems(markdown, plan = {}) {
-  const sections = new Map();
+// The plan in two plain sentences: what the job is for, and what must hold before it counts as done. The planner writes both
+// (`plan.overview`); a plan from before that shows the spec's intent. A brief the person edited always wins. The rest, with the
+// technical detail, is in the full plan.
+function planOverview(markdown, job = {}) {
+  const plan = job.plan || {}, sections = new Map();
   let section = "";
   for (const line of String(markdown || "").split(/\r?\n/)) {
     const heading = line.match(/^#{1,6}\s+(.+)$/);
@@ -8143,20 +8153,30 @@ function planBriefItems(markdown, plan = {}) {
     if (!sections.has(section)) sections.set(section, []);
     sections.get(section).push(content);
   }
-  const first = (...names) => names.map((name) => sections.get(name)?.[0]).find(Boolean);
+  const clean = (value) => typeof value === "string" ? value.replace(/\*\*|`/g, "").replace(/^(?:\[[^\]]*\]\s*)+/, "").replace(/\s+/g, " ").trim() : "";  // without a criterion's id and source tags
+  const short = (text, max = 200) => {
+    if (text.length <= max) return text;
+    const cut = text.lastIndexOf(" ", max - 1);
+    return `${text.slice(0, cut > max * 0.6 ? cut : max - 1)}…`;
+  };
   const values = (field) => Array.isArray(plan[field]) ? plan[field].map((value) => value?.text || value) : [];
-  const goal = first("instructions", "goal", "scope", "summary", "expected behavior");
-  const criteria = sections.get("acceptance criteria") || sections.get("done when") || values("acceptance_criteria");
-  const constraints = sections.get("constraints") || values("constraints");
-  const fallback = [...sections.values()].flat()[0];
-  const items = [goal || plan.instructions || plan.summary || fallback, ...criteria.slice(0, 2), ...constraints.slice(0, 1)];
-  return [...new Set(items.filter((item) => typeof item === "string")
-    .map((item) => item.replace(/\s+/g, " ").trim()).filter((item) => item && !/^summary$/i.test(item)))]
-    .map((item) => {
-      if (item.length <= 150) return item;
-      const cut = item.lastIndexOf(" ", 149);
-      return `${item.slice(0, cut > 100 ? cut : 149)}…`;
-    });
+  const goal = clean(["instructions", "goal", "scope", "summary", "expected behavior"].map((name) => sections.get(name)?.[0]).find(Boolean));
+  const edited = Boolean(goal) && goal !== clean(String(plan.summary || "").split(/\r?\n/)[0]);
+  const written = edited ? {} : plan.overview || {};
+  const objective = clean(written.objective) || (edited ? "" : clean(job.spec?.intent)) || goal || clean(plan.instructions) || clean(plan.summary)
+    || clean([...sections.values()].flat()[0]);
+  const criteria = (sections.get("acceptance criteria") || sections.get("done when")
+    || [values("acceptance_criteria"), values("success_criteria"), values("constraints")].find((list) => list.length) || []).map(clean).filter(Boolean);
+  const writtenDone = clean(written.done_when);
+  // without the planner's plain line, the first criterion that reads as one: no paths, names from the code or long sentences
+  const doneWhen = writtenDone || criteria.find((text) => text.length <= 150 && !/\w[/_]\w/.test(text)) || "";
+  return { objective: short(objective), doneWhen: short(doneWhen), more: writtenDone ? 0 : criteria.length - (doneWhen ? 1 : 0) };
+}
+function planOverviewHtml(markdown, job) {
+  const { objective, doneWhen, more } = planOverview(markdown, job);
+  const rest = more ? `<span class="muted">${doneWhen ? `${more} more` : more} in the full plan.</span>` : "";
+  return `${objective ? `<p class="plan-objective">${esc(objective)}</p>` : ""}${doneWhen || more
+    ? `<p class="plan-done-when"><strong>Completion criteria:</strong> ${[esc(doneWhen), rest].filter(Boolean).join(" ")}</p>` : ""}`;
 }
 
 // Related work (job_lineage.RELATIONS, outcome-first A.4): follow-ups, what a job found and what replaced it, each with its
@@ -8268,7 +8288,7 @@ function verificationStatusHtml(v, jobId = "") {
     <div class="card-b stack">
       <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
       ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements, jobId)}${next}
-      ${details.length ? `<details class="fold"><summary class="linklike muted">Technical details \u203a</summary>
+      ${details.length ? `<details class="fold"><summary class="muted">Technical details</summary>
         <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
     </div>
   </section>`;
@@ -8576,19 +8596,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const nextAction = s.state.next?.action;
   // A Quick change skips the planner and can still show its requested scope.
   const quickNoPlan = job.type === "quick-fix" && !tasksTotal;
-  const briefItems = planBriefItems(briefDoc.text, job.plan || {});
-  const shownBriefItems = briefItems.slice(0, 2);
   const hasFailureOrBlocker = Boolean(
     diskBlocked || toolBlocked || signIn || s.state.tone === "failed" || s.state.blocker || s.state.blocker_kind
     || status === "failed" || (status === "human-needed" && !s.question)
   );
-  const planBriefHtml = `<div class="card-b plan-summary">
-    ${shownBriefItems.length ? `<ul class="assumptions plan-brief-items">${shownBriefItems.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
-    ${hasFailureOrBlocker ? "" : `<div class="row wrap gap-8">
-      <button type="button" class="btn small ghost" data-brief-full>Full brief</button>
-      ${s.archived ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`}
-    </div>`}
-  </div>`;
   const briefEndpoint = `jobs/${encodeURIComponent(id)}/brief`;
   const hasBuildWork = allFiles.length > 0 || filesChanged > 0 || isJobComplete || currentPhaseIndex >= 2;
   const prUrl = (links || []).find((l) => l?.url && /pr|pull|merge/i.test(l.label || ""))?.url || job.merge_request_url || job.pr_url || "";
@@ -8719,10 +8730,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     </form>` : "";
   const listOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim().startsWith("[") ? (() => { try { return JSON.parse(v); } catch { return []; } })() : [])
     .filter((x) => typeof x === "string" && x.trim());
-  const notes = data.plan_notes ?? [["Unrated risks", job.plan?.risks], ["Assumptions", job.plan?.assumptions], ["Constraints", job.plan?.constraints]]
-    .map(([label, values]) => ({
-      label,
-      items: [...new Set(listOf(values).map(s => s.trim()))].filter(s => !/^\{['"]text['"]\s*:/.test(s)).map(text => ({ text })),
+  const notes = data.plan_notes ?? [["risks", "Risks", job.plan?.risks], ["limitations", "Known limitations", job.plan?.limitations], ["assumptions", "Assumptions", job.plan?.assumptions], ["constraints", "Constraints", job.plan?.constraints]]
+    .map(([kind, label, values]) => ({
+      kind, label,
+      items: [...new Set(listOf(values).map(s => s.trim()))].filter(s => !/^\{['"]text['"]\s*:/.test(s)).map((text) => ({ summary: text })),
     })).filter(group => group.items.length);
   const planNotesHtml = jobPlanNotes(notes);
   const currentTaskActive = !isJobComplete && tasks.length > 0 && (
@@ -8746,8 +8757,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     for (const idx of g.task_indices || []) groupByTaskIndex.set(idx, g);
   }
   const currentTasksCard = typeof view !== "undefined" ? view.querySelector("#tasks-section") : null;
-  const expandedTaskRuns = new Set(currentTasksCard?.dataset.jobId === id
-    ? [...currentTasksCard.querySelectorAll("[data-task-runs][open]")].map((fold) => fold.dataset.taskRuns) : []);
+  const openFolds = (key) => new Set(currentTasksCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
+    ? [...currentTasksCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
+  const expandedTaskRuns = openFolds("task-runs"), expandedTasks = openFolds("task-card");
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const taskStates = data.task_states || null;  // where each task stands (task_states.py): running, queued, waiting on a task or something outside
   const taskRowsHtml = tasks.map((t, i) => {
@@ -8765,15 +8777,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       label: waitingOn.length ? `Waiting for ${waitingOn.join(", ")}` : activityView.labelFor(taskPhase),
     }) : "";
     const taskGroup = groupByTaskIndex.get(i);
-    const waveBadge = taskGroup && (runBreakdown?.waves > 1 || runBreakdown?.parallel)
-      ? `<span class="pill ${taskGroup.parallel ? "working" : "neutral"} task-wave-badge" title="${esc(
-          taskGroup.parallel
-            ? `Wave ${taskGroup.wave + 1}: runs in parallel with disjoint files`
-            : taskGroup.depends_on?.length
-              ? `Wave ${taskGroup.wave + 1}: waits for ${taskGroup.depends_on.join(", ")}`
-              : `Wave ${taskGroup.wave + 1}`
-        )}">Wave ${taskGroup.wave + 1}${taskGroup.parallel ? " · Parallel" : taskGroup.depends_on?.length ? ` · After ${esc(taskGroup.depends_on.join(", "))}` : ""}</span>`
-      : "";
+    const after = (taskGroup?.depends_on || []).map((ref) => String(ref).replace(/^T/, "")).join(", ");
+    const orderBadge = isDone || !taskGroup ? ""
+      : taskGroup.parallel ? `<span class="muted t-secondary" title="It touches different files, so it can be built at the same time as other tasks">In parallel</span>`
+        : after ? `<span class="muted t-secondary">After task ${esc(after)}</span>` : "";
     const doneWhen = typeof t === "object" ? listOf(t.acceptance_criteria) : [];
     const files = typeof t === "object" ? listOf(t.likely_files) : [];
     const controls = canEditPlan && !isDone ? `<div class="side task-controls"><details class="more task-more"><summary class="btn small ghost icon-only more-icon-btn" aria-label="Task actions: ${esc(title)}" title="Task actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">
@@ -8783,22 +8790,23 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         <hr><button class="btn small" data-task-op="remove" data-i="${i}">Remove</button></div></details></div>` : "";
     const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
     const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" role="img" aria-label="${isDone ? "Done" : isCurrent ? "Current step" : "To do"}">${isDone ? "✓" : i + 1}</span>`;
-    const currentBadge = isCurrent && !stateBadge ? `<span class="pill neutral task-current-badge">${heroActivity === "paused" ? "Paused" : "Current"}</span>` : "";
+    const statusBadge = stateBadge || (isDone ? `<span class="pill done">Done</span>`
+      : isCurrent ? `<span class="pill neutral task-current-badge">${heroActivity === "paused" ? "Paused" : "Current task"}</span>`
+        : `<span class="pill neutral">To do</span>`);
     const whereHtml = placementLineHtml(placementByTask.get(i + 1));
     const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
     const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml;
     const taskRuns = (data.task_run_ids?.[i] || []).map((runId) => runsById.get(runId)).filter(Boolean);
-    const runLabel = plural(taskRuns.length, "run");
     const historyKey = t?.run_history_id || key;
     const runListId = `task-runs-${i}`;
     const runList = !data.task_run_ids ? "" : taskRuns.length
       ? `<details class="task-detail task-run-details" data-task-runs="${esc(historyKey)}"${expandedTaskRuns.has(historyKey) ? " open" : ""}>
-          <summary class="linklike">${esc(runLabel)}</summary>
+          <summary>${esc(plural(taskRuns.length, "run"))} · View run history</summary>
           <div class="list" id="${runListId}">${taskRuns.map((run, index) =>
             jobRunRow(run, index >= 5, run.task_attempts?.[id]?.[t?.run_history_id])).join("")}</div>
           ${taskRuns.length > 5 ? `<button type="button" class="btn small" data-show-all="${runListId}">Show all ${taskRuns.length}</button>` : ""}
         </details>`
-      : `<span class="muted t-secondary">${esc(runLabel)}</span>`;
+      : "";
     const formatTaskDetail = (text) => {
       const clean = String(text || "").replace(/\s+/g, " ").trim();
       if (!clean) return "";
@@ -8807,18 +8815,21 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       const shown = sentences.slice(0, 3);
       const rest = sentences.slice(3);
       return `<ul class="assumptions task-detail-steps">${shown.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
-        + (rest.length ? `<details class="fold mt-4"><summary class="linklike muted">More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
+        + (rest.length ? `<details class="fold mt-4"><summary class="muted">More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
     };
-    return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col"><div class="title">${esc(title)}${currentBadge}${stateBadge}${waveBadge}</div>
-      ${more ? `<details class="task-detail"><summary class="linklike muted">Details</summary>${formatTaskDetail(detail)}
-      ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.slice(0, 4).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-      ${files.length ? `<div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div>` : ""}${requirementsHtml}${whereHtml}</details>` : ""}
+    const heading = `<span class="task-heading"><span class="title">${esc(title)}</span>${statusBadge}${orderBadge}</span>`;
+    return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col">
+      ${more ? `<details class="fold task-card" data-task-card="${esc(historyKey)}"${expandedTasks.has(historyKey) ? " open" : ""}><summary>${heading}</summary>
+      <div class="task-instructions"><span class="label">Implementation instructions</span>${formatTaskDetail(detail)}
+      ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
+      ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${whereHtml}</div></details>` : heading}
       ${runList}</div>${controls}${undo}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
-  const addTaskHtml = canEditPlan ? `<div class="card-b card-b-split"><button type="button" class="btn small ghost icon-only" data-task-op="add" aria-label="Add a task" title="Add a task"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : "";
-  const breakdownBadgeHtml = runBreakdown?.label
-    ? `<span class="pill ${runBreakdown.parallel ? "working" : "neutral"} task-breakdown-pill" title="${esc(runBreakdown.reason || "")}">${esc(runBreakdown.label)}</span>`
-    : "";
+  const addTaskHtml = canEditPlan ? `<button type="button" class="btn small ghost" data-task-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>` : "";
+  // How the tasks will be built (job_runs.breakdown): a forecast, so never worded as runs, which are what has happened.
+  const buildOrder = tasks.length < 2 || !runBreakdown ? "" : runBreakdown.parallel ? "Some can be built at the same time"
+    : runBreakdown.planned_runs > 1 ? "Built one after another" : "Built together";
+  const buildOrderHtml = buildOrder ? `<span class="muted t-secondary" title="${esc(runBreakdown.reason || "")}">${buildOrder}</span>` : "";
   // Overall progress first: how many tasks are done, what is running now, what is waiting (and on whom); the runs are the detail.
   const ps = taskStates?.summary;
   const progressLineHtml = ps && ps.total > 1
@@ -8832,7 +8843,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const taskProblemsHtml = taskStates?.problems?.length ? `<div class="card-b"><ul class="muted t-secondary task-problems">${taskStates.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : "";
   const hasTasksBlock = Boolean(tasksTotal || (canEditPlan && !quickNoPlan));
   const tasksSectionHtml = hasTasksBlock
-    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1">${progressLineHtml}${breakdownBadgeHtml ? `<div class="card-b">${breakdownBadgeHtml}</div>` : ""}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div>${addTaskHtml}</div>`
+    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks (${tasks.length})</h3>${buildOrderHtml}${addTaskHtml}</div>${progressLineHtml}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
     : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
@@ -8865,7 +8876,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       : decomposedParts.complete
         ? (waivedCount ? `Complete: ${fulfilledCount} of ${reqs.length} verified (${waivedCount} waived)` : "Complete: All requirements verified")
         : `Building: ${fulfilledCount} of ${reqs.length} requirements met`;
-    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="linklike muted">${esc(reqSummary)}</summary>
+    const reqHtml = reqs.length ? `<details class="fold card-b"><summary class="muted">${esc(reqSummary)}</summary>
         <ul class="part-list">${reqs.map((r) => `<li class="part-row"><span>${esc(r.text)}</span>
           <span class="pill ${r.state === "fulfilled" ? "done" : r.state === "pending" || r.state === "waived" ? "neutral" : "attention"}" title="${esc(r.why || "")}">${esc(reqLabel[r.state] || r.state)}</span></li>`).join("")}</ul></details>` : "";
     return `<ul class="part-list card-b">${pRows}${decomposedParts.preview ? "" : checkpointRowHtml(decomposedParts.checkpoint, id)}</ul>${reqHtml}`;
@@ -8873,12 +8884,18 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const planTitle = reviewingPlan
     ? (size.too_large ? "Too big for one job" : nextAction === "approve" ? "Approve this plan" : (s.status === "designing" ? "Design" : "Plan"))
     : (s.status === "designing" ? "Design" : "Plan");
+  // In the card's header, except while the plan waits for approval: its two decisions are there then
+  const fullPlanBtn = `<button type="button" class="btn small ghost" data-brief-full>View full plan</button>`;
+  const planBriefHtml = `<div class="card-b plan-summary">
+    ${planOverviewHtml(briefDoc.text, job)}
+    <div class="row wrap gap-8">${reviewingPlan ? fullPlanBtn : ""}${s.archived || hasFailureOrBlocker ? "" : `<button type="button" class="btn small ghost" data-brief-edit ${activeRun ? 'disabled title="Pause the worker to edit the brief"' : 'title="Edit the brief"'}>Edit brief</button>`}</div>
+  </div>`;
   const planHeaderRight = reviewingPlan
     ? `<div class="card-actions"><button class="btn small" ${act("revise", { job: s.id })} title="Ask the AI to re-plan with what should change">Revise…</button>${splitInstead
         ? `<button class="btn small primary" ${act("splinter_job", { job: s.id })} title="Each outcome becomes a part, planned and built on its own">Split into ${storyCount} parts</button>` : approveBtn(true)}</div>`
     : decomposedParts
-      ? `<span class="muted">${esc(decomposedParts.headline)}</span>`
-      : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "");
+      ? `<span class="muted">${esc(decomposedParts.headline)}</span><div class="card-actions">${fullPlanBtn}</div>`
+      : (job.plan?.fast_tracked ? `<span class="count" title="A Quick change: planned in one pass and started without approval">Fast-tracked</span>` : "") + `<div class="card-actions">${fullPlanBtn}</div>`;
   const planVerdictHtml = reviewingPlan
     ? `<div class="plan-verdict${size.too_large ? " bad" : ""}"><span class="plan-size">${esc(sizeLine)}</span>
         ${size.too_large ? `<span>${esc(size.reasons.join(" "))}${canSplinter ? "" : " It's one outcome, so use Revise to re-plan it as smaller parts."}</span>${splitInstead ? approveBtn(false) : ""}` : ""}
@@ -8921,14 +8938,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const planNeedsCorrection = !activeRun && !isJobComplete && nextAction === "revise" && (s.state.label === "Plan needs correction" || Boolean(s.state.review_findings));
   const reviewFindings = s.state.review_findings && typeof s.state.review_findings === "object" ? s.state.review_findings : null;
   const reviewFindingsHtml = planNeedsCorrection && reviewFindings
-    ? `<details class="fold"><summary class="linklike muted">Review findings</summary><div class="stack gap-4 mt-8">
+    ? `<details class="fold"><summary class="muted">Review findings</summary><div class="stack gap-4 mt-8">
         ${reviewFindings.comments ? `<p>${esc(reviewFindings.comments)}</p>` : ""}
         ${(reviewFindings.risks || []).length ? `<p class="muted"><strong>Risks:</strong> ${esc(reviewFindings.risks.join("; "))}</p>` : ""}
         ${(reviewFindings.suggestions || []).length ? `<p class="muted"><strong>Suggestions:</strong> ${esc(reviewFindings.suggestions.join("; "))}</p>` : ""}
       </div></details>`
     : "";
   const addGuidanceHtml = planNeedsCorrection && !s.archived && !diskBlocked && !toolBlocked && state.you?.role !== "member"
-    ? `<details class="fold"><summary class="linklike muted">Add guidance</summary>
+    ? `<details class="fold"><summary class="muted">Add guidance</summary>
         <form class="job-steer mt-8" id="job-steer" data-mode="revise">
           <label class="sr-only" for="job-steer-text">Add optional guidance</label>
           <textarea id="job-steer-text" name="text" rows="2" required placeholder="Optional extra guidance for revising the plan"></textarea>
@@ -8950,10 +8967,10 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     : problem && !problem.sign_in ? (typeof clamped === "function" ? clamped(effectiveHeroReason, 240) : esc(effectiveHeroReason))
     : esc(shortReason);
   const problemHtml = problem?.lines?.length
-    ? `<details class="hero-error-details"><summary class="linklike muted">Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
+    ? `<details class="hero-error-details"><summary class="muted">Details (${problem.lines.length})</summary><ul class="hero-problem">${problem.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`
     : "";
   const heroReasonDetails = job.moved_to ? "" : planNeedsCorrection ? `${reviewFindingsHtml}${addGuidanceHtml}` : problem ? problemHtml : hasMoreReason // a copy elsewhere has no error to show
-    ? `<details class="hero-error-details"><summary class="linklike muted">Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
+    ? `<details class="hero-error-details"><summary class="muted">Error details</summary><pre class="hero-error-pre">${esc(effectiveHeroReason)}</pre></details>`
     : "";
   const latestFailureRun = runRel?.unreported
     || (jobRuns || []).find((r) => !r.side && r.run_type !== "task" && r.status === "failed")
@@ -9054,7 +9071,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
               </div>
             </div>
           </form>` : ""}
-          ${answeredClarifications.length ? `<details class="fold"><summary class="linklike muted">Answered (${answeredClarifications.length})</summary><div class="clarify-thread mt-8">${clarificationThread(answeredClarifications)}</div></details>` : ""}
+          ${answeredClarifications.length ? `<details class="fold"><summary class="muted">Answered (${answeredClarifications.length})</summary><div class="clarify-thread mt-8">${clarificationThread(answeredClarifications)}</div></details>` : ""}
         ` : clarificationThread(job.clarification_history)}
       </div>
     </details>
@@ -9090,7 +9107,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ? `<div class="job-stepper-history">
         ${exp.churn_guardrail?.refactor_recommended ? `<div class="notice warn mb-8"><strong>Architectural refactor guardrail active</strong><div class="muted">${esc(exp.churn_guardrail.directive || "Repeated changes detected; the next iteration will consolidate and refactor cleanly.")}</div></div>` : ""}
         ${expVersions.length || expHypotheses.length ? `<details class="fold job-version-history"${openHistories.has(s.id) ? " open" : ""}>
-          <summary class="linklike muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
+          <summary class="muted">${expVersions.length ? `Version history (${expVersions.length} iteration${expVersions.length === 1 ? "" : "s"})` : "Assumed defaults"}${exp.version ? ` · v${esc(exp.version)}` : ""}</summary>
           <div class="job-version-history-body stack mt-8">
             ${expVersions.length ? `<ul class="assumptions">${expVersions.slice().reverse().map((v) => `<li><strong>v${esc(v.version)}</strong>${v.feedback_type ? ` <span class="pill idle">${esc(v.feedback_type.replace(/_/g, " "))}</span>` : ""}: ${esc(v.feedback || v.summary || "Initial prototype")}${v.commit ? ` <span class="mono muted">(${esc(String(v.commit).slice(0, 7))})</span>` : ""}</li>`).join("")}</ul>` : ""}
             ${expHypotheses.length ? `<div class="stack">
@@ -9234,14 +9251,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${s.state?.blocker_headline ? `<p class="job-hero-reason"><strong>${esc(s.state.blocker_headline)}</strong></p>` : ""}
           <p class="job-hero-reason">${esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")}</p>
           ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}
-          ${s.state?.technical_details ? `<details class="fold mt-8"><summary class="linklike muted">Technical details</summary><pre class="hero-error-pre mt-4">${esc(s.state.technical_details)}</pre></details>` : ""}
+          ${s.state?.technical_details ? `<details class="fold mt-8"><summary class="muted">Technical details</summary><pre class="hero-error-pre mt-4">${esc(s.state.technical_details)}</pre></details>` : ""}
           ${(() => {
             const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
             const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
             if (needAiPrimary && next && !diskBlocked && !s.state?.machine_restricted) {
               alts.push(`<button type="button" class="btn small" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || "Resume run")}</button>`);
             }
-            return alts.length ? `<details class="fold mt-8"><summary class="linklike muted">Other recovery options</summary><div class="row gap-8 mt-8">${alts.join("")}</div></details>` : "";
+            return alts.length ? `<details class="fold mt-8"><summary class="muted">Other recovery options</summary><div class="row gap-8 mt-8">${alts.join("")}</div></details>` : "";
           })()}
         </div>
         <div class="job-hero-action">${(() => {
@@ -9269,7 +9286,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
           ${wholeJobPlacementHtml(job)}
           ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
-          ${s.state.blocker ? `<details class="fold"><summary class="linklike muted">What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}
+          ${s.state.blocker ? `<details class="fold"><summary class="muted">What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}
           ${runRel?.unreported ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
           ${showTaskBar ? `<div class="tasks-progress-wrap">${activityView.renderBar({ percent: tasksPct }, { className: "live-run-progress", label: "Tasks built" })}<span class="progress-text">${tasksDone}/${tasksTotal}</span></div>` : ""}
@@ -9346,7 +9363,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         </div>` : "";
         const testsBlock = hasTests ? `<div class="results-sub" id="verify-section" tabindex="-1">
           <div class="card-h"><h3>Test cases${testCases.cases.length ? ` <span class="count">${testCases.summary.covered}/${testCases.summary.automated} covered</span>` : ""}</h3>
-            ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost icon-only" data-job-tc-op="add" aria-label="Add a test case" title="Add a test case"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>` : ""}</div>
+            ${canEditPlan ? `<div class="card-actions"><button type="button" class="btn small ghost" data-job-tc-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add test case</button></div>` : ""}</div>
           ${testCases.cases.length ? `<div class="card-b">${testCaseSummaryHtml(testCases.summary)}${missingTests ? `<div class="notice bad mt-8">${missingTests} automated case${missingTests === 1 ? "" : "s"} due now ${missingTests === 1 ? "has" : "have"} no test yet.</div>` : ""}${unwrittenCases ? `<div class="notice mt-8">${plural(unwrittenCases, "case")} could not be written as automated ${unwrittenCases === 1 ? "test" : "tests"}. Open ${unwrittenCases === 1 ? "it" : "each"} below for the reason.</div>` : ""}</div>
           <div class="list">${canEditPlan ? testCaseRowsHtml(testCases.cases, { editable: true, actionPrefix: "job-tc" }) : testCaseRowsHtml(testCases.cases)}</div>`
             : `<div class="empty">No test cases yet.</div>`}
@@ -9557,7 +9574,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       view.querySelectorAll("[data-brief-full]").forEach((btn) => btn.addEventListener("click", async () => {
         try {
           const { text } = await api(`${briefEndpoint}?full=1`);
-          const download = await formDialog("Full brief", `<pre class="doc">${esc(text)}</pre>`, "Download Markdown");
+          const download = await formDialog("Full plan", `<pre class="doc">${esc(text)}</pre>`, "Download Markdown");
           if (download) downloadText(`${s.id}-brief.md`, text);
         } catch (e) {
           toast(e.message, true);
@@ -9894,7 +9911,7 @@ async function splitBugsAndCreate(params, button) {
   }
   let keepOne = false;
   const items = njEvidenceItems(params), starts = njBugEvidence(bugs, items);
-  const evidence = (i) => (items.length ? `<details class="fold bug-split-evidence"><summary class="linklike muted">Evidence: ${starts[i].length} of ${items.length}</summary>
+  const evidence = (i) => (items.length ? `<details class="fold bug-split-evidence"><summary class="muted">Evidence: ${starts[i].length} of ${items.length}</summary>
       ${items.map((it, j) => `<label class="check"><input type="checkbox" name="ev${i}_${j}" ${starts[i].includes(j) ? "checked" : ""}><span>${esc(it.name)}</span></label>`).join("")}</details>` : "");
   const rows = bugs.map((b, i) => `<div class="bug-split-row"><label class="check"><input type="checkbox" name="on${i}" checked><span class="sr-only">Create a job for this bug</span></label>
     <input type="text" name="s${i}" value="${esc(b.summary)}" maxlength="200" aria-label="Bug ${i + 1}">
@@ -12280,7 +12297,7 @@ pages.packages = async () => {
     return `<div class="item package-row" data-pkg-id="${esc(p.id)}"><div class="main-col">
       <div class="title">${esc(p.name)} ${eco(p)}${p.version ? ` <span class="muted mono">${esc(p.version)}</span>` : ""}${p.feature && featureName(p.feature) ? ` <span class="pill idle">${esc(featureName(p.feature))}</span>` : ""}</div>
       <div class="meta package-meta">${esc(summary)}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">Link ↗</a>` : ""}</div>
-      ${detail.length ? `<details class="task-detail"><summary class="linklike muted">${extraWhy ? "Why" : "Notes"}</summary><div class="meta">${detail.map(esc).join(" · ")}</div></details>` : ""}</div>
+      ${detail.length ? `<details class="task-detail"><summary class="muted">${extraWhy ? "Why" : "Notes"}</summary><div class="meta">${detail.map(esc).join(" · ")}</div></details>` : ""}</div>
       <div class="side">${owner ? actions : ""}</div></div>`;
   };
   const menu = (p, extra = []) => moreMenu([["Edit", `data-pkg="edit" data-id="${esc(p.id)}"`], ...extra,
@@ -13817,7 +13834,7 @@ pages.product = async (_, query) => {
           <span>A design or site to use as a reference</span>
           <form class="import-link-form row gap-8 mt-4" id="prd-link-form">
             <input type="url" id="prd-link-input" placeholder="https://" required aria-label="Reference link">
-            <button type="submit" class="btn small primary icon-only" id="prd-link-submit" aria-label="Add reference link" title="Add reference link"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="submit" class="btn small primary" id="prd-link-submit"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add link</button>
           </form>
         </div>
         <div class="import-option import-option-apps" id="prd-apps-section">
@@ -15207,7 +15224,7 @@ function extraCommandsHtml(commands) {
   }).join("");
   return `<section class="card" id="extra-commands"><div class="card-h"><h2>Extra test commands <span class="count">${commands.length}</span></h2>
       <div class="row gap-8"><button type="button" class="btn small ghost" id="commands-recheck" title="Look again at Docker, files and tools these need">Check again</button>
-      ${owner ? `<button type="button" class="btn small ghost icon-only" id="command-add" aria-label="Add command" title="Add command"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button>` : ""}</div></div>
+      ${owner ? `<button type="button" class="btn small ghost" id="command-add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add command</button>` : ""}</div></div>
     ${commands.length ? `<div class="list">${rows}</div>`
       : `<div class="card-b stack"><p class="muted">Optional extra checks to run after main tests or on demand.</p></div>`}</section>`;
 }
@@ -16080,7 +16097,7 @@ pages.git = async (_, query) => {
           detail.innerHTML = `<div class="sc-option">
             <div><strong>${esc(o.label)}</strong> <span class="muted">${esc(o.tagline)}</span></div>
             <div><h3>${here ? "How it was set up" : g.origin ? "Steps to switch" : "Steps"}</h3><ol>${o.steps.map(t => `<li>${rich(t)}</li>`).join("")}</ol></div>
-            <details class="fold"><summary class="linklike muted">Pros &amp; trade-offs</summary>
+            <details class="fold"><summary class="muted">Pros &amp; trade-offs</summary>
               <div class="sc-cols mt-8"><div><h3>Good at</h3><ul>${o.good.map(t => `<li>${rich(t)}</li>`).join("")}</ul></div>
                 <div><h3>Watch out for</h3><ul>${o.watch.map(t => `<li>${rich(t)}</li>`).join("")}</ul></div></div>
             </details>
@@ -17997,7 +18014,7 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
   }
   const html = `<div class="link-picker field"><span>${esc(label)} <span class="muted">(optional)</span></span>
     <div class="row"><select class="lp-provider" aria-label="App">${providers.map((p) => `<option value="${esc(p.id)}" data-search="${p.searchable}">${esc(p.name)}</option>`).join("")}</select>
-      <input type="text" class="lp-input" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:160px"><button type="button" class="btn small icon-only lp-add" aria-label="Add link" title="Add link"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+      <input type="text" class="lp-input" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:160px"><button type="button" class="btn small lp-add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add link</button></div>
     <div class="row justify-between align-center mt-8 t-secondary">
       <span class="muted">Connected apps: ${providers.map((p) => esc(p.name)).join(", ")}</span>
       <a href="#/connections" class="linklike">Connect more apps ↗</a>
@@ -18769,7 +18786,7 @@ pages.activity = async () => {
       ${earlier.length ? `<section class="card"><div class="card-h"><h2>Earlier runs</h2><span class="count">${earlier.length}</span></div>
         <div class="list" id="earlier-runs">${earlier.map((r, n) => n < 10 ? earlierRow(r) : earlierRow(r).replace("<a ", "<a hidden ")).join("")}</div>
         ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}
-      <details class="fold mt-16" id="execution-measures"><summary class="linklike muted">How jobs are running</summary><div class="card card-b mt-8" id="execution-measures-body"><span class="muted">Loading…</span></div></details>`,
+      <details class="fold mt-16" id="execution-measures"><summary class="muted">How jobs are running</summary><div class="card card-b mt-8" id="execution-measures-body"><span class="muted">Loading…</span></div></details>`,
     after: () => {
       $("#execution-measures")?.addEventListener("toggle", async (e) => {
         if (!e.target.open || e.target.dataset.loaded) return;
@@ -21362,7 +21379,6 @@ function renderRunPlanReviewHtml(r, jobData) {
   const briefDoc = docs.find((d) => d?.name === "brief.md" || (d?.title && d.title.toLowerCase() === "brief")) || {
     text: job.plan?.summary || job.description || job.prompt || "",
   };
-  const shownBriefItems = planBriefItems(briefDoc.text, job.plan || {}).slice(0, 2);
   const tasks = Array.isArray(job.plan?.tasks) ? job.plan.tasks : [];
   const next = s.state?.next || null;
   const nextAction = next?.action || "";
@@ -21374,10 +21390,11 @@ function renderRunPlanReviewHtml(r, jobData) {
   const canSplinter = storyCount >= 2 && ["planned", "human-needed"].includes(s.status);
   const splitInstead = Boolean(size.too_large && canSplinter);
   const sizeLine = [tasks.length ? plural(tasks.length, "task") : "", size.files ? plural(size.files, "file") : "", size.too_large ? "" : (size.label || "")].filter(Boolean).join(" · ");
+  const overviewHtml = planOverviewHtml(briefDoc.text, job);
   const briefHtml = `<div class="card-b plan-summary">
-    ${shownBriefItems.length ? `<ul class="assumptions plan-brief-items">${shownBriefItems.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+    ${overviewHtml}
     <div class="row wrap gap-8 align-center">
-      <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">Full brief</button>
+      <button type="button" class="btn small ghost" data-run-brief-full="${esc(s.id)}">View full plan</button>
       <a class="btn small ghost" href="#/jobs/${encodeURIComponent(s.id)}">Open job</a>
       ${sizeLine ? `<span class="muted t-secondary">${esc(sizeLine)}</span>` : ""}
     </div>
@@ -21419,7 +21436,7 @@ function renderRunPlanReviewHtml(r, jobData) {
           </div>
         </form>
       </div>
-      ${shownBriefItems.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Plan brief${tasks.length ? ` <span class="count">${plural(tasks.length, "task")}</span>` : ""}</h2></summary>${briefHtml}</details>` : ""}
+      ${overviewHtml ? `<details class="fold plan-notes"><summary class="card-h"><h2>Plan brief${tasks.length ? ` <span class="count">${plural(tasks.length, "task")}</span>` : ""}</h2></summary>${briefHtml}</details>` : ""}
     </section>`;
   }
 
@@ -21441,7 +21458,7 @@ function renderRunPlanReviewHtml(r, jobData) {
     </section>`;
   }
 
-  if (RUN_PLAN_ACTIONS.has(r.action) && shownBriefItems.length) {
+  if (RUN_PLAN_ACTIONS.has(r.action) && overviewHtml) {
     const toneClass = s.state?.tone === "done" ? "done" : s.state?.tone === "failed" ? "failed" : s.state?.tone === "attention" ? "attention" : "neutral";
     return `<section class="card mb-16 plan-review" id="run-plan-card">
       <div class="card-h"><h2>Plan brief</h2><span class="pill ${toneClass}">${esc(s.state?.label || s.status || "Planned")}</span></div>
@@ -21458,7 +21475,7 @@ function wireRunPlanReview(container) {
     if (!jobId) return;
     try {
       const { text } = await api(`jobs/${encodeURIComponent(jobId)}/brief?full=1`);
-      const download = await formDialog("Full brief", `<pre class="doc">${esc(text)}</pre>`, "Download Markdown");
+      const download = await formDialog("Full plan", `<pre class="doc">${esc(text)}</pre>`, "Download Markdown");
       if (download) downloadText(`${jobId}-brief.md`, text);
     } catch (e) {
       toast(e.message, true);

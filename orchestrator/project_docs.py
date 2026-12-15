@@ -129,6 +129,7 @@ def job_doc(job: dict[str, Any], review: str = "", changed_files: list[str] | No
     out.append(_section("Assumptions the AI made", _bullets(plan.get("assumptions") or [])))
     out.append(_section("Constraints", _bullets(plan.get("constraints") or [])))
     out.append(_section("Risks", _bullets(plan.get("risks") or [])))
+    out.append(_section("Known limitations", _bullets(plan.get("limitations") or [])))
 
     decisions = []
     for h in job.get("clarification_history") or []:

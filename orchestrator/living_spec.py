@@ -9,7 +9,6 @@ decomposition (`ready_story` for Pass B task planning, `deferred` for backlog).
 """
 from __future__ import annotations
 
-from ast import literal_eval
 from datetime import datetime
 import json
 import copy
@@ -17,7 +16,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics, prd, private_files, reuse_brief
+from orchestrator import analytics, plan_notes, prd, private_files, reuse_brief
 
 PROVENANCE_VALUES = ("explicit", "code_derived", "inferred")
 DEPTH_LEVELS = ("sparse", "partial", "detailed")
@@ -59,6 +58,8 @@ def normalize_item(
         reason = _clean_text(raw.get("reason") or raw.get("rationale"), 300)
         if reason:
             out["reason"] = reason
+        if summary := _clean_text(raw.get("summary"), 300):
+            out["summary"] = summary
         if REQUIREMENT_ID.match(str(raw.get("id") or "")):
             out["id"] = str(raw["id"])
         return out
@@ -1009,6 +1010,7 @@ def normalize(
         "acceptance_criteria": ac_items,
         "constraints": constraints,
         "non_goals": non_goals,
+        "limitations": _normalize_items(data.get("limitations"), default_provenance="code_derived", default_source="repository"),
         "assumptions": assumptions,
         "open_questions": open_questions,
         "decisions": decisions,
@@ -1400,6 +1402,9 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
         lines.append("\n**Non-Goals (MUST NOT be built):**")
         for ng in unsaid:
             lines.append(f"- [{ng['provenance']}] {ng['text']}")
+    if unsaid := [n for n in spec.get("limitations") or [] if not said(n.get("text"))]:
+        lines.append("\n**Known Limitations (what this job cannot achieve or prove):**")
+        lines.extend(f"- {n['text']}" for n in unsaid)
     if unsaid := [a for a in spec.get("assumptions") or [] if not said(a.get("text"))]:
         lines.append("\n**Resolved Assumptions & Defaults:**")
         for a in unsaid:
@@ -1419,108 +1424,6 @@ def pass_b_context(spec: dict[str, Any], risk_result: dict[str, Any], stated: st
         for d in spec["deferred"]:
             lines.append(f"- {d}")
     return "\n".join(lines) + "\n"
-
-
-def _note_key(text: str) -> str:
-    return " ".join(text.split()).casefold()
-
-
-def _note_with_reason(note: dict[str, str]) -> str:
-    text, reason = note["text"], note.get("reason", "")
-    return f"{text} ({reason})" if reason and reason not in text else text
-
-
-_LOW_RISK_REASON = r"High-confidence, low-risk convention|Low-impact, reversible default after repo check|Low-impact, reversible choice for '.+'"
-
-
-def _plan_note_items(*sources: Any) -> list[dict[str, str]]:
-    items: list[dict[str, str]] = []
-    for source in sources:
-        entries = source if isinstance(source, list) else [source]
-        for raw in entries:
-            if isinstance(raw, str):
-                text = raw.strip()
-                # Older plans stored an assumption or constraint as Python's dictionary representation.
-                if len(text) <= 4096 and text.startswith(("{'text':", '{"text":')):
-                    try:
-                        raw = literal_eval(text)
-                    except (SyntaxError, ValueError, RecursionError):
-                        pass
-            if isinstance(raw, dict):
-                text = raw.get("text") or raw.get("description") or raw.get("title")
-                reason = raw.get("reason") or raw.get("rationale")
-                level = raw.get("severity") or raw.get("level") or raw.get("impact")
-                note = {"reason": reason.strip()} if isinstance(reason, str) and reason.strip() else {}
-                if isinstance(level, str) and level.lower() in {"high", "medium", "low"}:
-                    note["level"] = level.lower()
-            elif isinstance(raw, str):
-                text, note = raw, {}
-                # Some shared jobs only carry the older, flattened assumption list.
-                match = re.fullmatch(rf"(.+) \(({_LOW_RISK_REASON})\)", text)
-                if match:
-                    text, reason = match.groups()
-                    note["reason"] = reason
-            else:
-                continue
-            if "reason" in note and re.fullmatch(_LOW_RISK_REASON, note["reason"]):
-                note.setdefault("level", "low")
-            if isinstance(text, str) and text.strip():
-                items.append({"text": text.strip(), **note})
-    aliases = {_note_key(_note_with_reason(note)): _note_key(note["text"])
-               for note in items if note.get("reason")}
-    unique: dict[str, dict[str, str]] = {}
-    for note in items:
-        key = _note_key(note["text"])
-        canonical = aliases.get(key, key)
-        if canonical == key:
-            unique.setdefault(key, {}).update(note)
-        else:
-            unique.setdefault(canonical, {})
-    return [note for note in unique.values() if note]
-
-
-def plan_notes(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """Readable, deduplicated job notes ordered by the recorded risk level."""
-    plan, spec, risk = (value if isinstance(value, dict) else {}
-                        for value in (job.get("plan"), job.get("spec"), job.get("risk_assessment")))
-    assumptions = {_note_key(note["text"]): note
-                   for note in _plan_note_items(plan.get("assumptions"), spec.get("assumptions"))}
-    priorities: dict[str, list[dict[str, str]]] = {key: [] for key in ("high", "medium", "low", "unrated")}
-    for note in _plan_note_items(plan.get("risks")):
-        priorities[note.pop("level", "unrated")].append(note)
-    for decision in risk.get("decisions") or spec.get("decisions") or plan.get("decisions") or []:
-        if not isinstance(decision, dict):
-            continue
-        question = str(decision.get("question") or "").strip()
-        default = str(decision.get("proposed_default") or "").strip()
-        level = decision.get("impact")
-        if decision.get("reversibility") == "costly":
-            level = "high"
-        if decision.get("action") == "clarify":
-            note = {"text": question, **({"reason": f"Proposed default: {default}"} if default else {})}
-        else:
-            note = assumptions.pop(_note_key(default), {"text": default or question})
-        if note["text"]:
-            priorities[level if level in ("high", "medium", "low") else "unrated"].append(note)
-    unranked = []
-    for note in assumptions.values():
-        level = note.pop("level", "")
-        if level:
-            priorities[level].append(note)
-        else:
-            unranked.append(note)
-
-    ordered = [(f"{level.capitalize()} risk" if level != "unrated" else "Unrated risks", notes)
-               for level, notes in priorities.items()]
-    seen: set[str] = set()
-    for _, notes in ordered:
-        notes[:] = [note for key, note in {_note_key(note["text"]): note for note in notes}.items() if key not in seen]
-        seen.update(_note_key(note["text"]) for note in notes)
-    ordered.extend([
-        ("Assumptions", [note for note in unranked if _note_key(note["text"]) not in seen]),
-        ("Constraints", _plan_note_items(plan.get("constraints"), spec.get("constraints"))),
-    ])
-    return [{"label": label, "items": notes} for label, notes in ordered if notes]
 
 
 _ABSENT_RE = re.compile(
@@ -1552,11 +1455,11 @@ def supersede_assumptions(newer: Any, older: Any) -> tuple[list[Any], list[str]]
     (a file it found, a tool it ran); an assumption carried over from before that says the opposite is out of date, and
     keeping both leaves the plan arguing with itself."""
     entries = older if isinstance(older, list) else ([older] if older else [])
-    current = [n["text"] for n in _plan_note_items(newer)]
+    current = [n["text"] for n in plan_notes.read(newer)]
     kept: list[Any] = []
     left_out: list[str] = []
     for raw in entries:
-        notes = _plan_note_items(raw)
+        notes = plan_notes.read(raw)
         text = notes[0]["text"] if notes else ""
         if text and any(_contradicts(c, text) for c in current):
             left_out.append(text)
@@ -1572,9 +1475,7 @@ def merge_spec_into_plan(plan: dict[str, Any], spec: dict[str, Any], risk_result
         plan["superseded_assumptions"] = superseded
     else:
         plan.pop("superseded_assumptions", None)
-    for field in ("assumptions", "constraints"):
-        if notes := _plan_note_items(plan.get(field), spec_assumptions if field == "assumptions" else spec.get(field)):
-            plan[field] = [_note_with_reason(note) if field == "assumptions" else note["text"] for note in notes]
+    plan_notes.normalize(plan, {"assumptions": spec_assumptions, "limitations": spec.get("limitations"), "constraints": spec.get("constraints")})
 
     existing_deferred = [str(d).strip() for d in (plan.get("deferred") or []) if str(d).strip()]
     d_lower = {d.lower() for d in existing_deferred}
@@ -1650,6 +1551,7 @@ def to_markdown(spec: dict[str, Any], risk_result: dict[str, Any] | None = None)
     section("Acceptance Criteria", spec.get("acceptance_criteria") or [])
     section("Constraints", spec.get("constraints") or [])
     section("Non-Goals", spec.get("non_goals") or [])
+    section("Known Limitations", spec.get("limitations") or [])
     section("Assumptions", spec.get("assumptions") or [])
 
     if spec.get("conflicts"):

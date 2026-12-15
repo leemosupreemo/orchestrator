@@ -16,6 +16,7 @@ Return only this JSON (no prose around it):
 ```json
 {
   "summary": "One sentence: what will change and where.",
+  "overview": {"objective": "What this job does for the person, in one plain sentence", "done_when": "What must hold before it counts as done, in one plain sentence"},
   "assumptions": ["How a vague part of the request was read"],
   "likely_files": ["path/in/repo"],
   "acceptance_criteria": ["Observable result"],
@@ -26,3 +27,5 @@ Return only this JSON (no prose around it):
   "test_cases": []
 }
 ```
+
+`overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks.

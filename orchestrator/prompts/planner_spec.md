@@ -32,6 +32,13 @@ For UI work (a design context with **UX defaults** follows), settle the experien
 - **Adaptive Single-Pass Collapse (`"pass": "combined"`)**: When the request fits in **one single vertical slice** (`stories` has 1 story, `deferred` is empty, at most 3 tasks) and has **no blocking ambiguity** (`clarification_needed` is empty), set `"pass": "combined"` and include `"summary"`, `"tasks"`, and `"test_cases"` directly in this response so the orchestrator can skip the separate Pass B LLM call.
 - **Two-Pass Epic / Gate Mode (`"pass": "spec"`)**: When the request spans multiple stories (`deferred` is non-empty) or requires human clarification (`clarification_needed` is non-empty), set `"pass": "spec"` and omit `"tasks"` so Pass B only plans the ready slice after the Intent Gate passes.
 - **Success Criteria & KPI / Guardrail Metrics**: Every feature MUST include `success_criteria` (either `"explicit"` from the request/PRD or `"inferred"` from the feature's context and expected outcome). When an analytics app is connected, tie `success_criteria` to a primary KPI and at least one guardrail / counter-KPI metric in `kpi_metrics` (e.g., error rate, latency, or abandonment counter-metric).
+- **Plan notes**: Each note has a plain `summary` for the person (under 15 words, no paths, commands, ids or error text) and a `text` with the exact commands, paths, test names and evidence the builder needs. Put each fact in one list only, once:
+  - `risks`: something that could go wrong and affect this job's outcome, with a `severity` judged by its impact on the job's objective. An existing test, a convention or "none" is not a risk.
+  - `assumptions`: something you could not confirm and the plan relies on.
+  - `constraints`: a rule the implementation must follow.
+  - `limitations`: an established limit on what this job can achieve or prove. It does not stop the job. Something that does stop it goes in `clarification_needed`.
+  When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Leave a list empty when it has nothing.
+- **Overview**: `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks. Keep task `title`s as plain.
 - **Prefer Reuse, Replacement, and Simplicity**: Before proposing a new helper, file, or abstraction, check the supplied existing code and reuse or extend it. If replacing an existing implementation, explicitly remove the superseded code instead of keeping both; choose the smallest, simplest change that satisfies the requirements.
 
 ### RESPONSE FORMAT (STRICT JSON)
@@ -42,6 +49,7 @@ Return a single JSON object matching this schema:
   "pass": "combined|spec",
   "title": "[Subsystem] Short Description",
   "summary": "High-level summary of the change and the product use case it serves",
+  "overview": {"objective": "What this job does for the person, in one plain sentence", "done_when": "What must hold before it counts as done, in one plain sentence"},
   "inferred_job_type": "feature|bug|design|coverage|quick",
   "intent": "What the user is trying to achieve",
   "expected_outcome": "What success looks like to the user",
@@ -77,13 +85,19 @@ Return a single JSON object matching this schema:
     {"text": "Observable, testable completion criterion", "provenance": "explicit|code_derived|inferred", "source": "..."}
   ],
   "constraints": [
-    {"text": "Technical, design, or scope restriction", "provenance": "explicit|code_derived|inferred", "source": "..."}
+    {"summary": "Plain, under 15 words", "text": "Technical, design, or scope restriction", "provenance": "explicit|code_derived|inferred", "source": "..."}
   ],
   "non_goals": [
     {"text": "What must not be built", "provenance": "explicit|code_derived|inferred", "source": "..."}
   ],
+  "limitations": [
+    {"summary": "Plain, under 15 words", "text": "What this job cannot achieve or prove, and why", "provenance": "code_derived", "source": "..."}
+  ],
+  "risks": [
+    {"summary": "Plain, under 15 words", "text": "What could go wrong, in full technical wording", "severity": "high|medium|low"}
+  ],
   "assumptions": [
-    {"text": "Inferred detail chosen as a default", "provenance": "inferred", "source": "agent_inference", "reason": "Why this default fits the codebase"}
+    {"summary": "Plain, under 15 words", "text": "Inferred detail chosen as a default", "provenance": "inferred", "source": "agent_inference", "reason": "Why this default fits the codebase"}
   ],
   "conflicts": [
     {"requirement_a": "...", "source_a": "...", "requirement_b": "...", "source_b": "...", "description": "How these explicit sources disagree"}

@@ -85,7 +85,7 @@ console.log(JSON.stringify({{
         self.assertNotIn("Keep this one", out["busy"])
         self.assertIn("Merge this one first", out["mergeFirst"])
         self.assertIn("Merge it first, then come back to this one", out["otherFirst"])
-        self.assertIn("<summary class=\"linklike muted\">Which files?</summary>", out["dup"])
+        self.assertIn("<summary class=\"muted\">Which files?</summary>", out["dup"])
         self.assertIn("+1 more", out["dup"])
         self.assertEqual(out["none"], "")
         self.assertIn('overlapHold ? ` disabled data-why="Wait for', app)

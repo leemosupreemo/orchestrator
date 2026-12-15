@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import job_runs, model_outcomes, plan_size, scope_level, slice_check
+from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -568,6 +568,10 @@ def normalize_plan_dict(
         plan["summary"] = default_summary
     if job_type == "coverage" and not plan.get("recommended_job_type"):
         plan["recommended_job_type"] = "test-audit"
+    plan = plan_notes.normalize(dict(plan))  # a copy: the raw answer is read again for its spec
+    overview = plan_notes.overview(plan.pop("overview", None))
+    if overview:
+        plan["overview"] = overview
     return plan
 
 
@@ -700,6 +704,7 @@ def build_feature_issue_body(plan: dict, verification: dict | None = None, yolo:
         "",
         "## Risks",
         *[f"- {x}" for x in _list_items(plan.get("risks"))],
+        *(["", "## Known limitations", *[f"- {x}" for x in _list_items(plan.get("limitations"))]] if plan.get("limitations") else []),
         "",
         "## Task Breakdown",
     ]
@@ -858,6 +863,9 @@ def fast_track_quick_plan(instructions: str, *, planner: str, allowed_models: li
     for key in ("likely_files", "acceptance_criteria", "assumptions", "test_cases"):
         if isinstance(found.get(key), list) and found[key]:
             fields[key] = found[key]
+    if overview := plan_notes.overview(found.get("overview")):
+        fields["overview"] = overview
+    plan_notes.normalize(fields)
     if str(found.get("summary") or "").strip():
         fields["plan_summary"] = str(found["summary"]).strip()
     return fields, used, [{"id": sid, "model": used}], ""

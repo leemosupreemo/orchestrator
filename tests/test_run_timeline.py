@@ -410,7 +410,7 @@ class PageTests(unittest.TestCase):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('<div id="run-plan-review"></div>', app[app.index("pages.run = async"):][:5000])
         self.assertIn("void refreshRunPlanReview(run);", app[app.index("pages.run = async"):][:5000])
-        plan_brief_src = app[app.index("function planBriefItems("):app.index("pages.job = async")]
+        plan_brief_src = app[app.index("function planOverview("):app.index("pages.job = async")]
         clarify_src = app[app.index("function clarificationThread("):app.index("\n// ", app.index("function clarificationThread("))]
         run_review_src = app[app.index("const RUN_PLAN_ACTIONS"):app.index("function wireRunPlanReview(")]
         script = f"""
@@ -464,7 +464,7 @@ process.stdout.write(JSON.stringify({{
         self.assertIn("Make Camelot Hills grass denser.", out["approveHtml"])
         self.assertIn("Increase coverage.", out["approveHtml"])
         self.assertNotIn("Camelot Hills only.", out["approveHtml"])  # capped to 2 brief bullets
-        self.assertIn("Full brief", out["approveHtml"])
+        self.assertIn("View full plan", out["approveHtml"])
         self.assertIn("Tasks <span class=\"count\">2</span>", out["approveHtml"])
         self.assertIn("Architect review", out["archHtml"])
         self.assertIn("Accept suggestions", out["archHtml"])
