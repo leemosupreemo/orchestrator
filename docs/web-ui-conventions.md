@@ -73,10 +73,11 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 - **The roadmap follows the scope** (`FeaturePlan.renderRoadmap`): it appears only for a product planned as milestones, above the Epics section. Now and Next show in full (progress, criteria, blockers, decisions, one **Next:** line); Later is one line each, so nothing far off is planned in detail early. The computer works out what is blocked and what to do next (`milestones.annotate`); the page never decides. Its buttons are small and secondary, since the page's one primary action belongs to the plan.
 
 - **Verification reads in one card** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`): **Verified**,
-  **Checking**, **Tests failed**, **Verification incomplete / blocked / outdated** or **Decision needed**. It says what was verified,
-  what remains uncertain (**What remains**: a row per requirement, `requirement_status.py`) and what to do next. It has no recovery button: the hero has the one button, chosen in `next_step.py` from the job's state and its evidence. A blocked requirement can be waived there, with a reason.
+  **Checking**, **Tests failed**, **Verification incomplete / blocked / outdated** or **Decision needed**. With work left it is
+  **Not started**, never incomplete or failed; while a plan waits it is one folded line. It answers one question, whether the work met its requirements: a line per outcome
+  (`requirement_status.outcomes`) with its status, and the reason when it failed or is blocked. Its acceptance criteria and evidence open inside it, and an outcome passes only when all of them do. It has no recovery button and doesn't say what to do: the hero has the one button, chosen in `next_step.py` from the job's state and its evidence. A blocked requirement can be waived there, with a reason.
   It is a view over the job's existing states and the completion gate, never a second state system, and the page decides nothing:
-  it says Verified only when the gate has no gaps. Test names, commands, skips, evidence and logs sit behind **Technical details**.
+  it says Verified only when the gate has no gaps. Test names, commands, skips, evidence and logs sit behind **Test results and evidence**.
   What the AI built and what was verified are different facts: the Parts card never says Complete against it.
 - A decision shows what it decides. While a plan waits for approval (or to start), it sits right under the job's
   hero as "The plan to approve": summary, assumptions and risks, and each task with what "done" means and the files it

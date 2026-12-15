@@ -8263,50 +8263,51 @@ function architectLineHtml(o) {
 }
 // ---- end job page links
 
-// The job's verification in one card (verification_status.py): what was verified, what remains uncertain and what to do
-// next, under one of Verified, Checking, Tests failed, Verification incomplete / blocked / outdated or Decision needed.
-// Test names, commands, skips and raw reasons sit behind "Technical details".
-// What is left of a job, one row per requirement (requirement_status.py works out each status; the page only words it).
+// Whether the finished work met its requirements (verification_status.py), one line per outcome the job was asked for
+// (requirement_status.outcomes). The conditions under an outcome, the evidence, test names and raw reasons open on request.
+// It reports: the one next step is the hero's. Nothing is called failed or incomplete before there was something to check.
 const REQUIREMENT_STATUS = {
-  failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Work remains", "neutral"],
-  unverified: ["Unverified", "attention"], waived: ["Waived", "neutral"], verified: ["Verified", "done"],
+  failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Pending", "neutral"],
+  unverified: ["Not checked yet", "neutral"], waived: ["Waived", "neutral"], verified: ["Passed", "done"],
 };
-function requirementsLeftHtml(rows, jobId = "", retryHelps = null) {
-  if (!Array.isArray(rows) || !rows.length) return "";
-  // Grouped by status, in the order given (what needs attention first). What stands between the job and done is spelled out at once.
-  const groups = [...new Set(rows.map((r) => r.status))].map((status) => {
-    const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"];
-    const items = rows.filter((r) => r.status === status);
-    return `<details class="fold requirement-group" data-requirement-status="${esc(status)}"${["failed", "blocked", "unverified"].includes(status) ? " open" : ""}>
-      <summary><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(plural(items.length, "requirement"))}</span></summary>
-      ${status === "unverified" && typeof retryHelps === "boolean" ? `<p class="muted t-secondary">${retryHelps ? "Retrying verification checks these again." : "Retrying alone won't settle these: something has to change first."}</p>` : ""}
-      <ul class="assumptions">${items.map((r) => `<li>${esc(r.text)}${r.why ? `<div class="muted t-secondary">${esc(r.why)}</div>` : ""}${!jobId || !r.id ? ""
-        : r.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", r.id, "Waive, with a reason…")}</div>`
-        : r.status === "waived" ? `<div>${outcomeButton(jobId, "waive", r.id, "Undo", { undo: true })}</div>` : ""}</li>`).join("")}</ul></details>`;
+function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
+  const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
+  return (outcomes || []).map((o) => {
+    const conditions = o.conditions || [];
+    const reason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
+    return `<details class="fold requirement-group" data-requirement-status="${esc(o.status)}"${openBlocked && o.status === "blocked" ? " open" : ""}>
+      <summary>${pill(o.status)} <span>${esc(o.label)}${reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : ""}</span></summary>
+      <ul class="assumptions">${conditions.map((c) => `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${esc(c.text)}${
+        c.why && c.why !== reason ? `<div class="muted t-secondary">${esc(c.why)}</div>` : ""}${
+        c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
+        : c.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", c.id, "Waive, with a reason…")}</div>`
+        : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}</li>`).join("")}</ul></details>`;
   }).join("");
-  const verified = rows.filter((r) => r.status === "verified").length;
-  const settled = rows.every((r) => ["verified", "waived"].includes(r.status));
-  return `<div class="stack gap-4"><div class="row wrap gap-8"><strong>${settled ? "Requirements" : "What remains"}</strong><span class="muted">${verified} of ${esc(plural(rows.length, "requirement"))} verified</span></div>${groups}</div>`;
 }
 
 function verificationStatusHtml(v, jobId = "") {
   if (!v || !v.state) return "";
-  const tone = { verified: "done", checking: "working", failed: "failed" }[v.state] || "attention";
-  const details = (v.details || []).filter(Boolean);
-  const tally = v.tally ? `<p class="row wrap gap-16"><span>Passed <strong>${esc(v.tally.passed)}</strong></span><span>Failed <strong>${esc(v.tally.failed)}</strong></span><span>Blocked <strong>${esc(v.tally.blocked)}</strong></span></p>`
-    : v.counts ? `<p class="muted">${esc(v.counts)}</p>` : "";
-  const verified = (v.verified || []).length ? `<p><span class="muted">Verified:</span> ${v.verified.map(esc).join(", ")}</p>` : "";
-  const uncertain = (v.uncertain || []).length
-    ? `<ul class="assumptions">${v.uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : "";
-  const next = v.next ? `<p>${v.automatic ? "" : `<span class="muted">${v.state === "verified" ? "Next" : "What\u2019s left"}:</span> `}${esc(v.next)}</p>` : "";
-  return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
-    <div class="card-b stack">
-      <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
-      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements, jobId, v.retry_helps)}${next}
-      ${details.length ? `<details class="fold"><summary class="muted">Technical details</summary>
-        <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
-    </div>
-  </section>`;
+  const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
+  // A computer on an older version sends the conditions ungrouped.
+  const outcomes = v.outcomes || (v.requirements || []).map((r) => ({ label: r.text, status: r.status, conditions: [r] }));
+  const list = `<div class="stack gap-4">${outcomesHtml(outcomes, jobId, { openBlocked: v.state === "decision" })}</div>`;
+  const card = (body) => `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
+    <div class="card-b stack">${body}</div></section>`;
+  if (v.state === "planned") return card(`<details class="fold"><summary><strong>Verification</strong> <span class="muted">${esc(plural(outcomes.length, "requirement"))} to check when it's built</span></summary>${list}</details>`);
+  const counted = outcomes.filter((o) => o.status !== "waived");
+  const passed = counted.filter((o) => o.status === "verified").length;
+  const pending = v.state === "pending";
+  const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
+  const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])].filter((d, i, all) => d && all.indexOf(d) === i);
+  const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
+  return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
+      counted.length && !(pending && !passed) ? `<span class="muted">${passed} of ${counted.length} passed</span>` : ""}</div>
+    <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
+    ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
+    ${list}
+    ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
+    ${details.length || v.counts ? `<details class="fold"><summary class="muted">Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
+      <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {

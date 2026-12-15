@@ -593,6 +593,8 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 }
 
 .requirement-group > summary { cursor: pointer; padding: 4px 0; }
+.requirement-group { overflow-wrap: anywhere; }
+.requirement-reason { display: block; }
 .requirement-group > .assumptions { margin: 4px 0 8px; }
 .list { display: flex; flex-direction: column; }
 .item {

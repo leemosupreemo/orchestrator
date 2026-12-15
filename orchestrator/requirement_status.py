@@ -9,10 +9,12 @@ Each row is {"id", "text", "status", "why"}. Worked out when read, from what the
     not_implemented  work on it remains
     waived           set aside on purpose, with the reason
 
-Only the job's own requirements are listed. `why` is empty when the status says it all; an unverified one always has it.
+Only the job's own requirements are listed. A verified one carries its `evidence`. `outcomes` groups them for the page. `why` is empty when the status says it all; an unverified one always has it.
 """
 from __future__ import annotations
 
+import math
+import re
 from typing import Any, Callable
 
 VERIFIED, FAILED, BLOCKED, UNVERIFIED, NOT_IMPLEMENTED, WAIVED = (
@@ -32,6 +34,73 @@ def rows(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | None] | 
 
 def counts(found: list[dict[str, str]]) -> dict[str, int]:
     return {status: sum(1 for r in found if r["status"] == status) for status in ORDER}
+
+
+def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """`found` as a person reads it: one entry per requirement of the job, with its acceptance criteria inside, as
+    {id, label, status, conditions}. Only a view: every row is in exactly one entry, and an entry is verified only when all its
+    rows are (a waived one aside). The completion gate judges the rows and never this grouping."""
+    requirements, criteria = _stated(job)
+    parents = {rid: text for rid, text, _ in requirements.values()}
+    by_id = {rid: summary for rid, _, summary in requirements.values()}
+    groups: dict[str, list[dict[str, str]]] = {}
+    for row in found:  # the requirements themselves first, so a criterion joins the entry of its own
+        if row["id"] in by_id:
+            groups.setdefault(row["id"], []).append(row)
+    for row in found:
+        if row["id"] in by_id:
+            continue
+        stated = criteria.get(_key(row["text"]), "")
+        parent = stated if stated in by_id else _closest(row["text"], parents, {k: len(v) for k, v in groups.items()})
+        groups.setdefault(parent or f"criterion:{row['id'] or row['text']}", []).append(row)
+    out = []
+    for key, rows_ in groups.items():
+        counted = [r["status"] for r in rows_ if r["status"] != WAIVED]
+        out.append({"id": key if key in by_id else rows_[0]["id"], "label": by_id.get(key) or _short(parents.get(key) or rows_[0]["text"]),
+                    "status": min(counted, key=ORDER.index) if counted else WAIVED, "conditions": rows_})
+    return sorted(out, key=lambda o: ORDER.index(o["status"]))
+
+
+def _key(text: Any) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
+def _stated(job: dict[str, Any]) -> tuple[dict[str, tuple[str, str, str]], dict[str, str]]:
+    """The job's requirements, {wording in lower case: (id, wording, plain summary)}, and the requirement each criterion says it belongs to."""
+    requirements: dict[str, tuple[str, str, str]] = {}
+    criteria: dict[str, str] = {}
+    for source in (job.get("spec"), job.get("intent_baseline")):
+        if not isinstance(source, dict):
+            continue
+        for item in [*(source.get("functional_requirements") or []), *(source.get("requirements") or [])]:
+            if isinstance(item, dict) and item.get("id") and item.get("text"):
+                requirements.setdefault(_key(item["text"]), (str(item["id"]), str(item["text"]), " ".join(str(item.get("summary") or "").split())))
+        for item in source.get("acceptance_criteria") or []:
+            if isinstance(item, dict) and item.get("requirement_id"):
+                criteria.setdefault(_key(item.get("text")), str(item["requirement_id"]))
+    return requirements, criteria
+
+
+def _closest(text: str, requirements: dict[str, str], sizes: dict[str, int]) -> str:
+    """The requirement a criterion that names none is about, by the distinctive words they share, two at least ("" when none is). Between two
+    as good as each other, the one with less under it."""
+    from orchestrator.job_overlap import words
+    if len(requirements) < 2:
+        return next(iter(requirements), "")
+    said = {rid: words(wording) for rid, wording in requirements.items()}
+    weight = {w: math.log(len(said) / sum(w in other for other in said.values())) + 0.1 for wording in said.values() for w in wording}
+    mine = words(text)
+    scores = {rid: sum(weight[w] for w in wording & mine) / math.sqrt(sum(weight[w] for w in wording) or 1) for rid, wording in said.items()}
+    telling = {rid: score for rid, score in scores.items() if sum(weight[w] > 0.1 for w in said[rid] & mine) >= 2}
+    return min((rid for rid, score in telling.items() if score >= 0.9 * max(telling.values())), key=lambda rid: (sizes.get(rid, 0), -scores[rid]), default="")
+
+
+def _short(text: str, limit: int = 90) -> str:
+    """A requirement's wording as a heading, for one planned without a plain summary: its opening statement. The whole of it
+    is always among the conditions."""
+    plain = " ".join(re.sub(r"\s*\([^()]*\)", "", text).split()) or text
+    plain = re.split(r"(?:[:;]|(?<=\w)[.!?])\s", plain, maxsplit=1)[0].rstrip(".:; ")
+    return plain if len(plain) <= limit else plain[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "…"
 
 
 def _row(rid: str, text: str, status: str, why: str = "") -> dict[str, str]:
@@ -58,7 +127,7 @@ def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[s
         rec = record_for(req)
         status = str((rec or {}).get("status") or "").lower()
         if rec and not stale and not tests_failed and not acceptance.record_gap(req, rec, job, mandatory, head):
-            found.append(_row(rid, text, VERIFIED))
+            found.append({**_row(rid, text, VERIFIED), "evidence": " ".join(str(rec.get("evidence") or "").split())})
         elif rid in waits:
             found.append(_row(rid, text, BLOCKED, waits[rid]))
         elif status in ("blocked", "missing_assets"):

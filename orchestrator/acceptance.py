@@ -391,8 +391,8 @@ def missing_completion_evidence(
     if root is not None:
         try:
             from orchestrator import quality_gate
-            if quality_gate.completion_blocked(root, job):
-                return ["Engineering quality gate is holding completion."]
+            if held := quality_gate.hold_reason(root, job):
+                return [held]
         except Exception:
             pass
 
@@ -440,8 +440,10 @@ def missing_completion_evidence(
     if why_stale := evidence_stale(job, mandatory, head):
         return [f"Verification is stale ({why_stale})."]
 
-    if str(job.get("test_status") or "").lower() == "failed" or (job.get("_test_execution") or {}).get("empty_tests"):
-        return ["Required tests failed or executed zero tests."]
+    if (job.get("_test_execution") or {}).get("empty_tests"):
+        return ["The test command ran, but no tests were executed."]
+    if str(job.get("test_status") or "").lower() == "failed":
+        return ["Required tests failed."]
     tv = job.get("test_validation") if isinstance(job.get("test_validation"), dict) else None
     if tv is not None and tv.get("passed") is False:
         return [f"Required test validation did not pass ({tv.get('kind') or 'failed'})."]

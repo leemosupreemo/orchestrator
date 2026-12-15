@@ -18,12 +18,14 @@ from typing import Any, Callable
 LOG = logging.getLogger(__name__)
 
 COMPLETE, VERIFYING, INCOMPLETE, DECISION = "verified", "checking", "incomplete", "decision"
+PENDING, PLANNED = "pending", "planned"  # nothing to judge yet: work remains, or hasn't started. Neither is a verdict
 FAILED, BLOCKED, OUTDATED = "failed", "blocked", "outdated"
 HEADLINES = {COMPLETE: "Verified", VERIFYING: "Checking", INCOMPLETE: "Verification incomplete", DECISION: "Decision needed",
-             FAILED: "Tests failed", BLOCKED: "Verification blocked", OUTDATED: "Verification outdated"}
+             PENDING: "Not started", PLANNED: "Not started", FAILED: "Tests failed", BLOCKED: "Verification blocked", OUTDATED: "Verification outdated"}
 # Jobs in these states have nothing to verify yet, or are finished and gone: say nothing.
 QUIET = ("planned", "planning", "designing", "backlog", "decomposed", "scheduled", "discarded", "draft")
 BUILDING = ("executing", "running", "in-progress", "debugging")
+WHEN_BUILT = "Checks will run when the required work is finished."
 RETRY = {"action": "retry_verification", "label": "Retry verification"}  # reruns the checks only: nothing is rebuilt or re-planned
 
 
@@ -77,6 +79,10 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
     (the raw gaps stay in the details)."""
     first = gaps[0]
     low = first.lower()
+    if low.startswith("the engineering quality check"):  # quality_gate.hold_reason already says it for a person
+        return (INCOMPLETE, first, "Retry verification.")
+    if "no tests were executed" in low:  # nothing was shown to be wrong, or right
+        return (INCOMPLETE, first, "Fix the test command or add the missing tests, then verification runs again.")
     if "test cases do not account" in low or "regression test case" in low:
         return (INCOMPLETE, "Some requirements have no test case that proves them.", "Add the missing test cases (Edit plan), then retry.")
     if acceptance_outdated(gaps) or "configuration can't be read" in low:
@@ -86,10 +92,10 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
         return (OUTDATED, "The code or requirements changed after they were last checked.", "Retry verification.")
     if "tests failed" in low or "test validation did not pass" in low or "did not pass" in low or "failed" in low:
         return (FAILED, "The tests found a problem with the implementation.", "Fix what failed, then verification runs again.")
+    if "requested changes" in low:
+        return (INCOMPLETE, "The review asked for changes or found requirements not met.", "Retry verification.")
     if "review" in low:
-        return (INCOMPLETE, "The review did not finish or found requirements not met.", "Retry verification.")
-    if "quality gate" in low:
-        return (INCOMPLETE, "The engineering quality check hasn't passed for this work yet.", "Retry verification.")
+        return (INCOMPLETE, "The review didn't finish, so its checks prove nothing yet.", "Retry verification.")
     n = len(gaps)
     return (INCOMPLETE, f"{_plural(unproven or n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
             "Retry verification.")
@@ -98,16 +104,17 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
 def _retry_helps(job: dict[str, Any], state: str, action: dict[str, Any] | None, gaps: list[str]) -> bool | None:
     """Whether checking again can settle the unverified requirements: True when that is what is offered, False when something has
     to change first, None when neither can be said."""
-    if state == FAILED or str(job.get("test_status") or "").lower() == "failed" or (gaps and "test cases do not account" in gaps[0].lower()):
+    if state == FAILED or str(job.get("test_status") or "").lower() == "failed" or (gaps and (
+            "test cases do not account" in gaps[0].lower() or "no tests were executed" in gaps[0])):
         return False
     return True if action and action["label"] == RETRY["label"] else None
 
 
 def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | None] | None = None, root: Any = None,
               head: str | None = None, config: Any = None, checks: list[dict[str, Any]] | None = None,
-              now: float | None = None) -> dict[str, Any] | None:
+              now: float | None = None, failing_tests: list[str] | None = None) -> dict[str, Any] | None:
     """The summary for `job`, or None when there is nothing to say yet (still being planned or built). `state` is one of
-    verified, checking, failed, incomplete, blocked, outdated or decision."""
+    verified, checking, failed, incomplete, blocked, outdated, pending (it stopped with work left) or decision."""
     from orchestrator import acceptance, blockers, job_parts, requirement_status
     status = str(job.get("status") or "")
     if status in QUIET:
@@ -132,6 +139,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
 
     def result(state: str, why: str, next_step: str = "", *, action: dict[str, Any] | None = None, automatic: bool = False) -> dict[str, Any]:
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action, "requirements": requirements,
+                "outcomes": outcomes, "limitations": _limitations(job) if state == COMPLETE else [],
                 "retry_helps": _retry_helps(job, state, action, gaps),
                 "automatic": automatic, "counts": counts, "details": details,
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
@@ -139,6 +147,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
 
     prerequisites = blockers.unresolved_external_prerequisites(job, root)
     requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
+    outcomes = requirement_status.outcomes(job, requirements)
     final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
         return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
@@ -170,11 +179,18 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
                       "Resolve that, then retry. Your implementation is saved.",
                       action=RETRY if not check else final_retry if job_parts.ready_for_final_check(out) else None)
-    unbuilt = sum(1 for r in requirements if r["status"] == requirement_status.NOT_IMPLEMENTED)
-    if out is None and unbuilt and not checks and not job.get("review_outcome"):  # it stopped before anything could be verified
-        return result(INCOMPLETE, f"Work on {_plural(unbuilt, 'requirement')} isn't finished, so there is nothing to verify yet.",
-                      "Finish the work; verification follows by itself.")
-    state, why, next_step = _explain(gaps, sum(1 for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)))
+    unbuilt = any(r["status"] == requirement_status.NOT_IMPLEMENTED for r in requirements)
+    untouched = not checks and not job.get("review_outcome") and not _tested(job) if check is None else check["state"] == "none"
+    if unbuilt and untouched:  # it stopped, or waits for its parts, before anything could be verified
+        return {**result(PENDING, WHEN_BUILT), "details": []}  # the gaps say what isn't proven, which is everything: not news
+    state, why, next_step = _explain(gaps, sum(1 for o in outcomes if o["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)))
+    if state == FAILED and (names := [str(n) for n in failing_tests or [] if n]):
+        why = f"{_plural(len(names), 'test')} failed: {', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''}."
+    elif state == INCOMPLETE and (unmet := [o["label"] for o in outcomes if o["status"] == requirement_status.FAILED]):  # a check looked and said no
+        why = f"{_plural(len(unmet), 'requirement')} not met: {'; '.join(unmet[:2])}{f'; and {len(unmet) - 2} more' if len(unmet) > 2 else ''}".rstrip(".") + "."
+        why = why.replace("….", "…")
+    elif state == INCOMPLETE and "hasn't run" in why and not _tested(job) and not checks:
+        why = "The required tests and checks haven't run on this work yet."
     action = None
     if check is not None and check["state"] == "failed":
         state, action = FAILED, {"action": "fix_part", "label": "Fix issues"}
@@ -183,7 +199,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         action = final_retry
         if check.get("recoverable"):
             next_step = "Orchestrator already tried again by itself. Retry verification."
-    elif state == FAILED:
+    elif state == FAILED or (check is None and "no tests were executed" in gaps[0]):  # checking again would run nothing again
         action = {"action": "debug", "label": "Fix issues"}
     elif state in (INCOMPLETE, OUTDATED) and check is None:
         action = RETRY  # a single job: check it again without building anything
@@ -192,6 +208,35 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if action and action["action"] == "final_check" and not job_parts.ready_for_final_check(out):
         action, next_step = None, f"Finish what's left first: {out['headline']}."  # a check now would have nothing to look at
     return result(state, why, next_step, action=action)
+
+
+def _tested(job: dict[str, Any]) -> bool:
+    return str(job.get("test_status") or "").lower() in ("passed", "failed")
+
+
+def _limitations(job: dict[str, Any]) -> list[str]:
+    """What the finished job says it doesn't prove, so that passing isn't read as more than it is."""
+    from orchestrator import plan_notes
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    return [n.get("summary") or n["text"] for n in plan_notes.read(plan.get("limitations"), labels=plan.get("note_labels"))]
+
+
+def upcoming(job: dict[str, Any], *, working: bool = False) -> dict[str, Any] | None:
+    """What the job page shows while `summarize` has nothing to judge: what will be checked, and how far the work on it is.
+    None when nothing is planned, or the job isn't going to be checked. `working`: a run is on it now."""
+    from orchestrator import requirement_status
+    status = str(job.get("status") or "")
+    planned = status in ("planned", "scheduled")
+    if not planned and status not in BUILDING:
+        return None
+    rows = requirement_status.rows(job)
+    if not rows:
+        return None
+    checking = not planned and working and status != "debugging" and all(r["status"] != requirement_status.NOT_IMPLEMENTED for r in rows)
+    state = PLANNED if planned else VERIFYING if checking else PENDING
+    return {"state": state, "headline": HEADLINES[state], "why": "The work is built and is being checked." if checking else WHEN_BUILT,
+            "next": "", "action": None, "automatic": checking, "requirements": rows, "outcomes": requirement_status.outcomes(job, rows),
+            "limitations": [], "retry_helps": None, "counts": "", "tally": None, "verified": [], "uncertain": [], "details": []}
 
 
 def current_head(root: Path, branch: str | None = None) -> str | None:
@@ -207,7 +252,7 @@ def current_head(root: Path, branch: str | None = None) -> str | None:
     return None
 
 
-def for_job(root: Path, runtime_dir: Path, job: dict[str, Any]) -> dict[str, Any] | None:
+def for_job(root: Path, runtime_dir: Path, job: dict[str, Any], *, failing_tests: list[str] | None = None) -> dict[str, Any] | None:
     """`summarize` for a job on disk: its lineage, the commit it is judged at, the project's current checks and the checks
     that ran for it. A failure to read any of that is reported in the summary, never passed off as a verdict."""
     from orchestrator import job_lineage
@@ -218,7 +263,7 @@ def for_job(root: Path, runtime_dir: Path, job: dict[str, Any]) -> dict[str, Any
         results = []
     try:
         return summarize(job, find=job_lineage.finder(runtime_dir), root=root, head=current_head(root, job.get("branch")),
-                         config=load_project_config(root), checks=results if isinstance(results, list) else [])
+                         config=load_project_config(root), checks=results if isinstance(results, list) else [], failing_tests=failing_tests)
     except Exception as exc:  # a broken record must not hide the page; say that verification couldn't be read
         LOG.warning("Could not summarize verification for %s: %s", job.get("job_id"), exc)
         return {"state": INCOMPLETE, "headline": HEADLINES[INCOMPLETE], "why": "Verification could not be read.",

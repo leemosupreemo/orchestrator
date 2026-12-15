@@ -60,6 +60,8 @@ def normalize_item(
             out["reason"] = reason
         if summary := _clean_text(raw.get("summary"), 300):
             out["summary"] = summary
+        if REQUIREMENT_ID.match(str(raw.get("requirement_id") or "")):  # the requirement an acceptance criterion belongs to
+            out["requirement_id"] = str(raw["requirement_id"])
         if REQUIREMENT_ID.match(str(raw.get("id") or "")):
             out["id"] = str(raw["id"])
         return out
@@ -858,6 +860,10 @@ def normalize(
         default_provenance="explicit" if depth_info["dimensions"]["acceptance_criteria"] else "inferred",
         default_source="user_prompt" if depth_info["dimensions"]["acceptance_criteria"] else "agent_inference",
     )
+    known_requirements = {r["id"] for r in func_reqs}
+    for item in ac_items:
+        if (owner := item.pop("requirement_id", None)) and (owner := renamed_requirements.get(owner, owner)) in known_requirements:
+            item["requirement_id"] = owner
     from orchestrator import acceptance
     acceptance.assign_ids(
         ac_items,

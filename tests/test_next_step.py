@@ -160,7 +160,7 @@ class WaiverTests(unittest.TestCase):
         button = APP[APP.index("function outcomeButton("):]
         rows = [{"id": f"FR-{n}", "text": s, "status": s, "why": ""} for n, s in enumerate(requirement_status.ORDER)]
         script = ("const esc = String, plural = (n, w) => `${n} ${w}`;\n" + button[:button.index("\n}\n") + 3] + APP[start:APP.index("pages.job = async", start)]
-                  + f"\nconst rows = {json.dumps(rows)};\nconsole.log(JSON.stringify([requirementsLeftHtml(rows, 'j'), requirementsLeftHtml(rows)]));")
+                  + f"\nconst outcomes = {json.dumps([{"label": r["text"], "status": r["status"], "conditions": [r]} for r in rows])};\nconsole.log(JSON.stringify([outcomesHtml(outcomes, 'j'), outcomesHtml(outcomes)]));")
         here, elsewhere = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(re.findall(r'data-target="([^"]*)"( data-undo)?', here), [("FR-1", ""), ("FR-4", " data-undo")])
         self.assertNotIn("<button", elsewhere)  # a job on another computer is only shown

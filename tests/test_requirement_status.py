@@ -68,7 +68,8 @@ class RequirementStatusTests(unittest.TestCase):
 
     def test_unfinished_work_is_not_offered_a_check(self):
         unfinished = verification_status.summarize(job(done=()))
-        self.assertEqual((unfinished["action"], unfinished["why"]), (None, "Work on 2 requirements isn't finished, so there is nothing to verify yet."))
+        self.assertEqual((unfinished["action"], unfinished["why"]), (None, "Checks will run when the required work is finished."))
+        self.assertEqual((unfinished["state"], unfinished["details"]), ("pending", []))  # not a verdict, and no raw gaps posing as one
         self.assertEqual(verification_status.summarize(job())["action"], verification_status.RETRY)
 
     def test_the_job_page_lists_what_remains_first_and_folds_what_is_settled(self):
@@ -78,9 +79,94 @@ class RequirementStatusTests(unittest.TestCase):
         script = ("const esc = (s) => String(s).replace(/</g, '&lt;'), act = (a) => a, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;\n"
                   + source[start:end] + f"\nconsole.log(verificationStatusHtml({json.dumps(summary)}, 'j'));")
         html = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
-        self.assertIn("1 of 2 requirements verified", html)
+        self.assertIn("1 of 2 passed", html)
         self.assertLess(html.index('data-requirement-status="failed"'), html.index('data-requirement-status="verified"'))
         self.assertIn("It says &lt;PASS>", html)
+
+
+def outcome(rid, text, *criteria, summary="", linked=True):
+    return ({"id": rid, "text": text, **({"summary": summary} if summary else {})},
+            [{"id": i, "text": t, **({"requirement_id": rid} if linked else {})} for i, t in criteria])
+
+
+def grouped(*parts, **over):
+    from orchestrator import living_spec
+    spec = {"functional_requirements": [r for r, _ in parts], "acceptance_criteria": [c for _, cs in parts for c in cs]}
+    found = {"job_id": "g", "status": "human-needed", "spec": spec, "plan": {"tasks": [{"title": "Do it"}]}, **over}
+    living_spec.ensure_intent_baseline(found, raw_input="Do it")
+    return found
+
+
+GATE = ("R-1", "A referenced texture that is a symlink fails the texture check (temp fixtures only)", ("AC-1", "A temp fixture has a symlinked texture PNG and the texture check returns FAIL"))
+RECORD = ("R-2", "Rewrite the acceptance record so every claim matches a fresh run", ("AC-2", "The acceptance record cites the exact error of the fresh run"),
+          ("AC-3", "No row of the acceptance record claims spawn data passed"))
+
+
+class OutcomeTests(unittest.TestCase):
+    def show(self, of, **kw):
+        rows = requirement_status.rows(of, **kw)
+        found = requirement_status.outcomes(of, rows)
+        self.assertEqual(sorted(c["id"] for o in found for c in o["conditions"]), sorted(r["id"] for r in rows))  # none lost, none twice
+        return {o["id"]: o for o in found}
+
+    def test_criteria_sit_under_the_requirement_they_name(self):
+        found = self.show(grouped(outcome(*GATE, summary="Symlinked textures are refused"), outcome(*RECORD)))
+        self.assertEqual({k: [c["id"] for c in o["conditions"]] for k, o in found.items()}, {"R-1": ["R-1", "AC-1"], "R-2": ["R-2", "AC-2", "AC-3"]})
+        self.assertEqual(found["R-1"]["label"], "Symlinked textures are refused")
+
+    def test_a_job_planned_before_criteria_named_one_is_grouped_by_what_they_are_about(self):
+        found = self.show(grouped(outcome(*GATE, linked=False), outcome(*RECORD, linked=False)))
+        self.assertEqual({k: [c["id"] for c in o["conditions"]] for k, o in found.items()}, {"R-1": ["R-1", "AC-1"], "R-2": ["R-2", "AC-2", "AC-3"]})
+        self.assertEqual(found["R-1"]["label"], "A referenced texture that is a symlink fails the texture check")
+
+    def test_a_criterion_about_nothing_listed_stands_on_its_own(self):
+        found = self.show(grouped(outcome(*GATE), outcome(*RECORD), ({"id": "R-3", "text": "Third"}, [{"id": "AC-9", "text": "Startup takes under two seconds"}])))
+        self.assertEqual([c["id"] for c in found["AC-9"]["conditions"]], ["AC-9"])
+
+    def test_an_outcome_passes_only_when_every_condition_in_it_does(self):
+        of = grouped(outcome(*GATE), outcome(*RECORD), status="review-needed")
+        texts = {c["id"]: c["text"] for c in acceptance.criteria(of, limit=None)}
+        of["outcome_verification"] = [{"id": i, "text": t, "status": "met", "evidence": "seen"} for i, t in texts.items() if i != "AC-3"]
+        of["review_outcome"] = {"verdict": "approve", "criteria": oversight.criteria_fingerprint(of)}
+        found = self.show(of)
+        self.assertEqual((found["R-1"]["status"], found["R-2"]["status"]), ("verified", "unverified"))
+        self.assertTrue(acceptance.missing_completion_evidence(of))  # the gate still asks for that one condition
+        of["outcome_verification"].append({"id": "AC-3", "text": texts["AC-3"], "status": "unmet", "evidence": "A row says PASS"})
+        summary = verification_status.summarize(of)
+        self.assertEqual(summary["why"], "1 requirement not met: Rewrite the acceptance record so every claim matches a fresh run.")
+        of["waived"] = {"AC-3": {"reason": "Later"}}
+        self.assertEqual(self.show(of)["R-2"]["status"], "verified")
+
+    def test_the_planners_link_survives_renumbering_and_one_to_nothing_is_dropped(self):
+        from orchestrator import living_spec
+        before = {"functional_requirements": [{"id": "R-1", "text": "Old"}]}
+        spec = living_spec.normalize({"functional_requirements": [{"id": "R-1", "text": "Export works"}],
+                                      "acceptance_criteria": [{"text": "A file is written", "requirement_id": "R-1"}, {"text": "It opens", "requirement_id": "R-77"}]},
+                                     raw_input="Export works", previous_spec=before)
+        rid = spec["functional_requirements"][0]["id"]
+        self.assertNotEqual(rid, "R-1")  # that number was another requirement's
+        self.assertEqual([c.get("requirement_id") for c in spec["acceptance_criteria"]], [rid, None])
+
+
+class BeforeThereIsAnythingToJudgeTests(unittest.TestCase):
+    def test_a_job_with_parts_still_to_build_is_not_called_incomplete(self):
+        whole = {"job_id": "p", "status": "human-needed", "deferred_job_ids": ["a"], "spec": {"functional_requirements": [{"id": "R-1", "text": "Invite"}]}}
+        part = {"a": {"job_id": "a", "status": "planned", "story": {"covers": ["R-1"]}}}
+        self.assertEqual(verification_status.summarize(whole, find=part.get)["state"], "pending")
+
+    def test_a_job_being_planned_or_built_says_what_will_be_checked(self):
+        self.assertEqual(verification_status.upcoming(job("planned", done=()))["state"], "planned")
+        self.assertEqual(verification_status.upcoming(job("executing", done=(0,)), working=True)["state"], "pending")
+        self.assertEqual(verification_status.upcoming(job("executing"), working=True)["state"], "checking")
+        self.assertEqual(verification_status.upcoming(job("executing"))["state"], "pending")  # nothing is running
+        for status in ("draft", "discarded", "archived", "completed"):
+            self.assertIsNone(verification_status.upcoming(job(status)), status)
+
+    def test_a_test_command_that_ran_nothing_is_not_called_a_failure(self):
+        found = verification_status.summarize(job(test_status="failed", _test_execution={"empty_tests": True}))
+        self.assertEqual((found["state"], found["why"]), ("incomplete", "The test command ran, but no tests were executed."))
+        failed = verification_status.summarize(job(test_status="failed"), failing_tests=["Gate.test_symlink"])
+        self.assertEqual((failed["state"], failed["why"]), ("failed", "1 test failed: Gate.test_symlink."))
 
 
 if __name__ == "__main__":

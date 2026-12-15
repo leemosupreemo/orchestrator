@@ -335,8 +335,11 @@ A job page shows its verification in one card under the headline, as one of **Ve
 checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verification incomplete**, **Verification blocked** (a
 required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
 requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
-costs). It says what was verified, what remains uncertain and what to do next, with the passed, failed and blocked counts.
-Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Technical details**, which
+costs). While work is left it says **Not started**: checks run when the work is
+finished. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
+Open one for its acceptance criteria and the evidence for each; it passes only when all of them do. A finished job also lists its
+**Known limitations**: what passing doesn't prove. What to do next is at the top of the page, not here.
+Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Test results and evidence**, which
 also says when a required check passed on its exit status alone because it has no `results` report to show which tests ran.
 A final verification whose review failed to run is retried once automatically, ten minutes later, and checks that were run
 under a setup that has since changed are rerun once by themselves before the job asks you, both before you are asked.

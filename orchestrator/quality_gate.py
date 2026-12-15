@@ -945,24 +945,37 @@ def _record_verdict(root: Path, job: dict, record: dict) -> dict:
 
 
 def completion_blocked(root: Path, job: dict) -> bool:
-    """Honor the held verdict even if a job record changed since the worker evaluated it."""
+    return bool(hold_reason(root, job))
+
+
+def hold_reason(root: Path, job: dict) -> str:
+    """Why the gate doesn't let the job finish, for a person, or "". Honors the held verdict even if a job record changed since
+    the worker evaluated it. A check that hasn't run is said to be that, never a failure."""
     state = _state(root, job)
     verdict = state.get("verdict")
     if not verdict:
-        return "base" in state or bool(job.get("quality_hold"))
+        return "The engineering quality check hasn't run on this work yet." if "base" in state or job.get("quality_hold") else ""
     approval = state.get("approval", {})
-    if verdict["blocking"] or not set(verdict.get("accepted_ids", [])) <= set(approval.get("ids", [])):
-        return True
+    if verdict["blocking"]:
+        record = job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else {}
+        titles = list(dict.fromkeys(f"{f.get('title')} ({f['files'][0]})" if f.get("files") else str(f.get("title"))
+                                    for f in record.get("findings") or [] if f.get("id") in set(verdict["blocking"]) and f.get("title")))
+        found = "; ".join(titles[:3]) + (f"; and {len(titles) - 3} more" if len(titles) > 3 else "")
+        return f"The engineering quality check found something to settle{f': {found}' if found else ''}."
+    if not set(verdict.get("accepted_ids", [])) <= set(approval.get("ids", [])):
+        return "The engineering quality check has findings nobody has accepted yet."
     if state.get("policy_path"):
         try:
             policy = _runtime_policy(Path(state["policy_path"]))
             current = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
         except (ValueError, TypeError, OSError, AttributeError):
-            return True
+            return "The engineering quality check's settings can't be read."
         if current != verdict.get("runtime_policy_fingerprint"):
-            return True
+            return "The engineering quality check's settings changed after it ran, so it has to run again."
     branch = job.get("branch")
-    return bool(branch and verdict["head"] != Repo(root).resolve(branch))
+    if branch and verdict["head"] != Repo(root).resolve(branch):
+        return "The code changed after the engineering quality check ran, so it has to run again."
+    return ""
 
 
 def approval_current(root: Path, job: dict) -> bool:

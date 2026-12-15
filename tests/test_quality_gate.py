@@ -364,6 +364,7 @@ class WorkerIntegrationTests(GateTestCase):
             q.pin(self.repo.root, job, "main", settings)
             preview = q.runtime_result(self.repo.root, job, "main", settings, final=False)
             self.assertEqual(preview["result"], "passed")
+            self.assertEqual(q.hold_reason(self.repo.root, job), "The engineering quality check hasn't run on this work yet.")  # not a failure
             self.assertTrue(q.completion_blocked(self.repo.root, job))
             self.assertEqual(q.runtime_result(self.repo.root, job, "main", settings)["result"], "passed")
             self.assertFalse(q.completion_blocked(self.repo.root, job))
@@ -377,6 +378,7 @@ class WorkerIntegrationTests(GateTestCase):
         with patch.object(q, "user_state_dir", return_value=self.repo.root / ".orchestrator"):
             first = self.run_gate(job)
             self.assertEqual(first["result"], "blocked")
+            self.assertIn("found something to settle: ", q.hold_reason(self.repo.root, job))  # and it names what
             self.assertFalse(q.accept(job, "   ", "t1", root=self.repo.root))
             self.assertTrue(q.accept(job, "Adopt wider lines", "t2", root=self.repo.root))
             self.assertEqual(self.run_gate(job)["result"], "passed")

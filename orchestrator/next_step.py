@@ -30,8 +30,9 @@ def decide(state: dict[str, Any], verification: dict[str, Any] | None) -> dict[s
     if not finishing and not checking:
         return state
     said = [verification["why"], verification["next"]] if finishing else ["Everything is built.", verification["why"], "Nothing is built again."]
-    return {**state, "label": verification["headline"], "tone": "failed" if verification["state"] == verification_status.FAILED else "attention",
-            "reason": " ".join(p if p.endswith((".", "!", "?")) else f"{p}." for p in said if p), "next": action}
+    label = "Work isn't finished" if verification["state"] == verification_status.PENDING else verification["headline"]
+    return {**state, "label": label, "tone": "failed" if verification["state"] == verification_status.FAILED else "attention",
+            "reason": " ".join(p if p.endswith((".", "!", "?", "…")) else f"{p}." for p in said if p), "next": action}
 
 
 def _unbuilt(verification: dict[str, Any]) -> bool:

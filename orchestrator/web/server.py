@@ -4440,7 +4440,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         except OSError:
             pass
     docs = job_documents(out_dir, root=root, job=job)
-    verification = verification_status.for_job(root, runtime_dir(root), job)
+    verification = verification_status.for_job(root, runtime_dir(root), job, failing_tests=test_summary.get("failing_tests"))
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     summary = job_summary(path, job, _feature_names(root))
     summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
@@ -4473,7 +4473,8 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "problem": job_problem_for(job, out_dir),  # what needs fixing, in words, for a job waiting on a fix
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": verification_status.reconcile_parts(job_parts_view(root, job), verification),
-        "verification_status": verification,  # the verification card: what is verified, what is uncertain, what to do
+        # the verification card: what is verified and what is uncertain, or what will be checked while nothing can be judged yet
+        "verification_status": verification or verification_status.upcoming(job, working=summary["state"].get("group") == "working"),
         "recovery_policy": _recovery_policy_for(root, job),
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
