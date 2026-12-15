@@ -1,38 +1,17 @@
 """Canonical escalation and recovery policy shared by job and run screens (P0.6, P0.7, P0.10).
 
-Ensures both the job page and run page derive completion, remaining blockers, preserved work,
-and the primary action from a single authoritative source — never separate UI-specific logic,
-and never presenting "Revise plan" when revising the plan cannot resolve the blocker.
+Ensures both the job page and run page derive completion, remaining blockers and preserved work
+from a single authoritative source, never separate UI-specific logic.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from orchestrator import acceptance, architect_recovery, blockers, living_spec, task_states, verification_status
+from orchestrator import acceptance, blockers, living_spec, task_states, verification_status
 
-# Every action here must be one the page or the server runs (tests/test_recovery_actions.py). What has no flow behind it gets
-# no button: `user_action` says what is needed instead.
-
-
-def _answer_action(job: dict[str, Any], label: str) -> dict[str, Any] | None:
-    """Answer, only while the job has a question for the Answer dialog to ask."""
-    return {"action": "answer", "label": label} if architect_recovery.open_question(job) else None
-
-
-def _blocker_action(blk: dict[str, Any]) -> dict[str, Any] | None:
-    """Sign in, when it is known to what. The other blockers are fixed outside the job, which then resumes by itself."""
-    provider = str(blk.get("provider") or "")
-    if blk.get("kind") != "sign_in" or provider in ("", "ai"):
-        return None
-    name = str(blk.get("name") or provider)
-    return {"action": "ai_connect", "label": f"Sign in to {name}", "params": {"provider": provider, "name": name}}
-
-
-def _prerequisite_action(p: dict[str, Any]) -> dict[str, Any]:
-    """Say it is there now; one Orchestrator can check itself is checked again."""
-    return {"action": "confirm_prerequisite", "label": "Confirm prerequisite" if p.get("needs_confirmation") else "Check again",
-            "params": {"id": str(p.get("id") or "")}}
+# What to do about the job is the header's one button (next_step.py). These entries say what is in the way. Only a prerequisite
+# has a button, for that item: a job can wait on several, and each is confirmed on its own.
 
 
 def _preserved_summary(job: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -111,7 +90,7 @@ def build_recovery_policy(
             "user_action": "Approve the scope change or keep the original requirements.",
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": _answer_action(job, "Review proposed change"),
+            "primary_action": None,
         })
 
     # 2. Structured job blocker (tool, sign-in, missing source, computer unavailable, etc.).
@@ -127,7 +106,7 @@ def build_recovery_policy(
                                or blk.get("detail") or "Resolve the external dependency."),
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": _blocker_action(blk),
+            "primary_action": None,
         })
 
     # 3. Unresolved external prerequisites from verification findings.
@@ -141,7 +120,7 @@ def build_recovery_policy(
             "user_action": " ".join(p.get("steps") or []) or "Provide the missing dependency.",
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": _prerequisite_action(p),
+            "primary_action": blockers.prerequisite_action(p),
         })
 
     # 4. Human decision findings from active architect review.
@@ -161,7 +140,7 @@ def build_recovery_policy(
                 "user_action": "Review the options and record a decision.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
-                "primary_action": _answer_action(job, "Answer"),
+                "primary_action": None,
             })
 
     # 5. Missing verification evidence when no more specific blocker exists.
@@ -177,13 +156,12 @@ def build_recovery_policy(
                 "user_action": summary.get("next") or "Retry verification or provide verification inputs.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
-                "primary_action": summary.get("action"),
+                "primary_action": None,
             })
 
     # Partition tasks to see if independent work can still run.
     partition = task_states.partition_ready_and_blocked(job, prereqs)
     status = "complete" if completion["complete"] else ("blocked" if escalations else "in_progress")
-    primary = escalations[0]["primary_action"] if escalations else None
 
     return {
         "status": status,
@@ -193,7 +171,6 @@ def build_recovery_policy(
         "preserved": preserved,
         "preserved_note": preserved_note,
         "escalations": escalations,
-        "primary_action": primary,
         "independent_ready_tasks": partition["ready"],
         "blocked_tasks": partition["blocked"],
     }

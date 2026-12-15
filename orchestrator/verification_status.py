@@ -122,13 +122,14 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     unshown = [_label(c.get("name")) for c in checks or [] if isinstance(c, dict) and c.get("required") and c.get("status") == "passed" and not c.get("tests")]
     details += [f"{name}: passed on its exit status only; it reported no tests" if name in unshown else f"{name}: passed" for name in passed] + [f"{name}: failed" for name in failed] + [f"{b['name']}: {b['reason']}" for b in blocked]
 
-    def result(state: str, why: str, next_step: str = "", *, action: dict[str, str] | None = None, automatic: bool = False) -> dict[str, Any]:
+    def result(state: str, why: str, next_step: str = "", *, action: dict[str, Any] | None = None, automatic: bool = False) -> dict[str, Any]:
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action, "requirements": requirements,
                 "automatic": automatic, "counts": counts, "details": details,
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
                 "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
 
-    requirements = requirement_status.rows(job, find=find, head=head, prerequisites=blockers.unresolved_external_prerequisites(job, root))
+    prerequisites = blockers.unresolved_external_prerequisites(job, root)
+    requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
     final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
         return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
@@ -140,7 +141,10 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
                       "Waive it (it is accepted without verification) or give it a part to build (more work).")
     if blocker and gaps and gaps[0].startswith("Unresolved blocker"):
         return result(DECISION, f"{blocker.get('title') or 'Something'} needs your decision before this can finish.",
-                      "Open the decision and choose how to go on.")
+                      "Resolve it, then retry verification.", action=RETRY if check is None else None)
+    if prerequisites and gaps and gaps[0].startswith("Unresolved external prerequisite"):
+        return result(BLOCKED, f"Something only you can provide is missing: {prerequisites[0]['summary']}", "Provide it, then confirm it here.",
+                      action=blockers.prerequisite_action(prerequisites[0]))
     if check is not None and check["state"] in ("running", "waiting"):
         return result(VERIFYING, "Checking that the combined result meets your requirements.", automatic=True)
     if check is not None and job_parts.retry_pending(job, check):

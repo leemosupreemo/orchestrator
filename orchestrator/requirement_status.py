@@ -55,8 +55,6 @@ def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[s
     found = []
     for req in mandatory:
         rid, text = str(req.get("id") or "").strip(), str(req.get("text") or "")
-        if rid in waived:
-            continue
         rec = record_for(req)
         status = str((rec or {}).get("status") or "").lower()
         if rec and not stale and not tests_failed and not acceptance.record_gap(req, rec, job, mandatory, head):

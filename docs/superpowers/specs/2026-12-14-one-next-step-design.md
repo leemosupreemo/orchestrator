@@ -1,6 +1,6 @@
 # One next step: job clarity and recovery
 
-Status: steps 1 and 2 built; steps 3 and 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
+Status: steps 1 to 3 built; step 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
 
 ## Problem
 
@@ -81,10 +81,16 @@ Each step ships on its own and leaves the app consistent.
 
 ### 3. One decision
 
-- `recovery_policy` returns one answer per job: what is left, why it stopped, and at most one primary action.
-- Everything in the table above reads it and stops deciding. `blocker_fix` stays, as an input to it.
+- Built (`next_step.py`, `tests/test_next_step.py`), smaller than first proposed: `job_state` already covered the whole life of a
+  job and fed Home, the header and the run page, so it stays the decision, and `next_step.decide` settles it against the evidence.
+  Merge and Mark complete appear only when the completion gate allows them; a job with everything built is checked, not built again.
+- `recovery_policy` and the Verification and Parts cards no longer choose an action. The exceptions act on one item, not the job:
+  confirming a prerequisite, waiving a blocked requirement, and saying a part was merged.
+- Waiving one requirement keeps the evidence for the others (`oversight.criteria_fingerprint` leaves waivers out).
+- Home judges by the job's record alone; the job page also looks at the branch and the project's checks, so it can be stricter.
+- The table is the order the two together give, with one difference: "None of these" is not logged.
 - It covers the whole life of a job, so the table includes the planning and finishing states `job_state` handles today.
-- Home works this out for every job, so it must not run git or read logs per row; measure Home before and after.
+- Home works this out for every job, so it must not run git or read logs per row. Measured on 23 jobs: 1,802 ms before, 1,827 after.
 - First matching row wins:
 
 | Condition | What the person gets |
@@ -129,9 +135,7 @@ Each step ships on its own and leaves the app consistent.
 | Completion is judged against the job's own scope | 2 |
 | Regression test for the reported failure | done |
 
-## To decide before step 3
+## Decided for step 3
 
-- Remove the separate buttons on the Verification, Parts and "Needs attention" cards, leaving the one in the header?
-  Recommended: yes.
-- When only the person can supply something (such as original game files), offer "Waive, with a reason" beside what to provide?
-  Recommended: yes. Waiving is only offered for jobs of parts today, so a single job's completion check must learn to honour it.
+- The separate buttons on the Verification, Parts and "Needs attention" cards are gone; the header has the one main button.
+- A blocked requirement offers "Waive, with a reason" beside what to provide, for single jobs too.

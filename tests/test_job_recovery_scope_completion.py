@@ -52,11 +52,7 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
         policy = recovery_policy.build_recovery_policy(job)
         self.assertFalse(policy["complete"])
         self.assertEqual(policy["escalations"][0]["kind"], "scope_change")
-        self.assertIsNone(policy["primary_action"])  # no question recorded yet: nothing for the Answer dialog to ask
-        asked = {**job, "status": "human-needed", "clarification_asker": "planner",
-                 "human_clarification_question": "Drop FR-2, or keep it as approved?"}
-        self.assertEqual(recovery_policy.build_recovery_policy(asked)["primary_action"],
-                         {"action": "answer", "label": "Review proposed change"})
+        self.assertIsNone(policy["escalations"][0]["primary_action"])  # the header's button opens the decision, not this entry
 
     def test_02_verification_expected_fail_completes_gate_task_only_when_grounded(self):
         criteria = [{"id": "AC-1", "text": "Texture gate fails closed when textures are missing"}]
@@ -174,7 +170,7 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
             self.assertEqual(disc["status"], "unavailable")
             policy = recovery_policy.build_recovery_policy(job)
             self.assertEqual(policy["status"], "blocked")
-            self.assertIsNone(policy["primary_action"])  # files only the person has: said in words, no button that can't help
+            self.assertIsNone(policy["escalations"][0]["primary_action"])  # files only the person has: said in words, no button that can't help
             self.assertEqual(policy["escalations"][0]["kind"], "missing_source")
             self.assertIn("Original client assets are required", policy["escalations"][0]["user_action"])
 

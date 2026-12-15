@@ -8237,7 +8237,7 @@ const REQUIREMENT_STATUS = {
   failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Work remains", "neutral"],
   unverified: ["Unverified", "attention"], waived: ["Waived", "neutral"], verified: ["Verified", "done"],
 };
-function requirementsLeftHtml(rows) {
+function requirementsLeftHtml(rows, jobId = "") {
   if (!Array.isArray(rows) || !rows.length) return "";
   // Grouped by status, in the order given (what needs attention first). Only failed and blocked ones are spelled out at once.
   const groups = [...new Set(rows.map((r) => r.status))].map((status) => {
@@ -8245,18 +8245,18 @@ function requirementsLeftHtml(rows) {
     const items = rows.filter((r) => r.status === status);
     return `<details class="requirement-group" data-requirement-status="${esc(status)}"${["failed", "blocked"].includes(status) ? " open" : ""}>
       <summary><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(plural(items.length, "requirement"))}</span></summary>
-      <ul class="assumptions">${items.map((r) => `<li>${esc(r.text)}${r.why ? `<div class="muted t-secondary">${esc(r.why)}</div>` : ""}</li>`).join("")}</ul></details>`;
+      <ul class="assumptions">${items.map((r) => `<li>${esc(r.text)}${r.why ? `<div class="muted t-secondary">${esc(r.why)}</div>` : ""}${!jobId || !r.id ? ""
+        : r.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", r.id, "Waive, with a reason…")}</div>`
+        : r.status === "waived" ? `<div>${outcomeButton(jobId, "waive", r.id, "Undo", { undo: true })}</div>` : ""}</li>`).join("")}</ul></details>`;
   }).join("");
   const verified = rows.filter((r) => r.status === "verified").length;
   const settled = rows.every((r) => ["verified", "waived"].includes(r.status));
   return `<div class="stack gap-4"><div class="row wrap gap-8"><strong>${settled ? "Requirements" : "What remains"}</strong><span class="muted">${verified} of ${esc(plural(rows.length, "requirement"))} verified</span></div>${groups}</div>`;
 }
 
-function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
+function verificationStatusHtml(v, jobId = "") {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed" }[v.state] || "attention";
-  const button = v.action && jobId && typeof act === "function"
-    ? `<div><button type="button" class="btn small${primary ? " primary" : ""}" ${act(v.action.action, { job: jobId })}>${esc(v.action.label)}</button></div>` : "";
   const details = (v.details || []).filter(Boolean);
   const tally = v.tally ? `<p class="row wrap gap-16"><span>Passed <strong>${esc(v.tally.passed)}</strong></span><span>Failed <strong>${esc(v.tally.failed)}</strong></span><span>Blocked <strong>${esc(v.tally.blocked)}</strong></span></p>`
     : v.counts ? `<p class="muted">${esc(v.counts)}</p>` : "";
@@ -8267,19 +8267,22 @@ function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">
       <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
-      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements)}${next}${button}
+      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements, jobId)}${next}
       ${details.length ? `<details class="fold"><summary class="linklike muted">Technical details \u203a</summary>
         <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
     </div>
   </section>`;
 }
 
-function recoveryPolicyHtml(policy, jobId = "") {
-  if (!policy || !Array.isArray(policy.escalations) || !policy.escalations.length) return "";
+function recoveryPolicyHtml(policy, jobId = "", next = null) {
+  // Missing verification is the Verification card's to say.
+  const escalations = (Array.isArray(policy?.escalations) ? policy.escalations : []).filter((e) => e.kind !== "missing_verification");
+  if (!escalations.length) return "";
+  const inHeader = (a) => next?.action === a.action && String(next?.params?.id || "") === String(a.params?.id || "");  // never offered twice
   const completed = Array.isArray(policy.completed_work) && policy.completed_work.length
     ? `<div class="stack gap-4"><span class="label">Completed</span><ul class="assumptions">${policy.completed_work.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
-  const items = policy.escalations.map((e) => {
-    const action = e.primary_action && jobId && typeof act === "function"
+  const items = escalations.map((e) => {
+    const action = e.primary_action && jobId && !inHeader(e.primary_action) && typeof act === "function"
       ? `<div><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId, ...(e.primary_action.params || {}) })}>${esc(e.primary_action.label)}</button></div>` : "";
     return `<div class="stack gap-4"><strong>${esc(e.blocking)}</strong><p class="muted">${esc(e.user_action || e.why_required)}</p>${action}</div>`;
   }).join("");
@@ -9279,8 +9282,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ${machineDiskLineHtml}
       </section>`}
 
-      ${verificationStatusHtml(data.verification_status, s.id, { primary: !heroAction })}
-      ${recoveryPolicyHtml(data.recovery_policy, s.id)}
+      ${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}
+      ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
 
@@ -9310,12 +9313,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         const hasChanges = Boolean(changeSummaryFull || deltaUnsaved || state.project?.dirty_files || allFiles.length || builderSummaryDoc || changes?.diffstat);
         const hasTests = Boolean(testCases.cases.length || canEditPlan);
         const fvCheck = decomposedParts && !decomposedParts.preview ? (decomposedParts.verification || { state: "none" }) : null;
-        const fvButton = (action, label) => (id && typeof act === "function" ? ` <button type="button" class="btn small" ${act(action, { job: id })}>${esc(label)}</button>` : "");
         const fvUnconfirmed = fvCheck?.state === "waiting" && /^Can't confirm Part (\d+)/.exec(fvCheck.reason || "");
         const fvUnconfirmedPart = fvUnconfirmed && decomposedParts.parts.find((p) => String(p.number) === fvUnconfirmed[1]);
-        const fvBtn = !fvCheck ? "" : decomposedParts.blocked ? fvButton("fix_part", "Make a part to fix it")
-          : fvUnconfirmedPart && id ? outcomeButton(id, "confirm_merged", fvUnconfirmedPart.id, `Part ${fvUnconfirmed[1]} was merged`)
-          : fvCheck.state === "none" && decomposedParts.parts_complete && !decomposedParts.gaps ? fvButton("final_check", "Run now") : "";
+        const fvBtn = !fvCheck ? "" : fvUnconfirmedPart && id ? outcomeButton(id, "confirm_merged", fvUnconfirmedPart.id, `Part ${fvUnconfirmed[1]} was merged`) : "";
         const fvFailed = fvCheck?.state === "failed" ? [
           fvCheck.build_ok === false ? "the combined code doesn't build" : fvCheck.test_ok === false ? "the tests fail on the combined code" : "",
           ...(fvCheck.review?.failures?.length ? fvCheck.review.failures

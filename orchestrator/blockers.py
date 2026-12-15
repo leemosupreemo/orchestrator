@@ -245,6 +245,8 @@ def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = N
         # the requirements it blocks, as stated: by the review (`requirement_ids`) or by id in the finding's own text
         stated = list(dict.fromkeys([*(str(x).strip() for x in (item.get("requirement_ids") or []) if str(x).strip()),
                                      *re.findall(r"\b[A-Z]{1,4}-\d+\b", summary)]))
+        if stated and set(stated) <= set(job.get("waived") or {}):
+            continue  # everything it held up was waived
         detected = detect(summary)
         if detected and root is not None:
             if is_cleared(detected, root, job=job) is True:
@@ -268,6 +270,12 @@ def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = N
             "requirement_ids": stated,
         })
     return unresolved
+
+
+def prerequisite_action(p: dict[str, Any]) -> dict[str, Any]:
+    """The button for one of `unresolved_external_prerequisites`: say it is there now; one Orchestrator can check is checked again."""
+    return {"action": "confirm_prerequisite", "label": "Confirm prerequisite" if p.get("needs_confirmation") else "Check again",
+            "params": {"id": str(p.get("id") or "")}}
 
 
 def steps(blocker: dict[str, Any], root: Path) -> list[str]:

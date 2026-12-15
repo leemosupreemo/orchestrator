@@ -1102,7 +1102,11 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
                               "number": numbered.get(summary["id"]) or numbered.get(str(job.get("replaces") or ""))}
     if job_parts.has_parts(job) and (out := job_parts.outcome(job, find)):
         summary["outcome"] = {k: out[k] for k in ("headline", "done", "required", "complete")}
-        from orchestrator import oversight
+        from orchestrator import next_step, oversight
+        # Its own part is built (or it only coordinates): what is left is the other parts and the final check, and the
+        # completion gate refuses to finish it before those.
+        own_done = summary["state"].get("group") == "done" or (summary["state"].get("next") or {}).get("action") in next_step.FINISH
+        checkable = (own_done or job.get("status") == "decomposed") and job_parts.ready_for_final_check(out)
         last_check = oversight.last_checkpoint(job)
         if oversight.needs_person(job):  # the architect's checkpoint between waves wants the person (slice 3)
             summary["state"] = {"group": "needs_you", "tone": "attention", "label": "Architect checkpoint",
@@ -1112,7 +1116,18 @@ def with_parts(summary: dict[str, Any], job: dict[str, Any], root: Path | None, 
             summary["state"] = {"group": "needs_you", "tone": "failed", "label": "Final verification failed",
                                 "reason": "Every part passed on its own, but not together. Make a part to fix it.",
                                 "next": {"action": "fix_part", "label": "Make a part to fix it"}}
-        elif not out["complete"] and summary["state"].get("group") == "done":
+        elif (checkable and out["verification"]["state"] == "unverified"
+              and not job_parts.retry_pending(job, out["verification"])):
+            summary["state"] = {"group": "needs_you", "tone": "attention", "label": "Verification incomplete",
+                                "reason": f"Every part is built, but the final check couldn't vouch for the result: "
+                                          f"{out['verification'].get('reason') or 'evidence is missing'}",
+                                "next": {"action": "final_check", "label": "Retry verification"}}
+        elif checkable and not out["complete"]:
+            waiting = out["verification"]["state"] in ("running", "waiting")
+            summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
+                                "reason": "Every part is built; the final check of the combined result runs by itself.",
+                                "next": None if waiting else {"action": "final_check", "label": "Run now"}}
+        elif not out["complete"] and own_done:
             summary["state"] = {**summary["state"], "group": "working", "tone": "working", "label": out["headline"],
                                 "reason": "Its own part is finished; its other parts are still to come.", "next": None}
         elif out["complete"] and summary["state"].get("group") == "done":  # not just built: the whole outcome, checked together
@@ -2032,7 +2047,22 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "iteration_version": experience_loop.current_version_label(job),
         "experience_iteration": int(job.get("experience_iteration") or (len(job.get("experience_versions") or []) or 1)),
     }
+    summary["state"] = _proven_state(summary["state"], job, job_root, find)
     return with_parts(summary, job, job_root, find)
+
+
+def _proven_state(state: dict[str, Any], job: dict[str, Any], root: Path | None, find: Any = None,
+                  verification: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`state` with the button its evidence allows (next_step). Lists read only the job's record, so a row never runs git; the
+    job page passes the full `verification`, which also looks at the branch. A job of parts is settled by `with_parts`."""
+    from orchestrator import job_lineage, job_parts, next_step
+    if not next_step.wants_verification(state):
+        return state
+    if job_parts.part_ids(job):
+        find = find or (job_lineage.finder(runtime_dir(root)) if root is not None else None)
+        if job_parts.has_parts(job, find):
+            return state
+    return next_step.decide(state, verification or verification_status.summarize(job, find=find))
 
 
 def job_touched_files(job: dict[str, Any]) -> list[str]:
@@ -4310,8 +4340,10 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     docs = job_documents(out_dir, root=root, job=job)
     verification = verification_status.for_job(root, runtime_dir(root), job)
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
+    summary = job_summary(path, job, _feature_names(root))
+    summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
     return {
-        "summary": job_summary(path, job, _feature_names(root)),
+        "summary": summary,
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,

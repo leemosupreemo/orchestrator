@@ -78,13 +78,14 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
     `person` is true when the person asked for it. Distinct by wording, the person's own first."""
     found: dict[str, dict[str, Any]] = {}
     max_chars = None if limit is None else MAX_TEXT
+    waived = job.get("waived") if isinstance(job.get("waived"), dict) else {}
 
     def add(text: Any, person: bool, cid: Any = None) -> None:
         clean = _text(text, max_chars=max_chars)
         key = clean.lower()
-        if not clean or key in GENERIC:
-            return
         clean_id = str(cid).strip() if cid else ""
+        if not clean or key in GENERIC or clean_id in waived:  # waived: the person decided, with why, that the job doesn't need it
+            return
         if key in found:
             found[key]["person"] = found[key]["person"] or person
             if clean_id and not found[key].get("id"):

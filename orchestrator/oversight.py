@@ -118,9 +118,11 @@ def approve(job: dict[str, Any], by: str, root: Path | None = None, now: str = "
 
 
 def criteria_fingerprint(job: dict[str, Any]) -> str:
-    """The acceptance criteria a review judged (acceptance.criteria, ids and wording)."""
+    """The acceptance criteria a review judged (acceptance.criteria, ids and wording). Waivers are left out: deciding that one
+    requirement isn't needed says nothing about the evidence for the others, and undoing it leaves that one without a record."""
     from orchestrator import acceptance
-    items = sorted((c.get("id") or "", " ".join(str(c.get("text") or "").split())) for c in acceptance.criteria(job, limit=None))
+    items = sorted((c.get("id") or "", " ".join(str(c.get("text") or "").split()))
+                   for c in acceptance.criteria({**job, "waived": {}}, limit=None))
     return hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
 
 

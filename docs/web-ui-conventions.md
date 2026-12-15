@@ -55,7 +55,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
 
 - **Verification reads in one card** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`): **Verified**,
   **Checking**, **Tests failed**, **Verification incomplete / blocked / outdated** or **Decision needed**. It says what was verified,
-  what remains uncertain (**What remains**: a row per requirement, `requirement_status.py`) and what to do next, with one recovery button when a person must act (primary only when the hero has none).
+  what remains uncertain (**What remains**: a row per requirement, `requirement_status.py`) and what to do next. It has no recovery button: the hero has the one button, chosen in `next_step.py` from the job's state and its evidence. A blocked requirement can be waived there, with a reason.
   It is a view over the job's existing states and the completion gate, never a second state system, and the page decides nothing:
   it says Verified only when the gate has no gaps. Test names, commands, skips, evidence and logs sit behind **Technical details**.
   What the AI built and what was verified are different facts: the Parts card never says Complete against it.

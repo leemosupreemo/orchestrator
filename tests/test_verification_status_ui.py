@@ -21,17 +21,16 @@ const blocked = { state: 'blocked', headline: 'Verification blocked', why: 'Mult
   tally: { passed: 24, failed: 0, blocked: 1 }, verified: ['Core functionality', 'Existing regression tests'],
   uncertain: [{ name: 'Multiplayer recovery', reason: 'the test server is unavailable' }],
   action: { action: 'retry_verification', label: 'Retry verification' }, details: ['server: docker is not running', '<b>raw</b>'] };
-let html = verificationStatusHtml(blocked, 'j1', { primary: true });
+let html = verificationStatusHtml(blocked, 'j1');
 assert(html.includes('Verification blocked') && html.includes('the test server is unavailable'), 'says what and why');
 assert(html.includes('Passed <strong>24</strong>') && html.includes('Failed <strong>0</strong>') && html.includes('Blocked <strong>1</strong>'), 'tallies');
 assert(html.includes('Core functionality, Existing regression tests'), 'what was verified');
 assert(html.includes('<strong>Multiplayer recovery</strong>'), 'what remains uncertain');
 assert(html.includes('What’s left:') && html.includes('Your implementation is saved'), 'what is left');
-assert(html.includes('data-action="retry_verification"') && html.includes('btn small primary') && (html.match(/<button/g) || []).length === 1, 'one recovery action');
+assert(!html.includes('<button'), 'the card reports; the one button is in the header');
 assert(html.includes('<details class="fold"><summary class="linklike muted">Technical details'), 'technical details are folded');
 assert(html.indexOf('docker is not running') > html.indexOf('<details'), 'raw reasons live inside the fold');
 assert(html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>raw</b>'), 'details are escaped');
-assert(!verificationStatusHtml(blocked, 'j1', { primary: false }).includes('btn small primary'), 'not primary when the hero already has the primary action');
 assert(html.includes('class="pill attention"'), 'blocked asks for attention');
 
 const tone = (state) => verificationStatusHtml({ state, headline: state, why: 'w', next: '', details: [] }, 'j1').match(/pill (\w+)/)[1];
@@ -57,9 +56,9 @@ class VerificationStatusCardTests(unittest.TestCase):
         result = subprocess.run(["node", "-e", SCRIPT, str(APP)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
-    def test_the_job_page_places_the_card_under_the_hero_and_passes_the_primary_rule(self):
+    def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
-        self.assertIn("${verificationStatusHtml(data.verification_status, s.id, { primary: !heroAction })}", source)
+        self.assertIn('${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}', source)
         self.assertLess(source.index("</section>`}\n\n      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))
 
