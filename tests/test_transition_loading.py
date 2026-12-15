@@ -150,7 +150,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   const immediate = {
     page: context.document.body.dataset.page,
     loadingClass: classes.has('route-loading'),
-    starting: view.innerHTML.includes('data-activity-state="starting"'),
+    starting: view.innerHTML.includes('<strong>Starting</strong>'),
     header: headers[headers.length - 1]?.title,
     transitioning: vm.runInContext('runTransitioning', context),
   };
@@ -169,7 +169,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   await new Promise(setImmediate);
   const debugImmediate = {
     page: context.document.body.dataset.page,
-    starting: view.innerHTML.includes('data-orb-state="starting"'),
+    starting: view.innerHTML.includes('<strong>Starting</strong>'),
     header: headers[headers.length - 1]?.title,
   };
   await new Promise(setImmediate);

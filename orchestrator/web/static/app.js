@@ -692,7 +692,7 @@ async function tryAutoFailoverAction(action, params) {
 }
 
 let runTransitioning = false;
-function showRunTransition(title, { ai = false } = {}) {
+function showRunTransition(title) {
   runTransitioning = true;
   ++routeToken;
   cleanup.forEach((fn) => { try { fn(); } catch {} });
@@ -703,7 +703,7 @@ function showRunTransition(title, { ai = false } = {}) {
   view.setAttribute("aria-busy", "true");
   setHeader({ title: title || "Starting…", sub: "", actions: "" });
   const key = activityView.runActivity({ starting: true });
-  view.innerHTML = `<section class="banner working run-status" aria-label="Run status"><div class="row align-center gap-8">${activityView.renderHero(key, { ai })}<strong>${esc(activityView.labelFor(key))}</strong></div></section>`;
+  view.innerHTML = `<section class="banner working run-status" aria-label="Run status"><div class="row align-center gap-8">${activityView.renderHero(key)}<strong>${esc(activityView.labelFor(key))}</strong></div></section>`;
 }
 
 async function runAction(action, params = {}, { skipConfirm = false, button = null, stayOnJob = false, optimisticRunTitle = "", onSuccess = null } = {}) {
@@ -760,7 +760,7 @@ async function runAction(action, params = {}, { skipConfirm = false, button = nu
   const stayOnJobPage = Boolean(stayOnJob && params?.job);
   const transitionTitle = optimisticRunTitle || (action === "debug" || action === "fix" ? "Starting fix…" : "");
   const showSkeleton = Boolean(transitionTitle) && !stayOnJobPage;
-  if (showSkeleton) showRunTransition(transitionTitle, { ai: action === "debug" || action === "fix" });
+  if (showSkeleton) showRunTransition(transitionTitle);
   try {
     if (await tryAutoFailoverAction(action, params)) { runTransitioning = false; return; }
     const { run } = await api("runs", { method: "POST", body: { action, params, ...terminalSize() } });
@@ -8930,7 +8930,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const copyFailureBtnHtml = hasJobFailure
     ? `<button type="button" class="btn ghost icon-only hero-copy-log-btn" id="copy-job-failure-log" aria-label="Copy failure details and logs" title="Copy failure details and logs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`
     : "";
-  const heroOrbHtml = activityView.renderHero(heroActivity, { ai: activityView.usesAI(activeRun) });
+  const heroOrbHtml = activityView.renderHero(heroActivity);
   const pausedAtNote = !activeRun && s.state.label === "Paused by you" && s.state.paused_by_user?.at
     ? `<span class="muted"> · Stopped at ${esc(new Date(Number(s.state.paused_by_user.at) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>`
     : "";
@@ -20169,7 +20169,7 @@ function runStatus(r, vc = null, jobData = null) {
 
   return `<section class="banner ${tone} run-status" aria-label="Run status">
     <div class="run-status-heading">
-      ${progressView?.renderHero(activity, { ai: progressView.usesAI(r) }) || ""}
+      ${progressView?.renderHero(activity) || ""}
       <div class="run-status-heading-main">
         ${stepText ? `<strong class="run-status-step">${esc(stepText)}</strong>` : ""}
         <strong class="run-status-stage">${esc(headerText)}</strong>

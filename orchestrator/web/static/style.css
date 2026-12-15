@@ -591,53 +591,6 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
   .run-spin { animation: none; border-color: currentColor; border-right-color: transparent; }
 }
 
-/* State-aware breathing AI orb (36px) for top status cards */
-.ai-orb {
-  --orb-color: var(--accent);
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border-radius: 50%;
-}
-.ai-orb-halo {
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--orb-color) 28%, transparent) 0%, transparent 72%);
-  transition: background var(--motion-slow) ease, opacity var(--motion-slow) ease;
-}
-.ai-orb-core {
-  position: relative;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--orb-color) 55%, #fff), var(--orb-color));
-  box-shadow: 0 0 12px color-mix(in srgb, var(--orb-color) 45%, transparent);
-  transition: transform var(--motion-slow) ease, opacity var(--motion-slow) ease, background var(--motion-slow) ease, box-shadow var(--motion-slow) ease;
-}
-.ai-orb:is([data-orb-state="thinking"], [data-orb-state="executing"], [data-orb-state="starting"], [data-orb-state="retrying"]) :is(.ai-orb-halo, .ai-orb-core) {
-  animation: orb-breathe 2.8s ease-in-out infinite;
-}
-
-.ai-orb[data-orb-state="verifying"] .ai-orb-halo { animation: orb-pulse 2.2s ease-in-out infinite; }
-.ai-orb[data-orb-state="verifying"] .ai-orb-core { animation: orb-pulse 2.2s ease-in-out infinite; }
-
-@keyframes orb-breathe {
-  0%, 100% { transform: scale(0.92); opacity: 0.85; }
-  50% { transform: scale(1.08); opacity: 1; }
-}
-@keyframes orb-pulse {
-  0%, 100% { transform: scale(0.95); opacity: 0.82; }
-  50% { transform: scale(1.1); opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ai-orb *, .ai-orb::before, .ai-orb::after { animation: none !important; transition: none !important; }
-}
-
 .list { display: flex; flex-direction: column; }
 .item {
   display: flex; align-items: center; gap: var(--container-title-gap); padding: var(--container-header-y) var(--container-pad-x); border-top: 1px solid var(--border);
@@ -6316,9 +6269,9 @@ body[data-page="new"] .ambient-light-vertical { width: 2px; }
 .job-yolo .job-settings { border-top: 0; padding-top: 0; }  /* on the job page the group stands alone, with no card above it */
 
 /* A hidden tab doesn't need to paint activity animations. */
-html[data-activity-hidden] :is(.run-spin, .spinner, .ai-orb *, .live-run-progress-fill, .skeleton, .skeleton-title),
+html[data-activity-hidden] :is(.run-spin, .spinner, .live-run-progress-fill, .skeleton, .skeleton-title),
 html[data-activity-hidden] body.route-loading::before { animation-play-state: paused !important; }
-html[data-activity-offline] #view :is(.activity-status .run-spin, .activity-hero-slot .spinner, .ai-orb *, .live-run-progress-fill) { animation: none !important; }
+html[data-activity-offline] #view :is(.activity-status .run-spin, .live-run-progress-fill) { animation: none !important; }
 .live-run.stopping .live-run-progress.is-indeterminate { visibility: hidden; }
 .live-run.stopping .run-spin, [data-activity-frozen] .run-spin { animation: none; }
 @media (prefers-reduced-motion: reduce) {

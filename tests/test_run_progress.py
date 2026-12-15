@@ -411,10 +411,10 @@ const scenarios = [
 for (const [run, options, key, motion] of scenarios) {
   assert.equal(p.runActivity(run, options), key);
   assert.equal(p.renderStatus(key, String).includes('run-spin'), motion);
-  assert.equal(p.renderHero(key,{ai:true}).includes('ai-orb'), motion);
+  if (motion) assert.equal(p.renderHero(key), ''); // work in progress has no mark before its title
   if (!motion) assert(!p.renderCompact(run, String, options).includes('is-indeterminate'));
 }
-assert(p.renderHero('executing').includes('spinner'));
+assert(p.renderHero('failed').includes('activity-hero-slot'));
 assert.equal(p.jobActivity({state:{label:'Building'},active_run:true}), '');
 assert.equal(p.jobActivity({state:{label:'Building'},active_run:true},null,{connected:false}), 'offline');
 assert.equal(p.jobActivity({state:{blocker_kind:'disk_full'}}),'blocked');

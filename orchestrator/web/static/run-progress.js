@@ -107,17 +107,10 @@
     return `<span class="pill ${esc(tone)} activity-status"${key ? ` data-activity-state="${esc(key)}"` : ""}>${animated(key) ? renderLoading({ compact: true }) : renderIcon(key)}${esc(label)}</span>`;
   }
 
-  function renderHero(key, { ai = false } = {}) {
-    if (!Object.hasOwn(states, key)) return "";
-    if (!animated(key)) return `<span class="activity-hero-slot" data-activity-state="${key}" aria-hidden="true">${renderIcon(key)}</span>`;
-    if (!ai) return `<span class="activity-hero-slot" data-activity-state="${key}" aria-hidden="true">${renderLoading()}</span>`;
-    return `<span class="ai-orb" data-orb-state="${key}" aria-hidden="true">
-      <span class="ai-orb-halo"></span><span class="ai-orb-core"></span>
-    </span>`;
-  }
-
-  function usesAI(run) {
-    return run?.uses_ai ?? Boolean(run?.job || run?.result_job || run?.progress?.calls?.length || run?.progress?.models?.length);
+  // A mark before a title only once things have settled (done, paused, failed...): work in progress is said in words.
+  function renderHero(key) {
+    if (!Object.hasOwn(states, key) || animated(key)) return "";
+    return `<span class="activity-hero-slot" data-activity-state="${key}" aria-hidden="true">${renderIcon(key)}</span>`;
   }
 
   function alignAnimations(element) {
@@ -220,7 +213,7 @@
   }
 
   root.RunProgressView = {
-    runActivity, jobActivity, taskActivity, recordActivity, animated, usesAI, labelFor,
+    runActivity, jobActivity, taskActivity, recordActivity, animated, labelFor,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };
