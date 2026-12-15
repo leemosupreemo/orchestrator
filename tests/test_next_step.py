@@ -111,7 +111,9 @@ class EveryStateTests(unittest.TestCase):
 
     def test_a_check_is_offered_only_once_everything_is_built(self):
         self.assertEqual(settled(CASES["part built"])["next"]["action"], "resume")
-        self.assertEqual(settled(CASES["all built, unproven"])["next"], verification_status.RETRY)
+        built = settled(CASES["all built, unproven"])
+        self.assertEqual(built["next"], verification_status.RETRY)
+        self.assertEqual(built["reason"], "Everything is built. 2 requirements could not be verified. Nothing is built again.")
         for name, record in CASES.items():
             with self.subTest(name):
                 if (settled(record)["next"] or {}).get("action") == "retry_verification":

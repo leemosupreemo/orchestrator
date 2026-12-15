@@ -72,7 +72,7 @@ def acceptance_outdated(gaps: list[str]) -> bool:
     return acceptance.outdated_setup(gaps)
 
 
-def _explain(gaps: list[str]) -> tuple[str, str, str]:
+def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
     """The kind of thing standing in the way (one of the states), a plain reason, and the next step, from the first gap
     (the raw gaps stay in the details)."""
     first = gaps[0]
@@ -91,7 +91,7 @@ def _explain(gaps: list[str]) -> tuple[str, str, str]:
     if "quality gate" in low:
         return (INCOMPLETE, "The engineering quality check hasn't passed for this work yet.", "Retry verification.")
     n = len(gaps)
-    return (INCOMPLETE, f"{_plural(n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
+    return (INCOMPLETE, f"{_plural(unproven or n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
             "Retry verification.")
 
 
@@ -162,7 +162,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if out is None and unbuilt and not checks and not job.get("review_outcome"):  # it stopped before anything could be verified
         return result(INCOMPLETE, f"Work on {_plural(unbuilt, 'requirement')} isn't finished, so there is nothing to verify yet.",
                       "Finish the work; verification follows by itself.")
-    state, why, next_step = _explain(gaps)
+    state, why, next_step = _explain(gaps, sum(1 for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)))
     action = None
     if check is not None and check["state"] == "failed":
         state, action = FAILED, {"action": "fix_part", "label": "Fix issues"}
