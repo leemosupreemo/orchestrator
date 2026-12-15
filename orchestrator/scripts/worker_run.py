@@ -1599,7 +1599,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["model_track_record"] = {}
             record_placement(job)
             try:
-                from orchestrator import blockers, job_reconcile, task_states
+                from orchestrator import job_reconcile, task_states
                 reconciled = job_reconcile.reconcile(job, root=ROOT, output_dir=OUTPUT_DIR / str(job_id))
                 if reconciled.get("reused_evidence"):
                     print(f"      - Reconciled existing evidence ({len(reconciled['completed_tasks'])}/{len(tasks)} task(s) complete).", flush=True)
