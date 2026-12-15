@@ -33,7 +33,7 @@ class ReferenceRecordTests(unittest.TestCase):
 
     def test_removing_an_apps_item_takes_its_copies_and_nothing_else(self):
         self.assertTrue(references.remove(self.job, self.rows()[0]["id"]))
-        self.assertEqual(self.job["external_links"], [])
+        self.assertEqual([x["ref"] for x in self.job["external_links"]], ["f1"])  # still the job's ticket: its comments and status go on
         self.assertEqual([r["name"] for r in self.rows()], ["shot.png"])
         self.assertFalse(references.remove(self.job, "r-gone"))
 
@@ -42,6 +42,31 @@ class ReferenceRecordTests(unittest.TestCase):
         self.assertTrue(references.update(self.job, rid, source={"url": "https://x.test/a", "name": "https://x.test/a", "type": "url_reference"}))
         row = self.rows()[1]
         self.assertEqual((row["id"], row["kind"], row["description"]), (rid, "link", "The empty seat"))
+
+    def test_a_revised_plan_isnt_sent_back_to_what_was_removed_or_replaced(self):
+        from orchestrator import new_job_form
+        up = ".orchestrator/ui/uploads/20260101-000000-abcdef-"
+        folder = {"type": "local_folder", "name": "Old client", "locations": [{"computer": "Pro", "path": "/Games/Old client"}]}
+        job = {"job_id": "j", "reference_artifacts": [{"path": up + "v1.png", "name": "v1.png"}, {"path": up + "keep.png", "name": "keep.png"}, folder]}
+        said = ("Match `v1.png` please\n- v1.png: mine" + new_job_form.attachments_block(
+            [], [(n, "image", up + n) for n in ("v1.png", "keep.png")], [("v1.png", "The look"), ("keep.png", "Colours"), ("Old client", "Textures")])
+            + "\n\n## Files and folders on a computer\n- Old client: Folder on Pro, read-only: `/Games/Old client`. Open only")
+        self.assertEqual(references.without_removed(said, job), said)
+        references.update(job, references.ref_id(job["reference_artifacts"][0]), source={"path": up + "v2.png", "name": "v2.png"})
+        references.remove(job, references.ref_id(folder))
+        now = references.without_removed(said, job)
+        for gone in (up + "v1.png", "The look", "/Games/Old client", "Textures"):
+            self.assertNotIn(gone, now)
+        for kept in ("Match `v1.png` please\n- v1.png: mine", up + "keep.png", "keep.png: Colours"):
+            self.assertIn(kept, now)
+
+    def test_a_design_added_as_a_reference_is_followed(self):
+        from orchestrator.design_system import _design_supplied
+        of = lambda **r: _design_supplied({"reference_artifacts": [r]})
+        self.assertTrue(of(path="a/home_mockup.png"))
+        self.assertTrue(of(path="a/x.pdf", description="The design to follow"))
+        self.assertFalse(of(path="a/shot.png", description="The empty seat"))
+        self.assertFalse(of(path="a/designer-notes.md", description="design notes"))
 
     def test_the_same_thing_is_added_once(self):
         link = {"url": "https://x.test/a", "name": "a", "type": "url_reference"}
@@ -159,6 +184,14 @@ class ProjectReferenceTests(JobReferenceApiTests):
         ui.build_new_job(params, self.root)
         self.assertEqual(params["_attachments"]["refs"][0]["description"], "Colours and spacing")
         self.assertEqual(self.send({"project_references": ["r-gone"]})[0].status, 400)
+
+    def test_what_a_new_job_says_it_is_for_reaches_the_job(self):
+        _, data = self.post("/api/project-references", {"urls": ["https://x.test/palette"]})
+        rid = data["references"][0]["id"]
+        params = {"type": "feature", "summary": "Colours", "project_references": [rid], "reference_notes": {rid: "The palette"}}
+        argv = ui.build_new_job(params, self.root)
+        self.assertEqual(params["_attachments"]["refs"][0]["description"], "The palette")
+        self.assertNotIn(rid, Path(argv[argv.index("--spec-file") + 1]).read_text())
 
     def test_changing_or_removing_it_leaves_jobs_that_use_it_alone(self):
         self.send({"project_references": [self.saved["id"]]})

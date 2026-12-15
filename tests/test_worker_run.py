@@ -126,6 +126,21 @@ class WorkerRunTests(unittest.TestCase):
             ui.git(Path('/tmp'), 'status', '--porcelain', timeout=0.3)
         self.assertEqual(run.call_args.kwargs['env']['GIT_OPTIONAL_LOCKS'], '0')  # a killed status can't strand index.lock
 
+    def test_tasks_for_another_computer_come_last_and_stop_the_run_keeping_the_rest(self):
+        task = lambda n, **k: {'title': f'T{n}', 'description': 'd', 'acceptance_criteria': [], 'likely_files': [f'{n}.py'], **k}
+        away = {'type': 'local_folder', 'name': 'Game', 'locations': [{'computer': 'Another Mac', 'path': '/Games/DAoC'}]}
+        job = {'type': 'feature-plan', 'approved': True, 'plan': {'tasks': [task(1, references=['Game']), task(2)]}, 'reference_artifacts': [away]}
+        with self.pipeline(job) as (path, calls), patch.object(worker, 'placement_mode_for', return_value='off'), \
+                patch.object(worker, 'task_validation', return_value=('passed', '')), patch.object(worker, 'needs_project_tests', return_value=False), \
+                patch.object(worker, 'checkpoint_task'), patch.object(worker, 'supervise_code_health', return_value=False), \
+                patch.object(worker, 'check_task_growth', return_value=None), \
+                patch('orchestrator.rabbit_hole.check_workspace_scope_runaway', return_value={}):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual(calls['run_builder'].call_count, 1)  # never the one whose folder isn't here
+        self.assertEqual((saved['completed_task_indices'], saved['status']), ([1], 'human-needed'))
+        self.assertIn('which is on Another Mac', saved['last_error'])
+
     def test_completed_feature_tasks_do_not_require_a_builder_result(self):
         task = {'title': 'Finished', 'description': 'done', 'acceptance_criteria': [], 'likely_files': []}
         with self.pipeline({'type': 'feature-plan', 'approved': True, 'plan': {'tasks': [task]}, 'completed_task_indices': [0]}) as (path, calls):

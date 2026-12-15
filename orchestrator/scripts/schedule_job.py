@@ -288,6 +288,16 @@ def score_machine(machine: dict[str, Any], probe: dict[str, Any], group: dict[st
     return score, components
 
 
+def computer_name(job: dict[str, Any], machine: dict[str, Any]) -> str:
+    """What an SSH machine calls itself, which is how local references name it; its name in machines.json can be anything."""
+    label = str(machine["name"])
+    known = {c.lower() for ref in local_references.needed(job) for c in local_references.computers(ref)}
+    if not known or label.lower() in known:
+        return label
+    from orchestrator import workspace_readiness
+    return str(workspace_readiness.remote(machine).get("computer") or label)
+
+
 def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machines: list[dict[str, Any]], previously_assigned: str | None = None) -> tuple[dict[str, Any], dict[str, Any], str]:
     candidates: list[tuple[float, dict[str, Any], dict[str, Any], str, list[str]]] = []
     ineligible: list[tuple[dict[str, Any], str]] = []
@@ -303,7 +313,8 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
         if machine.get("takes_jobs") is False:  # a helper only: checks and explain mode, never a whole job
             ineligible.append((machine, "Helps with checks only (takes_jobs is false)"))
             continue
-        if lacks := local_references.missing(job, "" if machine.get("execution_mode", "local") == "local" else machine["name"]):
+        here = machine.get("execution_mode", "local") == "local"
+        if lacks := local_references.start_block(job, "" if here else computer_name(job, machine), local_references.helper_names(machines) if here else ()):
             ineligible.append((machine, lacks))
             continue
         if machine["name"] in out_of_space:

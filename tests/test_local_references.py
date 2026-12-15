@@ -72,6 +72,26 @@ class AllowedFolderTests(Folders):
             local.allow(str(self.home / ".SSH"))
         self.assertEqual(local.allow(str(self.home / "games" / "daoc")), str(self.game))
 
+    def test_hidden_files_and_folders_are_refused_wherever_they_are(self):
+        for name in (".kube", ".local/share/keyrings"):
+            (self.home / name).mkdir(parents=True)
+            with self.assertRaises(local.LocalReferenceError, msg=name):
+                local.allow(str(self.home / name))
+        secrets = self.home / "Games" / "other" / ".orchestrator" / "config"
+        secrets.mkdir(parents=True)
+        (secrets / "settings.json").write_text("key")
+        local.allow(str(self.home / "Games"))
+        for path in (secrets / "settings.json", self.game / ".hidden"):
+            with self.assertRaises(local.LocalReferenceError):
+                local.record({"path": str(path)}, self.project)
+
+    def test_private_folders_are_found_through_links(self):
+        real = self.home / "dotfiles" / "settings"
+        real.mkdir(parents=True)
+        (self.home / ".config").symlink_to(real)
+        with self.assertRaises(local.LocalReferenceError):
+            local.allow(str(real))
+
     def test_a_folder_holding_the_project_is_refused(self):
         local.allow(str(self.home / "Projects"))
         for path in (self.home / "Projects", self.project):
@@ -125,6 +145,22 @@ class AiAccessTests(Folders):
         self.assertIn("--sandbox read-only", ran('cat "p" | codex exec'))  # a planner or reviewer writes nothing
         self.assertEqual(ran('cat "p" | codex exec', protected_paths=[self.project]).count("SAFE"), 1)
 
+    def test_codex_may_not_write_in_a_temporary_folder_that_is_a_reference(self):
+        sent = local.confined_codex("codex exec --full-auto", [Path(tempfile.gettempdir()).resolve() / "refs"])
+        self.assertIn("exclude_slash_tmp=true", sent)
+        self.assertIn("exclude_tmpdir_env_var=true", sent)
+        self.assertNotIn("exclude", local.confined_codex("codex exec --full-auto", [Path("/Games/DAoC")]))  # builds need one
+
+    def test_a_project_reference_doesnt_open_itself_to_every_job(self):
+        local.allow(str(self.game))
+        runtime = self.project / ".orchestrator"
+        runtime.mkdir()
+        references.update_project(runtime, lambda now: (references.add(now, [self.ref()], "Textures"), now)[1])
+        said = references.project_index(runtime)
+        self.assertIn("DAoC: Textures", said)
+        self.assertEqual(local.named_in(said, self.project), [])
+        self.assertFalse(local.mentioned(said))
+
     def test_a_file_opens_its_folder_read_only_but_never_the_project(self):
         local.allow(str(self.game))
         local.allow(str(self.home / "Projects"))
@@ -160,6 +196,41 @@ class WhereWorkRunsTests(Folders):
         job["plan"]["tasks"][0].pop("references")  # the plan doesn't say: every task may need it
         self.assertTrue(local.missing(job, "Mini", 2))
         self.assertEqual(placement.exclusion({"name": "Mini", "lacks": "Mini doesn't have DAoC."}, {}, 0), "Mini doesn't have DAoC.")
+
+    def test_a_plan_starts_where_any_of_its_tasks_can_run(self):
+        a, b = {**self.ref("Air"), "name": "A"}, {**self.ref("Mini"), "name": "B"}
+        job = {"type": "feature-plan", "reference_artifacts": [a, b], "completed_task_indices": [],
+               "plan": {"tasks": [{"title": "1", "references": ["A"], "likely_files": ["a"]}, {"title": "2", "references": ["B"], "likely_files": ["b"]}]}}
+        self.assertEqual((local.start_block(job, "Air"), local.start_block(job, "Mini")), ("", ""))
+        self.assertEqual((local.away_tasks(job, "Air"), local.away_tasks(job, "Mini")), ([1], [0]))
+        self.assertIn("Third doesn't have A", local.start_block(job, "Third"))
+        self.assertEqual(local.start_block(job, "Third", ["Air"]), "")  # a helper can take that one
+        job["completed_task_indices"] = [0]
+        self.assertIn("doesn't have B", local.start_block(job, "Air"))  # what is left belongs on the Mini
+        job["completed_task_indices"] = [0, 1]
+        self.assertEqual(local.start_block(job, "Third"), "")
+        self.assertTrue(local.start_block({**job, "type": "bug", "completed_task_indices": []}, "Air"))  # not run task by task
+
+    def test_a_task_waiting_on_one_for_another_computer_waits_too(self):
+        job = {"type": "feature-plan", "reference_artifacts": [self.ref("Air")],
+               "plan": {"tasks": [{"title": "1", "references": ["DAoC"], "likely_files": ["a"]},
+                                  {"title": "2", "depends_on": [1], "likely_files": ["b"]}]}}
+        self.assertEqual(local.away_tasks(job, "Mini"), [0, 1])
+        self.assertTrue(local.start_block(job, "Mini"))
+
+    def test_this_computer_isnt_chosen_for_a_task_it_cant_do(self):
+        here = {"name": "Pro", "here": True, "online": True, "helper": True, "readiness": "ready", "inventory": {}, "lacks": "It's on the Air."}
+        said = placement.decide({"task": 1}, [here], [], 0)
+        self.assertIsNone(said["chosen"])
+        self.assertEqual(said["excluded"], [{"name": "Pro", "why": "It's on the Air."}])
+
+    def test_an_ssh_machine_is_known_by_what_it_calls_itself(self):
+        import schedule_job
+        job = {"reference_artifacts": [self.ref("Jane's Mac mini")]}
+        with patch("orchestrator.workspace_readiness.remote", return_value={"computer": "Jane's Mac mini"}) as asked:
+            self.assertEqual(schedule_job.computer_name(job, {"name": "mini"}), "Jane's Mac mini")
+            self.assertEqual(schedule_job.computer_name({}, {"name": "mini"}), "mini")
+        self.assertEqual(asked.call_count, 1)
 
     def test_saying_where_it_is_here_keeps_the_other_place(self):
         local.allow(str(self.game))

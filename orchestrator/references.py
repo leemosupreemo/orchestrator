@@ -55,8 +55,13 @@ def _app_link(ref: dict[str, Any], links: list[dict[str, Any]]) -> dict[str, Any
     return next((x for x in links if ref.get("path") and x.get("url") and x["url"] == ref.get("url")), None)
 
 
+def _links(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The connected-app items the AI uses; one removed as a reference is still linked, but isn't here."""
+    return [x for x in job.get("external_links") or [] if isinstance(x, dict) and not x.get("reference_removed")]
+
+
 def records(job: dict[str, Any], root: Path, runtime: Path, logs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    links = [x for x in job.get("external_links") or [] if isinstance(x, dict)]
+    links = _links(job)
     out, shown_links = [], []
     for ref in job.get("reference_artifacts") or []:
         if not isinstance(ref, dict):
@@ -132,6 +137,7 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
             continue
         ref["id"] = rid
         if source is not None:
+            _note_gone(job, ref)
             for key in ("path", "url", "type", "provider", "ref", "name", "locations"):
                 ref.pop(key, None)
             ref.update(source)
@@ -141,8 +147,8 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
         if description is not None:
             ref["description"] = ref["note"] = description
         return True
-    for link in job.get("external_links") or []:  # an app's item the job was created from: it has no saved copy
-        if isinstance(link, dict) and ref_id(link) == rid and source is None:
+    for link in _links(job):  # an app's item the job was created from: it has no saved copy
+        if ref_id(link) == rid and source is None:
             if description is not None:
                 link["description"] = description
             return True
@@ -160,16 +166,40 @@ def locate(job: dict[str, Any], rid: str, source: dict[str, Any]) -> bool:
     return False
 
 
+def _note_gone(job: dict[str, Any], ref: dict[str, Any]) -> None:
+    """Remember a source the job's request may still name, so a revised plan isn't sent back to it (`without_removed`)."""
+    if not job.get("job_id"):
+        return  # the project's own list
+    places = [str(x) for x in (ref.get("path"), ref.get("url"), *(loc["path"] for loc in local_references.locations(ref))) if x]
+    names = [str(x) for x in (ref.get("name"), _stored_name(str(ref.get("path") or ""))) if x]
+    job["removed_references"] = [*(job.get("removed_references") or []), {"places": places, "names": names}]
+
+
+def without_removed(request: str, job: dict[str, Any]) -> str:
+    """The job's saved request without the attachments since removed or replaced. Only the parts Orchestrator wrote are touched."""
+    gone = [g for g in job.get("removed_references") or [] if isinstance(g, dict)]
+    starts = [at for mark in ("\n## Attachments\n", "\n## Files and folders on a computer\n") if (at := request.find(mark)) >= 0]
+    if not gone or not starts:
+        return request
+    kept = {str(r.get("name") or "") for r in job.get("reference_artifacts") or [] if isinstance(r, dict) and not r.get("added_at")}
+    places = {f"`{p}`" for g in gone for p in g.get("places") or []}
+    notes = tuple(f"- {n}: " for g in gone for n in g.get("names") or [] if n not in kept)
+    said = request[min(starts):].split("\n")
+    return request[:min(starts)] + "\n".join(line for line in said if not any(p in line for p in places) and not (notes and line.startswith(notes)))
+
+
 def remove(job: dict[str, Any], rid: str) -> bool:
     """Take a reference off the job. Its file, document or the app's item stays where it is."""
-    links = [x for x in job.get("external_links") or [] if isinstance(x, dict)]
+    links = _links(job)
     refs = job.get("reference_artifacts") or []
     gone = next((r for r in refs if ref_id(r) == rid), None)
     link = _app_link(gone, links) if gone else next((x for x in links if ref_id(x) == rid), None)
     if gone is None and link is None:
         return False
-    if link is not None:
-        job["external_links"] = [x for x in links if x is not link]
+    if link is not None:  # the ticket the job is for stays linked (its comments, status and bugs): only the AI's use of it ends
+        link["reference_removed"] = True
+    if gone:
+        _note_gone(job, gone)
     job["reference_artifacts"] = [r for r in refs if r is not gone and not (link is not None and _app_link(r, links) is link)]
     return True
 
@@ -247,7 +277,8 @@ def project_index(runtime: Path, job: dict[str, Any] | None = None) -> str:
     """The project's references for a prompt: what each is for and where it is, never its contents. The job's own are left out."""
     have = [r for r in (job or {}).get("reference_artifacts") or [] if isinstance(r, dict)]
     lines = [f"- {r.get('name') or r.get('path') or r.get('url')}" + (f": {r['description']}" if r.get("description") else "")
-             + (f" ({local_references.prompt_line(r)})" if local_references.is_local(r) else f" (`{r.get('path') or r.get('url')}`)")
+             + (f" (on {' and '.join(local_references.computers(r))}, not open to this job: if the work needs it, say so, so it can be added)"
+                if local_references.is_local(r) else f" (`{r.get('path') or r.get('url')}`)")
              for r in of_project(runtime) if not any(_same_source(r, old) for old in have)]
     if not lines:
         return ""

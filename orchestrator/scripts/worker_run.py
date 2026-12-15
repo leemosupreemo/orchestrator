@@ -1620,9 +1620,14 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["updated_at"] = now_iso()
                 write_json(job_path, job)
                 return
-            batch_indices = [] if job.get("retry_tasks_individually") else can_batch_cohesive_tasks(tasks, completed)
-            # A task runs after everything it waits for, including a task listed after it.
-            for i, task in ((n, tasks[n]) for n in job_runs.execution_order(tasks, job_runs.uses_shared_branch(job))):
+            from orchestrator import local_references
+            lacking = {n for n in range(len(tasks)) if n not in completed and local_references.missing(job, "", n + 1)}
+            batch_indices = [] if job.get("retry_tasks_individually") or lacking else can_batch_cohesive_tasks(tasks, completed)
+            # A task runs after everything it waits for, including a task listed after it. Those that need something only another
+            # computer has come last, so what can be done here is.
+            last = set(local_references.away_tasks(job)) if lacking else set()
+            order = sorted(job_runs.execution_order(tasks, job_runs.uses_shared_branch(job)), key=lambda n: n in last)
+            for i, task in ((n, tasks[n]) for n in order):
                 if i in completed:
                     print(f"      - Task {i+1} already completed. Skipping.")
                     continue
@@ -1635,6 +1640,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     if (batch_indices or job.get("retry_tasks_individually"))
                     else ready_parallel_wave_indices(job, tasks, completed, i)
                 )
+                if lacking & set(parallel_indices):
+                    parallel_indices = []  # one at a time: a stage runs here whatever a helper doesn't take
                 if len(parallel_indices) >= 2 and i == parallel_indices[0]:
                     wave_ok, wave_touched, wave_paused = execute_parallel_task_wave(
                         job_path, job, tasks, parallel_indices, issue_number, job_label, pre_state, pre_hashes, is_yolo
@@ -1716,6 +1723,18 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 if remote_result is not None:
                     build_ok, test_ok, task_output = remote_result["build_ok"], remote_result["test_ok"], remote_result["task_output"]
                     _summary_path = OUTPUT_DIR / task_job["job_id"] / "builder_summary.md"
+                if remote_result is None and i in lacking:
+                    why = local_references.missing(job, "", i + 1)
+                    if why:
+                        print(f"\n⏸ Task {i+1} can't run here: {why}", flush=True)
+                        job["status"], job["last_error"] = "human-needed", f"Task {i+1}: {why} What's finished is kept."
+                        job["worker_pid"], job["updated_at"] = None, now_iso()
+                        write_json(job_path, job)
+                        report_task_attempt(job, task, "paused", why)
+                        remove_task_views(job_path)
+                        update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                        send_notifications(job, "Job Paused: it needs another computer", f"{why}\nTitle: {job['title']}")
+                        return
                 if remote_result is None:
                     for idx in active_indices:
                         report_dispatch(job, tasks[idx], idx, controller_lease.machine_name(), "step")
@@ -3091,7 +3110,7 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
 
         def able(shape: dict) -> list[dict]:
             """The computers, with what each lacks of the local references this task needs."""
-            return [{**c, "lacks": "" if c.get("here") else local_references.missing(job, c["name"], shape.get("task"))} for c in found]
+            return [{**c, "lacks": local_references.missing(job, "" if c.get("here") else c["name"], shape.get("task"))} for c in found]
         fresh = {p.get("task"): placement.decide(p, able(p), history, now, job.get("job_id"), share, first_time(p))
                  for p in job["task_profiles"] if only is None or p.get("task") in only}
         kept = [d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") not in fresh]
@@ -3839,7 +3858,7 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     from orchestrator import local_references
-    if why := local_references.missing(approval_job):
+    if why := local_references.start_block(approval_job, helpers=local_references.helper_names(ssh_machines())):
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     warn_overlaps_elsewhere(Path(job_path))

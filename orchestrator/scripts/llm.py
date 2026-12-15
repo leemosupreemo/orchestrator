@@ -1926,7 +1926,7 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
     if local := local_references.named_in(prompt, cwd or ROOT):
         cmd = local_references.opened(cmd, local)
         if "codex exec" in cmd and not protected_paths:
-            cmd = local_references.confined_codex(cmd)  # macOS can't put a sandbox around one that has its own
+            cmd = local_references.confined_codex(cmd, local)  # macOS can't put a sandbox around one that has its own
         else:
             protected_paths = [*(protected_paths or []), *local]
     if protected_paths:

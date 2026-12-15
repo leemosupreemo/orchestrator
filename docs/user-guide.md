@@ -1353,7 +1353,8 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   the folder on that computer (none is allowed to begin with; whole home folders and folders with keys are refused), then choose it or
   anything inside it. Pick another of your computers at the top of that list when it's connected. Work that needs it starts only on a
   computer that has it; the job says so, and **Choose on this computer…** adds where it is there. If the plan says only some tasks need
-  it, the others may run elsewhere. AI tools can read it but not change it: macOS or Linux refuses the write. They can still send what
+  it, the others can run elsewhere: the job does what it can, then stops and says which computer to continue on. One saved for the
+  project isn't opened to every job; add it to the jobs that need it. AI tools can read it but not change it: macOS or Linux refuses the write. They can still send what
   they read to their provider. An AI tool working under this rule can't run commands that start a macOS sandbox of their own, such as
   `swift build`; Orchestrator's own build and tests aren't affected.
   **Project references**, on the Product page, are saved once for every job: tick **Make available to other jobs in this project** when

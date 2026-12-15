@@ -99,11 +99,10 @@ and be careful what you attach.
 ## Files and folders outside the project
 
 A reference to a file or folder on a computer (`orchestrator/local_references.py`) works only inside folders the owner allowed there
-(`~/.orchestrator/reference_folders.json`, owner only, empty to begin with). Home folders, whole disks, and folders with keys or tool
-settings are refused; links that lead outside an allowed folder are refused; each path is checked again when used. While an AI tool
+(`~/.orchestrator/reference_folders.json`, owner only, empty to begin with). Home folders, whole disks, `~/Library`, and anything
+hidden (`.ssh`, `.env`, a project's `.orchestrator`) are refused, as a folder to allow and as a reference inside one; links that lead outside an allowed folder are refused; each path is checked again when used. While an AI tool
 works with one, the operating system refuses writes to it (`job_scope.protect_command`), and without a sandbox to do that the AI isn't
-started. Codex uses its own sandbox instead, with approvals off; that one leaves temporary folders writable, so don't allow one of
-those. This protects against changes, not reading: AI tools run as you and could read other files you can read.
+started. Codex uses its own sandbox instead, with approvals off. This protects against changes, not reading: AI tools run as you and could read other files you can read.
 Where a reference is (a computer's name and a path) is part of the job's record, so it travels with it; its contents don't.
 
 ## If something is compromised

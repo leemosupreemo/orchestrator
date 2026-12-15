@@ -13,12 +13,13 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 SHOWN = 500
 _CODEX_AUTO = ("--approve-for-me", "--full-auto")
-_PRIVATE = (".ssh", ".orchestrator", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library")
+_PRIVATE = (".ssh", ".orchestrator", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library")  # and any hidden folder
 
 
 class LocalReferenceError(ValueError):
@@ -75,8 +76,10 @@ def allow(path: str) -> str:
         raise LocalReferenceError("Choose a folder.")
     if target == home or target in home.parents or len(target.parts) < 3:
         raise LocalReferenceError("That covers too much of this computer. Choose a folder inside it.")
-    private = [home / name for name in _PRIVATE] + [_file().parent.resolve()]
-    if any(p == target or p in target.parents or target in p.parents for p in private):
+    if target.parent == home.parent:  # someone else's home folder
+        raise LocalReferenceError("That covers too much of this computer. Choose a folder inside it.")
+    private = [home / name for name in _PRIVATE] + [_file().parent]
+    if _hidden(target) or any(_overlap(p, target) for q in private for p in (q, q.resolve())):
         raise LocalReferenceError("That folder can hold keys or private settings, so it can't be used.")
     _file().parent.mkdir(parents=True, exist_ok=True)
     private_files.update_json(_file(), lambda now: {**now, "folders": list(dict.fromkeys([*(now.get("folders") or []), str(target)]))})
@@ -89,11 +92,18 @@ def disallow(path: str) -> None:
         private_files.update_json(_file(), lambda now: {**now, "folders": [p for p in now.get("folders") or [] if p != path]})
 
 
+def _hidden(path: Path) -> bool:
+    """Hidden files and folders hold keys and settings (.env, .ssh, a project's .orchestrator)."""
+    return any(part.startswith(".") for part in path.parts)
+
+
 def usable(path: str) -> Path:
-    """The real path behind `path`, when it is in an allowed folder and can be read now."""
+    """The real path behind `path`, when it is in an allowed folder, isn't hidden, and can be read now."""
     target = _resolved(path)
     if not any(target == Path(f) or Path(f) in target.parents for f in folders()):
         raise LocalReferenceError("That isn't in a folder allowed on this computer.")
+    if _hidden(target):
+        raise LocalReferenceError("Hidden files and folders can hold keys or private settings, so they can't be used.")
     if not os.access(target, os.R_OK | (os.X_OK if target.is_dir() else 0)):
         raise LocalReferenceError("This computer can't read that.")
     return target
@@ -190,6 +200,37 @@ def missing(job: dict[str, Any], computer: str = "", task_number: int | None = N
     return ""
 
 
+def helper_names(machines: list[dict[str, Any]]) -> list[str]:
+    """The computers set up to take this one's tasks (machines.json)."""
+    return [str(m["name"]) for m in machines if isinstance(m, dict) and m.get("name") and m.get("execution_mode") == "ssh"
+            and m.get("enabled") and m.get("task_helper") is True]
+
+
+def away_tasks(job: dict[str, Any], computer: str = "", helpers: Iterable[str] = ()) -> list[int]:
+    """The unfinished tasks (0-based) that can't run on `computer` (default: here) or on one of its `helpers`, with those waiting on them."""
+    from orchestrator import job_runs
+    tasks = [t for t in (job.get("plan") or {}).get("tasks") or [] if t]
+    done = set(job.get("completed_task_indices") or [])
+    away = {i for i in range(len(tasks)) if i not in done and missing(job, computer, i + 1) and all(missing(job, h, i + 1) for h in helpers)}
+    graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job)) if away else {}
+    while more := {i for i in range(len(tasks)) if i not in done and i not in away and set(graph[i]) & away} if away else set():
+        away |= more
+    return sorted(away)
+
+
+def start_block(job: dict[str, Any], computer: str = "", helpers: Iterable[str] = ()) -> str:
+    """Why this job can't start on `computer` (default: here), or "". A plan can start where any of its tasks can run; it stops,
+    keeping what is done, when only tasks for another computer are left. Other jobs need everything in one place."""
+    tasks = [t for t in (job.get("plan") or {}).get("tasks") or [] if t]
+    if job.get("type") != "feature-plan" or not tasks:
+        return missing(job, computer)
+    left = [i for i in range(len(tasks)) if i not in set(job.get("completed_task_indices") or [])]
+    if not left:
+        return missing(job, computer, 0)  # only checks are left: what no task names
+    away = away_tasks(job, computer, helpers)
+    return "" if set(left) - set(away) else next(why for i in away if (why := missing(job, computer, i + 1)))
+
+
 def prompt_line(ref: dict[str, Any]) -> str:
     """How a prompt says where it is. It names the computer, since the text can be saved in a job that another one runs."""
     path, kind = here(ref), "Folder" if ref.get("type") == "local_folder" else "File"
@@ -225,11 +266,14 @@ def opened(command: str, paths: list[Path]) -> str:
     return command + "".join(f" {flag} {shlex.quote(str(p))}" for p in paths if p.is_dir()) if flag else command
 
 
-def confined_codex(command: str) -> str:
+def confined_codex(command: str, paths: list[Path]) -> str:
     """Codex held to its own sandbox: it can read these folders but write only in the project, or nowhere when it isn't building.
     Its usual automatic approval is left out, since that can approve a command outside the sandbox."""
     builds = any(flag in command for flag in _CODEX_AUTO)
     for flag in _CODEX_AUTO:
         command = command.replace(f" {flag}", "")
     mode = "workspace-write -c 'sandbox_workspace_write.writable_roots=[]'" if builds else "read-only"
+    temporary = [Path(t).resolve() for t in ("/tmp", tempfile.gettempdir())]
+    if builds and any(t == p or t in p.parents for t in temporary for p in paths):  # it may write in temporary folders otherwise
+        mode += " -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true"
     return command.replace("codex exec", f"codex exec --sandbox {mode} -c approval_policy=never", 1)

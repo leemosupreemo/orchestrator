@@ -135,13 +135,13 @@ def decide(profile: dict[str, Any], candidates: list[dict[str, Any]], history: l
     excluded, options = [], []
     for candidate in candidates:
         why = exclusion(candidate, profile, now)
-        if why and not candidate.get("here"):
+        if why and (candidate.get("lacks") or not candidate.get("here")):
             excluded.append({"name": candidate.get("name"), "why": why})
         else:
             options.append(estimate(candidate, profile, history, job_id, now, first_time))
     home = next((o for o in options if o["here"]), None)
     others = sorted((o for o in options if not o["here"]), key=lambda o: o["seconds"])
-    chosen, reason = home, "Here: no other computer can take it."
+    chosen, reason = home, "Here: no other computer can take it." if home else "No computer that can take it now has what it needs."
     if home and others:
         best = others[0]
         margin = max(MARGIN_SECONDS, margin_share * home["seconds"]) * (1 if home["confident"] and best["confident"] else 2)

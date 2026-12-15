@@ -1233,6 +1233,9 @@ def _plan(args_override: list[str] | None = None) -> None:
         intake_history = intake_mod.clarification_entries(intake_seen, _datetime.now().isoformat())
     yolo_enabled = bool(args.yolo or saved.get("yolo") or saved.get("is_yolo"))
     existing_raw_input = existing_job_raw_input(existing_job, args.feedback or "")
+    if existing_job:
+        from orchestrator import references
+        existing_raw_input = references.without_removed(existing_raw_input, existing_job)
 
     # Load spec from file or URL if provided
     file_spec_content = ""

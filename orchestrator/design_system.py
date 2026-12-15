@@ -43,6 +43,8 @@ _FOLLOW_DESIGN_RE = re.compile(
 )
 _INSPIRATION_RE = re.compile(r"\b(?:inspired\s+by|for\s+inspiration|as\s+(?:a\s+)?(?:loose\s+)?reference)\b", re.IGNORECASE)
 _DESIGN_SOURCE_RE = re.compile(r"figma\.com/(?:file|design|proto)/|[\w-]+\.(?:fig|sketch|xd)\b", re.IGNORECASE)
+_PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf"}
+_DESIGN_WORD_RE = re.compile(r"\b(?:designs?|mock ?ups?|wire ?frames?)\b", re.IGNORECASE)
 _VIBE_LINE_RE = re.compile(r"^PREFERRED (?:VIBE|LOOK AND FEEL):[ \t]*(.+)$", re.MULTILINE)
 _NO_VIBE = ("match this project", "minimalist")  # what intake fills in when the person chose nothing
 _CSS_TOKEN_RE = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}\n]+)")
@@ -87,7 +89,12 @@ def _design_supplied(job: dict[str, Any] | None) -> bool:
         return False
     if any(isinstance(r, dict) and r.get("role") == "design" for r in job.get("reference_artifacts") or []):
         return True
-    if any(isinstance(l, dict) and l.get("provider") in DESIGN_APPS for l in job.get("external_links") or []):
+    for r in job.get("reference_artifacts") or []:  # a picture or PDF that says it is one, by its name or what it is for
+        if isinstance(r, dict) and Path(str(r.get("path") or "")).suffix.lower() in _PICTURES:
+            said = " ".join(str(r.get(k) or "") for k in ("name", "path", "description"))
+            if _DESIGN_WORD_RE.search(re.sub(r"[_\W]+", " ", said)):
+                return True
+    if any(isinstance(l, dict) and l.get("provider") in DESIGN_APPS and not l.get("reference_removed") for l in job.get("external_links") or []):
         return True
     named = [str(job.get("raw_input") or ""), *map(str, job.get("urls") or []), *map(str, job.get("files") or []),
              *(str(r.get(k) or "") for r in job.get("reference_artifacts") or [] if isinstance(r, dict) for k in ("url", "path", "description"))]

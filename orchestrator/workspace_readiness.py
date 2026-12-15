@@ -227,7 +227,8 @@ def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None
     fingerprint = hashlib.sha256((_lock_digest(locks) + json.dumps(
         sorted((r["name"], r["dir"], r["tool"] or "") for r in rows))).encode()).hexdigest()[:16]
     repository = repository_identity(root)
-    state = {"version": VERSION, "path": str(root), "level": level, "reason": reason,
+    from orchestrator.step_timings import computer
+    state = {"version": VERSION, "path": str(root), "computer": computer(), "level": level, "reason": reason,
              "head": _git(run, root, "rev-parse", "HEAD"), "dirty": bool(_git(run, root, "status", "--porcelain")),
              "repository": repository, "ecosystems": rows, "fingerprint": fingerprint}
     if kept and repository:

@@ -3577,7 +3577,7 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
     free = free_bytes / disk_space.GIB if free_bytes is not None else None
     machines = [m for m in read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
     found = run_check.blockers(job, machines, free, run_check.MIN_DISK_GB, run_check.model_names_overlap)
-    if job.get("status") in run_check.CHECKED_STATUSES and (lacks := local_references.missing(job)):
+    if job.get("status") in run_check.CHECKED_STATUSES and (lacks := local_references.start_block(job, helpers=local_references.helper_names(machines))):
         found.insert(0, {"id": "local-reference", "text": lacks, "fix": "", "route": ""})
     if job.get("status") in run_check.CHECKED_STATUSES and run_check.switches_branches(job) and run_check.runs_from(root):
         found.insert(0, {"id": "self_checkout", "text": run_check.SELF_CHECKOUT_TEXT, "fix": "", "route": ""})
@@ -6461,12 +6461,16 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     refs = reference_sources(root, {"uploads": [r for r in file_rels if not as_log(r)], "project_files": params.get("project_files"), "urls": params.get("urls"),
                                     "project_references": params.get("project_references"), "local": params.get("local")})
     # What the person said each one is for, by its path or address (a connected app's item: "provider:ref")
-    said = params.get("reference_notes") if isinstance(params.get("reference_notes"), dict) else {}
+    said = dict(params.get("reference_notes")) if isinstance(params.get("reference_notes"), dict) else {}
+    where_is = lambda ref: ref.get("path") or ref.get("url") or ref["locations"][0]["path"]
+    for saved_ref in references.of_project(runtime_dir(root)) if said else []:  # the form knows a project reference by its id
+        if references.ref_id(saved_ref) in said:
+            said[where_is(saved_ref)] = said.pop(references.ref_id(saved_ref))
     notes = [(upload_display_name(Path(str(key))) if "://" not in str(key) else str(key), note.strip()[:1000])
              for key, note in list(said.items())[:REFERENCES_AT_ONCE * 2] if isinstance(note, str) and note.strip()]
     local_lines: list[str] = []
     for ref in refs:
-        where =ref.get("path") or ref.get("url") or ref["locations"][0]["path"]
+        where = where_is(ref)
         if ref.get("locations"):
             local_lines.append(f"- {ref['name']}: {local_references.prompt_line(ref)}")
         else:
