@@ -143,6 +143,12 @@ def filter_persistent_log_chunk(chunk: bytes, state: dict | None = None) -> byte
     return ("\n".join(kept) + "\n").encode("utf-8")
 
 
+def checking(progress: dict | None) -> bool:
+    """Whether a run is checking the work right now (building, testing or reviewing it), from a snapshot of its progress.
+    It goes by the step the run's page names, so the two can't disagree; a builder trying the tests itself is still building."""
+    return (progress or {}).get("label") in {RunProgress.LABELS[phase] for phase in RunProgress.CHECK_PHASES}
+
+
 class RunProgress:
     # These are the headers emitted by common.print_phase, not arbitrary model prose.
     LABELS = {
@@ -163,6 +169,7 @@ class RunProgress:
         "DEBUG LOOP": "Debugging issue", "COVERAGE": "Measuring code coverage",
         "MEASURING CODE COVERAGE": "Measuring code coverage",
     }
+    CHECK_PHASES = ("BUILDING", "TESTING", "VERIFICATION", "REVIEW")
     TASK_PHASES = {
         "INVESTIGATION", "IMPLEMENTATION", "AI THINKING", "BUILDING", "TESTING",
         "VERIFICATION", "COVERAGE", "MEASURING CODE COVERAGE",

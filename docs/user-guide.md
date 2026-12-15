@@ -336,8 +336,11 @@ checking, or retrying by itself), **Tests failed** (**Fix issues**), **Verificat
 required check's environment is unavailable; resolve it, then **Retry verification**), **Verification outdated** (the code,
 requirements or checks changed; **Retry verification**) or **Decision needed** (what you must decide and what each choice
 costs). While work is left it says **Not started**: checks run when the work is
-finished. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
-Open one for its acceptance criteria and the evidence for each; it passes only when all of them do. A finished job also lists its
+finished. It says **Checking** only while a run is building, testing or reviewing the finished work, not while it does something
+else, such as opening a pull request. It lists what the job was asked for, one line each, as Passed, Failed, Blocked, Pending (not built yet) or Not checked yet.
+Open one for its acceptance criteria and the evidence for each; it passes only when all of them do. **Passed with waiver**
+means the rest passed and you waived a condition, which was accepted without being verified. An acceptance criterion from an older
+plan that doesn't clearly belong to one requirement gets a line of its own. A finished job also lists its
 **Known limitations**: what passing doesn't prove. What to do next is at the top of the page, not here.
 Test names, commands, execution machines, skipped-test declarations, evidence and logs are under **Test results and evidence**, which
 also says when a required check passed on its exit status alone because it has no `results` report to show which tests ran.

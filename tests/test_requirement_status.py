@@ -3,8 +3,10 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator import acceptance, oversight, requirement_status, verification_status
+from tests import test_web_ui
 
 APP = Path(requirement_status.__file__).parent / "web" / "static" / "app.js"
 TEXTS = {"AC-1": "The gate fails closed", "AC-2": "The record matches the check"}
@@ -135,7 +137,16 @@ class OutcomeTests(unittest.TestCase):
         summary = verification_status.summarize(of)
         self.assertEqual(summary["why"], "1 requirement not met: Rewrite the acceptance record so every claim matches a fresh run.")
         of["waived"] = {"AC-3": {"reason": "Later"}}
-        self.assertEqual(self.show(of)["R-2"]["status"], "verified")
+        of["outcome_verification"].pop()  # the next review doesn't judge what was waived
+        found = self.show(of)
+        self.assertEqual([(found[r]["status"], found[r]["waived"]) for r in ("R-1", "R-2")], [("verified", 0), ("verified", 1)])
+        done = verification_status.summarize(of)
+        self.assertEqual((done["state"], done["why"]), ("verified", "All required checks passed. 1 condition was waived, not verified."))
+
+    def test_a_criterion_that_fits_two_requirements_is_not_guessed_into_one(self):
+        found = self.show(grouped(outcome("R-1", "The gate refuses a linked texture", linked=False),
+                                  outcome("R-2", "The record cites a missing file", ("AC-9", "The gate refuses what the record cites"), linked=False)))
+        self.assertEqual([c["id"] for c in found["AC-9"]["conditions"]], ["AC-9"])
 
     def test_the_planners_link_survives_renumbering_and_one_to_nothing_is_dropped(self):
         from orchestrator import living_spec
@@ -156,11 +167,41 @@ class BeforeThereIsAnythingToJudgeTests(unittest.TestCase):
 
     def test_a_job_being_planned_or_built_says_what_will_be_checked(self):
         self.assertEqual(verification_status.upcoming(job("planned", done=()))["state"], "planned")
-        self.assertEqual(verification_status.upcoming(job("executing", done=(0,)), working=True)["state"], "pending")
-        self.assertEqual(verification_status.upcoming(job("executing"), working=True)["state"], "checking")
-        self.assertEqual(verification_status.upcoming(job("executing"))["state"], "pending")  # nothing is running
+        self.assertEqual(verification_status.upcoming(job("executing", done=(0,)), checking=True)["state"], "pending")
+        self.assertEqual(verification_status.upcoming(job("executing"), checking=True)["state"], "checking")
+        built = verification_status.upcoming(job("executing"))  # no run, or one doing something else
+        self.assertEqual((built["state"], built["why"]), ("pending", "The work is built. Its final checks haven't finished yet."))
         for status in ("draft", "discarded", "archived", "completed"):
             self.assertIsNone(verification_status.upcoming(job(status)), status)
+
+    def test_only_a_run_that_is_checking_counts_as_checking(self):
+        from orchestrator.web.run_progress import RunProgress, checking
+
+        def after(*lines):
+            progress = RunProgress()
+            progress.feed("".join(f"{line}\n" for line in lines).encode())
+            return checking(progress.snapshot())
+
+        task = "=== SUB-TASK 2/2: Record ==="
+        for lines in ((task, "=== BUILDING ==="), (task, "=== TESTING ==="), ("=== REVIEW ===",), ("[5/5] Triggering local AI review for PR #3...",)):
+            self.assertTrue(after(*lines), lines)
+        for lines in ((), (task,), (task, "=== IMPLEMENTATION ==="), ("=== TESTING ===", "=== PULL REQUEST ==="), ("=== REVIEW ===", "=== DEBUG LOOP ==="),
+                      ("=== TESTING ===", "=== DELIVERY ==="), ("=== AI THINKING ===", "Running: pytest -q")):
+            self.assertFalse(after(*lines), lines)
+        self.assertFalse(checking(None))
+
+    def test_the_job_page_goes_by_the_step_its_run_is_on(self):
+        from orchestrator.web import server
+        case = test_web_ui.ServerTestCase()
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        server.jobs_dir(case.root).mkdir(parents=True, exist_ok=True)
+        (server.jobs_dir(case.root) / "j.json").write_text(json.dumps(job("executing")), encoding="utf-8")
+        run = {"id": "r1", "job": "j", "action": "execute", "running": True, "waiting": False, "started": 1}
+        for label, expected in (("Creating pull request", "pending"), ("Running tests", "checking")):
+            with patch.object(server.UIHandler, "_sessions_view", lambda handler, job_id=None: [{**run, "progress": {"label": label}}]):
+                _, data = case.request("GET", "/api/jobs/j")
+            self.assertEqual(data["verification_status"]["state"], expected, label)
 
     def test_a_test_command_that_ran_nothing_is_not_called_a_failure(self):
         found = verification_status.summarize(job(test_status="failed", _test_execution={"empty_tests": True}))

@@ -26,6 +26,7 @@ HEADLINES = {COMPLETE: "Verified", VERIFYING: "Checking", INCOMPLETE: "Verificat
 QUIET = ("planned", "planning", "designing", "backlog", "decomposed", "scheduled", "discarded", "draft")
 BUILDING = ("executing", "running", "in-progress", "debugging")
 WHEN_BUILT = "Checks will run when the required work is finished."
+AWAITING_CHECKS = "The work is built. Its final checks haven't finished yet."
 RETRY = {"action": "retry_verification", "label": "Retry verification"}  # reruns the checks only: nothing is rebuilt or re-planned
 
 
@@ -148,9 +149,11 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     prerequisites = blockers.unresolved_external_prerequisites(job, root)
     requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
     outcomes = requirement_status.outcomes(job, requirements)
+    waived = sum(o["waived"] for o in outcomes)  # accepted without proof, so never left out of "passed"
+    passed_why = "All required checks passed." + (f" {_plural(waived, 'condition')} {'was' if waived == 1 else 'were'} waived, not verified." if waived else "")
     final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
-        return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
+        return result(COMPLETE, passed_why) if not gaps else None  # never claim it for a finished job we can't vouch for
     undecided = [r for r in (out or {}).get("requirements", []) if r.get("state") == "set_aside"]
     blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
     if undecided:
@@ -173,7 +176,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if check is not None and check["state"] in ("none", "stale") and job_parts.ready_for_final_check(out):
         return result(VERIFYING, "Every part is built; the final check is about to run.", "Orchestrator starts it by itself.", automatic=True)
     if not gaps:
-        return result(COMPLETE, "All required checks passed.")
+        return result(COMPLETE, passed_why)
     if blocked:  # a required check could not run: the implementation is not at fault, the environment is
         first = blocked[0]
         return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
@@ -221,9 +224,10 @@ def _limitations(job: dict[str, Any]) -> list[str]:
     return [n.get("summary") or n["text"] for n in plan_notes.read(plan.get("limitations"), labels=plan.get("note_labels"))]
 
 
-def upcoming(job: dict[str, Any], *, working: bool = False) -> dict[str, Any] | None:
+def upcoming(job: dict[str, Any], *, checking: bool = False) -> dict[str, Any] | None:
     """What the job page shows while `summarize` has nothing to judge: what will be checked, and how far the work on it is.
-    None when nothing is planned, or the job isn't going to be checked. `working`: a run is on it now."""
+    None when nothing is planned, or the job isn't going to be checked. `checking`: a run is building, testing or reviewing it now
+    (`run_progress.checking`); a run doing anything else is no sign of it."""
     from orchestrator import requirement_status
     status = str(job.get("status") or "")
     planned = status in ("planned", "scheduled")
@@ -232,9 +236,10 @@ def upcoming(job: dict[str, Any], *, working: bool = False) -> dict[str, Any] | 
     rows = requirement_status.rows(job)
     if not rows:
         return None
-    checking = not planned and working and status != "debugging" and all(r["status"] != requirement_status.NOT_IMPLEMENTED for r in rows)
+    built = not planned and all(r["status"] != requirement_status.NOT_IMPLEMENTED for r in rows)
+    checking = built and checking
     state = PLANNED if planned else VERIFYING if checking else PENDING
-    return {"state": state, "headline": HEADLINES[state], "why": "The work is built and is being checked." if checking else WHEN_BUILT,
+    return {"state": state, "headline": HEADLINES[state], "why": "The work is built and is being checked." if checking else AWAITING_CHECKS if built else WHEN_BUILT,
             "next": "", "action": None, "automatic": checking, "requirements": rows, "outcomes": requirement_status.outcomes(job, rows),
             "limitations": [], "retry_helps": None, "counts": "", "tally": None, "verified": [], "uncertain": [], "details": []}
 

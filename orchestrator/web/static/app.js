@@ -8275,8 +8275,9 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
   return (outcomes || []).map((o) => {
     const conditions = o.conditions || [];
     const reason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
+    const state = o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
     return `<details class="fold requirement-group" data-requirement-status="${esc(o.status)}"${openBlocked && o.status === "blocked" ? " open" : ""}>
-      <summary>${pill(o.status)} <span>${esc(o.label)}${reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : ""}</span></summary>
+      <summary>${state} <span>${esc(o.label)}${reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : ""}</span></summary>
       <ul class="assumptions">${conditions.map((c) => `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${esc(c.text)}${
         c.why && c.why !== reason ? `<div class="muted t-secondary">${esc(c.why)}</div>` : ""}${
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""

@@ -110,7 +110,7 @@ from orchestrator import job_runs
 from orchestrator import new_project
 from orchestrator.runtime_control import ActivityGate, BusyError, InstanceLease
 from orchestrator.web.run_progress import RunProgress
-from orchestrator.web import run_timeline
+from orchestrator.web import run_progress, run_timeline
 from orchestrator.web.run_timeline import RunTimeline
 from orchestrator.setup_checklist import setup_checklist
 from orchestrator import setup_copy
@@ -4367,7 +4367,8 @@ def part_inherits(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
     return job_lineage.inherits(job, job_lineage.finder(runtime_dir(root)))
 
 
-def job_detail(root: Path, job_id: str) -> dict[str, Any]:
+def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`live_run`: the AI run working on it now, for what only that can tell (whether the work is being checked)."""
     path, job = _load_job_for_read(root, job_id)
     job = dict(job)
     shared_brief = str(job.pop("_shared_brief", "") or "")
@@ -4474,7 +4475,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": verification_status.reconcile_parts(job_parts_view(root, job), verification),
         # the verification card: what is verified and what is uncertain, or what will be checked while nothing can be judged yet
-        "verification_status": verification or verification_status.upcoming(job, working=summary["state"].get("group") == "working"),
+        "verification_status": verification or verification_status.upcoming(job, checking=run_progress.checking((live_run or {}).get("progress"))),
         "recovery_policy": _recovery_policy_for(root, job),
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
@@ -11793,12 +11794,10 @@ class UIHandler(BaseHTTPRequestHandler):
             else:
                 self._json(job_file_diff(root, job, (query.get("path") or [""])[0]))
         elif method == "GET" and len(parts) == 2 and parts[0] == "jobs":
-            detail = job_detail(root, parts[1])
-            detail["runs"] = self._sessions_view(job_id=parts[1])
-            detail.update(self._job_runs_view(root, parts[1], detail["runs"], detail["job"]))
+            runs = self._sessions_view(job_id=parts[1])
             live_run = next(
                 (
-                    r for r in detail["runs"]
+                    r for r in runs
                     if r.get("running")
                     and not r.get("waiting")
                     and r.get("action") not in SIDE_RUN_ACTIONS
@@ -11806,6 +11805,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 ),
                 None,
             )
+            detail = job_detail(root, parts[1], live_run=live_run)
+            detail["runs"] = runs
+            detail.update(self._job_runs_view(root, parts[1], detail["runs"], detail["job"]))
             if live_run and detail.get("job", {}).get("status") in LIVE_RUN_OVERRIDES_STATUS | {"debugging"}:
                 detail["summary"]["state"] = job_state(detail["job"], root, active_run=live_run)
                 detail["problem"] = None

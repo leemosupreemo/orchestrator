@@ -22,6 +22,7 @@ VERIFIED, FAILED, BLOCKED, UNVERIFIED, NOT_IMPLEMENTED, WAIVED = (
 ORDER = (FAILED, BLOCKED, NOT_IMPLEMENTED, UNVERIFIED, WAIVED, VERIFIED)  # what needs attention first
 PART_STATUS = {"fulfilled": VERIFIED, "pending": NOT_IMPLEMENTED, "unowned": NOT_IMPLEMENTED, "unevidenced": UNVERIFIED,
                "set_aside": BLOCKED, "waived": WAIVED}
+CLEAR = 0.8  # a criterion goes under a requirement only when every other scores below this share of its score
 BUILT = ("review-needed", "completed", "archived")
 
 
@@ -38,8 +39,8 @@ def counts(found: list[dict[str, str]]) -> dict[str, int]:
 
 def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str, Any]]:
     """`found` as a person reads it: one entry per requirement of the job, with its acceptance criteria inside, as
-    {id, label, status, conditions}. Only a view: every row is in exactly one entry, and an entry is verified only when all its
-    rows are (a waived one aside). The completion gate judges the rows and never this grouping."""
+    {id, label, status, waived, conditions}. Only a view: every row is in exactly one entry, and an entry is verified only when
+    all its rows are (waived ones aside, which `waived` counts so the page can say so). The completion gate judges the rows and never this grouping."""
     requirements, criteria = _stated(job)
     parents = {rid: text for rid, text, _ in requirements.values()}
     by_id = {rid: summary for rid, _, summary in requirements.values()}
@@ -51,13 +52,13 @@ def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str,
         if row["id"] in by_id:
             continue
         stated = criteria.get(_key(row["text"]), "")
-        parent = stated if stated in by_id else _closest(row["text"], parents, {k: len(v) for k, v in groups.items()})
+        parent = stated if stated in by_id else _closest(row["text"], parents)
         groups.setdefault(parent or f"criterion:{row['id'] or row['text']}", []).append(row)
     out = []
     for key, rows_ in groups.items():
         counted = [r["status"] for r in rows_ if r["status"] != WAIVED]
         out.append({"id": key if key in by_id else rows_[0]["id"], "label": by_id.get(key) or _short(parents.get(key) or rows_[0]["text"]),
-                    "status": min(counted, key=ORDER.index) if counted else WAIVED, "conditions": rows_})
+                    "status": min(counted, key=ORDER.index) if counted else WAIVED, "waived": len(rows_) - len(counted), "conditions": rows_})
     return sorted(out, key=lambda o: ORDER.index(o["status"]))
 
 
@@ -81,9 +82,9 @@ def _stated(job: dict[str, Any]) -> tuple[dict[str, tuple[str, str, str]], dict[
     return requirements, criteria
 
 
-def _closest(text: str, requirements: dict[str, str], sizes: dict[str, int]) -> str:
-    """The requirement a criterion that names none is about, by the distinctive words they share, two at least ("" when none is). Between two
-    as good as each other, the one with less under it."""
+def _closest(text: str, requirements: dict[str, str]) -> str:
+    """The requirement a criterion that names none is about, by the distinctive words they share, two at least. "" when
+    none is, or when another fits nearly as well: it then stands on its own rather than under a guess."""
     from orchestrator.job_overlap import words
     if len(requirements) < 2:
         return next(iter(requirements), "")
@@ -92,7 +93,8 @@ def _closest(text: str, requirements: dict[str, str], sizes: dict[str, int]) -> 
     mine = words(text)
     scores = {rid: sum(weight[w] for w in wording & mine) / math.sqrt(sum(weight[w] for w in wording) or 1) for rid, wording in said.items()}
     telling = {rid: score for rid, score in scores.items() if sum(weight[w] > 0.1 for w in said[rid] & mine) >= 2}
-    return min((rid for rid, score in telling.items() if score >= 0.9 * max(telling.values())), key=lambda rid: (sizes.get(rid, 0), -scores[rid]), default="")
+    near = [rid for rid, score in telling.items() if score >= CLEAR * max(telling.values())]
+    return near[0] if len(near) == 1 else ""
 
 
 def _short(text: str, limit: int = 90) -> str:

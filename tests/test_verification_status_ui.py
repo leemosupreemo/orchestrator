@@ -45,7 +45,11 @@ assert(html.includes('Not started') && html.includes('>Pending<') && !html.inclu
 html = verificationStatusHtml({ state: 'planned', headline: 'Not started', why: 'w', outcomes: todo, details: [] }, 'j1');
 assert(html.includes('1 requirement to check when it\'s built') && html.indexOf('<details') < html.indexOf('The record is right'), 'on request while planning');
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
+assert(!html.includes('waiver'), 'nothing was waived');
 assert(html.includes('1 of 1 passed') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+const accepted = [{ ...outcomes[1], waived: 1, conditions: [row('R-2', 'verified'), row('AC-2', 'waived', 'Later')] }, { ...outcomes[0], waived: 1 }];
+html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: accepted, details: [] }, 'j1');
+assert(html.match(/<summary>.*?<\/summary>/)[0].includes('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', requirements: [row('AC-1', 'failed', 'x')] }, 'j1');
 assert(html.includes('Condition &lt;AC-1&gt;'), 'a computer on an older version still shows its requirements');
 
