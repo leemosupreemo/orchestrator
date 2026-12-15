@@ -595,6 +595,10 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 .requirement-group > summary { cursor: pointer; padding: 4px 0; }
 .requirement-group { overflow-wrap: anywhere; }
 .requirement-reason { display: block; }
+.requirement-group[open] > summary .when-closed, .requirement-group:not([open]) > summary .when-open { display: none; }
+.requirement-group[open] > summary:not(.card-h) { align-items: flex-start; padding-top: 10px; }
+.requirement-group[open] > summary::before { margin-top: 5px; }
+.requirement-plain { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-lg); padding: 4px 0 4px 18px; }
 .requirement-group > .assumptions { margin: 4px 0 8px; }
 .list { display: flex; flex-direction: column; }
 .item {

@@ -115,6 +115,8 @@ class OutcomeTests(unittest.TestCase):
         found = self.show(grouped(outcome(*GATE, summary="Symlinked textures are refused"), outcome(*RECORD)))
         self.assertEqual({k: [c["id"] for c in o["conditions"]] for k, o in found.items()}, {"R-1": ["R-1", "AC-1"], "R-2": ["R-2", "AC-2", "AC-3"]})
         self.assertEqual(found["R-1"]["label"], "Symlinked textures are refused")
+        self.assertNotIn("text", found["R-1"])  # a name of its own, not the opening of the wording
+        self.assertEqual(found["R-2"]["text"], RECORD[1])
 
     def test_a_job_planned_before_criteria_named_one_is_grouped_by_what_they_are_about(self):
         found = self.show(grouped(outcome(*GATE, linked=False), outcome(*RECORD, linked=False)))

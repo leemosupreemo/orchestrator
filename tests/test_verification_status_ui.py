@@ -47,6 +47,18 @@ assert(html.includes('1 requirement to check when it\'s built') && html.indexOf(
 html = verificationStatusHtml({ state: 'verified', headline: 'Verified', why: 'w', outcomes: [outcomes[1]], limitations: ['Textures are not proven'], details: [] }, 'j1');
 assert(!html.includes('waiver'), 'nothing was waived');
 assert(html.includes('1 of 1 passed') && html.includes('Known limitations') && html.includes('Textures are not proven'), 'what passing does not mean');
+const long = 'The gate holds; every symlink is refused', cut = { id: 'R-3', label: 'The gate holds', text: long, status: 'not_implemented', conditions: [{ id: 'R-3', text: long, status: 'not_implemented', why: '' }] };
+const times = (s) => html.split(s).length - 1;
+html = outcomesHtml([cut], 'j1');
+assert(times(long) === 1 && html.includes(`<span class="when-open">${long}</span>`) && !html.includes('<li>'), 'it opens into its wording, not a copy under it');
+html = outcomesHtml([{ ...cut, status: 'verified', conditions: [{ ...cut.conditions[0], status: 'verified', evidence: 'test_gate passed' }] }], 'j1');
+assert(times(long) === 1 && html.includes('Evidence: test_gate passed'), 'what is new is still listed');
+html = outcomesHtml([{ ...cut, conditions: [...cut.conditions, row('AC-1', 'not_implemented')] }], 'j1');
+assert(times('<li>') === 1 && !html.includes('As a whole'), 'the heading has already said it');
+html = outcomesHtml([{ ...cut, status: 'failed', conditions: [...cut.conditions, row('AC-1', 'failed')] }], 'j1');
+assert(times(long) === 1 && html.includes('As a whole') && html.includes('Condition &lt;AC-1&gt;'), 'beside its criteria it keeps its own status');
+html = outcomesHtml([{ ...cut, text: cut.label, conditions: [{ ...cut.conditions[0], text: cut.label }] }], 'j1');
+assert(!html.includes('<details') && times(cut.label) === 1, 'nothing more to show, nothing to open');
 const accepted = [{ ...outcomes[1], waived: 1, conditions: [row('R-2', 'verified'), row('AC-2', 'waived', 'Later')] }, { ...outcomes[0], waived: 1 }];
 html = verificationStatusHtml({ state: 'incomplete', headline: 'Verification incomplete', why: 'w', outcomes: accepted, details: [] }, 'j1');
 assert(html.match(/<summary>.*?<\/summary>/)[0].includes('>Passed with waiver<') && (html.match(/with waiver/g) || []).length === 1, 'a waiver shows without opening; a failure stays one');

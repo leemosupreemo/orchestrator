@@ -8276,13 +8276,24 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
     const conditions = o.conditions || [];
     const reason = ["failed", "blocked"].includes(o.status) ? conditions.find((c) => c.status === o.status && c.why)?.why : "";
     const state = o.status === "verified" && o.waived ? `<span class="pill neutral">Passed with waiver</span>` : pill(o.status);
-    return `<details class="fold requirement-group" data-requirement-status="${esc(o.status)}"${openBlocked && o.status === "blocked" ? " open" : ""}>
-      <summary>${state} <span>${esc(o.label)}${reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : ""}</span></summary>
-      <ul class="assumptions">${conditions.map((c) => `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${esc(c.text)}${
+    // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
+    const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
+    const why = reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : "";
+    const items = conditions.map((c) => {
+      const said = !!o.text && c.text === o.text;
+      const rest = `${
         c.why && c.why !== reason ? `<div class="muted t-secondary">${esc(c.why)}</div>` : ""}${
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
         : c.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", c.id, "Waive, with a reason…")}</div>`
-        : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}</li>`).join("")}</ul></details>`;
+        : c.status === "waived" ? `<div>${outcomeButton(jobId, "waive", c.id, "Undo", { undo: true })}</div>` : ""}`;
+      if (said && (conditions.length === 1 || (!rest && c.status === o.status))) return rest && `<li>${rest}</li>`;
+      return `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${said ? "As a whole" : esc(c.text)}${rest}</li>`;
+    }).join("");
+    const attrs = `data-requirement-status="${esc(o.status)}"`;
+    if (!items && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
+    return `<details class="fold requirement-group" ${attrs}${openBlocked && o.status === "blocked" ? " open" : ""}>
+      <summary>${state} <span>${heading}${why}</span></summary>${items ? `
+      <ul class="assumptions">${items}</ul>` : ""}</details>`;
   }).join("");
 }
 

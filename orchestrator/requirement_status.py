@@ -39,7 +39,7 @@ def counts(found: list[dict[str, str]]) -> dict[str, int]:
 
 def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str, Any]]:
     """`found` as a person reads it: one entry per requirement of the job, with its acceptance criteria inside, as
-    {id, label, status, waived, conditions}. Only a view: every row is in exactly one entry, and an entry is verified only when
+    {id, label, status, waived, conditions}, with `text`, the whole wording, when the label is only its opening. Only a view: every row is in exactly one entry, and an entry is verified only when
     all its rows are (waived ones aside, which `waived` counts so the page can say so). The completion gate judges the rows and never this grouping."""
     requirements, criteria = _stated(job)
     parents = {rid: text for rid, text, _ in requirements.values()}
@@ -57,7 +57,8 @@ def outcomes(job: dict[str, Any], found: list[dict[str, str]]) -> list[dict[str,
     out = []
     for key, rows_ in groups.items():
         counted = [r["status"] for r in rows_ if r["status"] != WAIVED]
-        out.append({"id": key if key in by_id else rows_[0]["id"], "label": by_id.get(key) or _short(parents.get(key) or rows_[0]["text"]),
+        wording = parents.get(key) or rows_[0]["text"]
+        out.append({"id": key if key in by_id else rows_[0]["id"], "label": by_id.get(key) or _short(wording), **({} if by_id.get(key) else {"text": wording}),
                     "status": min(counted, key=ORDER.index) if counted else WAIVED, "waived": len(rows_) - len(counted), "conditions": rows_})
     return sorted(out, key=lambda o: ORDER.index(o["status"]))
 
