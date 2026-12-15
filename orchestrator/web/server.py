@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import living_spec, plan_notes
+from orchestrator import living_spec, plan_notes, references
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import verification_status
@@ -3606,88 +3606,97 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
     return found
 
 
-TICKET_APPS, PROBLEM_APPS = {"jira", "trello"}, {"sentry", "unity"}
+TICKET_APPS = {"jira", "trello"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 
-def is_bug_job(job: dict[str, Any]) -> bool:
-    return str(job.get("type") or "").startswith(("bug", "debug"))
+def job_context(job: dict[str, Any]) -> dict[str, Any]:
+    """The ticket a job came from (its chip in the header), and what was written back to linked apps. Everything attached to it,
+    the ticket included, is one list: job_references."""
+    tickets = [{"title": link.get("title") or link.get("ref") or "", "ref": link.get("ref") or "", "url": link.get("url") or "",
+                "source": str(link.get("provider") or "").capitalize()}
+               for link in job.get("external_links") or [] if link.get("provider") in TICKET_APPS]
+    return {"ticket": tickets, "updates": list(reversed(job.get("integration_log") or []))[:20]}
 
 
-def reference_role(ref: dict[str, Any], bug: bool) -> str:
-    """What a reference is to the job: design (what it should look like) or problem (evidence of what's wrong).
-    Newer references say so; older ones are inferred from the file, and on a bug job a screenshot is evidence."""
-    if ref.get("role") in ("design", "problem", "ticket"):
-        return ref["role"]
-    target = str(ref.get("path") or ref.get("url") or "").lower()
-    suffix = PurePosixPath(target.split("?")[0]).suffix
-    if suffix in (".log", ".txt", ".crash", ".ips", ".json") or ref.get("type") == "text_reference":
-        return "problem"
-    if suffix in IMAGE_SUFFIXES:
-        return "problem" if bug else "design"
-    return "design"
+REFERENCES_AT_ONCE = 20
+ATTACHABLE_FOLDERS = ("ui/uploads", "output", "logs")  # of the runtime folder: never its settings or keys
 
 
-def job_context(root: Path, job: dict[str, Any]) -> dict[str, Any]:
-    """Everything attached to a job, grouped by what it is to the job rather than where it came from: the ticket
-    (why the work exists), designs (what it should look like) and what went wrong (errors, logs, screenshots of the
-    problem). A design is a design whether it came from Figma or an upload."""
-    bug = is_bug_job(job)
-    out: dict[str, list[dict[str, Any]]] = {"ticket": [], "designs": [], "problem": []}
-    for link in job.get("external_links") or []:
-        provider = str(link.get("provider") or "")
-        item = {"title": link.get("title") or link.get("ref") or "", "ref": link.get("ref") or "", "url": link.get("url") or "",
-                "source": provider.capitalize(), "detail": link.get("detail") or ""}
-        out["designs" if provider in DESIGN_APPS else "problem" if provider in PROBLEM_APPS else "ticket"].append(item)
-    for ref in job.get("reference_artifacts") or []:
-        path, url = str(ref.get("path") or ""), str(ref.get("url") or "")
-        name = ref.get("name") or (PurePosixPath(path).name if path else url)
-        source = "Link" if url else "Pasted" if name == "Pasted log" else "Upload"
-        item = {"title": ref.get("note") or name, "url": url, "source": source, "detail": name if ref.get("note") and source != "Pasted" else ""}
-        if path:
-            suffix = PurePosixPath(path).suffix.lower()
-            if suffix in IMAGE_SUFFIXES:
-                item["image"] = path
-            runtime_rel = PurePosixPath(path).relative_to(DEFAULT_RUNTIME_DIRNAME) if path.startswith(DEFAULT_RUNTIME_DIRNAME + "/") else None
-            if runtime_rel and suffix not in IMAGE_SUFFIXES:
-                item["file"] = str(runtime_rel)
-        role = reference_role(ref, bug)
-        out["designs" if role == "design" else "problem" if role == "problem" else "ticket"].append(item)
-    for ref in linked_logs(job):
-        entry = resolve_linked_log(root, ref)
-        out["problem"].append({"title": entry.get("label") or ref, "source": "Log", "files": entry.get("files") or [], "url": ""})
-    return {**out, "problem_first": bug, "updates": list(reversed(job.get("integration_log") or []))[:20]}
-
-
-def attach_to_job(root: Path, job_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Attach one thing to a job by what it is. It only attaches: nothing runs. The AI reads it on its next step."""
-    role = str(body.get("role") or "")
-    if role not in ("design", "problem", "ticket"):
-        raise UIError("Say what you're attaching: a ticket, a design, or a log or error.")
-    job_path = resolve_job_path(root, job_id)
-    note = _text(body, "note", limit=1000)
-    url = _text(body, "url", limit=2000)
-    upload = _text(body, "upload", limit=500)
-    text = _text(body, "text", limit=200_000)
-    if url:
-        if not re.fullmatch(r"https?://\S+", url):
+def reference_sources(root: Path, body: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the Add reference dialog sent, as references to store: `uploads` (files just uploaded, or attached to an earlier job),
+    `project_files` (the project's own documents, used where they are), `urls` and pasted `text`. Anything else is refused."""
+    given = lambda key: [x.strip() for x in body.get(key) or [] if isinstance(x, str) and x.strip()] if isinstance(body.get(key), list) else []
+    found: list[dict[str, Any]] = []
+    for rel in given("uploads"):
+        path = runtime_file(root, rel)
+        base = safe_resolve(runtime_dir(root))
+        if not any(base / folder in path.parents for folder in ATTACHABLE_FOLDERS):
+            raise UIError("That attachment isn't available")
+        found.append({"path": str(path.relative_to(safe_resolve(root))), "name": upload_display_name(path), "type": new_job_form.reference_type(rel)})
+    for name, rel in project_context_files(root, given("project_files")):
+        found.append({"path": rel, "name": name, "type": new_job_form.reference_type(rel)})
+    for url in given("urls"):
+        if not re.fullmatch(r"https?://\S{1,2000}", url):
             raise UIError("A link starts with http:// or https://")
-        ref = {"url": url, "name": url, "type": "figma_url" if "figma.com" in urlparse(url).netloc else "url_reference"}
-    elif upload:
-        path = runtime_file(root, upload)  # only files under the runtime folder (where uploads are saved)
-        ref = {"path": str(path.relative_to(safe_resolve(root))), "name": upload_display_name(path), "type": new_job_form.reference_type(upload)}
-    elif text and role == "problem":
-        saved = save_upload(root, "pasted.log", text.encode("utf-8"))
-        ref = {"path": saved["path"], "name": "Pasted log", "type": "text_reference"}
+        found.append({"url": url, "name": url, "type": "figma_url" if "figma.com" in urlparse(url).netloc else "url_reference"})
+    text = _text(body, "text", limit=200_000)
+    if text:
+        saved = save_upload(root, "pasted.txt", text.encode("utf-8"))
+        found.append({"path": saved["path"], "name": "Pasted text", "type": "text_reference"})
+    if len(found) > REFERENCES_AT_ONCE:
+        raise UIError(f"Add up to {REFERENCES_AT_ONCE} references at a time.")
+    return found
+
+
+def job_references(root: Path, job: dict[str, Any], job_id: str) -> list[dict[str, Any]]:
+    """Everything attached to a job as one list (references.records), with what was added during the current run."""
+    runtime = runtime_dir(root)
+    late = references.waiting(runtime, job_id)
+    shown = {**job, "reference_artifacts": [*(job.get("reference_artifacts") or []), *late]} if late else job
+    return references.records(shown, root, runtime, [resolve_linked_log(root, ref) for ref in linked_logs(job)])
+
+
+def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str = "", remove: bool = False, running: bool = False) -> dict[str, Any]:
+    """Add references to a job, or change or remove one. Nothing runs, the plan stays as it is, and no file is deleted."""
+    from orchestrator import blockers
+    path, runtime = resolve_job_path(root, job_id), runtime_dir(root)
+    description = _text(body, "description", limit=1000)
+    links = [] if ref else _clean_links(body.get("links"))
+    running = running or bool(worker_alive(read_json_file(path)))  # a worker this service didn't start saves the record too
+    if running and (ref or links):
+        raise UIError("This job is running right now. You can add files, links and text to it; "
+                      + ("change or remove a reference" if ref else "add things from connected apps") + " once it stops.", HTTPStatus.CONFLICT)
+    sources = reference_sources(root, body) if not remove else []
+    if ref and len(sources) > 1:
+        raise UIError("Replace a reference with one thing.")
+    if not ref and not sources and not links:
+        raise UIError("Choose a file, a document or a link, or paste some text.")
+    if links:  # fetched from the app first: the job's record isn't held while that happens
+        attach_links_to_job(root, job_id, links, description)
+    added, held = 0, []
+
+    def change(job: dict[str, Any]) -> None:
+        nonlocal added, held
+        held = references.settle(runtime, job, job_id)
+        if not ref:
+            added = references.add(job, sources, description)
+        elif not (references.remove(job, ref) if remove else references.update(
+                job, ref, name=_text(body, "name", limit=200) or None, description=description if "description" in body else None,
+                source=sources[0] if sources else None)):
+            raise UIError("That reference isn't on this job any more.", HTTPStatus.NOT_FOUND)
+
+    if running:
+        job = read_json_file(path)
+        added = references.wait(runtime, job, sources, description)
     else:
-        raise UIError("Add a link, a file, or (for a log) paste the text.")
-    ref.update({"role": role, "added_at": datetime.now().isoformat(), **({"note": note} if note else {})})
-
-    def attach(job: dict[str, Any]) -> None:
-        job.setdefault("reference_artifacts", []).append(ref)
-
-    job = update_job_file(job_path, attach)
-    return job_context(root, job)
+        job = update_job_file(path, change)
+        references.settled(runtime, job_id, held)
+    message = ""
+    if not ref:
+        missing = next((p["summary"] for p in blockers.unresolved_external_prerequisites(job, root)), "")
+        message = references.when_used(job, running=running, missing=missing) if added or links else "This job already has that."
+    return {"references": job_references(root, job, job_id), "message": message}
 
 
 def job_image(root: Path, rel: str) -> Path | None:
@@ -4366,6 +4375,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
+        "references": [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)],  # its files are on that computer
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,
         "changes": job_changes(root, job),
@@ -4381,7 +4391,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "experience": experience_loop.experience_summary(job),
         "deferred_jobs": [s for s in (job_stub(root, jid) for jid in (job.get("deferred_job_ids") or [])) if s],
         "ux_review": job_ux_review(root, job_id, job),
-        "context": job_context(root, job),
+        "context": job_context(job),
         "test_cases": test_case_view(root, test_case_lib.job_cases(job), {c["id"] for c in test_case_lib.due_cases(job)},
                                      test_case_lib.satisfied_cases(job), test_case_lib.skipped_cases(job)),
         "delivery": run_result.delivery_report(job, root),
@@ -6335,7 +6345,7 @@ def context_files(root: Path) -> dict[str, Any]:
 def project_context_files(root: Path, chosen: Any) -> list[tuple[str, str]]:
     """(name, path) for the project's own files chosen on the New job form. Only files the form offers (context_files)
     are accepted, so a request can't point the planner at anything else in the project."""
-    paths = [str(p) for p in chosen or [] if isinstance(p, str)][:10] if isinstance(chosen, list) else []
+    paths = [p for p in chosen if isinstance(p, str)] if isinstance(chosen, list) else []
     if not paths:
         return []
     offered = {f["path"]: f for f in project_docs.project_files(root)}
@@ -6390,28 +6400,23 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     # spec isn't a log). Files of the project itself come as `project_files`, from the list the form offered
     # (context_files), and are referred to where they are.
     log_rels = [str(p) for p in (params.get("logs") or []) if isinstance(p, str)][:10]
-    file_rels = [str(p) for p in (params.get("files") or []) if isinstance(p, str)][:10]
+    file_rels = [str(p) for p in (params.get("files") or []) if isinstance(p, str)]
     as_log = lambda rel: job_type in ("bug", "coverage") and new_job_form.upload_kind(rel) == "log"
     logs, files = [], []
     for rel in log_rels + [r for r in file_rels if as_log(r)]:
         path = runtime_file(root, rel)
         logs.append((upload_display_name(path), path.read_text(encoding="utf-8", errors="replace")))
-    refs = []
-    for rel in file_rels:
-        if as_log(rel):
-            continue
-        path = runtime_file(root, rel)
-        rel_to_root = str(path.relative_to(safe_resolve(root)))
-        refs.append({"path": rel_to_root, "name": upload_display_name(path), "type": new_job_form.reference_type(rel)})
-        files.append((upload_display_name(path), new_job_form.reference_type(rel), rel_to_root))
-    for name, rel_path in project_context_files(root, params.get("project_files")):
-        refs.append({"path": rel_path, "name": name, "type": new_job_form.reference_type(rel_path)})
-        files.append((name, new_job_form.reference_type(rel_path), rel_path))
-    for url in [u.strip() for u in (params.get("urls") or []) if isinstance(u, str) and re.fullmatch(r"https?://\S{1,2000}", u.strip())][:5]:
-        kind = "figma_url" if "figma.com" in urlparse(url).netloc else "url_reference"
-        refs.append({"url": url, "name": url, "type": kind})
-        files.append((url, kind, url))
-    spec += new_job_form.attachments_block(logs, files)
+    refs = reference_sources(root, {"uploads": [r for r in file_rels if not as_log(r)], "project_files": params.get("project_files"), "urls": params.get("urls")})
+    # What the person said each one is for, by its path or address (a connected app's item: "provider:ref")
+    said = params.get("reference_notes") if isinstance(params.get("reference_notes"), dict) else {}
+    notes = [(upload_display_name(Path(str(key))) if "://" not in str(key) else str(key), note.strip()[:1000])
+             for key, note in list(said.items())[:REFERENCES_AT_ONCE * 2] if isinstance(note, str) and note.strip()]
+    for ref in refs:
+        files.append((ref["name"], ref["type"], ref.get("path") or ref["url"]))
+        note = said.get(ref.get("path") or ref["url"])
+        if isinstance(note, str) and note.strip():
+            ref["description"] = note.strip()[:1000]
+    spec += new_job_form.attachments_block(logs, files, notes)
     all_logs = [str(runtime_file(root, r).relative_to(safe_resolve(root))) for r in log_rels + [r for r in file_rels if as_log(r)]]
     params["_attachments"] = {"logs": all_logs, "refs": refs}
 
@@ -8203,7 +8208,7 @@ def jira_child_bug(root: Path, parent_path: Path, index: int, child_path: Path) 
         update_job_file(child_path, lambda job: {**job, "jira_link_error": str(exc)[:300]})
 
 
-def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) -> list[dict[str, str]]:
+def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]], description: str = "") -> list[dict[str, str]]:
     """Add connected-app context to an existing job: written under its references, and recorded on it."""
     path = resolve_job_path(root, job_id)
     try:
@@ -8214,15 +8219,17 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) ->
     refs_dir.mkdir(parents=True, exist_ok=True)
     artifacts = []
     added_links = {}
+    now = datetime.now().isoformat()
     for ctx in contexts:
+        of_item = {"provider": ctx.item.provider, "ref": ctx.item.ref, "added_at": now, **({"description": description} if description else {})}
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{ctx.item.provider}-{ctx.item.ref}").strip("-")[:80]
         md = refs_dir / f"{slug}.md"
         md.write_text(ctx.markdown + "\n", encoding="utf-8")
         artifacts.append({"type": "text_reference", "note": f"{ctx.item.provider}: {ctx.item.title}",
-                          "url": ctx.item.url, "path": str(md.relative_to(root))})
+                          "url": ctx.item.url, "path": str(md.relative_to(root)), **of_item})
         img = _save_image(root, refs_dir, ctx)
         if img:
-            artifacts.append({"type": "image_reference", "note": f"Figma render: {ctx.item.title}", "path": img})
+            artifacts.append({"type": "image_reference", "note": f"Figma render: {ctx.item.title}", "path": img, **of_item})
         key = (ctx.item.provider, ctx.item.ref)
         added_links.pop(key, None)
         added_links[key] = ctx.item.as_dict()
@@ -8231,7 +8238,9 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]]) ->
         existing = [link for link in job.get("external_links") or []
                     if (link.get("provider"), link.get("ref")) not in added_links]
         job["external_links"] = existing + list(added_links.values())
-        job["reference_artifacts"] = list(job.get("reference_artifacts") or []) + artifacts
+        # the same item attached again replaces what was saved from it before
+        old = [r for r in job.get("reference_artifacts") or [] if not (r.get("provider") and (r["provider"], r.get("ref")) in added_links)]
+        job["reference_artifacts"] = old + artifacts
 
     return update_job_file(path, attach)["external_links"]
 
@@ -11718,10 +11727,10 @@ class UIHandler(BaseHTTPRequestHandler):
             _, job = _load_job_for_read(root, parts[1])
             self._json({"job": {"id": parts[1], "title": job.get("title") or parts[1], "status": job.get("status")},
                         **self._job_runs_view(root, parts[1], self._sessions_view(job_id=parts[1]), job)})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "attach":
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Attach things once it stops.", HTTPStatus.CONFLICT)
-            self._json({"context": attach_to_job(root, parts[1], self._body())})
+        elif method == "POST" and len(parts) in (3, 4, 5) and parts[0] == "jobs" and parts[2] == "references" and parts[4:] in ([], ["remove"]):
+            # .../references adds, .../references/<id> changes one, .../references/<id>/remove takes it off the job
+            self._json(change_references(root, parts[1], self._body(), ref=parts[3] if len(parts) > 3 else "", remove=len(parts) == 5,
+                                         running=parts[1] in self.server.sessions.running_job_ids()))
         elif method == "GET" and parts == ["job-image"]:
             target = job_image(root, (query.get("path") or [""])[0])
             if not target:
@@ -11730,22 +11739,6 @@ class UIHandler(BaseHTTPRequestHandler):
             if (query.get("size") or [""])[0] == "preview":
                 target = job_image_preview(target)
             self._send(HTTPStatus.OK, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "image/png", {})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "reference":
-            job_path = resolve_job_path(root, parts[1])
-            body = self._body()
-            url = str(body.get("url") or "").strip()
-            note = str(body.get("note") or "").strip()
-            if not url:
-                raise UIError("URL or file path is required")
-
-            def add_reference(job: dict[str, Any]) -> None:
-                refs = job["reference_artifacts"] = job.get("reference_artifacts") or []
-                refs.append({
-                    "url": url, "note": note, "added_at": datetime.now().isoformat(),
-                })
-
-            job = update_job_file(job_path, add_reference)
-            self._json({"ok": True, "reference_artifacts": job["reference_artifacts"]})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "models":
             job_path = resolve_job_path(root, parts[1])
             body = self._body()
@@ -12017,10 +12010,6 @@ class UIHandler(BaseHTTPRequestHandler):
                 return
             self._watch_for_created_job(session, root, defect_of=(parts[1], int(parts[3])))
             self._json({"run": session.summary()}, HTTPStatus.CREATED)
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "links":
-            if parts[1] in self.server.sessions.running_job_ids():
-                raise UIError("This job is running right now. Attach context once it stops.", HTTPStatus.CONFLICT)
-            self._json({"links": attach_links_to_job(root, parts[1], _clean_links(self._body().get("links")))})
         elif method == "GET" and parts == ["setup"]:
             setup = setup_checklist(root, runtime_dir(root), fresh=bool(query.get("refresh")))
             setup["root"] = str(root)  # which project this answers for: the page ignores an answer for a project it has switched away from
@@ -12838,6 +12827,10 @@ class UIHandler(BaseHTTPRequestHandler):
         with self.server._repository_lock:
             if job_id and not side and (job_id in self.server.sessions.running_job_ids() or (str(root), job_id) in self.server._publishing_jobs):
                 raise UIError("This job is busy. Wait for it to finish.", HTTPStatus.CONFLICT)
+            if job_id and not side and references.waiting(runtime_dir(root), job_id):  # added during its last run
+                held: list[dict[str, Any]] = []
+                update_job_file(resolve_job_path(root, job_id), lambda job: held.extend(references.settle(runtime_dir(root), job, job_id)))
+                references.settled(runtime_dir(root), job_id, held)
             session = self.server.sessions.start(key, title, argv, root, env,
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
             session.job_id = job_id
@@ -13060,7 +13053,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 job["last_manual_log_paths"] = list(dict.fromkeys(list(job.get("last_manual_log_paths") or []) + attachments["logs"]))
             if attachments.get("refs"):
                 job["reference_artifacts"] = list(job.get("reference_artifacts") or []) + [
-                    {"type": r["type"], "note": r["name"], **{k: r[k] for k in ("path", "url") if r.get(k)}} for r in attachments["refs"]]
+                    {"note": r["name"], **r} for r in attachments["refs"]]  # no added_at: its request names them already
 
         _record_created_job(job_path, attach)
 

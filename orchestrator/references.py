@@ -1,0 +1,217 @@
+"""A job's references: the files, links and pasted text a person gives the AI to work from.
+
+They are stored where they always were (`job["reference_artifacts"]`, connected-app items in `external_links` too, linked logs in
+`last_manual_log_paths`), and older records are read as they are. `records` is the one view of all of them; `add`, `update` and
+`remove` change a job record inside the caller's locked update. Nothing here runs the job, changes its plan or deletes a file.
+
+While a run works on the job, what is added waits in a file beside it (`wait`): a run saves the whole record when it finishes and
+would write over the addition. The prompts read that file too (`waiting`), so the next step sees it, and `settle` moves it onto the
+record once nothing is running.
+
+A record: {id, name, kind, storage, description, detail, size?, available, url?, file?, image?, can}
+    kind      file, link, app or log
+    storage   copy (an upload Orchestrator keeps), project (a file of the project, used where it is), link, app
+    can       what may be done with it on the job page: edit, replace, remove
+    available False when the file can't be found on this computer, None when that can't be checked here"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+KINDS = {"copy": "Uploaded file", "project": "Project document", "link": "Link", "log": "Log"}
+
+
+def ref_id(ref: dict[str, Any]) -> str:
+    """The reference's id; one recorded before they had ids gets the same one every time it is read."""
+    if ref.get("id"):
+        return str(ref["id"])
+    seed = "\n".join(str(ref.get(k) or "") for k in ("path", "url", "provider", "ref", "added_at"))
+    return "r-" + hashlib.sha256(seed.encode()).hexdigest()[:12]
+
+
+def _same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (a.get("path") or "", a.get("url") or "") == (b.get("path") or "", b.get("url") or "")
+
+
+def _stored_name(path: str) -> str:
+    return re.sub(r"^\d{8}-\d{6}-[0-9a-f]{6}-", "", PurePosixPath(path).name)
+
+
+def _app_link(ref: dict[str, Any], links: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The connected-app item this artifact is the saved text or picture of."""
+    if ref.get("provider"):
+        return next((x for x in links if (x.get("provider"), x.get("ref")) == (ref["provider"], ref.get("ref"))), None)
+    return next((x for x in links if ref.get("path") and x.get("url") and x["url"] == ref.get("url")), None)
+
+
+def records(job: dict[str, Any], root: Path, runtime: Path, logs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    links = [x for x in job.get("external_links") or [] if isinstance(x, dict)]
+    out, shown_links = [], []
+    for ref in job.get("reference_artifacts") or []:
+        if not isinstance(ref, dict):
+            continue
+        path, url = str(ref.get("path") or ""), str(ref.get("url") or "")
+        app = _app_link(ref, links)
+        if app is not None:
+            if any(app is x for x in shown_links):
+                continue  # the item's picture: part of the same reference
+            shown_links.append(app)
+            out.append(_app_record(app, ref_id(ref), str(ref.get("description") or app.get("description") or "")))
+            continue
+        name = str(ref.get("name") or "")
+        note = str(ref.get("description") or ref.get("note") or "")
+        if not name:
+            name = _stored_name(path) if path else url
+        row: dict[str, Any] = {"id": ref_id(ref), "name": name, "description": "" if note == name else note, "available": None,
+                               "can": ["edit", "replace", "remove"]}
+        if path:
+            target = Path(path) if Path(path).is_absolute() else root / path
+            inside = runtime.resolve() in target.resolve().parents
+            row.update(kind="file", storage="copy" if inside else "project", available=target.is_file())
+            if row["available"]:
+                row["size"] = target.stat().st_size
+            if inside and target.suffix.lower() in IMAGES:
+                row["image"] = path
+            elif inside:
+                row["file"] = str(target.resolve().relative_to(runtime.resolve()))
+            row["detail"] = KINDS[row["storage"]] if inside else f"{KINDS['project']} · {path}"
+        else:
+            row.update(kind="link", storage="link", url=url, detail=KINDS["link"])
+        out.append(row)
+    for link in links:
+        if not any(link is x for x in shown_links):
+            out.append(_app_record(link, ref_id(link), str(link.get("description") or "")))
+    for log in logs or []:
+        out.append({"id": ref_id({"path": log.get("ref")}), "name": log.get("label") or log.get("ref") or "Log", "kind": "log", "storage": "copy",
+                    "description": "", "detail": KINDS["log"], "available": None, "can": [], **({"file": log["files"][0]} if log.get("files") else {})})
+    return out
+
+
+def _app_record(link: dict[str, Any], rid: str, description: str) -> dict[str, Any]:
+    where = " · ".join(x for x in (str(link.get("provider") or "").capitalize(), str(link.get("detail") or "")) if x)
+    return {"id": rid, "name": link.get("title") or link.get("ref") or "", "kind": "app", "storage": "app", "url": link.get("url") or "",
+            "description": description, "detail": where, "available": None, "can": ["edit", "remove"]}
+
+
+def add(job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") -> int:
+    """Add `refs` to the job, each once; a source it already has isn't added again. Returns how many were new."""
+    have = job["reference_artifacts"] = list(job.get("reference_artifacts") or [])
+    now, added = datetime.now().isoformat(), 0
+    for ref in refs:
+        if any(_same_source(ref, old) for old in have):
+            continue
+        made = {**ref, "added_at": now, **({"description": description, "note": description} if description else {})}
+        have.append({**made, "id": ref_id(made)})
+        added += 1
+    return added
+
+
+def update(job: dict[str, Any], rid: str, *, name: str | None = None, description: str | None = None,
+           source: dict[str, Any] | None = None) -> bool:
+    """Change a reference's name, description or source in place, keeping its id. False when the job has no such reference."""
+    for ref in job.get("reference_artifacts") or []:
+        if ref_id(ref) != rid:
+            continue
+        ref["id"] = rid
+        if source is not None:
+            for key in ("path", "url", "type", "provider", "ref", "name"):
+                ref.pop(key, None)
+            ref.update(source)
+            ref["added_at"] = datetime.now().isoformat()  # what an earlier plan read is not what is there now
+        if name:
+            ref["name"] = name
+        if description is not None:
+            ref["description"] = ref["note"] = description
+        return True
+    for link in job.get("external_links") or []:  # an app's item the job was created from: it has no saved copy
+        if isinstance(link, dict) and ref_id(link) == rid and source is None:
+            if description is not None:
+                link["description"] = description
+            return True
+    return False
+
+
+def remove(job: dict[str, Any], rid: str) -> bool:
+    """Take a reference off the job. Its file, document or the app's item stays where it is."""
+    links = [x for x in job.get("external_links") or [] if isinstance(x, dict)]
+    refs = job.get("reference_artifacts") or []
+    gone = next((r for r in refs if ref_id(r) == rid), None)
+    link = _app_link(gone, links) if gone else next((x for x in links if ref_id(x) == rid), None)
+    if gone is None and link is None:
+        return False
+    if link is not None:
+        job["external_links"] = [x for x in links if x is not link]
+    job["reference_artifacts"] = [r for r in refs if r is not gone and not (link is not None and _app_link(r, links) is link)]
+    return True
+
+
+def _waiting_file(runtime: Path, job_id: str) -> Path:
+    return runtime / "state" / "references" / f"{job_id}.json"
+
+
+def waiting(runtime: Path, job_id: str) -> list[dict[str, Any]]:
+    """References added during a run that aren't on the job's record yet."""
+    try:
+        saved = json.loads(_waiting_file(runtime, job_id).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    return [r for r in saved.get("reference_artifacts") or [] if isinstance(r, dict)]
+
+
+def wait(runtime: Path, job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") -> int:
+    """Keep `refs` for a job that is running. Returns how many were new."""
+    from orchestrator import private_files
+    known = job.get("reference_artifacts") or []
+    fresh = [r for r in refs if not any(_same_source(r, old) for old in known if isinstance(old, dict))]
+    counted = 0
+
+    def update_waiting(current: dict[str, Any]) -> dict[str, Any]:
+        nonlocal counted
+        counted = add(current, fresh, description)
+        return current
+
+    path = _waiting_file(runtime, str(job.get("job_id") or ""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    private_files.update_json(path, update_waiting, indent=2)
+    return counted
+
+
+def settle(runtime: Path, job: dict[str, Any], job_id: str) -> list[dict[str, Any]]:
+    """Put what waited onto the record, ids kept. Call in the job's locked update; give `settled` what this returns once that is saved."""
+    have = job.get("reference_artifacts") or []
+    held = waiting(runtime, job_id)
+    late = [r for r in held if not any(_same_source(r, old) for old in have if isinstance(old, dict))]
+    if late:
+        job["reference_artifacts"] = [*have, *late]
+    return held
+
+
+def settled(runtime: Path, job_id: str, before: list[dict[str, Any]]) -> None:
+    """Stop holding what was settled; one added since then keeps waiting."""
+    from orchestrator import private_files
+    if not before:
+        return
+    done = {ref_id(r) for r in before}
+    private_files.update_json(_waiting_file(runtime, job_id), lambda now: {
+        **now, "reference_artifacts": [r for r in now.get("reference_artifacts") or [] if ref_id(r) not in done]}, indent=2)
+
+
+def when_used(job: dict[str, Any], *, running: bool = False, missing: str = "") -> str:
+    """What happens with a reference added now. Adding one never restarts, re-plans or reopens anything."""
+    status = str(job.get("status") or "")
+    if running:
+        return "Added. The step running now won't see it; the next one will."
+    if status in ("completed", "archived"):
+        return "Added. The job stays complete."
+    if missing:
+        return f"Added. If this is what was missing ({missing}), confirm it at the top of the job to continue."
+    if status == "planned":
+        return "Added. The plan was made without it: revise the plan if it changes what's needed."
+    if status == "review-needed":
+        return "Added. It's read if this job is worked on again."
+    return "Added. The AI reads it the next time it works on this job."

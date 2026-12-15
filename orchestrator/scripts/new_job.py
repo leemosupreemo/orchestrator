@@ -1637,6 +1637,9 @@ def _plan(args_override: list[str] | None = None) -> None:
             if existing_job and args.feedback:
                 prev_plan = existing_job.get("plan", {})
                 revision_context = f"\n\n### PREVIOUS DESIGN/PLAN ###\n{json.dumps(prev_plan, indent=2)}\n\n### USER FEEDBACK ###\n{args.feedback}\n"
+            if existing_job:  # what the person added after the job was made: its request only names what it was made with
+                from reference_artifacts import reference_context
+                revision_context += reference_context(existing_job, added_since_planned=True)
         
             # Feature, bug and coverage plans must specify test cases tied to real tests (enforced below).
             needs_test_cases = args.job_type in ("feature", "bug", "coverage") and not args.stitch

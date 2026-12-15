@@ -43,7 +43,8 @@ The New job page takes one request and adds structure only when it helps (adapti
    for every type; the title is its first line, `new_job_form.compose`). Shortcuts (Feature, Bug fix, Design, Tests,
    Quick change) show their usual fields; **Add context** adds any of them to any job, and `new_job_form._other_context`
    puts repro steps, a look and feel, an area and test cases into the spec of a job whose own spec has no place for
-   them. Only context on screen is sent. One attachment list for the whole request.
+   them. Only context on screen is sent. One list of references for the whole request, added
+   with the dialog the job page uses (`pickReferences`; stored and read by `orchestrator/references.py`).
 2. **Instant suggestions** (`orchestrator/intake.py` `suggest`, `POST new-job/suggest`). Word rules, no AI, reusing
    `risk_engine`'s patterns: up to three context chips (logs and repro for a crash, look and design link for a redesign,
    area and test cases for tests, done-criteria and constraints for rankings, payments, sign-in or privacy), several

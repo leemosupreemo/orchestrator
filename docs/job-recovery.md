@@ -19,7 +19,8 @@ Web handlers use `update_job_file` in `orchestrator/web/server.py` to read the c
 and write it atomically under the per-job lock used by the worker. Apply changes to the record passed to the update
 callback, so an older request cannot overwrite unrelated fields saved while it was in progress. Finish slow preparation,
 such as a chat model call or an attachment upload, before acquiring the lock. Append to the current conversation or
-attachment list when saving the result.
+attachment list when saving the result. A run saves its whole copy of the record, so a reference added during one waits in
+`.orchestrator/state/references/<job>.json`, which the prompts also read, until nothing is running (`orchestrator/references.py`).
 
 Archive and restore use the same lock across the active and archived paths and hold it through the rename. A web edit
 that arrives after archiving gets a job-not-found response. Remote import can create a job explicitly and checks for

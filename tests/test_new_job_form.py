@@ -135,7 +135,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('field("What do you want to build or do?"', self.page)
         self.assertEqual(self.page.count('name="summary"'), 1)                    # no per-kind request box
         self.assertIn('$("#nj-fields").innerHTML = gapNote + ids.map(', self.page)   # only the context is redrawn
-        self.assertIn('id="nj-files-panel" hidden>${contextBox()}', self.page)   # files and links outside it
+        self.assertIn('data-nj-menu="reference">Add reference</button>', self.page)   # files, documents, links and text: the shared dialog
         self.assertNotIn("st.uploads", self.page)                                 # one attachment list, not one per kind
         self.assertIn("const mine = () => st.attachments;", self.page)
 
@@ -175,7 +175,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('data-nj-drop-cap="${id}"', self.page)                    # and added context can be removed
 
     def test_only_context_on_screen_is_sent_and_logs_are_never_ticked_for_you(self):
-        self.assertIn("Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen", self.page)
+        self.assertIn("const onScreen = njContextParams(v, shown(), st.logs);  // only the context on screen", self.page)
         self.assertNotIn("st.logs.add(st.recent[0].path)", self.page)
         self.assertIn("recent: probably this problem", self.page)
 

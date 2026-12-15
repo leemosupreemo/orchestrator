@@ -1940,7 +1940,7 @@ const api = async (path) => path === "bootstrap" ? {selected_root: ""} : {stack:
   const C = globalThis.CreateComposer;
   const capsDisconnected = C.capabilities({connected: false, project: null});
   const capsConnectedNoProj = C.capabilities({connected: true, project: null});
-  const capsActive = C.capabilities({connected: true, project: {root: "/tmp/app", name: "App"}, features: [{id: "f1"}], contextGroups: [{label: "Docs", files: []}], testCases: [{id: "t1"}], linksAvailable: true});
+  const capsActive = C.capabilities({connected: true, project: {root: "/tmp/app", name: "App"}, features: [{id: "f1"}], testCases: [{id: "t1"}]});
   const targetActive = C.defaultTarget({connected: true, project: {root: "/tmp/app", name: "App"}, projects: [{root: "/tmp/a"}, {root: "/tmp/b"}]});
   const targetMulti = C.defaultTarget({connected: true, project: null, projects: [{root: "/tmp/a", name: "A"}, {root: "/tmp/b", name: "B"}]});
   const targetFirst = C.defaultTarget({connected: true, project: null, projects: []});
@@ -3534,11 +3534,13 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(params["_attachments"]["refs"], [])
         self.assertEqual(params["_attachments"]["logs"], [saved["path"]])
 
-    def test_design_links_are_listed_and_recorded_and_junk_is_ignored(self):
-        params = {"type": "design", "summary": "Login screen", "urls": ["https://www.figma.com/design/abc/Login", "https://example.com/mock", "javascript:alert(1)", "not a url", "ftp://x/y"]}
+    def test_design_links_are_listed_and_recorded_and_junk_is_refused(self):
+        params = {"type": "design", "summary": "Login screen", "urls": ["https://www.figma.com/design/abc/Login", "https://example.com/mock"]}
+        for junk in ("javascript:alert(1)", "not a url", "ftp://x/y"):
+            with self.assertRaises(ui.UIError, msg=junk):  # said, not silently dropped
+                ui.build_new_job({**params, "urls": [junk]}, self.root)
         spec = self.spec_of(ui.build_new_job(params, self.root))
         self.assertIn("https://www.figma.com/design/abc/Login", spec)
-        self.assertNotIn("javascript:", spec)
         self.assertEqual([r["type"] for r in params["_attachments"]["refs"]], ["figma_url", "url_reference"])
         path = self.root / ".orchestrator" / "jobs" / "20260922-bug-1.json"
         ui.UIHandler._record_attachments(path, params["_attachments"])
@@ -6021,7 +6023,7 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
-                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", 'aria-label="Add context"'):
+                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", '</svg>Add context</summary>'):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))
@@ -6110,7 +6112,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('<a href="#/connections">Figma items</a>', page)
         self.assertNotIn('disabled title="Connect an app first"', page)
         self.assertIn('.brand-icon', self.css)
-        picker = self.js[self.js.index("async function linkPickerHtml"):self.js.index("async function attachToJob")]
+        picker = self.js[self.js.index("async function linkPickerHtml"):self.js.index("// ---- References:")]
         self.assertIn('Connected apps:', picker)
         self.assertIn('href="#/connections"', picker)
         self.assertIn('.prd-drop.reference-file-picker { background: var(--panel); }', self.css)
@@ -7541,29 +7543,8 @@ class JobContextTests(ServerTestCase):
         _, data = self.request("GET", f"/api/jobs/{self.JOB}")
         ctx = data["context"]
         self.assertEqual([t["ref"] for t in ctx["ticket"]], ["ABC-1"])
-        self.assertEqual([d["source"] for d in ctx["designs"]], ["Figma", "Upload", "Link"])  # one place for designs
-        self.assertEqual(ctx["designs"][1]["image"], ".orchestrator/ui/uploads/20260101-000000-abcdef-mock.png")
-        self.assertEqual([p["title"] for p in ctx["problem"]], ["Crash on rejoin"])
-        self.assertFalse(ctx["problem_first"])
-
-    def test_on_a_bug_job_a_screenshot_is_evidence_and_comes_first(self):
-        self.set_job(type="bug", reference_artifacts=[{"path": ".orchestrator/ui/uploads/x-shot.png", "type": "image_reference"}])
-        _, data = self.request("GET", f"/api/jobs/{self.JOB}")
-        self.assertEqual((len(data["context"]["problem"]), len(data["context"]["designs"]), data["context"]["problem_first"]), (1, 0, True))
-
-    def test_attaching_only_attaches_and_is_read_back_by_role(self):
-        res, data = self.post(f"/api/jobs/{self.JOB}/attach", {"role": "problem", "text": "Fatal: seat index out of range", "note": "From TestFlight"})
-        self.assertEqual(res.status, 200)
-        self.assertEqual(data["context"]["problem"][0]["title"], "From TestFlight")
-        res, data = self.post(f"/api/jobs/{self.JOB}/attach", {"role": "design", "url": "https://www.figma.com/file/abc"})
-        self.assertEqual(data["context"]["designs"][0]["url"], "https://www.figma.com/file/abc")
-        job = json.loads((self.root / ".orchestrator" / "jobs" / f"{self.JOB}.json").read_text())
-        pasted = self.root / job["reference_artifacts"][0]["path"]
-        self.assertEqual(pasted.read_text(), "Fatal: seat index out of range")  # the AI reads it on its next step
-        self.assertEqual(self.server.sessions.list(), [])  # nothing ran
-        for body in ({"role": "other", "url": "https://x"}, {"role": "design"}, {"role": "design", "url": "ftp://x"},
-                     {"role": "design", "upload": "../../etc/passwd"}):
-            self.assertEqual(self.post(f"/api/jobs/{self.JOB}/attach", body)[0].status, 400, body)
+        self.assertEqual([(r["name"], r["kind"]) for r in data["references"]],  # and everything attached is one list
+                         [("mock.png", "file"), ("https://www.figma.com/file/x", "link"), ("Lobby seats", "app"), ("Lobby screen", "app"), ("Crash on rejoin", "app")])
 
     def test_thumbnails_are_served_only_for_attached_images(self):
         uploads = self.root / ".orchestrator" / "ui" / "uploads"
@@ -9022,7 +9003,7 @@ const testCaseRowsHtml = () => '';
 const clarificationQuestionsHtml = () => '';
 const jobStatusBanner = () => '';
 const autoresponseNote = () => '';
-const jobContextRail = () => '';
+const jobReferencesHtml = () => '';
 const clarificationThread = () => '';
 const runningMark = '';
 const Markdown = { render: t => esc(t) };
@@ -9084,17 +9065,18 @@ after();
     def test_no_action_tile_grid(self):
         self.assertNotIn("action-tile", self.job_page)
 
-    def test_context_is_grouped_by_role_with_one_way_to_attach(self):
+    def test_references_are_one_list_with_one_way_to_add(self):
         self.assertNotIn("Linked tickets, errors", self.source)  # no by-source junk drawer
-        self.assertNotIn("Attached References", self.source)
-        self.assertIn('group("Designs"', self.source)
-        self.assertIn('group("What went wrong"', self.source)
         self.assertIn('class="ticket-chip"', self.job_page)  # the ticket is in the header
+        self.assertIn("${jobReferencesHtml(s.id, data.references", self.job_page)  # everything attached is one list, empty or not
         self.assertNotIn('act("link_logs"', self.source)  # attaching never starts a fix run
         self.assertNotIn('act("attach_mockup"', self.source)
-        attach = self.source[self.source.index("async function attachToJob"):self.source.index("// ---------------------------------------------------------------- start a new project")]
-        self.assertIn('api(`jobs/${encodeURIComponent(jobId)}/attach`', attach)
-        self.assertNotIn("runAction", attach)
+        self.assertNotIn("attachToJob", self.source)
+        start = self.source.index("// ---- References:")
+        dialog = self.source[start:self.source.index("// ---------------------------------------------------------------- start a new project", start)]
+        self.assertNotIn("What is it?", dialog)  # what it is gets worked out
+        self.assertNotIn("runAction", dialog)
+        self.assertEqual(self.source.count("await pickReferences("), 3)  # a new job, an existing one, and Replace: one dialog
 
     def test_a_plan_waiting_for_approval_is_shown_under_the_decision(self):
         self.assertIn('id="plan-section"', self.source)
@@ -9403,7 +9385,7 @@ const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jobHeaderActions = () => '';
 const jobSettingsHtml = () => '';
-const jobContextRail = () => '';
+const jobReferencesHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = () => '';
 const uxReviewCard = () => '';
@@ -9511,7 +9493,7 @@ const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jobHeaderActions = () => '';
 const jobSettingsHtml = () => '';
-const jobContextRail = () => '';
+const jobReferencesHtml = () => '';
 const jobDocsOutlineHtml = () => '';
 const jobRunsCard = (runs) => `<section class="card mb-16" id="job-runs">${runs.length}</section>`;
 const uxReviewCard = () => '';
@@ -10310,7 +10292,6 @@ class ConnectionsAndModalLayoutConsistencyTests(unittest.TestCase):
         js = (self.STATIC / "app.js").read_text()
         self.assertIn('<fieldset class="field nj-logs"><span>Attach logs</span>', js)
         self.assertNotIn('<fieldset class="field nj-logs"><span>Logs', js)
-        self.assertIn('${filePickerContent("Add files to your job", hint)}', js)
 
     def test_connections_page_includes_recommended_installs_section(self):
         js = (self.STATIC / "app.js").read_text()

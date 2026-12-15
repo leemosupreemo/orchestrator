@@ -89,7 +89,8 @@ def _design_supplied(job: dict[str, Any] | None) -> bool:
         return True
     if any(isinstance(l, dict) and l.get("provider") in DESIGN_APPS for l in job.get("external_links") or []):
         return True
-    named = [str(job.get("raw_input") or ""), *map(str, job.get("urls") or []), *map(str, job.get("files") or [])]
+    named = [str(job.get("raw_input") or ""), *map(str, job.get("urls") or []), *map(str, job.get("files") or []),
+             *(str(r.get(k) or "") for r in job.get("reference_artifacts") or [] if isinstance(r, dict) for k in ("url", "path", "description"))]
     return bool(_DESIGN_SOURCE_RE.search("\n".join(named)))
 
 

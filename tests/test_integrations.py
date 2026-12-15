@@ -207,10 +207,11 @@ class ServerIntegrationTests(unittest.TestCase):
         job = self.root / ".orchestrator" / "jobs" / "job-1.json"
         job.write_text(json.dumps({"job_id": "job-1", "title": "T"}))
         with patch.object(ig, "http_json", fake_http({"/issue/APP-42": JIRA_ISSUE})):
-            links = ui.attach_links_to_job(self.root, "job-1", [{"provider": "jira", "ref": "APP-42"}])
+            ui.attach_links_to_job(self.root, "job-1", [{"provider": "jira", "ref": "APP-42"}])
             ui.attach_links_to_job(self.root, "job-1", [{"provider": "jira", "ref": "APP-42"}])  # re-attach doesn't duplicate the link
         data = json.loads(job.read_text())
         self.assertEqual(len(data["external_links"]), 1)
+        self.assertEqual(len(data["reference_artifacts"]), 1)
         art = data["reference_artifacts"][0]
         self.assertEqual(art["type"], "text_reference")
         self.assertIn("Lobby empties on rejoin", (self.root / art["path"]).read_text())

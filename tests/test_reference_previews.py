@@ -47,11 +47,11 @@ class ReferencePreviewApiTests(ServerTestCase):
         self.assertFalse(data.get("preview"))
 
     def test_html_and_svg_references_link_to_the_preview_page(self):
-        context = ui.job_context(self.root, {"type": "design", "reference_artifacts": [
+        rows = ui.job_references(self.root, {"type": "design", "reference_artifacts": [
             {"path": ".orchestrator/output/design-1/references/mockup.html", "role": "design"},
             {"path": ".orchestrator/output/design-1/references/mockup.svg", "role": "design"},
-        ]})
-        self.assertEqual([item["file"] for item in context["designs"]], [
+        ]}, "design-1")
+        self.assertEqual([item["file"] for item in rows], [
             "output/design-1/references/mockup.html", "output/design-1/references/mockup.svg",
         ])
 

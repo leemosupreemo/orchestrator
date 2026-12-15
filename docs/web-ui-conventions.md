@@ -63,11 +63,12 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   and how old the copy is are three separate facts and are worded separately. Never promise that a copy is current or that
   nothing can be lost; say what can be checked. The warning before continuing from an unreachable computer appears only
   when there is that risk.
-- Group by what things are to the person, not where they came from. A job's context is its **ticket** (a chip in the
-  header), its **designs** and **what went wrong**, whatever app or upload each came from. Empty groups don't show. A
-  title joined with "&" usually means two groups.
-- One way to attach: **Attach…** asks what it is, then where it comes from (a connected app, a link, a file, pasted
-  text). Attaching never starts a run.
+- Group by what things are to the person, not where they came from. Empty groups don't show. A title joined with "&" usually means two groups.
+- **References** are what a person gives the AI to work from: files, project documents, links, connected-app items, pasted text.
+  Always that word and **Add reference**, with its label showing. One dialog (`pickReferences`) adds them everywhere; it asks
+  where the thing is and, optionally, what it's for, never what type it is. A job page lists them in one place
+  (`jobReferencesHtml`) and offers **Add reference** when there are none. Adding one never starts, restarts or re-plans a
+  job; the toast says when it will be read. Removing one never deletes the original, and says so.
 
 - **The roadmap follows the scope** (`FeaturePlan.renderRoadmap`): it appears only for a product planned as milestones, above the Epics section. Now and Next show in full (progress, criteria, blockers, decisions, one **Next:** line); Later is one line each, so nothing far off is planned in detail early. The computer works out what is blocked and what to do next (`milestones.annotate`); the page never decides. Its buttons are small and secondary, since the page's one primary action belongs to the plan.
 

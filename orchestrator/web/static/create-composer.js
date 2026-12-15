@@ -154,20 +154,16 @@
     connected = false,
     project = null,
     features = [],
-    contextGroups = [],
     testCases = [],
-    linksAvailable = false,
   } = {}) {
     const hasProject = Boolean(project?.root);
     return {
       canSuggest: Boolean(connected && hasProject),
       canInterpret: Boolean(connected && hasProject),
       canUploadFiles: Boolean(connected && hasProject),
-      canPickProjectFiles: Boolean(connected && hasProject && Array.isArray(contextGroups) && contextGroups.length > 0),
       canPickLogs: Boolean(connected && hasProject),
       canPickFeatures: Boolean(connected && hasProject && Array.isArray(features) && features.length > 0),
       canImportTestCases: Boolean(connected && hasProject && Array.isArray(testCases) && testCases.length > 0),
-      canLinkApps: Boolean(connected && hasProject && linksAvailable),
       canCreateProject: Boolean(connected),
       canImportCodebase: Boolean(connected),
     };

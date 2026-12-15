@@ -1190,7 +1190,7 @@ class ConsolidationWorkflowTests(unittest.TestCase):
                 return original_save(*args, **kwargs)
 
             with unittest.mock.patch.object(server, "save_upload", side_effect=save_and_update):
-                server.attach_to_job(root, "race", {"role": "problem", "text": "intermittent failure"})
+                server.change_references(root, "race", {"text": "intermittent failure"})
 
             record = json.loads(path.read_text())
             self.assertEqual(record["status"], "review-needed")
@@ -1214,7 +1214,7 @@ class ConsolidationWorkflowTests(unittest.TestCase):
 
             with unittest.mock.patch.object(server, "save_upload", side_effect=archive_then_save):
                 with self.assertRaises(server.UIError) as error:
-                    server.attach_to_job(root, "race", {"role": "problem", "text": "intermittent failure"})
+                    server.change_references(root, "race", {"text": "intermittent failure"})
 
             self.assertEqual(error.exception.status, HTTPStatus.NOT_FOUND)
             self.assertFalse(path.exists())

@@ -9321,7 +9321,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${reviewingPlan ? planCardHtml : ""}
       </div>
 
-      ${jobContextRail(s, data.context)}
+      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived))}
 
       <div class="job-body">
       ${inheritsHtml(data.inherits)}
@@ -9949,7 +9949,7 @@ const NJ_CONTEXT_ACCEPT = "image/*,.pdf,.fig,.html,.htm,.log,.txt,.json,.md,.cra
 // The "Add a file from this project" menu: the project's documents and files attached to earlier jobs (context_files).
 function projectFilePickerHtml(groups) {
   if (!groups?.length) return "";
-  return `<select id="nj-project-file" class="inline-select" aria-label="Add a file from this project">
+  return `<select id="ref-project-file" class="inline-select" aria-label="Add a file from this project">
     <option value="">Add a file from this project…</option>
     ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.files.map((f) =>
       `<option value="${esc(f.path)}" data-source="${esc(f.source)}" data-name="${esc(f.name)}"${f.size ? ` data-size="${f.size}"` : ""}>${esc(f.name)}${f.source === "project" && f.name !== f.detail ? ` · ${esc(f.detail)}` : ""}</option>`).join("")}</optgroup>`).join("")}
@@ -10142,8 +10142,6 @@ function njNeedsScope(type, text, refine, picked) {
 pages.new = async (_, query) => {
   let features = [];
   try { features = (await api("features")).features; } catch { /* the field just doesn't show */ }
-  let contextGroups = [];
-  try { contextGroups = (await api("new-job/context-files")).groups || []; } catch { /* older server: uploads only */ }
   let projectFreeOnly = false;  // Use free AI only for the whole project (Configuration): every new job is free-only
   try { projectFreeOnly = (await api("config")).free_only === true; } catch { /* older server: the box decides */ }
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
@@ -10226,19 +10224,13 @@ pages.new = async (_, query) => {
 
   const field = (label, input, hint = "") => `<label class="field"><span>${label}</span>${input}${hint ? `<small class="hint-text">${hint}</small>` : ""}</label>`;
   const opt = (text) => ` <span class="muted">(${text})</span>`;
-  const uploadBox = (label, hint, accept, optional = true) => `<div class="field"><span>${label}${optional ? opt("optional") : ""}</span>
-      <input type="file" id="nj-files" class="sr-only" multiple accept="${accept}" aria-label="${esc(label)}">
-      <label class="prd-drop upload-drop file-picker" for="nj-files" id="nj-drop">${filePickerContent("Add files to your job", hint)}</label>
-      ${projectFilePickerHtml(contextGroups)}
-      </div>`;
-  const contextBox = () => uploadBox("Files for context", "Specs, screenshots, designs, logs, data or code the AI should look at.", NJ_CONTEXT_ACCEPT);
   const logPicker = () => {
     // Nothing is ticked for you: the newest log from the last day is only marked as probably being about this.
     const rows = (st.recent || []).map((l, i) => `<label class="check"><input type="checkbox" data-nj-log="${esc(l.path)}" ${st.logs.has(l.path) ? "checked" : ""}>
       <span>${esc(l.label)}<small>${esc(ago(l.mtime))} · ${esc(formatBytes(l.size))}${l.kind === "device" ? " · from a phone" : ""}${i === 0 && Date.now() / 1000 - l.mtime < 86400 ? " · recent: probably this problem" : ""}</small></span></label>`).join("");
     return `<fieldset class="field nj-logs"><span>Attach logs</span>
-      ${st.recent === null ? `<small class="muted">Looking for recent logs…</small>` : rows || `<small class="muted">No recent logs. Add one under Files for context.</small>`}
-      <small class="hint-text">Other logs or screenshots: add them under Files for context.</small></fieldset>`;
+      ${st.recent === null ? `<small class="muted">Looking for recent logs…</small>` : rows || `<small class="muted">No recent logs. Use Add reference to upload one.</small>`}
+      <small class="hint-text">Other logs or screenshots: use Add reference.</small></fieldset>`;
   };
   const featureSelect = () => features.length ? `${field(`Part of a feature${opt("optional")}`, `<select name="feature" id="nj-feature-select"><option value="">None</option>${features.map((f) => `<option value="${esc(f.id)}" ${query.get("feature") === f.id ? "selected" : ""}>${esc(f.name)}${f.kpis?.length ? ` · ${plural(f.kpis.length, "KPI")}` : ""}</option>`).join("")}</select>`)}<div id="nj-feature-measurement" class="muted t-secondary" aria-live="polite"></div>` : "";
 
@@ -10495,9 +10487,8 @@ pages.new = async (_, query) => {
   const pageTitle = () => (st.type === "coverage" ? "New test coverage job" : "Create");
   const firstName = String(state.user?.name || "").trim().split(/\s+/)[0];
   const heroHeading = firstName ? `Ready to create, ${firstName}?` : "Ready to create?";
-  const links = await linkPickerHtml({ prefer: ["jira", "sentry", "figma", "trello", "unity"], label: "Link from your apps" });
-  const caps = cc?.capabilities?.({ connected: true, project: state.project, features, contextGroups, testCases: st.testCases || [], linksAvailable: links.connected })
-    || { canPickLogs: true, canLinkApps: links.connected, canPickFeatures: features.length > 0 };
+  const caps = cc?.capabilities?.({ connected: true, project: state.project, features, testCases: st.testCases || [] })
+    || { canPickLogs: true, canPickFeatures: features.length > 0 };
   const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
     || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
   const knownProjects = Array.isArray(state.projects) && state.projects.length ? state.projects : (state.project ? [state.project] : []);
@@ -10523,19 +10514,16 @@ pages.new = async (_, query) => {
       </div>
     </div>
   </div>`;
-  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small icon-only" aria-label="Add context" title="Add context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+  const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</summary>
       <div class="more-menu">
+        <button class="btn small" type="button" data-nj-menu="reference">Add reference</button>
         <button class="btn small" type="button" data-nj-menu="requirements">Add product requirements</button>
         <button class="btn small" type="button" data-nj-menu="design">Add design specs</button>
         ${caps.canPickLogs ? `<button class="btn small" type="button" data-nj-menu="logs">Add logs</button>` : ""}
-        <button class="btn small" type="button" data-nj-menu="files">Add files</button>
-        ${caps.canLinkApps ? `<button class="btn small" type="button" data-nj-menu="links">Link from your apps</button>` : ""}
         <div id="nj-add-context"></div>
       </div>
     </details>`;
   const afterEntryHtml = `<div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
-      <div id="nj-files-panel" hidden>${contextBox()}</div>
-      ${caps.canLinkApps ? `<div id="nj-links-panel" hidden><div id="nj-links">${links.html}</div></div>` : ""}
       ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
@@ -10638,14 +10626,19 @@ pages.new = async (_, query) => {
       form().querySelectorAll("[data-nj-menu]").forEach((button) => button.addEventListener("click", async () => {
         const choice = button.dataset.njMenu;
         $("#nj-context-menu").open = false;
-        if (choice === "files" || choice === "links") {
-          $(`#nj-${choice}-panel`).hidden = false;
-          $(`#nj-${choice}-panel`).scrollIntoView({ block: "nearest" });
+        if (choice === "reference") {
+          const v = await pickReferences({ hint: "The AI gets it with your request." });
+          if (!v) return;
+          const note = v.description;
+          if (v.text) { try { v.files.push({ ...await uploadFile(new File([v.text], "pasted.txt", { type: "text/plain" })), source: "upload" }); } catch (err) { toast(`Pasted text: ${err.message}`, true); } }
+          const all = [...v.files, ...v.urls.map((url) => ({ path: url, name: url, source: "link" })),
+            ...v.links.map((l) => ({ path: `${l.provider}:${l.ref}`, name: `${PROVIDER_LABEL[l.provider] || l.provider} · ${l.ref}`, source: "app", link: l }))];
+          all.forEach((f) => { if (!mine().some((m) => m.path === f.path)) mine().push({ ...f, note }); });
+          chips();
           return;
         }
         if (choice === "logs") {
           capture(); st.added.add("logs"); await render();
-          $("#nj-files-panel").hidden = false;
           form().querySelector("[data-cap=logs]")?.scrollIntoView({ block: "nearest" });
           return;
         }
@@ -10724,39 +10717,8 @@ pages.new = async (_, query) => {
         }
         saveDraft(); await render(); chips();
       }));
-      links.wire(form().querySelector("#nj-links"));
-      // Files, project files and earlier jobs' files: one list for the request, wired once.
-      $("#nj-files")?.addEventListener("change", async (e) => {
-        for (const file of [...e.target.files]) {
-          if (file.size > NJ_UPLOAD_LIMIT) { toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
-          st.uploading += 1; chips();
-          try { mine().push(await uploadFile(file)); } catch (err) { toast(`${file.name}: ${err.message}`, true); }
-          st.uploading -= 1; chips();
-        }
-        e.target.value = "";
-      });
-      // Dropped files go through the same path as chosen ones.
-      const drop = $("#nj-drop");
-      if (drop) {
-        drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-        drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-        drop.addEventListener("drop", (e) => {
-          e.preventDefault(); drop.classList.remove("over");
-          const input = $("#nj-files");
-          if (!e.dataTransfer?.files?.length || !input) return;
-          input.files = e.dataTransfer.files;
-          input.dispatchEvent(new Event("change"));
-        });
-      }
+      // One list for the request, wired once.
       $("#nj-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
-      $("#nj-project-file")?.addEventListener("change", (e) => {  // a file already in the project, or attached to an earlier job
-        const o = e.target.selectedOptions[0];
-        if (o?.value && !mine().some((u) => u.path === o.value)) {
-          mine().push({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
-          chips();
-        }
-        e.target.value = "";
-      });
       const updateFeatureMeasurement = () => {
         const feature = features.find((f) => f.id === $("#nj-feature-select")?.value);
         const note = $("#nj-feature-measurement");
@@ -10879,14 +10841,15 @@ pages.new = async (_, query) => {
           }
           return;
         }
-        let links = [];
-        try { links = JSON.parse(form().elements.links?.value || "[]"); } catch { /* none */ }
+        const of = (...sources) => mine().filter((u) => sources.includes(u.source));
         const f = new FormData(form());
         const v = st.v;
         const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
-          feature: f.get("feature") || "", links, files: mine().filter((u) => u.source !== "project").map((u) => u.path),
-          project_files: mine().filter((u) => u.source === "project").map((u) => u.path) };
-        Object.assign(params, njContextParams(v, shown(), st.logs));  // only the context on screen
+          feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
+          project_files: of("project").map((u) => u.path), urls: of("link").map((u) => u.path),
+          reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
+        const onScreen = njContextParams(v, shown(), st.logs);  // only the context on screen
+        Object.assign(params, onScreen, { urls: [...params.urls, ...(onScreen.urls || [])] });
         if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
         const { picked, own } = refineChoices();
         const ask = njNeedsScope(st.type, `${v.summary}\n${v.details || ""}`, st.refine, picked);
@@ -18056,90 +18019,136 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
   return { connected: true, html, wire: () => document.querySelectorAll(".link-picker").forEach((r) => { if (!r.dataset.wired) { r.dataset.wired = "1"; wire(r); } }) };
 }
 
-// The job's context, grouped by what each thing is to the job (the ticket sits in the header): designs, and what went
-// wrong. Beside the job on wide screens, under its top section on narrow ones. Empty groups don't show.
-const ATTACH_ROLES = [["ticket", "Ticket"], ["design", "Design"], ["problem", "Log or error"]];
+// ---- References: the files, links and text a person gives the AI. One dialog adds them everywhere (a new job and an existing
+// one); the job page lists them. The server says what each one is and what may be done with it (orchestrator/references.py).
 
-function contextItemHtml(it) {
-  const href = it.url || (it.file ? `#/file?path=${encodeURIComponent(it.file)}` : it.files?.[0] ? `#/file?path=${encodeURIComponent(it.files[0])}` : "");
-  const external = Boolean(it.url);
-  const title = esc(it.title || "Untitled");
-  return `<div class="item context-item">${it.image ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(it.image)}">` : ""}
-    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${external ? ' target="_blank" rel="noopener"' : ""}>${title}${external ? " ↗" : ""}</a>` : title}</div>
-      <div class="meta">${esc([it.source, it.detail].filter(Boolean).join(" · "))}</div></div></div>`;
+const REF_ICON = { file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
+
+function referenceRowHtml(jobId, r, readOnly) {
+  const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
+  const name = esc(r.name || "Untitled");
+  const meta = [r.detail, r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
+  const can = readOnly ? [] : r.can || [];
+  const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
+  return `<div class="item reference-item" data-ref-job="${esc(jobId)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
+    ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
+    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
+      <div class="meta">${esc(meta)}</div>
+      ${r.available === false ? `<div class="meta warn">File not found on this computer. Replace it, or remove it from the job.</div>` : ""}
+      ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}</div>
+    ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
+      <div class="more-menu">${item("edit", "Edit…")}${item("replace", "Replace…")}${item("remove", "Remove from job")}</div></details>` : ""}</div>`;
 }
 
-function jobContextRail(s, ctx) {
-  ctx = ctx || { designs: [], problem: [] };
-  const empty = !(ctx.designs || []).length && !(ctx.problem || []).length;
-  if (empty) return "";
-  const group = (title, items, role) => items.length ? `<section class="card rail-card"><div class="card-h"><h2>${title} <span class="count">${items.length}</span></h2><div class="card-actions"><button type="button" class="btn small" data-attach-context="${esc(s.id)}" data-attach-role="${role}">Attach…</button></div></div>
-    <div class="list">${items.map(contextItemHtml).join("")}</div></section>` : "";
-  const groups = [group("Designs", ctx.designs || [], "design"), group("What went wrong", ctx.problem || [], "problem")];
-  if (ctx.problem_first) groups.reverse();
-  return `<aside class="job-rail" aria-label="Context">
-    ${groups.join("")}
-  </aside>`;
+// Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
+function jobReferencesHtml(jobId, refs, readOnly = false) {
+  refs = refs || [];
+  if (!refs.length && readOnly) return "";
+  const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small" data-ref-add="${esc(jobId)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div>`;
+  return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" aria-label="References"><section class="card rail-card">
+    <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
+    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(jobId, r, readOnly)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}</section></aside>`;
+}
+
+// The one Add reference dialog. Say where it is; what it is gets worked out. Returns what was picked, or null:
+// { files: [{path, name, size, source}], urls: [], links: [{provider, ref, title}], text, description }
+async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, hint = "" } = {}) {
+  const [picker, groups] = await Promise.all([
+    apps ? linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }) : { html: "", wire() {} },
+    api("new-job/context-files").then((d) => d.groups || [], () => []),
+  ]);
+  const picked = [];
+  let uploading = 0;
+  const pending = formDialog(title, `
+    <div class="field">
+      <input type="file" id="ref-files" class="sr-only" ${single ? "" : "multiple"} accept="${NJ_CONTEXT_ACCEPT}" aria-label="${single ? "Choose a file" : "Choose files"}">
+      <label class="prd-drop upload-drop file-picker" for="ref-files" id="ref-drop">${filePickerContent(single ? "Choose a file" : "Add files", "Or paste a screenshot", !single)}</label>
+      ${projectFilePickerHtml(groups)}
+      <div class="upload-chips row" id="ref-chips" aria-live="polite"></div></div>
+    <label class="field"><span>Link</span><input type="text" name="url" inputmode="url" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    ${picker.html}
+    <details class="fold ref-text"><summary>Paste text</summary><label class="field"><span class="sr-only">Text</span><textarea name="text" rows="5" spellcheck="false" maxlength="200000" placeholder="Notes, a log, an error message…"></textarea></label></details>
+    ${single ? "" : `<label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" autocomplete="off"></label>`}
+    ${hint ? `<small class="hint-text">${esc(hint)}</small>` : ""}`, ok);
+  picker.wire();
+  const body = $("#dialog-body"), dialog = $("#dialog"), form = $("#dialog-form"), input = $("#ref-files"), drop = $("#ref-drop");
+  const chips = () => {
+    const box = body.querySelector("#ref-chips"); if (!box) return;
+    box.innerHTML = picked.map((f, i) => `<span class="chip">${esc(f.name)}${f.size ? ` · ${esc(formatBytes(f.size))}` : ""}<button type="button" data-ref-drop="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`).join("") + (uploading ? `<span class="muted">Uploading…</span>` : "");
+  };
+  const keep = (f) => { if (single) picked.length = 0; if (!picked.some((p) => p.path === f.path)) picked.push(f); chips(); };
+  const take = async (files) => {
+    for (const file of single ? [...files].slice(0, 1) : [...files]) {
+      if (file.size > NJ_UPLOAD_LIMIT) { toast(`${file.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
+      uploading += 1; chips();
+      try { keep({ ...await uploadFile(file), source: "upload" }); } catch (err) { toast(`${file.name}: ${err.message}`, true); }
+      uploading -= 1; chips();
+    }
+  };
+  input.addEventListener("change", () => { const chosen = [...input.files]; input.value = ""; void take(chosen); });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); void take(e.dataTransfer?.files || []); });
+  body.querySelector("#ref-project-file")?.addEventListener("change", (e) => {
+    const o = e.target.selectedOptions[0];
+    if (o?.value) keep({ path: o.value, name: o.dataset.name || o.value, size: Number(o.dataset.size || 0), source: o.dataset.source });
+    e.target.value = "";
+  });
+  body.querySelector("#ref-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-ref-drop]"); if (b) { picked.splice(Number(b.dataset.refDrop), 1); chips(); } });
+  const onPaste = (e) => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void take(files); } };
+  let answered = null;
+  const answer = () => {
+    const value = (name) => form.elements[name]?.value?.trim() || "";
+    let links = [];
+    try { links = JSON.parse(value("links") || "[]"); } catch { /* none */ }
+    return { files: [...picked], urls: value("url").split(/\s+/).filter(Boolean), links, text: value("text"), description: value("description") };
+  };
+  // Keeps the dialog, and what was typed in it, open until there is something to add.
+  const onSubmit = (e) => {
+    if (e.submitter && e.submitter !== $("#dialog-ok")) return;
+    if (body.querySelector(".lp-input")?.value.trim().startsWith("http")) body.querySelector(".lp-add").click();
+    const v = answer(), count = v.files.length + v.urls.length + v.links.length + (v.text ? 1 : 0);
+    const say = uploading ? "Wait for the upload to finish." : !count ? "Choose a file or a document, or add a link or some text."
+      : v.urls.some((u) => !/^https?:\/\//.test(u)) ? "A link starts with http:// or https://" : single && count > 1 ? "Choose one thing to replace it with." : "";
+    if (say) { e.preventDefault(); toast(say, "warning"); } else answered = v;
+  };
+  dialog.addEventListener("paste", onPaste); form.addEventListener("submit", onSubmit);
+  const result = await pending;
+  dialog.removeEventListener("paste", onPaste); form.removeEventListener("submit", onSubmit);
+  return result && answered;
+}
+
+const referenceBody = (v) => ({ uploads: v.files.filter((f) => f.source !== "project").map((f) => f.path), project_files: v.files.filter((f) => f.source === "project").map((f) => f.path), urls: v.urls, links: v.links, text: v.text });
+
+async function addReferencesToJob(jobId) {
+  const v = await pickReferences({ hint: "It's added to this job. Nothing runs or restarts." });
+  if (!v) return;
+  try { const res = await api(`jobs/${encodeURIComponent(jobId)}/references`, { method: "POST", body: { ...referenceBody(v), description: v.description } }); toast(res.message || "Added"); route(); }
+  catch (err) { toast(err.message, true); }
+}
+
+async function changeReference(row, what) {
+  const { refJob, refId, refName, refKind, refDescription } = row.dataset;
+  const path = `jobs/${encodeURIComponent(refJob)}/references/${encodeURIComponent(refId)}`;
+  let body = {}, done = "Saved";
+  if (what === "edit") {
+    const v = await formDialog("Edit reference", `${refKind === "app" ? `<p>${esc(refName)}</p>` : `<label class="field"><span>Name</span><input type="text" name="name" maxlength="200" required value="${esc(refName)}"></label>`}
+      <label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" value="${esc(refDescription)}"></label>`, "Save");
+    if (!v) return;
+    body = { ...(v.name ? { name: v.name } : {}), description: v.description || "" };
+  } else if (what === "replace") {
+    const v = await pickReferences({ title: `Replace ${refName}`, ok: "Replace", single: true, apps: false, hint: "Its description stays. The old file isn't deleted." });
+    if (!v) return;
+    body = referenceBody(v); done = "Replaced";
+  } else done = "Removed from this job. The original is kept.";
+  try { await api(what === "remove" ? `${path}/remove` : path, { method: "POST", body }); toast(done); route(); } catch (err) { toast(err.message, true); }
 }
 
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-attach-context]");
-  if (b) attachToJob(b.dataset.attachContext, b.dataset.attachRole || "");
+  const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
+  if (add) void addReferencesToJob(add.dataset.refAdd);
+  if (act) void changeReference(act.closest(".reference-item"), act.dataset.refDo);
 });
-
-// One way to attach anything: say what it is, then where it comes from (a connected app, a link, a file, or pasted text).
-// It only attaches; nothing runs.
-async function attachToJob(jobId, role = "") {
-  const APP_FOR = { ticket: ["jira", "trello"], design: ["figma"], problem: ["sentry", "unity"] };
-  const ACCEPT = { ticket: ".pdf,.md,.txt,image/*", design: "image/*,.pdf,.fig,.html,.htm", problem: "image/*,.log,.txt,.json,.md,.crash,.ips" };
-  const picker = await linkPickerHtml({ prefer: APP_FOR[role] || [], label: "From a connected app", emptyHint: "" });
-  role = role || "design";
-  const dlgPromise = formDialog("Attach to this job", `
-    <fieldset class="field attach-roles"><span>What is it?</span>
-      <div class="segmented" role="radiogroup" aria-label="What is it?">${ATTACH_ROLES.map(([value, label]) => `<label><input type="radio" name="role" value="${value}" ${value === role ? "checked" : ""}>${label}</label>`).join("")}</div></fieldset>
-    ${picker.html}
-    <label class="field"><span>A link</span><input type="url" name="url" placeholder="https://" spellcheck="false" autocapitalize="off"></label>
-    <div class="field"><span>A file</span>
-      <input type="file" id="attach-file" class="sr-only" aria-label="Choose a file to attach">
-      <label class="prd-drop upload-drop file-picker" for="attach-file" id="attach-drop">${filePickerContent("Attach a file", "", false)}</label>
-      <small class="hint-text" id="attach-file-name"></small><input type="hidden" name="upload"></div>
-    <label class="field" id="attach-text"><span>Or paste the log</span><textarea name="text" rows="4" spellcheck="false" placeholder="Stack trace, console output…"></textarea></label>
-    <label class="field"><span>Note <span class="muted">(optional)</span></span><input type="text" name="note" placeholder="What to look at"></label>
-    <small class="hint-text">It's added to this job and the AI reads it on its next step. Nothing runs.</small>`, "Attach");
-  picker.wire();
-  const body = $("#dialog-body"), file = $("#attach-file"), drop = $("#attach-drop");
-  const sync = () => {
-    const now = body.querySelector('input[name="role"]:checked')?.value || "design";
-    $("#attach-text").hidden = now !== "problem";
-    file.accept = ACCEPT[now];
-    const sel = body.querySelector(".lp-provider");
-    const app = sel && (APP_FOR[now] || []).find((id) => [...sel.options].some((o) => o.value === id));
-    if (app && sel.value !== app) { sel.value = app; sel.dispatchEvent(new Event("change")); }
-  };
-  body.querySelector(".attach-roles").addEventListener("change", sync);
-  const take = async (f) => {
-    if (!f) return;
-    if (f.size > NJ_UPLOAD_LIMIT) { toast(`${f.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); return; }
-    $("#attach-file-name").textContent = `Uploading ${f.name}…`;
-    try { body.querySelector('input[name="upload"]').value = (await uploadFile(f)).path; $("#attach-file-name").textContent = f.name; }
-    catch (err) { $("#attach-file-name").textContent = ""; toast(`${f.name}: ${err.message}`, true); }
-  };
-  file.addEventListener("change", () => take(file.files[0]));
-  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); take(e.dataTransfer?.files?.[0]); });
-  sync();
-  const v = await dlgPromise;
-  if (!v) return;
-  const links = JSON.parse(v.links || "[]");
-  const direct = v.url?.trim() || v.upload || (v.role === "problem" && v.text?.trim());
-  if (!links.length && !direct) { toast("Pick something to attach: an item from an app, a link, a file or pasted text.", "warning"); return; }
-  try {
-    if (links.length) await api(`jobs/${encodeURIComponent(jobId)}/links`, { method: "POST", body: { links } });
-    if (direct) await api(`jobs/${encodeURIComponent(jobId)}/attach`, { method: "POST", body: { role: v.role, url: v.url?.trim() || "", upload: v.upload || "", text: v.role === "problem" ? v.text || "" : "", note: v.note || "" } });
-    toast("Attached"); route();
-  } catch (err) { toast(err.message, true); }
-}
 
 // ---------------------------------------------------------------- start a new project
 // Describe it (a few lean questions) -> where it lives (GitHub preferred) -> create -> break it down into epics (optional).

@@ -155,8 +155,8 @@ def _other_context(job_type: str, f: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
-def attachments_block(logs: list[tuple[str, str]], files: list[tuple[str, str, str]]) -> str:
-    """Markdown for the planner. logs: (name, text); files: (name, kind, path)."""
+def attachments_block(logs: list[tuple[str, str]], files: list[tuple[str, str, str]], notes: list[tuple[str, str]] = ()) -> str:
+    """Markdown for the planner. logs: (name, text); files: (name, kind, path); notes: (name, what the person said it's for)."""
     parts = []
     for name, text in logs[:MAX_LOG_BLOCKS]:
         excerpt = text[-LOG_EXCERPT_CHARS:]
@@ -168,4 +168,6 @@ def attachments_block(logs: list[tuple[str, str]], files: list[tuple[str, str, s
         lines = ["### Reference files (open them for the real picture)"]
         lines += [f"- {name} ({kind}): `{path}`" for name, kind, path in files]
         parts.append("\n".join(lines))
+    if notes:
+        parts.append("\n".join(["### What the person added these for", *(f"- {name}: {note}" for name, note in notes)]))
     return ("\n\n## Attachments\n\n" + "\n\n".join(parts)) if parts else ""

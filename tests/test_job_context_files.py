@@ -76,11 +76,12 @@ class FormTests(unittest.TestCase):
 
     def test_every_kind_of_job_offers_files_and_the_project_menu(self):
         form = self.APP[self.APP.index("pages.new = async"):self.APP.index("const FEATURE_STATUS")]
-        self.assertIn("${projectFilePickerHtml(contextGroups)}", form)           # in the upload box
-        self.assertEqual(form.count("${contextBox()}"), 1)                       # one box for every kind of job, drawn once
+        self.assertEqual(form.count("await pickReferences("), 1)                 # the dialog the job page uses, for every kind of job
+        dialog = self.APP[self.APP.index("async function pickReferences"):self.APP.index("async function addReferencesToJob")]
+        self.assertIn("${projectFilePickerHtml(groups)}", dialog)
         submit = self.APP[self.APP.index("const params = { type: st.type"):]
-        self.assertIn('files: mine().filter((u) => u.source !== "project").map((u) => u.path)', submit)
-        self.assertIn('project_files: mine().filter((u) => u.source === "project").map((u) => u.path)', submit)
+        self.assertIn('files: of("upload", undefined).map((u) => u.path)', submit)
+        self.assertIn('project_files: of("project").map((u) => u.path)', submit)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_the_menu_groups_the_files_and_names_each(self):
