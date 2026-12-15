@@ -1737,7 +1737,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                 resume_action, resume_params = _resolve_interrupted_resume(job)
                 saved_prefix = "Previous work is saved. " if _has_saved_progress(job) else ""
                 return state("needs_you", "failed", "AI usage limit reached",
-                             f"{saved_prefix}The AI provider hit its usage limit (not a code or planning failure): {error}.",
+                             f"{saved_prefix}The AI provider hit its usage limit (not a code or planning failure).",
                              resume_action, "Retry with available AI", params=resume_params)
             from orchestrator import blockers, disk_space as _disk_space
             if _disk_space.is_disk_error(error):
@@ -1748,6 +1748,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                                  "Low disk space has been addressed. Resume carries on from where it stopped.", "resume", "Resume")
                 blocked = state("needs_you", "failed", "Low disk space", error, "resume", "Try again")
                 return {**blocked, "steps": blockers.steps(disk_blocker, root or Path(".")), "blocker_kind": "disk_full"}
+            if re.match(r"(?:No model could answer|\d+ AI models were tried)", error):
+                error = "no AI model could finish the last step (the run's error details say why)"  # never the raw output
         if job.get("build_no_changes"):  # the builder changed no files (worker_run.no_change_stop): the build isn't done
             return state("needs_you", "failed", "Nothing was built", error or "The build finished without changing any files.", "resume", "Run the build again")
         ro = job.get("review_outcome") if isinstance(job.get("review_outcome"), dict) else {}
@@ -12744,6 +12746,12 @@ class UIHandler(BaseHTTPRequestHandler):
             # A run this app didn't start (the command line, or before a restart), or one on another computer, still controls the job.
             where = "" if holder.get("machine") == controller_lease.machine_name() else f" on {holder.get('machine')}"
             raise UIError(f"This job already has a run in progress{where}. Wait for it to finish, or stop it first.", HTTPStatus.CONFLICT)
+        if key == "final_check" and job_id:  # no run that could only report that there was nothing to check
+            from orchestrator import job_lineage, job_parts
+            out = job_parts.outcome(read_json_file(resolve_job_path(root, job_id, include_archived=True)), job_lineage.finder(runtime_dir(root)))
+            if not job_parts.ready_for_final_check(out):
+                left = out["headline"] if out else "this job isn't made of parts, so use its Retry verification"
+                raise UIError(f"There's nothing to verify together yet: {left}.", HTTPStatus.CONFLICT)
         if job_id and recovery_of and not side:
             # Asked from a run's page: the job's own state decides whether that run is still the one to recover from.
             current = read_json_file(resolve_job_path(root, job_id))

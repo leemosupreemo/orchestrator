@@ -538,6 +538,54 @@ class FulfilmentTests(unittest.TestCase):
         self.assertEqual(out["headline"], "All parts set aside")
 
 
+def with_dropped_follow_ups(**over):
+    """A job that builds its own work, whose two follow-ups (holding none of its requirements) were archived."""
+    jobs = {
+        "evidence": {"job_id": "evidence", "title": "Correct the evidence", "status": "human-needed", "deferred_job_ids": ["s2", "s3"],
+                     "spec": {"functional_requirements": [{"id": "R-1", "text": "The record matches the check"}]},
+                     "review_outcome": {"needs_changes": False, "unmet_criteria": [], "unverified_criteria": ["R-1"]}},
+        "s2": {"job_id": "s2", "parent_job_id": "evidence", "title": "story-2", "status": "archived"},
+        "s3": {"job_id": "s3", "parent_job_id": "evidence", "title": "story-3", "status": "archived"},
+    }
+    for key, value in over.items():
+        jobs[key] = {**jobs[key], **value}
+    return jobs
+
+
+class DroppedFollowUpTests(unittest.TestCase):
+    """The reported loop: the job was taken for an empty container ("All parts set aside") and offered a check that couldn't run."""
+
+    def test_it_is_a_single_job_again_and_offers_its_own_retry(self):
+        from orchestrator import job_parts, verification_status
+        jobs = with_dropped_follow_ups()
+        job = jobs["evidence"]
+        self.assertIsNone(job_parts.outcome(job, jobs.get, now=NOW))
+        self.assertFalse(job_parts.needs_final_check(job, jobs.get, now=NOW))
+        summary = verification_status.summarize(job, find=jobs.get)
+        self.assertEqual(summary["action"], verification_status.RETRY)
+        self.assertNotIn("parts set aside", json.dumps(summary).lower())
+        self.assertTrue(job_parts.outcome_done({**job, "status": "completed"}, jobs.get))
+        self.assertFalse(job_parts.outcome_done(job, jobs.get))
+
+    def test_follow_ups_that_still_owe_something_keep_it_a_job_of_parts(self):
+        from orchestrator import job_parts
+        for over in ({"s2": {"story": {"covers": ["R-1"]}}},          # it held a requirement: someone has to decide
+                     {"s3": {"status": "backlog"}},                   # still to do
+                     {"evidence": {"status": "decomposed"}}):         # it builds nothing but its parts
+            jobs = with_dropped_follow_ups(**over)
+            self.assertIsNotNone(job_parts.outcome(jobs["evidence"], jobs.get, now=NOW), over)
+        jobs = with_dropped_follow_ups()
+        del jobs["s2"]                                                # can't be found: still required
+        self.assertIsNotNone(job_parts.outcome(jobs["evidence"], jobs.get, now=NOW))
+
+    def test_a_check_of_the_parts_is_not_offered_while_parts_are_open(self):
+        from orchestrator import verification_status
+        jobs = family(p2={"status": "completed"})
+        job = {**jobs["mp"], "status": "human-needed", "verification_blocked": [{"name": "Device tests", "reason": "No device"}]}
+        summary = verification_status.summarize(job, find=jobs.get)
+        self.assertNotEqual((summary["action"] or {}).get("action"), "final_check")
+
+
 class FinalCheckTests(unittest.TestCase):
     """scripts/final_check.py over a real repository, with the checks and the reviewer stood in."""
 
@@ -712,6 +760,18 @@ class FinalCheckServerTests(ServerPartsTests):
         self.assertEqual((started, again), (["mp:final"], []))
         self.assertEqual(fake.sessions.start.call_args.args[0], "final_check")
         self.assertEqual(json.loads((self.root / ".orchestrator/jobs/archive/mp.json").read_text())["outcome_verification"]["result"], "running")
+
+    def test_no_run_is_started_when_there_is_nothing_to_verify_together(self):
+        from unittest.mock import MagicMock
+        self.save(with_dropped_follow_ups(), archived=("s2", "s3"))
+        self.save(family(), archived=())
+        handler = self.server.UIHandler.__new__(self.server.UIHandler)
+        handler.server = MagicMock()
+        handler._require_owner = MagicMock()
+        for job_id in ("evidence", "mp"):
+            with self.assertRaisesRegex(self.server.UIError, "nothing to verify together yet"):
+                handler._launch_run("final_check", {"job": job_id}, self.root)
+        handler.server.sessions.start.assert_not_called()
 
 
 class FinalCheckPageTests(PartsPageTests):

@@ -88,6 +88,8 @@ def _explain(gaps: list[str]) -> tuple[str, str, str]:
         return (FAILED, "The tests found a problem with the implementation.", "Fix what failed, then verification runs again.")
     if "review" in low:
         return (INCOMPLETE, "The review did not finish or found requirements not met.", "Retry verification.")
+    if "quality gate" in low:
+        return (INCOMPLETE, "The engineering quality check hasn't passed for this work yet.", "Retry verification.")
     n = len(gaps)
     return (INCOMPLETE, f"{_plural(n, 'requirement')} could not be verified." if n > 1 or "requirement" in low else "A required check could not be verified.",
             "Retry verification.")
@@ -107,7 +109,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     if not blocked and isinstance(job.get("verification_blocked"), list):  # recorded on the job when the run paused for it
         blocked = [{"name": _label(b.get("name")), "reason": str(b.get("reason") or "A required resource is unavailable.")}
                    for b in job["verification_blocked"] if isinstance(b, dict)]
-    out = job_parts.outcome(job, find, now=now) if find is not None and job_parts.has_parts(job) else None
+    out = job_parts.outcome(job, find, now=now) if find is not None else None  # None: a single job
     check = out["verification"] if out else None
     if status in BUILDING and not (out and out["parts_complete"]):
         return None  # being built: verification starts when the work does
@@ -126,6 +128,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
                 "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
 
+    final_retry = {"action": "final_check", "label": RETRY["label"]}
     if status in ("completed", "archived"):
         return result(COMPLETE, "All required checks passed.") if not gaps else None  # never claim it for a finished job we can't vouch for
     undecided = [r for r in (out or {}).get("requirements", []) if r.get("state") == "set_aside"]
@@ -141,21 +144,22 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(VERIFYING, "Checking that the combined result meets your requirements.", automatic=True)
     if check is not None and job_parts.retry_pending(job, check):
         return result(VERIFYING, "A check didn't finish, so Orchestrator is trying it again.", "You don't need to do anything yet.", automatic=True)
-    if check is not None and check["state"] in ("none", "stale") and out["parts_complete"] and not out["gaps"]:
+    if check is not None and check["state"] in ("none", "stale") and job_parts.ready_for_final_check(out):
         return result(VERIFYING, "Every part is built; the final check is about to run.", "Orchestrator starts it by itself.", automatic=True)
     if not gaps:
         return result(COMPLETE, "All required checks passed.")
     if blocked:  # a required check could not run: the implementation is not at fault, the environment is
         first = blocked[0]
         return result(BLOCKED, f"{first['name']} could not be verified: {first['reason']}",
-                      "Resolve that, then retry. Your implementation is saved.", action=RETRY if not check else {"action": "final_check", "label": RETRY["label"]})
+                      "Resolve that, then retry. Your implementation is saved.",
+                      action=RETRY if not check else final_retry if job_parts.ready_for_final_check(out) else None)
     state, why, next_step = _explain(gaps)
     action = None
     if check is not None and check["state"] == "failed":
         state, action = FAILED, {"action": "fix_part", "label": "Fix issues"}
         next_step = "Orchestrator can make a part that fixes what failed."
     elif check is not None and check["state"] == "unverified":
-        action = {"action": "final_check", "label": RETRY["label"]}
+        action = final_retry
         if check.get("recoverable"):
             next_step = "Orchestrator already tried again by itself. Retry verification."
     elif state == FAILED:
@@ -163,7 +167,9 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     elif state in (INCOMPLETE, OUTDATED) and check is None:
         action = RETRY  # a single job: check it again without building anything
     elif state in (INCOMPLETE, OUTDATED) and check is not None and "Retry verification" in next_step:
-        action = {"action": "final_check", "label": RETRY["label"]}
+        action = final_retry
+    if action and action["action"] == "final_check" and not job_parts.ready_for_final_check(out):
+        action, next_step = None, f"Finish what's left first: {out['headline']}."  # a check now would have nothing to look at
     return result(state, why, next_step, action=action)
 
 

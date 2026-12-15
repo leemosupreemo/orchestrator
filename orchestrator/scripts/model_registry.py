@@ -1094,15 +1094,17 @@ def summarize_cli_error(output: str) -> str:
     lines that are only punctuation are not candidates."""
     if found := json_error_message(output):
         return found[:300]
+    from orchestrator.run_result import ANSI  # a colour code before "Error:" hid it, and a line of the answer was blamed
+    output = ANSI.sub("", output)
     lines = [line.strip() for line in output.splitlines() if line.strip() and not _PUNCTUATION_ONLY.match(line)]
     if not lines:
         return "unknown error"
     # A CLI's warnings ("⚠ connectors are disabled…") and the "<model> failed (code 1):" heading say nothing about why.
     said = [l for l in lines if not l.startswith(("⚠", "Warning", "WARNING")) and not re.match(r"^\S+ failed \(code -?\d+\):?$", l)] or lines
 
-    for line in said:
-        if line.lower().startswith("error:"):
-            return line
+    errors = [l for l in said if l.lower().startswith("error:")]
+    if errors:  # a session also reports mishaps it carried on past: the one that says why it stopped comes first
+        return next((l for l in errors if re.search(r"api key|quota|rate limit|usage limit|unauthori[sz]ed|forbidden", l, re.I)), errors[0])
     for line in said:
         if re.search(r"invalid api key|api key|quota|rate limit|usage limit|not supported|not available|does not exist|unauthori[sz]ed|forbidden", line, re.I):
             return line

@@ -20288,7 +20288,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     moved: { label: "On another computer", detail: recovery.note },
     completed: { label: "Job complete", detail: ended ? "It finished after this run." : "" },
     active: { label: "Running now", detail: "A later attempt is in progress." },
-    superseded: { label: state.label || "", detail: `A later run has taken over. ${state.reason || ""}`.trim() },
+    superseded: { label: state.label || "", detail: "A later run has taken over. Open the job for where it stands." },
   }[recovery.kind] || { label: state.label || "", detail: state.reason || "" };
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.

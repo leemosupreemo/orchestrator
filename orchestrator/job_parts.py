@@ -41,8 +41,27 @@ def part_ids(job: dict[str, Any]) -> list[str]:
     return [str(i) for i in dict.fromkeys(list(job.get("deferred_job_ids") or []) + list(job.get("subtask_job_ids") or [])) if i]
 
 
-def has_parts(job: dict[str, Any]) -> bool:
-    return bool(part_ids(job))
+def has_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None] | None = None) -> bool:
+    """Whether the job's outcome is made of parts. Given `find`, a job that builds its own work, and whose follow-up jobs
+    were all discarded or archived with none of its requirements, is a single job again."""
+    ids = part_ids(job)
+    return bool(ids) and (find is None or not _follow_ups_dropped(job, ids, find))
+
+
+def _follow_ups_dropped(job: dict[str, Any], ids: list[str], find: Callable[[str], dict[str, Any] | None]) -> bool:
+    if job.get("story") or str(job.get("status") or "") == "decomposed":
+        return False  # it is a part itself, or builds nothing but its parts
+    for pid in ids:
+        part = find(pid)  # one that can't be found is still required, and one that owned requirements still owes them
+        if not part or str(part.get("status") or "") not in SET_ASIDE or (part.get("story") or {}).get("covers"):
+            return False
+    return True
+
+
+def ready_for_final_check(out: dict[str, Any] | None) -> bool:
+    """Whether a final verification of this `outcome` has something to check: every required part is complete and every
+    requirement evidenced."""
+    return bool(out and out["parts_complete"] and not out["gaps"])
 
 
 def numbers(job: dict[str, Any]) -> dict[str, int]:
@@ -66,7 +85,7 @@ def outcome_done(job: dict[str, Any] | None, find: Callable[[str], dict[str, Any
     own to wait for: its outcome is its parts'."""
     if not job:
         return False
-    if not has_parts(job):
+    if not has_parts(job, find):
         return str(job.get("status") or "") == COMPLETE
     if job.get("story") and str(job.get("status") or "") != COMPLETE:
         return False
@@ -345,7 +364,7 @@ def needs_final_check(job: dict[str, Any], find: Callable[[str], dict[str, Any] 
     """Every required part complete and every requirement fulfilled, and no final verification yet for the latest of
     them (none, or one from before a part completed since, such as a part that fixed a failure)."""
     out = outcome(job, find, now=now)
-    if not out or not out["parts_complete"] or out["gaps"]:
+    if not ready_for_final_check(out):
         return False
     check = out["verification"]
     if check["state"] == "running":
@@ -369,7 +388,7 @@ def outcome(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None],
     all four hold: every required part complete, every requirement fulfilled, final verification passed on the
     integrated code, and nothing blocking (a failed check or review is blocking)."""
     ids = part_ids(job)
-    if not ids:
+    if not has_parts(job, find):
         return None
     numbered = numbers(job)
     owned_ids = [r.get("id") for r in ((job.get("spec") or {}).get("functional_requirements") or []) if isinstance(r, dict) and r.get("id")]

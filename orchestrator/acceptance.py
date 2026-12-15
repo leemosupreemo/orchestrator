@@ -360,7 +360,12 @@ def missing_completion_evidence(
     if gap := _unmapped_requirements(job):
         return [gap]
 
-    if job_parts.has_parts(job):
+    look = find
+    if look is None and root is not None and job_parts.part_ids(job):
+        from orchestrator import job_lineage
+        from orchestrator.project_config import load_project_config
+        look = job_lineage.finder((config or load_project_config(Path(root))).runtime_dir)
+    if job_parts.has_parts(job, look):
         ov_parent = job.get("outcome_verification")
         if not isinstance(ov_parent, dict) or ov_parent.get("result") != "passed":
             return ["Integrated parent verification has not passed."]

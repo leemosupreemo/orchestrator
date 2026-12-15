@@ -342,7 +342,7 @@ def check(path: Path, now: Callable[[], float] = time.time, run_checks: Callable
     job = read_json(path)
     find = job_lineage.finder(PROJECT_CONFIG.runtime_dir)
     out = job_parts.outcome(job, find)
-    if not out or not out["parts_complete"] or out["gaps"]:
+    if not job_parts.ready_for_final_check(out):
         return {"result": "not_ready", "reason": (out or {}).get("headline") or "This job has no parts."}
     started = now()
     from orchestrator import private_files

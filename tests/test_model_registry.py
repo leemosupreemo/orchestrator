@@ -215,6 +215,11 @@ Error: Please sign in to view available models.
             "Error: Please sign in to view available models.",
         )
 
+    def test_a_coloured_error_label_wins_over_words_in_the_answer(self):
+        output = ("> build \u00b7 flint\nError: Unable to load skill debugging\n+- NPC count breakdown: NOT_RUN / not available.\n"
+                  "\x1b[91m\x1b[1mError: \x1b[0mFree usage limit reached. Switch models.")
+        self.assertEqual(model_registry.summarize_cli_error(output), "Error: Free usage limit reached. Switch models.")
+
     def test_summarize_cli_error_compacts_permission_failure(self):
         output = "E0619 main.go:273] opening log file: operation not permitted"
         self.assertEqual(
