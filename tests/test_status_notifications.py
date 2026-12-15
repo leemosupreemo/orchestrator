@@ -93,11 +93,12 @@ class ServerTests(unittest.TestCase):
                                     jobs["p3"], self.root, find)
         self.assertIn("This is one part of “Multiplayer”", summary["state"]["reason"])
         from unittest.mock import patch
-        complete = {"headline": "Complete", "done": 4, "required": 4, "complete": True, "blocked": False}
+        complete = {"headline": "Complete", "done": 4, "required": 4, "complete": True, "blocked": False,
+                    "parts_complete": True, "gaps": 0, "verification": {"state": "passed"}}
         with patch.object(job_parts, "outcome", return_value=complete):
             summary = server.with_parts({"id": "mp", "state": {"group": "done", "label": "Completed", "reason": ""}}, jobs["mp"], self.root, find)
         self.assertEqual(summary["state"]["label"], "Outcome verified")
-        with patch.object(job_parts, "outcome", return_value={**complete, "complete": False, "headline": "In progress · 3 of 4 parts complete"}):
+        with patch.object(job_parts, "outcome", return_value={**complete, "complete": False, "parts_complete": False, "headline": "In progress · 3 of 4 parts complete"}):
             summary = server.with_parts({"id": "mp", "state": {"group": "done", "label": "Completed", "reason": ""}}, jobs["mp"], self.root, find)
         self.assertEqual(summary["state"]["label"], "In progress · 3 of 4 parts complete")
 
