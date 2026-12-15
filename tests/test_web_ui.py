@@ -969,7 +969,7 @@ class SignInPrivacyTests(unittest.TestCase):
         self.assertIn('id="session-computer"', box)  # the chip lives in the same labelled group
         self.assertLess(html.index('id="machine-switch"'), html.index('id="search-btn"'))
         css = (static / "style.css").read_text()
-        self.assertIn(".machine-switch { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-2) var(--space-4); margin-bottom: var(--space-1); border-bottom: 1px solid var(--border); }", css)
+        self.assertIn(".machine-switch { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-2) var(--space-4); margin-bottom: var(--space-1); border-bottom: 1px solid var(--border); }", css)
         self.assertLess(html.index('id="project-select"'), html.index('id="computer-select"'))
         fn = js[js.index("function renderComputerSelect"):][:3000]
         for text in ("Account.active()", 'cpApi("machines")', "Manage computers...", "openAccount({ list: true })", "enterMachine(machine)", "🟢", "🔴"):

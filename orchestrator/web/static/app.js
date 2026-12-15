@@ -8254,6 +8254,22 @@ function verificationStatusHtml(v, jobId = "", { primary = false } = {}) {
   </section>`;
 }
 
+function recoveryPolicyHtml(policy, jobId = "") {
+  if (!policy || !Array.isArray(policy.escalations) || !policy.escalations.length) return "";
+  const completed = Array.isArray(policy.completed_work) && policy.completed_work.length
+    ? `<div class="stack gap-4"><span class="label">Completed</span><ul class="assumptions">${policy.completed_work.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
+  const items = policy.escalations.map((e) => {
+    const action = e.primary_action && jobId && typeof act === "function"
+      ? `<div><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId })}>${esc(e.primary_action.label)}</button></div>` : "";
+    return `<div class="stack gap-4"><strong>${esc(e.blocking)}</strong><p class="muted">${esc(e.user_action || e.why_required)}</p>${action}</div>`;
+  }).join("");
+  const preserved = policy.preserved_note ? `<p class="muted t-secondary">${esc(policy.preserved_note)}</p>` : "";
+  return `<section class="card mb-16" id="recovery-policy" data-recovery-status="${esc(policy.status || "blocked")}">
+    <div class="card-h"><h3>Needs attention</h3></div>
+    <div class="card-b stack">${completed}${items}${preserved}</div>
+  </section>`;
+}
+
 pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
@@ -9244,6 +9260,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       </section>`}
 
       ${verificationStatusHtml(data.verification_status, s.id, { primary: !heroAction })}
+      ${recoveryPolicyHtml(data.recovery_policy, s.id)}
 
       ${outputPicturesCard(outputs)}
 
@@ -13271,7 +13288,7 @@ pages.docs = async (args, query) => {
       return { title: "Document", html: `<div class="notice">${esc(e.message)} <a href="#/">Back to Home</a></div>` };
     }
     const open = kind === "job" ? `<a class="btn" href="#/jobs/${encodeURIComponent(id)}">Open the job</a>` : "";
-    const sub = kind === "file" ? `<span class="mono">${esc(doc.path)}</span>` : kind === "job" ? "Job snapshot" : "Feature snapshot";
+    const sub = kind === "file" ? `<span class="mono">${esc(doc.path)}</span>` : kind === "job" ? "" : "Feature snapshot";
     return {
       title: doc.title,
       sub,

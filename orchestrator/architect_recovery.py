@@ -48,7 +48,11 @@ def classify_findings(verification: dict[str, Any] | None) -> dict[str, list[str
     groups: dict[str, list[str]] = {CORRECTABLE: [], ADVISORY: [], EXTERNAL: [], DECISION: []}
     if not isinstance(verification, dict):
         return groups
-    findings = [f for f in (verification.get("findings") or []) if isinstance(f, dict) and str(f.get("summary") or "").strip()]
+    findings = [
+        f for f in (verification.get("findings") or [])
+        if isinstance(f, dict) and str(f.get("summary") or "").strip()
+        and not (f.get("resolved") is True or str(f.get("status") or "").lower() == "resolved")
+    ]
     for finding in findings:
         kind, text = str(finding.get("kind") or "technical_deficiency").lower(), str(finding["summary"]).strip()
         if kind in _ADVISORY_KINDS or finding.get("unsupported_claim"):

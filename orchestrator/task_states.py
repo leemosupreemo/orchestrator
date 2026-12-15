@@ -104,3 +104,35 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
                         "ready": counts[READY], "waiting": counts[WAITING_TASK] + counts[WAITING_PREREQUISITE] + counts[WAITING_INPUT],
                         "waiting_on_prerequisite": counts[WAITING_PREREQUISITE], "machines": machines},
             "problems": problems}
+
+
+def partition_ready_and_blocked(
+    job: dict[str, Any],
+    prerequisites: list[dict[str, Any]] | None = None,
+) -> dict[str, list[int]]:
+    """Partition remaining tasks into independent ready tasks vs prerequisite-blocked tasks (P0.5).
+
+    Uses `compute()` and `job_runs.dependency_graph()` so a task depending on a
+    `WAITING_PREREQUISITE` task is also treated as blocked, while independent tasks remain ready.
+    """
+    computed = compute(job, [], prerequisites)
+    entries = computed["tasks"]
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    tasks = [t for t in (plan.get("tasks") or []) if t] if isinstance(plan.get("tasks"), list) else []
+    graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job))
+
+    blocked: set[int] = {e["index"] for e in entries if e["state"] == WAITING_PREREQUISITE}
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(entries)):
+            if i not in blocked and entries[i]["state"] != COMPLETE and (set(graph[i]) & blocked):
+                blocked.add(i)
+                changed = True
+
+    ready = [e["index"] for e in entries if e["state"] != COMPLETE and e["index"] not in blocked]
+    return {
+        "ready": ready,
+        "blocked": sorted(blocked),
+        "done": [e["index"] for e in entries if e["state"] == COMPLETE],
+    }

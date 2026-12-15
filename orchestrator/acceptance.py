@@ -349,6 +349,14 @@ def missing_completion_evidence(
         names = ", ".join(str(b.get("name")) for b in blocked if isinstance(b, dict))
         return [f"Required checks could not run ({names or 'unknown'}): their environment is unavailable. Resolve it and run the checks again."]
 
+    try:
+        from orchestrator import blockers
+        if prereqs := blockers.unresolved_external_prerequisites(job, root):
+            first_p = prereqs[0]
+            return [f"Unresolved external prerequisite: {first_p.get('summary') or first_p.get('id')}."]
+    except Exception:
+        pass
+
     if gap := _unmapped_requirements(job):
         return [gap]
 
@@ -439,3 +447,59 @@ def missing_completion_evidence(
         elif head and rec.get("reviewed_commit") and rec.get("reviewed_commit") != head:
             gaps.append(f"Requirement {rid or req.get('text')} evidence is stale for current commit.")
     return gaps
+
+
+def canonical_completion_state(
+    job: dict[str, Any],
+    *,
+    root: Path | None = None,
+    head: str | None = None,
+    find: Any = None,
+    config: Any = None,
+) -> dict[str, Any]:
+    """Single canonical completion state derived from reconciled evidence and mandatory requirements (P0.7)."""
+    gaps = missing_completion_evidence(job, root=root, head=head, find=find, config=config)
+    mandatory = criteria(job, limit=None)
+    ov = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), list) else []
+    by_id = {str(r.get("id") or "").strip(): r for r in ov if isinstance(r, dict) and r.get("id")}
+    by_text = {_text(r.get("text"), max_chars=None).lower(): r for r in ov if isinstance(r, dict) and r.get("text")}
+
+    met = blocked = failed = unverified = 0
+    for req in mandatory:
+        rid = str(req.get("id") or "").strip()
+        rtxt = _text(req.get("text"), max_chars=None).lower()
+        rec = by_id.get(rid) or by_text.get(rtxt) or {}
+        st = str(rec.get("status") or "unverified").lower()
+        if st == "met":
+            met += 1
+        elif st in ("blocked", "missing_assets"):
+            blocked += 1
+        elif st == "failed":
+            failed += 1
+        else:
+            unverified += 1
+
+    findings = ((job.get("verification") or {}).get("findings") or []) if isinstance(job.get("verification"), dict) else []
+    resolved_findings = sum(
+        1 for f in findings
+        if isinstance(f, dict) and (f.get("resolved") is True or str(f.get("status") or "").lower() == "resolved")
+    )
+    active_findings = sum(
+        1 for f in findings
+        if isinstance(f, dict)
+        and not (f.get("resolved") is True or str(f.get("status") or "").lower() == "resolved")
+        and str(f.get("kind") or "").lower() not in ("nonblocking_concern", "optional_improvement")
+    )
+    return {
+        "complete": not gaps,
+        "gaps": gaps,
+        "requirements": {
+            "total": len(mandatory),
+            "met": met,
+            "blocked": blocked,
+            "failed": failed,
+            "unverified": unverified,
+        },
+        "resolved_findings_count": resolved_findings,
+        "active_findings_count": active_findings,
+    }

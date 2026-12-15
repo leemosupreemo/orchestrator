@@ -3964,6 +3964,20 @@ def job_problem_for(job: dict[str, Any], out_dir: Path) -> dict[str, Any] | None
         return None
 
 
+def _recovery_policy_for(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
+    from orchestrator import recovery_policy, verification_status
+    from orchestrator.project_config import load_project_config
+    try:
+        return recovery_policy.build_recovery_policy(
+            job,
+            root=root,
+            head=verification_status.current_head(root, job.get("branch")),
+            config=load_project_config(root),
+        )
+    except Exception:
+        return None
+
+
 def _load_job_for_read(root: Path, job_id: str) -> tuple[Path, dict[str, Any]]:
     from orchestrator import job_sync
     try:
@@ -4338,6 +4352,7 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
         "parent": job_stub(root, job.get("parent_job_id")),
         "parts": verification_status.reconcile_parts(job_parts_view(root, job), verification),
         "verification_status": verification,  # the verification card: what is verified, what is uncertain, what to do
+        "recovery_policy": _recovery_policy_for(root, job),
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
         "inherits": part_inherits(root, job),
@@ -13534,7 +13549,8 @@ class UIHandler(BaseHTTPRequestHandler):
         return {"job_runs": runs, "run_relationship": job_runs.relationship(runs, job),
                 "task_run_ids": [[run["id"] for run in group] for group in groups],
                 "run_breakdown": job_runs.breakdown(job),
-                "task_states": task_states.compute(job, runs, waiting_on)}
+                "task_states": task_states.compute(job, runs, waiting_on),
+                "recovery_policy": _recovery_policy_for(root, job)}
 
     def _sessions_view(self, job_id: str | None = None) -> list[dict[str, Any]]:
         sessions = self.server.sessions.list(job_id=job_id)

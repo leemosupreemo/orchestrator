@@ -161,3 +161,40 @@ def trim_request(findings: list[dict[str, Any]], title: str) -> str:
         lines.append(f"\n{f['title']}: {f['detail']}")
         lines += [f"- {p}" for p in f["files"][:20]]
     return "\n".join(lines)
+
+
+def attribute_workspace_changes(
+    pre_state: dict[str, Any],
+    post_state: dict[str, Any],
+    *,
+    carried_modified: set[str] | list[str] = (),
+    carried_untracked: set[str] | list[str] = (),
+) -> dict[str, list[str]]:
+    """Separate job-attributed changes from preexisting unrelated dirty files (P0.8).
+
+    Files that were already dirty in `pre_state` (and not carried from this job's earlier attempts)
+    are returned under `unrelated_dirty` so they are preserved and excluded from job commits.
+    """
+    pre_mod = {normalize_relpath(p) for p in (pre_state.get("modified") or []) if p}
+    pre_untracked = {normalize_relpath(p) for p in (pre_state.get("untracked") or []) if p}
+    post_mod = {normalize_relpath(p) for p in (post_state.get("modified") or []) if p}
+    post_untracked = {normalize_relpath(p) for p in (post_state.get("untracked") or []) if p}
+    carried_m = {normalize_relpath(p) for p in carried_modified if p} & pre_mod
+    carried_u = {normalize_relpath(p) for p in carried_untracked if p} & pre_untracked
+
+    job_modified = sorted(
+        f for f in post_mod
+        if (f not in pre_mod or f in carried_m) and not is_internal_tool_path(f)
+    )
+    job_untracked = sorted(
+        f for f in post_untracked
+        if (f not in pre_untracked or f in carried_u) and not is_internal_tool_path(f)
+    )
+    unrelated_dirty = sorted(
+        ((pre_mod - carried_m) | (pre_untracked - carried_u)) - set(job_modified) - set(job_untracked)
+    )
+    return {
+        "job_modified": job_modified,
+        "job_untracked": job_untracked,
+        "unrelated_dirty": [f for f in unrelated_dirty if not is_internal_tool_path(f)],
+    }

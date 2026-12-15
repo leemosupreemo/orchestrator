@@ -205,3 +205,85 @@ def reconcile_parts(parts: dict[str, Any] | None, summary: dict[str, Any] | None
     if not parts or not summary or summary["state"] == COMPLETE or not parts.get("complete"):
         return parts
     return {**parts, "complete": False, "headline": f"All parts built · {summary['headline'].lower()}"}
+
+
+def evaluate_verification_outcomes(
+    record: dict[str, Any],
+    *,
+    criteria: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Separate implementation, verification execution, and subject verification results (P0.2).
+
+    An expected negative result (e.g. a fail-closed verification gate detecting missing assets)
+    satisfies `implementation_result == "complete"` ONLY when explicitly grounded in a requirement
+    or test contract; ungrounded failures are never automatically excused.
+    """
+    status = str(record.get("status") or "").lower()
+    exit_code = record.get("exit_code")
+    expected_neg = bool(record.get("expected_negative")) or str(record.get("expected_outcome") or "").lower() in (
+        "fail", "failed", "negative", "missing_assets"
+    )
+    has_contract = bool(
+        record.get("test_contract")
+        or record.get("acceptance_criterion_id")
+        or record.get("requirement_id")
+    )
+    grounded = bool(expected_neg and has_contract)
+
+    if status == "blocked":
+        return {
+            "implementation_result": "incomplete",
+            "execution_result": "blocked",
+            "subject_result": "blocked",
+            "expected_negative": expected_neg,
+            "grounded": grounded,
+            "reason": str(record.get("reason") or "Verification could not execute because a dependency is unavailable."),
+        }
+    if status == "timeout" or exit_code == 124:
+        return {
+            "implementation_result": "failed",
+            "execution_result": "timeout",
+            "subject_result": "failed",
+            "expected_negative": expected_neg,
+            "grounded": grounded,
+            "reason": "Verification command timed out.",
+        }
+
+    neg_detected = status == "failed" or (isinstance(exit_code, int) and exit_code != 0)
+    if grounded and neg_detected:
+        subject = "missing_assets" if record.get("missing_assets") or str(record.get("expected_outcome") or "").lower() == "missing_assets" else "failed"
+        return {
+            "implementation_result": "complete",
+            "execution_result": "passed",
+            "subject_result": subject,
+            "expected_negative": True,
+            "grounded": True,
+            "reason": str(record.get("reason") or "Verification command executed and detected the expected failure."),
+        }
+    if neg_detected:
+        return {
+            "implementation_result": "failed",
+            "execution_result": "failed",
+            "subject_result": "failed",
+            "expected_negative": expected_neg,
+            "grounded": grounded,
+            "reason": str(record.get("reason") or "Verification failed."),
+        }
+    if grounded and not neg_detected:
+        # Expected a fail-closed failure, but the command exited 0 without detecting it.
+        return {
+            "implementation_result": "failed",
+            "execution_result": "passed",
+            "subject_result": "passed",
+            "expected_negative": True,
+            "grounded": True,
+            "reason": "Expected negative verification result was not produced (gate did not fail closed).",
+        }
+    return {
+        "implementation_result": "complete",
+        "execution_result": "passed",
+        "subject_result": "passed",
+        "expected_negative": False,
+        "grounded": False,
+        "reason": "Verification passed.",
+    }

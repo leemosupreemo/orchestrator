@@ -1598,6 +1598,16 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             except Exception:
                 job["model_track_record"] = {}
             record_placement(job)
+            try:
+                from orchestrator import blockers, job_reconcile, task_states
+                reconciled = job_reconcile.reconcile(job, root=ROOT, output_dir=OUTPUT_DIR / str(job_id))
+                if reconciled.get("reused_evidence"):
+                    print(f"      - Reconciled existing evidence ({len(reconciled['completed_tasks'])}/{len(tasks)} task(s) complete).", flush=True)
+                blocked_task_indices = set(
+                    task_states.partition_ready_and_blocked(job, blockers.unresolved_external_prerequisites(job, ROOT))["blocked"]
+                )
+            except Exception:
+                blocked_task_indices = set()
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
@@ -1615,6 +1625,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             for i, task in ((n, tasks[n]) for n in job_runs.execution_order(tasks, job_runs.uses_shared_branch(job))):
                 if i in completed:
                     print(f"      - Task {i+1} already completed. Skipping.")
+                    continue
+                if i in blocked_task_indices:
+                    print(f"      - Task {i+1} waiting on unresolved prerequisite. Continuing independent work.")
                     continue
 
                 parallel_indices = (

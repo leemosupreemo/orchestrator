@@ -3011,3 +3011,77 @@ def evaluate_context_grounding(
 ) -> list[str]:
     """`grounding_gaps` as plain messages."""
     return [g["text"] for g in grounding_gaps(plan, spec, root, observations=observations)]
+
+
+def _dedupe_records(items: list[Any], *, id_key: str = "id", text_key: str = "text") -> list[Any]:
+    """Consolidate duplicate prose or structured records by normalized ID/text, keeping latest."""
+    by_key: dict[str, Any] = {}
+    order: list[str] = []
+    for item in items or []:
+        if isinstance(item, dict):
+            rid = str(item.get(id_key) or "").strip()
+            txt = " ".join(str(item.get(text_key) or item.get("summary") or "").split())
+            key = f"id:{rid}" if rid else f"txt:{txt.lower()}"
+            if not rid and not txt:
+                continue
+        else:
+            txt = " ".join(str(item or "").split())
+            if not txt:
+                continue
+            key = f"txt:{txt.lower()}"
+        if key not in by_key:
+            order.append(key)
+        by_key[key] = item
+    return [by_key[k] for k in order]
+
+
+def deduplicate_planning_context(job: dict[str, Any], *, mutate: bool = True) -> dict[str, Any]:
+    """Consolidate duplicate assumptions, constraints, and findings across plan revisions (P0.9).
+
+    - Replaces resolved findings with their current disposition rather than accumulating stale prose.
+    - Separates confirmed facts (verified requirements/evidence refs) from unverified assumptions.
+    - References existing evidence by ID/commit rather than embedding full contents repeatedly.
+    """
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    verification = job.get("verification") if isinstance(job.get("verification"), dict) else {}
+
+    constraints = _dedupe_records(list(spec.get("constraints") or []) + list(plan.get("constraints") or []))
+    assumptions = _dedupe_records(list(plan.get("assumptions") or []) + list(spec.get("assumptions") or []))
+
+    raw_findings = [f for f in (verification.get("findings") or []) if isinstance(f, dict)]
+    deduped_findings = _dedupe_records(raw_findings, id_key="id", text_key="summary")
+    open_findings = [
+        f for f in deduped_findings
+        if not (f.get("resolved") is True or str(f.get("status") or "").lower() == "resolved")
+    ]
+    resolved_findings = [
+        {"id": f.get("id"), "summary": f.get("summary"), "status": "resolved", "disposition": f.get("disposition") or "resolved"}
+        for f in deduped_findings
+        if f.get("resolved") is True or str(f.get("status") or "").lower() == "resolved"
+    ]
+
+    ov = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), list) else []
+    confirmed_facts = [
+        {"id": r.get("id"), "status": r.get("status"), "commit": r.get("reviewed_commit"), "evidence_ref": str(r.get("evidence") or "")[:160]}
+        for r in ov
+        if isinstance(r, dict) and str(r.get("status") or "").lower() == "met"
+    ]
+
+    if mutate:
+        if spec:
+            spec["constraints"] = constraints
+        if plan:
+            plan["constraints"] = constraints
+            plan["assumptions"] = assumptions
+        if verification and raw_findings:
+            verification["findings"] = deduped_findings
+
+    return {
+        "constraints": constraints,
+        "assumptions": assumptions,
+        "open_findings": open_findings,
+        "resolved_findings": resolved_findings,
+        "confirmed_facts": confirmed_facts,
+        "requirements": effective_intent_baseline(job).get("requirements") or [],
+    }
