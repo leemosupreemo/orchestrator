@@ -1357,7 +1357,12 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   works at any point in the job, with an optional note on what it's for. Nothing runs, restarts or re-plans: one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
   **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
-  Adding what a stopped job was missing changes its button. When the name or note matches what was missing, the job says what can be
+  **What the job needs from you** is at the top of the card, marked **Required · Missing**, with what it's for and **Choose folder** or
+  **Add file**. Add it there and the job knows what it's for. The status card says why the last run stopped and, apart from that, what is
+  missing. Its button is **Resume** while something can be done without it, and **Add required reference** when nothing can. Under **⋯**,
+  **It's there now** is for something you did yourself, such as signing in; **Not needed** stops the job asking. A job that finishes a smaller
+  plan while something is missing says the original request isn't fully met. Adding something never counts as proof: checks still have to pass.
+  Adding what a stopped job was missing any other way changes its button too. When the name or note matches what was missing, the job says what can be
   checked again and what is still missing, and offers **Resume work**. If its plan was made without it, it offers **Update plan**. If
   only another computer has it, it offers **Continue on** that computer. You press it; nothing starts by itself, finished work and an
   approved plan are kept, and the work still has to pass its checks. So say what a reference is for: that's what is matched.

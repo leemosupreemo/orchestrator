@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, resource_recovery, scope_level, slice_check
+from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, required_resources, resource_recovery, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -185,6 +185,8 @@ def normalize_verification(payload: Any, verifier_model: str) -> dict | None:
                            if re.fullmatch(r"[A-Z]{1,4}-\d+", str(x).strip())][:8]
                     if ids:
                         rec["requirement_ids"] = ids
+                    if str(item.get("resource") or "").strip():
+                        rec["resource"] = str(item["resource"]).strip()[:64]
                 if kind in ("nonblocking_concern", "optional_improvement"):
                     nonblocking_findings.append(summary_txt)
                     structured_findings.append(rec)
@@ -1202,6 +1204,7 @@ def _plan(args_override: list[str] | None = None) -> None:
     # A re-plan is a candidate: it replaces the job's plan only once the approved requirements still hold (see "the previous plan is kept").
     replan_stop: dict | None = None
     if existing_job:
+        required_resources.record(existing_job)  # what the last review found missing outlives that review
         plan_edit.completed_keys(existing_job)  # every finished task has its id before the plan is copied and replanned
     previous_done = set(plan_edit._done(existing_job)) if existing_job else set()  # by position in the plan as it stands now
     previous_state = copy.deepcopy({k: existing_job.get(k) for k in ("plan", "spec", "verification", "plan_approval")}) if existing_job else {}
@@ -1661,6 +1664,8 @@ def _plan(args_override: list[str] | None = None) -> None:
             from orchestrator import local_references, references
             if project_refs := references.project_index(OUTPUT_DIR.parent, existing_job):
                 prompt_template = f"{prompt_template}\n{project_refs}"
+            if still_missing := required_resources.planning_block(existing_job):
+                prompt_template = f"{prompt_template}\n{still_missing}"
             if local_references.mentioned(raw_input_text + revision_context):
                 prompt_template += ("\nA job's files and folders on a computer limit where it can run. When only some tasks need one, list its "
                                     'id in those tasks\' "references" (an array of strings); the others may then run elsewhere.\n')
@@ -2640,6 +2645,9 @@ def _plan(args_override: list[str] | None = None) -> None:
                     pass
 
         resource_recovery.planned(job)
+        if "required_resources" not in plan and isinstance(spec, dict) and "required_resources" in spec:  # said while the spec was written
+            plan["required_resources"] = spec["required_resources"]
+        required_resources.planned(job)
         if replan_stop:
             job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
         else:

@@ -116,12 +116,15 @@ def _of_parts(job: dict[str, Any], find: Callable[[str], dict[str, Any] | None])
 
 
 def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[str, Any]]) -> list[dict[str, str]]:
-    from orchestrator import acceptance
+    from orchestrator import acceptance, required_resources
     mandatory = acceptance.criteria(job, limit=None)
     record_for = acceptance.verification_records(job)
     stale = acceptance.evidence_stale(job, mandatory, head)
     tests_failed = str(job.get("test_status") or "").lower() == "failed" or (job.get("test_validation") or {}).get("passed") is False
     waits = {str(rid): str(p.get("summary") or "") for p in prerequisites for rid in p.get("requirement_ids") or []}
+    for lacking in required_resources.still_open(job):
+        for rid in lacking.get("requirement_ids") or []:
+            waits.setdefault(rid, f"Waits for: {lacking['name']}")
     remaining = _work_remaining(job)
     waived = job.get("waived") if isinstance(job.get("waived"), dict) else {}
     found = []

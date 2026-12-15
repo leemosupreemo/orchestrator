@@ -16,7 +16,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import analytics, plan_notes, prd, private_files, reuse_brief
+from orchestrator import analytics, plan_notes, prd, private_files, required_resources, reuse_brief
 
 PROVENANCE_VALUES = ("explicit", "code_derived", "inferred")
 DEPTH_LEVELS = ("sparse", "partial", "detailed")
@@ -1027,6 +1027,8 @@ def normalize(
         "ready_story": ready_story,
         "deferred": deferred,
     }
+    if "required_resources" in data:  # absent says the planner wasn't asked, or didn't answer; an empty list says nothing is missing
+        spec["required_resources"] = required_resources.read(data["required_resources"])
     return verify_evidence_paths(spec, root)
 
 

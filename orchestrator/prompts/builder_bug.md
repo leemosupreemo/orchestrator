@@ -17,6 +17,7 @@ Once you have successfully implemented and verified the fix, your final response
   "test_command": "complete repository test command, or Xcode test selection flags for an Xcode project",
   "risks": "short list of risks",
   "summary": "2-4 succinct bullet points ('- ...', max ~12 words each) stating only what changed and where — no prose paragraphs",
+  "missing_resources": [{"name": "plain words, under 6", "why": "what it is needed for", "kind": "folder|file|access|evidence"}] (ONLY with `stopped_because`, when what stops you is something only the person can provide; leave it out otherwise),
   "stopped_because": "string (ONLY if you are ending without having fixed the bug: exactly what is left and what stops you. Never end early to ask permission or report progress. Orchestrator checks the build, the tests and the acceptance criteria itself.)"
 }
 

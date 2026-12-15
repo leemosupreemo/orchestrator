@@ -29,6 +29,7 @@ Required JSON schema:
   "impact_analysis": "string (Description of affected components and regression risks)",
   "research_findings": "string (Summary of discovered files and patterns)",
   "assumptions": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
+  "required_resources": [{"id": "N-1", "name": "Plain, under 6 words", "why": "What it makes possible", "kind": "folder|file|access|evidence", "requirement_ids": ["R-1"], "required": true}],
   "limitations": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
 ...
   "constraints": [{"summary": "Plain, under 15 words", "text": "Full technical wording"}],
@@ -44,7 +45,8 @@ Required JSON schema:
       "new_files": ["string (each path this task CREATES, also listed in likely_files; [] when it creates none)"],
       "tests": ["string (Tests the builder should add or run; a guide only: the job is done when the project's own build and tests pass)"],
       "complexity": "small|medium|large",
-      "depends_on": [1]
+      "depends_on": [1],
+      "resources": ["string (id of a required_resources entry this task can't be built without; [] when none)"]
     }
   ]
 }
@@ -67,6 +69,7 @@ For each task, set complexity from the work itself, not the size of the parent j
   - `constraints`: a rule the implementation must follow.
   - `limitations`: an established limit on what this job can achieve or prove. It does not stop the job. Something that does stop it goes in `clarification_needed`.
   When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Give every note a `summary`, including ones from an earlier plan that had none (`note_labels` in a previous plan is bookkeeping: don't return it). Leave a list empty when it has nothing.
+- **What only the person can provide**: if the request can't be fully done or proven without something that isn't here (a source folder, a data file, a sign-in, a run on a real device), list it in `required_resources` instead of burying it in an assumption or quietly planning something smaller. Give each a `name` in plain words (under 6 words, no paths), a `why` (what it makes possible, under 15 words), a `kind` (`folder`, `file`, `access`, or `evidence` for proof only a run or a device can give) and the `requirement_ids` that can't be met without it. Set `"required": false` for something that would only help. A task that can't be built without one names its id in `"resources"`; leave it out of tasks that can go ahead. Return `[]` when nothing is missing. Never list what is in the repository, what the job itself makes, or what you haven't looked for.
 - **Overview**: `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks. Keep task `title`s as plain.
 - **UX behavior**: For UI work, put the behavior that matters for this feature (including what the request left open, per the UX defaults) into the task's `acceptance_criteria`. No separate tasks for individual UX principles, and no styling values.
 - **Minimalism (YAGNI)**: Build only what directly delivers the requested user value. Prefer one surgical task over broad refactors; do not add speculative helpers, configuration flags, or "just in case" abstractions unless explicitly requested. Put nice-to-haves in `deferred`.

@@ -63,7 +63,7 @@ from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
 from llm import extract_json_block
 from orchestrator.project_config import PROJECT_CONFIG
-from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, reuse_brief, run_events, scope_check, task_growth
+from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
 
 
@@ -1623,15 +1623,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["model_track_record"] = {}
             record_placement(job)
             try:
-                from orchestrator import job_reconcile, task_states
+                from orchestrator import job_reconcile
                 reconciled = job_reconcile.reconcile(job, root=ROOT, output_dir=OUTPUT_DIR / str(job_id))
                 if reconciled.get("reused_evidence"):
                     print(f"      - Reconciled existing evidence ({len(reconciled['completed_tasks'])}/{len(tasks)} task(s) complete).", flush=True)
-                blocked_task_indices = set(
-                    task_states.partition_ready_and_blocked(job, blockers.unresolved_external_prerequisites(job, ROOT))["blocked"]
-                )
             except Exception:
-                blocked_task_indices = set()
+                pass
+            from orchestrator import task_states
+            prerequisites = blockers.unresolved_external_prerequisites(job, ROOT)
+            blocked_task_indices = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
             all_ok = True
@@ -1646,7 +1646,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 return
             from orchestrator import local_references
             lacking = {n for n in range(len(tasks)) if n not in completed and local_references.missing(job, "", n + 1)}
-            batch_indices = [] if job.get("retry_tasks_individually") or lacking else can_batch_cohesive_tasks(tasks, completed)
+            batch_indices = [] if job.get("retry_tasks_individually") or lacking or blocked_task_indices - set(completed) else can_batch_cohesive_tasks(tasks, completed)
             # A task runs after everything it waits for, including a task listed after it. Those that need something only another
             # computer has come last, so what can be done here is.
             last = set(local_references.away_tasks(job)) if lacking else set()
@@ -1664,7 +1664,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     if (batch_indices or job.get("retry_tasks_individually"))
                     else ready_parallel_wave_indices(job, tasks, completed, i)
                 )
-                if lacking & set(parallel_indices):
+                if (lacking | blocked_task_indices) & set(parallel_indices):
                     parallel_indices = []  # one at a time: a stage runs here whatever a helper doesn't take
                 if len(parallel_indices) >= 2 and i == parallel_indices[0]:
                     wave_ok, wave_touched, wave_paused = execute_parallel_task_wave(
@@ -1970,6 +1970,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     note_tag = f' — "{note_raw[:160]}"' if note_raw else ""
                     job["status"] = "human-needed"
                     job["last_error"] = f"Task {i+1}{model_tag}: {outcomes[i][1]}{note_tag}"
+                    required_resources.lacked(job, (task_output or {}).get("missing_resources"), task)
                     print(f"      - {job['last_error']}")
                     note_unconfirmed(job, outcomes)
                     write_json(job_path, job)
@@ -1984,6 +1985,19 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     break # Exit the loop on first failure
             
             remove_task_views(job_path)
+            if all_ok and (held := sorted(blocked_task_indices - set(completed))):
+                # Everything else is built. These were passed over, so the job isn't ready to be checked as a whole.
+                waits = {t["index"]: t["waiting_on"] for t in task_states.compute(job, [], prerequisites)["tasks"]}
+                lacks = ", ".join(dict.fromkeys(w.rstrip(". ") for n in held for w in waits.get(n) or [])) or "something outside the job"
+                said = f"Task{'' if len(held) == 1 else 's'} {', '.join(str(n + 1) for n in held)} can't be built yet. Still missing: {lacks}. What's finished is kept."
+                print(f"\n⏸ {said}", flush=True)
+                job.update(status="human-needed", last_error=said, stopped_for_resource=True, worker_pid=None, updated_at=now_iso())
+                write_json(job_path, job)
+                for n in held:
+                    report_task_attempt(job, tasks[n], "paused", said)
+                update_issue_status(issue_number, "status:human-needed", ["status:executing"])
+                send_notifications(job, "Job Paused: something is missing", f"{said}\nTitle: {job['title']}")
+                return
             if all_ok:
                 job.pop("retry_tasks_individually", None)
             build_ok = all_ok
@@ -2067,6 +2081,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 job["builder_summary"] = task_output["summary"]
             if task_output.get("hypothesis"):
                 job["builder_hypothesis"] = task_output["hypothesis"]
+            if remaining_work(task_output):  # a job without a task list: there is no task to hold back
+                required_resources.lacked(job, task_output.get("missing_resources"))
 
         # Files already committed task by task (checkpoint_task) are still this job's changes.
         job["ai_modified_files"] = sorted(set(job.get("ai_modified_files") or []) | set(ai_modified))

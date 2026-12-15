@@ -1175,6 +1175,12 @@ const steerDrafts = new Map(); // job id -> a half-written "Tell the AI what to 
 const openHistories = new Set(); // job ids whose version history / assumed defaults section is open, kept the same way
 
 const dialogs = {
+  // The job can't go on without something only the person has: the Add reference dialog, for that one thing.
+  async add_reference({ job, resource }) {
+    const needed = ((await api(`jobs/${encodeURIComponent(job)}`)).required_resources || []).find((r) => r.id === resource && r.state === "missing");
+    if (needed) await addReferencesToJob(job, needed);
+    else route();  // added meanwhile: the page says what is next
+  },
   // The job needs a file or folder that only another computer has: take the job to it.
   async continue_on({ job, computer, then }) {
     const peer = await findReadyFailoverMachine(state.project, computer);
@@ -4358,7 +4364,7 @@ function jobItem(j, { withAction = false } = {}) {
   const { title: cleanTitle, task: taskSub } = splitJobTitle(j.title);
   const bits = [taskSub, partOfText(j), jobKind(j), j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
     j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "", ago(j.updated)].filter(Boolean);
-  const meta = withAction && j.state.reason ? (taskSub ? `${taskSub} · ${j.state.reason}` : j.state.reason) : bits.join(" · ");
+  const meta = withAction && j.state.reason ? [taskSub, j.state.reason, j.state.resources?.title].filter(Boolean).join(" · ") : bits.join(" · ");
   const next = withAction && j.state.next && !j.active_run
     ? `<button class="btn small ${["failed", "attention"].includes(j.state.tone) ? "primary" : ""}" ${act(j.state.next.action, { job: j.id, ...(j.state.next.params || {}) })}>${esc(j.state.next.label)}</button>` : "";
   return `<div class="item${testsClass(j)}">
@@ -8317,10 +8323,15 @@ function verificationStatusHtml(v, jobId = "") {
     <p>${esc(v.why)}${v.state === "decision" && v.next ? ` ${esc(v.next)}` : ""}</p>
     ${uncertain.length ? `<ul class="assumptions">${uncertain.map((u) => `<li><strong>${esc(u.name)}</strong> ${esc(u.reason)}</li>`).join("")}</ul>` : ""}
     ${list}
+    ${(v.lacking || []).length ? `<p class="muted">Can't be proven without: ${esc(v.lacking.map((n) => n.name.replace(/[. ]+$/, "")).join(", "))}.</p>` : ""}
     ${(v.limitations || []).length ? `<div class="stack gap-4"><span class="label">Known limitations</span><ul class="assumptions">${v.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
     ${details.length || v.counts ? `<details class="fold"><summary class="muted">Test results and evidence${v.counts ? ` · ${esc(v.counts)}` : ""}</summary>
       <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
+
+// What the job still lacks, apart from why its last run stopped (resource_recovery.standing). Each one is listed under References.
+const resourcesNeededHtml = (r) => r ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">${esc(r.title)}</strong>
+    <p class="job-hero-reason">${esc(r.text)} <button type="button" class="linklike" data-scroll-to="#references">See References</button></p></div>` : "";
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
   // Missing verification is the Verification card's to say.
@@ -9278,6 +9289,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${s.state?.progress_summary ? `<p class="job-hero-reason muted">${esc(s.state.progress_summary)}</p>` : ""}
           ${s.state?.blocker_headline ? `<p class="job-hero-reason"><strong>${esc(s.state.blocker_headline)}</strong></p>` : ""}
           <p class="job-hero-reason">${esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")}</p>
+          ${resourcesNeededHtml(s.state?.resources)}
           ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}
           ${s.state?.technical_details ? `<details class="fold mt-8"><summary class="muted">Technical details</summary><pre class="hero-error-pre mt-4">${esc(s.state.technical_details)}</pre></details>` : ""}
           ${(() => {
@@ -9305,6 +9317,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${copyFailureBtnHtml ? "" : heroTitleHtml}
           <p class="job-hero-reason">${heroReason}</p>
           ${heroReasonDetails}
+          ${resourcesNeededHtml(s.state?.resources)}
           ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
@@ -9347,7 +9360,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${reviewingPlan ? planCardHtml : ""}
       </div>
 
-      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count)}
+      ${jobReferencesHtml(s.id, data.references, Boolean(data.remote || s.archived), data.project_reference_count, data.required_resources)}
 
       <div class="job-body">
       ${inheritsHtml(data.inherits)}
@@ -18056,10 +18069,11 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
 const REF_ICON = { folder: "i-folder", file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
 
 // `at`: where its list lives on the server, jobs/<id>/references or project-references.
-function referenceRowHtml(at, r, readOnly) {
+// `needed`: the required resource it was added for. Being here lets the work go on; whether it proved anything is Verification's to say.
+function referenceRowHtml(at, r, readOnly, needed = null) {
   const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
   const name = esc(r.name || "Untitled");
-  const meta = [r.detail, r.storage === "local" && r.available ? "Available" : "", r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
+  const meta = [needed ? "Required" : "", r.detail, (r.storage === "local" || needed) && r.available ? "Available" : needed && r.available !== false ? "Not checked yet" : "", r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
   const can = readOnly ? [] : r.can || [];
   const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
   return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
@@ -18067,20 +18081,36 @@ function referenceRowHtml(at, r, readOnly) {
     <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
       <div class="meta">${esc(meta)}</div>
       ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
-      ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}</div>
+      ${r.description || needed ? `<div class="reference-why">${esc(r.description || `For: ${needed.name}`)}</div>` : ""}</div>
     ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
       <div class="more-menu">${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
 }
 
 // Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
-function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0) {
+// `required`: what only the person can provide (required_resources.for_page). What is still missing comes first, with nothing attached too.
+const RESOURCE_ADD = { folder: "Choose folder", file: "Add file" };
+function missingResourceHtml(jobId, r, readOnly) {
+  const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
+  const menu = r.finding ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>It's there now</button>`
+    : `<button type="button" class="btn small" data-resource-settle="done">It's there now</button><button type="button" class="btn small" data-resource-settle="not_needed">Not needed</button>`;
+  return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}" data-resource-name="${esc(r.name)}" data-resource-kind="${esc(r.kind)}">
+    <svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-alert"}"/></svg>
+    <div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta warn">Required · Missing</div>
+      ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
+      ${!readOnly && r.addable ? `<button type="button" class="btn small mt-8" data-resource-add>${RESOURCE_ADD[r.kind]}</button>` : ""}</div>
+    ${readOnly ? "" : `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${esc(r.name)}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">${menu}</div></details>`}</div>`;
+}
+
+function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0, required = []) {
   refs = refs || [];
+  const missing = (required || []).filter((r) => r.state === "missing");
+  const supplied = new Map((required || []).filter((r) => r.reference).map((r) => [r.reference, r]));
   const at = `jobs/${encodeURIComponent(jobId)}/references`;
-  if (!refs.length && readOnly) return "";
+  if (!refs.length && !missing.length && readOnly) return "";
   const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small" data-ref-add="${esc(jobId)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div>`;
-  return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" aria-label="References"><section class="card rail-card">
+  return `<aside class="${refs.length || missing.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References"><section class="card rail-card">
     <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
-    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
+    ${refs.length || missing.length ? `<div class="list">${missing.map((r) => missingResourceHtml(jobId, r, readOnly)).join("")}${refs.map((r) => referenceRowHtml(at, r, readOnly, supplied.get(r.id))).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
     ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
 }
 
@@ -18142,7 +18172,7 @@ async function wireLocalPicker(box, choose) {
 
 // The one Add reference dialog. Say where it is; what it is gets worked out. Returns what was picked, or null:
 // { files: [{path, name, size, source}], urls: [], links: [{provider, ref, title}], text, description, share }
-async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, project = false, local = false, hint = "" } = {}) {
+async function pickReferences({ title = "Add reference", ok = "Add", single = false, apps = true, project = false, local = false, openLocal = false, hint = "" } = {}) {
   const [picker, groups] = await Promise.all([
     apps ? linkPickerHtml({ prefer: ["jira", "figma", "sentry", "trello", "unity"], label: "From a connected app", emptyHint: "" }) : { html: "", wire() {} },
     api("new-job/context-files").then((d) => (d.groups || []).filter((g) => !project || g.files[0]?.source !== "reference"), () => []),
@@ -18193,6 +18223,7 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
   }
   const onPaste = (e) => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void take(files); } };
   body.querySelector(".ref-local").addEventListener("toggle", () => void wireLocalPicker(body.querySelector(".local-picker"), keep), { once: true });
+  if (openLocal) body.querySelector(".ref-local").open = true;
   let answered = null;
   const answer = () => {
     const value = (name) => form.elements[name]?.value?.trim() || "";
@@ -18217,7 +18248,7 @@ async function pickReferences({ title = "Add reference", ok = "Add", single = fa
 
 const referenceBody = (v) => {
   const of = (source) => v.files.filter((f) => f.source === source).map((f) => f.path);
-  return { uploads: of("upload"), project_files: of("project"), project_references: of("reference"), urls: v.urls,
+  return { ...(v.resource ? { resource: v.resource } : {}), uploads: of("upload"), project_files: of("project"), project_references: of("reference"), urls: v.urls,
     local: v.files.filter((f) => f.source === "local").map(({ path, computer, folder }) => ({ path, computer, folder })), links: v.links, text: v.text };
 };
 
@@ -18228,10 +18259,17 @@ async function addProjectReferences() {
   catch (err) { toast(err.message, true); }
 }
 
-async function addReferencesToJob(jobId) {
-  const v = await pickReferences({ hint: "It's added to this job. Nothing runs or restarts." });
+// `needed`: the missing thing it is for ({ id, name, kind }), so nobody has to say what it is and nothing is matched by its name.
+async function addReferencesToJob(jobId, needed = null) {
+  const v = await pickReferences({ ...(needed ? { title: `Add ${needed.name}`, openLocal: needed.kind === "folder" } : {}), hint: "It's added to this job. Nothing runs or restarts." });
   if (!v) return;
+  if (needed) v.resource = needed.id;
   try { const res = await api(`jobs/${encodeURIComponent(jobId)}/references`, { method: "POST", body: { ...referenceBody(v), description: v.description, share: v.share } }); toast(res.message || "Added"); route(); }
+  catch (err) { toast(err.message, true); }
+}
+
+async function settleResource(jobId, resource, settle) {
+  try { toast((await api(`jobs/${encodeURIComponent(jobId)}/references`, { method: "POST", body: { resource, settle } })).message); route(); }
   catch (err) { toast(err.message, true); }
 }
 
@@ -18260,6 +18298,10 @@ async function changeReference(row, what) {
 document.addEventListener("click", (e) => {
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
   if (add) void addReferencesToJob(add.dataset.refAdd);
+  const needed = e.target.closest("[data-resource]");
+  if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, { id: needed.dataset.resource, name: needed.dataset.resourceName, kind: needed.dataset.resourceKind });
+  const settle = e.target.closest("[data-resource-settle]");
+  if (needed && settle) void settleResource(needed.dataset.resourceJob, needed.dataset.resource, settle.dataset.resourceSettle);
   if (e.target.closest("[data-ref-add-project]")) void addProjectReferences();
   if (act) void changeReference(act.closest(".reference-item"), act.dataset.refDo);
 });

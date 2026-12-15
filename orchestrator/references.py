@@ -120,14 +120,17 @@ def add(job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") 
     """Add `refs` to the job, each once; a source it already has isn't added again. Returns how many were new."""
     local_references.keep_ids(job)
     have = job["reference_artifacts"] = list(job.get("reference_artifacts") or [])
-    now, added = datetime.now().isoformat(), 0
+    now, added, named = datetime.now().isoformat(), 0, []
     for ref in refs:
-        if any(_same_source(ref, old) for old in have):
+        if known := next((old for old in have if _same_source(ref, old)), None):
+            if ref.get("supplies"):  # already here, and now said to be what was missing
+                known["supplies"] = ref["supplies"]
+                named.append(known)
             continue
         made = {**ref, "added_at": now, **({"description": description, "note": description} if description else {})}
         have.append({**made, "id": ref_id(made)})
         added += 1
-    resource_recovery.note(job, have[len(have) - added:])
+    resource_recovery.note(job, [*named, *have[len(have) - added:]])
     return added
 
 
@@ -226,7 +229,7 @@ def wait(runtime: Path, job: dict[str, Any], refs: list[dict[str, Any]], descrip
     """Keep `refs` for a job that is running. Returns how many were new."""
     from orchestrator import private_files
     known = job.get("reference_artifacts") or []
-    fresh = [r for r in refs if not any(_same_source(r, old) for old in known if isinstance(old, dict))]
+    fresh = [r for r in refs if r.get("supplies") or not any(_same_source(r, old) for old in known if isinstance(old, dict))]
     counted = 0
 
     def update_waiting(current: dict[str, Any]) -> dict[str, Any]:
@@ -244,11 +247,18 @@ def settle(runtime: Path, job: dict[str, Any], job_id: str) -> list[dict[str, An
     """Put what waited onto the record, ids kept. Call in the job's locked update; give `settled` what this returns once that is saved."""
     have = job.get("reference_artifacts") or []
     held = waiting(runtime, job_id)
-    late = [r for r in held if not any(_same_source(r, old) for old in have if isinstance(old, dict))]
-    if late:
+    late, named = [], []
+    for ref in held:
+        known = next((old for old in have if isinstance(old, dict) and _same_source(ref, old)), None)
+        if known is None:
+            late.append(ref)
+        elif ref.get("supplies"):
+            known["supplies"] = ref["supplies"]
+            named.append(known)
+    if late or named:
         local_references.keep_ids(job)
         job["reference_artifacts"] = [*have, *late]
-        resource_recovery.note(job, late)
+        resource_recovery.note(job, [*named, *late])
     return held
 
 

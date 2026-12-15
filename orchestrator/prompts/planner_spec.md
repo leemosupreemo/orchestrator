@@ -39,6 +39,7 @@ For UI work (a design context with **UX defaults** follows), settle the experien
   - `constraints`: a rule the implementation must follow.
   - `limitations`: an established limit on what this job can achieve or prove. It does not stop the job. Something that does stop it goes in `clarification_needed`.
   When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Give every note a `summary`, including ones from an earlier plan that had none (`note_labels` in a previous plan is bookkeeping: don't return it). Leave a list empty when it has nothing.
+- **What only the person can provide**: if the request can't be fully done or proven without something that isn't here (a source folder, a data file, a sign-in, a run on a real device), list it in `required_resources` instead of burying it in an assumption or quietly planning something smaller. Give each a `name` in plain words (under 6 words, no paths), a `why` (what it makes possible, under 15 words), a `kind` (`folder`, `file`, `access`, or `evidence` for proof only a run or a device can give) and the `requirement_ids` that can't be met without it. Set `"required": false` for something that would only help. A task that can't be built without one names its id in `"resources"`; leave it out of tasks that can go ahead. Return `[]` when nothing is missing. Never list what is in the repository, what the job itself makes, or what you haven't looked for.
 - **Overview**: `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks. Keep task `title`s as plain.
 - **Prefer Reuse, Replacement, and Simplicity**: Before proposing a new helper, file, or abstraction, check the supplied existing code and reuse or extend it. If replacing an existing implementation, explicitly remove the superseded code instead of keeping both; choose the smallest, simplest change that satisfies the requirements.
 
@@ -91,6 +92,7 @@ Return a single JSON object matching this schema:
   "non_goals": [
     {"text": "What must not be built", "provenance": "explicit|code_derived|inferred", "source": "..."}
   ],
+  "required_resources": [{"id": "N-1", "name": "Plain, under 6 words", "why": "What it makes possible", "kind": "folder|file|access|evidence", "requirement_ids": ["R-1"], "required": true}],
   "limitations": [
     {"summary": "Plain, under 15 words", "text": "What this job cannot achieve or prove, and why", "provenance": "code_derived", "source": "..."}
   ],
@@ -139,7 +141,8 @@ Return a single JSON object matching this schema:
       "new_files": ["path/of/each/new/file/this/task/creates ([] when it creates none; every other likely_files path must already exist)"],
       "tests": ["SpecificTestSuite/testMethod"],
       "complexity": "small|medium|large",
-      "depends_on": []
+      "depends_on": [],
+      "resources": []
     }
   ],
   "test_cases": [

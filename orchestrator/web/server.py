@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import job_files, living_spec, local_references, plan_notes, references, resource_recovery
+from orchestrator import job_files, living_spec, local_references, plan_notes, references, required_resources, resource_recovery
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import verification_status
@@ -1306,7 +1306,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     it forward. `group` is needs_you | working | done; `tone` drives colour:
     attention (amber) = your move, working (blue), done (green), failed (red).
     `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
-    res = _job_state_core(job, root=root, active_run=active_run, archived=archived, find=find)
+    res = _with_resources(_job_state_core(job, root=root, active_run=active_run, archived=archived, find=find), job, root)
     if root is not None and (res.get("next") or {}).get("action") in STARTS_HERE and (away := resource_recovery.elsewhere(job, root)):
         # Starting here would only stop again: what its next work needs is on another computer, or can't be read here.
         then = res["next"]
@@ -1401,6 +1401,39 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                 "next": next_step,
             }
     return res
+
+
+# A stop that says nothing about what to do next beyond carrying on, so what is missing decides whether that can help.
+RESOURCE_STOPS = frozenset({"Partially complete", "Stopped", "Prerequisite needed", "Can continue in part", "Nothing was built"})
+
+
+def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | None) -> dict[str, Any]:
+    """`state` with what the job still lacks (`resources`), said apart from why its last run stopped. A job that only adding it can move
+    asks for it; one with independent work left offers that. A finished one says the original request isn't fully met."""
+    status = str(job.get("status") or "")
+    if state.get("group") == "working" or state.get("stopping") or status not in ("human-needed", "planned", "review-needed", "completed"):
+        return state
+    lacks = resource_recovery.standing(job, root)
+    if not lacks:
+        return state
+    if status in ("review-needed", "completed"):
+        lacks["title"] = f"The original request isn't fully met: {lacks['title'].lower()}"
+    if not (state.get("whole_reason") and state.get("work_remaining")):  # next_move's own words already name what is still missing
+        state = {**state, "resources": {k: lacks[k] for k in ("title", "text")}}
+    if status != "human-needed" or state.get("label") not in RESOURCE_STOPS:
+        return state
+    action = (state.get("next") or {}).get("action")
+    if lacks["waits"] and lacks["add"] and action in (None, "resume", "confirm_prerequisite"):
+        saved = "Previous work is saved. " if _has_saved_progress(job) else ""
+        why = state["reason"] if state.get("whole_reason") else f"{saved}Nothing more can be built until what's missing is added."
+        if not state.get("whole_reason") and job.get("last_error") and not job.get("stopped_for_resource"):  # why it stopped is still worth saying
+            why = re.sub(r"\s*(?:Resume|Run a fix)\b[^.]*\.$", "", state["reason"])
+        return {**state, "whole_reason": True, "reason": why, "steps": [], "work_remaining": [],
+                "next": {"action": "add_reference", "label": "Add required reference", "params": {"resource": lacks["add"]}}}
+    if lacks["independent"] and action == "confirm_prerequisite" and not job.get("replan_stop"):  # that plan isn't settled: nothing goes on from it
+        return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "reason": "What doesn't need the missing resources can still be built.",
+                "next": {"action": "resume", "label": "Resume"}}
+    return state
 
 
 def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
@@ -1587,13 +1620,15 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             extra_blocker["missing_tools"] = blocker.get("missing_tools") if isinstance(blocker.get("missing_tools"), list) and blocker.get("missing_tools") else [tool_info]
         return {**blocked, "steps": blockers.steps(blocker, root or Path(".")), "sign_in": sign_in, "blocker_kind": blocker.get("kind"), **extra_blocker}
     verification = job.get("verification") or {}
-    if (status == "human-needed" and not active_run and not job.get("architectural_findings") and not job.get("human_clarification_question")
+    if (status in ("human-needed", "planned") and not active_run and not job.get("architectural_findings") and not job.get("human_clarification_question")
             and not job.get("replan_stop") and not _verification_requires_human(verification)
-            and (move := resource_recovery.next_move(job, root))):  # something added since it stopped opens a way on
+            and (move := resource_recovery.next_move(job, root))  # something added since it stopped opens a way on
+            and (status == "human-needed" or move["action"] == "revise")):  # a plan not started yet is only ever made again, never begun
         shown = state("needs_you", "attention", move["label"], move["reason"], move["action"], move["button"], params=move.get("params"))
         if not move["action"]:
             from orchestrator import blockers
-            shown["next"] = blockers.prerequisite_action(blockers.unresolved_external_prerequisites(job, root)[0])
+            asked = blockers.unresolved_external_prerequisites(job, root)
+            shown["next"] = blockers.prerequisite_action(asked[0]) if asked else None  # else the status card asks for the next one (_with_resources)
         return {**shown, "whole_reason": True, **({"work_remaining": move["remaining"]} if move["remaining"] else {})}
     if status == "human-needed" and job.get("architectural_findings"):  # the review found the approach wrong (oversight slice 4)
         return state("needs_you", "attention", "Approach needs re-planning",
@@ -3734,13 +3769,20 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     if running and (ref or links):
         raise UIError("This job is running right now. You can add files, links and text to it; "
                       + ("change or remove a reference" if ref else "add things from connected apps") + " once it stops.", HTTPStatus.CONFLICT)
+    needed = _text(body, "resource", limit=100)  # one of the job's required resources: what is being added for it, or the person's word on it
+    if needed and not ref and body.get("settle"):
+        return _settle_resource(root, path, job_id, needed, str(body["settle"]), running=running)
     sources = reference_sources(root, body) if not remove else []
+    if needed and not any(n["id"] == needed for n in required_resources.everything(read_json_file(path))):
+        raise UIError("This job doesn't ask for that any more. Reload the page.", HTTPStatus.NOT_FOUND)
     if ref and len(sources) > 1:
         raise UIError("Replace a reference with one thing.")
     if not ref and not sources and not links:
         raise UIError("Choose a file, a document or a link, or paste some text.")
+    if needed and not ref:
+        sources = [{**s, "supplies": [needed]} for s in sources]
     if links:  # fetched from the app first: the job's record isn't held while that happens
-        attach_links_to_job(root, job_id, links, description)
+        attach_links_to_job(root, job_id, links, description, supplies=[needed] if needed else [])
     added, held = 0, []
 
     def change(job: dict[str, Any]) -> None:
@@ -3761,14 +3803,32 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     if not ref:
         missing = next((p["summary"] for p in blockers.unresolved_external_prerequisites(job, root)), "")
         move = None if running else resource_recovery.next_move(job, root)
-        message = "This job already has that." if not (added or links) else f"Added. {move['reason']}" if move and job.get("status") == "human-needed" \
-            else references.when_used(job, running=running, missing=missing)
+        message = "This job already has that." if not (added or links or needed) else f"Added. {move['reason']}" if move and job.get("status") in ("human-needed", "planned") \
+            else references.when_used(job, running=running, missing="" if needed else missing)
         if body.get("share") and sources:
-            references.update_project(runtime, lambda saved: references.add(saved, sources, description) and None)
+            shared = [{k: v for k, v in s.items() if k != "supplies"} for s in sources]  # what it answers is this job's own
+            references.update_project(runtime, lambda saved: references.add(saved, shared, description) and None)
             message += " It's saved for the project's other jobs too."
             if links:
                 message += " Items from connected apps stay with this job."
     return {"references": job_references(root, job, job_id), "message": message}
+
+
+def _settle_resource(root: Path, path: Path, job_id: str, rid: str, how: str, *, running: bool) -> dict[str, Any]:
+    """The person says a required resource is there now, or isn't needed. It proves nothing and starts nothing."""
+    if running:
+        raise UIError("This job is running right now. Change what it needs once it stops.", HTTPStatus.CONFLICT)
+    settled = False
+
+    def change(job: dict[str, Any]) -> None:
+        nonlocal settled
+        settled = required_resources.settle(job, rid, how)
+
+    job = update_job_file(path, change)
+    if not settled:
+        raise UIError("That can't be changed here any more. Reload the page.", HTTPStatus.CONFLICT)
+    return {"references": job_references(root, job, job_id), "message": "Noted. Nothing runs until you say so." if how == "done"
+            else "Noted. This job no longer asks for it."}
 
 
 def job_image(root: Path, rel: str) -> Path | None:
@@ -4451,7 +4511,8 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
         "project_reference_count": len(references.of_project(runtime_dir(root))),
-        "references": [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)],  # its files are on that computer
+        "references": (attached := [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)]),  # its files are on that computer
+        "required_resources": required_resources.for_page(job, attached, root),
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,
         "changes": job_changes(root, job),
@@ -8299,7 +8360,8 @@ def jira_child_bug(root: Path, parent_path: Path, index: int, child_path: Path) 
         update_job_file(child_path, lambda job: {**job, "jira_link_error": str(exc)[:300]})
 
 
-def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]], description: str = "") -> list[dict[str, str]]:
+def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]], description: str = "",
+                        supplies: list[str] | None = None) -> list[dict[str, str]]:
     """Add connected-app context to an existing job: written under its references, and recorded on it."""
     path = resolve_job_path(root, job_id)
     try:
@@ -8312,7 +8374,8 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]], de
     added_links = {}
     now = datetime.now().isoformat()
     for ctx in contexts:
-        of_item = {"provider": ctx.item.provider, "ref": ctx.item.ref, "added_at": now, **({"description": description} if description else {})}
+        of_item = {"provider": ctx.item.provider, "ref": ctx.item.ref, "added_at": now, **({"description": description} if description else {}),
+                   **({"supplies": supplies} if supplies else {})}
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{ctx.item.provider}-{ctx.item.ref}").strip("-")[:80]
         md = refs_dir / f"{slug}.md"
         md.write_text(ctx.markdown + "\n", encoding="utf-8")

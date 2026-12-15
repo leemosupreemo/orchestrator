@@ -141,6 +141,34 @@ class WorkerRunTests(unittest.TestCase):
         self.assertEqual((saved['completed_task_indices'], saved['status']), ([1], 'human-needed'))
         self.assertIn('which is on Another Mac', saved['last_error'])
 
+    def test_a_task_waiting_for_something_missing_is_left_and_the_job_is_not_called_finished(self):
+        def task(n, **more):
+            return {'title': f'Task {n}', 'description': 'd', 'acceptance_criteria': ['x'], 'likely_files': ['one.py'], 'complexity': 'small', **more}
+        job = {'type': 'feature-plan', 'approved': True, 'required_resources': [{'id': 'N-1', 'name': 'Game folder', 'kind': 'folder'}],
+               'plan': {'tasks': [task(1), task(2, resources=['N-1'])]}}
+        with self.pipeline(job) as (path, calls), patch.object(worker, 'task_validation', return_value=('passed', '')), patch.object(worker, 'placement_mode_for', return_value='off'), \
+                patch.object(worker, 'needs_project_tests', return_value=False), patch.object(worker, 'checkpoint_task'), \
+                patch.object(worker, 'supervise_code_health', return_value=False), patch.object(worker, 'check_task_growth', return_value=None), \
+                patch('orchestrator.rabbit_hole.check_workspace_scope_runaway', return_value={}):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual(calls['run_builder'].call_count, 1)  # the two small tasks share a file, and still aren't built together
+            self.assertEqual((saved['status'], saved['completed_task_indices'], saved['stopped_for_resource']), ('human-needed', [0], True))
+            self.assertIn('Task 2 can\'t be built yet. Still missing: Game folder', saved['last_error'])
+
+    def test_what_a_builder_lacked_is_recorded_and_its_task_waits_for_it(self):
+        task = {'title': 'Task', 'description': 'd', 'acceptance_criteria': ['x'], 'likely_files': ['one.py']}
+        said = {'summary': 's', 'stopped_because': 'No spawn data', 'missing_resources': [{'name': 'NPC spawn data', 'why': 'Places NPCs', 'kind': 'file'}]}
+        with self.pipeline({'type': 'feature-plan', 'approved': True, 'plan': {'tasks': [task]}}, results=[(True, True, Path('summary'), said)] * 9) as (path, _calls), \
+                patch.object(worker, 'placement_mode_for', return_value='off'), \
+                patch.object(worker, 'needs_project_tests', return_value=False), patch.object(worker, 'checkpoint_task'), \
+                patch.object(worker, 'supervise_code_health', return_value=False), patch.object(worker, 'check_task_growth', return_value=None), \
+                patch('orchestrator.rabbit_hole.check_workspace_scope_runaway', return_value={}):
+            worker.execute_job(path)
+            saved = worker.read_json(path)
+            self.assertEqual([(n['name'], n['found_by']) for n in saved['required_resources']], [('NPC spawn data', 'build')])
+            self.assertEqual(saved['plan']['tasks'][0]['resources'], [saved['required_resources'][0]['id']])
+
     def test_completed_feature_tasks_do_not_require_a_builder_result(self):
         task = {'title': 'Finished', 'description': 'done', 'acceptance_criteria': [], 'likely_files': []}
         with self.pipeline({'type': 'feature-plan', 'approved': True, 'plan': {'tasks': [task]}, 'completed_task_indices': [0]}) as (path, calls):

@@ -33,7 +33,7 @@ class NextMoveTests(ServerTestCase):
 
     def test_what_was_added_answers_only_what_it_is_for(self):
         record = job(TEXTURES, NPCS)
-        self.assertEqual(self.state(record)["next"]["action"], "confirm_prerequisite")
+        self.assertEqual(self.state(record)["next"]["action"], "add_reference")
         references.add(record, [CLIENT])
         self.assertEqual([p["id"] for p in blockers.unresolved_external_prerequisites(record)], ["P-NPC"])
         shown = self.state(record)

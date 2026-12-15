@@ -5,13 +5,14 @@ reads the plan, the runs and the job's unresolved external prerequisites, and a 
 way; it is not skipped or dropped, and the job stays unfinished until every requirement is met.
 
 A task's requirements are the ones it is assigned (living_spec.task_requirement_ids). A prerequisite blocks the requirements its
-review finding names (blockers.unresolved_external_prerequisites), and so the tasks assigned them.
+review finding names (blockers.unresolved_external_prerequisites), and so the tasks assigned them. A task also waits for the missing
+things it names itself (`resources`, required_resources).
 """
 from __future__ import annotations
 
 from typing import Any
 
-from orchestrator import job_runs, living_spec
+from orchestrator import job_runs, living_spec, required_resources
 
 COMPLETE, RUNNING, QUEUED, READY = "complete", "running", "queued", "ready"
 WAITING_TASK, WAITING_PREREQUISITE = "waiting_task", "waiting_prerequisite"
@@ -66,6 +67,7 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
     } if job.get("status") == "executing" else {}
     graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job))
     blocked_by = [(p, {str(x) for x in (p.get("requirement_ids") or [])}) for p in (prerequisites or []) if p.get("requirement_ids")]
+    lacking = required_resources.task_waits(job)
 
     entries: list[dict[str, Any]] = []
     for i, task in enumerate(tasks):
@@ -79,6 +81,8 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
             entry["state"] = live[task_id]
         else:
             held = [p for p, ids in blocked_by if ids & set(reqs)]
+            named = [lacking[str(r)] for r in (task.get("resources") or [] if isinstance(task, dict) else []) if str(r) in lacking]
+            held += [{"id": n["id"], "summary": n["name"]} for n in named if not set(n.get("findings") or []) & {p.get("id") for p in held}]
             waits = sorted(d for d in graph[i] if d != i and d not in done)
             if held:
                 entry.update(state=WAITING_PREREQUISITE, waiting_on=[str(p.get("summary") or p.get("id")) for p in held],

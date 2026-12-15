@@ -112,12 +112,23 @@ Home's **Blocked** card shows it once with every job it holds up.
 A file, folder or piece of evidence nobody can fetch by itself is supplied by adding a reference. `resource_recovery.py` decides what
 that changes, for the job page, Home and the worker alike. Unlike a cleared blocker it never resumes the job: the person presses the button.
 
-- **What it answers** is marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
+- **What is missing** is one list on the job, `required_resources` (`required_resources.py`). Planning names each thing, a builder that
+  stopped says what it lacked (`missing_resources`), and a review's `external_prerequisite` findings join it. An entry has a lasting id and
+  outlives new plans, failed runs and later reviews, until it is supplied, waived with everything it was for, proven without, or settled by
+  the person (**It's there now**, **Not needed**). A finding still holds completion up by itself and is confirmed, not dismissed. For a job
+  that needs you and whose plan is older than the list, plain "No … is available" assumptions are read as entries, but not recorded.
+  The status card (`standing`), References (`for_page`), the tasks and Verification all read this list.
+- **Tasks** name what they can't be built without (`resources`). The worker passes those over, and tasks that depend on them or share
+  their files, builds the rest, then stops and says what is missing. It never offers such a job for review as finished.
+- **Added for one of them** (from References, or the status card's button), a reference carries that entry's id in `supplies`, so nothing is
+  matched by words.
+- **What it answers** is otherwise marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
   note. A review finding of kind `external_prerequisite` gets `supplied_by`, and stops holding the job up while that reference stays on it
   (`blockers.unresolved_external_prerequisites`). A plan assumption that something wasn't available is kept on the reference as
   `plan_lacked` until the plan is made again. Sign-ins and accounts are never matched, and words two missing things share decide nothing.
   With no match, **Confirm prerequisite** stays. None of this counts as proof: completion still needs its evidence.
-- **The way on** (`next_move`): **Update plan**; **Resume work** when nothing else is missing, or when some tasks don't need what is;
+- **The way on**: **Add required reference** when nothing can go on without it, **Resume** when something can. Once it is added
+  (`next_move`): **Update plan** when the plan was made around its absence; **Resume work** when nothing else is missing, or when some tasks don't need what is;
   **Check again** when everything is built. What is still missing is named.
 - **Another computer** (`elsewhere`): when the next work needs a file or folder only another computer has, the button that would have
   started it here is **Continue on** that computer, which hands the job over as it is now.

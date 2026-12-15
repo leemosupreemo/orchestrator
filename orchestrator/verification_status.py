@@ -116,7 +116,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
               now: float | None = None, failing_tests: list[str] | None = None) -> dict[str, Any] | None:
     """The summary for `job`, or None when there is nothing to say yet (still being planned or built). `state` is one of
     verified, checking, failed, incomplete, blocked, outdated, pending (it stopped with work left) or decision."""
-    from orchestrator import acceptance, blockers, job_parts, requirement_status
+    from orchestrator import acceptance, blockers, job_parts, required_resources, requirement_status
     status = str(job.get("status") or "")
     if status in QUIET:
         return None
@@ -142,11 +142,13 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action, "requirements": requirements,
                 "outcomes": outcomes, "limitations": _limitations(job) if state == COMPLETE else [],
                 "retry_helps": _retry_helps(job, state, action, gaps),
+                "lacking": [{"name": n["name"], "why": n.get("why") or ""} for n in lacking],
                 "automatic": automatic, "counts": counts, "details": details,
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
                 "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
 
     prerequisites = blockers.unresolved_external_prerequisites(job, root)
+    lacking = required_resources.still_open(job, root)  # passing says nothing about what was asked for and couldn't be done
     requirements = requirement_status.rows(job, find=find, head=head, prerequisites=prerequisites)
     outcomes = requirement_status.outcomes(job, requirements)
     waived = sum(o["waived"] for o in outcomes)  # accepted without proof, so never left out of "passed"
@@ -186,6 +188,11 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
     untouched = not checks and not job.get("review_outcome") and not _tested(job) if check is None else check["state"] == "none"
     if unbuilt and untouched:  # it stopped, or waits for its parts, before anything could be verified
         return {**result(PENDING, WHEN_BUILT), "details": []}  # the gaps say what isn't proven, which is everything: not news
+    unproven = [r for r in requirements if r["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)]
+    if lacking and unproven and all(r["status"] == requirement_status.BLOCKED for r in unproven):  # checking again would find the same
+        add = next((n["id"] for n in lacking if n["kind"] in required_resources.ADDABLE), "")
+        return result(BLOCKED, f"{_plural(len(unproven), 'requirement')} can't be proven yet. Something only you can provide is missing.", "",
+                      action={"action": "add_reference", "label": "Add required reference", "params": {"resource": add}} if add else None)
     state, why, next_step = _explain(gaps, sum(1 for o in outcomes if o["status"] not in (requirement_status.VERIFIED, requirement_status.WAIVED)))
     if state == FAILED and (names := [str(n) for n in failing_tests or [] if n]):
         why = f"{_plural(len(names), 'test')} failed: {', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''}."

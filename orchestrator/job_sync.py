@@ -50,6 +50,7 @@ EXTRA_JOB_FIELDS = (
     "linked_issues", "jira", "linked_logs", "context_files",
     # what a job's outcome is worked out from (job_parts): parts, their evidence, and the person's decisions about them
     "subtask_job_ids", "replaces", "part_key", "outcome_base", "outcome_verification", "review_outcome", "completed_at",
+    "required_resources",  # what only the person can provide, and what supplied it
     "waived", "parts_set_aside", "unplaced_parts", "merge_confirmed", "intake",
     "delivered_commit",  # what a finished job delivered, for the combined check of its feature (integration_check)
     # related work that isn't part of the job (job_lineage.RELATIONS)

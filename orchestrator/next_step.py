@@ -26,10 +26,11 @@ def decide(state: dict[str, Any], verification: dict[str, Any] | None) -> dict[s
         return state
     action = verification.get("action")
     finishing = state["next"]["action"] in FINISH  # the gate would refuse to finish it: say what is missing instead
-    checking = bool(action) and action["action"] == verification_status.RETRY["action"] and not _unbuilt(verification)
+    asking = bool(action) and action["action"] == "add_reference"
+    checking = bool(action) and (asking or action["action"] == verification_status.RETRY["action"]) and not _unbuilt(verification)
     if not finishing and not checking:
         return state
-    said = [verification["why"], verification["next"]] if finishing else ["Everything is built.", verification["why"], "Nothing is built again."]
+    said = [verification["why"], verification["next"]] if finishing else ["Everything is built.", verification["why"], "" if asking else "Nothing is built again."]
     label = "Work isn't finished" if verification["state"] == verification_status.PENDING else verification["headline"]
     return {**state, "label": label, "tone": "failed" if verification["state"] == verification_status.FAILED else "attention",
             "reason": " ".join(p if p.endswith((".", "!", "?", "…")) else f"{p}." for p in said if p), "next": action}
