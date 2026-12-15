@@ -164,7 +164,7 @@ class BeforeThereIsAnythingToJudgeTests(unittest.TestCase):
 
     def test_a_test_command_that_ran_nothing_is_not_called_a_failure(self):
         found = verification_status.summarize(job(test_status="failed", _test_execution={"empty_tests": True}))
-        self.assertEqual((found["state"], found["why"]), ("incomplete", "The test command ran, but no tests were executed."))
+        self.assertEqual((found["state"], found["why"]), ("incomplete", "The test command ran, but it executed zero tests."))
         failed = verification_status.summarize(job(test_status="failed"), failing_tests=["Gate.test_symlink"])
         self.assertEqual((failed["state"], failed["why"]), ("failed", "1 test failed: Gate.test_symlink."))
 

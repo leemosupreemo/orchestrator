@@ -441,7 +441,7 @@ def missing_completion_evidence(
         return [f"Verification is stale ({why_stale})."]
 
     if (job.get("_test_execution") or {}).get("empty_tests"):
-        return ["The test command ran, but no tests were executed."]
+        return ["The test command ran, but it executed zero tests."]
     if str(job.get("test_status") or "").lower() == "failed":
         return ["Required tests failed."]
     tv = job.get("test_validation") if isinstance(job.get("test_validation"), dict) else None

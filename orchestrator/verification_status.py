@@ -81,7 +81,7 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
     low = first.lower()
     if low.startswith("the engineering quality check"):  # quality_gate.hold_reason already says it for a person
         return (INCOMPLETE, first, "Retry verification.")
-    if "no tests were executed" in low:  # nothing was shown to be wrong, or right
+    if "executed zero tests" in low:  # nothing was shown to be wrong, or right
         return (INCOMPLETE, first, "Fix the test command or add the missing tests, then verification runs again.")
     if "test cases do not account" in low or "regression test case" in low:
         return (INCOMPLETE, "Some requirements have no test case that proves them.", "Add the missing test cases (Edit plan), then retry.")
@@ -105,7 +105,7 @@ def _retry_helps(job: dict[str, Any], state: str, action: dict[str, Any] | None,
     """Whether checking again can settle the unverified requirements: True when that is what is offered, False when something has
     to change first, None when neither can be said."""
     if state == FAILED or str(job.get("test_status") or "").lower() == "failed" or (gaps and (
-            "test cases do not account" in gaps[0].lower() or "no tests were executed" in gaps[0])):
+            "test cases do not account" in gaps[0].lower() or "executed zero tests" in gaps[0])):
         return False
     return True if action and action["label"] == RETRY["label"] else None
 
@@ -199,7 +199,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         action = final_retry
         if check.get("recoverable"):
             next_step = "Orchestrator already tried again by itself. Retry verification."
-    elif state == FAILED or (check is None and "no tests were executed" in gaps[0]):  # checking again would run nothing again
+    elif state == FAILED or (check is None and "executed zero tests" in gaps[0]):  # checking again would run nothing again
         action = {"action": "debug", "label": "Fix issues"}
     elif state in (INCOMPLETE, OUTDATED) and check is None:
         action = RETRY  # a single job: check it again without building anything
