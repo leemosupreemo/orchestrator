@@ -45,7 +45,7 @@ class RefusedWhileAnotherRunControlsTests(Base):
     def test_every_job_action_that_changes_a_job_is_refused_and_leaves_it_untouched(self):
         for action in sorted(job_actions.CONTROLLED_ACTIONS):
             argv = {"quality-accept": ["--reason", "r"], "revise": ["--change", "c", "--where", "w", "--done-when", "d"],
-                    "refine": ["--feedback", "f"], "answer": ["--answer", "a"]}.get(action, [])
+                    "refine": ["--feedback", "f"], "answer": ["--answer", "a"], "check-resource": ["--id", "N-1"]}.get(action, [])
             with self.subTest(action=action), mock.patch.object(job_actions, "read_json", side_effect=AssertionError("read the job")):
                 code, out = self.run_quietly(job_actions.main, [action, str(self.path), *argv])
             self.assertEqual(code, 2, (action, out))

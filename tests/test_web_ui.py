@@ -3628,6 +3628,10 @@ class ActionTests(unittest.TestCase):
             if key == "package_update":
                 (self.root / "package.json").write_text(json.dumps({"dependencies": {"left-pad": "^1.3.0"}}))
                 chosen = {"ecosystem": "npm", "name": "left-pad", "manifest": "package.json"}
+            if key == "check_resource":  # it looks only for something the job asks for
+                path = self.root / ".orchestrator" / "jobs" / "20260922-bug-1.json"
+                path.write_text(json.dumps({**json.loads(path.read_text()), "required_resources": [{"id": "N-1", "name": "Client folder", "kind": "folder"}]}))
+                chosen = {**params, "id": "N-1"}
             argv = action.build(chosen, self.root)
             if key == "stash_checkout":
                 self.assertEqual(argv[:2], ["sh", "-c"], key)
