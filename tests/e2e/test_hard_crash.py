@@ -160,6 +160,12 @@ class ControllerKilledDuringAWaveTests(unittest.TestCase):
         self.assertIn("controller", self.after)  # nothing was left to clean it up
         self.assertIsNone(controller_lease.blocking_holder(self.after))
 
+    def test_what_the_crash_left_behind_is_recognised_as_cut_off_and_a_finished_job_is_not(self):
+        from orchestrator import job_repair
+        later = time.time() + job_repair.SETTLED_AFTER
+        self.assertEqual(job_repair.due(self.after, now=later)["kind"], "interrupted")
+        self.assertIsNone(job_repair.due(self.final, now=later))
+
     def test_resuming_builds_every_unfinished_task_again_once_in_a_fresh_checkout_and_finishes_the_job(self):
         self.assertEqual(self.final["status"], "review-needed", tail(self.again))
         self.assertEqual(sorted(self.final["completed_task_indices"]), [0, 1, 2])

@@ -1,6 +1,6 @@
 # One next step: job clarity and recovery
 
-Status: steps 1 to 3 built; step 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
+Status: built. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
 
 ## Problem
 
@@ -112,12 +112,22 @@ Each step ships on its own and leaves the app consistent.
 
 ### 4. Repair before asking
 
-- Repairs run in the background loop and just before a launch, under the job's lease. Opening a page never changes a job.
-- Known cases, each with one repair: a "running" job whose process is gone; a blocker that has cleared; tasks already done in an
-  earlier run; a plan with work left and no task able to run (one re-plan within `correction_budget`, requirements unchanged).
-- Both computers marked "moved to the other" is not repaired automatically: neither can tell alone which copy is newer, and a wrong
-  guess runs the job twice. The hand-off fix prevents it; if it is seen, ask which computer should have the job.
-- A repair can run twice safely, records what it did on the job, and never deletes work. If it fails, ask the person for one thing.
+- Built (`job_repair.py`, `tests/test_job_repair.py`). The notifier loop claims a repair on the job file, then starts the run, which
+  takes the job's lease like any other. Opening a page never changes a job.
+
+| Cause | Repair |
+| --- | --- |
+| The run was cut off (computer restarted, process killed) | Picked up where it stopped, once; again only after more tasks were finished |
+| Tasks wait on each other, or on one that isn't there | One corrective re-plan within `correction_budget`, requirements unchanged |
+| A blocker that has cleared | Resumed, at most once an hour (`resume_cleared_jobs`, already there) |
+| Tasks finished in an earlier run | Recognised when a run starts (`job_reconcile`, already there) |
+
+- A run gives its lease up however it ends, unless it is cut off. So a lease left by a dead process on this computer, silent for 2
+  minutes to 24 hours, is the evidence. A stopped, moved, older or unexplained job waits for the person.
+- What was done is kept on the job (`repairs`) and shared with the other computer, so neither tries it twice.
+- The job page offers Fix plan for a plan that can't be scheduled. It offered Resume, which stopped at the same place.
+- Not built: asking which computer should have a job that both marked "moved to the other". The hand-off fix prevents that state, and
+  one computer can't see it alone. A cut-off fix attempt ("debugging") also still waits for Run fix.
 
 ## Done when
 

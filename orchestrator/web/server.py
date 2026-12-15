@@ -1735,6 +1735,11 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             else:
                 reason = f"The {asker} needs an answer to continue."
             return state("needs_you", "attention", "Question for you", reason, "answer", "Answer")
+        from orchestrator import job_repair
+        if problems := job_repair.schedule_problems(job):  # resuming would stop at the same place: the plan is what needs fixing
+            return state("needs_you", "attention", "Plan can't be scheduled",
+                         f"{' '.join(problems[:3])} Fix plan corrects the order and keeps your requirements and finished work.",
+                         "revise", "Fix plan", params=job_repair.schedule_correction(problems))
         error = str(job.get("last_error") or "").strip()
         if error:
             if re.search(r"out of usage|out of requests|usage limit|rate limit|quota exceeded|ran out of usage", error, re.I):
@@ -1921,7 +1926,9 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
         saved_prefix = "Previous work is saved. " if _has_saved_progress(job) else ""
         if error:
             return state("needs_you", "failed", "Needs attention", f"{saved_prefix}Stopped with an error: {error}. Resume picks up from where it left off.", "resume", "Resume")
-        return state("needs_you", "attention", "Interrupted", f"{saved_prefix}The worker stopped unexpectedly before finishing{progress}; cause is unknown. Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
+        from orchestrator import job_repair
+        again = " Orchestrator already started it again once by itself, and it stopped at the same point." if job_repair.already_restarted(job) else ""
+        return state("needs_you", "attention", "Interrupted", f"{saved_prefix}The worker stopped unexpectedly before finishing{progress}; cause is unknown.{again} Resume picks up from where it left off.", "resume", "Resume")  # the page says where Resume picks up
     if status == "decomposed":  # split into parts: it coordinates them and never builds itself
         return state("working", "working", "In progress", "Its parts are being planned and built.")
     if status in {"executing", "running", "in-progress"}:
@@ -1946,6 +1953,20 @@ def jobs_at_once(root: Path) -> int:
     from orchestrator import parallel_jobs
     machines = read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines")
     return parallel_jobs.limit(machines if isinstance(machines, list) else [])
+
+
+def _start_unattended(server: Any, root: Path, job_id: str, path: Path, job: dict[str, Any], action: str | None = None,
+                      params: dict[str, Any] | None = None) -> None:
+    """Start the run that carries `job` on with nobody asking: `action`, else the stage it stopped in."""
+    if action is None:
+        action, params = _resolve_interrupted_resume(job)
+        if action not in ACTIONS or action == "answer":
+            action, params = "resume", None
+    title = job_summary(path, job)["title"]
+    session = server.sessions.start(action, f"{ACTIONS[action].title} · {title}", ACTIONS[action].build({"job": job_id, **(params or {})}, root),
+                                    root, server.child_env(), runtime_dir(root) / "logs" / "ui")
+    session.job_id, session.job_title = job_id, title
+    session.action_params = dict(params) if isinstance(params, dict) and params else None
 
 
 def blocked_jobs(root: Path) -> list[tuple[str, Path, dict[str, Any]]]:
@@ -9260,6 +9281,11 @@ class UIServer(LocalHTTPServer):
                 except Exception as exc:
                     print(f"  Blocked jobs: {exc}", flush=True)
                 try:
+                    if self.root is not None:
+                        self.repair_jobs(self.root)  # runs that were cut off, plans that can't be scheduled
+                except Exception as exc:
+                    print(f"  Repairs: {exc}", flush=True)
+                try:
                     self.decisions_tick()  # what the jobs asked and were answered becomes the product's decisions
                 except Exception as exc:
                     print(f"  Decisions: {exc}", flush=True)
@@ -9508,18 +9534,46 @@ class UIServer(LocalHTTPServer):
                 continue
             if not claimed:
                 continue
-            title = job_summary(path, job)["title"]
-            resume_action, resume_params = _resolve_interrupted_resume(job)
-            if resume_action not in ACTIONS or resume_action == "answer":
-                resume_action, resume_params = "resume", None
-            action_params = {"job": job_id, **(resume_params or {})}
-            session = self.sessions.start(resume_action, f"{ACTIONS[resume_action].title} · {title}", ACTIONS[resume_action].build(action_params, root),
-                                          root, self.child_env(), runtime_dir(root) / "logs" / "ui")
-            session.job_id, session.job_title = job_id, title
-            session.action_params = dict(resume_params) if isinstance(resume_params, dict) and resume_params else None
+            _start_unattended(self, root, job_id, path, job)
             self.audit.record("blocked_job_resumed", "Orchestrator", ip="server", job=job_id, blocker=blocker.get("kind"))
             resumed.append(job_id)
         return resumed
+
+    def repair_jobs(self, root: Path) -> list[str]:
+        """Puts right what needs no decision (job_repair), each once per standstill. The repair is claimed on the job file before
+        its run starts, so a second look, or a run that can't start, never tries it twice. Runs from the notifier loop only."""
+        from orchestrator import job_repair
+        from orchestrator.scripts import model_router
+        folder, repaired = jobs_dir(root), []
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            job, job_id = read_json_file(path), path.stem
+            if not job_repair.due(job, job_id=job_id) or job_id in self.sessions.running_job_ids() \
+                    or (str(root), job_id) in self._publishing_jobs or assigned_ssh_machine(root, job) \
+                    or not model_router.local_machine_permitted(root, job):
+                continue
+            claimed: dict[str, Any] = {}
+
+            def claim(current: dict[str, Any]) -> None:
+                if repair := job_repair.due(current, job_id=job_id):  # judged again under the file's lock
+                    job_repair.record(current, repair)
+                    claimed.update(repair)
+
+            try:
+                job = update_job_file(path, claim)
+            except UIError as exc:
+                if exc.status != HTTPStatus.NOT_FOUND:
+                    raise
+                continue
+            if not claimed:
+                continue
+            self.audit.record("job_repaired", "Orchestrator", ip="server", job=job_id, repair=claimed["kind"])
+            try:
+                _start_unattended(self, root, job_id, path, job, claimed.get("action"), claimed.get("params"))
+            except Exception as exc:  # one job that can't be started mustn't keep the others waiting; its page still has the button
+                print(f"  Repairs: couldn't start {job_id}: {exc}", flush=True)
+                continue
+            repaired.append(job_id)
+        return repaired
 
     def notify_once(self, tracker: "notifier.Tracker", jobs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         root = self.root

@@ -52,6 +52,7 @@ CASES = {
     "question": job(human_clarification_question="Which?", clarification_asker="builder"),
     "ai stopped": job(human_clarification_question="Permission denied: cannot write to the project folder.", clarification_asker="builder"),
     "usage": job(done=OPEN, last_error="usage limit reached"),
+    "circular plan": job(done=[], plan={"tasks": [{"title": "A", "depends_on": ["T2"]}, {"title": "B", "depends_on": ["T1"]}]}),
     "nothing built": job(done=[], build_no_changes=True),
     "missing evidence": job(review_outcome={"missing_evidence": True}), "unreadable": job(review_outcome={"unreadable_review": True}),
     "tests unchecked": job(**DIGESTS, test_validation={"kind": "environment"}),
