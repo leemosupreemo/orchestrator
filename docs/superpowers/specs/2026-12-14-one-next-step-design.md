@@ -1,0 +1,132 @@
+# One next step: job clarity and recovery
+
+Status: proposed, not started. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
+
+## Problem
+
+A partially complete job shows run mechanics (ownership events, model errors, scheduler messages) instead of saying what is left
+and what to do. The guiding rule: people manage their product and its requirements; Orchestrator manages runs, models, retries and
+checks.
+
+## Already fixed (not part of this plan)
+
+- A job whose dropped follow-ups held none of its requirements is a single job again.
+- A check across parts is neither offered nor started when it has nothing to check.
+- A colour-coded provider error is read correctly, so a usage limit waits and resumes by itself.
+- Job status no longer pastes raw model output; an old run's page no longer repeats the job's error.
+
+## Where things stand
+
+At least seven places each decide what to offer, so one job can show different buttons:
+
+| Decides | Used by |
+| --- | --- |
+| `job_state` (`web/server.py` `_job_state_core`) → `state.next` | job header, Home, run page (`runRecovery`) |
+| `verification_status.summarize().action` | Verification card |
+| `recovery_policy.build_recovery_policy().primary_action` | "Needs attention" card |
+| `partsSectionHtml` (`web/static/app.js`) | Parts card |
+| the `fvBtn` block in `pages.job` (`web/static/app.js`), a copy of the Parts card's rule | final verification on the job page |
+| `run_result.py` → `result["next"]` | a finished run's result |
+| `blocker_fix.diagnose` | `job_state`, when the AI stopped on a blocker |
+
+The More menu and `job_runs.stale_recovery` also apply rules of their own.
+
+`recovery_policy` was meant to be the single one, but it only feeds one card. Further gaps:
+
+- 7 of its 8 actions have no handler (`locate_sources`, `connect_account`, `resume_on_computer`, `provide_evidence`,
+  `review_decision`, `review_scope_change`, `recover`). Six can appear and only fail; `resume_on_computer` never appears, because
+  the server never passes the policy its list of computers.
+- It calls `verification_status.summarize` without `find`, so it judges a job of parts as a single job.
+- It classifies blockers by words in their text ("missing" means source files, "auth" means an account).
+- Requirement status is counted two ways: `acceptance.canonical_completion_state` (single jobs) and `job_parts.fulfilment` (jobs
+  of parts). `outcome_verification` is a list in the first and a record in the second.
+- `job_reconcile.reconcile` repairs stale state only when the worker starts, not when the page finds nothing to offer.
+
+## Steps
+
+Each step ships on its own and leaves the app consistent.
+
+### 1. No button that does nothing
+
+- Point an action at a flow that exists, and pass what that flow needs (the card sends only the job id today):
+  `connect_account` → `ai_connect` with its provider, `recover` → `resume`, `review_scope_change` → the re-plan decision,
+  `review_decision` → `answer` only when the job has a recorded question.
+- Where no flow exists (`locate_sources`, `provide_evidence`, a decision with no question, an account that isn't an AI tool), say
+  what is needed and offer no button. Remove `resume_on_computer` until the server supplies the computers.
+- Test: every action the policy can return is a server action or a page dialog.
+
+### 2. Say what is left, per requirement
+
+- One function returns a row per requirement, for single jobs and jobs of parts alike:
+
+| Status | Meaning |
+| --- | --- |
+| Verified | Its acceptance check passed on the current code |
+| Unverified | Built, not yet proven |
+| Failed | A check ran and failed |
+| Blocked | Something it needs is unavailable |
+| Not implemented | Work remains |
+| Waived | Set aside on purpose, with a reason |
+
+- A check that never started leaves the requirement Unverified, never Failed.
+- Derived when read; no stored data is migrated. Both shapes of `outcome_verification` are accepted.
+- Job page: a headline, "What remains", the last attempt in one sentence, the one button, and technical details collapsed.
+- Only the job's own requirements count. A product goal the job never took on (working textures in the zone, for a job that
+  corrects the evidence record) is not shown as unfinished work of that job.
+
+### 3. One decision
+
+- `recovery_policy` returns one answer per job: what is left, why it stopped, and at most one primary action.
+- Everything in the table above reads it and stops deciding. `blocker_fix` stays, as an input to it.
+- It covers the whole life of a job, so the table includes the planning and finishing states `job_state` handles today.
+- Home works this out for every job, so it must not run git or read logs per row; measure Home before and after.
+- First matching row wins:
+
+| Condition | What the person gets |
+| --- | --- |
+| A run is going | View the run |
+| The job is on another computer | Open it there |
+| A decision or question is open | Answer it |
+| A plan or design waits for approval | Approve it |
+| A usage limit or other self-clearing blocker | Nothing to press; when it resumes |
+| A missing file, account or device | Exactly what to provide |
+| Requirements remain that no task or part can deliver | Fix the plan |
+| Implementation remains | Resume |
+| A check is available and can make progress | Run that check, naming the requirements |
+| Everything is evidenced | Merge or complete, as now |
+| None of these | Say the state is unclear, show the details, and log it |
+
+- Before switching over, compare old and new answers. This project has only two open jobs, so build a fixture for every state
+  `job_state` can return as well.
+
+### 4. Repair before asking
+
+- Repairs run in the background loop and just before a launch, under the job's lease. Opening a page never changes a job.
+- Known cases, each with one repair: a "running" job whose process is gone; a blocker that has cleared; tasks already done in an
+  earlier run; a plan with work left and no task able to run (one re-plan within `correction_budget`, requirements unchanged).
+- Both computers marked "moved to the other" is not repaired automatically: neither can tell alone which copy is newer, and a wrong
+  guess runs the job twice. The hand-off fix prevents it; if it is seen, ask which computer should have the job.
+- A repair can run twice safely, records what it did on the job, and never deletes work. If it fails, ask the person for one thing.
+
+## Done when
+
+| Requirement | Step |
+| --- | --- |
+| Every partially complete job says exactly what remains | 2 |
+| Every verification button names what it will check | 2, 3 |
+| A check that never ran is not shown as failed | 2 |
+| No run starts when there is no eligible work | 3, 4 |
+| An old run offers no stale action | 3 |
+| Model failures are told apart from requirement failures | 2 |
+| Recoverable planning and scheduling problems fix themselves | 4 |
+| One clear primary action | 1, 3 |
+| Raw errors are hidden by default | 2 |
+| Completion is judged against the job's own scope | 2 |
+| Regression test for the reported failure | done |
+
+## To decide before step 3
+
+- Remove the separate buttons on the Verification, Parts and "Needs attention" cards, leaving the one in the header?
+  Recommended: yes.
+- When only the person can supply something (such as original game files), offer "Waive, with a reason" beside what to provide?
+  Recommended: yes. Waiving is only offered for jobs of parts today, so a single job's completion check must learn to honour it.
