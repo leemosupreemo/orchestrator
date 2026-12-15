@@ -13,7 +13,7 @@ from typing import Any
 
 from common import CONFIG_DIR, ROOT, is_disk_full_error, now_iso, read_json, run, write_json, print_phase
 from model_registry import get_model
-from orchestrator import local_references
+from orchestrator import job_files, local_references
 from orchestrator.run_check import MIN_DISK_GB, equivalent_model_names, model_names_overlap  # noqa: F401
 from probe_machine import load_machines, probe_machine
 from worker_tools import remote_env_prefix, remote_import_check_command
@@ -522,6 +522,14 @@ def sync_code_to_remote(machine: dict[str, Any], local_state: dict[str, Any], re
         return False
 
 
+def send_uploads(job: dict[str, Any], ssh_target: str, remote_repo: str) -> None:
+    """Send the job's uploads with it: they aren't part of the code. One that is there already is left as it is."""
+    paths = [p for p in job_files.uploads(job) if (ROOT / p).is_file()]
+    if paths:
+        subprocess.run(["rsync", "-az", "--ignore-existing", "--from0", "--files-from=-", f"{ROOT}/", f"{ssh_target}:{remote_repo}/"],
+                       input="\0".join(paths), text=True, check=True)
+
+
 def verify_remote_worker_package(machine: dict[str, Any], ssh_target: str) -> bool:
     print(f"      - Checking orchestrator package on {machine['name']}...")
     result = run(
@@ -582,6 +590,7 @@ def dispatch_job(job_path: Path, machine: dict[str, Any], remote_probe: dict[str
     
     print(f"      - Uploading job file {job_basename} to {machine['name']}...")
     run(["scp", str(job_path), f"{ssh_target}:{remote_repo}/{remote_inbox}/"], cwd=ROOT)
+    send_uploads(read_json(job_path), ssh_target, remote_repo)
     
     print(f"      - Triggering remote worker run on {machine['name']}...")
     # Use -t for pseudo-tty to see colored output/real-time logs as they happen

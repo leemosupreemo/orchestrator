@@ -271,7 +271,7 @@ def answer(path: Path, text: str) -> int:
 
 def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
     """Confirm one un-automatable external prerequisite (or re-verify an automatable one) and resume if all are satisfied."""
-    from orchestrator import blockers
+    from orchestrator import blockers, resource_recovery
     job = read_json(path)
     unresolved = blockers.unresolved_external_prerequisites(job, ROOT)
     confirmed = [str(x) for x in (job.get("confirmed_prerequisites") or []) if str(x).strip() and str(x).strip() != "all"]
@@ -290,6 +290,7 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
         if pid and pid not in confirmed:
             confirmed.append(pid)
     job["confirmed_prerequisites"] = confirmed
+    resource_recovery.taken_up(job)
     remaining = blockers.unresolved_external_prerequisites(job, ROOT)
     if remaining:
         write_json(path, job)

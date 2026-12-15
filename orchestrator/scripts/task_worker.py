@@ -29,7 +29,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +218,14 @@ def supervise(root: Path, request: dict) -> None:
                 result_file.unlink(missing_ok=True)
                 if (read(attempt) or {}).get("status") == "cancelled":
                     return
+                from orchestrator import job_files, state_ref
+                if job_files.missing(root, request["task_view"]):
+                    with suppress(state_ref.StateRefError):
+                        state_ref.fetch(root)
+                    job_files.bring(root, request["task_view"], state_ref.fetched(root))
+                    if why := job_files.missing(root, request["task_view"]):
+                        update(attempt, status="unavailable", reason=why)
+                        return
                 update(attempt, status="running")
                 ran_from = time.monotonic()
                 setup_seconds = ran_from - began  # waiting for a copy, switching it to the code, submodules

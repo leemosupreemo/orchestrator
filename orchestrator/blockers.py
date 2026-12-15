@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator import disk_space, job_problem, usage_limits
+from orchestrator import disk_space, job_problem, resource_recovery, usage_limits
 
 AUTO_RESUME_EVERY = 3600  # seconds: one automatic resume per job per hour, per blocker
 LOCK_STALE_AFTER = 10
@@ -240,7 +240,7 @@ def unresolved_external_prerequisites(job: dict[str, Any], root: Path | None = N
             continue
         fid = str(item.get("id") or "").strip()
         summary = str(item.get("summary") or "").strip()
-        if not summary:
+        if not summary or resource_recovery.supplier(job, item):  # a reference added since supplies it: it can be checked again
             continue
         # the requirements it blocks, as stated: by the review (`requirement_ids`) or by id in the finding's own text
         stated = list(dict.fromkeys([*(str(x).strip() for x in (item.get("requirement_ids") or []) if str(x).strip()),

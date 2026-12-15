@@ -174,15 +174,34 @@ def computers(ref: dict[str, Any]) -> list[str]:
     return [str(x.get("computer") or "") for x in locations(ref)]
 
 
+def _named_by(task: Any, refs: list[dict[str, Any]]) -> set[str]:
+    """The ids of the references a task names: by id, or by name in a plan that used names. A name two of them have means both."""
+    from orchestrator.references import ref_id
+    said = {str(n) for n in task["references"] or []} if isinstance(task, dict) and isinstance(task.get("references"), list) else set()
+    return {ref_id(r) for r in refs if ref_id(r) in said or r.get("name") in said}
+
+
 def needed(job: dict[str, Any], task_number: int | None = None) -> list[dict[str, Any]]:
     """The job's local references, or those one task needs: the ones the plan names on it. One no task names is needed by all."""
+    from orchestrator.references import ref_id
     mine = [r for r in job.get("reference_artifacts") or [] if isinstance(r, dict) and is_local(r)]
     tasks = (job.get("plan") or {}).get("tasks") or []
     if task_number is None or not mine:
         return mine
-    said = [{str(n) for n in t.get("references") or []} if isinstance(t, dict) and isinstance(t.get("references"), list) else set() for t in tasks]
+    said = [_named_by(t, mine) for t in tasks]
     this = said[task_number - 1] if 0 < task_number <= len(said) else set()
-    return [r for r in mine if r.get("name") in this or not any(r.get("name") in names for names in said)]
+    return [r for r in mine if ref_id(r) in this or not any(ref_id(r) in ids for ids in said)]
+
+
+def keep_ids(job: dict[str, Any]) -> None:
+    """Have the plan's tasks name references by id. Done before the list changes, while a name still means what it meant to the plan."""
+    from orchestrator.references import ref_id
+    refs = [r for r in job.get("reference_artifacts") or [] if isinstance(r, dict)]
+    for task in (job.get("plan") or {}).get("tasks") or []:
+        if isinstance(task, dict) and isinstance(task.get("references"), list):
+            ids = _named_by(task, refs)
+            names = {r.get("name") for r in refs if ref_id(r) in ids}
+            task["references"] = sorted(ids) + [n for n in task["references"] if str(n) not in ids and n not in names]
 
 
 def missing(job: dict[str, Any], computer: str = "", task_number: int | None = None) -> str:
@@ -233,10 +252,13 @@ def start_block(job: dict[str, Any], computer: str = "", helpers: Iterable[str] 
 
 def prompt_line(ref: dict[str, Any]) -> str:
     """How a prompt says where it is. It names the computer, since the text can be saved in a job that another one runs."""
+    from orchestrator.references import ref_id
     path, kind = here(ref), "Folder" if ref.get("type") == "local_folder" else "File"
     if path:
-        return f"{kind} on {this_computer()}, read-only: `{path}`. Open only what this work needs; don't copy it into the project unless asked."
-    return f"{kind} on {' and '.join(computers(ref)) or 'another computer'}, readable only there. Where it can't be read, don't guess what it contains."
+        return (f"{kind} on {this_computer()}, read-only: `{path}`. Open only what this work needs; don't copy it into the project unless asked. "
+                f"Its id: {ref_id(ref)}.")
+    return (f"{kind} on {' and '.join(computers(ref)) or 'another computer'}, readable only there. Where it can't be read, don't guess what it "
+            f"contains. Its id: {ref_id(ref)}.")
 
 
 def mentioned(text: str) -> bool:

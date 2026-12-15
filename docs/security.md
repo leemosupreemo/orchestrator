@@ -105,6 +105,11 @@ works with one, the operating system refuses writes to it (`job_scope.protect_co
 started. Codex uses its own sandbox instead, with approvals off. This protects against changes, not reading: AI tools run as you and could read other files you can read.
 Where a reference is (a computer's name and a path) is part of the job's record, so it travels with it; its contents don't.
 
+Files uploaded to a job do travel, with its record, while the job is unfinished and jobs are shared (`orchestrator/job_files.py`). They
+are in the repository's state ref, so whoever can read the repository can read them, also after the job ends. A public repository, or
+a GitHub one that can't be confirmed private, never gets them. A computer writes one only where uploads are kept, only when it
+matches its hash, and never over another file.
+
 ## If something is compromised
 
 - **A computer:** remove it in the hosted app, then rotate the keys and tokens it held.

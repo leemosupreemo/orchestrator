@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator import account, experience_loop, job_runs, model_outcomes, state_ref, sync_health
+from orchestrator import account, experience_loop, job_files, job_runs, model_outcomes, state_ref, sync_health
 
 CHECK_SECONDS = 60
 JOBS_DIR = "jobs/"
@@ -136,6 +136,8 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
             k: v for k, v in job.items()
             if k not in PRESENTATION_ONLY_FIELDS and k not in TRANSIENT_LOCAL_KEYS and not str(k).startswith("_")
         })
+        if entry["status"] not in ("completed", "archived") and (files := job_files.manifest(Path(root), job)):
+            entry["authoritative_job"]["attached_files"] = files  # its uploads, whose contents go beside it (job_files)
         brief_path = runtime / "output" / path.stem / "brief.md"
         if brief_path.is_file():
             try:
@@ -371,6 +373,11 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
                 )
             ):
                 moves[job_id] = {"to": theirs["machine"], "epoch": account.job_epoch(theirs)}
+        files = [e["authoritative_job"].get("attached_files") or {} for e in mine.values()]
+        if any(files):
+            changes.update(job_files.to_share(root, set(state_ref.files(root, head, job_files.FILES_DIR)), files))
+        for job_id in mine:  # what a job continued here was given elsewhere, and arrived since
+            job_files.bring(root, mine[job_id]["authoritative_job"], head)
         for pic_key, pic_bytes in _pictures_to_push(root, head, list(mine)).items():
             changes[pic_key] = pic_bytes
         if events != remote_events:

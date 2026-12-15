@@ -1349,6 +1349,12 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   works at any point in the job, with an optional note on what it's for. Nothing runs, restarts or re-plans: one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
   **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
+  Adding what a stopped job was missing changes its button. When the name or note matches what was missing, the job says what can be
+  checked again and what is still missing, and offers **Resume work**. If its plan was made without it, it offers **Update plan**. If
+  only another computer has it, it offers **Continue on** that computer. You press it; nothing starts by itself, finished work and an
+  approved plan are kept, and the work still has to pass its checks. So say what a reference is for: that's what is matched.
+  Files you upload go with the job to your other computers, through the project's private repository. A job doesn't start where one
+  hasn't arrived; it says which. They are never sent through a public repository: attach them again on the other computer.
   **File or folder on a computer** uses something where it is, such as a game's client folder: nothing is uploaded or copied. First allow
   the folder on that computer (none is allowed to begin with; whole home folders and folders with keys are refused), then choose it or
   anything inside it. Pick another of your computers at the top of that list when it's connected. Work that needs it starts only on a

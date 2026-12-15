@@ -5,6 +5,7 @@ from a single authoritative source, never separate UI-specific logic.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ def _preserved_summary(job: dict[str, Any]) -> tuple[bool, list[str]]:
 def _classify_blocker_kind(raw: dict[str, Any]) -> str:
     kind = str(raw.get("kind") or "").lower()
     summary = str(raw.get("summary") or raw.get("title") or raw.get("detail") or "").lower()
-    if kind in ("sign_in", "missing_credentials") or any(k in summary for k in ("sign in", "sign-in", "credential", "api key", "token", "oauth", "auth")):
+    if kind in ("sign_in", "missing_credentials") or re.search(r"\b(?:sign[- ]in|credentials?|api keys?|tokens?|oauth|auth)\b", summary):  # whole words: an "authorized" source isn't a sign-in
         return "missing_credentials"
     if kind == "provide_evidence" or any(k in summary for k in ("evidence", "spawn data", "runtime", "verification input")):
         return "provide_evidence"

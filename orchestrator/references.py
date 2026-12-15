@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from orchestrator import local_references
+from orchestrator import job_files, local_references, resource_recovery
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 KINDS = {"copy": "Uploaded file", "project": "Project document", "link": "Link", "log": "Log"}
@@ -88,7 +88,7 @@ def records(job: dict[str, Any], root: Path, runtime: Path, logs: list[dict[str,
             if not mine:
                 row["can"] = [*row["can"], "locate"]
         elif path:
-            target = Path(path) if Path(path).is_absolute() else root / path
+            target = job_files.place(runtime, path, root)
             inside = runtime.resolve() in target.resolve().parents
             row.update(kind="file", storage="copy" if inside else "project", available=target.is_file())
             if row["available"]:
@@ -118,6 +118,7 @@ def _app_record(link: dict[str, Any], rid: str, description: str) -> dict[str, A
 
 def add(job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") -> int:
     """Add `refs` to the job, each once; a source it already has isn't added again. Returns how many were new."""
+    local_references.keep_ids(job)
     have = job["reference_artifacts"] = list(job.get("reference_artifacts") or [])
     now, added = datetime.now().isoformat(), 0
     for ref in refs:
@@ -126,12 +127,14 @@ def add(job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") 
         made = {**ref, "added_at": now, **({"description": description, "note": description} if description else {})}
         have.append({**made, "id": ref_id(made)})
         added += 1
+    resource_recovery.note(job, have[len(have) - added:])
     return added
 
 
 def update(job: dict[str, Any], rid: str, *, name: str | None = None, description: str | None = None,
            source: dict[str, Any] | None = None) -> bool:
     """Change a reference's name, description or source in place, keeping its id. False when the job has no such reference."""
+    local_references.keep_ids(job)
     for ref in job.get("reference_artifacts") or []:
         if ref_id(ref) != rid:
             continue
@@ -146,6 +149,8 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
             ref["name"] = name
         if description is not None:
             ref["description"] = ref["note"] = description
+        if source is not None or description:
+            resource_recovery.note(job, [ref])
         return True
     for link in _links(job):  # an app's item the job was created from: it has no saved copy
         if ref_id(link) == rid and source is None:
@@ -241,7 +246,9 @@ def settle(runtime: Path, job: dict[str, Any], job_id: str) -> list[dict[str, An
     held = waiting(runtime, job_id)
     late = [r for r in held if not any(_same_source(r, old) for old in have if isinstance(old, dict))]
     if late:
+        local_references.keep_ids(job)
         job["reference_artifacts"] = [*have, *late]
+        resource_recovery.note(job, late)
     return held
 
 

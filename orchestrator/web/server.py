@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import living_spec, local_references, plan_notes, references
+from orchestrator import job_files, living_spec, local_references, plan_notes, references, resource_recovery
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import verification_status
@@ -1296,6 +1296,8 @@ def _summarize_work_remaining(job: dict[str, Any]) -> tuple[list[str], str]:
 
 # Statuses that wait on a person (or stopped on a problem) until a run takes the job up again; a live run replaces what they say.
 LIVE_RUN_OVERRIDES_STATUS = frozenset({"human-needed", "planned", "designing"})
+# Next steps that run the job's work on this computer, so they need its files and folders here (resource_recovery.elsewhere).
+STARTS_HERE = frozenset({"schedule", "execute", "resume", "confirm_prerequisite", "retry_verification"})
 
 
 def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict[str, Any] | None = None, archived: bool = False,
@@ -1305,10 +1307,16 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     attention (amber) = your move, working (blue), done (green), failed (red).
     `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
     res = _job_state_core(job, root=root, active_run=active_run, archived=archived, find=find)
+    if root is not None and (res.get("next") or {}).get("action") in STARTS_HERE and (away := resource_recovery.elsewhere(job, root)):
+        # Starting here would only stop again: what its next work needs is on another computer, or can't be read here.
+        then = res["next"]
+        return {**res, "group": "needs_you", "whole_reason": True, "tone": "attention", "label": "Needs another computer" if away["computer"] else "Can't read a reference",
+                "reason": away["why"], "next": {"action": "continue_on", "label": f"Continue on {away['computer']}",
+                                                "params": {"computer": away["computer"], "then": then["action"]}} if away["computer"] else None}
     authoritative_preserve = (
         res.get("group") in ("working", "done")
         or bool(res.get("stopping"))
-        or res.get("label") in ("Paused by you", "Blocker cleared", "Stopping…")
+        or res.get("label") in ("Paused by you", "Blocker cleared", "Stopping…", "Ready to continue")
     )
     if authoritative_preserve:
         return res
@@ -1464,7 +1472,8 @@ def _interpret_job_issues(job: dict[str, Any], primary_state: dict[str, Any], ro
                   confirmed=True, independent=False)
 
     if job.get("architectural_findings") or verification.get("status") in ("rejected", "concerns"):
-        if primary_state.get("label") not in ("Plan needs correction", "Decision needed", "Review suggestions", "Approach needs re-planning"):
+        if not primary_state.get("whole_reason") and primary_state.get("label") not in (
+                "Plan needs correction", "Decision needed", "Review suggestions", "Approach needs re-planning"):
             note = str(verification.get("comments") or "Review concerns remain unresolved.").strip()
             if has_ai_or_resource_failure:
                 note = f"{note} Resolving the execution or resource issue will not resolve these concerns."
@@ -1578,6 +1587,14 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             extra_blocker["missing_tools"] = blocker.get("missing_tools") if isinstance(blocker.get("missing_tools"), list) and blocker.get("missing_tools") else [tool_info]
         return {**blocked, "steps": blockers.steps(blocker, root or Path(".")), "sign_in": sign_in, "blocker_kind": blocker.get("kind"), **extra_blocker}
     verification = job.get("verification") or {}
+    if (status == "human-needed" and not active_run and not job.get("architectural_findings") and not job.get("human_clarification_question")
+            and not job.get("replan_stop") and not _verification_requires_human(verification)
+            and (move := resource_recovery.next_move(job, root))):  # something added since it stopped opens a way on
+        shown = state("needs_you", "attention", move["label"], move["reason"], move["action"], move["button"], params=move.get("params"))
+        if not move["action"]:
+            from orchestrator import blockers
+            shown["next"] = blockers.prerequisite_action(blockers.unresolved_external_prerequisites(job, root)[0])
+        return {**shown, "whole_reason": True, **({"work_remaining": move["remaining"]} if move["remaining"] else {})}
     if status == "human-needed" and job.get("architectural_findings"):  # the review found the approach wrong (oversight slice 4)
         return state("needs_you", "attention", "Approach needs re-planning",
                      "The review found the approach itself is wrong, so it wasn't patched: "
@@ -3118,7 +3135,9 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         imported = True
         return doc
 
-    update_job_file(target, import_snapshot, create=True)
+    here = update_job_file(target, import_snapshot, create=True)
+    if imported and state_ref.sharing(root, "jobs"):
+        job_files.bring(root, here, state_ref.fetched(root))  # its uploads; one that hasn't been sent yet comes with a later sync
     if imported:
         brief_md = raw.get("brief_md")
         if not (isinstance(brief_md, str) and brief_md.strip()):
@@ -3579,6 +3598,8 @@ def job_blockers(root: Path, job: dict[str, Any], *, refresh: bool = False) -> l
     found = run_check.blockers(job, machines, free, run_check.MIN_DISK_GB, run_check.model_names_overlap)
     if job.get("status") in run_check.CHECKED_STATUSES and (lacks := local_references.start_block(job, helpers=local_references.helper_names(machines))):
         found.insert(0, {"id": "local-reference", "text": lacks, "fix": "", "route": ""})
+    if job.get("status") in run_check.CHECKED_STATUSES and (lost := job_files.missing(root, job)):
+        found.insert(0, {"id": "attachment", "text": lost, "fix": "", "route": ""})
     if job.get("status") in run_check.CHECKED_STATUSES and run_check.switches_branches(job) and run_check.runs_from(root):
         found.insert(0, {"id": "self_checkout", "text": run_check.SELF_CHECKOUT_TEXT, "fix": "", "route": ""})
     if job.get("status") in run_check.CHECKED_STATUSES:
@@ -3739,7 +3760,9 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     message = ""
     if not ref:
         missing = next((p["summary"] for p in blockers.unresolved_external_prerequisites(job, root)), "")
-        message = references.when_used(job, running=running, missing=missing) if added or links else "This job already has that."
+        move = None if running else resource_recovery.next_move(job, root)
+        message = "This job already has that." if not (added or links) else f"Added. {move['reason']}" if move and job.get("status") == "human-needed" \
+            else references.when_used(job, running=running, missing=missing)
         if body.get("share") and sources:
             references.update_project(runtime, lambda saved: references.add(saved, sources, description) and None)
             message += " It's saved for the project's other jobs too."
@@ -4351,6 +4374,8 @@ def job_detail(root: Path, job_id: str) -> dict[str, Any]:
     job.pop("_shared_runs", None)
     job.pop("_shared_machine", None)
     remote = remote_job_view(root, job.pop("_shared_origin", None))
+    if not remote and (files := job_files.manifest(root, job)):
+        job["attached_files"] = files  # goes with the job when it's handed to another computer from this page
     out_parent = runtime_dir(root) / "output"
     out_dir = out_parent / job_id
     out_dirs = [d for d in [out_dir, *(sorted(out_parent.glob(f"{job_id}_task_*")) if out_parent.is_dir() else [])] if d.is_dir()]
@@ -8304,7 +8329,9 @@ def attach_links_to_job(root: Path, job_id: str, links: list[dict[str, str]], de
         job["external_links"] = existing + list(added_links.values())
         # the same item attached again replaces what was saved from it before
         old = [r for r in job.get("reference_artifacts") or [] if not (r.get("provider") and (r["provider"], r.get("ref")) in added_links)]
+        local_references.keep_ids(job)
         job["reference_artifacts"] = old + artifacts
+        resource_recovery.note(job, artifacts)
 
     return update_job_file(path, attach)["external_links"]
 

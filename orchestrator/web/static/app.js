@@ -601,7 +601,7 @@ async function peerApi(session, path, body = null, method = "GET") {
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
-async function findReadyFailoverMachine(project) {
+async function findReadyFailoverMachine(project, named = "") {
   if (!project || typeof Account === "undefined" || !Account.active?.() || typeof cpApi !== "function") return null;
   let currentMachineId = "";
   try { currentMachineId = localStorage.getItem(Account.MACHINE_KEY) || ""; } catch {}
@@ -610,7 +610,7 @@ async function findReadyFailoverMachine(project) {
     const res = await cpApi("machines", { signal: AbortSignal.timeout(4000) });
     machines = Array.isArray(res?.machines) ? res.machines : [];
   } catch { return null; }
-  const candidates = machines.filter((m) => m.id && m.id !== currentMachineId && m.reachable);
+  const candidates = machines.filter((m) => m.id && m.id !== currentMachineId && m.reachable && (!named || String(m.name).toLowerCase() === named.toLowerCase()));
   if (!candidates.length) return null;
   const myRepo = normRepoKey(project.repo || project.github_repo || project.git_remote || "");
   const myName = String(project.name || "").toLowerCase();
@@ -658,6 +658,7 @@ async function handoffJobToMachine(peer, { jobId, job, summary, action = "resume
   }
   const jobEntry = {
     ...(job || {}),
+    authoritative_job: job || null, // as it is now: the copy shared through the repository can be a minute behind
     job_id: jobId,
     title: summary?.title || job?.title || jobId,
     status: job?.status || summary?.status || "human-needed",
@@ -1174,6 +1175,16 @@ const steerDrafts = new Map(); // job id -> a half-written "Tell the AI what to 
 const openHistories = new Set(); // job ids whose version history / assumed defaults section is open, kept the same way
 
 const dialogs = {
+  // The job needs a file or folder that only another computer has: take the job to it.
+  async continue_on({ job, computer, then }) {
+    const peer = await findReadyFailoverMachine(state.project, computer);
+    if (!peer) {
+      toast(`Couldn't reach this project on ${computer}. Open Orchestrator there, signed in to your account, then try again.`, true);
+      return;
+    }
+    const detail = await api(`jobs/${encodeURIComponent(job)}`);
+    await handoffJobToMachine(peer, { jobId: job, job: detail.job, summary: detail.summary, action: then });
+  },
   // Sign in to an AI tool on the spot (from a failed job/run or blocker card): the same modal as the AI tools page,
   // not a new run. Once sign-in succeeds, automatically retry the failed job (or resume blocked jobs).
   ai_connect(params) {
@@ -7496,6 +7507,7 @@ function jobStartBlockers(blockers, canRecheck = true, jobId = "", envSetup = nu
     "test-tool": "Test command unavailable",
     "manifest-deps": "Project packages missing",
     "local-reference": "A file or folder it needs isn't available here",
+    "attachment": "An attached file isn't on this computer",
     "no-machine": "No worker set up",
     "machine-not-allowed": "No eligible worker",
     "model-not-on-machine": "No compatible model",
@@ -8960,9 +8972,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const architectConcerns = s.question && /architect/i.test(s.question) && /architect/i.test(rawHeroReason);
   const shortReason = problem?.sign_in
     ? `${problem.sign_in.name} sign-in expired. Sign in first, then run fix.`
-    : planNeedsCorrection ? effectiveHeroReason
+    : planNeedsCorrection || s.state.whole_reason ? effectiveHeroReason // ours, and every sentence of it matters
     : conciseReasonText(effectiveHeroReason);
-  const hasMoreReason = !planNeedsCorrection && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
+  const hasMoreReason = !planNeedsCorrection && !s.state.whole_reason && !architectConcerns && !reviewingPlan && !(s.status === "designing" && nextAction === "approve")
     && effectiveHeroReason && (effectiveHeroReason.includes("\n") || effectiveHeroReason.length > 140);
   const heroReason = architectConcerns ? "The architect raised concerns (below). Answer them, or accept its suggestions and re-plan."
     : reviewingPlan ? `Review <button type="button" class="linklike" data-scroll-to="#plan-section">the plan below</button> (${plural(tasks.length, "task")}) and ${nextAction === "approve" ? "approve or revise." : "start when ready."}`
@@ -18411,7 +18423,7 @@ pages["new-project"] = async (_, query) => {
         ${host === "github" ? `${ghPanel()}
           <label class="field"><span>Who can see the repository?</span><select name="visibility"><option value="private" ${draft.visibility !== "public" ? "selected" : ""}>Only me (private)</option><option value="public" ${draft.visibility === "public" ? "selected" : ""}>Anyone (public)</option></select></label>
           <label class="check"><input type="checkbox" name="share" ${(typeof draft.share === "boolean" ? draft.share : draft.visibility !== "public") ? "checked" : ""}>
-            <span>Share its requirements and jobs with my other computers through this repository</span></label>
+            <span>Share its requirements and jobs with my other computers through this repository, with files attached to jobs if it's private</span></label>
           <small class="hint-text" id="np-share-hint">${draft.visibility === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer." : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page."}</small>`
           : `<small class="hint-text">Its requirements and jobs stay on this computer until it has a Git remote; then they are shared with your other computers by default.</small>`}
         <label class="field"><span>Where on this computer?</span><input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
@@ -19043,7 +19055,7 @@ function setupSharingHtml(sharing, { id = "setup-share" } = {}) {
   const on = s.public ? s.state === "on" : s.state !== "off";
   return `<fieldset class="np-section-card stack"><legend class="np-section-legend">Your other computers</legend>
     <label class="check"><input type="checkbox" id="${esc(id)}" ${on ? "checked" : ""}>
-      <span>Share its requirements and jobs with your other computers through <span class="mono">${esc(s.remote)}</span></span></label>
+      <span>Share its requirements and jobs with your other computers through <span class="mono">${esc(s.remote)}</span>${s.public ? "" : ", with files attached to jobs"}</span></label>
     <small class="hint-text">They are kept in the repository on a hidden ref, so anyone who can read the repository can read them. Change it any time on the Product page.</small>
     ${s.public ? `<div class="notice warn">This repository is public, so anyone could read them. Leave this off to keep them on this computer.</div>` : ""}</fieldset>`;
 }

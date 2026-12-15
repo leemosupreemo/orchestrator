@@ -1422,8 +1422,29 @@ def execute_job(job_path: Path, resume: bool = False) -> None:
     from orchestrator import controller_lease
     with controller_lease.controlling(job_path, say=lambda text: print(f"\n{text}")) as started:
         if started:
-            with settle_on_stop():
-                return _execute_job(job_path, resume)
+            keep_added_references(job_path)
+            try:
+                with settle_on_stop():
+                    return _execute_job(job_path, resume)
+            finally:
+                keep_added_references(job_path)
+
+
+def keep_added_references(job_path: Path) -> None:
+    """Put what was added to the job while it ran on its record, before work starts and once it stops: until then it waits beside it."""
+    from orchestrator import private_files, references
+    runtime, job_id = OUTPUT_DIR.parent, Path(job_path).stem
+    if not references.waiting(runtime, job_id):
+        return
+    held: list[dict] = []
+
+    def settle(job: dict) -> dict:
+        nonlocal held
+        held = references.settle(runtime, job, job_id)
+        return job
+
+    private_files.update_json(Path(job_path), settle, indent=2, lock_path=Path(job_path).parent / f".{Path(job_path).name}.lock")
+    references.settled(runtime, job_id, held)
 
 
 def _execute_job(job_path: Path, resume: bool = False) -> None:
@@ -1448,8 +1469,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 print("\n      - Detached from logs.")
             return
 
+    from orchestrator import resource_recovery
+    resource_recovery.taken_up(job)
     from orchestrator.job_scope import NONPRODUCTION_TYPES
     if job.get("type") in NONPRODUCTION_TYPES:
+        write_json(job_path, job)
         from nonproduction_job import execute_nonproduction_job
         execute_nonproduction_job(job_path)
         return
@@ -1728,6 +1752,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     if why:
                         print(f"\n⏸ Task {i+1} can't run here: {why}", flush=True)
                         job["status"], job["last_error"] = "human-needed", f"Task {i+1}: {why} What's finished is kept."
+                        job["stopped_for_reference"] = True  # once it can be read here, the job says it can continue (resource_recovery)
                         job["worker_pid"], job["updated_at"] = None, now_iso()
                         write_json(job_path, job)
                         report_task_attempt(job, task, "paused", why)
@@ -3395,11 +3420,12 @@ def run_on_helper(job_path: Path, job: dict, task_view: dict, index: int, machin
     task alike: a step-by-step task's changes are applied here; a stage's task (`staging`) comes back as a result kept apart, for
     the stage's integration to put in with the others'. Records the round trip, or the helper work thrown away and why, and where the task ran. The result
     (which may carry a question the task asked), or None to run it here."""
-    from orchestrator import account, remote_tasks, step_timings
+    from orchestrator import account, job_files, remote_tasks, step_timings
     number = index + 1
     report_dispatch(job, task_view, index, str(machine.get("name") or ""), "helper")
     shape = next((s for s in job.get("task_profiles") or [] if s.get("task") == number), {})
-    res = remote_tasks.run(ROOT, machine, task_view, job_id=job["job_id"], task_number=number,
+    files = job_files.manifest(OUTPUT_DIR.parent.parent, task_view)  # the helper brings in what it lacks
+    res = remote_tasks.run(ROOT, machine, {**task_view, "attached_files": files} if files else task_view, job_id=job["job_id"], task_number=number,
                            compute=shape.get("compute", "medium"), snapshot=snapshot,
                            epoch=lambda: account.job_epoch(read_json(job_path)), asker=step_timings.computer(),
                            lost=lambda reason, seconds: record_remote_loss(job, number, machine, reason, seconds), staging=staging)
@@ -3859,6 +3885,15 @@ def run_local(job_path: Path, resume: bool = False) -> int:
         return 2
     from orchestrator import local_references
     if why := local_references.start_block(approval_job, helpers=local_references.helper_names(ssh_machines())):
+        print(f"\n⛔ Not started: {why}", flush=True)
+        return 2
+    from orchestrator import job_files, state_ref
+    project = OUTPUT_DIR.parent.parent  # uploads are in the project itself, also when this run is in the job's own worktree
+    if job_files.missing(project, approval_job) and state_ref.sharing(project, "jobs"):
+        with contextlib.suppress(state_ref.StateRefError):  # offline: what was fetched before may have it, and it's said below if not
+            state_ref.fetch(project)
+        job_files.bring(project, approval_job, state_ref.fetched(project))
+    if why := job_files.missing(project, approval_job):
         print(f"\n⛔ Not started: {why}", flush=True)
         return 2
     warn_overlaps_elsewhere(Path(job_path))

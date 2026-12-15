@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, scope_level, slice_check
+from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, resource_recovery, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -1663,7 +1663,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 prompt_template = f"{prompt_template}\n{project_refs}"
             if local_references.mentioned(raw_input_text + revision_context):
                 prompt_template += ("\nA job's files and folders on a computer limit where it can run. When only some tasks need one, list its "
-                                    'exact name in those tasks\' "references" (an array of strings); the others may then run elsewhere.\n')
+                                    'id in those tasks\' "references" (an array of strings); the others may then run elsewhere.\n')
             # The approved architecture is a constraint on every plan; an undecided new project gets a warning instead of a silent pick.
             arch_context = architecture.context_block(ROOT, "planner")
             if arch_context:
@@ -2639,6 +2639,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                 except Exception:
                     pass
 
+        resource_recovery.planned(job)
         if replan_stop:
             job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
         else:
