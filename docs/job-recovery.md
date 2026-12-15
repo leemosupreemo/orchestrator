@@ -114,14 +114,22 @@ that changes, for the job page, Home and the worker alike. Unlike a cleared bloc
 
 - **What is missing** is one list on the job, `required_resources` (`required_resources.py`). Planning names each thing, a builder that
   stopped says what it lacked (`missing_resources`), and a review's `external_prerequisite` findings join it. An entry has a lasting id and
-  outlives new plans, failed runs and later reviews, until it is supplied, waived with everything it was for, proven without, or settled by
-  the person (**It's there now**, **Not needed**). A finding still holds completion up by itself and is confirmed, not dismissed. For a job
+  outlives new plans, failed runs and later reviews, until it is supplied, waived with everything it was for, proven without, or done
+  another way by a plan. Nobody can dismiss one. A finding still holds completion up by itself and is confirmed, not dismissed. For a job
   that needs you and whose plan is older than the list, plain "No … is available" assumptions are read as entries, but not recorded.
   The status card (`standing`), References (`for_page`), the tasks and Verification all read this list.
 - **Tasks** name what they can't be built without (`resources`). The worker passes those over, and tasks that depend on them or share
   their files, builds the rest, then stops and says what is missing. It never offers such a job for review as finished.
-- **Added for one of them** (from References, or the status card's button), a reference carries that entry's id in `supplies`, so nothing is
-  matched by words.
+- **Added for one of them** (from References, or the status card's button), a reference carries the ids of what it contains in `supplies`, so nothing is
+  matched by words. References and resources are many to many: every id counts, an entry keeps each of its suppliers (`supplied_by`), and a
+  reference already on the job can be named for another one (`use`) or corrected (**Edit**, `resource_recovery.contains`).
+- **Whether it is really there** is found out for each entry by itself (`checked`, read through `verdict`): by the planner for what was supplied, by a
+  builder that couldn't find it, or by **Check availability** (`check_resource`, `resource_check.py`), one read-only AI turn over the references and the
+  project that looks for the job's other missing things too. Found takes a path that exists in something on the job; otherwise it is unclear. Not found
+  puts the entry back among the missing. An answer lapses when the reference it was about is replaced or removed, and not finding something
+  says nothing about a reference added since. A check that fails or is stopped leaves the job's state alone.
+- **Reassess need** asks the same turn whether another approach meets every requirement the entry is for. The answer settles nothing. If there is a way,
+  **Update plan** offers it, and the entry goes only when the new plan leaves it out and its tasks still name those requirements.
 - **What it answers** is otherwise marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
   note. A review finding of kind `external_prerequisite` gets `supplied_by`, and stops holding the job up while that reference stays on it
   (`blockers.unresolved_external_prerequisites`). A plan assumption that something wasn't available is kept on the reference as

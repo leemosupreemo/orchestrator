@@ -55,6 +55,7 @@ KINDS: dict[str, tuple[str, str | None]] = {
     "complete": ("Completion", "finalize"),
     "discard": ("Discard", "finalize"),
     "delete_job": ("Delete", "finalize"),
+    "check_resource": ("Availability check", None),
     "export_job": ("Export", None),
     "web_preview": ("Preview link", None),
     "dev_preview": ("Live preview", None),

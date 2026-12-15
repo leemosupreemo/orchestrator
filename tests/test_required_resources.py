@@ -3,14 +3,17 @@ the plan or review that named it, and the status card, References, the tasks and
 import copy
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 from orchestrator import acceptance, blockers, living_spec, next_step, oversight, references, required_resources as needs, \
-    resource_recovery as recovery, task_states, verification_status
+    resource_check as check, resource_recovery as recovery, task_states, verification_status
 from orchestrator.web import server
 from tests.test_local_references import Folders
 from tests.test_web_ui import ServerTestCase
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator" / "scripts"))
 
 CLIENT = {"id": "N-1", "name": "DAoC client folder", "why": "Rebuilds the missing textures.", "kind": "folder", "requirement_ids": ["R-1"]}
 SPAWNS = {"id": "N-2", "name": "NPC spawn data", "why": "Shows where NPCs belong.", "kind": "file", "requirement_ids": ["R-2"]}
@@ -204,18 +207,211 @@ class PageTests(ServerTestCase):
         references.settle(runtime, record, "j1")
         self.assertEqual(needs.still_open(record), [])
 
-    def test_the_persons_word_settles_one_but_not_a_reviews(self):
-        record = job({"id": "a", "name": "Firebase sign-in", "kind": "access"}, SPAWNS)
-        record["verification"] = {"findings": [{"id": "P-1", "kind": "external_prerequisite", "summary": "NPC spawn data is absent"}]}
+    def test_one_reference_can_have_several_and_each_is_linked(self):
+        found = self.save(job(CLIENT, SPAWNS))
+        server.change_references(self.root, "j1", {"urls": [FILE["url"]], "resources": list(found.values())})
+        record = self.saved()
+        self.assertEqual(needs.still_open(record), [])
+        self.assertEqual([len(needs.suppliers(record, n)) for n in record["required_resources"]], [1, 1])
+        rid = record["reference_artifacts"][0]["id"]
+        server.change_references(self.root, "j1", {"resources": [found["NPC spawn data"]]}, ref=rid)  # it only had one of them after all
+        self.assertEqual(names(needs.still_open(self.saved())), ["DAoC client folder"])
+
+    def test_a_second_reference_joins_the_first_instead_of_replacing_it(self):
+        rid = self.save(job(CLIENT))["DAoC client folder"]
+        for name in ("a", "b"):
+            server.change_references(self.root, "j1", {"urls": [f"https://x.test/{name}"], "resource": rid})
+        record = self.saved()
+        self.assertEqual(len(needs.suppliers(record, record["required_resources"][0])), 2)
+        references.remove(record, record["reference_artifacts"][0]["id"])
+        self.assertEqual(needs.still_open(record), [])  # the other one still has it
+
+    def test_something_already_attached_is_used_without_attaching_it_again(self):
+        record = job(CLIENT, SPAWNS, external_links=[{"provider": "jira", "ref": "X-1", "url": "https://jira.test/X-1", "title": "Ticket"}])
+        references.add(record, [{**FILE, "supplies": [ids(record)["DAoC client folder"]]}])
         found = self.save(record)
-        server.change_references(self.root, "j1", {"resource": found["Firebase sign-in"], "settle": "done"})
-        self.assertEqual(names(needs.still_open(self.saved())), ["NPC spawn data"])
-        for body in ({"resource": found["NPC spawn data"], "settle": "not_needed"}, {"resource": found["Firebase sign-in"], "settle": "anything"}):
+        rows = server.job_references(self.root, record, "j1")
+        said = server.change_references(self.root, "j1", {"resources": [found["NPC spawn data"]], "use": [rows[0]["id"]]})["message"]
+        self.assertEqual((len(self.saved()["reference_artifacts"]), needs.still_open(self.saved())), (1, []))
+        self.assertNotIn("Added. The", said)
+        server.change_references(self.root, "j1", {"resources": [found["NPC spawn data"]], "use": [rows[1]["id"]]})  # a ticket with no saved copy
+        self.assertEqual(len(server.job_references(self.root, self.saved(), "j1")), 2)
+        for body in ({"use": [rows[0]["id"]]}, {"use": ["gone"], "resources": [found["NPC spawn data"]]}, {"resources": ["gone"], "urls": ["https://x.test"]}):
             with self.assertRaises(server.UIError):
                 server.change_references(self.root, "j1", body)
+
+    def test_two_said_apart_during_a_run_both_count_after_it(self):
+        found = self.save(job(CLIENT, SPAWNS))
+        for rid in found.values():
+            server.change_references(self.root, "j1", {"urls": [FILE["url"]], "resource": rid}, running=True)
+        record = self.saved()
+        references.settle(server.runtime_dir(self.root), record, "j1")
+        self.assertEqual((len(record["reference_artifacts"]), needs.still_open(record)), (1, []))
+
+    def test_nobody_can_dismiss_what_a_job_needs(self):
+        rid = self.save(job(CLIENT))["DAoC client folder"]
+        for how in ("done", "not_needed"):
+            with self.assertRaises(server.UIError):
+                server.change_references(self.root, "j1", {"resource": rid, "settle": how})
+        record = self.saved()
+        record["required_resources"][0]["settled"] = "not_needed"  # as an earlier version let people say
+        self.assertEqual(len(needs.still_open(record)), 1)
+
+    def test_the_check_is_a_run_on_the_job_for_something_it_asks_for(self):
+        rid = self.save(job(CLIENT))["DAoC client folder"]
+        argv = server.ACTIONS["check_resource"].build({"job": "j1", "id": rid, "ask": "need"}, self.root)
+        self.assertEqual(argv[-5:], [str(self.path), "--id", rid, "--ask", "need"])
         with self.assertRaises(server.UIError):
-            server.change_references(self.root, "j1", {"resource": "gone", "urls": ["https://x.test"]})
-        self.assertEqual(len(blockers.unresolved_external_prerequisites(self.saved())), 1)
+            server.ACTIONS["check_resource"].build({"job": "j1", "id": "gone"}, self.root)
+        self.assertNotIn("check_resource", server.SIDE_ACTIONS)  # it saves on the job, so nothing else may work on it meanwhile
+        self.assertIn("check_resource", server.LOOKING_ACTIONS)
+
+
+class LookingTests(Folders):
+    """What the AI finds is recorded one resource at a time, only as far as it shows where, and proves nothing."""
+
+    def setUp(self):
+        super().setUp()
+        from orchestrator import local_references as local
+        local.allow(str(self.game))
+        (self.game / "spawns.csv").write_text("npc,x,y")
+        self.record = job(CLIENT, SPAWNS)
+        self.ids = ids(self.record)
+        self.client, self.spawns = self.ids["DAoC client folder"], self.ids["NPC spawn data"]
+        references.add(self.record, [{**self.ref(), "supplies": [self.client, self.spawns]}])
+        self.rid = self.record["reference_artifacts"][0]["id"]
+
+    def page(self, record=None):
+        record = record or self.record
+        return {n["name"]: n for n in needs.for_page(record, references.records(record, self.project, self.project / ".orchestrator"), self.project)}
+
+    def look(self, reply, rid=None, ask="availability"):
+        return check.settle(self.record, rid or self.client, check.run(self.record, rid or self.client, ask, "T", lambda prompt: json.dumps(reply), json.loads), self.project)
+
+    def test_each_one_gets_its_own_answer(self):
+        said = self.look({"results": [{"id": self.client, "found": False, "note": "Only a launcher"},
+                                      {"id": self.spawns, "found": True, "reference": self.rid, "path": "spawns.csv", "note": "Positions"}]})
+        self.assertEqual(said, "Not found: DAoC client folder. Only a launcher. Also found: NPC spawn data.")
+        page = self.page()
+        self.assertEqual((page["DAoC client folder"]["state"], page["NPC spawn data"]["state"]), ("not_found", "available"))
+        self.assertEqual(page["DAoC client folder"]["references"], [{"id": self.rid, "state": "not_found"}])
+        self.assertEqual(names(needs.still_open(self.record)), ["DAoC client folder"])
+        self.assertIn("not found in what was added", recovery.standing(self.record, self.project)["text"])
+        references.add(self.record, [{**FILE, "supplies": [self.client]}])  # something nobody has looked in
+        self.assertEqual(needs.still_open(self.record), [])
+        self.assertEqual([r["state"] for r in self.page()["DAoC client folder"]["references"]], ["not_found", "added"])  # what was seen in the first still stands
+        self.assertIn("were added", recovery.next_move(self.record, self.project)["reason"])
+        references.remove(self.record, self.rid)
+        self.assertEqual(names(needs.still_open(self.record)), ["NPC spawn data"])
+
+    def test_found_takes_a_place_that_exists_in_something_on_the_job(self):
+        outside = self.game.parent / "elsewhere.txt"
+        outside.write_text("x")
+        for claim in ({"reference": self.rid, "path": "nope.csv"}, {"reference": self.rid, "path": str(outside)}, {"reference": self.rid}, {"reference": "made-up", "path": "spawns.csv"},
+                      {"reference": "", "path": "../elsewhere.txt"}):
+            self.look({"results": [{"id": self.client, "found": True, "note": "There", **claim}]})
+            self.assertEqual(self.page()["DAoC client folder"]["state"], "unclear", claim)
+
+    def test_replacing_what_a_reference_points_to_makes_it_unchecked_again(self):
+        self.look({"results": [{"id": self.client, "found": True, "reference": self.rid, "path": str(self.game), "note": "Art"}]})
+        self.assertEqual(self.page()["DAoC client folder"]["state"], "available")
+        references.update(self.record, self.rid, source={"url": "https://x.test/new", "name": "new"})
+        self.assertEqual(self.page()["DAoC client folder"]["state"], "added")
+
+    def test_a_folder_only_another_computer_has_is_never_called_empty(self):
+        self.record["reference_artifacts"][0]["locations"] = [{"computer": "Air", "path": "/x"}]
+        self.look({"results": [{"id": self.client, "found": False, "note": "Nothing there"}]})
+        self.assertEqual(needs.verdict(self.record, needs.recorded(self.record)[0])["state"], "unclear")
+
+    def test_it_is_found_in_something_nobody_said_had_it(self):
+        record = self.record = job(CLIENT, SPAWNS)
+        references.add(record, [self.ref()])
+        rid = record["reference_artifacts"][0]["id"]
+        text = check.prompt(record, self.client, "availability", "T")
+        self.assertIn(self.spawns, text)  # the others are looked for in the same turn
+        self.look({"results": [{"id": self.client, "found": False}, {"id": self.spawns, "found": True, "reference": rid, "path": "spawns.csv", "note": "Positions"}]})
+        self.assertEqual(self.page()["NPC spawn data"]["references"], [{"id": rid, "state": "available"}])
+
+    def test_finding_it_after_a_plan_did_without_it_updates_the_plan(self):
+        self.record["plan"]["tasks"] = [{"title": "Write down that it is missing"}]
+        self.look({"results": [{"id": self.client, "found": True, "reference": self.rid, "path": "spawns.csv", "note": "Art"}]})
+        self.assertEqual(recovery.next_move(self.record, self.project)["button"], "Update plan")
+        gaps = acceptance.missing_completion_evidence({**self.record, "completed_task_indices": [0], "status": "review-needed"})
+        self.assertTrue(gaps)
+
+    def test_a_review_holds_the_job_again_when_it_is_not_there(self):
+        self.record["verification"] = {"findings": [{"id": "P-1", "kind": "external_prerequisite", "summary": "Client art is absent", "resource": self.client, "supplied_by": self.rid}]}
+        self.assertEqual(blockers.unresolved_external_prerequisites(self.record), [])  # an id on its own, as older records have it
+        self.look({"results": [{"id": self.client, "found": False}]})
+        self.assertEqual(len(blockers.unresolved_external_prerequisites(self.record)), 1)
+
+    def test_a_build_that_cannot_find_it_says_so(self):
+        needs.lacked(self.record, [{"name": "NPC spawn data"}], self.record["plan"]["tasks"][1])
+        self.assertEqual(self.page()["NPC spawn data"]["state"], "not_found")
+        self.assertEqual([t["state"] for t in task_states.compute(self.record, [])["tasks"]], ["ready", "waiting_prerequisite"])
+
+    def test_another_way_settles_nothing_until_a_plan_takes_it_and_keeps_the_requirement(self):
+        answer = {"results": [{"id": self.client, "found": False}], "alternative": {"possible": True, "how": "Render them from the models", "meets": ["R-1"]}}
+        self.look(answer, ask="need")
+        before = copy.deepcopy(self.record["spec"])
+        self.assertIn(self.client, [n["id"] for n in needs.still_open(self.record)])
+        move = recovery.next_move(self.record, self.project)
+        self.assertEqual((move["label"], move["button"]), ("There may be another way", "Update plan"))
+        self.assertIn("Keep every requirement", move["params"]["change"])
+        self.assertIn("ANOTHER WAY", needs.planning_block(self.record))
+        for tasks, gone in (([{"title": "T", "requirement_ids": ["R-2"]}], False), ([{"title": "T", "requirement_ids": ["R-1"]}], True)):
+            planned = copy.deepcopy(self.record)
+            planned["plan"] = {"tasks": tasks, "required_resources": []}
+            needs.planned(planned, self.project)
+            self.assertEqual(self.client not in [n["id"] for n in needs.still_open(planned)], gone, tasks)  # a plan that drops the requirement settles nothing
+            self.assertEqual(planned["spec"], before)
+
+    def test_a_way_that_does_not_meet_every_requirement_is_not_one(self):
+        self.look({"results": [{"id": self.client, "found": False}], "alternative": {"possible": True, "how": "Grey boxes", "meets": []}}, ask="need")
+        self.assertEqual(self.page()["DAoC client folder"]["reassessed"], {"possible": False, "how": "Grey boxes"})
+        self.assertNotEqual((recovery.next_move(self.record, self.project) or {}).get("label"), "There may be another way")
+
+    def test_an_answer_that_cannot_be_read_changes_nothing(self):
+        before = copy.deepcopy(self.record)
+        asked = []
+        for reply in ("[]", "{}", json.dumps({"results": [{"id": "other", "found": True}]})):
+            with self.assertRaises(check.CheckError):
+                check.run(self.record, self.client, "availability", "T", lambda prompt: asked.append(prompt) or reply, json.loads)
+        self.assertEqual((len(asked), self.record), (6, before))
+
+    def test_a_new_plan_says_for_each_whether_it_found_it(self):
+        self.assertIn("SUPPLIED, NOT CHECKED", needs.planning_block(self.record))
+        spec = living_spec.normalize({"title": "T", "intent": "i", "functional_requirements": [{"id": "R-1", "text": "x"}], "required_resources": [
+            {**CLIENT, "id": self.client, "found": False, "note": "Launcher only"},
+            {**SPAWNS, "id": self.spawns, "found": True, "reference": self.rid, "path": "spawns.csv", "note": "Positions"}]}, raw_input="x")
+        self.record["plan"] = {"tasks": [{"title": "T"}], "required_resources": spec["required_resources"]}
+        needs.planned(self.record, self.project)
+        page = self.page()
+        self.assertEqual((page["DAoC client folder"]["state"], page["NPC spawn data"]["state"]), ("not_found", "available"))
+        self.assertNotIn("plan_lacked", json.dumps(self.record))  # the plan that found it knows
+
+    def test_access_nobody_can_confirm_lets_the_work_try_and_stays_visible(self):
+        record = self.record = job({"id": "a", "name": "Firebase sign-in", "kind": "access"}, tasks=[{"title": "T", "resources": ["a"]}])
+        rid = ids(record)["Firebase sign-in"]
+        self.look({"results": [{"id": rid, "note": "Can't tell from here"}]}, rid)
+        self.assertEqual(needs.still_open(record), [])
+        self.assertEqual(self.page()["Firebase sign-in"]["state"], "unclear")
+
+
+class CheckRunTests(ServerTestCase):
+    def test_the_run_saves_what_was_found_and_a_failure_changes_nothing(self):
+        import job_actions
+        path = self.root / ".orchestrator" / "jobs" / "j1.json"
+        record = job(CLIENT)
+        path.write_text(json.dumps(record))
+        rid = ids(record)["DAoC client folder"]
+
+        def fail(_prompt):
+            raise RuntimeError("No model could answer")
+        self.assertEqual(job_actions.check_resource(path, rid, llm=fail), 1)
+        self.assertEqual(json.loads(path.read_text()), record)
+        self.assertEqual(job_actions.check_resource(path, rid, llm=lambda p: json.dumps({"results": [{"id": rid, "found": False, "note": "Not here"}]})), 0)
+        self.assertEqual(json.loads(path.read_text())["required_resources"][0]["checked"]["state"], "absent")
 
 
 class FolderTests(Folders):
@@ -225,7 +421,7 @@ class FolderTests(Folders):
         record = job(CLIENT)
         references.add(record, [{**self.ref(), "supplies": [ids(record)["DAoC client folder"]]}])
         page = lambda: needs.for_page(record, references.records(record, self.project, self.project / ".orchestrator"), self.project)[0]["state"]
-        self.assertEqual(page(), "available")
+        self.assertEqual(page(), "added")  # it can be opened, but nobody has looked for this in it
         local.disallow(str(self.game))
         self.assertEqual(page(), "unavailable")
 
@@ -251,19 +447,23 @@ const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const act = (name, params) => `data-action="${name}" data-params="${esc(JSON.stringify(params))}"`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, formatBytes = String;
-eval(cut('const REF_ICON', '// The project\'s own: saved once') + cut('const resourcesNeededHtml', 'function recoveryPolicyHtml') + `
-const client = { id: 'N-1', name: 'DAoC <client>', why: 'Rebuilds textures.', kind: 'folder', state: 'missing', addable: true, tasks: [2], reference: '', finding: '' };
-const ref = { id: 'r1', name: 'stuff', kind: 'file', storage: 'copy', available: true, detail: 'Copy', can: [] };
+eval(cut('const REF_ICON', '// The project\'s own: saved once') + cut('// What a reference has, of what', '// The one Add reference dialog') + cut('const resourcesNeededHtml', 'function recoveryPolicyHtml') + `
+const client = { id: 'N-1', name: 'DAoC <client>', why: 'Rebuilds textures.', kind: 'folder', state: 'missing', addable: true, tasks: [2], references: [], finding: '', note: '', reassessed: null };
+const ref = { id: 'r1', name: 'stuff', kind: 'file', storage: 'copy', available: true, detail: 'Copy', can: ['edit'] };
 let html = jobReferencesHtml('j', [], false, 0, [client]);
-assert(html.includes('DAoC &lt;client&gt;') && html.includes('Required · Missing') && html.includes('Choose folder') && html.includes('Task 2 waits for it.'), 'shown with nothing attached');
-assert(!html.includes('job-refs-empty') && !html.includes('Files, links or notes'), 'the card is not called empty');
-html = jobReferencesHtml('j', [ref], false, 0, [client, { ...client, id: 'N-2', name: 'Spawns', state: 'available', reference: 'r1' }]);
-assert(html.indexOf('DAoC') < html.indexOf('stuff') && (html.match(/data-resource=/g) || []).length === 1, 'what is missing comes first; what was supplied is only its reference');
-assert(html.includes('Required · Copy · Available') && html.includes('For: Spawns'), 'and says what it is for');
+assert(html.includes('DAoC &lt;client&gt;') && html.includes('Required · Missing') && html.includes('data-resource-add') && html.includes('Task 2 waits for it.'), 'shown with nothing attached');
+assert(!html.includes('job-refs-empty') && !html.includes('Files, links or notes') && !html.includes('data-resource-use'), 'the card is not called empty, and there is nothing to reuse');
+assert(html.includes('Check availability') && html.includes('Reassess need') && !html.includes("It's there now") && !html.includes('Not needed'), 'each action says what it does');
+html = jobReferencesHtml('j', [ref], false, 0, [client, { ...client, id: 'N-2', name: 'Spawns', state: 'available', references: [{ id: 'r1', state: 'available' }] }, { ...client, id: 'N-3', name: 'Maps', state: 'not_found', note: 'No maps', references: [{ id: 'r1', state: 'not_found' }] }]);
+assert(html.indexOf('DAoC') < html.indexOf('>stuff<') && (html.match(/data-resource=/g) || []).length === 2, 'what is missing or was not found comes first');
+const row = html.slice(html.indexOf('data-ref-id'));
+assert(row.includes('Spawns · ') && row.includes('>Found<') && row.includes('Maps · ') && row.includes('Not found here'), 'a reference says everything it is said to have, each with its own answer');
+assert((html.match(/data-resource-use/g) || []).length === 1, 'only what could still be in something attached offers to use it');
 html = jobReferencesHtml('j', [], true, 0, [client]);
 assert(html.includes('Missing') && !html.includes('<button'), 'a copy of another computer\\'s job only says so');
-html = jobReferencesHtml('j', [], false, 0, [{ ...client, kind: 'access', addable: false, finding: 'P-1' }]);
-assert(html.includes('confirm_prerequisite') && !html.includes('data-resource-add') && !html.includes('Not needed'), 'a review asked: it is confirmed, and nothing is attached');
+html = jobReferencesHtml('j', [], false, 0, [{ ...client, kind: 'access', addable: false, finding: 'P-1', reassessed: { possible: false, how: 'It signs the build' } }]);
+assert(html.includes('confirm_prerequisite') && !html.includes('data-resource-add') && html.includes('Still needed: It signs the build'), 'a review asked: it is confirmed, and nothing is attached');
+assert(containsHtml([]) === '' && (containsHtml([{ id: 'a', name: 'A', checked: true }, { id: 'b', name: 'B' }]).match(/ checked/g) || []).length === 1, 'asked only when the job needs something');
 assert(resourcesNeededHtml(null) === '' && resourcesNeededHtml({ title: '2 resources needed', text: 'A, B.' }).includes('data-scroll-to="#references"'));
 `);
 """

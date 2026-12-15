@@ -8,6 +8,7 @@ implementation; the helpers below are shared with the console, not copies.
     job_actions.py discard <job.json>                 # revert the job's AI changes, delete its branch, archive it
     job_actions.py answer  <job.json> --answer TEXT   # answer the planner's question
     job_actions.py approve <job.json>                 # accept suggestions / approve design / approve plan
+    job_actions.py check-resource <job.json> --id ID [--ask need]  # look for something the job is missing (read-only)
     job_actions.py revise  <job.json> --change TEXT [--where TEXT] [--done-when TEXT]
     job_actions.py tests   [--json]                   # test suites, test plans, last coverage
     job_actions.py run-suite <name>                   # run one discovered test suite
@@ -337,6 +338,38 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
         job["status"] = "planned"
     write_json(path, job)
     return _maybe_auto_schedule_yolo(path)
+
+
+def check_resource(path: Path, rid: str, ask: str = "availability", llm: Any = None) -> int:
+    """Have the AI look for something the job is missing, in its references and the project, with everything kept read-only."""
+    from orchestrator import private_files, resource_check
+    from common import PROMPTS_DIR
+    from llm import extract_json_object, run_llm
+    from model_router import ModelRole, get_prioritized_models
+    job = read_json(path)
+    if llm is None:
+        allowed = job.get("allowed_models")
+        options = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed)
+        if not options:
+            print("No AI model is available to look. Nothing was changed.")
+            return 1
+        llm = lambda prompt: run_llm(options[0], prompt, cwd=ROOT, timeout=600, allowed_models=allowed, role=ModelRole.REVIEWER,  # noqa: E731
+                                     job_type=job.get("type"), job_id=job.get("job_id"), protected_paths=[ROOT])[0]
+    print("Looking for it in this job's references and the project…", flush=True)
+    try:
+        answer = resource_check.run(job, rid, ask, (PROMPTS_DIR / "resource_check.md").read_text(encoding="utf-8"), llm, extract_json_object)
+    except (resource_check.CheckError, RuntimeError) as exc:  # unreadable twice, or no model answered
+        print(f"{exc}\nNothing was changed.")
+        return 1
+    said = ""
+
+    def save(current: dict[str, Any]) -> None:
+        nonlocal said
+        said = resource_check.settle(current, rid, answer, ROOT)
+
+    private_files.update_json(path, save)
+    print(f"\n{said}")
+    return 0
 
 
 def approve(path: Path) -> int:
@@ -974,6 +1007,10 @@ def main(argv: list[str] | None = None) -> int:
     prereq_p = sub.add_parser("confirm-prerequisite", help="Confirm an external prerequisite and resume the workflow")
     prereq_p.add_argument("job_file")
     prereq_p.add_argument("--id", default="", help="Optional specific prerequisite ID")
+    look_p = sub.add_parser("check-resource", help="Look for something the job is missing, without changing anything else")
+    look_p.add_argument("job_file")
+    look_p.add_argument("--id", required=True)
+    look_p.add_argument("--ask", choices=["availability", "need"], default="availability")
     revise_p = sub.add_parser("revise", help="Re-plan a job with requested changes")
     revise_p.add_argument("job_file")
     revision_input = revise_p.add_mutually_exclusive_group(required=True)
@@ -1041,7 +1078,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 CONTROLLED_ACTIONS = {"merge", "approve", "complete", "fix-part", "replan-from-review", "quality-accept", "revise", "refine",
-                      "confirm-prerequisite", "answer"}
+                      "confirm-prerequisite", "answer", "check-resource"}
 
 
 def _job_action(args: argparse.Namespace, path: Path) -> int:
@@ -1066,6 +1103,8 @@ def _job_action(args: argparse.Namespace, path: Path) -> int:
         return refine(path, args.feedback.strip())
     if args.action == "confirm-prerequisite":
         return confirm_prerequisite(path, (args.id or "").strip())
+    if args.action == "check-resource":
+        return check_resource(path, args.id.strip(), args.ask)
     if args.action == "replay-candidate":
         return replay_candidate(path)
     return answer(path, args.answer.strip())

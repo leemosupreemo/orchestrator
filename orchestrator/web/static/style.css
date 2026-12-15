@@ -4661,7 +4661,7 @@ body[data-page="run"] .topbar-actions {
 .reference-item { align-items: flex-start; }
 .reference-item .main-col { white-space: normal; overflow-wrap: anywhere; }
 .reference-item .meta { white-space: normal; }
-.reference-item .meta.warn { color: var(--warn); }
+.reference-item :is(.meta, .reference-why *).warn { color: var(--warn); }
 .reference-shared { padding: var(--space-2) var(--space-5) var(--space-3); font-size: var(--type-secondary); color: var(--muted); }
 .local-at { padding: var(--space-2) 0; flex-wrap: wrap; }
 .local-at .mono { overflow-wrap: anywhere; min-width: 0; }

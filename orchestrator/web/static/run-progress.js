@@ -5,6 +5,7 @@
   const states = {
     starting: ["Starting", "working"],
     thinking: ["Planning / thinking", "working"],
+    looking: ["Checking what's available", "working"],
     executing: ["Executing", "working"],
     verifying: ["Verifying", "working"],
     retrying: ["Retrying", "working"],
@@ -35,6 +36,7 @@
       if (p.retry?.scheduled === true) return "retry-scheduled";
       if (waitingForResources || run.waiting_for_resources || p.waiting_for_resources) return "waiting-resources";
       if (p.retrying) return "retrying";
+      if (run.action === "check_resource") return "looking";  // it reads for the job; it doesn't plan or build it
       if (verifying.has(p.stage) || verifying.has(run.action)) return "verifying";
       if (planning.has(p.step_kind) || planning.has(p.stage) || planning.has(run.action) ||
           p.calls?.length || p.active_models?.length || p.agents > 0) return "thinking";

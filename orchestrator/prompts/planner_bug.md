@@ -40,6 +40,6 @@ Guidelines:
 
 `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks.
 
-`required_resources` lists what the fix can't be made or proven without and only the person can provide (a source folder, a data file, a sign-in, a run on a real device): a plain `name`, a `why`, a `kind` and the `requirement_ids` it holds up. Return `[]` when nothing is missing, and never list what is in the repository or what you haven't looked for.
+`required_resources` lists what the fix can't be made or proven without and only the person can provide (a source folder, a data file, a sign-in, a run on a real device): a plain `name`, a `why`, a `kind` and the `requirement_ids` it holds up. Look in the references you were given first: one can have several things, and one you were told was supplied needs `"found"`, `"reference"`, `"path"` and `"note"` on its entry. Return `[]` when nothing is missing, and never list what is in the repository or what you haven't looked for.
 
 Each constraint has a plain `summary` for the person and a `text` with the exact technical wording. Say each once.

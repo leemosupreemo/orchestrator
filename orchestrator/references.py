@@ -44,6 +44,11 @@ def _same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return all((a.get(k) or "") == (b.get(k) or "") for k in ("path", "url", "locations"))
 
 
+def _both(known: dict[str, Any], ref: dict[str, Any]) -> list[str]:
+    """What a reference was already said to have, and what it is now said to have too."""
+    return list(dict.fromkeys([*(known.get("supplies") or []), *ref["supplies"]]))
+
+
 def _stored_name(path: str) -> str:
     return re.sub(r"^\d{8}-\d{6}-[0-9a-f]{6}-", "", PurePosixPath(path).name)
 
@@ -124,7 +129,7 @@ def add(job: dict[str, Any], refs: list[dict[str, Any]], description: str = "") 
     for ref in refs:
         if known := next((old for old in have if _same_source(ref, old)), None):
             if ref.get("supplies"):  # already here, and now said to be what was missing
-                known["supplies"] = ref["supplies"]
+                known["supplies"] = _both(known, ref)
                 named.append(known)
             continue
         made = {**ref, "added_at": now, **({"description": description, "note": description} if description else {})}
@@ -152,7 +157,7 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
             ref["name"] = name
         if description is not None:
             ref["description"] = ref["note"] = description
-        if source is not None or description:
+        if source is not None or description and "supplies" not in ref:  # what the person said it has doesn't change with its name
             resource_recovery.note(job, [ref])
         return True
     for link in _links(job):  # an app's item the job was created from: it has no saved copy
@@ -253,7 +258,7 @@ def settle(runtime: Path, job: dict[str, Any], job_id: str) -> list[dict[str, An
         if known is None:
             late.append(ref)
         elif ref.get("supplies"):
-            known["supplies"] = ref["supplies"]
+            known["supplies"] = _both(known, ref)
             named.append(known)
     if late or named:
         local_references.keep_ids(job)

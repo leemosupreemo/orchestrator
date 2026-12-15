@@ -449,7 +449,9 @@ class PtySession:
                     self.stop_reason = "user"
             self._timeline.finish(code)
             self._cond.notify_all()
-        if was_stopped and self.stop_reason == "user" and (self.job_id or self.result_job):
+        if self.action in LOOKING_ACTIONS:
+            pass  # stopping or failing a look leaves the job's own state as it was
+        elif was_stopped and self.stop_reason == "user" and (self.job_id or self.result_job):
             try:
                 jpath = resolve_job_path(self.cwd, self.job_id or self.result_job)
                 if jpath.is_file():
@@ -3769,20 +3771,24 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     if running and (ref or links):
         raise UIError("This job is running right now. You can add files, links and text to it; "
                       + ("change or remove a reference" if ref else "add things from connected apps") + " once it stops.", HTTPStatus.CONFLICT)
-    needed = _text(body, "resource", limit=100)  # one of the job's required resources: what is being added for it, or the person's word on it
-    if needed and not ref and body.get("settle"):
-        return _settle_resource(root, path, job_id, needed, str(body["settle"]), running=running)
+    # what the person says it contains: any number of the job's required resources
+    chosen = body.get("resources") if isinstance(body.get("resources"), list) else []
+    needed = list(dict.fromkeys(str(x) for x in [*chosen, body.get("resource")] if x))
     sources = reference_sources(root, body) if not remove else []
-    if needed and not any(n["id"] == needed for n in required_resources.everything(read_json_file(path))):
+    if needed and set(needed) - {n["id"] for n in required_resources.everything(read_json_file(path))}:
         raise UIError("This job doesn't ask for that any more. Reload the page.", HTTPStatus.NOT_FOUND)
+    if not ref and isinstance(body.get("use"), list):  # references already on the job: nothing is attached again
+        if not needed:
+            raise UIError("Choose what it contains.")
+        sources += [_existing_reference(read_json_file(path), str(rid)) for rid in body["use"]]
     if ref and len(sources) > 1:
         raise UIError("Replace a reference with one thing.")
     if not ref and not sources and not links:
         raise UIError("Choose a file, a document or a link, or paste some text.")
     if needed and not ref:
-        sources = [{**s, "supplies": [needed]} for s in sources]
+        sources = [{**s, "supplies": needed} for s in sources]
     if links:  # fetched from the app first: the job's record isn't held while that happens
-        attach_links_to_job(root, job_id, links, description, supplies=[needed] if needed else [])
+        attach_links_to_job(root, job_id, links, description, supplies=needed)
     added, held = 0, []
 
     def change(job: dict[str, Any]) -> None:
@@ -3792,6 +3798,10 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
             added = references.add(job, sources, description)
         else:
             _change_reference(job, ref, body, remove, sources, "That reference isn't on this job any more.")
+            if not remove and isinstance(body.get("resources"), list):
+                kept = next((r for r in job.get("reference_artifacts") or [] if references.ref_id(r) == ref), None)
+                if kept is not None:
+                    resource_recovery.contains(job, kept, needed)
 
     if running:
         job = read_json_file(path)
@@ -3805,6 +3815,8 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
         move = None if running else resource_recovery.next_move(job, root)
         message = "This job already has that." if not (added or links or needed) else f"Added. {move['reason']}" if move and job.get("status") in ("human-needed", "planned") \
             else references.when_used(job, running=running, missing="" if needed else missing)
+        if isinstance(body.get("use"), list) and message.startswith("Added. "):  # it was here all along
+            message = "Noted. " + message.removeprefix("Added. ")
         if body.get("share") and sources:
             shared = [{k: v for k, v in s.items() if k != "supplies"} for s in sources]  # what it answers is this job's own
             references.update_project(runtime, lambda saved: references.add(saved, shared, description) and None)
@@ -3814,21 +3826,24 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
     return {"references": job_references(root, job, job_id), "message": message}
 
 
-def _settle_resource(root: Path, path: Path, job_id: str, rid: str, how: str, *, running: bool) -> dict[str, Any]:
-    """The person says a required resource is there now, or isn't needed. It proves nothing and starts nothing."""
-    if running:
-        raise UIError("This job is running right now. Change what it needs once it stops.", HTTPStatus.CONFLICT)
-    settled = False
+def _existing_reference(job: dict[str, Any], rid: str) -> dict[str, Any]:
+    """A reference already on the job, as a source to say more about (references.add knows it is the same one)."""
+    kept = next((r for r in job.get("reference_artifacts") or [] if isinstance(r, dict) and references.ref_id(r) == rid), None)
+    if kept is not None:
+        return {k: kept[k] for k in ("path", "url", "locations", "type", "name") if kept.get(k)}
+    link = next((x for x in job.get("external_links") or [] if isinstance(x, dict) and references.ref_id(x) == rid), None)
+    if link is None:
+        raise UIError("That reference isn't on this job any more. Reload the page.", HTTPStatus.NOT_FOUND)
+    # an app's item the job was made from, with no saved copy: the record that links to it is what can say more
+    return {"url": link.get("url") or "", "name": link.get("title") or "", "type": "url_reference", "provider": link.get("provider"), "ref": link.get("ref")}
 
-    def change(job: dict[str, Any]) -> None:
-        nonlocal settled
-        settled = required_resources.settle(job, rid, how)
 
-    job = update_job_file(path, change)
-    if not settled:
-        raise UIError("That can't be changed here any more. Reload the page.", HTTPStatus.CONFLICT)
-    return {"references": job_references(root, job, job_id), "message": "Noted. Nothing runs until you say so." if how == "done"
-            else "Noted. This job no longer asks for it."}
+def build_check_resource(params: dict[str, Any], root: Path) -> list[str]:
+    """Look for something the job is missing. `ask` is "need" when the person doubts it is needed."""
+    path, rid = _job_path(params, root), _text(params, "id", limit=100)
+    if not rid or not any(n["id"] == rid for n in required_resources.everything(read_json_file(Path(path)))):
+        raise UIError("This job doesn't ask for that any more. Reload the page.", HTTPStatus.NOT_FOUND)
+    return orchestrator_argv("script", "job_actions.py", "check-resource", path, "--id", rid, "--ask", "need" if params.get("ask") == "need" else "availability")
 
 
 def job_image(root: Path, rel: str) -> Path | None:
@@ -8740,6 +8755,8 @@ TERMINAL_ACTIONS = {"console", "wizard", "config_menu", "ai_connect", "ai_review
 
 # Runs that are about a job but aren't work on it: they don't show the job as Working.
 SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review", "ai_review_terminal"})  # a review only reads the job's branch
+# Runs that save what they saw on the job, so nothing else may work on it meanwhile, but that aren't work on it themselves.
+LOOKING_ACTIONS = frozenset({"check_resource"})
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).
 FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull", "distribute"})  # distribute checks out the branch it sends
 
@@ -8778,6 +8795,7 @@ ACTIONS: dict[str, Action] = {
         ),
         fields=["job", "id"],
     ),
+    "check_resource": Action("Check what's available", build_check_resource, fields=["job", "id", "ask"]),
     "approve": Action("Approve", lambda p, r: orchestrator_argv("script", "job_actions.py", "approve", _job_path(p, r)), fields=["job"]),
     "revise": Action("Revise plan", build_revise, fields=["job", "change", "where", "done_when"]),
     "refine": Action("Refine preview", build_refine, fields=["job", "feedback"]),
@@ -13008,7 +13026,7 @@ class UIHandler(BaseHTTPRequestHandler):
             session.job_title = job_title if job_id else ""
             session.recovery_of = recovery_of if job_id and not side else ""
             session.action_params = {k: v for k, v in params.items() if k != "job"} or None
-        if job_id and not side and key not in ("delete_job", "discard", "export_job"):
+        if job_id and not side and key not in ("delete_job", "discard", "export_job", *LOOKING_ACTIONS):
             try:
                 jpath = resolve_job_path(root, job_id)
                 if jpath.is_file():

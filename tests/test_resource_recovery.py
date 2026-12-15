@@ -283,5 +283,5 @@ class AddedDuringARunTests(ServerTestCase):
         with patch.object(worker_run, "OUTPUT_DIR", self.root / ".orchestrator" / "output"):
             worker_run.keep_added_references(path)
         saved = json.loads(path.read_text())
-        self.assertEqual(saved["verification"]["findings"][0]["supplied_by"], saved["reference_artifacts"][0]["id"])
+        self.assertEqual(saved["verification"]["findings"][0]["supplied_by"], [saved["reference_artifacts"][0]["id"]])
         self.assertEqual(references.waiting(self.root / ".orchestrator", "j1"), [])

@@ -10,8 +10,9 @@ and leaves a mark on what each one answers; `next_move` turns the marks into the
   assumption, and the way on is to update the plan. A plan made after that starts clean (`planned`).
 
 A reference is matched by the distinctive words of its name and what the person said it's for. Words that several missing things share
-decide nothing. When nothing matches, the person is still asked, as before. Added from what References says is missing, it carries that
-entry's id in `supplies`, and nothing is guessed. What is missing is one list (required_resources); `standing` sums it up for the status
+decide nothing. When nothing matches, the person is still asked, as before. When the person says what it contains, it carries those
+entries' ids in `supplies`, every one of them counts, and nothing is guessed. Whether it really has them is found out one by one
+(required_resources.conclude). What is missing is one list (required_resources); `standing` sums it up for the status
 card."""
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from orchestrator import required_resources
-from orchestrator.required_resources import CREDENTIALS, LACKS, findings, supplier, words
+from orchestrator.required_resources import CREDENTIALS, LACKS, findings, supplied, suppliers, words
 
 
 def _about(ref: dict[str, Any]) -> set[str]:
@@ -39,20 +40,20 @@ def note(job: dict[str, Any], added: Iterable[dict[str, Any]]) -> None:
     added = list(added)
     if not added or not job.get("job_id"):
         return  # nothing new, or the project's own list
-    given = {id(ref) for ref in added if any(_supply(job, str(rid), ref) for rid in ref.get("supplies") or [])}
-    added = [ref for ref in added if id(ref) not in given]
+    said = [ref for ref in added if [rid for rid in ref.get("supplies") or [] if _supply(job, str(rid), ref)]]  # every one it was said to have
+    added = [ref for ref in added if not any(ref is r for r in said)]
     common = words(str(job.get("title") or ""))
     open_ids = {p["id"] for p in blockers.unresolved_external_prerequisites(job)}
     wanted = [f for f in findings(job) if (str(f.get("id") or "").strip() or str(f.get("summary") or "").strip()[:40]) in open_ids
               and not CREDENTIALS.search(str(f.get("summary") or "")) and not blockers.detect(str(f.get("summary") or ""))]
     for finding, own in zip(wanted, _distinct([str(f.get("summary") or "") for f in wanted], common)):
-        if ref := next((r for r in added if own & _about(r)), None):
-            finding["supplied_by"] = references.ref_id(ref)
+        for ref in (r for r in added if own & _about(r)):
+            supplied(finding, references.ref_id(ref))
             finding.pop("taken_up", None)
     live = required_resources.live_findings(job)
     listed = [n for n in required_resources.still_open(job) if n["kind"] in required_resources.ADDABLE and not live & set(n.get("findings") or [])]
     for entry, own in zip(listed, _distinct([f"{n['name']} {n.get('why') or ''}" for n in listed], common)):
-        if ref := next((r for r in added if own & _about(r)), None):
+        for ref in (r for r in added if own & _about(r)):
             _supply(job, entry["id"], ref)
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     lacked = [a for a in (str(x.get("text") if isinstance(x, dict) else x) for x in plan.get("assumptions") or [] if x) if LACKS.search(a)]
@@ -62,24 +63,44 @@ def note(job: dict[str, Any], added: Iterable[dict[str, Any]]) -> None:
 
 
 def _supply(job: dict[str, Any], rid: str, ref: dict[str, Any]) -> bool:
-    """`ref` is the required resource `rid`. What a task of the plan waits for lets that task go on; what the plan did without makes the
-    plan out of date."""
+    """`ref` is said to have the required resource `rid`, beside any others that do. What a task of the plan waits for lets that task go
+    on; what the plan did without makes the plan out of date."""
     from orchestrator import references
     found = required_resources.everything(job)
     entry = next((n for n in found if n["id"] == rid), None)
     if entry is None:
         return False
-    entry["supplied_by"] = references.ref_id(ref)
-    entry.pop("taken_up", None)
-    entry.pop("settled", None)
-    required_resources.record(job, found, entry)
     asked = [f for f in findings(job) if required_resources.finding_id(f) in (entry.get("findings") or [])]
-    for finding in asked:
-        finding["supplied_by"] = entry["supplied_by"]
-        finding.pop("taken_up", None)
+    for holder in (entry, *asked):
+        supplied(holder, references.ref_id(ref))
+        holder.pop("taken_up", None)
+    for old in ("settled", "reassessed"):
+        entry.pop(old, None)
+    required_resources.look_again(entry, ref)
     if not asked and not required_resources.waited_for(job, rid):
-        ref["plan_lacked"] = f"{entry['name']} isn't available"
+        entry["plan_lacked"] = True
+    required_resources.record(job, found, entry)
     return True
+
+
+def contains(job: dict[str, Any], ref: dict[str, Any], ids: list[str]) -> None:
+    """The person says exactly what `ref` has: the ones it isn't said to have any more lose it, the rest gain it."""
+    from orchestrator import references
+    rid = references.ref_id(ref)
+    found = required_resources.everything(job)
+    for entry in found:
+        if entry["id"] in ids or rid not in required_resources.supplier_ids(entry):
+            continue
+        asked = [f for f in findings(job) if required_resources.finding_id(f) in (entry.get("findings") or [])]
+        for holder in (entry, *asked):
+            holder["supplied_by"] = [x for x in required_resources.supplier_ids(holder) if x != rid]
+        entry.pop("checked", None)
+        required_resources.record(job, found, entry)
+    now = {n["id"] for n in required_resources.everything(job) if rid in required_resources.supplier_ids(n)}
+    ref["supplies"] = list(ids)
+    for new in ids:
+        if new not in now:
+            _supply(job, new, ref)
 
 
 def planned(job: dict[str, Any]) -> None:
@@ -132,8 +153,11 @@ def _named(items: list[str]) -> str:
 def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | None:
     """The way on that something added since the job stopped opens: {label, reason, action, button, params?, remaining}, or None."""
     from orchestrator import blockers, task_states
+    opened = required_resources.still_open(job, root)
+    still = {n["id"] for n in opened}
     if new := [*(r for r in job.get("reference_artifacts") or [] if isinstance(r, dict) and r.get("plan_lacked")),
-               *({**n, "plan_lacked": f"{n['name']} isn't available"} for n in required_resources.recorded(job) if n.get("plan_lacked"))]:
+               *({**n, "plan_lacked": f"{n['name']} isn't available"} for n in required_resources.recorded(job)
+                 if n.get("plan_lacked") and n["id"] not in still and (suppliers(job, n) or (required_resources.verdict(job, n) or {}).get("state") == required_resources.FOUND))]:
         names = _named([f"“{r.get('name')}”" for r in new])
         return {"label": "Plan can use what you added", "action": "revise", "button": "Update plan", "remaining": [],
                 "reason": f"This plan was made without {names}. Update plan works out what can be done now. "
@@ -142,22 +166,31 @@ def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] |
                            + " ".join(f"{r.get('name')} (the plan assumed: {r['plan_lacked']})" for r in new)
                            + " Plan the work they make possible. Keep the original requirements and the work that is finished. What is "
                              "still missing stays missing: don't claim it."}}
+    if other := [n for n in opened if (n.get("reassessed") or {}).get("possible")]:
+        return {"label": "There may be another way", "action": "revise", "button": "Update plan", "remaining": [],
+                "reason": f"The AI sees a way to do this without {_named([n['name'] for n in other])}: {_named([n['reassessed']['how'] for n in other])}. "
+                          "Update plan works it out. Every requirement stays, and still has to be proven.",
+                "params": {"corrective": True, "change": "There may be another way to do without these: "
+                           + " ".join(f"{n['name']}: {n['reassessed']['how'].rstrip('. ')}." for n in other)
+                           + " Plan it that way if it holds up. Keep every requirement and acceptance criterion as it is, and the work that is "
+                             "finished. If a requirement can't be fully met that way, say what is still missing instead."}}
     missing = blockers.unresolved_external_prerequisites(job, root)
     live = required_resources.live_findings(job)
-    listed = [n for n in required_resources.still_open(job, root) if not live & set(n.get("findings") or [])]
+    listed = [n for n in opened if not live & set(n.get("findings") or [])]
     remaining = [p["summary"] for p in missing] + [n["name"] for n in listed if n["kind"] != required_resources.EVIDENCE]
-    supplied = [(str(f.get("summary") or ""), r) for f in findings(job) if not f.get("taken_up") and (r := supplier(job, f))]
-    by_review = bool(supplied)
-    if not supplied:
-        supplied = [(n["name"], r) for n in required_resources.recorded(job)
-                    if not n.get("taken_up") and required_resources.waited_for(job, n["id"]) and (r := supplier(job, n))]
-    if not supplied:
+    added = [(str(f.get("summary") or ""), has) for f in findings(job) if not f.get("taken_up") and (has := suppliers(job, f))]
+    by_review = bool(added)
+    if not added:
+        added = [(n["name"], has) for n in required_resources.recorded(job) if not n.get("taken_up") and n["id"] not in still
+                 and required_resources.waited_for(job, n["id"]) and (has := suppliers(job, n))]
+    if not added:
         if job.get("stopped_for_reference") and not missing and root is not None and not elsewhere(job, root):
             return {"label": "Ready to continue", "action": "resume", "button": "Resume work", "remaining": [],
                     "reason": "What it needed can be used on this computer now. Resume work carries on from where it stopped."}
         return None
-    names = _named(list(dict.fromkeys(f"“{r.get('name')}”" for _, r in supplied)))
-    again = f"{names} was added, so " + ("this can be checked again: " if by_review else "this can go on: ") + f"{_named([what for what, _ in supplied])}."
+    names = ", ".join(dict.fromkeys(f"“{r.get('name')}”" for _, has in added for r in has))
+    count = len({id(r) for _, has in added for r in has})
+    again = f"{names} {'was' if count == 1 else 'were'} added, so " + ("this can be checked again: " if by_review else "this can go on: ") + f"{_named([what for what, _ in added])}."
     if not remaining:
         return {"label": "Ready to continue", "action": "confirm_prerequisite" if by_review else "resume", "button": "Resume work", "remaining": [],
                 "reason": f"{again} Finished work is kept."}
@@ -184,7 +217,8 @@ def standing(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | 
     split = task_states.partition_ready_and_blocked(job, asked)
     held = [i + 1 for i in split["blocked"]]
     n = len(missing)
-    names = ", ".join(m["name"].rstrip(". ") for m in missing[:3]) + (f" and {n - 3} more" if n > 3 else "")
+    looked = lambda m: " (not found in what was added)" if suppliers(job, m) and (required_resources.verdict(job, m) or {}).get("state") == required_resources.ABSENT else ""
+    names = ", ".join(m["name"].rstrip(". ") + looked(m) for m in missing[:3]) + (f" and {n - 3} more" if n > 3 else "")
     them = "it" if n == 1 else "them"
     effect = (f"Task {held[0]} can't be built without {them}." if len(held) == 1 else f"Tasks {', '.join(map(str, held[:-1]))} and {held[-1]} can't be built without {them}.") \
         if held else f"What you asked for can't be fully done or verified without {them}."

@@ -2647,7 +2647,7 @@ def _plan(args_override: list[str] | None = None) -> None:
         resource_recovery.planned(job)
         if "required_resources" not in plan and isinstance(spec, dict) and "required_resources" in spec:  # said while the spec was written
             plan["required_resources"] = spec["required_resources"]
-        required_resources.planned(job)
+        required_resources.planned(job, ROOT)
         if replan_stop:
             job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
         else:

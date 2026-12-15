@@ -69,7 +69,9 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   where the thing is and, optionally, what it's for, never what type it is. A job page lists them in one place
   (`jobReferencesHtml`) and offers **Add reference** when there are none. Adding one never starts, restarts or re-plans a
   job; the toast says when it will be read. What only the person can provide comes first in the card (**Required · Missing**, what it is
-  for, **Choose folder** or **Add file**), even with nothing attached; once added, its reference says **Required** and **Available**. The
+  for, **Add reference**, and **Use existing reference** when something attached could have it), even with nothing attached. What is needed and where
+  it comes from are separate: the dialog asks **What does this contain?**, any number can be ticked, and a reference lists each one with its own answer
+  (**Not checked yet**, **Found**, **Not found here**). An action says what it does (**Check availability**, **Reassess need**), never only that the person says so. The
   status card says why the last run stopped, then what is missing, as two things. Proof from a run or a device isn't a file to add:
   Verification names it. Available is never shown as verified. The project's own (`projectReferencesHtml`, Product page) use the same rows and dialog. Removing one never deletes the original, and says so.
 
