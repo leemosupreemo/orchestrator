@@ -19,7 +19,7 @@ const code = src.slice(src.indexOf('// Jobs this computer just handed to another
 const calls = [], store = {};
 const ctx = { calls, state: { project: { computer: { name: 'Mac' } } }, location: { hash: '#/jobs/j21' },
   localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
-  peerApi: async (peer, path, body) => { calls.push(['peer', path, body && body.action]); return path === 'jobs/import-remote' ? { id: 'j21' } : {}; },
+  peerApi: async (peer, path, body) => { calls.push(['peer', path, body && body.action]); if (body?.job) ctx.sent = body.job; return path === 'jobs/import-remote' ? { id: 'j21' } : {}; },
   api: async (path) => { calls.push(['here', path]); return {}; },
   toast: (m) => calls.push(['toast', m]), refreshState: async () => {}, route: () => calls.push(['route']) };
 vm.createContext(ctx);
@@ -44,6 +44,25 @@ const peer = { machine: { name: 'Leemos MacBook Pro' }, activeRoot: '/p', projec
         self.assertEqual(out["hash"], "#/")                                              # not back to this job's page
         self.assertTrue(out["remembered"])
         self.assertFalse(out["other"])
+
+    def test_continue_on_takes_the_job_as_it_is_now_to_the_computer_that_has_its_folder(self):
+        script = self.SCRIPT[:self.SCRIPT.index("(async () => {")] + r"""
+const at = src.indexOf('async continue_on('), body = src.slice(at, src.indexOf('\n  },', at) + 4);
+ctx.findReadyFailoverMachine = async (project, named) => { calls.push(['find', named]); return named === 'Air' ? peer : null; };
+ctx.api = async (path) => ({ job: { status: 'human-needed', reference_artifacts: [{ name: 'DAoC' }] }, summary: {} });
+vm.runInContext('this.go = ({' + body + '}).continue_on;', ctx);
+(async () => {
+  await ctx.go({ job: 'j21', computer: 'Nowhere', then: 'resume' });
+  const unreachable = calls.splice(0);
+  await ctx.go({ job: 'j21', computer: 'Air', then: 'resume' });
+  console.log(JSON.stringify({ unreachable, calls, sent: ctx.sent }));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", script, str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js")],
+                                        capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([c[0] for c in out["unreachable"]], ["find", "toast"])  # nothing moved
+        self.assertIn(["peer", "runs", "resume"], out["calls"])
+        self.assertEqual(out["sent"]["authoritative_job"]["reference_artifacts"], [{"name": "DAoC"}])
 
 
 class WiringTests(unittest.TestCase):

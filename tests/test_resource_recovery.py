@@ -102,6 +102,31 @@ class NextMoveTests(ServerTestCase):
         self.assertEqual(json.loads(path.read_text())["status"], "human-needed")
 
 
+    def confirm(self, record, *, ready=True):
+        import job_actions
+        path = self.root / ".orchestrator" / "jobs" / "j1.json"
+        path.write_text(json.dumps(record))
+        with patch.object(job_actions, "ROOT", self.root), patch.object(job_actions, "run_script", return_value=0) as run, \
+                patch("model_router.local_machine_permitted", return_value=True), patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True), \
+                patch("orchestrator.opencode_providers.has_available_route", return_value=ready):
+            self.assertEqual(job_actions.confirm_prerequisite(path), 0)
+        return json.loads(path.read_text()), run
+
+    def test_resume_work_carries_on_and_keeps_what_is_finished(self):
+        record = job(TEXTURES, completed_task_indices=[0])
+        references.add(record, [CLIENT])
+        saved, run = self.confirm(record)
+        self.assertEqual((run.call_args.args[0], run.call_args.args[1][1:]), ("worker_run.py", ["--resume"]))
+        self.assertEqual((saved["completed_task_indices"], saved["plan"]), ([0], record["plan"]))
+
+    def test_resume_work_that_has_to_wait_for_an_ai_is_still_offered(self):
+        record = job(TEXTURES, completed_task_indices=[0])
+        references.add(record, [CLIENT])
+        saved, run = self.confirm(record, ready=False)
+        run.assert_not_called()
+        self.assertEqual(self.state(saved)["next"]["label"], "Resume work")
+
+
 class StableIdTests(Folders):
     def record(self):
         local.allow(str(self.game))
@@ -211,6 +236,33 @@ class UploadsFollowTheJobTests(TwoComputers):
             with patch.object(state_ref, "remote_url", return_value="https://github.com/me/app.git"), patch.object(state_ref, "is_public", return_value=public):
                 self.assertEqual(bool(job_files.to_share(self.root["studio"], set(), files)), sent)
                 self.assertEqual("arrived here yet" in job_files.missing(self.root["laptop"], record), sent)
+
+    def test_a_job_does_not_start_without_its_upload_and_fetches_it_first(self):
+        import worker_run
+        self.job("studio", reference_artifacts=[self.ref])
+        with patch.object(job_files, "to_share", return_value={}):
+            self.sync("studio")
+        self.sync("laptop")
+        self.take()
+        laptop = self.root["laptop"]
+        path = laptop / ".orchestrator" / "jobs" / "job-1.json"
+        with patch.object(worker_run, "ROOT", laptop), patch.object(worker_run, "OUTPUT_DIR", laptop / ".orchestrator" / "output"), \
+                patch.object(worker_run, "ssh_machines", return_value=[]), patch.object(worker_run, "warn_overlaps_elsewhere", side_effect=RuntimeError("started")):
+            self.assertEqual(worker_run.run_local(path), 2)
+            self.sync("studio")
+            with self.assertRaisesRegex(RuntimeError, "started"):
+                worker_run.run_local(path)
+        self.assertEqual((laptop / self.PATH).read_text(), "spawn table")
+
+    def test_a_job_sent_over_ssh_takes_its_uploads(self):
+        import schedule_job
+        with patch.object(schedule_job, "ROOT", self.root["studio"]), patch.object(schedule_job.subprocess, "run") as run:
+            schedule_job.send_uploads({"reference_artifacts": [self.ref, {"path": "docs/a.md"}]}, "air", "/repo")
+            self.assertEqual((run.call_args.kwargs["input"], run.call_args.args[0][-1]), (self.PATH, "air:/repo/"))
+            self.assertIn("--ignore-existing", run.call_args.args[0])
+            run.reset_mock()
+            schedule_job.send_uploads({"reference_artifacts": [{"path": "docs/a.md"}]}, "air", "/repo")
+            run.assert_not_called()
 
     def test_a_job_in_its_own_worktree_reads_its_uploads(self):
         import reference_artifacts

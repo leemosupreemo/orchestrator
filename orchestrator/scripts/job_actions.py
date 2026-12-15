@@ -290,7 +290,6 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
         if pid and pid not in confirmed:
             confirmed.append(pid)
     job["confirmed_prerequisites"] = confirmed
-    resource_recovery.taken_up(job)
     remaining = blockers.unresolved_external_prerequisites(job, ROOT)
     if remaining:
         write_json(path, job)
@@ -328,6 +327,7 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
         feedback = architect_feedback(job) or str(ver.get("comments") or "Address remaining review findings.")
         code = run_script("new_job.py", [replan_type(job), "--no-dispatch", "--update", str(path), "--feedback", feedback])
         return _maybe_auto_schedule_yolo(path) if code == 0 else code
+    resource_recovery.taken_up(job)  # only now: one that had to wait above still offers to resume
     interrupted_action = str((job.get("interrupted_run") or {}).get("action") or "")
     if job.get("completed_task_indices") or job.get("completed_tasks") or interrupted_action in ("resume", "execute"):
         job["status"] = "executing"

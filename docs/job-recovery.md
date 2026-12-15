@@ -107,6 +107,23 @@ Home's **Blocked** card shows it once with every job it holds up.
   **Clear the lock** (`/api/blockers/clear-lock`) removes a git lock only when it is over 10 seconds old and `lsof` shows
   nothing holds it, then resumes the jobs it held without waiting for the hour.
 
+### Something missing that a person adds
+
+A file, folder or piece of evidence nobody can fetch by itself is supplied by adding a reference. `resource_recovery.py` decides what
+that changes, for the job page, Home and the worker alike. Unlike a cleared blocker it never resumes the job: the person presses the button.
+
+- **What it answers** is marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
+  note. A review finding of kind `external_prerequisite` gets `supplied_by`, and stops holding the job up while that reference stays on it
+  (`blockers.unresolved_external_prerequisites`). A plan assumption that something wasn't available is kept on the reference as
+  `plan_lacked` until the plan is made again. Sign-ins and accounts are never matched, and words two missing things share decide nothing.
+  With no match, **Confirm prerequisite** stays. None of this counts as proof: completion still needs its evidence.
+- **The way on** (`next_move`): **Update plan**; **Resume work** when nothing else is missing, or when some tasks don't need what is;
+  **Check again** when everything is built. What is still missing is named.
+- **Another computer** (`elsewhere`): when the next work needs a file or folder only another computer has, the button that would have
+  started it here is **Continue on** that computer, which hands the job over as it is now.
+- **Uploads** go with the job (`job_files.py`). `worker_run.run_local` fetches what is missing, and doesn't start without it.
+- **Added during a run**, a reference waits beside the record and is put on it when the worker stops, or starts again after being killed.
+
 ### Git locks
 
 A git command that is killed (often a tool's status check that timed out in a large repository) leaves
@@ -393,6 +410,7 @@ The helper keeps its reservation journal under `~/.orchestrator/verification-wor
 | Learning from history: model track records, confidence, calibrated margin, expected repairs | `tests/test_model_stats.py`, `tests/test_calibration.py`, `tests/test_placement.py` |
 | Placement settings from the app, the check editor's flag, and the Analytics measures | `tests/test_placement_settings.py`, `tests/test_placement_report.py` |
 | Blockers: detection, clearing, grouping, auto-resume, job page | `tests/test_blockers.py` |
+| What a reference added to a stopped job changes, task references by id, uploads on other computers | `tests/test_resource_recovery.py`, `tests/test_handoff.py`, `tests/test_remote_tasks.py` |
 | Question blockers and their fixes | `tests/test_question_blockers.py` |
 | Tests passed, not committed; no fix offered for an old error | `tests/test_passed_uncommitted.py` |
 | Run-page recovery: stale and older runs refused (409), `recovery_of_run_id` recorded | `tests/test_run_recovery.py` |

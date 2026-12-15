@@ -70,6 +70,20 @@ class HelperTaskWorkerTests(unittest.TestCase):
         self.assertEqual(git(self.owner, "rev-parse", f"{done['result_commit']}^"), self.base)
         self.assertEqual(git(self.owner, "show", f"{done['result_commit']}:feature.txt"), "built remotely")
 
+    def test_a_task_whose_attached_file_is_not_there_is_handed_back(self):
+        snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
+        view = {"write": "x", "reference_artifacts": [{"path": ".orchestrator/ui/uploads/notes.md", "name": "notes.md"}]}
+        with candidate.publish(self.owner, "origin", snapshot) as ref:
+            self.start("d" * 32, view, snapshot, ref)
+            done = self.wait("d" * 32)
+            self.assertEqual(done["status"], "unavailable")
+            self.assertIn("notes.md isn't on this computer", done["reason"])
+            upload = self.helper / ".orchestrator" / "ui" / "uploads" / "notes.md"
+            upload.parent.mkdir(parents=True)
+            upload.write_text("spawns")
+            self.start("e" * 32, view, snapshot, ref)
+            self.assertEqual(self.wait("e" * 32)["status"], "finished")
+
     def test_a_task_the_owner_stops_asking_about_or_cancels_is_stopped(self):
         snapshot = candidate.Candidate(self.base, git(self.owner, "rev-parse", "HEAD^{tree}"))
         with candidate.publish(self.owner, "origin", snapshot) as ref:

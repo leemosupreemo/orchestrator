@@ -70,7 +70,7 @@ your answers would be public. Whether a repository is public is asked of GitHub 
 treated as private.
 
 The choice is part of setup: **Set up an existing project** has a "Your other computers" section ("Share its requirements and
-jobs with your other computers through ...", ticked for a private repository, unticked with a warning for a public one, or a
+jobs with your other computers through ...", saying that files attached to jobs go too unless it's public, ticked for a private repository, unticked with a warning for a public one, or a
 note when there is no remote), and **Start a new project** puts the same box under "Who can see the repository?", following
 that choice until it is ticked by hand. After setup, each kind can be stopped or started per project on the Product page, under
 **Keeping it up to date** (**Stop sharing**, **Stop sharing jobs**, **Share ... again**). An explicit answer always wins over the
@@ -146,11 +146,11 @@ reply's `state_heads`, and an older control plane ignores the report: both fall 
 ## Code and tests
 
 `orchestrator/state_ref.py` (transport, consent per kind, public-repository check), `orchestrator/product_sync.py` (phase 1),
-`orchestrator/job_sync.py` (phase 2; also shares `lessons.json` through `experience_loop.merge_lessons`), `UIServer.start_state_sync` (the thread, paired or not), `GET /api/product` (`sharing`),
+`orchestrator/job_files.py` (the uploads that go with a job), `orchestrator/job_sync.py` (phase 2; also shares `lessons.json` through `experience_loop.merge_lessons`), `UIServer.start_state_sync` (the thread, paired or not), `GET /api/product` (`sharing`),
 `POST /api/product/sharing` (`enabled`, `scope`: product or jobs) and `GET /api/shared-jobs`.
 Tests: `tests/test_product_sync.py` and `tests/test_job_sync.py` (including `LessonSyncTests`) run two computers against a real bare remote (merges, races,
 ownership hand-over, archives, hooks, clones, consent, files), and `tests/test_wip_backup.py` checks backups ignore pre-push hooks,
-skips identical local files during restore, and enforces explicit `overwrite=True` confirmation (`WipConflictError` / 409 `conflicts`) when local changes differ.
+skips identical local files during restore, `tests/test_resource_recovery.py` runs uploads between two computers (hashes, refused paths, public repositories), and enforces explicit `overwrite=True` confirmation (`WipConflictError` / 409 `conflicts`) when local changes differ.
 Sync problems show on Home under the `product` and `shared_jobs` channels, naming the computer (`Sync problems on <Computer Name>`).
 
 ### Sync reliability & filtering details
