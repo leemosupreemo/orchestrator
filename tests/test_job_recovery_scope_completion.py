@@ -51,7 +51,12 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
         self.assertEqual(living_spec.replan_stop_action(job), "decision")
         policy = recovery_policy.build_recovery_policy(job)
         self.assertFalse(policy["complete"])
-        self.assertEqual(policy["primary_action"]["action"], "review_scope_change")
+        self.assertEqual(policy["escalations"][0]["kind"], "scope_change")
+        self.assertIsNone(policy["primary_action"])  # no question recorded yet: nothing for the Answer dialog to ask
+        asked = {**job, "status": "human-needed", "clarification_asker": "planner",
+                 "human_clarification_question": "Drop FR-2, or keep it as approved?"}
+        self.assertEqual(recovery_policy.build_recovery_policy(asked)["primary_action"],
+                         {"action": "answer", "label": "Review proposed change"})
 
     def test_02_verification_expected_fail_completes_gate_task_only_when_grounded(self):
         criteria = [{"id": "AC-1", "text": "Texture gate fails closed when textures are missing"}]
@@ -169,9 +174,9 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
             self.assertEqual(disc["status"], "unavailable")
             policy = recovery_policy.build_recovery_policy(job)
             self.assertEqual(policy["status"], "blocked")
-            self.assertEqual(policy["primary_action"]["action"], "locate_sources")
-            self.assertEqual(policy["primary_action"]["label"], "Locate source files")
-            self.assertNotEqual(policy["primary_action"]["action"], "revise_plan")
+            self.assertIsNone(policy["primary_action"])  # files only the person has: said in words, no button that can't help
+            self.assertEqual(policy["escalations"][0]["kind"], "missing_source")
+            self.assertIn("Original client assets are required", policy["escalations"][0]["user_action"])
 
     def test_07_one_requirement_blocked_independent_work_continues(self):
         job = {
@@ -320,8 +325,8 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
         ])
         self.assertTrue(policy["preserved"])
         self.assertEqual(len(policy["escalations"]), 2)
-        self.assertEqual(policy["escalations"][0]["primary_action"]["label"], "Locate source files")
-        self.assertEqual(policy["escalations"][1]["primary_action"]["label"], "Provide verification inputs")
+        self.assertEqual([(e["kind"], e["primary_action"]["action"], e["primary_action"]["params"]) for e in policy["escalations"]],
+                         [("missing_source", "confirm_prerequisite", {"id": "P-TEX"}), ("provide_evidence", "confirm_prerequisite", {"id": "P-NPC"})])
         self.assertEqual(policy["blocked_tasks"], [3, 4])
 
 

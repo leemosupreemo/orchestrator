@@ -172,6 +172,27 @@ def retryable_stop(verification: dict[str, Any] | None) -> str:
     return stopped if stopped in RETRYABLE_STOPS else ""
 
 
+def question_is_blocker(text: Any) -> bool:
+    """A saved "question" that is really a blocker (no write access, an expired sign-in, a missing tool): an answer can't fix it.
+    The workers already stop on these; this also catches one saved by an older version or another path."""
+    if not text:
+        return False
+    try:
+        from orchestrator.scripts.common import classify_clarification
+        return classify_clarification(text)[0] == "blocking"
+    except Exception:
+        return False
+
+
+def open_question(job: dict[str, Any]) -> str | None:
+    """What the job is waiting for the person to answer, or None: what the Answer dialog asks."""
+    if job.get("status") != "human-needed" or question_is_blocker(job.get("human_clarification_question")):
+        return None  # a blocker isn't asked as a question
+    asked = None if review_feedback_only(job) else job.get("human_clarification_question")  # review feedback isn't a question
+    return asked or next((str(f.get("summary") or "").strip() for f in ((job.get("verification") or {}).get("findings") or [])
+                          if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()), None)
+
+
 def review_feedback_only(job: dict[str, Any]) -> bool:
     """True when the job's saved "question" is only the architect's review feedback, which the plan is revised for, and nothing
     the person has to decide. This is the one gate every place that would ask the person goes through (the job page's question

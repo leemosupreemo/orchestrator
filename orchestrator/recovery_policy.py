@@ -9,20 +9,31 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from orchestrator import acceptance, blockers, living_spec, task_states, verification_status
+from orchestrator import acceptance, architect_recovery, blockers, living_spec, task_states, verification_status
 
-PRIMARY_ACTIONS: dict[str, dict[str, str]] = {
-    "missing_source": {"action": "locate_sources", "label": "Locate source files"},
-    "missing_credentials": {"action": "connect_account", "label": "Connect account"},
-    "sign_in": {"action": "connect_account", "label": "Connect account"},
-    "computer_unavailable": {"action": "resume_on_computer", "label": "Resume on another computer"},
-    "missing_verification": {"action": "retry_verification", "label": "Retry verification"},
-    "provide_evidence": {"action": "provide_evidence", "label": "Provide verification inputs"},
-    "ambiguous_requirement": {"action": "review_decision", "label": "Review decision"},
-    "human_decision": {"action": "review_decision", "label": "Review decision"},
-    "scope_change": {"action": "review_scope_change", "label": "Review scope change"},
-    "recoverable_error": {"action": "recover", "label": "Recover automatically"},
-}
+# Every action here must be one the page or the server runs (tests/test_recovery_actions.py). What has no flow behind it gets
+# no button: `user_action` says what is needed instead.
+RETRY_VERIFICATION = {"action": "retry_verification", "label": "Retry verification"}
+
+
+def _answer_action(job: dict[str, Any], label: str) -> dict[str, Any] | None:
+    """Answer, only while the job has a question for the Answer dialog to ask."""
+    return {"action": "answer", "label": label} if architect_recovery.open_question(job) else None
+
+
+def _blocker_action(blk: dict[str, Any]) -> dict[str, Any] | None:
+    """Sign in, when it is known to what. The other blockers are fixed outside the job, which then resumes by itself."""
+    provider = str(blk.get("provider") or "")
+    if blk.get("kind") != "sign_in" or provider in ("", "ai"):
+        return None
+    name = str(blk.get("name") or provider)
+    return {"action": "ai_connect", "label": f"Sign in to {name}", "params": {"provider": provider, "name": name}}
+
+
+def _prerequisite_action(p: dict[str, Any]) -> dict[str, Any]:
+    """Say it is there now; one Orchestrator can check itself is checked again."""
+    return {"action": "confirm_prerequisite", "label": "Confirm prerequisite" if p.get("needs_confirmation") else "Check again",
+            "params": {"id": str(p.get("id") or "")}}
 
 
 def _preserved_summary(job: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -42,27 +53,22 @@ def _preserved_summary(job: dict[str, Any]) -> tuple[bool, list[str]]:
     return has_work, completed_titles
 
 
-def _classify_blocker_kind(raw: dict[str, Any], *, eligible_remote: bool = False) -> tuple[str, dict[str, str] | None]:
+def _classify_blocker_kind(raw: dict[str, Any]) -> str:
     kind = str(raw.get("kind") or "").lower()
     summary = str(raw.get("summary") or raw.get("title") or raw.get("detail") or "").lower()
     if kind in ("sign_in", "missing_credentials") or any(k in summary for k in ("sign in", "sign-in", "credential", "api key", "token", "oauth", "auth")):
-        return "missing_credentials", PRIMARY_ACTIONS["missing_credentials"]
-    if kind in ("missing_verification", "provide_evidence") or any(k in summary for k in ("evidence", "spawn data", "runtime", "verification input")):
-        act_key = "provide_evidence" if (kind == "provide_evidence" or any(k in summary for k in ("evidence", "spawn data", "runtime", "verification input"))) else "missing_verification"
-        return act_key, PRIMARY_ACTIONS[act_key]
+        return "missing_credentials"
+    if kind == "provide_evidence" or any(k in summary for k in ("evidence", "spawn data", "runtime", "verification input")):
+        return "provide_evidence"
     if kind in ("missing_source", "missing_assets") or any(k in summary for k in ("missing", "not found", "source file", "asset", "texture", "enoent")):
-        return "missing_source", PRIMARY_ACTIONS["missing_source"]
-    if kind == "computer_unavailable":
-        return "computer_unavailable", PRIMARY_ACTIONS["computer_unavailable"] if eligible_remote else None
-    if kind == "scope_change":
-        return "scope_change", PRIMARY_ACTIONS["scope_change"]
+        return "missing_source"
+    if kind in ("computer_unavailable", "scope_change"):
+        return kind
     if kind in ("human_decision", "ambiguous_requirement"):
-        return "ambiguous_requirement", PRIMARY_ACTIONS["ambiguous_requirement"]
+        return "ambiguous_requirement"
     if kind in ("usage_limit", "git_lock", "recoverable_error"):
-        return "recoverable_error", PRIMARY_ACTIONS["recoverable_error"]
-    if kind in ("missing_verification", "provide_evidence"):
-        return kind, PRIMARY_ACTIONS[kind]
-    return "missing_verification", PRIMARY_ACTIONS["missing_verification"]
+        return "recoverable_error"
+    return "missing_verification"
 
 
 def build_recovery_policy(
@@ -71,7 +77,6 @@ def build_recovery_policy(
     root: Path | None = None,
     head: str | None = None,
     config: Any = None,
-    eligible_remote_machines: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the canonical recovery & status view for both job and run screens."""
     completion = acceptance.canonical_completion_state(job, root=root, head=head, config=config)
@@ -92,7 +97,6 @@ def build_recovery_policy(
 
     escalations: list[dict[str, Any]] = []
     prereqs = blockers.unresolved_external_prerequisites(job, root)
-    remote_ok = bool(eligible_remote_machines)
 
     # 1. Replan / scope change / decision stops.
     stop_kind = living_spec.replan_stop_action(job)
@@ -108,38 +112,37 @@ def build_recovery_policy(
             "user_action": "Approve the scope change or keep the original requirements.",
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": PRIMARY_ACTIONS["scope_change"],
+            "primary_action": _answer_action(job, "Review proposed change"),
         })
 
     # 2. Structured job blocker (tool, sign-in, missing source, computer unavailable, etc.).
     blk = job.get("blocker") if isinstance(job.get("blocker"), dict) and job["blocker"].get("kind") else None
     if blk and (root is None or blockers.is_cleared(blk, root, job=job) is not True):
-        bkind, action = _classify_blocker_kind(blk, eligible_remote=remote_ok)
         escalations.append({
-            "kind": bkind,
+            "kind": _classify_blocker_kind(blk),
             "blocking": str(blk.get("title") or blk.get("detail") or blk.get("kind")),
             "why_required": str(blk.get("detail") or "Required to complete and verify the remaining work."),
             "affected_requirements": list(blk.get("requirement_ids") or []),
             "attempted": attempted or list(blk.get("attempted") or []),
-            "user_action": str(blk.get("user_action") or (action["label"] if action else "Resolve the external dependency.")),
+            "user_action": str(blk.get("user_action") or " ".join(blockers.steps(blk, root) if root is not None else [])
+                               or blk.get("detail") or "Resolve the external dependency."),
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": action,
+            "primary_action": _blocker_action(blk),
         })
 
     # 3. Unresolved external prerequisites from verification findings.
     for p in prereqs:
-        pkind, action = _classify_blocker_kind(p, eligible_remote=remote_ok)
         escalations.append({
-            "kind": pkind,
+            "kind": _classify_blocker_kind(p),
             "blocking": str(p.get("summary") or p.get("id")),
             "why_required": "Required to verify the affected requirements.",
             "affected_requirements": list(p.get("requirement_ids") or []),
             "attempted": attempted,
-            "user_action": "; ".join(p.get("steps") or []) or (action["label"] if action else "Provide the missing dependency."),
+            "user_action": " ".join(p.get("steps") or []) or "Provide the missing dependency.",
             "preserved": preserved,
             "preserved_note": preserved_note,
-            "primary_action": action,
+            "primary_action": _prerequisite_action(p),
         })
 
     # 4. Human decision findings from active architect review.
@@ -159,7 +162,7 @@ def build_recovery_policy(
                 "user_action": "Review the options and record a decision.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
-                "primary_action": PRIMARY_ACTIONS["ambiguous_requirement"],
+                "primary_action": _answer_action(job, "Answer"),
             })
 
     # 5. Missing verification evidence when no more specific blocker exists.
@@ -175,7 +178,7 @@ def build_recovery_policy(
                 "user_action": summary.get("next") or "Retry verification or provide verification inputs.",
                 "preserved": preserved,
                 "preserved_note": preserved_note,
-                "primary_action": summary.get("action") or PRIMARY_ACTIONS["missing_verification"],
+                "primary_action": summary.get("action") or RETRY_VERIFICATION,
             })
 
     # Partition tasks to see if independent work can still run.

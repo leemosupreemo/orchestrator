@@ -8260,7 +8260,7 @@ function recoveryPolicyHtml(policy, jobId = "") {
     ? `<div class="stack gap-4"><span class="label">Completed</span><ul class="assumptions">${policy.completed_work.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
   const items = policy.escalations.map((e) => {
     const action = e.primary_action && jobId && typeof act === "function"
-      ? `<div><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId })}>${esc(e.primary_action.label)}</button></div>` : "";
+      ? `<div><button type="button" class="btn small" ${act(e.primary_action.action, { job: jobId, ...(e.primary_action.params || {}) })}>${esc(e.primary_action.label)}</button></div>` : "";
     return `<div class="stack gap-4"><strong>${esc(e.blocking)}</strong><p class="muted">${esc(e.user_action || e.why_required)}</p>${action}</div>`;
   }).join("");
   const preserved = policy.preserved_note ? `<p class="muted t-secondary">${esc(policy.preserved_note)}</p>` : "";

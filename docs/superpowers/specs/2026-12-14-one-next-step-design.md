@@ -1,6 +1,6 @@
 # One next step: job clarity and recovery
 
-Status: proposed, not started. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
+Status: step 1 built; steps 2 to 4 proposed. Written 2026-12-14 from a real failure (a job that looped on "Verify" → "All parts set aside").
 
 ## Problem
 
@@ -48,11 +48,13 @@ Each step ships on its own and leaves the app consistent.
 
 ### 1. No button that does nothing
 
-- Point an action at a flow that exists, and pass what that flow needs (the card sends only the job id today):
-  `connect_account` → `ai_connect` with its provider, `recover` → `resume`, `review_scope_change` → the re-plan decision,
-  `review_decision` → `answer` only when the job has a recorded question.
-- Where no flow exists (`locate_sources`, `provide_evidence`, a decision with no question, an account that isn't an AI tool), say
-  what is needed and offer no button. Remove `resume_on_computer` until the server supplies the computers.
+- Built (`recovery_policy.py`, `tests/test_recovery_actions.py`), as follows:
+  - Sign-in → the `ai_connect` dialog, with its provider; no button when it isn't known what to sign in to.
+  - Missing files, evidence or devices named by the review → `confirm_prerequisite`, which already existed ("Confirm prerequisite",
+    or "Check again" when Orchestrator can check it itself).
+  - A decision or a reduced scope → `answer`, only while the job has an open question (`architect_recovery.open_question`).
+  - Usage limits, git locks, disk space, missing tools and other blockers → what to do in words. They resume by themselves.
+  - `locate_sources`, `provide_evidence`, `resume_on_computer`, `review_decision`, `review_scope_change` and `recover` are gone.
 - Test: every action the policy can return is a server action or a page dialog.
 
 ### 2. Say what is left, per requirement

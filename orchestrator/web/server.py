@@ -96,6 +96,7 @@ from orchestrator import new_job_form
 from orchestrator.web.local_server import LocalHTTPServer
 from orchestrator import notifier, slack_alerts
 from orchestrator import plan_edit
+from orchestrator.architect_recovery import question_is_blocker
 from orchestrator import prd as prd_doc
 from orchestrator import project_docs
 from orchestrator import project_health, technical_debt
@@ -1059,18 +1060,6 @@ def plural_count(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def question_is_blocker(text: Any) -> bool:
-    """A saved "question" that is really a blocker (no write access, an expired sign-in, a missing tool): an answer can't fix it.
-    The workers already stop on these; this also catches one saved by an older version or another path."""
-    if not text:
-        return False
-    try:
-        from orchestrator.scripts.common import classify_clarification
-        return classify_clarification(text)[0] == "blocking"
-    except Exception:
-        return False
-
-
 PART_STATES = {  # a waiting part of a larger job: why it hasn't started (job_parts.state)
     "waiting": ("backlog", "idle", "Starts once that part is complete. You can make its plan now, but it would be planned without that "
                 "part's code.", "plan_epic", "Make a plan"),
@@ -2021,12 +2010,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "base_branch": job.get("base_branch") or "main",
         "issue_number": issue_num,
         "pr_number": job.get("pr_number"),
-        "question": (
-            (None if architect_recovery.review_feedback_only(job) else job.get("human_clarification_question"))  # review feedback isn't a question
-            or next((str(f.get("summary") or "").strip() for f in ((job.get("verification") or {}).get("findings") or [])
-                     if isinstance(f, dict) and str(f.get("kind") or "").lower() == "human_decision" and str(f.get("summary") or "").strip()), None)
-        ) if job.get("status") == "human-needed"
-                    and not question_is_blocker(job.get("human_clarification_question")) else None,  # a blocker isn't asked as a question
+        "question": architect_recovery.open_question(job),
         "tasks_total": len(tasks) if isinstance(tasks, list) else 0,
         "tasks_done": len(completed) if isinstance(completed, list) else 0,
         "updated": path.stat().st_mtime if path.exists() else (
