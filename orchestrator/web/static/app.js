@@ -7464,7 +7464,7 @@ function backupNote(job) {
 
 // The plan's notes (plan_notes.for_page): one plain line each, opening to the full wording only when there is more to read.
 // Severity is the planner's; a risk it didn't rate says so, and is never shown as low.
-function jobPlanNotes(groups) {
+function jobPlanNotes(groups, opened = new Set()) {
   const shown = groups.filter((group) => group.items.length);
   if (!shown.length) return "";
   const risks = shown.find((group) => group.kind === "risks")?.items || [];
@@ -7472,18 +7472,19 @@ function jobPlanNotes(groups) {
   const headline = !risks.length ? "" : high ? `<span class="pill attention">${high} high ${high === 1 ? "risk" : "risks"}</span>`
     : `<span class="muted t-secondary">${unrated ? `${risks.length} ${risks.length === 1 ? "risk" : "risks"}` : "No high risks identified"}</span>`;
   const tone = { high: "attention", medium: "neutral", low: "neutral" };
-  const row = (item, isRisk) => {
+  const fold = (key) => `data-plan-note="${esc(key)}"${opened.has(key) ? " open" : ""}`;
+  const row = (item, isRisk, kind) => {
     const severity = isRisk ? (item.severity ? `<span class="pill ${tone[item.severity]}">${item.severity[0].toUpperCase()}${item.severity.slice(1)}</span>` : `<span class="muted t-secondary">Not rated</span>`) : "";
-    const line = `<span>${esc(item.summary || item.text)}</span>${severity}`, detail = item.detail || item.reason;
-    return detail ? `<li><details class="fold"><summary>${line}</summary><p class="muted t-secondary">${esc(detail)}</p></details></li>` : `<li class="plan-note">${line}</li>`;
+    const line = `<span>${esc(item.summary || item.text)}</span>${severity}${item.similar ? `<span class="muted t-secondary">+${item.similar} similar</span>` : ""}`, detail = item.detail || item.reason;
+    return detail ? `<li><details class="fold" ${fold(`${kind}: ${item.summary || item.text}`)}><summary>${line}</summary>${detail.split("\n\n").map((text) => `<p class="muted t-secondary">${esc(text)}</p>`).join("")}</details></li>` : `<li class="plan-note">${line}</li>`;
   };
   const about = { limitations: "What this job can't achieve or prove. These don't stop it from finishing." };
   const sections = shown.map(({ kind, label, items }) => {
-    const list = `<ul class="plan-note-list wrap-anywhere">${items.map((item) => row(item, kind === "risks")).join("")}</ul>`;
-    return kind === "technical" ? `<details class="fold"><summary><strong>${esc(label)}</strong></summary>${list}</details>`
+    const list = `<ul class="plan-note-list wrap-anywhere">${items.map((item) => row(item, kind === "risks", kind)).join("")}</ul>`;
+    return kind === "technical" ? `<details class="fold" ${fold(kind)}><summary><strong>${esc(label)}</strong></summary>${list}</details>`
       : `<div><h3>${esc(label)}</h3>${about[kind] ? `<p class="muted t-secondary">${esc(about[kind])}</p>` : ""}${list}</div>`;
   }).join("");
-  return `<details class="fold plan-notes"><summary class="card-h"><h2>Plan notes</h2>${headline}</summary>
+  return `<details class="fold plan-notes" ${fold("all")}><summary class="card-h"><h2>Plan notes</h2>${headline}</summary>
     <div class="card-b stack">${sections}</div></details>`;
 }
 
@@ -8257,14 +8258,15 @@ const REQUIREMENT_STATUS = {
   failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Work remains", "neutral"],
   unverified: ["Unverified", "attention"], waived: ["Waived", "neutral"], verified: ["Verified", "done"],
 };
-function requirementsLeftHtml(rows, jobId = "") {
+function requirementsLeftHtml(rows, jobId = "", retryHelps = null) {
   if (!Array.isArray(rows) || !rows.length) return "";
-  // Grouped by status, in the order given (what needs attention first). Only failed and blocked ones are spelled out at once.
+  // Grouped by status, in the order given (what needs attention first). What stands between the job and done is spelled out at once.
   const groups = [...new Set(rows.map((r) => r.status))].map((status) => {
     const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"];
     const items = rows.filter((r) => r.status === status);
-    return `<details class="requirement-group" data-requirement-status="${esc(status)}"${["failed", "blocked"].includes(status) ? " open" : ""}>
+    return `<details class="fold requirement-group" data-requirement-status="${esc(status)}"${["failed", "blocked", "unverified"].includes(status) ? " open" : ""}>
       <summary><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(plural(items.length, "requirement"))}</span></summary>
+      ${status === "unverified" && typeof retryHelps === "boolean" ? `<p class="muted t-secondary">${retryHelps ? "Retrying verification checks these again." : "Retrying alone won't settle these: something has to change first."}</p>` : ""}
       <ul class="assumptions">${items.map((r) => `<li>${esc(r.text)}${r.why ? `<div class="muted t-secondary">${esc(r.why)}</div>` : ""}${!jobId || !r.id ? ""
         : r.status === "blocked" ? `<div>${outcomeButton(jobId, "waive", r.id, "Waive, with a reason…")}</div>`
         : r.status === "waived" ? `<div>${outcomeButton(jobId, "waive", r.id, "Undo", { undo: true })}</div>` : ""}</li>`).join("")}</ul></details>`;
@@ -8287,7 +8289,7 @@ function verificationStatusHtml(v, jobId = "") {
   return `<section class="card mb-16" id="verification-status" data-verification-state="${esc(v.state)}" aria-live="polite">
     <div class="card-b stack">
       <div class="row wrap gap-8 align-center"><span class="pill ${tone}">${esc(v.headline)}</span><strong>${esc(v.why)}</strong></div>
-      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements, jobId)}${next}
+      ${tally}${verified}${uncertain}${requirementsLeftHtml(v.requirements, jobId, v.retry_helps)}${next}
       ${details.length ? `<details class="fold"><summary class="muted">Technical details</summary>
         <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}
     </div>
@@ -8735,7 +8737,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       kind, label,
       items: [...new Set(listOf(values).map(s => s.trim()))].filter(s => !/^\{['"]text['"]\s*:/.test(s)).map((text) => ({ summary: text })),
     })).filter(group => group.items.length);
-  const planNotesHtml = jobPlanNotes(notes);
   const currentTaskActive = !isJobComplete && tasks.length > 0 && (
     Boolean(activeRun)
     || Boolean(job.approved)
@@ -8756,10 +8757,11 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   for (const g of runBreakdown?.groups || []) {
     for (const idx of g.task_indices || []) groupByTaskIndex.set(idx, g);
   }
-  const currentTasksCard = typeof view !== "undefined" ? view.querySelector("#tasks-section") : null;
-  const openFolds = (key) => new Set(currentTasksCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
-    ? [...currentTasksCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
+  const currentPlanCard = typeof view !== "undefined" ? view.querySelector("#plan-section") : null;
+  const openFolds = (key) => new Set(currentPlanCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
+    ? [...currentPlanCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
   const expandedTaskRuns = openFolds("task-runs"), expandedTasks = openFolds("task-card");
+  const planNotesHtml = jobPlanNotes(notes, openFolds("plan-note"));
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
   const taskStates = data.task_states || null;  // where each task stands (task_states.py): running, queued, waiting on a task or something outside
   const taskRowsHtml = tasks.map((t, i) => {
@@ -8905,7 +8907,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${size.deferred.length ? `<details class="fold plan-notes"><summary class="card-h"><h2>Left for later <span class="count">${size.deferred.length}</span></h2></summary>
         <div class="card-b"><ul class="assumptions">${size.deferred.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div></details>` : ""}`
     : "";
-  const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" tabindex="-1">
+  const planCardHtml = `<section class="card mb-16 plan-review${reviewingPlan && size.too_large ? " too-large" : reviewingPlan && nextAction === "approve" ? " needs-approval" : ""}" id="plan-section" data-job-id="${esc(id)}" tabindex="-1">
       <div class="card-h"><h2>${esc(planTitle)}</h2>${planHeaderRight}</div>
       ${planBriefHtml}
       ${planVerdictHtml}

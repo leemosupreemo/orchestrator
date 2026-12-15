@@ -3,9 +3,9 @@
 Each note is stored once, as the full technical sentence the builder works from (`plan["risks"]` and so on, plain strings). What a
 person reads first, a short summary and a risk's severity, sits beside them in `plan["note_labels"]`, keyed by the note's text.
 
-`normalize` runs whenever a plan is written, revised or repaired. It joins notes that say the same thing, and never drops wording
-that adds something: two notes become one only when one contains the other, or when they open with the same statement, and then
-whatever only one of them says is kept. Running it again changes nothing."""
+`normalize` runs whenever a plan is written, revised or repaired. Two notes become one only when one certainly contains the other,
+or when they open with the same statement, and then whatever only one of them says is kept. Notes that merely look alike both stay:
+the page shows them together, and the planner, which can tell, is asked to say each thing once. Running it again changes nothing."""
 from __future__ import annotations
 
 import hashlib
@@ -53,25 +53,39 @@ def _clauses(text: str) -> list[str]:
 
 
 def _words(clause: str) -> list[str]:
-    words = [w.strip(".:!?*_") for w in re.findall(r"[^\s,;`'\"()]+", clause.lower())]
+    words = [w.strip("*_").rstrip(".:!?") for w in re.findall(r"[^\s,;`'\"()]+", clause.lower())]
     return [w for w in words if w and w not in ("a", "an", "the")]
 
 
 def _covers(kept: str, clause: str) -> bool:
-    """True when `clause` says nothing `kept` does not: the same words, or the first part of a longer "... and/or ..."."""
+    """True when `clause` certainly says nothing `kept` does not: the same words in the same order, or one of the things a longer
+    plain prohibition lists ("Do not A" in "Do not A or B"). Anything looser can change who, when or in which direction."""
     long, short = _words(kept), _words(clause)
     if long[:len(short)] != short:
         return False
     rest = long[len(short):]
-    return not rest or (rest[0] in ("and", "or") and not _QUALIFIERS & set(rest))
+    plain = [w for w in short if w in _QUALIFIERS] == ["not"]
+    return not rest or (rest[0] == "or" and plain and not (_QUALIFIERS | {"and", "or"}) & set(rest[1:]))
+
+
+def _missing(kept: list[str], clauses: list[str]) -> list[str]:
+    """What is left of `clauses` from the first one `kept` doesn't already say, reading both in order (steps have an order)."""
+    at = 0
+    for i, clause in enumerate(clauses):
+        found = next((k for k in range(at, len(kept)) if _covers(kept[k], clause)), None)
+        if found is None:
+            return clauses[i:]
+        at = found + 1
+    return []
 
 
 def _topic(clause: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", clause.lower()) if len(w) >= 3 and w not in _SMALL}
 
 
-def _same_opening(a: str, b: str) -> bool:
-    """True when two opening statements are about the same thing. Different numbers or a "not" on one side never match."""
+def _similar(a: str, b: str) -> bool:
+    """True when two opening statements look like they are about the same thing. Only good enough to show notes together: "copy A
+    into B" and "copy B into A" look alike too, so it never decides that a note can go."""
     ta, tb = _topic(a), _topic(b)
     if min(len(ta), len(tb)) < 5 or len(ta & tb) / len(ta | tb) < 0.7:
         return False
@@ -81,24 +95,18 @@ def _same_opening(a: str, b: str) -> bool:
 
 
 def _joined(a: str, b: str) -> str | None:
-    """One note for two that say the same thing, keeping everything either says; None when they are different notes."""
+    """One note for two when nothing either says is lost: one contains the other, or they open with the same statement and the rest
+    is kept. None when they are different notes, or might be."""
     ca, cb = _clauses(a), _clauses(b)
     if not ca or not cb:
-        return a if not cb else b
-    new = [c for c in cb if not any(_covers(k, c) for k in ca)]
+        return a if a == b else None
+    new = _missing(ca, cb)
     if not new:
         return a
-    if all(any(_covers(k, c) for k in cb) for c in ca):
+    if not _missing(cb, ca):
         return b
-    if not _same_opening(ca[0], cb[0]):
+    if _words(ca[0]) != _words(cb[0]):
         return None
-    ta, tb = _topic(ca[0]), _topic(cb[0])
-    if new[0] == cb[0] and tb - ta and not ta - tb and not (_QUALIFIERS & (tb - ta)):
-        a, new = a.replace(ca[0].rstrip("."), cb[0].rstrip("."), 1), new[1:]   # the same statement with more detail takes its place
-    elif new[0] == cb[0] and tb <= ta:
-        new = new[1:]
-    if not new:
-        return a
     tail = "; ".join(c.rstrip(".") for c in new) + "."
     return f"{a.rstrip()} {tail}" if _ALSO in a else f"{a.rstrip()}{'' if a.rstrip()[-1:] in '.!?)' else '.'}{_ALSO}{tail}"
 
@@ -192,6 +200,16 @@ def normalize(plan: dict[str, Any], spec: dict[str, Any] | None = None) -> dict[
     return plan
 
 
+def keep_labels(plan: dict[str, Any], previous: Any) -> None:
+    """Give notes a revision left word for word the summary and severity they already had, when it didn't restate them."""
+    old = previous.get("note_labels") if isinstance(previous, dict) else None
+    for field in FIELDS if isinstance(old, dict) else ():
+        for text in plan.get(field) or []:
+            key = _key(str(text))
+            if isinstance(old.get(key), dict) and key not in (plan.get("note_labels") or {}):
+                plan.setdefault("note_labels", {})[key] = old[key]
+
+
 def _short(text: str, question: str = "") -> str:
     """The opening statement of a note that has no summary of its own. The whole text is one press away, so nothing is cut mid-way."""
     clauses = _clauses(text)
@@ -207,7 +225,8 @@ def _short(text: str, question: str = "") -> str:
 
 def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
     """The notes as the job page shows them: what could go wrong first, implementation detail last, and no empty group. Each item is
-    {summary, detail?, severity?}; `detail` is the full wording, given only when the summary leaves something out."""
+    {summary, detail?, severity?, similar?}; `detail` is the full wording, given only when the summary leaves something out, and
+    `similar` how many more notes that look like this one it holds."""
     plan, spec, risk = (value if isinstance(value, dict) else {}
                         for value in (job.get("plan"), job.get("spec"), job.get("risk_assessment")))
     found = _collected(plan, spec)
@@ -227,19 +246,31 @@ def for_page(job: dict[str, Any]) -> list[dict[str, Any]]:
     answers = {_clauses(d["proposed_default"])[0]: str(d.get("question") or "").strip() for d in decisions
                if isinstance(d.get("proposed_default"), str) and _clauses(d["proposed_default"])}
 
+    def together(notes: list[dict[str, str]]) -> list[dict[str, str]]:
+        """The notes as items, with the ones that look alike under the first, each in full. One the planner summarized stands alone."""
+        out: list[tuple[str, list[str], dict[str, str]]] = []
+        for note in notes:
+            opening = (_clauses(note["text"]) or [note["text"]])[0]
+            like = None if "summary" in note else next((o for o in out if o[0] and _similar(o[0], opening)), None)
+            if like:
+                like[1].append(note["text"])
+                like[2].update(detail="\n\n".join(like[1]), similar=len(like[1]) - 1)
+            else:
+                out.append(("" if "summary" in note else opening, [note["text"]], item(note, answers.get(opening, ""))))
+        return [shown for _, _, shown in out]
+
     risks = [{**item(n), "severity": n.get("severity", "")} for n in found["risks"]]
     risks.sort(key=lambda r: SEVERITIES.index(r["severity"]) if r["severity"] else 1.5)   # not rated sits above low, never as low
-    limitations, assumptions, technical = [item(n) for n in found["limitations"]], [], []
+    limitations, assumptions, technical = list(found["limitations"]), [], []
     for note in found["assumptions"]:
         opening = _clauses(note["text"])[0] if _clauses(note["text"]) else note["text"]
-        shown = item(note, answers.get(opening, ""))
         if _LIMITATION_RE.search(opening):
-            limitations.append(shown)
+            limitations.append(note)
         elif _CODE_RE.search(opening) and "summary" not in note:   # how to build it, not something taken on trust
             technical.append({"summary": note["text"]})
         else:
-            assumptions.append(shown)
-    groups = [("risks", "Risks", risks), ("decisions", "Decisions to confirm", undecided), ("limitations", "Known limitations", limitations),
-              ("assumptions", "Assumptions", assumptions), ("constraints", "Constraints", [item(n) for n in found["constraints"]]),
+            assumptions.append(note)
+    groups = [("risks", "Risks", risks), ("decisions", "Decisions to confirm", undecided), ("limitations", "Known limitations", together(limitations)),
+              ("assumptions", "Assumptions", together(assumptions)), ("constraints", "Constraints", together(found["constraints"])),
               ("technical", "Technical details", technical)]
     return [{"kind": kind, "label": label, "items": items} for kind, label, items in groups if items]

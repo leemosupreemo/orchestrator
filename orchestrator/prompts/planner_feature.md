@@ -66,7 +66,7 @@ For each task, set complexity from the work itself, not the size of the parent j
   - `assumptions`: something you could not confirm and the plan relies on.
   - `constraints`: a rule the implementation must follow.
   - `limitations`: an established limit on what this job can achieve or prove. It does not stop the job. Something that does stop it goes in `clarification_needed`.
-  When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Leave a list empty when it has nothing.
+  When you revise a plan, rewrite the existing notes: correct or remove what is out of date and never add a second wording of one already there. Give every note a `summary`, including ones from an earlier plan that had none (`note_labels` in a previous plan is bookkeeping: don't return it). Leave a list empty when it has nothing.
 - **Overview**: `overview` is the first thing a person reads: under 25 words each, for someone who has not seen the code. No file names, requirement ids, commands, status codes or planning terms ("slice", "gate", "fail-closed", "PRD"); those belong in `summary` and the tasks. Keep task `title`s as plain.
 - **UX behavior**: For UI work, put the behavior that matters for this feature (including what the request left open, per the UX defaults) into the task's `acceptance_criteria`. No separate tasks for individual UX principles, and no styling values.
 - **Minimalism (YAGNI)**: Build only what directly delivers the requested user value. Prefer one surgical task over broad refactors; do not add speculative helpers, configuration flags, or "just in case" abstractions unless explicitly requested. Put nice-to-haves in `deferred`.

@@ -9,7 +9,7 @@ Each row is {"id", "text", "status", "why"}. Worked out when read, from what the
     not_implemented  work on it remains
     waived           set aside on purpose, with the reason
 
-Only the job's own requirements are listed. `why` is empty when the status says it all.
+Only the job's own requirements are listed. `why` is empty when the status says it all; an unverified one always has it.
 """
 from __future__ import annotations
 
@@ -71,7 +71,8 @@ def _of_single(job: dict[str, Any], head: str | None, prerequisites: list[dict[s
             found.append(_row(rid, text, UNVERIFIED, "The project's tests are failing." if tests_failed and not stale
                               else "The code or requirement changed after it was checked."))
         else:
-            found.append(_row(rid, text, UNVERIFIED, (rec or {}).get("evidence") or ""))
+            found.append(_row(rid, text, UNVERIFIED, "No check has looked at it yet." if not rec
+                              else rec.get("evidence") or "The last review couldn't confirm it and gave no evidence."))
     texts = {str(r.get("id")): str(r.get("text") or "") for source in (job.get("intent_baseline"), job.get("spec")) if isinstance(source, dict)
              for key in ("requirements", "functional_requirements", "acceptance_criteria") for r in source.get(key) or [] if isinstance(r, dict)}
     for rid, decision in waived.items():

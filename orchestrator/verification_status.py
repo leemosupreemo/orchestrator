@@ -95,6 +95,14 @@ def _explain(gaps: list[str], unproven: int = 0) -> tuple[str, str, str]:
             "Retry verification.")
 
 
+def _retry_helps(job: dict[str, Any], state: str, action: dict[str, Any] | None, gaps: list[str]) -> bool | None:
+    """Whether checking again can settle the unverified requirements: True when that is what is offered, False when something has
+    to change first, None when neither can be said."""
+    if state == FAILED or str(job.get("test_status") or "").lower() == "failed" or (gaps and "test cases do not account" in gaps[0].lower()):
+        return False
+    return True if action and action["label"] == RETRY["label"] else None
+
+
 def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | None] | None = None, root: Any = None,
               head: str | None = None, config: Any = None, checks: list[dict[str, Any]] | None = None,
               now: float | None = None) -> dict[str, Any] | None:
@@ -124,6 +132,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
 
     def result(state: str, why: str, next_step: str = "", *, action: dict[str, Any] | None = None, automatic: bool = False) -> dict[str, Any]:
         return {"state": state, "headline": HEADLINES[state], "why": why, "next": next_step, "action": action, "requirements": requirements,
+                "retry_helps": _retry_helps(job, state, action, gaps),
                 "automatic": automatic, "counts": counts, "details": details,
                 "tally": {"passed": len(passed), "failed": len(failed), "blocked": len(blocked)} if checks else None,
                 "verified": passed, "uncertain": [{"name": n, "reason": "Did not pass."} for n in failed] + blocked}
@@ -139,6 +148,9 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         names = "; ".join(str(r.get("text") or r.get("id")) for r in undecided[:3])
         return result(DECISION, f"{_plural(len(undecided), 'requirement')} can't be verified without your decision: {names}.",
                       "Waive it (it is accepted without verification) or give it a part to build (more work).")
+    if out and out["parts"] and not out["required"] and gaps:  # nothing is left to build or check, so neither can be offered
+        return result(DECISION, "Every part was set aside, so there is nothing left to build or verify.",
+                      "Bring a part back (Undo, in the plan), or archive this job.")
     if blocker and gaps and gaps[0].startswith("Unresolved blocker"):
         return result(DECISION, f"{blocker.get('title') or 'Something'} needs your decision before this can finish.",
                       "Resolve it, then retry verification.", action=RETRY if check is None else None)

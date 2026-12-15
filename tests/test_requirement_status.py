@@ -51,7 +51,7 @@ class RequirementStatusTests(unittest.TestCase):
     def test_a_missing_prerequisite_blocks_only_the_requirements_it_names(self):
         found = requirement_status.rows(job(), prerequisites=[{"id": "P", "summary": "128 textures are missing", "requirement_ids": ["AC-2"]}])
         self.assertEqual([(r["id"], r["status"], r["why"]) for r in found],
-                         [("AC-2", "blocked", "128 textures are missing"), ("AC-1", "unverified", "")])
+                         [("AC-2", "blocked", "128 textures are missing"), ("AC-1", "unverified", "No check has looked at it yet.")])
 
     def test_a_waived_requirement_is_listed_with_its_reason_and_not_counted(self):
         waived = job(waived={"AC-2": {"reason": "Not needed"}})

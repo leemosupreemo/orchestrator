@@ -193,5 +193,28 @@ class JobOfPartsTests(unittest.TestCase):
         self.assertIn("The review didn't run.", stuck["reason"])
 
 
+class UnverifiedTests(unittest.TestCase):
+    """Which requirements are unverified, why, and whether checking again can settle them."""
+
+    def test_each_unverified_requirement_says_why_and_whether_retrying_helps(self):
+        found = verification_status.summarize(job(), head="c1")
+        self.assertEqual([(r["text"], r["why"]) for r in found["requirements"] if r["status"] == "unverified"],
+                         [("Encrypt tokens", "No check has looked at it yet."), ("Rotate the keys", "No check has looked at it yet.")])
+        self.assertIs(found["retry_helps"], True)
+        self.assertIs(verification_status.summarize(job(test_status="failed"), head="c1")["retry_helps"], False)
+
+    def test_a_job_whose_parts_are_all_set_aside_is_never_sent_to_check_or_finish_them(self):
+        whole = {**json.loads(json.dumps(parent())), "status": "review-needed"}
+        ids = job_parts.part_ids(whole)
+        whole["parts_set_aside"] = {i: {"reason": "Not needed", "at": 1} for i in ids}
+        find = {whole["job_id"]: whole, **{i: {**PART, "job_id": i, "status": "planned"} for i in ids}}.get
+        self.assertIn("without your decision", verification_status.summarize(whole, find=find, head="c1")["why"])
+        whole["waived"] = {r["id"]: {"reason": "Not needed", "at": 1} for r in whole["spec"]["functional_requirements"]}
+        found = verification_status.summarize(whole, find=find, head="c1")
+        self.assertEqual((found["state"], found["action"]), ("decision", None))
+        self.assertIn("nothing left to build or verify", found["why"])
+        self.assertNotIn("Finish what's left", found["next"])
+
+
 if __name__ == "__main__":
     unittest.main()

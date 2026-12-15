@@ -40,12 +40,35 @@ class MergeTests(unittest.TestCase):
         for a, b in (
             ("The exported report file format must support iOS 15 devices.", "The exported report file format must support iOS 16 devices."),
             ("Delete the old saved player records during the migration.", "Do not delete the old saved player records during the migration."),
+            ("Copy the production database into the staging database before testing.", "Copy the staging database into the production database before testing."),
+            ("Allow project admins to delete archived player records.", "Allow project admins and guests to delete archived player records."),
+            ("Give project guests read access to the saved reports.", "Give project guests read and write access to the saved reports."),
+            ("Allow read access.", "Allow read access and write access."),
+            ("Use the SQLite store.", "Use the SQLite store or Postgres."),
+            ("Stop the import if validation fails.", "Stop the import if validation fails and the log is full."),
+            ("Never mix staging records.", "Never mix staging records and production records."),
+            ("Run the migration. Run the tests.", "Run the tests. Run the migration."),
+            ("Run the new database migration before the full regression tests.", "Run the full regression tests before the new database migration."),
+            ("Always back up the saved player records first.", "Usually back up the saved player records first."),
             ("Keep the tests.", "Keep the tests only on Linux."),
             ("Revert the gate changes.", "Do not weaken the checks or revert the gate changes."),
             ("Deploy to staging.", "Deploy to production."),
         ):
             with self.subTest(a=a):
                 self.assertEqual(merged(a, b), [a, b])
+                self.assertEqual(merged(b, a), [b, a])
+
+    def test_look_alikes_are_shown_together_with_each_in_full(self):
+        a = "Copy the production database into the staging database before testing."
+        b = "Copy the staging database into the production database before testing."
+        groups = plan_notes.for_page({"plan": {"constraints": [a, b]}})
+        self.assertEqual(groups[0]["items"], [{"summary": a, "detail": f"{a}\n\n{b}", "similar": 1}])
+
+    def test_a_revision_keeps_the_summaries_of_notes_it_left_alone(self):
+        old = plan_notes.normalize({"constraints": [{"summary": "Plain.", "text": "Use tests/a.py."}, {"summary": "Gone.", "text": "Old rule."}]})
+        new = plan_notes.normalize({"constraints": ["Use tests/a.py.", "A new rule."]})
+        plan_notes.keep_labels(new, old)
+        self.assertEqual(list(new["note_labels"].values()), [{"summary": "Plain."}])
 
     def test_no_and_none_are_not_notes(self):
         self.assertEqual(plan_notes.read(["No", "None.", " n/a ", "", None, {"text": "No"}, "No network is available."]),
@@ -94,7 +117,7 @@ class CamelotHillsTests(unittest.TestCase):
         self.assertEqual(plan, once)
         after = " ".join(t for f in ("assumptions", "constraints", "risks") for t in plan[f])
         self.assertLess(len(after), len(before))
-        self.assertEqual((len(plan["assumptions"]), len(plan["constraints"])), (6, 6))
+        self.assertEqual((len(plan["assumptions"]), len(plan["constraints"])), (8, 6))
         technical = r"`[^`]+`|[\w.-]+/[\w./-]+|\b\w+_\w+\b|\d+"
         names = [{t.rstrip('.') for t in re.findall(technical, text)} for text in (before, after)]
         self.assertEqual(names[0] - names[1], set())
@@ -127,6 +150,10 @@ class CamelotHillsTests(unittest.TestCase):
         rated = page([{"kind": "risks", "label": "Risks", "items": [{"summary": "Small.", "severity": "low"}]}])
         self.assertIn("No high risks identified", rated)
         self.assertEqual(page([]).strip(), "")
+        self.assertNotIn(" open>", html)
+        script = 'const esc = s => String(s);\n' + fn + f"console.log(jobPlanNotes({json.dumps([{'kind': 'risks', 'label': 'Risks', 'items': [{'summary': 'Open me.', 'detail': 'All.', 'severity': ''}]}])}, new Set(['all', 'risks: Open me.'])));"
+        again = subprocess.check_output(["node", "-e", script], text=True)
+        self.assertEqual(again.count(" open>"), 2, "what the person opened stays open through a live redraw")
 
 
 class BuilderBriefTests(unittest.TestCase):

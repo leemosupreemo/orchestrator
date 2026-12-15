@@ -2230,6 +2230,7 @@ def _plan(args_override: list[str] | None = None) -> None:
                     existing_job.pop("user_amendment_summary", None)
                     existing_job.pop("confirmed_scope_ids", None)
                 kept_done = plan_edit.carry_completed(existing_job, plan)
+                plan_notes.keep_labels(plan, existing_job.get("plan"))
                 if existing_job.get("spec") or existing_job.get("intent_baseline"):
                     # The approved requirements are canonical: a spec re-synthesised for this re-plan gets them back as approved,
                     # so only a plan that doesn't deliver them is held up.
