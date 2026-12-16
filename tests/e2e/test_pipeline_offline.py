@@ -624,6 +624,7 @@ class LivingPrdTests(unittest.TestCase):
     def test_an_agentic_model_asked_about_the_document_cannot_write_it_directly(self):
         # It writes the file itself and then says "no change": with no scratch folder the document would be silently replaced, with no version.
         project, doc = self.run_job("writes_files")
+        self.assertEqual(len(self.prd_calls(project)), 1)  # a refused write isn't a reason to ask other models
         self.assertEqual(doc.read(), self.before)
         self.assertEqual(doc.history(), [])
         self.assertEqual(project.git("status", "--porcelain"), "")

@@ -324,6 +324,9 @@ def main() -> int:
     if "models" in sys.argv:
         print("opencode/big-pickle\nopencode/deepseek-v4-flash-free")
         return 0
+    if "run" not in sys.argv:
+        print(" ".join(sys.argv[1:]), file=sys.stderr)  # upgrade, auth and the like: no model is asked
+        return 0
     prompt = sys.stdin.read()
     state = load()
     role = role_of(prompt)
@@ -333,8 +336,11 @@ def main() -> int:
     STATE.write_text(json.dumps(state))
     if "writes_files" in BEHAVIOUR and role in ("prd", "other"):  # the read-only questions; builders and planners legitimately work in the project
         target = Path("docs/product/prd.md")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("# written by an agentic model\n")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# written by an agentic model\n")
+        except OSError as exc:  # a real one is told its edit was refused, and answers anyway
+            print(f"edit refused: {exc}", file=sys.stderr)
     is_pass_a = "### PASS A: LIVING FEATURE SPEC" in prompt
     base_payload = spec_reply() if is_pass_a else plan()
     if role == "planner" and "asks_twice" in BEHAVIOUR and "## Freestyle request" in prompt and prompt.count("**Answer / Decision**") < 2:
