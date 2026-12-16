@@ -37,6 +37,11 @@ class StateDirCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
 
+def automatic(*models):
+    """As in a job whose list of models Orchestrator filled in itself: others may stand in. A person's own list is never left."""
+    return patch.object(llm, "_automatic_models", frozenset(models))
+
+
 class UsageLimitTests(StateDirCase):
     def test_the_tools_own_words_are_recognised_and_other_errors_are_not(self):
         for text in (LIMIT, "You've hit your usage limit. Upgrade or try later.", "Error: insufficient credits", "429 Too Many Requests"):
@@ -127,7 +132,7 @@ class SwitchingTests(StateDirCase):
 
         configured = [CLAUDE, "pool"]
         timeout = llm.LLMTimeoutError("pool", 30, 30, 8, 0, "")
-        with patch.object(llm, "_run_llm_single", side_effect=[
+        with automatic(*configured), patch.object(llm, "_run_llm_single", side_effect=[
             RuntimeError(LIMIT), timeout, '{"summary": "finished"}',
         ]) as call, patch.object(
             llm, "get_prioritized_models",
@@ -248,7 +253,7 @@ class SignInFallbackTests(StateDirCase):
                 raise RuntimeError(self.AUTH_EXPIRED)
             return '```json\n{"summary": "fixed via agy"}\n```'
 
-        with patch.object(model_registry, "preferred_cli", return_value="agy"), \
+        with automatic(OTHER_CLAUDE), patch.object(model_registry, "preferred_cli", return_value="agy"), \
              patch.object(llm, "_run_llm_single", side_effect=fake_single), \
              patch.object(project_setup, "models_ready_here", return_value=["gemini-4-argon-high", "claude-sonnet-5-5-high", OPENAI]):
             out, used, _ = llm.run_llm(OTHER_CLAUDE, "FIX IT", allowed_models=[OTHER_CLAUDE], role=ModelRole.BUILDER)
@@ -279,7 +284,7 @@ class SignInFallbackTests(StateDirCase):
                 raise RuntimeError(self.AUTH_EXPIRED)
             return '```json\n{"summary": "done via openai"}\n```'
 
-        with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+        with automatic(OTHER_CLAUDE, CLAUDE), patch.object(llm, "_run_llm_single", side_effect=fake_single), \
              patch.object(llm, "get_prioritized_models", side_effect=lambda role=None, allowed_models=None, preferred_family=None, **_: list(allowed_models or [OTHER_CLAUDE, CLAUDE])), \
              patch.object(project_setup, "models_ready_here", return_value=[OPENAI]):
             _, used, _ = llm.run_llm(OTHER_CLAUDE, "BUILD IT", allowed_models=[OTHER_CLAUDE, CLAUDE], role=ModelRole.BUILDER)
@@ -313,7 +318,7 @@ class SignInFallbackTests(StateDirCase):
             tried.append(model)
             raise llm.LLMTimeoutError(model, 30, 30.0, 10, 0, "waiting")
 
-        with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
+        with automatic(OTHER_CLAUDE), patch.object(llm, "_run_llm_single", side_effect=fake_single), \
              patch.object(project_setup, "models_ready_here", return_value=[OPENAI]):
             with self.assertRaises(RuntimeError):
                 llm.run_llm(OTHER_CLAUDE, "BUILD IT", allowed_models=[OTHER_CLAUDE], role=ModelRole.BUILDER)

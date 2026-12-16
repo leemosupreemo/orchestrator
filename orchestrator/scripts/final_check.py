@@ -289,7 +289,7 @@ def review(job: dict[str, Any], commit: str, run: Callable[..., Any] = subproces
         **({"waived": dict(parent_copy["waived"])} if isinstance(parent_copy.get("waived"), dict) else {}),
         "spec": inherited_spec,
         "plan": {"acceptance_criteria": [c["text"] for c in structured]},
-        **({"allowed_models": list(job["allowed_models"])} if job.get("allowed_models") else {}),
+        **({"allowed_models": list(job["allowed_models"]), "models_automatic": job.get("models_automatic") is True} if job.get("allowed_models") else {}),
     })
     reviewer = str(job.get("reviewer") or job.get("planner") or "")
     argv = [sys.executable, str(SCRIPTS_DIR / "review_ready.py"), "--branch", commit, "--base", base, "--brief-file", str(brief),

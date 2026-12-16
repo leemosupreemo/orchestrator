@@ -77,6 +77,12 @@ class CodexLoginRunTests(unittest.TestCase):
 
 
 class LLMRunSingleTests(unittest.TestCase):
+    def setUp(self):  # what else a call is kept from is test_permissions' and test_agent_servers': here only the call itself runs
+        for name, value in (("permissions.project_keys", []), ("permissions.credentials", []), ("mcp_status.configured", {})):
+            patcher = patch(f"orchestrator.{name}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def _create_mock_popen(self, stdout_lines: list[str], stderr_lines: list[str] = None, returncode: int = 0):
         mock_proc = MagicMock()
         mock_proc.returncode = returncode
@@ -143,7 +149,7 @@ class LLMRunSingleTests(unittest.TestCase):
                  patch.object(llm, "_codex_exec_auto_flag", return_value="--approve-for-me"), \
                  patch("orchestrator.job_scope.confine", side_effect=lambda cmd, rules: seen.append(cmd) or cmd):
                 llm._run_llm_single("gpt-5.4", "p", cwd=ROOT_DIR, role=role)
-            self.assertIn("codex exec --dangerously-bypass-approvals-and-sandbox --model gpt-5.4", seen[0])  # a sandbox cannot nest in another
+            self.assertIn("codex exec --dangerously-bypass-approvals-and-sandbox -c features.apps=false -c features.plugins=false --model gpt-5.4", seen[0])  # a sandbox cannot nest in another
             self.assertNotIn("--approve-for-me", seen[0])
 
     @patch("subprocess.Popen")

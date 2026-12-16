@@ -532,6 +532,8 @@ def job_review(job_path: Path) -> int:
         conventions=conventions, shots=before + shots, shot_dir=screens_dir,
         code=f"Interface changes ({len(interface)} files):\n```diff\n{diff}\n```", limits=limits)
     print(f"UX and design check on {len(interface)} interface files, {len(shots)} screens…")
+    from llm import note_automatic_models
+    note_automatic_models(job)
     try:
         result, raw, used = review(prompt, before + shots, screens_dir, model=job.get("reviewer") or "gemini",
                                    allowed_models=job.get("allowed_models"))

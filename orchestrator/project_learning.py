@@ -92,22 +92,41 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _write(root: Path, name: str, change: Any, message: str) -> bool:
-    """Change one instruction file and commit just that, so every job's copy of the project has it. Returns whether it was committed."""
+    """Change one instruction file and commit just that, so every job's copy of the project has it. Returns whether it was committed
+    (False only for a folder without git). When git refuses, the file is put back and `LearningError` says why: jobs start from what is
+    committed, so an uncommitted line would reach none of them."""
     tracked = (root / ".git").exists()
     try:
         with folder_lock.hold(root, title="Project instructions", timeout=0, poll=0.05):
             if tracked and _git(root, "status", "--porcelain", "--", name).stdout.strip():
                 raise LearningError(f"{name} has changes that aren't committed yet. Commit or undo them first.")
-            before = _read(root, name)
-            path = root / name
-            mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-            private_files.write_text(path.resolve() if path.is_symlink() and path.resolve().is_relative_to(root.resolve()) else path, change(before))
+            before, path = _read(root, name), root / name
+            if (after := change(before)) == before:
+                return tracked  # it was written and committed already, and only the decision is still to be kept
+            existed, mode = path.exists(), path.stat().st_mode & 0o777 if path.exists() else 0o644
+            target = path.resolve() if path.is_symlink() and path.resolve().is_relative_to(root.resolve()) else path
+            private_files.write_text(target, after)
             path.chmod(mode)
             if not tracked:
                 return False
-            _git(root, "add", "--", name)
-            done = _git(root, "commit", "-q", "-m", message, "--", name)
-            return done.returncode == 0
+            names = list(dict.fromkeys([name, target.resolve().relative_to(root.resolve()).as_posix()]))  # a link's own text doesn't change
+            why = ""
+            for step in (["add", "--", *names], ["commit", "-q", "-m", message, "--", *names]):
+                try:
+                    done = _git(root, *step)
+                    failed, why = done.returncode != 0, (done.stderr or done.stdout).strip()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failed, why = True, str(exc)
+                if failed:
+                    _git(root, "reset", "-q", "--", *names)
+                    if existed:
+                        private_files.write_text(target, before)
+                        path.chmod(mode)
+                    else:
+                        path.unlink(missing_ok=True)
+                    raise LearningError(f"Git couldn't commit the change to {name}, so it was undone and the suggestion is still here. "
+                                        f"Fix this, then try again: {(why or 'git gave no reason').splitlines()[-1][:300]}")
+            return True
     except TimeoutError as exc:
         raise LearningError("A job is working in the project folder. Try again when it finishes.") from exc
 
@@ -158,7 +177,13 @@ def remove(root: Path, lesson_id: str) -> dict[str, Any]:
 
 def settle(root: Path, lesson_id: str, status: str, to: str = "") -> None:
     """The person said no, or saved the suggested workflow: don't suggest it again."""
+    from orchestrator import workflows
     _suggested(Path(root), lesson_id, "instruction", "workflow", "remove")
+    if status == "promoted":
+        try:
+            workflows.find(Path(root), to)
+        except workflows.WorkflowError as exc:
+            raise LearningError(f"{exc} The suggestion is still here: save the workflow, then try again.") from exc
     _decide(Path(root), lesson_id, status, **({"to": to} if to else {}))
 
 

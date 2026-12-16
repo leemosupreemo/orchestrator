@@ -108,6 +108,15 @@ def needs(task: dict[str, Any], job: dict[str, Any] | None = None) -> frozenset[
     return frozenset({"vision"} if images else ())
 
 
+def job_needs(job: dict[str, Any]) -> frozenset[str]:
+    """What the work on `job`'s record asks of a model beyond its role: its current task's needs when it is one task's record
+    (`task_needs`, set where the record is made), else those of every task, since one model then does them all."""
+    if isinstance(job.get("task_needs"), list):
+        return frozenset(str(n) for n in job["task_needs"])
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    return frozenset().union(*(needs(t, job) for t in plan.get("tasks") or [] if isinstance(t, dict)))
+
+
 def profiles(job: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
     """A profile for each task in the job's plan, in order."""
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}

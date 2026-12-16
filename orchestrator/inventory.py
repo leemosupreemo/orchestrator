@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -205,7 +206,7 @@ def tool_kind(provider: dict[str, str]) -> str:
 
 def ai_tools(providers: list[dict[str, str]], installed: set[str], ready: set[str], holds: list[dict[str, Any]],
              ollama_installed: list[dict[str, Any]] | None, ollama_loaded: list[dict[str, Any]] | None,
-             pools: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+             pools: dict[str, dict[str, Any]] | None = None, cannot: dict[str, dict[str, list[str]]] | None = None) -> dict[str, Any]:
     """The AI half of the inventory, pure over what was found. `ready` holds the CLIs signed in (or with a saved key);
     Ollama lists are None when its server isn't answering."""
     tools = [{"id": p["id"], "name": p["name"], "cli": p["cli"], "kind": tool_kind(p),
@@ -214,6 +215,7 @@ def ai_tools(providers: list[dict[str, str]], installed: set[str], ready: set[st
     for tool in tools:
         if tool["signed_in"]:
             tool["pool"] = (pools or {}).get(tool["cli"]) or {"id": None, "how": "local" if tool["kind"] == "local" else "unknown"}
+            tool.update((cannot or {}).get(tool["cli"]) or {})
     return {
         "tools": tools,
         "holds": [{"family": h.get("family"), "kind": h.get("kind"), "until": h.get("until"), "shared": bool(h.get("shared"))}
@@ -252,7 +254,16 @@ def gather_ai() -> dict[str, Any]:
     except (OSError, ValueError):
         holds = []
     return ai_tools(ai_providers.PROVIDERS, installed, ready, holds, _ollama("tags"), _ollama("ps"),
-                    usage_pools.pools(sorted(installed & ready)))
+                    usage_pools.pools(sorted(installed & ready)), _cannot(installed & ready))
+
+
+def _cannot(clis: set[str]) -> dict[str, dict[str, list[str]]]:
+    from orchestrator import capability_checks
+    try:
+        return capability_checks.tools_cannot(sorted(clis))
+    except Exception as exc:  # the rest of the report still goes; without this part another computer judges by the tools alone
+        print(f"Couldn't work out what the AI tools here can do: {exc}", file=sys.stderr)
+        return {}
 
 
 def load(file: Path | None = None) -> dict[str, Any]:
@@ -299,7 +310,8 @@ def summary(current: dict[str, Any]) -> dict[str, Any] | None:
         "in_use": None if idle is None else idle < 300,
         "disk_free_gb": gb(min(disks)) if disks else None,
         "busy": {k: v for k, v in (current.get("activity") or {}).items() if k != "ollama"},
-        "tools": [{"id": t["id"], "kind": t["kind"], "signed_in": t["signed_in"], "pool": (t.get("pool") or {}).get("how")}
+        "tools": [{"id": t["id"], "kind": t["kind"], "signed_in": t["signed_in"], "pool": (t.get("pool") or {}).get("how"),
+                   **{k: t[k] for k in ("cannot", "cannot_free") if t.get(k)}}
                   for t in ai.get("tools") or [] if t.get("installed")],
         "local_models": {"installed": len((ai.get("local_models") or {}).get("installed") or []),
                          "loaded_gb": gb(sum(loaded)) if loaded else 0.0},

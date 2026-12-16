@@ -1,19 +1,18 @@
 {
   "summary": {
-    "scenarios": 9,
-    "ended_as_expected": 9,
-    "verified": 7,
-    "first_pass_verified": 6,
-    "interventions_per_job": 0.22,
-    "tokens_per_verified": 30173.43,
-    "seconds_to_verified": 17.26,
+    "scenarios": 11,
+    "ended_as_expected": 11,
+    "verified": 8,
+    "first_pass_verified": 7,
+    "interventions_per_job": 0.27,
+    "tokens_per_verified": 29975.88,
+    "seconds_to_verified": 17.56,
     "unneeded_files": 0,
     "recurring_problems": 0
   },
   "scenarios": {
     "bug_fix": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -23,12 +22,13 @@
       "avoidable_attempts": 0,
       "tokens": 18160,
       "recurring_problems": 0,
-      "seconds": 16.4,
-      "stopped_on": null
+      "seconds": 16.6,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "feature": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -38,12 +38,13 @@
       "avoidable_attempts": 0,
       "tokens": 23913,
       "recurring_problems": 0,
-      "seconds": 16.4,
-      "stopped_on": null
+      "seconds": 16.5,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "ui_change": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -53,12 +54,13 @@
       "avoidable_attempts": 0,
       "tokens": 28553,
       "recurring_problems": 0,
-      "seconds": 16.4,
-      "stopped_on": null
+      "seconds": 16.5,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "multi_task": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -68,12 +70,13 @@
       "avoidable_attempts": 0,
       "tokens": 29885,
       "recurring_problems": 0,
-      "seconds": 18.3,
-      "stopped_on": null
+      "seconds": 18.6,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "model_fallback": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -83,12 +86,13 @@
       "avoidable_attempts": 1,
       "tokens": 32718,
       "recurring_problems": 0,
-      "seconds": 16.5,
-      "stopped_on": null
+      "seconds": 16.6,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "missing_reference": {
       "ends": "needs_person",
-      "as_expected": true,
       "verified": false,
       "first_pass": false,
       "interventions": 1,
@@ -98,12 +102,13 @@
       "avoidable_attempts": 0,
       "tokens": 14290,
       "recurring_problems": 0,
-      "seconds": 14.3,
-      "stopped_on": "Stopped"
+      "seconds": 14.4,
+      "stopped_on": "Stopped",
+      "stopped_because": "missing: Licensed word list folder",
+      "as_expected": true
     },
     "recovery": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": true,
       "interventions": 0,
@@ -113,12 +118,13 @@
       "avoidable_attempts": 0,
       "tokens": 37501,
       "recurring_problems": 0,
-      "seconds": 16.4,
-      "stopped_on": null
+      "seconds": 16.5,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "corrected": {
       "ends": "ok",
-      "as_expected": true,
       "verified": true,
       "first_pass": false,
       "interventions": 0,
@@ -128,12 +134,13 @@
       "avoidable_attempts": 0,
       "tokens": 40484,
       "recurring_problems": 0,
-      "seconds": 20.4,
-      "stopped_on": null
+      "seconds": 22.7,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
     },
     "failed_verification": {
       "ends": "needs_person",
-      "as_expected": true,
       "verified": false,
       "first_pass": false,
       "interventions": 1,
@@ -143,8 +150,42 @@
       "avoidable_attempts": 0,
       "tokens": 33854,
       "recurring_problems": 0,
-      "seconds": 18.4,
-      "stopped_on": "Tests failing"
+      "seconds": 18.5,
+      "stopped_on": "Tests failing",
+      "stopped_because": "the finished tasks failed the project's checks together",
+      "as_expected": true
+    },
+    "other_model_can": {
+      "ends": "ok",
+      "verified": true,
+      "first_pass": true,
+      "interventions": 0,
+      "corrections": 0,
+      "unneeded_files": [],
+      "model_calls": 5,
+      "avoidable_attempts": 1,
+      "tokens": 28593,
+      "recurring_problems": 0,
+      "seconds": 16.5,
+      "stopped_on": null,
+      "stopped_because": null,
+      "as_expected": true
+    },
+    "missing_capability": {
+      "ends": "needs_person",
+      "verified": false,
+      "first_pass": false,
+      "interventions": 1,
+      "corrections": 0,
+      "unneeded_files": [],
+      "model_calls": 13,
+      "avoidable_attempts": 11,
+      "tokens": 66333,
+      "recurring_problems": 0,
+      "seconds": 16.4,
+      "stopped_on": "Stopped",
+      "stopped_because": "no allowed model can do the step",
+      "as_expected": true
     }
   }
 }

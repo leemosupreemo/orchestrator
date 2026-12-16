@@ -57,7 +57,15 @@ fallback and parallel task:
   `.npmrc`, GitHub's sign-in and similar), shell startup files, and Orchestrator's own records (`~/.orchestrator` and the project's
   `.orchestrator`). One exception: a job with screens may write the one report file it is asked for. Orchestrator's sign-in tokens
   and the project's saved keys can't be read either.
-- **Ask AI** also can't read files in the project that look like keys or passwords, such as `.env`. A job's agents can.
+- **Never readable, whatever the work:** private keys in `.ssh` and `.gnupg`, `.netrc`, `.git-credentials`, `.kube`, GitHub's sign-in file
+  (`.config/gh/hosts.yml`, except for Copilot, which can use it), and `.aws`, `.azure` and `.config/gcloud`. Those last three stay readable when an AI
+  tool here gets its models through a cloud account (Bedrock, Vertex, Azure).
+- **The project's own keys:** planning, review and verification can't read files that look like keys or passwords and that git ignores,
+  or any `.env` git doesn't track. Building can, because running the project may need them. Ask AI can't read any file that looks like one.
+- **MCP servers and connected apps are off unless they are on a list** (`orchestrator/agent_servers.py`), because they act with their own
+  sign-ins outside the file rules. Allowed: servers that look things up or work on this computer's files (Context7, Exa, SwiftLens, codebase-memory,
+  Serena, OpenSpec, Superpowers, XcodeBuildMCP, REA). Mail, calendars, GitHub, analytics and everything else are off during a job and Ask AI.
+  To allow one for a project, add its name to `"agent_mcp_servers": ["sentry"]` in `.orchestrator/config/settings.json`.
 - **Without a sandbox** (Linux without `bwrap`), Claude Code and Codex run under their own limits where those are as strict. Other
   tools aren't started: another allowed model is used, or the job says what to install.
 - **YOLO and a tool's auto-approve switch don't change any of this.** They decide who answers a question.
@@ -71,8 +79,13 @@ fallback and parallel task:
 What this doesn't cover:
 
 - **The network is open.** An agent can send what it can read, and it can read most files you can.
-- Only `git push` is stopped. An agent could use another signed-in command, such as `gh`, or a remote with its own separate push address.
-- MCP servers are set up in each AI tool's own settings. One that runs as a separate service works outside the boundary.
+- Only `git push` is stopped. An agent could use another signed-in command whose sign-in isn't listed above (one kept in the system keychain,
+  for example), or a remote with its own separate push address.
+- An MCP server is recognized by its name. One you allow can do whatever its own sign-in permits, and one that runs as a separate service
+  works outside the boundary. Antigravity has no switch for one server, so when it has one that isn't allowed, it gets none. Poolside isn't
+  started then. Codex also loses its plugins.
+- `.npmrc`, `.pypirc` and Docker's sign-in stay readable: package managers read them to install anything.
+- **Without a sandbox**, what can't be read is up to the AI tool. The MCP rule still holds.
 - Tools' own folders stay writable, because they don't run otherwise. That includes some of their settings.
 - **Builds and tests that Orchestrator runs use your project's code with your user's permissions, unsandboxed.**
 - On Linux, a project folder or worktree without an `.orchestrator` folder could be given one by a builder. Other protected paths that

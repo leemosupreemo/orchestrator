@@ -520,6 +520,11 @@ def run_with_loading_screen(title: str, lines: list[str], label: str, status_bar
         raise error["value"]
     return result.get("value")
 
+def models_args(models: list[str]) -> list[str]:
+    """new_job.py's arguments for the session's models, saying when they are only what was ready rather than a choice."""
+    return ["--allowed-models", ",".join(models), *(["--models-automatic"] if set(models) == set(DEFAULT_FALLBACKS) else [])]
+
+
 def resolve_model_selection_defaults(allowed_models: list[str], value_map: dict[str, str]) -> list[str]:
     from model_registry import get_model
 
@@ -1139,7 +1144,7 @@ def handle_new_job(session_allowed_models: list[str] | None = None, session_allo
             args.extend(["--spec-file", spec_file])
         
         if session_allowed_models:
-            args.extend(["--allowed-models", ",".join(session_allowed_models)])
+            args.extend(models_args(session_allowed_models))
         if session_allowed_machines:
             args.extend(["--allowed-machines", ",".join(session_allowed_machines)])
         
@@ -3704,7 +3709,7 @@ def handle_manage_tests(session_allowed_machines: list[str], session_allowed_mod
                 status_bar.reset_scroll_region(force=True)
                 job_args = ["coverage", "--branch-mode", "current", "--summary", summary]
                 if session_allowed_models:
-                    job_args.extend(["--allowed-models", ",".join(session_allowed_models)])
+                    job_args.extend(models_args(session_allowed_models))
                 if session_allowed_machines:
                     job_args.extend(["--allowed-machines", ",".join(session_allowed_machines)])
                 run_script("new_job.py", job_args, sub_menu=True, session_machines=session_allowed_machines, session_models=session_allowed_models)
@@ -5031,7 +5036,7 @@ def handle_job_selection(job: dict[str, Any], session_allowed_machines: list[str
                         menu_label = f"Select LLM Models: \033[1;96m{service_summary} LLM services enabled\033[0m."
                         new_labels = prompt_checkbox(menu_label, options, curr_defaults, extra_keys=["r", "d", "k", "b"], footer=footer, details_map=details_map, details_title="Selected Model Details", status_bar=status_bar)
                         if new_labels:
-                            job["allowed_models"] = [value_map[label] for label in new_labels]
+                            job["allowed_models"], job["models_automatic"] = [value_map[label] for label in new_labels], False
                             save_job(job)
                             print(f"\n✅ Updated allowed models for this job.")
                         else:

@@ -308,7 +308,7 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
     needs = set(shape["capabilities"]) | task_profile.needs(task, job)
     record = job.get("model_track_record") or {}
     candidates = [
-        model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed)
+        model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed, **({"free_only": True} if job_free_only(job) else {}))
         if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and not capability_checks.lacks(model, needs, ModelRole.BUILDER)
         and not model_stats.unproven_for(record, model.id, shape["reasoning"])  # it keeps failing this kind of task here
     ]

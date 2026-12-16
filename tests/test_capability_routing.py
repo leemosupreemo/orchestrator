@@ -99,6 +99,40 @@ class Routing(unittest.TestCase):
         rows = [json.loads(line) for line in (self.tmp / "model-attempts.jsonl").read_text().splitlines()]
         self.assertEqual([r["result"] for r in rows if r["kind"] == "attempt"], ["incapable", "response_accepted", "response_accepted"])
 
+    def test_when_every_model_turns_out_unable_the_job_is_told_so(self):
+        refusal = RuntimeError("Error: No endpoints found that support tool use.")
+        result, asked, _ = self.run_llm("opencode/free-1", {"opencode/free-1": refusal, "opencode/free-2": refusal}, role=BUILDER,
+                                        allowed_models=["opencode/free-1", "opencode/free-2"])
+        self.assertEqual(len(asked), 2)
+        self.assertIsInstance(result, capability_checks.NoCapableModel)
+
+    # --- the person's own list of models, and what one task asks
+
+    def test_a_list_the_person_chose_is_never_left_and_one_filled_in_may_be(self):
+        fail = RuntimeError("Error: server exploded")
+        for automatic in (True, False):
+            self.job(allowed_models=["paid-1"], models_automatic=automatic)
+            _, asked, _ = self.run_llm("paid-1", {"paid-1": fail}, role=BUILDER, job_id="job-1", allowed_models=["paid-1"])
+            self.assertEqual(len(set(asked)) > 1, automatic)
+        with patch.object(llm, "_find_job_file", return_value=None):   # nothing to say what it is: it's a limit
+            _, asked, _ = self.run_llm("paid-1", {"paid-1": fail}, role=BUILDER, allowed_models=["paid-1"])
+        self.assertEqual(set(asked), {"paid-1"})
+
+    def test_what_a_task_asks_holds_for_every_model_that_stands_in(self):
+        capability_checks.note_lacking(FREE, ("vision",), "no images")
+        fail = RuntimeError("Error: server exploded")
+        self.start(patch.object(llm, "_automatic_models", frozenset(["opencode/free-1", "opencode/free-2"])))
+        _, asked, _ = self.run_llm("opencode/free-1", {"opencode/free-2": fail}, role=BUILDER, also_needs=frozenset({"vision"}),
+                                   allowed_models=["opencode/free-1", "opencode/free-2"])
+        self.assertNotIn("opencode/free-1", asked)
+        self.assertEqual(asked[0], "opencode/free-2")
+
+    def test_a_record_says_what_its_work_asks(self):
+        from orchestrator import task_profile
+        job = {"reference_artifacts": [{"id": "r1", "name": "look.png"}], "plan": {"tasks": [{"title": "A"}, {"title": "B", "references": ["look.png"]}]}}
+        self.assertEqual(task_profile.job_needs(job), {"vision"})              # one model does the whole job
+        self.assertEqual(task_profile.job_needs({**job, "task_needs": []}), frozenset())   # the record of task A alone
+
     def test_a_note_ends_when_the_tool_changes_or_a_day_passes(self):
         capability_checks.note_lacking(FREE, ("file_edit",), "refused", now=1000.0)
         self.assertEqual(capability_checks.noted_lacking(FREE, now=1001.0), {"file_edit": "refused"})
@@ -175,6 +209,19 @@ class Routing(unittest.TestCase):
         self.assertEqual(capability_checks.computer_lacks({}, "Air", tools("claude")), "")
         self.assertIn("Air", capability_checks.computer_lacks({"free_only": True}, "Air", tools("claude")))
         self.assertEqual(capability_checks.computer_lacks(job, "Air", None), "")  # it hasn't said: nothing to judge by
+
+    def test_a_helper_that_saw_its_tool_cannot_do_the_task_is_not_sent_it(self):
+        job = {"allowed_models": ["opencode/free-1"]}
+        air = [{"id": "opencode", "signed_in": True, "cannot": [], "cannot_free": ["vision"]}]
+        self.assertEqual(capability_checks.computer_lacks(job, "Air", air), "")
+        self.assertIn("look at images", capability_checks.computer_lacks(job, "Air", air, {"vision"}))
+        self.assertIn("Air", capability_checks.computer_lacks(job, "Air", [{**air[0], "cannot_free": ["safe_limits"]}]))
+
+    def test_a_computer_reports_what_its_tools_cannot_do_without_naming_models(self):
+        capability_checks.note_lacking(FREE, ("vision",), "no images")
+        self.assertEqual(capability_checks.tools_cannot(["opencode"])["opencode"], {"cannot": [], "cannot_free": []})   # the other one still can
+        capability_checks.note_lacking(FREE2, ("vision",), "no images")
+        self.assertEqual(capability_checks.tools_cannot(["opencode"])["opencode"], {"cannot": ["vision"], "cannot_free": ["vision"]})
 
     def test_only_the_tasks_nothing_can_do_wait(self):
         capability_checks.note_lacking(FREE, ("vision",), "no images")

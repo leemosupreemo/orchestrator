@@ -53,7 +53,7 @@ here. Estimates are characters divided by three and don't include a tool's own r
 
 `project_instructions.effective` is the one answer to which instructions apply: the person's own, then the project's, then those of each
 folder the work touches, the nearest last. `llm.run_llm` adds them once per call, before choosing a model, so every fallback attempt and
-every provider gets the same text. They are read at the commit the job started from. Limits are 8,000 characters a file and 16,000 in
+every provider gets the same text. They are read at the commit the job started from, fetched when this computer doesn't have it; if it can't be had, the AI and the run are told so and no other version is given. Limits are 8,000 characters a file and 16,000 in
 all, the nearest folder first; what doesn't fit is named. The run event `instructions` and `model-attempts.jsonl` record each file and
 its hash. Questions outside a job, connection checks and calls in a scratch folder get none.
 

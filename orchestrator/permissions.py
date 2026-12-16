@@ -28,7 +28,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from orchestrator import job_scope
+from orchestrator import agent_servers, job_scope
 
 READ, BUILD = "read", "build"
 _BUILDING_ROLES = {"builder", "debugger"}
@@ -85,20 +85,81 @@ def _other_projects(workspace: Path) -> list[Path]:
     return found
 
 
+def runtimes(workspace: Path) -> list[Path]:
+    """Where Orchestrator keeps this project's records: in the workspace, and in the project it is a worktree of."""
+    found = [workspace / ".orchestrator", *(g.parent / ".orchestrator" for g in _git_dirs(workspace) if g.name == ".git")]
+    if explicit := os.environ.get("ORCHESTRATOR_RUNTIME_DIR"):
+        found.append(Path(explicit))
+    return found
+
+
+def _files_in(folder: Path, limit: int = 300) -> list[Path]:
+    """The files under `folder`, or `folder` itself when it is one."""
+    if folder.is_file():
+        return [folder]
+    found = []
+    for where, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in ("virtenv", "logs")]  # bulky, and no sign-in is there
+        found += [Path(where, n) for n in names]
+        if len(found) >= limit:
+            break
+    return found[:limit]
+
+
+def _cloud_model(home: Path) -> bool:
+    """Whether an AI tool here gets its models through a cloud account (Bedrock, Vertex), which takes that account's sign-in."""
+    said = " ".join(k for k, v in os.environ.items() if v and k.startswith("CLAUDE_CODE_USE_"))
+    for path in (home / ".claude/settings.json", home / ".config/opencode/opencode.json", home / ".config/opencode/opencode.jsonc"):
+        try:
+            said += path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return any(word in said.lower() for word in ("bedrock", "vertex", "foundry", "azure"))
+
+
+def credentials(home: Path, program: str = "") -> list[Path]:
+    """Sign-ins in the home folder that an agent's work never needs, so it can't read them. Package managers' own files (`.npmrc`,
+    `.pypirc`, Docker's) aren't here: they read them to install anything at all."""
+    found = [p for name in (".gnupg/private-keys-v1.d", ".kube", ".netrc", ".git-credentials") for p in _files_in(home / name)]
+    ssh = home / ".ssh"
+    plain = ("config", "known_hosts", "authorized_keys", "agent")
+    found += [p for p in _files_in(ssh) if p.suffix != ".pub" and not p.name.startswith(plain)] if ssh.is_dir() else []
+    if program != "copilot":  # it can sign in with GitHub's
+        found += _files_in(home / ".config" / "gh" / "hosts.yml")
+    if not _cloud_model(home):
+        found += [p for name in (".aws", ".azure", ".config/gcloud") for p in _files_in(home / name)]
+    return found
+
+
+def project_keys(workspace: Path) -> list[Path]:
+    """The project's files that look like keys or passwords and that git ignores, and any `.env`. Others may be the code being worked on:
+    a new `token.py` has to be readable to be reviewed."""
+    from orchestrator import project_scan
+    found = []
+    for which in (["--ignored", "--exclude-standard"], ["--exclude-standard", "--", ":(glob)**/.env", ":(glob)**/.env.*"]):
+        try:
+            done = subprocess.run(["git", "ls-files", "-z", "--others", *which], cwd=workspace, capture_output=True, text=True, errors="replace", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return project_scan.secret_files(workspace) or []
+        if done.returncode != 0:
+            return project_scan.secret_files(workspace) or []
+        found += [workspace / name for name in done.stdout.split("\0") if project_scan.SECRET_NAME.search(Path(name).name)
+                  and not set(Path(name).parts) & project_scan.SKIP_DIRS]
+    return found
+
+
 def boundary(op: str, workspace: Path, protect: list[Path] | None = None, reports: list[Path] | None = None) -> job_scope.Boundary:
     """The rules for one call, in the order they apply: a later rule wins over an earlier one. `reports` are single files among
     Orchestrator's records that this call was asked to write; only building may have them."""
     from orchestrator.project_config import user_state_dir
     workspace, home, state = workspace.resolve(), Path.home().resolve(), user_state_dir()
     git = _git_dirs(workspace)
-    runtimes = [workspace / ".orchestrator", *(g.parent / ".orchestrator" for g in git if g.name == ".git")]
-    if explicit := os.environ.get("ORCHESTRATOR_RUNTIME_DIR"):
-        runtimes.append(Path(explicit))
+    records = runtimes(workspace)
     rules = job_scope.Boundary(home=home, caches=[home / name for name in _HOME_VISIBLE_CACHES])
     rules.deny += [home / name for name in _HOME_PROTECTED] + [state, *_other_projects(workspace)]
     if op == BUILD:
         rules.allow += [workspace, *git]
-        rules.deny_after += [workspace / ".worktrees", *runtimes]
+        rules.deny_after += [workspace / ".worktrees", *records]
         rules.deny_after += [g / name for g in git for name in ("hooks", "config", "config.worktree")]
     else:
         rules.deny_after += [workspace, *git]
@@ -108,7 +169,7 @@ def boundary(op: str, workspace: Path, protect: list[Path] | None = None, report
         rules.reserved += [workspace / ".worktrees", *(g / name for g in git for name in ("hooks", "config.worktree"))]
     rules.deny_after += [Path(p) for p in protect or []]
     rules.files += (reports or []) if op == BUILD else []
-    rules.unreadable += [state / name for name in _STATE_SECRETS] + [r / name for r in runtimes for name in _RUNTIME_SECRETS]
+    rules.unreadable += [state / name for name in _STATE_SECRETS] + [r / name for r in records for name in _RUNTIME_SECRETS]
     return rules
 
 
@@ -169,12 +230,17 @@ def enforce(command: str, role: str | None, workspace: Path, protect: list[Path]
     op = operation(role)
     if (program := _program(command)) in _OUTSIDE:
         raise Unenforceable(f"{program.capitalize()} does its work in a background service that can't be kept inside the project. Nothing was started.")
+    command, hidden, why = agent_servers.hold(command, program, workspace)
+    if why:
+        raise Unenforceable(f"{program.capitalize()} can't be kept to the MCP servers a job may use: {why}. Nothing was started.")
     if not job_scope.sandbox_tool():
         if private:
             raise Unenforceable(f"The project's keys can't be kept from an AI tool on this computer. {job_scope.SANDBOX_HELP}")
         return native(command, op, protect)
     rules = boundary(op, workspace, protect, reports)
-    rules.unreadable += [Path(p) for p in private or []]
+    rules.unreadable += [*hidden, *credentials(rules.home, program), *(Path(p) for p in private or [])]
+    if op == READ and private is None:  # building may need them, to run the project
+        rules.unreadable += project_keys(workspace.resolve())
     return job_scope.confine(_inside(command), rules)
 
 

@@ -25,4 +25,7 @@ Missing entries are reported as recommendations, not failures.
 
 ## Security
 
+During a job and in Ask AI, an AI tool gets only the servers on Orchestrator's list, plus the ones you add for the project in
+`agent_mcp_servers` ([security](security.md#what-ai-agents-can-do)). The Sentry, Playwright, GitHub and Unity servers above aren't on it.
+
 Keep MCP/plugin access narrow. Prefer high-trust servers, project-scoped filesystem permissions, and read-only access where possible. Avoid broad connectors unless a workflow clearly needs them.

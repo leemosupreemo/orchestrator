@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from common import OUTPUT_DIR, PROMPTS_DIR, ROOT, read_json, write_text, print_phase, StatusBar, format_clarification_history, format_investigation_history
-from llm import run_llm, extract_json_object
+from llm import run_llm, extract_json_object, note_automatic_models
 from model_router import ModelRole, resolve_builder_model
 from run_build_and_tests import require_build_space, run_build_and_tests
 from reference_artifacts import reference_context
@@ -405,8 +405,10 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
         _complexity = "small" if _prof.complexity == SIMPLE else "high" if _prof.complexity == COMPLEX else None
         from common import fold_commits_since, head_position
         head_before = head_position(ROOT)
-        from orchestrator import capability_checks
+        from orchestrator import capability_checks, task_profile
         from model_registry import get_model
+        asks = task_profile.job_needs(job)
+        note_automatic_models(job)
 
         def build() -> tuple[str, str, str]:
             try:
@@ -421,6 +423,7 @@ Use an empty list when all criteria are covered. Preserve completed work on cont
                     is_ui=_is_ui,
                     complexity=_complexity,
                     report_files=[OUTPUT_DIR / job["job_id"] / "ux-screens.json"] if ui_screenshot_block else None,
+                    **({"also_needs": asks} if asks else {}),
                 )
             finally:
                 if folded := fold_commits_since(head_before, ROOT):

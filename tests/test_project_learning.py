@@ -5,11 +5,13 @@ import json
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from orchestrator import experience_loop as EL
 from orchestrator import folder_lock
 from orchestrator import project_learning as PL
+from orchestrator import workflows
 
 T1, T2, T3 = ("2026-12-10T10:00:00+00:00", "2026-12-11T10:00:00+00:00", "2026-12-12T10:00:00+00:00")
 
@@ -106,6 +108,10 @@ class MakingItLast(Project):
         EL.record_solution(self.root, done_job("b", title="Add an export button to the report page again"), now_iso=T2)
         found, = PL.suggestions(self.root)
         self.assertEqual((found["kind"], found["from_job"], sorted(found["jobs"])), ("workflow", "b", ["a", "b"]))
+        with self.assertRaisesRegex(PL.LearningError, "still here"):  # nothing was saved, so nothing was promoted
+            PL.settle(self.root, found["id"], "promoted", "project:export")
+        self.assertEqual(len(PL.suggestions(self.root)), 1)
+        workflows.save(self.root, "project", {"name": "Export", "instructions": "Reuse the toolbar's button."})
         PL.settle(self.root, found["id"], "promoted", "project:export")
         self.assertEqual(PL.suggestions(self.root), [])
 
@@ -133,6 +139,26 @@ class MakingItLast(Project):
         self.assertIn("did not prevent it", EL.relevant_lessons_block(self.root, files=["src/auth.py"]))
         PL.remove(self.root, again["id"])
         self.assertEqual((self.root / "AGENTS.md").read_text(), "# Rules\n\nKeep it small.\n")
+        self.assertEqual(PL.suggestions(self.root), [])
+
+    def test_a_commit_git_refuses_leaves_the_file_and_the_suggestion_as_they_were(self):
+        self.repo()
+        found, = self.proven()
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'Commits need a ticket number.' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        before = (self.root / "AGENTS.md").read_text()
+        with self.assertRaisesRegex(PL.LearningError, "ticket number"):
+            PL.promote(self.root, found["id"], "Refresh the session first.")
+        self.assertEqual((self.root / "AGENTS.md").read_text(), before)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual([s["id"] for s in PL.suggestions(self.root)], [found["id"]])
+        hook.unlink()
+        with unittest.mock.patch.object(PL, "_decide", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            PL.promote(self.root, found["id"], "Refresh the session first.")
+        self.assertTrue(PL.promote(self.root, found["id"], "Refresh the session first.")["committed"])  # again, and the line is there once
+        self.assertEqual((self.root / "AGENTS.md").read_text().count("Refresh the session first."), 1)
         self.assertEqual(PL.suggestions(self.root), [])
 
     def test_nothing_is_written_over_a_persons_unsaved_change_or_under_a_running_job(self):

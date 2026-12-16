@@ -207,9 +207,23 @@ def explain(needed: Iterable[str], role: str | None, allowed: list[str] | None, 
     return said + (" This job uses free AI only, so no paid model was tried." if free_only else "")
 
 
-def computer_lacks(job: dict[str, Any], name: str, tools: list[dict[str, Any]] | None) -> str:
+def tools_cannot(clis: Iterable[str]) -> dict[str, dict[str, list[str]]]:
+    """For each AI tool here, what building work asks that none of its models can do on this computer: {"cannot": …}, and the same over
+    its free models as "cannot_free". This is how another computer learns what was seen here, with no model named (inventory.summary)."""
+    registry, router = _scripts("model_registry"), _scripts("model_router")
+    asked, found = needs(router.ModelRole.BUILDER, images=True), {}
+    models = [m for m in registry.get_all_models() if registry.runnable_here(m)]
+    for cli in clis:
+        mine = [m for m in models if _program(m) == cli]
+        short = lambda some: sorted(frozenset.intersection(*(lacks(m, asked, router.ModelRole.BUILDER) for m in some))) if some else []
+        found[cli] = {"cannot": short(mine), "cannot_free": short([m for m in mine if m.cost_factor == 0.0])}
+    return found
+
+
+def computer_lacks(job: dict[str, Any], name: str, tools: list[dict[str, Any]] | None, also: Iterable[str] = ()) -> str:
     """Why another computer can't take a building task of `job`, for want of an AI tool that may and can do it, or "".
-    `tools` is what it reported (inventory.summary). Without a report there is nothing to judge by."""
+    `tools` is what it reported (inventory.summary), with what was seen there to be out of a tool's reach; `also` is what the task
+    asks beyond building. Without a report there is nothing to judge by. That computer still checks each model when it runs the task."""
     from orchestrator import ai_providers
     model_registry, model_router = _scripts("model_registry"), _scripts("model_router")
     if not tools:
@@ -217,15 +231,18 @@ def computer_lacks(job: dict[str, Any], name: str, tools: list[dict[str, Any]] |
     cli_of = {p["id"]: p["cli"] for p in ai_providers.PROVIDERS}
     signed_in = {cli_of.get(str(t.get("id")), str(t.get("id"))) for t in tools if t.get("signed_in")}
     free_only = model_router.job_free_only(job)
-    needed = needs(model_router.ModelRole.BUILDER)
+    needed = needs(model_router.ModelRole.BUILDER, also=also)
+    said = {cli_of.get(str(t.get("id")), str(t.get("id"))): frozenset((t.get("cannot_free") if free_only else t.get("cannot")) or ()) for t in tools}
     allowed = job.get("allowed_models")
     models = [m for i in allowed if (m := model_registry.get_model(str(i)))] if allowed else model_registry.get_all_models()
     for model in models:
         if (free_only and model.cost_factor != 0.0) or needed - model_registry.abilities(model) - {"vision"}:
             continue  # notes about models here say nothing about that computer
-        if all(signed_in & set(model_registry.CLI_ALIASES.get(cli, (cli,))) for cli in model.required_clis):
+        mine = [signed_in & set(model_registry.CLI_ALIASES.get(cli, (cli,))) for cli in model.required_clis]
+        if all(any(not said.get(cli, frozenset()) & (needed | {"safe_limits"}) for cli in clis) for clis in mine):
             return ""
-    return f"{name} has no AI tool signed in that {'is free and ' if free_only else ''}can build with the models this job allows."
+    extra = f" and {_listed([WORDS.get(w, w) for w in sorted(also)])}" if also else ""
+    return f"{name} has no AI tool signed in that {'is free and ' if free_only else ''}can build{extra} with the models this job allows."
 
 
 def task_blocks(job: dict[str, Any]) -> list[dict[str, Any]]:

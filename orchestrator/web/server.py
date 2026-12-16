@@ -12006,7 +12006,7 @@ class UIHandler(BaseHTTPRequestHandler):
                         free_ids = [m.id for m in get_free_models() if m.id in ready_here]
                         if not free_ids:
                             raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
-                        job["allowed_models"] = free_ids
+                        job["allowed_models"], job["models_automatic"] = free_ids, True  # free is the limit; these are the ones ready now
                         for role in ("planner", "builder", "reviewer"):
                             picked = str(job.get(role) or "").strip()
                             meta = get_model(picked) if picked else None
@@ -12014,6 +12014,7 @@ class UIHandler(BaseHTTPRequestHandler):
                                 job.pop(role, None)
                     elif only_free_models(job.get("allowed_models")):
                         job.pop("allowed_models", None)
+                        job.pop("models_automatic", None)
 
             job = update_job_file(job_path, edit_models)
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
@@ -13024,8 +13025,18 @@ class UIHandler(BaseHTTPRequestHandler):
             job = read_json_file(resolve_job_path(root, str(params["job"])))
             if job.get("clarification_asker") == quality_gate.HOLD_ASKER:
                 self._require_owner("answer engineering quality holds")
-        if key == "new_job" and str(params.get("workflow") or "").startswith("personal:"):
-            self._require_owner("use this computer's personal workflows")
+        if key == "new_job" and params.get("workflow"):
+            # What the name leads to decides, not how it is written: a bare id can lead to a personal workflow too. Pinned, so the
+            # run starts from the one that was checked.
+            try:
+                found = workflows.find(root, str(params["workflow"]))
+                if found["scope"] == "personal" and ":" not in str(params["workflow"]) and not self._is_owner():
+                    found = workflows.find(root, str(params["workflow"]), personal=False)  # one of theirs by the same name
+            except workflows.WorkflowError as exc:
+                raise UIError(str(exc))
+            if found["scope"] == "personal":
+                self._require_owner("use this computer's personal workflows")
+            params["workflow"] = f"{found['scope']}:{found['id']}"
         if key == "new_job" and not params.pop("allow_duplicate", False) and ask_about_duplicates:
             # The same work twice: two branches changing the same code. Ask first (the page offers "create anyway").
             if matches := job_overlap.similar_jobs(job_overlap.description_of(params), list_jobs(root)):

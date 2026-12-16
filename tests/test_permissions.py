@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from orchestrator import job_scope, permissions, project_scan
+from orchestrator import job_scope, mcp_status, permissions, project_scan
 
 TOOLS = {"claude": 'cat "p" | claude -p', "codex": 'cat "p" | codex exec --approve-for-me --skip-git-repo-check',
          "agy": 'cat "p" | agy --dangerously-skip-permissions', "opencode": 'cat "p" | opencode run --model x --auto',
@@ -27,6 +27,7 @@ class Policy(unittest.TestCase):
             seen = []
             with patch.object(job_scope, "sandbox_tool", return_value="/sandbox"), \
                  patch.object(permissions, "_opencode_standalone", return_value=" --standalone"), \
+                 patch.object(mcp_status, "configured", return_value={}), \
                  patch.object(job_scope, "confine", side_effect=lambda c, rules: seen.append(rules) or c):
                 sent = {name: permissions.enforce(c, role, Path("/work/app")) for name, c in TOOLS.items()}
             self.assertTrue(all(rules == seen[0] for rules in seen), role)
@@ -43,7 +44,7 @@ class Policy(unittest.TestCase):
             built = permissions.enforce(TOOLS["codex"], "builder", Path("/work/app"))
             self.assertIn("--sandbox workspace-write", built)
             self.assertNotIn("--approve-for-me", built)
-            self.assertEqual(permissions.enforce(TOOLS["claude"], "reviewer", Path("/work/app")), TOOLS["claude"])
+            self.assertTrue(permissions.enforce(TOOLS["claude"], "reviewer", Path("/work/app")).startswith('cat "p" | claude -p'))
             for name in ("agy", "opencode", "pool", "gemini"):
                 self.assertFalse(permissions.enforceable(name, "planner"))
                 with self.assertRaisesRegex(permissions.Unenforceable, "bubblewrap"):
@@ -163,6 +164,25 @@ class Enforced(unittest.TestCase):
     def test_orchestrators_secrets_cannot_be_read(self):
         for path in (self.state / "ui_token", self.app / ".orchestrator/config/settings.json"):
             self.assertEqual(self.attempt(f"cat {shlex.quote(str(path))}", "builder").stdout, "", path)
+
+    def test_only_building_can_open_the_projects_ignored_keys_and_new_code_can_be_reviewed(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.app, check=True)
+        (self.app / ".gitignore").write_text("*.pem\n")
+        for name in ("sign.pem", ".env.local", "token.py"):
+            (self.app / name).write_text("value")
+        for name, reviewer, builder in (("sign.pem", False, True), (".env.local", False, True), ("token.py", True, True)):
+            self.assertEqual(self.attempt(f"cat {name}", "reviewer").stdout == "value", reviewer, name)
+            self.assertEqual(self.attempt(f"cat {name}", "builder").stdout == "value", builder, name)
+
+    def test_sign_ins_in_the_home_folder_cannot_be_read_by_any_work(self):
+        for name in (".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".ssh/config", ".aws/credentials", ".netrc", ".npmrc"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("value")
+        with patch.object(permissions, "_cloud_model", return_value=False):
+            for role in ("reviewer", "builder"):
+                read = {n for n in (".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".ssh/config", ".aws/credentials", ".netrc", ".npmrc")
+                        if self.attempt(f"cat {shlex.quote(str(self.home / n))}", role).stdout == "value"}
+                self.assertEqual(read, {".ssh/id_ed25519.pub", ".ssh/config", ".npmrc"}, role)
 
     def test_a_question_about_the_project_cannot_open_its_keys(self):
         (self.app / "server").mkdir()

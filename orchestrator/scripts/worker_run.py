@@ -61,7 +61,7 @@ from common import (
 from open_or_update_pr import open_or_update_pr, push_branch_for_review
 from run_builder import BuilderClarificationNeeded, run_builder
 from run_build_and_tests import DiskFullError, already_verified, require_build_space, run_build_and_tests
-from llm import extract_json_block
+from llm import extract_json_block, note_automatic_models
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import blockers, builder_check, controller_lease, job_runs, model_outcomes, quality_gate, required_resources, reuse_brief, run_events, scope_check, task_growth
 from model_router import builder_for_task, resolve_builder_model
@@ -1454,6 +1454,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
     if job.get("moved_to"):  # one owner per job: it was continued on another computer
         print(f"\nThis job moved to {job['moved_to']} and is worked on there now. Nothing was run here.")
         return
+    note_automatic_models(job)
     if isinstance(job.get("blocker"), dict):  # running again: what it waited on is cleared (or the person chose to try)
         job["last_blocker"] = job.pop("blocker")  # kept so a blocker that comes straight back isn't auto-resumed again
         write_json(job_path, job)
@@ -1711,6 +1712,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 task_job['job_id'] = f"{job['job_id']}_task_{i+1}" # Unique ID per task
                 task_job['task_of'] = job['job_id']  # its pictures and reports belong on the job's page
                 task_job['title'] = f"{job['title']} (Task {i+1}: {active_task['title']})"
+                task_job["task_needs"] = sorted(task_profile.needs(active_task, job))  # travels with the task, to a helper too
                 task_builder = builder_for_task(active_task, job)
                 if task_builder:
                     task_job['builder'] = task_builder
@@ -3082,6 +3084,7 @@ def merge_batched_tasks(tasks: list[dict], indices: list[int]) -> dict:
         "acceptance_criteria": ac,
         "likely_files": likely_files,
         "tests": tests,
+        "references": list(dict.fromkeys(str(r) for idx in indices for r in tasks[idx].get("references") or [])),
         "complexity": "small",
     }
 
@@ -3163,9 +3166,12 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
 
         def able(shape: dict) -> list[dict]:
             """The computers, with what each lacks for this task: a local reference, or an AI tool that can do it."""
-            from orchestrator import capability_checks
+            from orchestrator import capability_checks, task_profile
+            listed = [t for t in (job.get("plan") or {}).get("tasks") or [] if isinstance(t, dict)]
+            number = shape.get("task")
+            asks = task_profile.needs(listed[number - 1], job) if isinstance(number, int) and 0 < number <= len(listed) else task_profile.job_needs(job)
             return [{**c, "lacks": local_references.missing(job, "" if c.get("here") else c["name"], shape.get("task"))
-                     or ("" if c.get("here") else capability_checks.computer_lacks(job, c["name"], (c.get("inventory") or {}).get("tools")))}
+                     or ("" if c.get("here") else capability_checks.computer_lacks(job, c["name"], (c.get("inventory") or {}).get("tools"), asks))}
                     for c in found]
         fresh = {p.get("task"): placement.decide(p, able(p), history, now, job.get("job_id"), share, first_time(p))
                  for p in job["task_profiles"] if only is None or p.get("task") in only}
@@ -3543,7 +3549,7 @@ def _execute_parallel_task_wave(
     staging: Path,
 ) -> tuple[bool, set[str], bool]:
     import concurrent.futures
-    from orchestrator import wave_integration
+    from orchestrator import task_profile, wave_integration
 
     titles = [str(tasks[idx].get("title") or f"Task {idx + 1}") for idx in wave_indices]
     print(
@@ -3572,6 +3578,7 @@ def _execute_parallel_task_wave(
         t_job["job_id"] = f"{job['job_id']}_task_{idx + 1}"
         t_job["task_of"] = job["job_id"]
         t_job["title"] = f"{job['title']} (Task {idx + 1}: {task.get('title', f'Task {idx + 1}')})"
+        t_job["task_needs"] = sorted(task_profile.needs(task, job))
         t_builder = builder_for_task(task, job)
         if t_builder:
             t_job["builder"] = t_builder

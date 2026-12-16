@@ -1179,6 +1179,8 @@ def _instructions(role: str | None, prompt: str, cwd: Path | None, job_id: str |
         print(f"        [warning] Couldn't read the project's instructions: {exc}", flush=True)
         return "", []
     from orchestrator import run_events
+    if found.unavailable:
+        print(f"        [warning] {found.notes[0] if found.notes else found.unavailable}", flush=True)
     run_events.emit("instructions", role=role, job=job_id, sources=[f"{s.path}@{s.sha}" for s in found.sources],
                     left_out=[f"{s.path}: {name}" for s in found.sources for name in s.left_out], elsewhere=found.elsewhere, notes=found.notes)
     return project_instructions.prompt_block(found), [s.record() for s in found.sources]
@@ -1192,6 +1194,24 @@ def _ready_ids() -> list[str]:
         return []  # only the suggestion in a message depends on it
 
 
+_automatic_models: frozenset[str] = frozenset()
+
+
+def note_automatic_models(job: dict) -> None:
+    """Remember that `job`'s list of models was filled in by Orchestrator (`models_automatic`), for this run's calls that don't name
+    the job, or are made before it is saved."""
+    global _automatic_models
+    _automatic_models = frozenset(job.get("allowed_models") or ()) if job.get("models_automatic") is True else frozenset()
+
+
+def _may_expand(allowed_models: list[str] | None, job: dict | None) -> bool:
+    """Whether models outside the list may stand in when it fails. Never for a list a person chose; only for one Orchestrator
+    filled in with what was ready, which says what it found and isn't a limit."""
+    if not allowed_models or (job or {}).get("models_automatic") is True:
+        return True
+    return frozenset(allowed_models) == _automatic_models
+
+
 FREE_ONLY_ENV = "ORCHESTRATOR_FREE_ONLY"
 
 
@@ -1200,11 +1220,11 @@ def free_only_testing() -> bool:
     return os.environ.get(FREE_ONLY_ENV, "").strip() == "1"
 
 
-def _free_only_choice(model: str, allowed_models: list[str] | None, role: str | None) -> tuple[str, list[str]]:
+def _free_only_choice(model: str, allowed_models: list[str] | None, role: str | None, needed: frozenset[str]) -> tuple[str, list[str]]:
     """The model to ask first and the models that may stand in, all free: the job's own free picks when it has any."""
     from orchestrator.project_setup import models_ready_here
     ready = set(models_ready_here(ROOT))
-    edits, needed = role in (ModelRole.BUILDER, ModelRole.DEBUGGER), capability_checks.needs(role)
+    edits = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
     free = [m.id for m in get_free_models() if m.id in ready and model_usable(m)
             and not (edits and capability_checks.lacks(m, needed, role))]
     if not free:
@@ -1298,16 +1318,18 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None, report_files: list[Path] | None = None, private_files: list[Path] | None = None) -> tuple[str, str, str]:
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None, report_files: list[Path] | None = None, private_files: list[Path] | None = None, also_needs: frozenset[str] = frozenset()) -> tuple[str, str, str]:
     """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer.
 
     `role` also decides what the call may change (orchestrator/permissions.py), whichever model answers; `report_files` are the files
-    outside the project a builder is asked to write, and `private_files` ones its tools may not read."""
+    outside the project a builder is asked to write, and `private_files` ones its tools may not read. `also_needs` is what this
+    piece of work asks beyond its role (task_profile.needs): every model tried has to have it, the first and any that stands in."""
     from orchestrator import permissions
     from orchestrator.project_chat import PROBE
     requested_allowlist = allowed_models
+    needed = capability_checks.needs(role, images=bool(images), also=also_needs)
     if free_only_testing() and prompt != PROBE:  # "does this model answer?" is only worth asking of that model
-        model, allowed_models = _free_only_choice(model, allowed_models, role)
+        model, allowed_models = _free_only_choice(model, allowed_models, role, needed)
 
     # Resolve actual model ID if it's an alias or generic name
     resolved_model = get_model(model)
@@ -1327,14 +1349,14 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     # Define fallback sequence based on the role and allowed models
     preferred_family = resolved_model.family if resolved_model else None
     # A job in Free AI mode stays free whatever its list of models says, or when it has none.
-    free_only = prompt != PROBE and (free_only_testing() or _is_free_only_allowlist(allowed_models) or job_free_only(_job_record(job_id, cwd)))
-    needed = capability_checks.needs(role, images=bool(images))
+    record = _job_record(job_id, cwd) if prompt != PROBE else None
+    free_only = prompt != PROBE and (free_only_testing() or _is_free_only_allowlist(allowed_models) or job_free_only(record))
     attempts = get_prioritized_models(
         role=role, 
         allowed_models=allowed_models, 
         preferred_family=preferred_family,
         **({"avoid_family": avoid_family} if avoid_family else {}),
-        **({"required_abilities": needed} if images else {}),
+        **({"required_abilities": needed} if images or also_needs else {}),
         **({"free_only": True} if free_only else {}),
     )
     unfit = prompt != PROBE and resolved_model is not None and primary_id not in attempts and (
@@ -1437,6 +1459,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     opencode_update_attempted = False
     attempted_models: list[str] = []
     attempt_errors: list[tuple[str, str]] = []
+    incapable: set[str] = set()
     auth_failed_count = 0
     expanded_auth_fallback = False
     idx = 0
@@ -1445,7 +1468,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             if (
                 not expanded_auth_fallback and not response_problem
                 and any(reason != "invalid JSON" for _, reason in attempt_errors)
-                and prompt != PROBE
+                and prompt != PROBE and _may_expand(requested_allowlist, record)
             ):
                 expanded_auth_fallback = True
                 extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id,
@@ -1674,6 +1697,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 # Not a passing failure: this model can't do this kind of work, so it isn't asked again here, by this job or another.
                 capability_checks.note_lacking(current_meta, missing, summary)
                 report("incapable")
+                incapable.add(current_model)
                 attempt_errors.append((current_model, summary[:80]))
                 print(f"⏭️  {current_model} can't {capability_checks.WORDS[missing[0]]}. {fallback_note}", flush=True)
                 last_error = exc
@@ -1716,6 +1740,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     if audit:
         audit.finish(None)
+    if attempt_errors and {model_id for model_id, _ in attempt_errors} <= incapable:  # each was asked, and each turned out unable
+        raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or sorted(incapable), free_only, _ready_ids()))
     if opencode_update_attempted and attempt_errors:
         causes = []
         for model_id, reason in attempt_errors:

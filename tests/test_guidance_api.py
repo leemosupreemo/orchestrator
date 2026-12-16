@@ -1,4 +1,5 @@
 """The app's side of saved workflows and project learning: who may do what, and that a chosen workflow reaches the job."""
+import dataclasses
 import json
 import unittest
 from unittest.mock import patch
@@ -36,6 +37,21 @@ class GuidanceApi(ServerTestCase):
                                ("runs", {"action": "new_job", "params": {"summary": "x", "workflow": "personal:private-one"}})):
                 self.assertEqual(self.post(path, body)[0].status, 403, path)
             self.assertEqual(self.request("GET", "/api/learning")[1]["suggestions"], [])
+
+    def test_a_bare_name_reaches_only_what_the_person_may_use(self):
+        self.post("workflows", {"scope": "personal", "workflow": {**MINE, "name": "Private one"}})
+        self.post("workflows", {"scope": "personal", "workflow": {**MINE, "name": "Release check"}})   # the same name as a built-in one
+        chosen = []
+        action = dataclasses.replace(ui.ACTIONS["new_job"], build=lambda params, root: chosen.append(params["workflow"]) or ["true"])
+
+        def start(ref):
+            return self.post("runs", {"action": "new_job", "params": {"summary": f"{ref} {len(chosen)}", "workflow": ref}})[0].status
+        with patch.dict(ui.ACTIONS, {"new_job": action}):
+            start("release-check")
+            with patch.object(ui.UIHandler, "_is_owner", lambda self: False):
+                self.assertEqual(start("private-one"), 400)
+                start("release-check")
+        self.assertEqual(chosen, ["personal:release-check", "builtin:release-check"])
 
     def test_a_lesson_that_no_longer_applies_is_said_in_words(self):
         self.assertEqual(self.request("GET", "/api/learning")[1], {"suggestions": []})

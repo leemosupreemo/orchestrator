@@ -4,13 +4,15 @@
 checks or recovery can be judged by what it does to the result.
 
 ```bash
-python3 -m tests.e2e.orchestration_eval                      # every scenario, about two and a half minutes
+python3 -m tests.e2e.orchestration_eval                      # every scenario, about three minutes
 python3 -m tests.e2e.orchestration_eval --scenario bug_fix   # one, repeat for several
 python3 -m tests.e2e.orchestration_eval --output report.json
 python3 -m tests.e2e.orchestration_eval --save-baseline      # then commit tests/e2e/orchestration_baseline.json
 ```
 
-It exits 1 when a measure got worse in any scenario and lists which. Save a new baseline only with the change that explains it.
+It exits 1 when a scenario didn't end as it should, whatever the baseline says, or when a measure got worse, and lists which. A job that
+should stop has to stop for the reason in the table; one that crashed on the way fails. It exits 2 when the baseline is damaged, incomplete or
+holds a wrong ending. Save a new baseline only with the change that explains it; a run with a wrong ending is refused.
 
 | Scenario | What it stands for | Should end |
 |---|---|---|
@@ -19,10 +21,12 @@ It exits 1 when a measure got worse in any scenario and lists which. Save a new 
 | `ui_change` | A change to a web page | Verified |
 | `multi_task` | Two dependent tasks | Verified |
 | `model_fallback` | The first model chosen is no longer offered | Verified by another |
-| `missing_reference` | The plan needs a folder only the person has | Stopped, before anything is built |
+| `missing_reference` | The plan needs a folder only the person has | Stopped before anything is built, naming the folder |
 | `recovery` | The planner answers in prose, and a builder stops early | Verified without a person |
 | `corrected` | Each task passes, the whole doesn't, and the fix is right | Verified after one correction |
-| `failed_verification` | The same, and the fix is wrong | Not verified |
+| `failed_verification` | The same, and the fix is wrong | Stopped: the tasks fail together |
+| `other_model_can` | The first model asked to build can't use tools | Verified by another |
+| `missing_capability` | No allowed model can use tools | Stopped, saying no model can do the step |
 
 Measured for each: whether it ended as it should, verified, verified without a correction, interventions (the person's answers and
 approvals, and a stop), corrections, files changed that the work didn't need, model calls, avoidable attempts, and tokens (estimated
@@ -36,4 +40,4 @@ therefore says nothing about how good a real model's plans or code are; **Activi
 jobs, from the same records. Nothing here runs with an ordinary job. The engineering quality gate has its own
 [benchmark](engineering-quality-benchmark.md).
 
-To add a scenario, add an entry to `SCENARIOS`, its behaviour to `tests/e2e/fake_opencode.py`, and save the baseline.
+To add a scenario, add an entry to `SCENARIOS` (with `stops`, the reason, if it should stop), its behaviour to `tests/e2e/fake_opencode.py`, and save the baseline.

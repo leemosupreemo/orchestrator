@@ -30,6 +30,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   fix_works      with break_integration: the fix is right
   ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
   first_model_gone  the first model asked is no longer offered, so another has to do the work
+  first_model_no_tools  the first model asked to build is refused by its service: it doesn't support tools. Another has to build
+  no_model_has_tools    ...and so is every model asked to build
   needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
@@ -394,6 +396,12 @@ def main() -> int:
         state["calls"][-1]["role"] = "refused"
         STATE.write_text(json.dumps(state))
         print(f"Error: model not found: {state['calls'][-1]['model']}", file=sys.stderr)
+        return 1
+    builders = [c["model"] for c in state["calls"] if c["role"] in ("builder", "refused")]
+    if role == "builder" and ("no_model_has_tools" in BEHAVIOUR or "first_model_no_tools" in BEHAVIOUR and builders[0] == builders[-1]):
+        state["calls"][-1]["role"] = "refused"
+        STATE.write_text(json.dumps(state))
+        print("Error: No endpoints found that support tool use.", file=sys.stderr)
         return 1
     planner_calls = sum(1 for c in state["calls"] if c["role"] == "planner")
     verifier_calls = sum(1 for c in state["calls"] if c["role"] == "verifier")

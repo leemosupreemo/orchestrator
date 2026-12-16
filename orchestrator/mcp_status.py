@@ -8,6 +8,7 @@ of the recommended server's names, or its launch command mentions the package.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -39,10 +40,22 @@ TOOLS = [
 
 def _json(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except OSError:
         return {}
+    for attempt in (text, _plain(text)):
+        try:
+            data = json.loads(attempt)
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            continue
+    return {}
+
+
+def _plain(text: str) -> str:
+    """JSON with the comments and trailing commas some tools allow taken out; text inside quotes is left alone."""
+    out = re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or "", text, flags=re.S)
+    return re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])', lambda m: m.group(1) or "", out, flags=re.S)
 
 
 def _opencode_config(home: Path) -> Path:
@@ -60,10 +73,11 @@ def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, 
             found.update(((data.get("projects") or {}).get(str(project)) or {}).get("mcpServers") or {})
             found.update(_json(project / ".mcp.json").get("mcpServers") or {})
     elif tool == "codex":
-        try:
-            found.update(tomllib.loads((home / ".codex" / "config.toml").read_text(encoding="utf-8")).get("mcp_servers") or {})
-        except (OSError, tomllib.TOMLDecodeError):
-            pass
+        for path in (home / ".codex" / "config.toml", *([project / ".codex" / "config.toml"] if project is not None else [])):
+            try:
+                found.update(tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers") or {})
+            except (OSError, tomllib.TOMLDecodeError):
+                pass
     elif tool == "gemini":
         found.update(_json(home / ".gemini" / "settings.json").get("mcpServers") or {})
         if project is not None:
@@ -80,7 +94,24 @@ def configured(tool: str, home: Path, project: Path | None = None) -> dict[str, 
                     pass
             found[entry.name] = text
     elif tool == "opencode":
-        found.update(_json(_opencode_config(home)).get("mcp") or {})
+        places = [_opencode_config(home)]
+        if project is not None:
+            places += [project / folder / name for folder in ("", ".opencode") for name in ("opencode.json", "opencode.jsonc")]
+        for path in places:
+            listed = _json(path).get("mcp") or {}
+            found.update({k: v for k, v in listed.items() if k != "servers"})
+            found.update(listed.get("servers") or {})  # where version 2 keeps them
+    elif tool == "copilot":
+        for path in (home / ".copilot" / "mcp-config.json", *([project / ".mcp.json", project / ".github" / "mcp.json"] if project is not None else [])):
+            found.update(_json(path).get("mcpServers") or {})
+    elif tool == "pool":
+        try:
+            text = (home / ".config" / "poolside" / "settings.yaml").read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        listed = re.search(r"(?m)^mcp_servers:[^\n]*\n((?:[ \t]+[^\n]*\n?|\s*\n)*)", text)
+        rows = re.findall(r"(?m)^([ \t]+)([^\s:#][^:\n]*):", listed[1]) if listed else []
+        found.update({name.strip("\"' "): "" for indent, name in rows if indent == rows[0][0]})
     return {str(name): value if isinstance(value, str) else json.dumps(value) for name, value in found.items()}
 
 

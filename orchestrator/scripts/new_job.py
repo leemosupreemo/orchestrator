@@ -38,7 +38,7 @@ from common import (
     can_autorespond,
     list_workspace_files,
 )
-from llm import current_tool_observations, run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing
+from llm import current_tool_observations, run_llm, SUPPORTED_MODELS, DEFAULT_FALLBACKS, extract_json_block, free_only_testing, note_automatic_models
 from model_router import AUTO, ModelRole, auto_assign_roles, get_prioritized_models, profile_job
 from model_registry import get_model, ModelTier
 from probe_machine import load_machines
@@ -1159,7 +1159,8 @@ def _plan(args_override: list[str] | None = None) -> None:
     parser.add_argument("--no-dispatch", action="store_true")
     parser.add_argument("--branch-mode", choices=BRANCH_MODE_CHOICES + ["current", "manual"])
     parser.add_argument("--branch", help="Manual branch name override")
-    parser.add_argument("--allowed-models", help="Comma-separated list of allowed models")
+    parser.add_argument("--allowed-models", help="Comma-separated list of allowed models. No other model is used")
+    parser.add_argument("--models-automatic", action="store_true", help="The list is what was ready, not a choice: others may stand in when it fails")
     parser.add_argument("--allowed-machines", help="Comma-separated list of allowed machines")
     parser.add_argument("--yolo", action="store_true", help="Automate post-implementation steps (e.g. distribution)")
     parser.add_argument("--spec-file", help="Path to a file containing the feature/bug/coverage spec")
@@ -1281,12 +1282,13 @@ def _plan(args_override: list[str] | None = None) -> None:
             print("\n\033[1;91m⚠️  ERROR: Free models only was chosen, but no free model is set up.\033[0m")
             print("\033[90m(Install OpenCode for free hosted models, or turn off Free models only.)\033[0m")
             sys.exit(1)
-        allowed_models = free_models
+        allowed_models, models_automatic = free_models, True  # free_only is the limit; the list is what is ready now
         print(f"      - Free-models-only mode active: Restricted to {len(allowed_models)} free models: {', '.join(allowed_models)}")
     elif args.allowed_models:
         allowed_models = args.allowed_models.split(",")
+        models_automatic = args.models_automatic or (saved.get("models_automatic") is True and set(allowed_models) == set(saved.get("allowed_models") or []))
     elif saved.get("allowed_models"):
-        allowed_models = list(saved["allowed_models"])
+        allowed_models, models_automatic = list(saved["allowed_models"]), saved.get("models_automatic") is True
     else:
         footer = (
             "[\033[1;96mA\033[0m] Select All  [\033[1;92mF\033[0m] Free Only  [\033[1;93mN\033[0m] Deselect All  [\033[1;91mB\033[0m] Back"
@@ -1308,6 +1310,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             print("\033[1;93m⚠️  None of the models you can use is switched on for a machine, so this job will not be able to start.\033[0m")
             print("\033[90m(Turn a model on for a machine under Machines, then run the job again.)\033[0m")
         allowed_models = prompt_checkbox("select models", all_models, runnable or DEFAULT_FALLBACKS, footer=footer)
+        models_automatic = set(allowed_models) == set(runnable or DEFAULT_FALLBACKS)  # nobody changed what was ready
     
     if not allowed_models:
         print("\n\033[1;91m⚠️  ERROR: No AI models selected.\033[0m")
@@ -1315,6 +1318,8 @@ def _plan(args_override: list[str] | None = None) -> None:
         print("\033[90m(Run with --allowed-models <ids> or select models in the interactive prompt.)\033[0m")
         sys.exit(1)
         
+    note_automatic_models({"allowed_models": allowed_models, "models_automatic": models_automatic})
+
     # Auto: the best usable model for each role, for this job's brief and the models it may use.
     auto_roles = [role for role, value in (("planner", planner), ("builder", builder), ("reviewer", reviewer)) if value == AUTO]
     auto_assignment = None
@@ -2567,6 +2572,7 @@ def _plan(args_override: list[str] | None = None) -> None:
             "branch_mode": branch_mode,
             "branch": selected_branch,
             "allowed_models": allowed_models,
+            "models_automatic": models_automatic,  # False: a person chose the list, and nothing outside it is used (llm._may_expand)
             "allowed_machines": allowed_machines,
             "last_manual_log_paths": last_manual_logs,
             "reference_artifacts": job.get("reference_artifacts", []),

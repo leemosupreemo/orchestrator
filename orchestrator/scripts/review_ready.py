@@ -19,7 +19,7 @@ from common import (
     stable_finding_key,
     write_text,
 )
-from llm import run_llm
+from llm import note_automatic_models, run_llm
 from model_router import ModelRole
 from orchestrator import model_outcomes
 from orchestrator.project_config import PROJECT_CONFIG
@@ -739,6 +739,7 @@ def main() -> None:
         if job_path.exists():
             job = read_json(job_path)
             allowed_models = job.get("allowed_models")
+            note_automatic_models(job)
 
     reviewed = stamp(job, commit)
     warnings = verification_warnings(job, ROOT)

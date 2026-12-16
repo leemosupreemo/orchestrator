@@ -175,7 +175,7 @@ After a change to `job_scope.py` or `permissions.py`, also run the boundary's te
 isn't running as root (`docker run --security-opt seccomp=unconfined …`, which lets bubblewrap work inside it):
 
 ```bash
-python3 -m unittest tests.test_permissions tests.test_job_scope
+python3 -m unittest tests.test_permissions tests.test_job_scope tests.test_agent_servers
 ```
 
 To judge a change to prompts, routing, checks or recovery, run the [evaluation](orchestration-evaluation.md).

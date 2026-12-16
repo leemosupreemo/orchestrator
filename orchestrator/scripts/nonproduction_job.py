@@ -13,7 +13,7 @@ from pathlib import Path
 
 from common import (ROOT, OUTPUT_DIR, PROMPTS_DIR, command_with_destination, extract_destination_from_command, get_fallback_simulator_destinations,
                     get_repo_state, now_iso, read_json, write_json, write_text)
-from llm import extract_json_object, run_llm
+from llm import extract_json_object, note_automatic_models, run_llm
 from model_router import ModelRole
 from orchestrator import job_scope, xcode_tests
 import test_cases
@@ -310,9 +310,12 @@ def write_tests(job: dict, job_path: Path, out: Path, design: bool, cases: list[
     from orchestrator import prd
     prompt += prd.context_block(ROOT, "builder")
     from model_router import resolve_builder_model
+    from orchestrator import task_profile
+    note_automatic_models(job)
+    asks = task_profile.job_needs(job)
     output, model, session = run_llm(resolve_builder_model(job), prompt, cwd=ROOT, timeout=1200,
                                    allowed_models=job.get("allowed_models"), role=ModelRole.BUILDER,
-                                   protected_paths=[ROOT])
+                                   protected_paths=[ROOT], **({"also_needs": asks} if asks else {}))
     result = extract_json_object(output)
     from common import classify_clarification
     clar_kind, clar_text = classify_clarification(result.get("clarification_needed"))
