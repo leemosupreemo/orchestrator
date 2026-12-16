@@ -545,6 +545,22 @@ In the Web UI, **Configuration → Instructions for AI helpers** lists the four 
 
 Jobs read the Architect's, Planner's and Builder's replies as JSON, so their instructions must keep asking for those fields (`status` and `comments`; `tasks` and `acceptance_criteria`; `files_changed`, `test_command` and `summary`). Saving instructions that drop them is refused, with the missing fields named. The Reviewer replies in free text and has no such rule. The same instructions apply to every job in the project.
 
+## Project Instructions
+
+Every AI tool that works on a project gets the same instructions, whichever one it is and whichever computer it runs on. Orchestrator
+finds them from the files the work touches:
+
+1. **Yours**, on this computer: `~/.orchestrator/instructions.md` (every project) and `~/.orchestrator/instructions/<project>.md`.
+2. **The project's**: `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` in its top folder. The same text in two of them is sent once.
+3. **A folder's**: the same files in the folders the work touches. The nearest one wins where two disagree.
+
+Only what applies is sent. A long file gives its opening and the sections about the task, and names the ones left out. Instructions
+can't change permissions, approved requirements or checks, and a job follows the project's instructions as they were when it started,
+so it can't rewrite its own. Yours go with a job to your other computers only through a repository known to be private.
+
+`orchestrator instructions --file src/app.py` (or `--job JOB_ID`) shows exactly what applies and where your own files go. Each run's
+exported diagnostics list the files it was given.
+
 ## Run The Console
 
 From the Swift project root:
@@ -632,6 +648,24 @@ three tasks, the acceptance criteria, what it assumed, the files it will likely 
 description plus the project's PRD, architecture and docs. It never stops to ask questions. The Plan card marks it
 **Fast-tracked**, and the build pass gets the plan. If that call fails, the job carries on as before, with your
 description as the brief.
+
+### Workflows
+
+A workflow is a way of working you want to use again: what to do, what to hand back, when it's done, and useful tools. On **New job**,
+**Use workflow** adds one to your request. From there it's an ordinary job, with the same plan, approvals and checks.
+
+- **Built in**: code review, architecture review, crash fixes, UI consistency, regression tests and a release check.
+- **This project's** are shared with everyone who works on it, along with its jobs. **Yours** stay on your computer.
+- **Skills** the project has for an AI tool (`SKILL.md` in `.agents/skills`, `.claude/skills` or `.opencode/skills`) are offered too, and any
+  AI can follow them.
+
+Make one with **Use workflow → Manage workflows…**, or from a finished job with **More → Save as workflow…**, which fills in the job's
+request, deliverables and checks for you to edit. Editing or deleting a workflow doesn't change the jobs that used it.
+
+### From another program
+
+`orchestrator ask`, `orchestrator job create`, `job status` and `job wait` do this from a script and answer in JSON, without ever taking
+silence as approval. See [Running Orchestrator from other programs](automation.md).
 
 ### When the build changes nothing
 
@@ -1605,6 +1639,8 @@ Orchestrator combines an **Adaptive Specification & Planning Pipeline** with a *
    - **Notifications say what was reached.** A part that's built notifies **Part 3 built** with how far its job is ("Multiplayer: in progress · 2 of 5 parts complete") and a reminder that the job isn't done until all its parts are; a job with parts whose own first part is built says **Part 1 built**; a job without parts says **Ready for review**. Only a passed final check says **Outcome verified**, and the job then shows that instead of just *Completed*; a failed one says **Final check failed** with why. A part waiting for review says it's one part of its job. Push notifications to phones and the webhook say the same.
    - **How jobs are running** (a fold at the bottom of **Activity**) adds up, over every job here: questions answered without stopping, answers YOLO gave, your own answers and approvals, times a builder was told to carry on, plans the Senior Architect reviewed twice, outcomes verified and final checks failed, the typical time from a job's creation to its verified outcome, and your typical interventions per verified outcome (across the job and its parts). It also shows whether the project is learning from unsuccessful work: outcomes verified without any correction, corrections per verified outcome, jobs that needed rework or hit a regression, lessons kept (how many recovered, and how many have an established remedy), problems that came back, and verified fixes that did not hold; and what choosing AI models cost on this computer: typical tokens per verified outcome, attempts by a model that couldn't do the work, and attempts that ruling a model out first would have saved; once there are six verified outcomes it compares the earlier half with the later half. These are observations over time, not proof that the lessons caused a change. It's read from what the jobs and the project's lessons already record: nothing extra is stored and no AI is asked.
    - **Lessons from unsuccessful work.** When a job stalls, runs out of corrections or has its approach rejected, Orchestrator keeps a short note of what happened, where, and how it mattered (never provider outages, usage limits or your own changes of mind). A note is only a warning until a later job finishes with everything verified; it then says that job recovered, and gives a "what worked" hint only when that job's own correction history shows the specific failure was resolved. Relevant, still-current notes are shown to the planner, builder, debugger and reviewer as background that never outranks your request, the approved requirements or the code as it is now. They are shared between your computers with the project's other shared state and never contain logs, conversations or secrets.
+   - **Learning from work that went well.** When a job finishes with everything verified, what it was, the files it changed and how are kept too, and similar work later starts from them. If the code has changed since, the note says so; once its files are gone, it's dropped.
+   - **Making a lesson last.** When a fix or a kind of work has proven itself in two or more jobs, the **Product** page shows it under **Learned from finished jobs**: add a line to the project's instructions (you edit the words first), or save a workflow. Nothing is written until you agree. If the problem comes back or the code is gone, removing the line is offered the same way.
    - Each job dynamically breaks down into runs (`job_runs.breakdown`): taskless jobs (`bug-fix`, `bug-investigate`, `test-audit`, `feature-design`), `quick-fix`, 1-task feature plans, and 2–3 small cohesive tasks touching overlapping files ($\le 4$ unique files) run as a single pass (`1 run` / `1 batched run`); multi-task feature plans with overlapping files or sequential dependencies run as `N sequential runs`; and multi-task feature plans with non-overlapping `likely_files` in the same dependency wave run concurrently in isolated git worktrees (`N runs · M waves (parallel)`), recording each task run and merging checkpoints back onto the job's branch. Failed builds capture output on the first run and extract compiler/test errors deterministically (including MSBuild `error :` diagnostics, ignoring `Passed! - Failed: 0` lines); UI screenshot instructions only appear for UI-touching tasks or configured `ui_review` projects; and visual/copy or undo refinements skip redundant post-job PRD update LLM calls.
    - **Where each task would run best.** When a plan's tasks start, Orchestrator works out, for each task, which of your computers would finish it soonest: how busy each one is, how ready its copy of the project is (its tools installed and build caches present; a first Unity import takes a long time; Unity, .NET, Node, Python, Swift, Xcode, Cargo, Go and Gradle/Android are recognised, and a project with none of them never counts as ready to go), how long tasks like it took there, and whether it may help with this project at all. A task's **Details** say so under **Where it runs** (for a job that isn't a plan, the line is under its status), with the runner-up's estimate, with why the other computers were left out (offline, on battery, not set up to help with this project, its copy isn't ready, no AI tool signed in). By default this only explains: every task still runs on the computer that has the job. With **Settings → Machines → Where work runs → Tasks** set to **Act** (`placement_mode` in `.orchestrator/config/settings.json`), a task (in a parallel stage or one run step by step), or a whole job that isn't a plan (a bug fix or quick fix), that the decision sends to a computer set up with `"task_helper": true` really runs there, with that computer's own AI sign-ins, and its changes come back to this computer; the task's Details then say **Ran on** that computer. Anything short of a clean result (the helper is busy or unreachable, the job moved to another computer meanwhile, the changes don't apply) runs the task here instead, and the whole plan is still built and tested together at the end. **Off** turns the decisions off.
    - **Is it paying off?** The Analytics page's **Work across computers** card shows the median time from a job's first step to a passing result (a wait for the project folder included; and the slowest tenth), how many jobs had to wait for the project folder and for how long, what moving a task costs beyond the task itself (the helper reports its own setup, run and hand-back), the **guardrails** (tasks sent elsewhere that had to run again here and the helper time lost, results that wouldn't apply here, helpers that ran out of disk, tasks that came back failing, tasks here that needed a fix-up attempt, plans whose tasks passed one by one but not together and review findings left for you, each for jobs that moved work next to jobs that didn't, and the times you said a computer felt slow; shown in orange when work was thrown away, trouble came with moved work, or a computer felt slow while working on a job). When a computer feels sluggish, press **Felt slow just now** on its row in **Settings → Machines** (this computer has one too); Analytics counts how many of those came while it was working on a job, what would have changed if **Act** had been on (the recorded decisions replayed, so estimated), and, in **Trial** mode (half the jobs act, half only explain, chosen by job so each stays in its half), the measured time to a result of each half, how many tasks ran on other computers, a typical task here and elsewhere, how far off the estimates have been and the saving now needed to move work, and each model's first-time pass rate on the project (last 30 days, from this computer's records).

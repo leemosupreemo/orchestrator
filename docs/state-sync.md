@@ -16,6 +16,8 @@ function deployed. Phases 3 and 4 are planned.
 | Jobs (`.orchestrator/jobs/`): records, plans, answers, fix history, archive and ownership events | The repository's state ref | **Phase 2, built:** written to both; phase 3 stops the Firestore copy (`account_jobs`, `job_owners`, `job_archives`, `machine_snapshots`) |
 | Files uploaded to unfinished jobs (`job-files/<sha256>`, up to 25 MB each) | The repository's state ref, with the jobs | **Built** (`orchestrator/job_files.py`): sent once by content under the `jobs` consent, checked against its hash on arrival, never overwriting a file. Never through a public repository, or a GitHub one that can't be confirmed private. Not removed from the ref's history when the job ends |
 | Lessons from unsuccessful jobs (`lessons.json`: what went wrong, why it mattered, where, and what was verified to work) | The repository's state ref, with the jobs | **Built:** shared under the same `jobs` consent; fields are whitelisted and secret-redacted, never logs or model conversations |
+| The project's saved workflows (`workflows.json`) | The repository's state ref, with the jobs | **Built** (`orchestrator/workflows.py`): under the same `jobs` consent, secret-redacted. Personal ones stay on their computer |
+| Personal instructions a job started with | With the job | **Built** (`project_instructions.for_sharing`): their text only through a repository known to be private, otherwise only a name and hash |
 | Setup profile: the portable parts of `project.json` (build and test commands, prompts), not machine paths | The repository's state ref | Firestore (`master_configs`, `machine_setups`); phase 4 |
 | The product plan: features, the epic breakdown, milestones and decisions (`product/plan.json`) | The repository's state ref, under the `product` consent | **Built** (`orchestrator/plan_sync.py`): merged record by record each round, see below |
 | PRD history, project chat | Optional, later | Local |
@@ -91,6 +93,7 @@ Each kind of state has its own rule, so a merge never silently drops someone's w
 | Design and source files | The union: a file one computer has is copied to the others; a file is never overwritten or deleted |
 | Job records (phase 2) | The copy with the higher ownership number (`owner_epoch`, raised by Continue here) wins, the fencing rule the control plane uses today |
 | Archive and restore events (phase 2) | The newest event per job |
+| Workflows (`workflows.json`) | The newest change to each, by id; a deletion is kept as one, so it isn't undone by a computer that was away |
 | Lessons (`lessons.json`) | Merged by underlying problem (same category and a shared failing test or stable finding key; a shared file or a job-local requirement number alone never merges two lessons), never overwritten: every distinct attempt and job is kept, so counts add up without double counting a replay; a resolution that carries a remedy outranks a bare recovery and otherwise the newest wins, and a recurrence after a remedy shows as "recurred". The merge is the same whichever computer does it, so two computers settle on identical bytes and an idle round pushes nothing |
 
 Every change that arrives is written as a version in that computer's own history and announced; see

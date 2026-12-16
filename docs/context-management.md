@@ -49,9 +49,19 @@ entries are dropped. An independent plan verifier is given evidence rather than 
 received (by context category), and `provider_tokens` when the provider reports them. Only Codex does in the mode used
 here. Estimates are characters divided by three and don't include a tool's own reading while it works.
 
+## Project instructions
+
+`project_instructions.effective` is the one answer to which instructions apply: the person's own, then the project's, then those of each
+folder the work touches, the nearest last. `llm.run_llm` adds them once per call, before choosing a model, so every fallback attempt and
+every provider gets the same text. They are read at the commit the job started from. Limits are 8,000 characters a file and 16,000 in
+all, the nearest folder first; what doesn't fit is named. The run event `instructions` and `model-attempts.jsonl` record each file and
+its hash. Questions outside a job, connection checks and calls in a scratch folder get none.
+
+A [workflow](user-guide.md#workflows) is text in the job's request (`workflows.request_block`), so it is never a separate section.
+
 ## Retrieving documents
 
-Planning gets the openings of the first few project documents (agent notes, README, documentation map and architecture
+Planning gets the openings of the first few project documents (README, documentation map and architecture
 first), plus the section names of any cut short. Open the file for the section that matters.
 
 ## Finding the relevant part of a project

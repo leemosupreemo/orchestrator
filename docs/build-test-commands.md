@@ -165,6 +165,14 @@ python3 -m unittest tests.test_experience_loop_lessons tests.test_job_sync tests
 
 See the [nine reliability safeguards](ai-workflow.md#ai-reliability-and-quality-safeguards) and [test matrix](test-matrix.md) for the behavior each focused suite is intended to validate. A documented command is not a recorded passing test result.
 
+For project instructions, workflows, the command line for other programs, and learning from verified jobs, run:
+
+```bash
+python3 -m unittest tests.test_project_instructions tests.test_workflows tests.test_automation tests.test_project_learning tests.test_guidance_api tests.test_orchestration_eval
+```
+
+To judge a change to prompts, routing, checks or recovery, run the [evaluation](orchestration-evaluation.md).
+
 For grounded discovery (current tool observations, stale-evidence invalidation, caller and reuse checks, proportional scans), run:
 
 ```bash

@@ -75,6 +75,10 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   status card says why the last run stopped, then what is missing, as two things. Proof from a run or a device isn't a file to add:
   Verification names it. Available is never shown as verified. The project's own (`projectReferencesHtml`, Product page) use the same rows and dialog. Removing one never deletes the original, and says so.
 
+- **Workflows** (`workflows.js`): a menu beside **Add context**, never a step of its own. The chosen one is a chip with the attachments, and the job page
+  says which one it started from. **Learned from finished jobs** (`learning.js`, Product page) shows only when there is something to decide, with the reason,
+  and the exact words are in the dialog before anything is written.
+
 - **The roadmap follows the scope** (`FeaturePlan.renderRoadmap`): it appears only for a product planned as milestones, above the Epics section. Now and Next show in full (progress, criteria, blockers, decisions, one **Next:** line); Later is one line each, so nothing far off is planned in detail early. The computer works out what is blocked and what to do next (`milestones.annotate`); the page never decides. Its buttons are small and secondary, since the page's one primary action belongs to the plan.
 
 - **Verification reads in one card** under the job's hero (`verification_status.py`, shown by `verificationStatusHtml`): **Verified**,

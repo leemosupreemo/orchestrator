@@ -65,12 +65,12 @@
   function listHtml(list) {
     const own = list.filter((w) => w.scope === "project" || w.scope === "personal");
     const rest = list.filter((w) => w.scope === "builtin");
-    const row = (w, buttons) => `<li class="part-row"><span><strong>${esc(w.name)}</strong> <span class="muted">${esc([SCOPE_NAMES[w.scope], w.summary].filter(Boolean).join(" · "))}</span></span>
-      <span class="row gap-8">${buttons}</span></li>`;
+    const row = (w, buttons) => `<div class="item"><div class="main-col"><div class="title">${esc(w.name)}</div><div class="meta">${esc([SCOPE_NAMES[w.scope], w.summary].filter(Boolean).join(" · "))}</div></div>
+      <div class="side row gap-8">${buttons}</div></div>`;
     const button = (op, w, text, danger = "") => `<button type="button" class="btn small${danger}" data-workflow-op="${op}" data-ref="${esc(refOf(w))}" aria-label="${text} ${esc(w.name)}">${text}</button>`;
-    return `${own.length ? `<ul class="part-list">${own.map((w) => row(w, button("edit", w, "Edit") + button("delete", w, "Delete", " danger"))).join("")}</ul>`
+    return `${own.length ? `<div class="list">${own.map((w) => row(w, button("edit", w, "Edit") + button("delete", w, "Delete", " danger"))).join("")}</div>`
       : `<p class="muted">None saved yet. Save one here, or from a finished job's More menu.</p>`}
-      ${rest.length ? `<h3>Built in</h3><ul class="part-list">${rest.map((w) => row(w, button("copy", w, "Copy"))).join("")}</ul>` : ""}`;
+      ${rest.length ? `<h3>Built in</h3><div class="list">${rest.map((w) => row(w, button("copy", w, "Copy"))).join("")}</div>` : ""}`;
   }
 
   // The list, then whatever the person chose to do with one of them, then the list again until they close it.

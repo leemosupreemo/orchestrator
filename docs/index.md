@@ -10,6 +10,7 @@ Where each subject is described. When two pages disagree, the code is right: fix
 | Everything the app does | [User guide](user-guide.md) |
 | Projects that aren't Swift; Unity | [Generic projects](generic-projects.md), [Unity](unity.md) |
 | Another Mac; a Mac mini | [Code hosts](code-hosts.md), [Mac mini](mac-mini.md) |
+| From scripts and other programs | [Command line](automation.md) |
 | Upgrading | [Migration guide](migration-guide.md) |
 
 ## How it works
@@ -30,6 +31,7 @@ Where each subject is described. When two pages disagree, the code is right: fix
 |---|---|
 | Rules for coding agents | [AGENTS.md](../AGENTS.md) |
 | Build and test commands; test coverage | [Commands](build-test-commands.md), [test matrix](test-matrix.md) |
+| Judging a change to the orchestration | [Evaluation](orchestration-evaluation.md) |
 | Coding standards | [Coding standards](coding-standards.md) |
 | Mac app and its releases | [macOS desktop](macos-desktop.md) |
 

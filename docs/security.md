@@ -82,6 +82,10 @@ High-impact questions (product, permissions, privacy, pricing) and choices that 
 Senior Architect first. A plan that needs the architect doesn't start without a current approval. With **YOLO** on,
 Orchestrator answers other questions itself, a limited number of times per job, and records that it did.
 
+Another program can create and follow jobs ([command line](automation.md)), but starting one, YOLO and duplicates each have to be asked
+for, and a decision it meets is handed back, never assumed. Instructions, workflows and lessons are guidance: none can widen what an AI
+may do. A lesson changes the project's instructions only when the owner agrees to the exact words.
+
 ## Credentials
 
 | What | Where |

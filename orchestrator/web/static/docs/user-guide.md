@@ -469,6 +469,22 @@ In the Web UI, **Configuration → Instructions for AI helpers** lists the four 
 
 Jobs read the Architect's, Planner's and Builder's replies as JSON, so their instructions must keep asking for those fields (`status` and `comments`; `tasks` and `acceptance_criteria`; `files_changed`, `test_command` and `summary`). Saving instructions that drop them is refused, with the missing fields named. The Reviewer replies in free text and has no such rule. The same instructions apply to every job in the project.
 
+## Project Instructions
+
+Every AI tool that works on a project gets the same instructions, whichever one it is and whichever computer it runs on. Orchestrator
+finds them from the files the work touches:
+
+1. **Yours**, on this computer: `~/.orchestrator/instructions.md` (every project) and `~/.orchestrator/instructions/<project>.md`.
+2. **The project's**: `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` in its top folder. The same text in two of them is sent once.
+3. **A folder's**: the same files in the folders the work touches. The nearest one wins where two disagree.
+
+Only what applies is sent. A long file gives its opening and the sections about the task, and names the ones left out. Instructions
+can't change permissions, approved requirements or checks, and a job follows the project's instructions as they were when it started,
+so it can't rewrite its own. Yours go with a job to your other computers only through a repository known to be private.
+
+`orchestrator instructions --file src/app.py` (or `--job JOB_ID`) shows exactly what applies and where your own files go. Each run's
+exported diagnostics list the files it was given.
+
 ## Run The Console
 
 From the Swift project root:
@@ -503,6 +519,24 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 - **The job's stages show its runs.** The stage a run is working on says so ("Fix attempt 2 running"), a stage that took several runs shows how many, and the hero says which step the run is on. If a run fails before it can update the job, the job page says so and links to that run's log.
 - **On a run's page**, the line under the title says which job it belongs to and where it sits ("Run 3 of 5 of the job …", or "The only run of the job …"), with links to the runs before and after it. Back returns to the job.
 - Runs are remembered after they end and after Orchestrator restarts, so a job keeps its full list.
+
+### Workflows
+
+A workflow is a way of working you want to use again: what to do, what to hand back, when it's done, and useful tools. On **New job**,
+**Use workflow** adds one to your request. From there it's an ordinary job, with the same plan, approvals and checks.
+
+- **Built in**: code review, architecture review, crash fixes, UI consistency, regression tests and a release check.
+- **This project's** are shared with everyone who works on it, along with its jobs. **Yours** stay on your computer.
+- **Skills** the project has for an AI tool (`SKILL.md` in `.agents/skills`, `.claude/skills` or `.opencode/skills`) are offered too, and any
+  AI can follow them.
+
+Make one with **Use workflow → Manage workflows…**, or from a finished job with **More → Save as workflow…**, which fills in the job's
+request, deliverables and checks for you to edit. Editing or deleting a workflow doesn't change the jobs that used it.
+
+### From another program
+
+`orchestrator ask`, `orchestrator job create`, `job status` and `job wait` do this from a script and answer in JSON, without ever taking
+silence as approval. See [Running Orchestrator from other programs](https://github.com/leemosupreemo/orchestrator/blob/web-ui/docs/automation.md).
 
 ### When the build changes nothing
 

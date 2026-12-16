@@ -66,6 +66,7 @@ orchestrator check-config                # Validate project configuration
 orchestrator console                     # Open the console
 orchestrator projects                    # List remembered projects
 orchestrator use <name-or-path>          # Select the active project
+orchestrator job create --request "…"    # Plan a job from a script (see automation.md)
 orchestrator update                      # Update Orchestrator
 ```
 

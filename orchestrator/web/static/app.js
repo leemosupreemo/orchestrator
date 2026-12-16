@@ -10661,7 +10661,7 @@ pages.new = async (_, query) => {
       form().addEventListener("click", async (e) => {
         const picked = e.target.closest("[data-nj-workflow]"), manage = e.target.closest("[data-workflows-manage]");
         if (picked || manage) $("#nj-workflow-menu").open = false;
-        if (manage) { capture(); saveDraft(); await Workflows.manage(); route(); return; }
+        if (manage) { capture(); saveDraft(); await Workflows.manage(); if (location.hash.startsWith("#/new")) route(); return; }
         if (picked) {
           capture();
           st.v.workflow = picked.dataset.njWorkflow;

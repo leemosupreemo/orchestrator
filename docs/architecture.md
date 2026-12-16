@@ -55,6 +55,10 @@ Change the owner; don't restate its rule elsewhere.
 | Bringing task results into the project | `wave_integration.py` |
 | Verification wording | `verification_status.py` |
 | What a model is sent | `scripts/llm.py` ([context management](context-management.md)) |
+| Instructions an AI follows in a project | `project_instructions.py` |
+| Saved workflows | `workflows.py` |
+| What earlier jobs taught; what becomes lasting guidance | `experience_loop.py`; `project_learning.py` |
+| What other programs are told about a job | `automation.py` ([command line](automation.md)) |
 | Design context and precedence | `design_system.py`, defaults in `prompts/ux_defaults.md` |
 | UX review | `ux_review.py` |
 | Questions from agents | `scripts/common.py` (`route_question`), `risk_engine.py` |
