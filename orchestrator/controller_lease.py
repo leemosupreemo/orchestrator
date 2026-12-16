@@ -34,6 +34,7 @@ import contextlib
 import os
 import socket
 import threading
+import signal
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -133,6 +134,17 @@ def _started_by(pid: int) -> bool:
     return False
 
 
+END_GRACE_SECONDS = 5.0
+
+
+def _end_this_process() -> None:
+    """End through the ordinary stop, so work that records how it ended when stopped (a wave's task runs) still does; by force when
+    that takes too long."""
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(END_GRACE_SECONDS)
+    os._exit(143)
+
+
 def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[], None] | None, name: str) -> threading.Thread:
     """A thread that ends this process (or calls `on_orphaned`) once `finished()` is true. `thread.stop()` ends the watching, and once
     it has returned the watcher can no longer act, even if it was in the middle of `finished()` at the time: the decision to act and
@@ -145,7 +157,7 @@ def _end_when(finished: Callable[[], bool], poll: float, on_orphaned: Callable[[
                 with deciding:
                     if stopped.is_set():
                         return
-                    (on_orphaned or (lambda: os._exit(143)))()
+                    (on_orphaned or _end_this_process)()
                 return
 
     def stop() -> None:

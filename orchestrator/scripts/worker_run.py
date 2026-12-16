@@ -3378,6 +3378,7 @@ def settle_on_stop():
         return
 
     def stop(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)  # a stop arrives more than once (the group, each process, the lease's watcher): settle once
         try:
             settle_open_subruns()
         finally:

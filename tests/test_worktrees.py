@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from orchestrator import worktrees
 
@@ -109,6 +110,27 @@ class WorktreeTests(unittest.TestCase):
         for path in (ROOT / "orchestrator").rglob("*.py"):
             if path.name not in allowed and "__pycache__" not in path.parts:
                 self.assertNotIn('"worktree", "add"', path.read_text(encoding="utf-8"), path)
+
+    def test_a_checkout_another_task_is_still_making_is_waited_for(self):
+        """Tasks built side by side make their checkouts at the same moment; git gives up on an entry it finds half written."""
+        real, adds = worktrees._git, []
+        busy = "fatal: failed to read .git/worktrees/job_task_2/commondir: Undefined error: 0"
+
+        def racing(cwd, *args):
+            if "add" in args:
+                adds.append(args)
+                if len(adds) < 3:
+                    return subprocess.CompletedProcess(args, 128, "", busy)
+            return real(cwd, *args)
+        with mock.patch.object(worktrees, "_git", racing), mock.patch.object(worktrees.time, "sleep"):
+            self.assertTrue((worktrees.ensure(self.repo, self.tmp / "task") / ".git").exists())
+        self.assertEqual(len(adds), 3)
+        for error, tries in ((busy, 5), ("fatal: invalid reference: nope", 1)):
+            with mock.patch.object(worktrees, "_git", return_value=subprocess.CompletedProcess([], 128, "", error)) as git_call, \
+                    mock.patch.object(worktrees.time, "sleep"), self.assertRaises(worktrees.WorktreeError):
+                worktrees.ensure(self.repo, self.tmp / "other")
+            self.assertEqual(sum("add" in c.args for c in git_call.call_args_list), tries, error)
+
 
 
 if __name__ == "__main__":

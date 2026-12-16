@@ -174,5 +174,36 @@ with w.settle_on_stop():
         self.assertEqual(self.statuses(), {"0-wave-t1": "stopped"})
 
 
+    def test_a_worker_whose_starting_run_dies_still_records_its_tasks_as_stopped(self):
+        """Stop ends the run that started the worker first; the watcher that then ends the worker must not cut the settling short."""
+        import subprocess
+        code = f"""
+import os, subprocess, sys, time
+sys.path.insert(0, {str(Path(worker.__file__).parent)!r})
+from pathlib import Path
+from unittest import mock
+import worker_run as w
+from orchestrator import controller_lease
+w.PROJECT_CONFIG = mock.Mock(runtime_dir=Path({str(self.rt)!r}))
+for n in range(3):
+    w._record_parallel_subrun({{"job_id": "j"}}, f"{{n}}-wave-t{{n + 1}}", {{"title": "T", "run_history_id": str(n) * 32}}, n, time.time(), running=True)
+real = w.report_task_attempt
+w.report_task_attempt = lambda *a: (time.sleep(0.3), real(*a))  # slow enough for the watcher to act in the middle
+owner = subprocess.Popen(["sleep", "60"])
+controller_lease.end_with_owner(owner.pid, poll=0.1)
+with w.settle_on_stop():
+    owner.kill()
+    if sys.argv[1] == "stopped":
+        os.kill(os.getpid(), 15)
+    time.sleep(30)
+"""
+        for how in ("stopped", "only the owner died"):
+            with self.subTest(how):
+                proc = subprocess.run([sys.executable, "-c", code, how], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+                                      env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
+                self.assertEqual(proc.returncode, -15)
+                self.assertEqual(set(self.statuses().values()), {"stopped"})
+
+
 if __name__ == "__main__":
     unittest.main()

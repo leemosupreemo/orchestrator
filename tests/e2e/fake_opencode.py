@@ -38,6 +38,7 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -63,6 +64,13 @@ class LongWordBonusTests(unittest.TestCase):
 
 def load() -> dict:
     return json.loads(STATE.read_text()) if STATE.exists() else {"calls": []}
+
+
+def save(state: dict) -> None:
+    """Replaced whole: a wave's tasks call this at the same time, and the tests read it while they do."""
+    part = STATE.with_name(f"{STATE.name}.{os.getpid()}")
+    part.write_text(json.dumps(state))
+    os.replace(part, STATE)
 
 
 def role_of(prompt: str) -> str:
@@ -389,23 +397,26 @@ def main() -> int:
         print(" ".join(sys.argv[1:]), file=sys.stderr)  # upgrade, auth and the like: no model is asked
         return 0
     prompt = sys.stdin.read()
+    turn = open(STATE.with_name(f"{STATE.name}.lock"), "w")
+    fcntl.flock(turn, fcntl.LOCK_EX)  # one call reads and adds to the record at a time, or calls are lost
     state = load()
     role = role_of(prompt)
     state["calls"].append({"role": role, "model": sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else None, "prompt": prompt, "cwd": os.getcwd()})
     if "first_model_gone" in BEHAVIOUR and state["calls"][-1]["model"] == state["calls"][0]["model"]:
         state["calls"][-1]["role"] = "refused"
-        STATE.write_text(json.dumps(state))
+        save(state)
         print(f"Error: model not found: {state['calls'][-1]['model']}", file=sys.stderr)
         return 1
     builders = [c["model"] for c in state["calls"] if c["role"] in ("builder", "refused")]
     if role == "builder" and ("no_model_has_tools" in BEHAVIOUR or "first_model_no_tools" in BEHAVIOUR and builders[0] == builders[-1]):
         state["calls"][-1]["role"] = "refused"
-        STATE.write_text(json.dumps(state))
+        save(state)
         print("Error: No endpoints found that support tool use.", file=sys.stderr)
         return 1
     planner_calls = sum(1 for c in state["calls"] if c["role"] == "planner")
     verifier_calls = sum(1 for c in state["calls"] if c["role"] == "verifier")
-    STATE.write_text(json.dumps(state))
+    save(state)
+    turn.close()
     if "writes_files" in BEHAVIOUR and role in ("prd", "other"):  # the read-only questions; builders and planners legitimately work in the project
         target = Path("docs/product/prd.md")
         try:

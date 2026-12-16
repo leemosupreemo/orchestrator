@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -29,10 +30,18 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
 
+# Git reads every checkout's entry before it adds one, and gives up on one another task is making at that moment. Nothing was made yet.
+_HALF_MADE = re.compile(r"failed to read \S*worktrees/\S+/(?:commondir|gitdir|HEAD)")
+
+
 def _add(root: Path, path: Path, ref: str, *, disable_hooks: bool = False) -> None:
     _git(root, "worktree", "prune")  # a checkout the computer cleared away (temp folders) would block adding it again
     options = ("--no-replace-objects", "-c", "core.hooksPath=/dev/null") if disable_hooks else ()
-    result = _git(root, *options, "worktree", "add", "--detach", str(path), ref)
+    for wait in (0.1, 0.3, 1.0, 2.0, 0):
+        result = _git(root, *options, "worktree", "add", "--detach", str(path), ref)
+        if result.returncode == 0 or not wait or not _HALF_MADE.search(result.stderr or ""):
+            break
+        time.sleep(wait)
     if result.returncode != 0:
         raise WorktreeError(f"Couldn't make a separate checkout of {ref}: {(result.stderr or result.stdout).strip()[-300:]}")
 
