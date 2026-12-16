@@ -26,6 +26,9 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
                  runs it on the unfixed code (the result is kept in pre-fix-run.txt beside the state), then fixes heavier()
   break_integration  with two_tasks: the second task's own check passes, but its README states a different bonus threshold than the
                  first task built, and its docs test (not part of its own check) catches it only in the project's whole test run
+  ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
+  first_model_gone  the first model asked is no longer offered, so another has to do the work
+  needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -120,6 +123,14 @@ def spec_reply() -> dict:
                     acceptance_criteria=[{"text": c, "provenance": "explicit", "source": "user_prompt"} for c in criteria],
                     assumptions=[], evidence=[{"path": "README.md", "kind": "code", "note": "Project readme"}])
         base["stories"] = [{"id": "story-1", "title": "Three notes", "summary": "Write the notes", "slice": "MVP", "acceptance_criteria": criteria, "depends_on": []}]
+    if "ui_change" in BEHAVIOUR:
+        base.update(title="[Page] Say how the bonus works", summary="The page tells players about the long-word bonus.",
+                    intent="The page tells players about the long-word bonus.", expected_outcome="The page says long words score a bonus.",
+                    functional_requirements=[{"text": UI_CRITERION, "provenance": "explicit", "source": "user_prompt"}],
+                    acceptance_criteria=[{"text": UI_CRITERION, "provenance": "explicit", "source": "user_prompt"}],
+                    assumptions=[], evidence=[{"path": "web/index.html", "kind": "code", "note": "The page"}])
+        base["stories"] = [{"id": "story-1", "title": "The page explains the bonus", "summary": "Add the hint", "slice": "MVP",
+                            "acceptance_criteria": [UI_CRITERION], "depends_on": []}]
     if "bug_fix" in BEHAVIOUR:
         base.update(title="[Compare] heavier returns the lighter word", summary="heavier(a, b) returns the lower-scoring word.",
                     inferred_job_type="bug", intent="heavier() must return the higher-scoring word.",
@@ -133,6 +144,8 @@ def spec_reply() -> dict:
         p = plan()
         base["tasks"] = p["tasks"]
         base["test_cases"] = p["test_cases"]
+        if "required_resources" in p:
+            base["required_resources"] = p["required_resources"]
     return base
 
 
@@ -146,12 +159,48 @@ def plan() -> dict:
                        "likely_files": [f"docs/notes-{n}.md"], "tests": ["test_case_does_not_matter"], "complexity": "small"} for n in "abc"]
         p["test_cases"] = [{"title": f"Note {n.upper()} exists", "type": "unit", "expected": "the note is written", "covers": [f"Note {n.upper()} is written"],
                             "tests": ["test_case_does_not_matter"]} for n in "abc"]
+    if "needs_reference" in BEHAVIOUR:
+        p["required_resources"] = [{"id": "RES-1", "name": "Licensed word list folder", "why": "The bonus must match the licensed list.",
+                                    "kind": "folder", "required": True, "requirement_ids": []}]
+        p["tasks"][0]["resources"] = ["RES-1"]
     if "two_tasks" in BEHAVIOUR:
         p["tasks"].append({"title": "Document the bonus", "description": "Document the bonus", "acceptance_criteria": ["README mentions the bonus"], "likely_files": ["README.md", *(["tests/test_docs.py"] if "break_integration" in BEHAVIOUR else [])],
                            "tests": ["test_seven_letters_get_the_bonus"], "complexity": "small"})
         p["test_cases"].append({"title": "README documents the bonus", "type": "documentation", "method": "manual", "covers": ["README mentions the bonus"],
                                 "steps": ["Open README.md"], "expected": "it says words of seven or more letters score a bonus"})
     return p
+
+
+UI_CRITERION = "The page says words of seven or more letters score a bonus"
+UI_TEST = '''import unittest
+from pathlib import Path
+
+
+class PageTests(unittest.TestCase):
+    def test_the_page_explains_the_bonus(self):
+        self.assertIn("seven or more letters", Path("web/index.html").read_text())
+'''
+
+
+def _ui_plan() -> dict:
+    return {
+        "title": "[Page] Say how the bonus works", "summary": "The page tells players about the long-word bonus.",
+        "impact_analysis": "Only web/index.html.", "research_findings": "web/index.html is the page.",
+        "assumptions": [], "constraints": ["No new files but the test"], "risks": [],
+        "tasks": [{"title": "The page explains the bonus", "description": "Write the failing test, then add the hint.", "acceptance_criteria": [UI_CRITERION],
+                   "likely_files": ["web/index.html", "tests/test_page.py"], "tests": ["test_the_page_explains_the_bonus"], "complexity": "small"}],
+        "TWO": None,
+        "test_cases": [{"title": "The page explains the bonus", "type": "unit", "expected": "the hint is on the page", "covers": [UI_CRITERION],
+                        "tests": ["test_the_page_explains_the_bonus"]}],
+    }
+
+
+def build_ui_change() -> dict:
+    Path("tests/test_page.py").write_text(UI_TEST)
+    page = Path("web/index.html")
+    page.write_text(page.read_text().replace("</main>", "  <p>Words of seven or more letters score a bonus.</p>\n</main>"))
+    return {"test_command": "python3 -m unittest discover -s tests -k test_the_page_explains_the_bonus", "summary": "Added the hint and its test.",
+            "files_changed": ["web/index.html", "tests/test_page.py"]}
 
 
 BUG_CRITERION = "heavier('tea', 'zoo') returns 'zoo'"
@@ -181,6 +230,8 @@ def _bug_plan() -> dict:
 def _plan() -> dict:
     if "bug_fix" in BEHAVIOUR:
         return _bug_plan()
+    if "ui_change" in BEHAVIOUR:
+        return _ui_plan()
     return {
         "title": "[Scoring] Long-word bonus", "summary": "Serves the use case 'score a word': words of 7+ letters get 10 extra points.",
         "impact_analysis": "Only score(); the existing three tests must still pass.", "research_findings": "wordgame/scoring.py holds score().",
@@ -256,6 +307,8 @@ def build_bug_fix() -> dict:
 def build(prompt: str = "") -> dict:
     if "bug_fix" in BEHAVIOUR:
         return build_bug_fix()
+    if "ui_change" in BEHAVIOUR:
+        return build_ui_change()
     if "parallel_tasks" in BEHAVIOUR:
         return build_parallel(prompt)
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
@@ -331,6 +384,11 @@ def main() -> int:
     state = load()
     role = role_of(prompt)
     state["calls"].append({"role": role, "model": sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else None, "prompt": prompt, "cwd": os.getcwd()})
+    if "first_model_gone" in BEHAVIOUR and state["calls"][-1]["model"] == state["calls"][0]["model"]:
+        state["calls"][-1]["role"] = "refused"
+        STATE.write_text(json.dumps(state))
+        print(f"Error: model not found: {state['calls'][-1]['model']}", file=sys.stderr)
+        return 1
     planner_calls = sum(1 for c in state["calls"] if c["role"] == "planner")
     verifier_calls = sum(1 for c in state["calls"] if c["role"] == "verifier")
     STATE.write_text(json.dumps(state))
