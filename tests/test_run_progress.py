@@ -386,6 +386,31 @@ class RunProgressTests(unittest.TestCase):
 
 
 class RunStatusRenderingTests(unittest.TestCase):
+    def test_a_first_task_being_written_moves_and_says_so_once(self):
+        source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/run-progress.js"
+        script = r"""
+require(process.argv[1]);
+const assert = require('node:assert/strict'), p = RunProgressView;
+const live = (extra) => ({running:true, progress:{step_kind:'task', stage:'implement', step:1, total:1, percent:0, calls:[{model:'m'}],
+  stages:[{id:'implement', label:'Implement', status:'running'}], metrics:{tasks_done:0, tasks_total:1}, ...extra}});
+assert.equal(p.labelFor(p.runActivity(live())), 'Implementing');
+assert.equal(p.labelFor(p.runActivity({running:true, action:'plan', progress:{stage:'implement', calls:[{model:'m'}]}})), 'Planning');
+const html = p.renderDetails(live(), String);
+assert(html.includes('is-indeterminate'));
+for (const gone of ['0%', 'Implement<', '0/1']) assert(!html.includes(gone), gone);
+assert.equal(p.countLabel(live().progress), '');
+const later = {step:2, total:3, percent:40, stages:[{id:'implement', label:'Implement', status:'completed'}, {id:'build', label:'Build', status:'running'}],
+  metrics:{tasks_done:1, tasks_total:3}};
+const more = p.renderDetails(live(later), String);
+assert(more.includes('value="40"'));
+for (const gone of ['40%<', 'Implement', '1/3']) assert(!more.includes(gone), gone);
+assert.equal(p.countLabel(live(later).progress), 'Task 2 of 3');
+assert.equal(p.computeProgress({...live(), stopping:true}).percent, 0);  // stopped: what was measured, without motion
+assert(!p.renderDetails({...live(), stopping:true}, String).includes('is-indeterminate'));
+"""
+        done = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_shared_activity_states_only_animate_live_work(self):
         source = Path(__file__).resolve().parents[1] / "orchestrator/web/static/run-progress.js"
         script = r"""
@@ -395,7 +420,8 @@ const active = {running:true, uses_ai:true, progress:{stage:'build', percent:45}
 const scenarios = [
   [{starting:true}, {}, 'starting', true],
   [{...active, progress:{calls:[{model:'m'}]}}, {}, 'thinking', true],
-  [active, {}, 'executing', true],
+  [active, {}, 'building', true],
+  [{...active, progress:{label:'Copying', activity:'x'}}, {}, 'executing', true],
   [{...active, progress:{stage:'verify'}}, {}, 'verifying', true],
   [{...active, progress:{retrying:true}}, {}, 'retrying', true],
   [{...active, progress:{retrying:true,retry:{scheduled:true}}}, {}, 'retry-scheduled', false],
@@ -611,15 +637,15 @@ const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'debug
 const banner = runStatus(run);
 assert.match(banner, /<strong class="run-status-step">Task 1 of 2<\/strong>/);
 assert.match(banner, /run-status-stage">Add &lt;login&gt;</);
-assert.match(banner, /aria-current="step">Build<\/li>/);
-assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, ended: 900}), /run-status-stages/);
+assert.match(banner, /class="pill working">Building</);
+assert.doesNotMatch(banner, /\d%<|tasks done|Implement</);  // the bar and the status say it
 assert.match(runStatus({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
 globalThis.runHeader = Object.assign(() => ({}), {families: new Map([['r1', {job_runs: [{id: 'r1', label: 'Fix attempt 6'}]}]])});
 assert.match(runStatus(run), /Fix attempt 6 · Task 1 of 2/);
 assert.match(runStatus({...run, progress: {}}), /<strong class="run-status-step">Fix attempt 6<\/strong>/);
 assert.match(runStatus({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
 const card = liveRunCard(run);
-for (const part of ['Task 1 of 2', 'Building', 'Progress: 0%']) assert(card.includes(part), part);
+for (const part of ['Task 1 of 2', 'Building', 'is-indeterminate']) assert(card.includes(part), part);
 assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/);
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
@@ -673,15 +699,14 @@ let html = runStatus({...run, summary: 'Improve test coverage toward 80%', progr
 for (const part of ['Improve test coverage toward 80%', 'mac-mini (active)', '2 planned · working on 2 of 2: b.py']) assert(html.includes(part), part);
 assert.match(runStatus(run), /Assigning a machine/);
 html = runStatus(run);
-for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'run-progress-pct', '10%']) assert(html.includes(part), part);
+for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'value="10"']) assert(html.includes(part), part);
 assert.match(html, /<strong class="run-status-step">Step 2 of 10<\/strong>/);
 assert.doesNotMatch(html, /Add &lt;login&gt;|run-status-task/);
 const first = runStatus({...run, progress: {step: 1, total: 3, step_fraction: 0.4}});
 assert.match(first, /Step 1 of 3/);
 assert.match(first, /value="13" max="100"/);
-assert.match(first, /run-progress-pct muted">13%/);
 const last = runStatus({...run, progress: {step: 100, total: 100, step_fraction: 0.9}});
-assert.match(last, /run-progress-pct muted">99%/);
+assert.match(last, /value="99" max="100"/);
 const slow = runStatus({...run, progress: {label: 'Waiting for claude-opus-4-7', agents: 1, models: ['gpt-5.4', 'claude-opus-4-7'], active_models: ['claude-opus-4-7'],
   calls: [{model: 'claude-opus-4-7', age: 485, timeout: 1200}],
   failed: [{model: 'gpt-5.4', reason: "Not supported <here>"}, {model: 'o1', reason: "couldn't start (is it installed?)"}]}});
@@ -1052,16 +1077,13 @@ const compact = globalThis.RunProgressView.renderCompact(run, Html.escape);
 const details = globalThis.RunProgressView.renderDetails(run, Html.escape);
 assert(compact.includes(String(snap.percent) + "%"));
 assert(compact.includes("Retrying"));
-assert(!compact.includes("run-status-stages"));
-assert(details.includes("run-status-stages"));
 assert(details.includes("2 parallel"));
 assert(details.includes("1/3 requirements"));
-assert(details.includes("Test (skipped)"));
-assert(details.includes("Verify (retrying)"));
+assert(!details.includes("Test (skipped)") && !details.includes("tasks"));
 const indet = globalThis.RunProgressView.renderCompact({{ id: "r2", running: true, progress: {{ indeterminate: true, percent: null }} }}, Html.escape);
 assert(indet.includes("is-indeterminate"));
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ calls: [{{ model: "m1" }}] }} }}), "thinking");
-assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "executing");
+assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "build", label: "Building project" }} }}), "building");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ stage: "verify", label: "Verifying changes" }} }}), "verifying");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: true, progress: {{ retrying: true }} }}), "retrying");
 assert.equal(globalThis.RunProgressView.runActivity({{ running: false, stopped: true, progress: {{}} }}), "paused");

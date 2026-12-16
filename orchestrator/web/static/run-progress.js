@@ -4,7 +4,9 @@
   // These are display states. Execution and permission decisions stay with the server.
   const states = {
     starting: ["Starting", "working"],
-    thinking: ["Planning / thinking", "working"],
+    thinking: ["Planning", "working"],
+    implementing: ["Implementing", "working"],
+    building: ["Building", "working"],
     looking: ["Checking what's available", "working"],
     executing: ["Executing", "working"],
     verifying: ["Verifying", "working"],
@@ -38,8 +40,10 @@
       if (p.retrying) return "retrying";
       if (run.action === "check_resource") return "looking";  // it reads for the job; it doesn't plan or build it
       if (verifying.has(p.stage) || verifying.has(run.action)) return "verifying";
-      if (planning.has(p.step_kind) || planning.has(p.stage) || planning.has(run.action) ||
-          p.calls?.length || p.active_models?.length || p.agents > 0) return "thinking";
+      const plans = planning.has(p.step_kind) || planning.has(p.stage) || planning.has(run.action);
+      if (!plans && p.stage === "implement") return "implementing";  // an AI writing the code isn't planning it
+      if (!plans && p.stage === "build") return "building";
+      if (plans || p.calls?.length || p.active_models?.length || p.agents > 0) return "thinking";
       return run.starting || (!p.stage && !p.step && !p.activity && !p.stages?.length && !p.metrics && !run.last_line)
         ? "starting" : "executing";
     }
@@ -130,15 +134,12 @@
     const fraction = Number.isFinite(p.step_fraction) ? Math.max(0, Math.min(1, p.step_fraction)) : 0;
     const reported = Number.isFinite(p.percent) ? p.percent : Number.isFinite(p.pct) ? p.pct
       : !("percent" in p) && countedSteps ? (p.step - 1 + fraction) / p.total * 100 : null;
-    const percent = done ? 100 : reported !== null ? Math.max(0, Math.min(99, Math.round(reported))) : null;
-    const indeterminate = Boolean(r?.running && animated(activity) && percent === null);
-    const stages = Array.isArray(p.stages) ? p.stages : r?.running && p.step_kind === "task" && p.stage
-      ? [["implement", "Implement"], ["build", "Build"], ["test", "Test"]].map(([id, label]) => ({
-        id, label, status: p.stage === id ? "running" : "pending",
-      })) : [];
+    const measured = done ? 100 : reported !== null ? Math.max(0, Math.min(99, Math.round(reported))) : null;
+    const indeterminate = Boolean(r?.running && animated(activity) && !measured);  // 0% of live work would look stuck
+    const percent = indeterminate ? null : measured;
     const metrics = p.metrics && typeof p.metrics === "object" ? p.metrics : {};
     const retry = p.retry && typeof p.retry === "object" ? p.retry : null;
-    return { activity, done, percent, indeterminate, stages, metrics, retry };
+    return { activity, done, percent, indeterminate, metrics, retry };
   }
 
   function renderBar(state, { className = "live-run-progress", label = "Progress" } = {}) {
@@ -151,11 +152,15 @@
     return "";
   }
 
+  // "Task 2 of 5", for a numbered run. Nothing when there is only one: "1 of 1" reads as finished.
+  function countLabel(p, step = p.step) {
+    if (!(p.total > 1)) return "";
+    if (p.step_kind !== "task") return `Step ${step} of ${p.total}`;
+    return `${p.step_through > step ? `Tasks ${step}–${p.step_through}` : `Task ${step}`} of ${p.total}`;
+  }
+
   function formatMetrics(metrics, esc) {
     const items = [];
-    if (Number.isFinite(metrics.tasks_total) && metrics.tasks_total > 0) {
-      items.push(`${metrics.tasks_done ?? 0}/${metrics.tasks_total} tasks`);
-    }
     if (Number.isFinite(metrics.parallel_active) && metrics.parallel_active > 1) {
       items.push(`${metrics.parallel_active} parallel`);
     }
@@ -174,20 +179,6 @@
       : "";
   }
 
-  function renderStages(stages, esc, active = true) {
-    if (!stages.length) return "";
-    return `<ol class="run-status-stages" aria-label="Stages">${stages.map((st) => {
-      const status = st.status || "pending";
-      const current = active && (status === "running" || status === "retrying") ? ' aria-current="step"' : "";
-      const tag = status === "completed" ? " ✓"
-        : status === "skipped" ? " (skipped)"
-        : status === "failed" ? " (failed)"
-        : status === "retrying" ? " (retrying)"
-        : "";
-      return `<li class="is-${esc(status)}"${current}>${esc(st.label || st.id)}${esc(tag)}</li>`;
-    }).join("")}</ol>`;
-  }
-
   function retryNotice(state, esc) {
     if (!["retrying", "retry-scheduled"].includes(state.activity)) return "";
     const parts = [labelFor(state.activity)];
@@ -196,26 +187,18 @@
     return `<div class="run-retry-note muted">${esc(parts.join(" "))}</div>`;
   }
 
+  // The bar says how far along it is and the status says what is happening, so neither is written out again underneath.
   function renderCompact(r, esc, options) {
     const state = computeProgress(r, options);
-    const bar = renderBar(state);
-    const pctText = state.percent !== null && r.running ? `<span class="run-progress-pct muted">${state.percent}%</span>` : "";
-    const retry = retryNotice(state, esc);
-    return `${bar || ""}${pctText ? `<div class="row align-center gap-8">${pctText}</div>` : ""}${retry}`;
+    return `${renderBar(state)}${retryNotice(state, esc)}`;
   }
 
   function renderDetails(r, esc, options) {
-    const state = computeProgress(r, options);
-    const bar = renderBar(state);
-    const pctText = state.percent !== null ? `<span class="run-progress-pct muted">${state.percent}%</span>` : "";
-    const stages = renderStages(state.stages, esc, animated(state.activity));
-    const metrics = formatMetrics(state.metrics, esc);
-    const retry = retryNotice(state, esc);
-    return `${bar ? `<div class="row align-center gap-8">${bar}${pctText}</div>` : ""}${retry}${stages}${metrics}`;
+    return `${renderCompact(r, esc, options)}${formatMetrics(computeProgress(r, options).metrics, esc)}`;
   }
 
   root.RunProgressView = {
-    runActivity, jobActivity, taskActivity, recordActivity, animated, labelFor,
+    runActivity, jobActivity, taskActivity, recordActivity, animated, labelFor, countLabel,
     renderHero, renderIcon, renderLoading, renderStatus, alignAnimations,
     computeProgress, renderBar, renderCompact, renderDetails,
   };

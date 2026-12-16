@@ -4476,7 +4476,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
   const p = r.progress || {};
   const numbered = Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total;
   const facts = [
-    numbered ? `${p.step_kind !== "task" ? `Step ${p.step}` : p.step_through > p.step ? `Tasks ${p.step}–${p.step_through}` : `Task ${p.step}`} of ${p.total}` : "",
+    numbered ? activityView.countLabel(p) : "",
     numbered ? { implement: "Implementing", build: "Building", test: "Testing" }[p.stage] || "" : "",
     p.experience_version ? `Version ${p.experience_version}` : "",
     p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth})` : ""}` : "",
@@ -20302,17 +20302,11 @@ function runStatus(r, vc = null, jobData = null) {
   const totalSteps = numbered ? (p.total || 5) : 1;
   // A job's plan tasks are counted as tasks, with the stage of the current one; other numbered runs have steps.
   const inTask = numbered && p.step_kind === "task";
-  const counter = !numbered ? "" : `${!inTask ? `Step ${currentStep}` : p.step_through > currentStep ? `Tasks ${currentStep}–${p.step_through}` : `Task ${currentStep}`} of ${totalSteps}`;
+  const counter = numbered && progressView ? progressView.countLabel({ ...p, total: totalSteps }, currentStep) : "";
   // The job's own name for this run ("Fix attempt 6"), once its history has loaded.
   const runLabel = typeof runHeader === "function" ? runHeader.families?.get(r.id)?.job_runs?.find((x) => x.id === r.id)?.label || "" : "";
   const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", counter].filter(Boolean).join(" · ");
-  const stageList = progressView && r.running
-    ? progressView.renderDetails(liveRun, esc, { connected })
-    : (r.running && inTask && p.stage
-      ? `<ol class="run-status-stages" aria-label="Stages of this task">${[["implement", "Implement"], ["build", "Build"], ["test", "Test"]]
-        .map(([key, label]) => `<li${key === p.stage ? ' aria-current="step"' : ""}>${label}</li>`).join("")}</ol>`
-      : "");
-  const stageListHasBar = Boolean(progressView && r.running); // its bar and percentage are already at the top of the card
+  const liveProgress = progressView && r.running ? progressView.renderDetails(liveRun, esc, { connected }) : "";
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
     : r.action === "server_start" ? "Server started"
@@ -20335,7 +20329,7 @@ function runStatus(r, vc = null, jobData = null) {
   const transientLabel = /^(Scheduling worker|Waiting for |Reading the model|Starting execution|Updating job status|Preparing git branch|Synthesizing feature spec|Assessing ambiguity & risk|Evaluating intent gate|Planning execution tasks|Validating plan gate|Replanning remaining tasks|Generating interactive preview|Analyzing feedback impact|Refining from user feedback|Consolidating & refactoring|Reverting last iteration|(?:\[\d+\/\d+\]\s*)?Updating (?:GitHub )?issue)/i.test(p.label || ""); // where it was, not what it did
   const headlineLabel = done ? (r.action === "coverage" ? "Coverage measurement complete" : r.action === "plan_epic" ? completionLabel : partial ? "Paused: the work is saved, but the job isn't finished" : doneNext ? "Not finished: the job needs another fix attempt" : flagged ? "Finished, needs your attention" : (p.label && !transientLabel ? p.label : completionLabel))
     : failed ? (p.label ? p.label.replace(/\s+failed$/i, "") : actionName)
-    : ((inTask && p.task) || p.label || r.title || "Starting run"); // in a task, its title: the stages below say what is happening
+    : ((inTask && p.task) || p.label || r.title || "Starting run"); // in a task, its title: the status says what is happening
   const nonAiActions = new Set([
     "coverage", "build", "test", "test_suite", "test_plan",
     "git_pull", "git_push", "git_checkout", "stash_checkout", "git_new_branch",
@@ -20479,7 +20473,7 @@ function runStatus(r, vc = null, jobData = null) {
       </div>
       <span class="pill ${tone}">${esc(status)}</span>
     </div>
-    ${stageList}
+    ${liveProgress}
     ${foundBlock}
     ${(() => {
       const targetId = r.job || r.result_job;
@@ -20505,7 +20499,7 @@ function runStatus(r, vc = null, jobData = null) {
       ${resultItem}
       ${diskItem}
     </dl>
-    ${numbered && !stageListHasBar ? `
+    ${numbered && !r.running ? `
       <div class="run-status-progress-wrap">
         ${progressView?.renderBar({ percent: pct }, { className: "run-status-progress", label: "Run progress" }) || ""}
         <span class="run-status-pct">${pct}%</span>

@@ -257,7 +257,7 @@ console.log(JSON.stringify({ stoppingState, stoppingOrb, pausedOrbHtml, details 
         self.assertEqual(out["stoppingOrb"], "stopping")
         self.assertNotIn("run-spin", out["pausedOrbHtml"])
         self.assertIn("#i-pause", out["pausedOrbHtml"])
-        self.assertIn("1/2 tasks", out["details"])
+        self.assertIn('value="50"', out["details"])
 
     def test_run_status_renders_paused_by_you_with_backend_cta_and_no_failure_tone(self) -> None:
         script = r"""
@@ -308,7 +308,7 @@ console.log(html);
         self.assertIn("Paused by you", html)
         self.assertIn("Resume job", html)
         self.assertIn("Back to job", html)
-        self.assertIn("1/2 tasks", html)
+        self.assertIn("1 of 2 tasks completed", html)
         self.assertIn("#i-pause", html)
         self.assertNotIn("banner failed", html)
 

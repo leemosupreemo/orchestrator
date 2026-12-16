@@ -205,7 +205,7 @@ record is never evidence that work is active.
 | State | Evidence and treatment |
 |---|---|
 | Starting | A request to start or a live session before it reports work. The status card uses its normal loading indicator. |
-| Planning / thinking, executing, verifying | A connected live run with the corresponding action, stage, or model call. AI status cards use the same 36 px orb; local operations use the UI spinner. Rows and the current lifecycle step use the 14 px ring. |
+| Planning, implementing, building, executing, verifying | A connected live run with the corresponding action, stage, or model call. AI status cards use the same 36 px orb; local operations use the UI spinner. Rows and the current lifecycle step use the 14 px ring. |
 | Retrying | A live fallback or retry in progress gets the active treatment. A reported delay before the next attempt is **Waiting to retry**, with a static icon. |
 | Waiting for resources, queued, needs input | Use static icons and text. A connected run's input prompt takes precedence over a model or stage that was active before the prompt. |
 | Stopping, paused | Use static icons. A stop request freezes activity and preserves measured progress immediately, before its response arrives. |
@@ -216,7 +216,9 @@ Task rows use the server's individual task attempts and dependency states. A par
 queued, and waiting tasks at the same time. The next ready task is not shown as executing until it has evidence.
 
 UI loading is separate from execution status. Show an indeterminate bar only for an active run with no reported
-measurement; it has no value or percentage. Determinate bars use reported counts or work milestones. Stop and
+measurement, or one still at 0%; it has no value or percentage. A single task or step isn't counted ("1 of 1" reads as
+finished). Under the bar, the percentage, the stage and the task count are not written out: the bar, the status and
+"Task 2 of 5" already say them. Determinate bars use reported counts or work milestones. Stop and
 input states keep the last measured value without animation. The job hero has no decorative sweep. Continuous
 animation respects reduced motion, pauses in hidden tabs and uses the same page clock across redraws. A stable
 run-page status region announces phase changes, while the polling timeline remains quiet.
