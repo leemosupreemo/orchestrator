@@ -99,7 +99,7 @@ class JsonRetryTests(unittest.TestCase):
         (out, model, _), prompts = self.run_llm([PROSE, PLAN])
         self.assertEqual((out, model), (PLAN, MODEL))
         self.assertEqual(len(prompts), 2)
-        self.assertEqual(prompts[0], "PLAN IT")
+        self.assertTrue(prompts[0].startswith("PLAN IT"))  # then the project's instructions
         self.assertTrue(prompts[1].startswith("PLAN IT"))
         self.assertIn("FORMAT CORRECTION", prompts[1])
         self.assertIn("Do not write it to a file", prompts[1])

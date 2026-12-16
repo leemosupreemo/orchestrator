@@ -24,14 +24,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from orchestrator import project_scan, reuse_brief, scope_check
+from orchestrator import project_instructions, project_scan, reuse_brief, scope_check
 
 MAX_FILES = 8
 FILE_SHARE = 0.25         # of the room, at most, for any one file
 CONTEXT_LINES = 8         # after a line that matched
 DEFINITION_LINES = 40     # after a definition of something the text names
 MAX_WORDS = 12
-INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md")
 # Words of a question rather than of its subject. On their own they find nothing, so "what is this project?" stays general.
 _ASKING = {"what", "which", "where", "does", "did", "why", "explain", "tell", "project", "projects", "repo", "repository", "application",
            "currently", "happen", "happens", "describe", "there", "here", "some", "more", "like", "know", "find", "look", "could", "would"}
@@ -178,7 +177,7 @@ def _excerpt(text: str, wanted: list[int], room: int, whole: set[int] = frozense
 def _instructions(root: Path, chosen: list[str]) -> list[str]:
     """Instruction files in the folders above the chosen files: the nearest applies most. The project's own comes from the caller."""
     above = dict.fromkeys(str(parent) for path in chosen for parent in Path(path).parents if str(parent) != ".")
-    return [f"{folder}/{name}" for folder in above for name in INSTRUCTIONS if (root / folder / name).is_file()][:2]
+    return [f"{folder}/{name}" for folder in above for name in project_instructions.NAMES if (root / folder / name).is_file()][:2]
 
 
 def _users(root: Path, path: str) -> list[str]:

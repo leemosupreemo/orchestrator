@@ -823,12 +823,12 @@ _PROMPT_SCOPE_NOTE = (
 
 _CTX_BLOCK_RE = re.compile(r"<!--\s*ctx:begin\s+([^>]+?)\s*-->\n?(.*?)\n?<!--\s*ctx:end\s*-->", re.DOTALL)
 _ROLE_KEEP_ORDER: dict[str, tuple[str, ...]] = {
-    "planner": ("product_requirements", "architecture", "reuse_candidates", "module_boundaries", "design_system", "peer_lanes"),
-    "verifier": ("architecture", "module_boundaries", "product_requirements", "test_cases", "design_system"),
-    "builder": ("reuse_candidates", "test_cases", "module_boundaries", "design_system", "iteration_ledger", "architecture", "peer_lanes"),
-    "debugger": ("iteration_ledger", "test_cases", "module_boundaries", "architecture", "reuse_candidates", "product_requirements"),
-    "reviewer": ("test_cases", "architecture", "module_boundaries", "product_requirements", "design_system"),
-    "architect": ("architecture", "product_requirements", "module_boundaries", "peer_lanes"),
+    "planner": ("instructions", "product_requirements", "architecture", "reuse_candidates", "module_boundaries", "design_system", "peer_lanes"),
+    "verifier": ("instructions", "architecture", "module_boundaries", "product_requirements", "test_cases", "design_system"),
+    "builder": ("instructions", "reuse_candidates", "test_cases", "module_boundaries", "design_system", "iteration_ledger", "architecture", "peer_lanes"),
+    "debugger": ("instructions", "iteration_ledger", "test_cases", "module_boundaries", "architecture", "reuse_candidates", "product_requirements"),
+    "reviewer": ("instructions", "test_cases", "architecture", "module_boundaries", "product_requirements", "design_system"),
+    "architect": ("instructions", "architecture", "product_requirements", "module_boundaries", "peer_lanes"),
 }
 
 
@@ -1166,6 +1166,24 @@ def _looked_up(model: Any, role: str | None, prompt: str, cwd: Path | None, budg
     return project_lookup.prompt_block(found), [f"Read {e['path']} lines {e['lines']}" for e in found.evidence]
 
 
+def _instructions(role: str | None, prompt: str, cwd: Path | None, job_id: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """The project's and the person's instructions for this call (project_instructions), as a prompt section, and which they were.
+    The same whichever model answers. Nothing for a call that isn't work on the project: a question, or one made elsewhere."""
+    from orchestrator import project_instructions
+    if role is None or not (job_id or role in (ModelRole.PLANNER, ModelRole.BUILDER, ModelRole.DEBUGGER)) or Path(cwd or ROOT).resolve() != ROOT.resolve():
+        return "", []
+    try:
+        job = _job_record(job_id, cwd)
+        found = project_instructions.effective(ROOT, files=project_instructions.work_files(job, prompt), about=prompt[-20_000:], job=job)
+    except Exception as exc:
+        print(f"        [warning] Couldn't read the project's instructions: {exc}", flush=True)
+        return "", []
+    from orchestrator import run_events
+    run_events.emit("instructions", role=role, job=job_id, sources=[f"{s.path}@{s.sha}" for s in found.sources],
+                    left_out=[f"{s.path}: {name}" for s in found.sources for name in s.left_out], elsewhere=found.elsewhere, notes=found.notes)
+    return project_instructions.prompt_block(found), [s.record() for s in found.sources]
+
+
 def _ready_ids() -> list[str]:
     try:
         from orchestrator.project_setup import models_ready_here
@@ -1411,6 +1429,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
     edits_files = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
     independent_review = role == ModelRole.VERIFIER
     handoff = build_handoff([], cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review) if job_id else ""
+    instructions, instruction_sources = _instructions(role, prompt, cwd, job_id) if prompt != PROBE else ("", [])
     failed_auth_clis: set[str] = set()
     retested_sign_ins: set[str] = set()
     attempted_updates: set[str] = set()
@@ -1471,7 +1490,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review)
             supplied, read_for_it = ("", []) if not job_id else _looked_up(
                 current_meta, role, prompt, cwd, (model_context_budget_chars(current_model, role=role).get("budget_chars") or 40_000) - len(prompt))
-            supplied += permissions.build_note(role, Path(cwd or ROOT))
+            supplied = instructions + supplied + permissions.build_note(role, Path(cwd or ROOT))
             capture.inspected.extend(read_for_it)  # Orchestrator read these itself: evidence like a tool's own reads
             attempt_prompt, ctx_stats = budget_prompt_context(
                 prompt + supplied, handoff, cwd, role,
@@ -1497,6 +1516,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     continue
                 raise last_error
             spent["context_chars"] = ctx_stats.get("chars_by_category", {})
+            if instruction_sources:  # what this attempt was told, or that its window had no room for it
+                spent["instructions"] = [] if "instructions" in ctx_stats["omitted"] else instruction_sources
             raw_output = call(attempt_prompt, cwd, role=role, session_id=session_id, images=images, on_chunk=_capture_chunk if (on_chunk or job_id) else None, **protection, **({"web": True} if web else {}), **({"raw": True} if raw else {}))
             full_reply = getattr(_usage, "reply", None) or raw_output
             

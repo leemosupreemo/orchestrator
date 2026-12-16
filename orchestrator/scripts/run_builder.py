@@ -373,7 +373,6 @@ Screenshot capture is evidence, separate from whether the optional AI review is 
 <!-- ctx:begin priority=supplementary category=project_docs source=builder_docs -->
 ### PROJECT DOCS ###
 Grounding docs to inspect first:
-- AGENTS.md
 - docs/architecture.md
 - docs/coding-standards.md
 - docs/build-test-commands.md

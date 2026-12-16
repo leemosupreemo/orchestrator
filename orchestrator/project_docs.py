@@ -383,14 +383,14 @@ def _demote(text: str, by: int = 1) -> str:
 
 
 def context_block(root: Path, *, max_files: int = 12, per_file_chars: int = 2000, max_total_chars: int = 12000) -> str:
-    """Bounded project documentation context (README, agent notes, docs/**/*.md) for planning larger jobs."""
+    """Bounded project documentation context (README, docs/**/*.md) for planning larger jobs."""
     from orchestrator import prd
     parts: list[str] = []
     used = 0
-    first = ("AGENTS.md", "README.md", "docs/index.md", "docs/architecture.md")  # the notes and the map, before the budget runs out
+    first = ("README.md", "docs/index.md", "docs/architecture.md")  # the notes and the map, before the budget runs out
     for entry in sorted(project_files(root), key=lambda e: first.index(e["path"]) if e["path"] in first else len(first)):
         rel = entry["path"]
-        if rel == prd.PATH:
+        if rel == prd.PATH or rel in AI_TOOL_NOTES:  # every call gets the instructions by themselves (project_instructions)
             continue
         try:
             raw = read_project_file(root, rel).strip()

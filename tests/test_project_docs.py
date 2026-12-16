@@ -160,7 +160,7 @@ class ContextRetrievalTests(unittest.TestCase):
             (root / "docs" / "index.md").write_text("# Map\n" + "m" * 3000 + "\n## Recovery\n\n## Security\n")
             (root / "AGENTS.md").write_text("Rules")
             block = project_docs.context_block(root)
-        self.assertLess(block.index("### AGENTS.md"), block.index("### docs/index.md"))
+        self.assertNotIn("### AGENTS.md", block)  # every call gets the instructions by themselves (project_instructions)
         self.assertLess(block.index("### docs/index.md"), block.index("### docs/a-first-alphabetically.md"))
         self.assertIn("Sections: Recovery · Security", block)
 
