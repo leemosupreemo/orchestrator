@@ -51,12 +51,13 @@ class FreeModelsFlowTests(unittest.TestCase):
 
     def test_free_models_prioritize_reasoning_for_planner(self):
         free_models = [m.id for m in model_registry.get_free_models()]
-        self.assertIn("copilot", free_models)
+        self.assertNotIn("copilot", free_models)
         # As if every tool were installed and signed in, so the ranking doesn't depend on this computer.
         with patch("model_router.model_usable", return_value=True):
             planners = get_prioritized_models(role=ModelRole.PLANNER, allowed_models=free_models)
-        # Copilot has REASONING, CODING, and SPEED capabilities and tier HIGH
-        self.assertIn("copilot", planners[:3])
+            stronger = get_prioritized_models(role=ModelRole.PLANNER, allowed_models=["opencode/big-pickle", "copilot"])
+        self.assertTrue(planners)
+        self.assertEqual(stronger[0], "copilot")  # it can reason; the other can't
 
     def test_free_verifier_models_are_prioritized(self):
         free_models = [m.id for m in model_registry.get_free_models()]

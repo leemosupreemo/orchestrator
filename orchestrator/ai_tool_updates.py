@@ -12,13 +12,14 @@ from orchestrator import ai_providers
 BREW_PACKAGES = {
     "opencode": ("opencode", False), "claude": ("claude-code", True),
     "codex": ("codex", True), "gemini": ("gemini-cli", False),
-    "ollama": ("ollama", False),
+    "ollama": ("ollama", False), "copilot": ("copilot-cli", True),
 }
 NPM_PACKAGES = {
     "opencode": "opencode-ai", "claude": "@anthropic-ai/claude-code",
     "codex": "@openai/codex", "gemini": "@google/gemini-cli",
+    "copilot": "@github/copilot",
 }
-NATIVE_UPDATERS = {"opencode": "upgrade", "claude": "update", "agy": "update", "pool": "update", "hermes": "update"}
+NATIVE_UPDATERS = {"opencode": "upgrade", "claude": "update", "agy": "update", "pool": "update", "hermes": "update", "copilot": "update"}
 
 
 def version_error(message: str) -> bool:
@@ -34,8 +35,6 @@ def version_error(message: str) -> bool:
 def update_command(cli: str, executable: str) -> list[str] | None:
     path = Path(executable)
     parts = path.parts
-    if cli == "gh":
-        return [executable, "extension", "upgrade", "gh-copilot"]
     if "Cellar" in parts or "Caskroom" in parts:
         package = BREW_PACKAGES.get(cli)
         if package:

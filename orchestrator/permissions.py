@@ -47,6 +47,11 @@ TEXT_ONLY = ("ollama run ", "ollama_generate.py")
 _CODEX_AUTO = (" --approve-for-me", " --full-auto")
 
 
+# Tools that hand their work to a service of their own, started outside the boundary, with no way to turn that off. What the
+# service writes isn't stopped (seen with Hermes 0.22: a reviewer's call changed the project and the home folder).
+_OUTSIDE = {"hermes"}
+
+
 class Unenforceable(RuntimeError):
     """This AI tool can't be held to the job's permissions on this computer. Another one may be."""
 
@@ -97,6 +102,10 @@ def boundary(op: str, workspace: Path, protect: list[Path] | None = None, report
         rules.deny_after += [g / name for g in git for name in ("hooks", "config", "config.worktree")]
     else:
         rules.deny_after += [workspace, *git]
+    # Not a missing `.orchestrator`: an empty one would make this folder look like a project.
+    rules.reserved += [home / name for name in _HOME_PROTECTED if "/" in name]
+    if op == BUILD:
+        rules.reserved += [workspace / ".worktrees", *(g / name for g in git for name in ("hooks", "config.worktree"))]
     rules.deny_after += [Path(p) for p in protect or []]
     rules.files += (reports or []) if op == BUILD else []
     rules.unreadable += [state / name for name in _STATE_SECRETS] + [r / name for r in runtimes for name in _RUNTIME_SECRETS]
@@ -158,6 +167,8 @@ def enforce(command: str, role: str | None, workspace: Path, protect: list[Path]
     if any(name in command for name in TEXT_ONLY):
         return command  # it answers in text: no tools, nothing to hold back
     op = operation(role)
+    if (program := _program(command)) in _OUTSIDE:
+        raise Unenforceable(f"{program.capitalize()} does its work in a background service that can't be kept inside the project. Nothing was started.")
     if not job_scope.sandbox_tool():
         if private:
             raise Unenforceable(f"The project's keys can't be kept from an AI tool on this computer. {job_scope.SANDBOX_HELP}")
@@ -169,7 +180,7 @@ def enforce(command: str, role: str | None, workspace: Path, protect: list[Path]
 
 def enforceable(program: str, role: str | None) -> bool:
     """Whether `program` can be held to `role`'s permissions on this computer, for choosing a model before starting one."""
-    return bool(job_scope.sandbox_tool()) or program in ("claude", "codex", "ollama")
+    return program not in _OUTSIDE and (bool(job_scope.sandbox_tool()) or program in ("claude", "codex", "ollama"))
 
 
 def environment(env: dict[str, str]) -> dict[str, str]:

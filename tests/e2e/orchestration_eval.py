@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from orchestrator import execution_measures, experience_loop, model_attempts
+from orchestrator import design_system, execution_measures, experience_loop, model_attempts
 from tests.e2e.quality_benchmark import MODEL, BenchmarkProject
 
 BASELINE = Path(__file__).with_name("orchestration_baseline.json")
@@ -36,6 +36,7 @@ SCENARIOS = {
     "model_fallback": {"request": BONUS, "behaviour": "first_model_gone", "files": SCORING},
     "missing_reference": {"request": BONUS, "behaviour": "needs_reference", "files": set(), "ends": "needs_person"},
     "recovery": {"request": BONUS, "behaviour": "prose_first,builder_stops_early", "files": SCORING},
+    "corrected": {"request": BONUS, "behaviour": "two_tasks,break_integration,fix_works", "files": SCORING | {"README.md", "tests/test_docs.py"}},
     "failed_verification": {"request": BONUS, "behaviour": "two_tasks,break_integration", "files": SCORING | {"README.md", "tests/test_docs.py"}, "ends": "needs_person"},
 }
 COMPARE = """from wordgame.scoring import score
@@ -56,7 +57,8 @@ class SmokeTests(unittest.TestCase):
 """
 PAGE = "<!doctype html>\n<title>Word Duel</title>\n<main>\n  <h1>Word Duel</h1>\n</main>\n"
 PLACEHOLDER = "import unittest  # tests go here\n"   # a plan may only name files the project has
-TEST_LIBRARY = "docs/test-cases/"   # where Orchestrator itself keeps a bug's regression case
+# What Orchestrator itself adds on purpose: a bug's regression case, and the design standard a project's first UI job starts
+OWN_FILES = ("docs/test-cases/", design_system.CANONICAL_PATH)
 TOKEN_SLACK = 0.05   # prompts name temporary folders and dates, so their length moves a little between runs
 # for each measure: whether more is better, and how much it may move before it counts
 JUDGED = {"as_expected": (True, 0), "verified": (True, 0), "first_pass": (True, 0), "interventions": (False, 0), "corrections": (False, 0),
@@ -105,7 +107,7 @@ def run(name: str) -> dict:
                 "first_pass": shown["verified"] and corrections == 0,
                 # a stop nobody should have been needed for counts like an answer the person gave
                 "interventions": execution_measures.person_interventions(job) + (shown["result"] == "needs_person"),
-                "corrections": corrections, "unneeded_files": sorted(f for f in changed - asked["files"] if not f.startswith(TEST_LIBRARY)), "model_calls": len(project.llm_calls()),
+                "corrections": corrections, "unneeded_files": sorted(f for f in changed - asked["files"] if not f.startswith(OWN_FILES)), "model_calls": len(project.llm_calls()),
                 "avoidable_attempts": spent["avoidable"], "tokens": sum(spent["tokens_by_job"].values()), "recurring_problems": lessons["problems_that_came_back"],
                 "seconds": seconds, "stopped_on": (shown.get("state") or {}).get("label") if not shown["verified"] else None}
     finally:

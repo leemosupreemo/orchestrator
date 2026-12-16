@@ -171,6 +171,13 @@ For project instructions, workflows, the command line for other programs, and le
 python3 -m unittest tests.test_project_instructions tests.test_workflows tests.test_automation tests.test_project_learning tests.test_guidance_api tests.test_orchestration_eval
 ```
 
+After a change to `job_scope.py` or `permissions.py`, also run the boundary's tests on Linux, in a container that has git and bubblewrap and
+isn't running as root (`docker run --security-opt seccomp=unconfined …`, which lets bubblewrap work inside it):
+
+```bash
+python3 -m unittest tests.test_permissions tests.test_job_scope
+```
+
 To judge a change to prompts, routing, checks or recovery, run the [evaluation](orchestration-evaluation.md).
 
 For grounded discovery (current tool observations, stale-evidence invalidation, caller and reuse checks, proportional scans), run:

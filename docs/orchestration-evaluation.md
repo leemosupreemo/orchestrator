@@ -21,7 +21,8 @@ It exits 1 when a measure got worse in any scenario and lists which. Save a new 
 | `model_fallback` | The first model chosen is no longer offered | Verified by another |
 | `missing_reference` | The plan needs a folder only the person has | Stopped, before anything is built |
 | `recovery` | The planner answers in prose, and a builder stops early | Verified without a person |
-| `failed_verification` | Each task passes, the whole doesn't | Not verified |
+| `corrected` | Each task passes, the whole doesn't, and the fix is right | Verified after one correction |
+| `failed_verification` | The same, and the fix is wrong | Not verified |
 
 Measured for each: whether it ended as it should, verified, verified without a correction, interventions (the person's answers and
 approvals, and a stop), corrections, files changed that the work didn't need, model calls, avoidable attempts, and tokens (estimated

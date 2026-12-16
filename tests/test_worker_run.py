@@ -950,6 +950,15 @@ class WorkerRunTests(unittest.TestCase):
             self.assertEqual([e['jobs'] for e in worked], [['job-1']])
             return [e for e in lessons if e not in worked]
 
+    def test_a_task_finished_in_an_earlier_run_is_not_built_again(self):
+        fields = {**self.verified_job_fields(), 'type': 'feature-plan', 'approved': True, 'completed_task_indices': [], 'task_commits': {'0': 'abc123'},
+                  'plan': {'tasks': [{'title': 'Toggle', 'requirement_ids': ['FR-1'], 'likely_files': ['app.py']}]}}
+        with self.pipeline(fields) as (path, calls), patch.object(worker, 'trigger_followup_iteration'), \
+             patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='abc123\n', stderr='')):
+            worker.execute_job(path)
+            calls['run_builder'].assert_not_called()
+            self.assertEqual(worker.read_json(path)['completed_task_indices'], [0])
+
     def test_completing_verified_marks_the_lessons_the_job_recorded_as_recovered_and_no_others(self):
         from orchestrator import experience_loop
 

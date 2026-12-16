@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,6 +129,40 @@ class JobRecoveryScopeCompletionTests(unittest.TestCase):
         self.assertEqual(report["completed_tasks"], [0, 1])
         self.assertEqual(report["remaining_tasks"], [])
         self.assertEqual(job["completed_task_indices"], [0, 1])
+
+    def _finished_elsewhere(self, root: Path) -> dict:
+        """A job whose only task is committed, reviewed and met, but isn't in its list of finished tasks."""
+        run = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,  # noqa: E731
+                                        capture_output=True, text=True).stdout.strip()
+        run("init", "-q")
+        (root / "a.py").write_text("a")
+        run("add", "-A")
+        run("commit", "-qm", "task")
+        head = run("rev-parse", "HEAD")
+        return {"job_id": "j", "completed_task_indices": [], "task_commits": {"0": head},
+                "plan": {"tasks": [{"title": "A", "requirement_ids": ["FR-1"]}]},
+                "outcome_verification": [{"id": "FR-1", "status": "met", "reviewed_commit": head}],
+                "review_outcome": {"reviewed_commit": head, "needs_changes": False}}
+
+    def test_work_is_reused_only_for_the_code_that_was_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = self._finished_elsewhere(root)
+            done = lambda **change: job_reconcile.reconcile({**job, **change}, root=root)["completed_tasks"]  # noqa: E731
+            self.assertEqual(done(), [0])
+            self.assertEqual(done(review_outcome={}), [])                                                  # never reviewed
+            self.assertEqual(done(outcome_verification=[{"id": "FR-1", "status": "met"}]), [])             # evidence for no known code
+            self.assertEqual(done(task_commits={"0": "0" * 40}), [])                                       # its commit isn't here
+            self.assertEqual(done(review_outcome={**job["review_outcome"], "criteria": "older"}), [])      # judged by other criteria
+            (root / "a.py").write_text("b")
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "more"], check=True)
+            self.assertEqual(done(), [])                                                                   # the code moved on
+
+    def test_a_task_added_for_a_requirement_already_met_is_still_done(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = self._finished_elsewhere(Path(tmp))
+            job["plan"]["tasks"].append({"title": "Change it again", "requirement_ids": ["FR-1"]})
+            self.assertEqual(job_reconcile.reconcile(job, root=Path(tmp))["remaining_tasks"], [1])
 
     def test_05_dependency_exists_on_another_eligible_computer_discovered_and_cached(self):
         with tempfile.TemporaryDirectory() as tmp:

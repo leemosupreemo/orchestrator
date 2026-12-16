@@ -57,7 +57,7 @@ PRESETS = {
     "hard-bug": {"planner": "gemini", "builder": "claude-opus-4-7", "reviewer": "gemini"},
     "architecture": {"planner": "claude-opus-4-7", "builder": "claude-opus-4-7", "reviewer": "gemini"},
     "fast": {"planner": "gemini-3-flash-preview", "builder": "codex", "reviewer": "gemini-3.1-flash-lite-preview"},
-    "free": {"planner": "copilot", "builder": "qwen2.5-coder", "reviewer": "deepseek"},
+    "free": {"planner": "opencode/big-pickle", "builder": "qwen2.5-coder", "reviewer": "deepseek"},
 }
 
 BRANCH_MODE_CHOICES = ["new", "current", "manual"]

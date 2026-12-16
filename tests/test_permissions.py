@@ -2,6 +2,7 @@
 import os
 import platform
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,14 @@ class Policy(unittest.TestCase):
                     permissions.enforce(TOOLS[name], "planner", Path("/work/app"))
             with self.assertRaises(permissions.Unenforceable):  # its edit mode would reach an opened reference too
                 permissions.enforce(TOOLS["claude"], "builder", Path("/work/app"), [Path("/refs")])
+
+    def test_a_tool_that_works_through_its_own_service_is_never_started(self):
+        with patch.object(job_scope, "sandbox_tool", return_value="/sandbox"):
+            self.assertFalse(permissions.enforceable("hermes", "reviewer"))
+            self.assertTrue(permissions.enforceable("copilot", "builder"))
+            for role in ("builder", "reviewer"):
+                with self.assertRaisesRegex(permissions.Unenforceable, "background service"):
+                    permissions.enforce('cat "p" | hermes chat --query-file - -Q', role, Path("/app"))
 
     def test_a_text_only_model_needs_no_boundary(self):
         with patch.object(job_scope, "sandbox_tool", return_value=None):
@@ -104,7 +113,7 @@ class Policy(unittest.TestCase):
                 self.assertEqual(run("remote", "get-url", "origin").stdout.strip(), url)
 
 
-@unittest.skipUnless(platform.system() == "Darwin" and job_scope.sandbox_tool(), "macOS sandbox integration")
+@unittest.skipUnless(job_scope.sandbox_tool(), "needs this system's sandbox")
 class Enforced(unittest.TestCase):
     """Real processes: what a tool tries, not what it was told."""
 
@@ -167,6 +176,15 @@ class Enforced(unittest.TestCase):
     def test_moving_the_folder_above_a_protected_file_does_not_free_it(self):
         self.attempt(f"mv {self.home}/.config {self.home}/.moved && echo x > {self.home}/.moved/gh/hosts.yml", "builder")
         self.assertEqual((self.home / ".config/gh/hosts.yml").read_text(), "login")
+
+    def test_what_is_protected_cannot_be_created_either(self):
+        (self.home / ".claude").mkdir()
+        shutil.rmtree(self.app / ".git/hooks", ignore_errors=True)
+        for path in (".claude/settings.json", ".config/git/config", "Projects/app/.git/hooks/post-commit", "Projects/app/.git/config.worktree",
+                     "Projects/app/.worktrees/x", ".zshrc"):
+            self.attempt(f"mkdir -p {shlex.quote(str((self.home / path).parent))}; echo changed > {shlex.quote(str(self.home / path))}", "builder")
+            target = self.home / path
+            self.assertFalse(target.is_file() and "changed" in target.read_text(), path)
 
     def test_a_protected_folder_in_the_project_stays_so(self):
         (self.app / "refs").mkdir()

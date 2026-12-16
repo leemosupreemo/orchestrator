@@ -62,6 +62,8 @@ fallback and parallel task:
   tools aren't started: another allowed model is used, or the job says what to install.
 - **YOLO and a tool's auto-approve switch don't change any of this.** They decide who answers a question.
 - **Publishing is Orchestrator's step.** `git push` to a network address from inside an agent's call fails.
+- **Hermes is never started.** It hands its work to a background service of its own, outside the boundary, and has no switch for
+  that. Another allowed model does the work.
 - Text-only models (Ollama) have no tools, so there is nothing to confine.
 - The Gemini command line is also given a read-only tool list outside building.
 - Design and Tests jobs also keep the project read-only while building, and stop without a sandbox.
@@ -73,6 +75,8 @@ What this doesn't cover:
 - MCP servers are set up in each AI tool's own settings. One that runs as a separate service works outside the boundary.
 - Tools' own folders stay writable, because they don't run otherwise. That includes some of their settings.
 - **Builds and tests that Orchestrator runs use your project's code with your user's permissions, unsandboxed.**
+- On Linux, a project folder or worktree without an `.orchestrator` folder could be given one by a builder. Other protected paths that
+  aren't there yet are created empty first, so they can't be, and files can't be moved straight out of a folder that holds a protected one.
 - A command that starts its own macOS sandbox fails inside an agent's call. Swift's build tools do;
   builders on Swift projects are told which flags to add (`permissions.build_note`). Orchestrator's own builds aren't affected.
 

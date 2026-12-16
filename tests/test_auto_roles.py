@@ -122,14 +122,16 @@ class AutoRoleAssignmentTests(RoleTestCase):
 
 
 class CopilotAvailabilityTests(unittest.TestCase):
-    def test_copilot_needs_its_gh_extension_not_just_gh(self):
+    def test_copilot_is_used_only_once_it_is_turned_on(self):
         import os, tempfile
-        data = Path(tempfile.mkdtemp())
+        root = Path(tempfile.mkdtemp())
+        settings = root / ".orchestrator/config/settings.json"
+        settings.parent.mkdir(parents=True)
         copilot = model_registry.get_model("copilot")
-        with patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}), patch.object(model_registry.shutil, "which", return_value="/usr/bin/gh"):
-            self.assertFalse(model_registry.model_usable(copilot))
-            (data / "gh" / "extensions" / "gh-copilot").mkdir(parents=True)
-            self.assertTrue(model_registry.model_usable(copilot))
+        with patch.dict(os.environ, {"ORCHESTRATOR_PROJECT_ROOT": str(root)}), patch.object(model_registry.Path, "home", return_value=root / "nobody"):
+            for text, usable in (("{}", False), ("not json", False), ('{"use_copilot": "yes"}', False), ('{"use_copilot": true}', True)):
+                settings.write_text(text)
+                self.assertEqual(model_registry.model_usable(copilot), usable, text)
 
 
 class SettingsReachJobsTests(unittest.TestCase):

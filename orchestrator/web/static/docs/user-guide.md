@@ -361,6 +361,9 @@ Practical options:
 
 Do not commit secrets.
 
+**GitHub Copilot** is off until you turn it on, because it uses your Copilot plan's requests: install its command line, sign in with
+`copilot login`, and set `"use_copilot": true` in the project's `.orchestrator/config/settings.json`. It never counts as free AI.
+
 ## Configure Workers
 
 Local worker config is generated automatically in `.orchestrator/config/machines.json`.

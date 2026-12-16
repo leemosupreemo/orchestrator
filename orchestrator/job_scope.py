@@ -29,7 +29,8 @@ def sandbox_tool() -> str | None:
 class Boundary:
     """Where a confined process may write. Everything is refused, then each list applies in this order, later ones winning:
     temporary folders, the home folder's hidden folders and `caches`; `deny`; `allow`; `deny_after`; `files`, single files
-    (with the temporary names a tool saves them through). `unreadable` files can't be read either."""
+    (with the temporary names a tool saves them through). `unreadable` files can't be read either. `reserved` paths are among the
+    refused ones and may not be there yet: they can't be created either."""
     home: Path
     caches: list[Path] = field(default_factory=list)
     deny: list[Path] = field(default_factory=list)
@@ -37,6 +38,7 @@ class Boundary:
     deny_after: list[Path] = field(default_factory=list)
     files: list[Path] = field(default_factory=list)
     unreadable: list[Path] = field(default_factory=list)
+    reserved: list[Path] = field(default_factory=list)
 
 
 def _real(paths: list[Path]) -> list[str]:
@@ -57,6 +59,31 @@ def _deny(paths: list[str]) -> str:
     return " ".join(f"(deny file-write* (subpath {json.dumps(p)}))" for p in paths)
 
 
+_EMPTY_FILES = {".json": "{}\n", ".toml": "", ".worktree": ""}  # what an absent settings file says; any other reserved path is a folder
+
+
+def _reserve(paths: list[Path]) -> None:
+    """bubblewrap mounts over a path, so one that isn't there could be created. Put an empty one there where its folder exists."""
+    for path in paths:
+        if path.parent.is_dir() and not os.path.lexists(path):
+            try:
+                if path.suffix in _EMPTY_FILES:
+                    path.write_text(_EMPTY_FILES[path.suffix], encoding="utf-8")
+                else:
+                    path.mkdir(mode=0o700)
+            except OSError as exc:
+                if not path.exists():
+                    raise RuntimeError(f"{path} can't be kept from being changed here: {exc}") from exc
+
+
+def _mounted_parents(paths: list[str], within: list[str]) -> list[str]:
+    """The folders between the writable folders `within` and `paths`, outermost first. Mounted on themselves they can't be renamed,
+    which would take a protected path out of the rules (`_pinned`, for bubblewrap)."""
+    found = {str(parent) for path in paths for parent in Path(path).parents
+             if any(Path(root) in parent.parents for root in within) and parent.is_dir()}
+    return sorted(found, key=lambda p: (len(Path(p).parts), p))
+
+
 def confine(command: str, rules: Boundary) -> str:
     """`command`, with it and everything it starts held to `rules`. Raises when this computer can't enforce them."""
     tool, home = sandbox_tool(), str(rules.home)
@@ -75,10 +102,14 @@ def confine(command: str, rules: Boundary) -> str:
         ])
         return shlex.join([tool, "-p", profile, "/bin/sh", "-c", command])
     if tool:
+        _reserve(rules.reserved)
         hidden = sorted(str(p) for p in rules.home.glob(".*") if p.is_dir() and not p.is_symlink())
+        open_to = [*_temporary(), *_real(rules.caches), *hidden]
+        inside = _mounted_parents(after, allow)  # mounted after `allow`, so only where `allow` already applies
+        above = [p for p in _mounted_parents(deny + after, open_to) if p not in inside]
         args = [tool, "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
-        for flag, paths in (("--bind", [*_temporary(), *_real(rules.caches), *hidden]), ("--ro-bind", deny),
-                            ("--bind", allow), ("--ro-bind", after)):
+        for flag, paths in (("--bind", [*open_to, *above]), ("--ro-bind", deny),
+                            ("--bind", [*allow, *inside]), ("--ro-bind", after)):
             for path in paths:
                 if os.path.exists(path):  # nothing can be mounted over a path that isn't there
                     args += [flag, path, path]
@@ -101,6 +132,8 @@ def protect_command(command: str, roots: list[Path]) -> str:
         return shlex.join([tool, "-p", f"(version 1) (allow default) {_deny(paths)} {_pinned(paths)}", "/bin/sh", "-c", command])
     if tool:
         args = [tool, "--die-with-parent", "--bind", "/", "/"]
+        for path in _mounted_parents(paths, ["/"]):
+            args += ["--bind", path, path]
         for path in paths:
             args += ["--ro-bind", path, path]
         return shlex.join([*args, "--", "/bin/sh", "-c", command])

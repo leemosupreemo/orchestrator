@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from orchestrator import acceptance, test_commands, verification_status  # noqa: E402
+from orchestrator import acceptance, job_problem, test_commands, verification_status  # noqa: E402
 from orchestrator.project_config import load_project_config  # noqa: E402
 from tests.e2e.harness import DummyProject  # noqa: E402
 from tests.e2e.test_pipeline_offline import FREE, action, plan_job  # noqa: E402
@@ -236,10 +236,28 @@ class MultiTaskFeatureTests(unittest.TestCase):
         self.assertIn("the tasks passed one by one but not together", output)
         self.assertNotEqual(job["status"], "review-needed")
         self.assertFalse([c for c in project.llm_calls() if c["role"] == "reviewer"], "a failing whole is never sent to review")
+        self.assertEqual(job["status"], "debugging", "the fix was made and the whole still fails")
+        self.assertIn("eight or more", (project.root / "README.md").read_text())
         head = project.git("rev-parse", job["branch"])
         config = load_project_config(project.root)
         self.assertTrue(acceptance.missing_completion_evidence(job, head=head, config=config), "the gate refuses it")
-        self.assertNotEqual(verification_status.summarize(job, root=project.root, head=head, config=config)["state"], "verified")
+        self.assertNotEqual((verification_status.summarize(job, root=project.root, head=head, config=config) or {}).get("state"), "verified")
+
+
+class FixingTheWholeTests(MultiTaskFeatureTests):
+    """When the tasks pass one by one but not together, the fix is made on the whole job: no task is left to make it in."""
+    test_both_tasks_are_built_the_whole_is_verified_and_the_job_completes = None
+    test_tasks_that_each_pass_do_not_make_a_whole_that_fails_complete = None
+
+    def test_the_fix_is_written_checked_as_a_whole_and_the_job_completes(self):
+        project, run = self.build("two_tasks,break_integration,fix_works")
+        job = project.job()
+        self.assertTrue(job_problem.last_fix_passed(job), (run.stdout + run.stderr)[-3000:])
+        self.assertIn(job["final_verification"]["result"], ("passed", "reused"))
+        self.assertEqual(sum("### DEBUG CONTEXT" in c["prompt"] for c in project.llm_calls()), 1, "one fix, for the whole")
+        self.assertIn("seven or more", project.git("show", f"{job['branch']}:README.md"), "the fix is committed")
+        self.assertEqual(verification_status.summarize(job, root=project.root, head=project.git("rev-parse", job["branch"]),
+                                                       config=load_project_config(project.root))["state"], "verified")
 
 
 class InvariantRetrievalWorkflowTests(unittest.TestCase):

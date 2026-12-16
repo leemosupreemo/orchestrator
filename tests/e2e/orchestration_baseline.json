@@ -1,13 +1,13 @@
 {
   "summary": {
-    "scenarios": 8,
-    "ended_as_expected": 8,
-    "verified": 6,
+    "scenarios": 9,
+    "ended_as_expected": 9,
+    "verified": 7,
     "first_pass_verified": 6,
-    "interventions_per_job": 0.25,
-    "tokens_per_verified": 28455.0,
-    "seconds_to_verified": 16.77,
-    "unneeded_files": 1,
+    "interventions_per_job": 0.22,
+    "tokens_per_verified": 30173.43,
+    "seconds_to_verified": 17.26,
+    "unneeded_files": 0,
     "recurring_problems": 0
   },
   "scenarios": {
@@ -38,7 +38,7 @@
       "avoidable_attempts": 0,
       "tokens": 23913,
       "recurring_problems": 0,
-      "seconds": 16.3,
+      "seconds": 16.4,
       "stopped_on": null
     },
     "ui_change": {
@@ -48,14 +48,12 @@
       "first_pass": true,
       "interventions": 0,
       "corrections": 0,
-      "unneeded_files": [
-        "docs/design-system.md"
-      ],
+      "unneeded_files": [],
       "model_calls": 5,
       "avoidable_attempts": 0,
       "tokens": 28553,
       "recurring_problems": 0,
-      "seconds": 16.3,
+      "seconds": 16.4,
       "stopped_on": null
     },
     "multi_task": {
@@ -70,7 +68,7 @@
       "avoidable_attempts": 0,
       "tokens": 29885,
       "recurring_problems": 0,
-      "seconds": 18.5,
+      "seconds": 18.3,
       "stopped_on": null
     },
     "model_fallback": {
@@ -85,7 +83,7 @@
       "avoidable_attempts": 1,
       "tokens": 32718,
       "recurring_problems": 0,
-      "seconds": 16.6,
+      "seconds": 16.5,
       "stopped_on": null
     },
     "missing_reference": {
@@ -100,7 +98,7 @@
       "avoidable_attempts": 0,
       "tokens": 14290,
       "recurring_problems": 0,
-      "seconds": 14.2,
+      "seconds": 14.3,
       "stopped_on": "Stopped"
     },
     "recovery": {
@@ -115,7 +113,22 @@
       "avoidable_attempts": 0,
       "tokens": 37501,
       "recurring_problems": 0,
-      "seconds": 16.5,
+      "seconds": 16.4,
+      "stopped_on": null
+    },
+    "corrected": {
+      "ends": "ok",
+      "as_expected": true,
+      "verified": true,
+      "first_pass": false,
+      "interventions": 0,
+      "corrections": 1,
+      "unneeded_files": [],
+      "model_calls": 7,
+      "avoidable_attempts": 0,
+      "tokens": 40484,
+      "recurring_problems": 0,
+      "seconds": 20.4,
       "stopped_on": null
     },
     "failed_verification": {
@@ -124,14 +137,14 @@
       "verified": false,
       "first_pass": false,
       "interventions": 1,
-      "corrections": 0,
+      "corrections": 1,
       "unneeded_files": [],
-      "model_calls": 26,
+      "model_calls": 6,
       "avoidable_attempts": 0,
-      "tokens": 117351,
+      "tokens": 33854,
       "recurring_problems": 0,
-      "seconds": 20.4,
-      "stopped_on": "Verification incomplete"
+      "seconds": 18.4,
+      "stopped_on": "Tests failing"
     }
   }
 }

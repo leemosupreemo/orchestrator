@@ -25,7 +25,9 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   bug_fix        the request is a bug: wordgame.compare.heavier returns the lighter word. The builder writes the regression test,
                  runs it on the unfixed code (the result is kept in pre-fix-run.txt beside the state), then fixes heavier()
   break_integration  with two_tasks: the second task's own check passes, but its README states a different bonus threshold than the
-                 first task built, and its docs test (not part of its own check) catches it only in the project's whole test run
+                 first task built, and its docs test (not part of its own check) catches it only in the project's whole test run;
+                 the debugger finds the cause, but its fix is wrong
+  fix_works      with break_integration: the fix is right
   ui_change      the request is for the project's web page (web/index.html): the builder adds the bonus hint to it and a test that it's there
   first_model_gone  the first model asked is no longer offered, so another has to do the work
   needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it
@@ -311,6 +313,10 @@ def build(prompt: str = "") -> dict:
         return build_ui_change()
     if "parallel_tasks" in BEHAVIOUR:
         return build_parallel(prompt)
+    if "### DEBUG CONTEXT" in prompt and "break_integration" in BEHAVIOUR:
+        readme = Path("README.md")
+        readme.write_text(readme.read_text().replace("nine or more letters", "seven or more letters" if "fix_works" in BEHAVIOUR else "eight or more letters"))
+        return {"test_command": "python3 -m unittest discover -s tests", "summary": "Reworded the README.", "files_changed": ["README.md"]}
     if "Document the bonus" in prompt.split("Brief:")[-1][:600]:  # the two_tasks plan's second task, or a quick job asking for it
         readme = Path("README.md")
         readme.write_text(readme.read_text() + "\nWords of seven or more letters score a 10 point bonus.\n")
@@ -444,6 +450,10 @@ def main() -> int:
                                       start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             (STATE.parent / "lock-holder.pid").write_text(str(holder.pid))
         print("```json\n" + json.dumps(reply) + "\n```")
+    elif role == "other" and "break_integration" in BEHAVIOUR and "You are the debugging agent" in prompt:
+        print("```json\n" + json.dumps({"evidence": "README.md says nine or more letters", "hypothesis": "The README and the code disagree about the bonus",
+                                        "confidence": 0.8, "action": "patch", "files_changed": ["README.md"], "implementation_plan": "Reword the README.",
+                                        "expected_signal": "tests/test_docs.py passes", "stop_condition": "It still fails", "summary": "Reworded the README."}) + "\n```")
     elif role == "prd":
         print(prd_reply(prompt))
     elif role == "reviewer":
@@ -467,6 +477,8 @@ def main() -> int:
         evidence_ref = (test_diff_files[0] if test_diff_files else diff_files[0]) if diff_files else "diff and tests"
         if "bug_fix" in BEHAVIOUR:
             evidence_ref = "tests/test_heavier.py"
+        elif "tests/test_scoring.py" in test_diff_files:  # the docs' own test says nothing about scoring
+            evidence_ref = "tests/test_scoring.py"
         ac_lines = "".join(f"- [{cid}] {txt}: MET (verified in {evidence_ref})\n" for cid, txt in seen_acs.items())
         if not ac_lines:
             ac_lines = f"- Brief requirement: MET (verified in {evidence_ref})\n"

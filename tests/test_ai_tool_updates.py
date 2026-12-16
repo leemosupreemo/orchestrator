@@ -16,7 +16,7 @@ class UpdateCommandTests(unittest.TestCase):
             ("codex", "/opt/homebrew/Caskroom/codex/1/codex", ["brew", "upgrade", "--cask", "codex"]),
             ("gemini", "/opt/homebrew/Cellar/gemini-cli/1/bin/gemini", ["brew", "upgrade", "gemini-cli"]),
             ("claude", "/opt/homebrew/Caskroom/claude-code/1/claude", ["brew", "upgrade", "--cask", "claude-code"]),
-            ("gh", "/opt/homebrew/bin/gh", ["/opt/homebrew/bin/gh", "extension", "upgrade", "gh-copilot"]),
+            ("copilot", "/opt/homebrew/Caskroom/copilot-cli/1.0.49/copilot", ["brew", "upgrade", "--cask", "copilot-cli"]),
             ("ollama", "/opt/homebrew/Cellar/ollama/1/bin/ollama", ["brew", "upgrade", "ollama"]),
             ("codex", "/opt/npm/lib/node_modules/@openai/codex/bin/codex.js", ["npm", "update", "-g", "@openai/codex"]),
             ("codex", "/Users/me/.local/share/codex/versions/1/codex", ["bash", "-o", "pipefail", "-c", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"]),

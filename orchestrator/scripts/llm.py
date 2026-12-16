@@ -50,7 +50,7 @@ def model_cli(model: str) -> str:
         return "claude"
     if meta and meta.family in ("pool", "hermes"):
         return meta.family
-    return "gh" if model == "copilot" else ""
+    return "copilot" if model == "copilot" else ""
 
 class LLMTimeoutError(RuntimeError):
     """Raised when an LLM call exceeds its timeout."""
@@ -1877,7 +1877,7 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     elif m_meta and ("ollama" in m_meta.required_clis or m_meta.family == "ollama" or m_meta.family == "qwen"):
         cmd_base = _ollama_command(model_id, prompt_file)
     elif model_id == "copilot":
-        cmd_base = "gh copilot"
+        cmd_base = "copilot -s --no-ask-user --no-color --allow-all"  # it can't ask here; the boundary limits it, not its own list
     # OpenCode: pass --auto so a headless job doesn't stall waiting for a human to approve a tool
     # call (the same auto-accept posture gemini/agy/pool already run with via --yolo/--unsafe-auto-allow).
     elif model_id.startswith("opencode/"):
@@ -1889,7 +1889,7 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
     elif m_meta and m_meta.family == "pool":
         cmd_base = "pool exec --unsafe-auto-allow -p -"
     elif model_id == "hermes" or (m_meta and m_meta.family == "hermes"):
-        cmd_base = "hermes -z"
+        cmd_base = "hermes chat --query-file - -Q"  # refused before it starts (permissions._OUTSIDE)
     else:
         cmd_base = f"{model_id}"
 

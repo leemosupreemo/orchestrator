@@ -348,10 +348,13 @@ opencode/north-mini-code-free
         self.assertIn("--unsafe-auto-allow", cmd_pool)
         self.assertIn("-p -", cmd_pool)
 
-    def test_copilot_has_reasoning_and_is_free(self) -> None:
+    def test_copilot_has_reasoning_and_is_not_free(self) -> None:
+        from orchestrator.scripts.llm import get_llm_command
         copilot = model_registry.get_model("copilot")
         self.assertIsNotNone(copilot)
-        self.assertEqual(copilot.cost_factor, 0.0)
+        self.assertGreater(copilot.cost_factor, 0.0)  # it spends its plan's requests
+        self.assertNotIn("hermes", [m.id for m in model_registry.get_free_models()])  # it may run a paid model
+        self.assertIn('cat "prompt.txt" | copilot -s --no-ask-user', get_llm_command("copilot", "prompt.txt"))
         self.assertIn(model_registry.ModelCapability.REASONING, copilot.capabilities)
 
     @patch("orchestrator.scripts.llm.preferred_cli")

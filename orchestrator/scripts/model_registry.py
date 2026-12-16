@@ -279,8 +279,8 @@ MODELS = [
         family="copilot",
         tier=ModelTier.HIGH,
         capabilities=[ModelCapability.CODING, ModelCapability.REASONING, ModelCapability.SPEED],
-        cost_factor=0.0,
-        required_clis=["gh"]
+        cost_factor=5.0,  # a plan's requests, or charges beyond them
+        required_clis=["copilot"]
     ),
     ModelMetadata(
         id="opencode/big-pickle",
@@ -420,7 +420,7 @@ MODELS = [
         family="hermes",
         tier=ModelTier.HIGH,
         capabilities=[ModelCapability.CODING, ModelCapability.REASONING],
-        cost_factor=0.0,
+        cost_factor=5.0,  # whatever model it was set up with, paid ones included
         required_clis=["hermes"]
     ),
 ]
@@ -781,10 +781,15 @@ def provider_login_metadata() -> list[ModelMetadata]:
     """Every model the providers say they can run, as registry entries."""
     return codex_login_metadata() + agy_models_metadata() + opencode_models_metadata() + ollama_models_metadata() + claude_models_metadata()
 
-def gh_copilot_installed() -> bool:
-    """Whether `gh copilot` can run: the gh command alone isn't enough, its Copilot extension must be installed too."""
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return shutil.which("gh") is not None and (data / "gh" / "extensions" / "gh-copilot").exists()
+def copilot_allowed() -> bool:
+    """Copilot uses its plan's requests, so an installed one is left alone until settings.json says `"use_copilot": true`."""
+    for base in (os.environ.get("ORCHESTRATOR_PROJECT_ROOT"), Path.home()):
+        try:
+            if base and json.loads((Path(base) / ".orchestrator" / "config" / "settings.json").read_text(encoding="utf-8")).get("use_copilot") is True:
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
 
 
 def model_usable(m: ModelMetadata) -> bool:
@@ -798,7 +803,7 @@ def model_usable(m: ModelMetadata) -> bool:
     if is_codex_model(m):
         return codex_usable(m)
     if m.id == "copilot":
-        return gh_copilot_installed()
+        return copilot_allowed()
     cache = read_provider_cache()
     if m.family == "gemini" and cache.get("agy") and preferred_cli("gemini") in {"agy", "antigravity"}:
         offered = {_norm(x) for entry in cache["agy"] for x in (entry["slug"], entry["name"])}
@@ -922,7 +927,7 @@ def model_context_budget_chars(model_id: str, *, role: str | None = None, correc
     return {"known": False, "budget_chars": None, "source": "unknown"}
 
 def get_free_models() -> list[ModelMetadata]:
-    """Returns all available models with cost_factor == 0.0 (e.g. Ollama local models, OpenCode free models, GitHub Copilot)."""
+    """Returns all available models with cost_factor == 0.0 (e.g. Ollama local models, OpenCode free models)."""
     return [m for m in get_all_models() if m.cost_factor == 0.0]
 
 def heuristic_classify(model_id: str, family: str) -> ModelMetadata:

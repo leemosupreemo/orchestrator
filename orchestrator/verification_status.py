@@ -127,7 +127,8 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
                    for b in job["verification_blocked"] if isinstance(b, dict)]
     out = job_parts.outcome(job, find, now=now) if find is not None else None  # None: a single job
     check = out["verification"] if out else None
-    if status in BUILDING and not (out and out["parts_complete"]):
+    from orchestrator import job_problem  # a fix that passed leaves the job "debugging": its work is built, like any other's
+    if status in BUILDING and not job_problem.last_fix_passed(job) and not (out and out["parts_complete"]):
         return None  # being built: verification starts when the work does
     gaps = acceptance.missing_completion_evidence(job, root=root, head=head, find=find, config=config)
     bug = acceptance.reproduction(job)

@@ -1607,9 +1607,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                 build_ok, test_ok = run_build_and_tests(job, summary_path)
             reverified = (build_ok, test_ok)
 
+        # A fix to a plan whose tasks are all done belongs to none of them: it is made on the job as a whole, like any other job's.
+        # Going through the tasks would skip every one, and the fix would never be written.
+        plan_tasks = (job.get("plan") or {}).get("tasks") or []
+        fixing_whole = bool(is_debug and not verifying_only and plan_tasks
+                            and set(range(len(plan_tasks))) <= set(job.get("completed_task_indices") or []))
+
         if committing_only:
             pass
-        elif job.get("type") == "feature-plan" and job.get("approved"):
+        elif job.get("type") == "feature-plan" and job.get("approved") and not fixing_whole:
             tasks = job.get("plan", {}).get("tasks", [])
             job_runs.ensure_task_ids([t for t in tasks if isinstance(t, dict)])
             job["run_breakdown"] = job_runs.breakdown(job)
@@ -1624,11 +1630,11 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             record_placement(job)
             try:
                 from orchestrator import job_reconcile
-                reconciled = job_reconcile.reconcile(job, root=ROOT, output_dir=OUTPUT_DIR / str(job_id))
+                reconciled = job_reconcile.reconcile(job, root=ROOT)
                 if reconciled.get("reused_evidence"):
                     print(f"      - Reconciled existing evidence ({len(reconciled['completed_tasks'])}/{len(tasks)} task(s) complete).", flush=True)
-            except Exception:
-                pass
+            except Exception as exc:  # only saves work: without it, every unfinished task is built
+                print(f"      - Couldn't check for work finished in an earlier run ({exc}); continuing without it.", flush=True)
             from orchestrator import task_states
             from orchestrator import capability_checks
             # A task no model this job may use can do waits like any other missing thing: nothing is sent to a model that can't do it.
@@ -2055,6 +2061,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                         f"Builder needs clarification for {job_label}.\nQuestion: {clarification.question}\nTitle: {job['title']}"
                     )
                     return
+            if fixing_whole and build_ok and test_ok and len(plan_tasks) >= 2:  # the fix may have run only the checks it is about
+                job = read_json(job_path)
+                build_ok, test_ok = final_verification(job_path, job)
 
         # Capture state after builder
         post_state = get_repo_state()
