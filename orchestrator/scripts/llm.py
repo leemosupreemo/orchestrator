@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, emit_progress
+from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, UPSTREAM_REPEATED, emit_progress
 from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, model_context_budget_chars
 from model_router import get_prioritized_models, job_free_only, ModelRole, ROLE_REQUIREMENTS
 from orchestrator import capability_checks, usage_limits, ai_tool_updates
@@ -1397,7 +1397,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 print(f"⏸️  Deferring cooled-down model(s) ({', '.join(cooled_attempts[:3])}); using {active_attempts[0]} first.", flush=True)
                 attempts = active_attempts + cooled_attempts
             else:
-                print(f"🔁 All eligible models are on timeout cooldown; retrying {cooled_attempts[0]} within budget.", flush=True)
+                print(f"🔁 All eligible models failed a moment ago; retrying {cooled_attempts[0]} within budget.", flush=True)
 
     if response_problem:
         permitted = {m.id for mid in requested_allowlist or [] if (m := get_model(mid))}
@@ -1722,7 +1722,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                     auth_failed_count += 1
                     if current_meta:
                         failed_auth_clis.update(current_meta.required_clis)
-            report("auth" if key_rejected else "unavailable" if unusable else "execution_error")
+            report("auth" if key_rejected else "unavailable" if unusable else "provider_busy" if UPSTREAM_REPEATED in err_str else "execution_error")
             attempt_errors.append((current_model, summary[:80]))
             _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
             print(f"⚠️  {current_model} failed ({summary}). {fallback_note}")

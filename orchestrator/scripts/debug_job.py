@@ -296,7 +296,7 @@ def run_debug_iteration(
                 from orchestrator import blockers as _blockers, build_tools as _build_tools, manifest_deps as _manifest_deps
                 cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
                 if isinstance(cfg, dict):
-                    missing_tool = _blockers.missing_tool_blocker(_build_tools.missing_project_tools(cfg))
+                    missing_tool = _blockers.still_unlicensed(job, ROOT) or _blockers.missing_tool_blocker(_build_tools.missing_project_tools(cfg))
                     if not missing_tool:
                         unhydrated = _manifest_deps.unhydrated_manifests(ROOT, cfg)
                         if unhydrated:
@@ -484,6 +484,8 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
     full_prompt = full_prompt.replace("{{runtime_logs}}", runtime_logs)
     full_prompt = full_prompt.replace("{{human_feedback}}", feedback or "None")
 
+    from run_build_and_tests import passed_note
+    full_prompt += passed_note(job)
     write_text(iter_dir / "prompt.md", full_prompt)
 
     # Call LLM

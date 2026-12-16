@@ -177,6 +177,41 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(worker_run.blocker_in_logs({"job_id": "j1"})["kind"], "disk_full")
             self.assertIsNone(worker_run.blocker_in_logs({"job_id": "missing"}))
 
+    def test_a_planned_tasks_own_build_log_is_read_until_that_task_is_done(self):
+        import worker_run
+        job = {"job_id": "j1", "plan": {"tasks": [{}, {}]}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(worker_run, "OUTPUT_DIR", Path(tmp)):
+            for folder, text, at in (("j1", "fine", 100), ("j1_task_2", "No valid Unity Editor license found. Please activate your license.", 200)):
+                (Path(tmp) / folder).mkdir()
+                (Path(tmp) / folder / "build.log").write_text(text)
+                os.utime(Path(tmp) / folder / "build.log", (at, at))
+            self.assertEqual(worker_run.blocker_in_logs(job)["kind"], "license")
+            self.assertIsNone(worker_run.blocker_in_logs({**job, "completed_task_indices": [1]}))
+            os.utime(Path(tmp) / "j1/build.log", (300, 300))   # the job was built again since
+            self.assertIsNone(worker_run.blocker_in_logs(job))
+
+    def test_a_unity_license_is_the_computers_problem_until_one_is_there(self):
+        from orchestrator import build_tools
+        found = blockers.detect("[Licensing::Module] Error: Access token is unavailable\nNo valid Unity Editor license found. Please activate your license.")
+        self.assertEqual((found["kind"], found["scope"]), ("license", "machine"))
+        self.assertIn(found["kind"], blockers.ONLY_A_PERSON)
+        self.assertIsNone(blockers.detect("Assets/License.cs(3,1): error CS1002: ; expected"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "home", return_value=Path(tmp) / "home"), \
+                mock.patch.object(build_tools, "unity_license_in_env", return_value=False):
+            home, stopped = Path(tmp) / "home", {**found, "detected_at": 1000.0}
+            with mock.patch.object(build_tools, "unity_license_files", side_effect=lambda h=None: sorted((home / "Library/Unity/licenses").glob("*.xml"))):
+                self.assertIs(blockers.is_cleared(stopped, Path(tmp)), False)
+                self.assertEqual(blockers.still_unlicensed({"last_blocker": stopped}, Path(tmp))["kind"], "license")
+                self.assertIsNone(blockers.still_unlicensed({}, Path(tmp)))
+                license_file = home / "Library/Unity/licenses/UnityEntitlementLicense.xml"
+                license_file.parent.mkdir(parents=True)
+                license_file.write_text("x")
+                os.utime(license_file, (500, 500))            # there before it was refused: it can't be told, so the person may try
+                self.assertIsNone(blockers.is_cleared(stopped, Path(tmp)))
+                self.assertIsNone(blockers.still_unlicensed({"last_blocker": stopped}, Path(tmp)))
+                os.utime(license_file, (2000, 2000))
+                self.assertIs(blockers.is_cleared(stopped, Path(tmp)), True)
+
     def test_pausing_on_a_blocker_records_it_and_starts_no_fix(self):
         import worker_run
         with tempfile.TemporaryDirectory() as tmp:

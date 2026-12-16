@@ -656,17 +656,17 @@ def _unity_project_version(unity_dir: Path) -> str:
     return m.group(1) if m else ""
 
 
-def _has_unity_license(home: Path | None = None) -> bool:
-    if os.environ.get("UNITY_LICENSE") or os.environ.get("UNITY_SERIAL"):
-        return True
-    base = (home or Path.home()) / "Library" / "Application Support"
-    unity_dir = base / "Unity"
-    if unity_dir.is_dir() and any(unity_dir.glob("*.ulf")):
-        return True
-    hub_dir = base / "UnityHub"
-    if hub_dir.is_dir() and any((hub_dir / name).exists() for name in ("userInfo.json", "prefs.json")):
-        return True
-    return False
+def unity_license_in_env() -> bool:
+    return bool(os.environ.get("UNITY_LICENSE") or os.environ.get("UNITY_SERIAL"))
+
+
+def unity_license_files(home: Path | None = None) -> list[Path]:
+    """The license files Unity keeps once one is activated. Unity Hub being installed or signed in is not a license."""
+    places = [((home or Path.home()) / "Library/Unity/licenses", "*.xml"), ((home or Path.home()) / "Library/Application Support/Unity", "*.ulf"),
+              ((home or Path.home()) / ".local/share/unity3d/Unity", "*.ulf"), ((home or Path.home()) / ".config/unity3d/Unity/licenses", "*.xml")]
+    if home is None or home == Path.home():
+        places.append((Path("/Library/Application Support/Unity"), "*.ulf"))
+    return [f for folder, pattern in places if folder.is_dir() for f in sorted(folder.glob(pattern))]
 
 
 def check_platform_sdks(
@@ -689,12 +689,12 @@ def check_platform_sdks(
         version = _unity_project_version(unity_dir)
         editor_bin = env_map.get("UNITY_PATH") or (str(unity_editors_root / version / "Unity.app/Contents/MacOS/Unity") if version else "")
         if editor_bin and which(editor_bin):
-            if not _has_unity_license(home_dir):
+            if not (unity_license_in_env() or unity_license_files(home_dir)):
                 out.append({
                     "id": "unity-license",
                     "status": "warn",
                     "title": "Unity license couldn't be confirmed",
-                    "detail": "No local Unity `.ulf` license or signed-in Unity Hub profile was found; batchmode builds need an active Unity license.",
+                    "detail": "No Unity license file was found on this computer; batchmode builds need an active Unity license.",
                     "fix": "Open Unity Hub and sign in to activate your Personal or Pro license",
                     "route": "",
                 })

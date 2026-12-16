@@ -3910,6 +3910,9 @@ def extract_step_from_line(line: str) -> str | None:
     return None
 
 
+UPSTREAM_REPEATED = "repeated upstream API error"  # how a model given up on for its provider's errors is reported (llm.run_llm)
+
+
 class LoopTroubleDetector:
     """
     Monitors process output streams and execution time for stuck loops,
@@ -4118,7 +4121,7 @@ class LoopTroubleDetector:
             self.upstream_errors[err_type] = self.upstream_errors.get(err_type, 0) + 1
             count = self.upstream_errors[err_type]
             if count >= 5 and not self.resource_failure_reason:
-                self.resource_failure_reason = f"repeated upstream API error ({err_type}, {count}x)"
+                self.resource_failure_reason = f"{UPSTREAM_REPEATED} ({err_type}, {count}x)"
 
             # Notify on 2nd occurrence or if 1st severe error and cooldown permits
             if (count >= 2 or "overloaded" in err_type.lower() or "502" in err_type) and self._should_notify(f"upstream_{err_type}", cooldown=35.0, now=current_time):

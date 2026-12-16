@@ -301,13 +301,49 @@ def already_verified(owner: str, root: Path, job: dict | None = None) -> bool:
             and required <= set(evidence["passed_checks"]) and all(evidence.get(k) == v for k, v in code.items()))
 
 
+PASSED_TESTS_FILE = "passed_tests.json"
+
+
+def _passed_tests(owner: str, job: dict) -> dict[str, dict]:
+    """The test commands that already passed on exactly the code, settings and planned cases there are now, with what each printed."""
+    try:
+        kept = json.loads((OUTPUT_DIR / owner / PASSED_TESTS_FILE).read_text(encoding="utf-8"))
+        on, commands = kept["on"], kept["commands"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    code, requirements = verified_code(ROOT), verification_requirements(ROOT, job)
+    return commands if code and requirements is not None and isinstance(commands, dict) and on == {**code, "requirements": requirements} else {}
+
+
+def _record_passed_tests(owner: str, job: dict, command: str, output: str, execution: dict) -> None:
+    from orchestrator import private_files
+    code, requirements = verified_code(ROOT), verification_requirements(ROOT, job)
+    if code and requirements is not None:
+        kept = {**_passed_tests(owner, job), command: {"output": output, "execution": execution, "at": time.time()}}
+        private_files.write_json(OUTPUT_DIR / owner / PASSED_TESTS_FILE, {"on": {**code, "requirements": requirements}, "commands": kept})
+
+
+def evidence_owner(job: dict) -> str:
+    """The job a task's evidence belongs to, or the job itself."""
+    return str(job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or "")))
+
+
+def passed_note(job: dict) -> str:
+    """For an AI about to work on code whose tests just passed: which, so it doesn't run them again before changing anything."""
+    passed = _passed_tests(evidence_owner(job), job)
+    if not passed:
+        return ""
+    return ("\n### Already passed on exactly this code\n" + "".join(f"- `{command}`\n" for command in passed)
+            + "Don't run these again unless you change files. Run what covers your change after you make it.\n")
+
+
 def run_build_and_tests(
     job: dict, summary_file: Path, *, job_owned: bool = False, is_current: Callable[[], bool] | None = None,
 ) -> tuple[bool, bool]:
     """Build and run the project's tests: the main `test_command`, then the extra `test_commands` once it passes."""
     from uuid import uuid4
     from orchestrator import private_files
-    owner = job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or ""))
+    owner = evidence_owner(job)
     generation = uuid4().hex if owner else None
     if generation:
         private_files.update_json(OUTPUT_DIR / owner / VERIFIED_FILE,
@@ -329,7 +365,7 @@ def _build_and_tests(
 ) -> tuple[bool, bool]:
     job.pop("_test_execution", None)
     # Where a project's own checks can leave pictures and reports for this job; the job page shows them.
-    if owner := job.get("task_of") or re.sub(r"_task_\d+$", "", str(job.get("job_id") or "")):  # a task's checks report to its job
+    if owner := evidence_owner(job):  # a task's checks report to its job
         os.environ[OUTPUT_DIR_ENV] = str((OUTPUT_DIR / owner).resolve())
     build_ok, test_ok = run_main_build_and_tests(job, summary_file)
     if not (build_ok and test_ok):
@@ -586,6 +622,15 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 if is_disk_full_error(full_output):
                     write_text(out_dir / "build.log", full_output)
                     raise DiskFullError(disk_full_message(job, "building"))
+                from orchestrator import blockers
+                blocker = blockers.detect(full_output)
+                if blocker and blocker["kind"] in blockers.ONLY_A_PERSON:  # the computer, not the code: there is nothing to analyze
+                    print(f"      - {blocker['title']}. {blocker['detail']}")
+                    emit_progress("fail", stage="build", reason=blocker["title"])
+                    write_text(out_dir / "build.log", full_output)
+                    if not is_standalone_test:
+                        return False, False
+                    break  # these tests don't need the build, so what they show is known when the job stops
                 print("      - Build FAILED. Analyzing errors...")
                 emit_progress("fail", stage="build", reason="build failed")
                 analysis = analyze_failure("build", full_output)
@@ -611,6 +656,13 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     from orchestrator import builder_check
     own_test_cmd = resolve_command(raw_test_cmd)
     full_suite = " ".join(final_test_cmd.split()) == " ".join(own_test_cmd.split())
+    owner = evidence_owner(job)
+    if before := _passed_tests(owner, job).get(final_test_cmd):
+        print(f"      - These tests already passed on exactly this code, so they aren't run again: {final_test_cmd}")
+        write_text(out_dir / "test.log", before["output"])
+        job["_test_execution"] = before["execution"]
+        emit_progress("complete", stage="test")
+        return build_ok, True
     for attempt in range(max_retries + 2):  # one extra pass, for the fall back to the project's own tests below
         print(f"      - Running tests: {final_test_cmd} (Attempt {attempt + 1})")
         test_limit = command_timeout("test")
@@ -683,8 +735,9 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             job["_test_execution"] = {"command": final_test_cmd, "full_suite": full_suite,
                                       "fell_back": fell_back, **({"skipped_count": counts["skipped_count"]} if counts and counts["skipped_count"] else {})}
             print("      - Tests passed." + (f" ({counts['skipped_count']} skipped, not tied to any planned case.)" if counts and counts["skipped_count"] else ""))
+            _record_passed_tests(owner, job, final_test_cmd, full_test_output, job["_test_execution"])
             emit_progress("complete", stage="test")
-            return True, True
+            return build_ok, True
 
         if test_result.returncode != 0:
             environment_issue = detect_simulator_environment_issue(full_test_output) if "xcodebuild" in final_test_cmd else None

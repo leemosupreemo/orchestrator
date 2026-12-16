@@ -10,6 +10,7 @@ HISTORY_BYTES = 256 * 1024
 MIN_RESPONSES = 3
 SCORED_RESULTS = {"response_accepted", "invalid_json"}
 TIMEOUT_COOLDOWN_SECONDS = 15 * 60
+COOLING = {"timeout", "provider_busy"}   # it may well answer later, so others are asked first for a while, in every stage and job
 
 
 def _parse_iso_ts(raw: object) -> float | None:
@@ -142,7 +143,7 @@ class AttemptAudit:
         workspace: str | None = None,
         now: float | None = None,
     ) -> dict[str, dict]:
-        """Return active timeout cooldowns per candidate model, cleared by a newer accepted response."""
+        """Return the candidate models that timed out or whose provider kept refusing a moment ago, cleared by a newer accepted response."""
         if not candidates or cooldown_seconds <= 0:
             return {}
         try:
@@ -174,11 +175,11 @@ class AttemptAudit:
                 continue
             if result == "response_accepted":
                 latest.pop(model, None)
-            elif result == "timeout":
+            elif result in COOLING:
                 latest[model] = {
                     "until": ts + cooldown_seconds,
                     "at": ts,
-                    "reason": "timeout",
+                    "reason": result,
                     "workspace": str(event.get("workspace") or ""),
                 }
         return {m: info for m, info in latest.items() if info["until"] > current}

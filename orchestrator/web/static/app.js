@@ -9451,7 +9451,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         });
       }));
       // 1-click failover (and opt-in automatic handoff) when this computer hits a machine-local blocker.
-      const machineBlocker = diskBlocked || (typeof toolBlocked !== "undefined" && toolBlocked) || ["disk_full", "sign_in", "tool", "simulator"].includes(s.state.blocker_kind);
+      const machineBlocker = diskBlocked || (typeof toolBlocked !== "undefined" && toolBlocked) || ["disk_full", "sign_in", "tool", "simulator", "license"].includes(s.state.blocker_kind);
       // The job's own next step when it's a run; otherwise (waiting on a question or an approval) it's only moved.
       const failoverAction = HANDOFF_RUNS.has(next?.action) ? next.action : ["debugging", "failed"].includes(s.status) ? "debug"
         : ["human-needed", "planned", "designing", "review-needed"].includes(s.status) ? "" : "resume";

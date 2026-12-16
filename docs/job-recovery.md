@@ -38,7 +38,7 @@ When the build or tests fail, or the worker raises, the job ends up in one of th
 | User clicks **Stop** while running | `stopping: true` on `PtySession`, then `stopped: true` (`stop_reason: "user"`) on confirmed exit + `paused_by_user` on job | **Stopping…** while shutting down, then **Paused by you** (with static pause orb, timestamp, and preserved `result` / `progress`) | Context-aware primary CTA (**Resume planning**, **Resume job**, **Resume debugging**, **Resume verification**); `paused_by_user` blocks automatic restarts (`dispatch_block`, `parts_tick`, `plan_tick`, `resume_cleared_jobs`) until the user acts |
 | Worker stops unexpectedly without user pause | `status: executing/running/in-progress`, `worker_alive() is False` | **Interrupted** (no error) or **Needs attention** (with error) | **Resume** picks up from the saved checkpoint |
 | Senior Architect flags a correctable plan gap | `status: human-needed`, `verification.status` in `rejected`/`concerns`, `round >= MAX_ROUNDS` | **Plan needs correction** (specific plain-language summary + **Review findings** & **Add guidance** folds) | One-click **Fix plan** (`revise` with architect findings; optional guidance prepended); Autopilot runs bounded recovery for technical gaps when progress is made |
-| Something outside the code: a git lock, an expired sign-in, missing toolchains or project packages, a full disk, an AI usage/rate limit, Xcode or the simulator | `status: human-needed`, `blocker: {...}` (`orchestrator/blockers.py`) | The blocker's title, checked now (or consolidated **Set up environment…** on missing local dependencies) | 1-click **Set up environment…** / **Install `<Tool>`…**, **Run on `<Peer>`** (verified against peer preflight), or manual steps + **Try again**; resumes automatically once cleared |
+| Something outside the code: a git lock, an expired sign-in, missing toolchains or project packages, a missing Unity license, a full disk, an AI usage/rate limit, Xcode or the simulator | `status: human-needed`, `blocker: {...}` (`orchestrator/blockers.py`) | The blocker's title, checked now (or consolidated **Set up environment…** on missing local dependencies) | 1-click **Set up environment…** / **Install `<Tool>`…**, **Run on `<Peer>`** (verified against peer preflight), or manual steps + **Try again**; resumes automatically once cleared |
 | The AI asks a question | `human_clarification_question` | Question for you | **Answer** |
 | The AI's "question" is really a blocker ("rerun with write access") | `human_clarification_question`, classified by `classify_clarification` | The AI couldn't continue (`orchestrator/blocker_fix.py`) | The one fix that applies, e.g. **Plan again** telling the planner it plans only |
 | The work passed its tests but the commit failed | `passed_uncommitted: {files}` | Tests passed, not committed | **Commit the work**: Resume commits those files without building again, and without checking anything out (a forced checkout would throw the uncommitted work away) |
@@ -97,6 +97,10 @@ Home's **Blocked** card shows it once with every job it holds up.
   attempts, ruled-out hypotheses, failing tests, and touched feature files are passed forward in a compact **Iteration Ledger**
   (`iteration_ledger`) so fix loops and fallback models don't re-explore dead ends. Non-overlapping jobs default to 2 concurrent
   worktrees (`parallel_jobs.DEFAULT_AT_ONCE = 2`) behind the scenes unless `max_concurrent_jobs` is set explicitly.
+- **Planned tasks.** A task builds in its own output folder, so `blocker_in_logs` reads the latest logs of the job and of its unfinished tasks.
+- **A Unity license** (`kind: license`). The build stops without asking an AI to analyze it. Tests that don't need the build still run, and
+  the job says if they passed. It clears when a license file appears on the computer; Unity Hub alone isn't one. Until then, starting the
+  job again there stops before any AI is asked.
 - **Cleared or not.** `is_cleared` checks the blocker now rather than trusting when it was recorded: the lock file is
   gone, the person signed in since (`job_problem.signed_in_at`), the tool is on `PATH`, the build's disk floor is met, the folder is
   writable, or an AI usage/rate limit's reset time (`until`) has passed. Xcode and simulator problems can't be checked, so they wait for **Try again**.
@@ -205,7 +209,8 @@ Guards, so jobs never step on each other's work:
   `clarification_history` with `auto: true` and who asked; past the limit the job pauses as before. The job page labels
   them "Answered for you (YOLO)" and says how many in the hero. When a YOLO job hits a blocker in build/test logs,
   `worker_run.py` goes straight into one automated fix attempt (recording `yolo_blocker_fix_attempts` and passing the
-  blocker detail as `debug_feedback`) before falling back to `pause_on_blocker` if it persists.
+  blocker detail as `debug_feedback`) before falling back to `pause_on_blocker` if it persists. What only a person can clear
+  (`blockers.ONLY_A_PERSON`: a license, a sign-in, a usage limit, no capable model) pauses at once, in YOLO too.
 - **Out of usage** (`usage_limits.py`, `project_chat.record_out_of_usage`, `blockers.py`). A usage-limit, quota, credits or rate-limit
   error is checked before auth/unavailability markers so tool output mentioning `"forbidden"` doesn't misclassify a quota
   error as a rejected sign-in. It sets the model's whole family aside (`limit:<family>` in `model_checks.json`) until the

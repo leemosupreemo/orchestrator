@@ -1083,6 +1083,16 @@ Request changes
             pause.assert_called_once()
             self.assertEqual(calls['debug'].call_count, 0)
 
+    def test_yolo_spends_no_fix_attempt_on_what_only_a_person_can_clear(self):
+        blocker = {'kind': 'license', 'scope': 'machine', 'key': 'unity', 'title': 'Unity needs a license', 'detail': 'No license.'}
+        with self.pipeline({'is_yolo': True}, results=[(False, True, Path('summary'))]) as (path, calls):
+            with patch.object(worker, 'require_build_space'), \
+                 patch.object(worker, 'blocker_in_logs', return_value=blocker), \
+                 patch.object(worker, 'pause_on_blocker') as pause:
+                worker.execute_job(path)
+            pause.assert_called_once()
+            self.assertEqual(calls['debug'].call_count, 0)
+
     def test_remaining_tasks_continue_automatically_in_both_worker_modes(self):
         for kind, automatic in (('feature-plan', True), ('feature-plan', False), ('feature', True)):
             with self.subTest(kind=kind, automatic=automatic), \

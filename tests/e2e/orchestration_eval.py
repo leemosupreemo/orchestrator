@@ -31,6 +31,7 @@ SCORING = {"wordgame/scoring.py", "tests/test_scoring.py"}
 REFERENCE = "missing: Licensed word list folder"
 TOGETHER = "the finished tasks failed the project's checks together"
 NO_MODEL = "no allowed model can do the step"
+NO_LICENSE = "the computer has no license for the build"
 # what is asked, how the scripted model behaves, why the job should stop (when it should), and the files the work needs to touch
 SCENARIOS = {
     "bug_fix": {"type": "bug", "request": "heavier('tea', 'zoo') returns 'tea'; it must return the higher-scoring word, 'zoo'", "behaviour": "bug_fix",
@@ -45,6 +46,8 @@ SCENARIOS = {
     "corrected": {"request": BONUS, "behaviour": "two_tasks,break_integration,fix_works", "files": SCORING | {"README.md", "tests/test_docs.py"}},
     "failed_verification": {"request": BONUS, "behaviour": "two_tasks,break_integration", "files": SCORING | {"README.md", "tests/test_docs.py"}, "stops": TOGETHER},
     "other_model_can": {"request": BONUS, "behaviour": "first_model_no_tools", "files": SCORING},
+    "unlicensed_build": {"request": BONUS, "build": "echo 'No valid Unity Editor license found. Please activate your license.'; exit 1",
+                         "files": set(), "stops": NO_LICENSE},
     "missing_capability": {"request": BONUS, "behaviour": "no_model_has_tools", "files": set(), "stops": NO_MODEL},
 }
 COMPARE = """from wordgame.scoring import score
@@ -76,8 +79,9 @@ JUDGED = {"verified": (True, 0), "first_pass": (True, 0), "interventions": (Fals
 def stop_reason(job: dict) -> str:
     """Why the job stopped, from what it recorded: one of the reasons a scenario can be about, else its own last words."""
     said = str(job.get("last_error") or "")
-    if (job.get("blocker") or blockers.detect(said) or {}).get("kind") == "capability":  # as the job page reads it
-        return NO_MODEL
+    kind = (job.get("blocker") or blockers.detect(said) or {}).get("kind")  # as the job page reads it
+    if reason := {"capability": NO_MODEL, "license": NO_LICENSE}.get(kind):
+        return reason
     if missing := [r["name"] for r in job.get("required_resources") or [] if r["name"] in said]:
         return f"missing: {', '.join(missing)}"
     if not said and (job.get("final_verification") or {}).get("result") == "failed":
@@ -107,6 +111,9 @@ def run(name: str) -> dict:
             (project.root / "tests/test_page.py").write_text(PLACEHOLDER)
         if "break_integration" in asked.get("behaviour", ""):
             (project.root / "tests/test_docs.py").write_text(PLACEHOLDER)
+        if asked.get("build"):
+            config = project.root / ".orchestrator/project.json"
+            config.write_text(json.dumps({**json.loads(config.read_text()), "build_command": asked["build"]}, indent=2) + "\n")
         if project.git("status", "--porcelain"):
             project.git("add", "-A")
             project.git("commit", "-qm", "Prepare the scenario")

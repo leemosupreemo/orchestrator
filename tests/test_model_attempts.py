@@ -44,6 +44,9 @@ class AttemptAuditTests(unittest.TestCase):
             self.assertNotIn("iceman", active)
             # Cooldowns apply across worktrees on the same machine so another worktree doesn't immediately retry a timed-out model.
             self.assertIn("flint", AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/b"))
+            audit.record("iceman", "provider_busy", 400.0)   # its provider kept refusing: not asked first again in the next stage either
+            self.assertEqual(set(AttemptAudit.recent_cooldowns(path, ["flint", "iceman"])), {"flint", "iceman"})
+            audit.record("iceman", "response_accepted", 10.0)
             # A later accepted response clears the cooldown.
             audit.record("flint", "response_accepted", 12.0)
             self.assertEqual(AttemptAudit.recent_cooldowns(path, ["flint", "iceman"], workspace="/ws/a"), {})

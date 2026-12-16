@@ -321,6 +321,8 @@ class SourceOnlyAndIgnoredPathTests(unittest.TestCase):
             )
             self.assertEqual(builder_check.source_only_test_files("pytest tests/build_integrity/test_real.py", root), [])
             self.assertEqual(builder_check.source_only_test_files("pytest tests/build_integrity/test_cli.py", root), [])
+            # A suite with one such file in it still runs code: it is the suite that is judged.
+            self.assertEqual(builder_check.source_only_test_files("python3 -m unittest discover -s tests/build_integrity", root), [])
 
     def test_source_only_override_falls_back_to_projects_own_tests(self):
         with tempfile.TemporaryDirectory() as tmp:

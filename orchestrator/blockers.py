@@ -22,8 +22,11 @@ from orchestrator import disk_space, job_problem, resource_recovery, usage_limit
 NO_CAPABLE_MODEL = "No AI model here can do this step"  # how capability_checks.explain starts
 AUTO_RESUME_EVERY = 3600  # seconds: one automatic resume per job per hour, per blocker
 LOCK_STALE_AFTER = 10
+# No AI can clear these, so not even YOLO spends a fix attempt on one.
+ONLY_A_PERSON = ("license", "sign_in", "usage_limit", "capability")
 
 _GIT_LOCK = re.compile(r"index\.lock'?: File exists|Another git process seems to be running|holding this project's git lock", re.I)
+_UNITY_LICENSE = re.compile(r"No valid Unity (?:Editor )?license (?:was )?found|Unity has not been activated with a valid license", re.I)
 _SIGN_IN = re.compile(r"oauth access token has expired|failed to authenticate|re-?authenticate to continue|not logged in|"
                       r"invalid api key|missing api key|please run /login", re.I)
 _TOOL = re.compile(r"(?:^|[\s:'\"`])([\w.+-]{2,40}): command not found", re.M)
@@ -44,6 +47,9 @@ def detect(text: str) -> dict[str, Any] | None:
     if _GIT_LOCK.search(text):
         return _make("git_lock", "project", "git", "Git is locked in this project",
                      "A git command that didn't finish left .git/index.lock behind, so every git step fails.")
+    if _UNITY_LICENSE.search(text):
+        return _make("license", "machine", "unity", "Build blocked: Unity needs a license",
+                     "This computer needs a valid Unity Editor license for the project's build. Nothing is wrong with the code.")
     if _SIGN_IN.search(text):
         tool = job_problem._tool(text) or ("ai", "the AI tool")
         return _make("sign_in", "machine", tool[0], f"{tool[1]} sign-in expired", f"Jobs can't use {tool[1]} until you sign in again.",
@@ -137,6 +143,13 @@ def git_lock_path(root: Path) -> Path | None:
     return None
 
 
+def _modified(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def lock_in_use(lock: Path) -> bool:
     lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if Path("/usr/sbin/lsof").exists() else None)
     if not lsof:
@@ -176,6 +189,14 @@ def missing_tool_blocker(missing: list[dict[str, Any]]) -> dict[str, Any] | None
                  tool=first, missing_tools=missing)
 
 
+def still_unlicensed(job: dict[str, Any], root: Path) -> dict[str, Any] | None:
+    """The license a build here already stopped for, while this computer still has none: stop again before any AI is asked."""
+    before = job.get("last_blocker") if isinstance(job.get("last_blocker"), dict) else {}
+    if before.get("kind") != "license" or is_cleared(before, root) is not False:
+        return None
+    return {k: v for k, v in before.items() if k not in ("detected_at", "auto_resumed_at")}
+
+
 def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None = None) -> bool | None:
     """True when the blocker is gone, False when it's still there, None when this can't be checked (Xcode, the simulator)."""
     kind = blocker.get("kind")
@@ -184,6 +205,12 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
         return not (lock and lock.exists())
     if kind == "sign_in":
         return job_problem.signed_in_at(str(blocker.get("provider") or "")) > float(blocker.get("detected_at") or 0)
+    if kind == "license":
+        from orchestrator import build_tools
+        files = build_tools.unity_license_files()
+        if any(_modified(f) > float(blocker.get("detected_at") or 0) for f in files):
+            return True
+        return None if files or build_tools.unity_license_in_env() else False  # one that was there already may be the one refused
     if kind == "tool":
         from orchestrator import build_tools
         listed = blocker.get("missing_tools")
@@ -290,6 +317,9 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
                 "If nothing is running git, Clear the lock; waiting jobs then resume."]
     if kind == "sign_in":
         return [f"Sign in to {blocker.get('name') or 'the AI tool'}; waiting jobs then resume."]
+    if kind == "license":
+        return ["Open Unity Hub on this computer, sign in, and add a license under Settings, Licenses.",
+                "Or continue the job on a computer that has one. Waiting jobs resume once the license is there."]
     if kind == "tool":
         from orchestrator import build_tools
         info = blocker.get("tool") if isinstance(blocker.get("tool"), dict) else build_tools.describe_tool(str(blocker.get("key") or ""))

@@ -118,6 +118,32 @@ class EvidenceTests(unittest.TestCase):
             rbt.record_verified("job-1", self.root, {"_extra_test_results": [{"name": "other", "status": "passed"}]})
             self.assertFalse(rbt.already_verified("job-1", self.root))
 
+    def test_tests_that_passed_on_this_code_are_not_run_again_until_something_changes(self):
+        command = "python3 -m unittest discover -s tests"
+        ran = []
+
+        def shell(cmd, **_):
+            ran.append(cmd)
+            ok = cmd == command
+            return SimpleNamespace(returncode=0 if ok else 1, stderr="Ran 3 tests in 0.1s\n\nOK\n" if ok else "", timed_out=False,
+                                   stdout="" if ok else "No valid Unity Editor license found. Please activate your license.")
+        job = {"job_id": "job-1_task_1", "task_of": "job-1", "plan": {}, "test_command_override": command}
+        with patch.object(rbt, "ROOT", self.root), patch.object(rbt, "run_shell", side_effect=shell), \
+                patch.object(rbt, "extract_commands", return_value=("unity-build", "dotnet test")), \
+                patch.object(rbt, "analyze_failure", side_effect=AssertionError("a license isn't for an AI to analyze")):
+            summary = rbt.OUTPUT_DIR / "job-1_task_1/summary.md"
+            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (False, True))   # the build can't run; these tests don't need it
+            self.assertIn(command, rbt.passed_note({"job_id": "job-1", "plan": {}}))
+            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (False, True))
+            self.assertEqual(ran.count(command), 1)
+            self.assertIn("Ran 3 tests", (rbt.OUTPUT_DIR / "job-1_task_1/test.log").read_text())
+            self.assertEqual(rbt.passed_note({"job_id": "job-2", "plan": {}}), "")
+            self.assertEqual(rbt.passed_note({"job_id": "job-1", "plan": {"acceptance_criteria": ["More"]}}), "")
+            (self.root / "new.py").write_text("x = 1\n")
+            self.assertEqual(rbt.passed_note({"job_id": "job-1", "plan": {}}), "")
+            rbt.run_main_build_and_tests(job, summary)
+            self.assertEqual(ran.count(command), 2)
+
     def test_old_evidence_without_check_definitions_is_not_reused(self):
         code = rbt.verified_code(self.root)
         path = rbt.OUTPUT_DIR / "job-1" / rbt.VERIFIED_FILE

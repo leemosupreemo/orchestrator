@@ -1032,10 +1032,20 @@ def no_change_stop(job: dict, changed_now: list[str], *, debug_attempt: bool = F
 
 
 def blocker_in_logs(job: dict) -> Optional[dict]:
-    """A blocker named in this run's build or test log (a git lock, a sign-in, a missing tool, a full disk), if any."""
-    out_dir = OUTPUT_DIR / str(job.get("job_id") or "")
+    """A blocker named in this run's build or test log (a git lock, a sign-in, a missing tool, a full disk), if any.
+
+    A planned task builds in a folder of its own, so the latest logs may be those of a task that isn't done yet."""
+    owner, names = str(job.get("job_id") or ""), ("build.log", "test.log", "environment_failure.md")
+    done = set(job.get("completed_task_indices") or [])
+    tasks = range(len((job.get("plan") or {}).get("tasks") or []))
+    folders = [OUTPUT_DIR / owner, *(OUTPUT_DIR / f"{owner}_task_{n + 1}" for n in tasks if n not in done)]
+
+    def written(folder: Path) -> float:
+        return max((f.stat().st_mtime for name in names if (f := folder / name).is_file()), default=0.0)
+
+    out_dir = max(folders, key=written)
     text = ""
-    for name in ("build.log", "test.log", "environment_failure.md"):
+    for name in names:
         try:
             text += (out_dir / name).read_text(encoding="utf-8", errors="replace")[-200_000:] + "\n"
         except OSError:
@@ -1071,6 +1081,8 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         if not isinstance(cfg, dict):
             return None
+        if unlicensed := blockers.still_unlicensed(job, ROOT):
+            return unlicensed
         missing = build_tools.missing_project_tools(cfg)
         if missing:
             return blockers.missing_tool_blocker(missing)
@@ -2289,9 +2301,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             return
         if not build_ok or not test_ok:
             blocker = blocker_in_logs(job)
-            if blocker:  # the machine, not the code: normal jobs pause; YOLO tries one fix attempt before pausing
+            if blocker:  # the machine, not the code: normal jobs pause; YOLO tries one fix attempt first, unless only a person can clear it
                 yolo_fix_attempts = int(job.get("yolo_blocker_fix_attempts") or 0)
-                if (job.get("yolo") or job.get("is_yolo")) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
+                ran = (task_output or {}).get("_test_execution") or job.get("_test_execution") or {}
+                if not build_ok and ran and not ran.get("empty_tests"):
+                    blocker["detail"] += " The tests chosen for this work passed; the build still has to run."
+                if blocker["kind"] not in blockers.ONLY_A_PERSON and (job.get("yolo") or job.get("is_yolo")) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
                     job["yolo_blocker_fix_attempts"] = yolo_fix_attempts + 1
                     job["debug_feedback"] = f"Blocker reached during build/tests: {blocker.get('title', 'Blocker')} — {blocker.get('detail', '')}".strip()
                     print(f"\n🤖 YOLO MODE: Blocker detected ({blocker.get('title', blocker.get('kind'))}); attempting an automated fix before pausing...")

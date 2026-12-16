@@ -227,13 +227,16 @@ def _is_source_text_only_file(path: Path) -> bool:
 
 
 def source_only_test_files(command: str, root: Path) -> list[str]:
-    """Targeted Python test files in `command` that only read files and assert substrings/regexes rather than running code."""
+    """The Python test files `command` runs, when every one of them only reads files and asserts substrings/regexes. Empty when any
+    runs code: a suite is judged as a whole, not by one file in it."""
     base = Path(root)
     flagged: list[str] = []
-    for path in _targeted_python_files(command, base):
-        if _is_source_text_only_file(path):
-            try:
-                flagged.append(path.relative_to(base).as_posix())
-            except ValueError:
-                flagged.append(str(path))
+    files = _targeted_python_files(command, base)
+    if not all(_is_source_text_only_file(path) for path in files):
+        return []
+    for path in files:
+        try:
+            flagged.append(path.relative_to(base).as_posix())
+        except ValueError:
+            flagged.append(str(path))
     return flagged

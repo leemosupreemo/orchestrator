@@ -150,6 +150,12 @@ class BuildToolsAndVersionTests(unittest.TestCase):
             )
             by_id = {f["id"]: f for f in findings}
             self.assertEqual(by_id["unity-license"]["status"], "warn")
+            (home / "Library/Application Support/UnityHub").mkdir(parents=True)
+            (home / "Library/Application Support/UnityHub/prefs.json").write_text("{}")
+            self.assertEqual(build_tools.unity_license_files(home), [])   # Unity Hub being there isn't a license
+            (home / "Library/Unity/licenses").mkdir(parents=True)
+            (home / "Library/Unity/licenses/UnityEntitlementLicense.xml").write_text("x")
+            self.assertEqual(len(build_tools.unity_license_files(home)), 1)
             # Only delivery (the .ipa sent to a phone) needs iOS support: a warning, not a stop for builds and tests.
             self.assertEqual(by_id["unity-module-ios"]["status"], "warn")
             self.assertIn("builds and tests here don't need it", by_id["unity-module-ios"]["detail"])

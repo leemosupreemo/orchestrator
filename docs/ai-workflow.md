@@ -158,6 +158,10 @@ this computer. Building needs reading and changing files and running commands; a
 - **One blocked task doesn't stop the others.** A task no allowed model can do waits with its reason; independent tasks go on.
 - **A list of models a person chose is a limit.** When it fails, nothing outside it is tried. A list Orchestrator filled in with what was
   ready (`models_automatic` on the job) isn't a choice, so other ready models may stand in. A job that doesn't say has a limit.
+- **A busy provider isn't asked first again.** A model that timed out, or whose provider kept refusing, goes to the back of the list for 15
+  minutes in every stage and job on the computer, until it answers (`AttemptAudit.recent_cooldowns`).
+- **Tests aren't repeated on unchanged code.** A test command that passed is reused while the code, settings and planned cases are exactly the
+  same (`passed_tests.json`), and the builder and debugger are told which those are.
 - **What a task asks goes with it** (`task_needs`): the first model, a retry, a stand-in and a correction all have to meet it, here or on a helper.
 - **Another computer** is offered a task only when it has a signed-in tool that can do it and that the job may use. Each computer reports, per
   tool and without naming models, what none of the tool's models can do there (`capability_checks.tools_cannot`), and still checks each

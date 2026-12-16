@@ -26,6 +26,7 @@ holds a wrong ending. Save a new baseline only with the change that explains it;
 | `corrected` | Each task passes, the whole doesn't, and the fix is right | Verified after one correction |
 | `failed_verification` | The same, and the fix is wrong | Stopped: the tasks fail together |
 | `other_model_can` | The first model asked to build can't use tools | Verified by another |
+| `unlicensed_build` | The build needs a license this computer lacks | Stopped for the license, with no fix attempt |
 | `missing_capability` | No allowed model can use tools | Stopped, saying no model can do the step |
 
 Measured for each: whether it ended as it should, verified, verified without a correction, interventions (the person's answers and

@@ -9,7 +9,7 @@ from typing import Any
 from common import OUTPUT_DIR, PROMPTS_DIR, ROOT, read_json, write_text, print_phase, StatusBar, format_clarification_history, format_investigation_history
 from llm import run_llm, extract_json_object, note_automatic_models
 from model_router import ModelRole, resolve_builder_model
-from run_build_and_tests import require_build_space, run_build_and_tests
+from run_build_and_tests import passed_note, require_build_space, run_build_and_tests
 from reference_artifacts import reference_context
 from orchestrator import reuse_brief
 from orchestrator.project_config import PROJECT_CONFIG
@@ -384,7 +384,7 @@ Available Tests (use for selecting test_command):
 <!-- ctx:end -->
 <!-- ctx:begin priority=essential category=current_task source=builder_task -->
 ### CURRENT TASK ###
-{test_case_block}{debug_context}{continuation_context}
+{test_case_block}{debug_context}{continuation_context}{passed_note(job)}
 {yolo_context}
 {_quick_scope_guardrail(job, likely_files)}
 In your JSON result include unmet_criteria, a list of approved acceptance criteria still unfinished or lacking evidence.
