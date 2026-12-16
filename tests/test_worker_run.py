@@ -936,7 +936,7 @@ class WorkerRunTests(unittest.TestCase):
             calls['print_status_report'].assert_called_once()
 
     def finishes_verified(self, extra, seed=None):
-        """Run a job that completes verified; returns the project's lessons afterwards. `seed(root)` records lessons first."""
+        """Run a job that completes verified; returns what the project learned from failures. What worked is kept beside it. `seed(root)` records lessons first."""
         from orchestrator import experience_loop
         with self.pipeline(extra) as (path, calls):
             if seed:
@@ -945,7 +945,10 @@ class WorkerRunTests(unittest.TestCase):
                  patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='abc123\n')):
                 worker.execute_job(path)
             self.assertEqual(worker.read_json(path).get('completion_summary'), 'Complete with optional improvements.')
-            return experience_loop.stored_lessons(worker.ROOT)
+            lessons = experience_loop.stored_lessons(worker.ROOT)
+            worked = [e for e in lessons if e['kind'] == experience_loop.SOLUTION]
+            self.assertEqual([e['jobs'] for e in worked], [['job-1']])
+            return [e for e in lessons if e not in worked]
 
     def test_completing_verified_marks_the_lessons_the_job_recorded_as_recovered_and_no_others(self):
         from orchestrator import experience_loop
