@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -187,7 +187,7 @@ console.log(JSON.stringify({ unknown, known, noNext }));""")
         self.assertIn('data-action="resume"', got["known"])
         self.assertIn('"recovery_of":"r2"', got["known"])
         self.assertNotIn("data-action", got["noNext"], "it no longer guesses a step from the run's own action")
-        self.assertIn("Back to job", got["noNext"])
+        self.assertIn("View job", got["noNext"])
 
     def test_every_finished_run_of_a_job_reads_the_jobs_state_not_only_a_stopped_one(self):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -219,10 +219,8 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
     def test_scenario_1_a_usage_limit_is_an_interruption_and_the_job_says_what_to_do(self):
         html = self.card("failed('r2', 'You have hit the usage limit for today')",
                          "jobData({ state: { label: 'Waiting on AI', reason: 'Completed work is saved.', next: { action: 'resume', label: 'Continue job', params: {} } } })")
-        self.assertIn("Run interrupted", html)
-        self.assertIn("The AI provider reached its usage limit.", html)
-        self.assertIn("Job now", html)
-        self.assertIn("Waiting on AI", html)
+        self.assertIn("AI usage limit reached", html)
+        self.assertNotIn("Job now", html, "the job is where this run left it: nothing to add")
         self.assertIn("Completed work is saved.", html, "the job's own words, from its own record")
         self.assertNotRegex(html, r">Failed<", "an exhausted quota is not a failure")
         self.assertEqual(html.count('data-action="resume"'), 1, "one primary action")
@@ -230,12 +228,11 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
     def test_scenario_2_tests_that_failed_are_named_and_the_detail_is_collapsed(self):
         html = self.card("failed('r2', 'AssertionError: expected 3 got 4 in test_scoring.py', { result: { headline: '2 tests failed', tone: 'bad', details: ['test_scoring', 'test_bonus'] } })",
                          "jobData({ state: { label: 'Needs a fix' } })")
-        self.assertIn("Tests failed", html)
-        self.assertIn("Needs a fix", html)
+        self.assertEqual(self.outside_details(html).lower().count("tests failed"), 1, "said once, with the count")
+        self.assertNotIn("Needs a fix", html, "the button says that")
         self.assertIn('data-action="debug"', html)
-        self.assertIn('<details class="run-outcome-technical"><summary', html)
-        self.assertNotIn("<details class=\"run-outcome-technical\" open", html)
-        self.assertNotIn("AssertionError", self.outside_details(html), "raw output belongs under Error details")
+        self.assertNotRegex(html, r"<details[^>]* open")
+        self.assertNotIn("AssertionError", self.outside_details(html), "raw output belongs under Run details")
         self.assertIn("AssertionError: expected 3 got 4", html)
 
     def test_scenario_3_verification_that_could_not_run_is_blocked_not_failed(self):
@@ -249,7 +246,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
 
     def test_scenario_4_a_later_run_going_makes_an_older_failure_history_with_a_link_to_the_live_one(self):
         html = self.card("failed('r1', 'You have hit the usage limit for today')", "jobData({ runs: [{ id: 'r9', running: true }] })")
-        self.assertIn("Run interrupted", html)
+        self.assertIn("AI usage limit reached", html)
         self.assertIn("Running now", html)
         self.assertIn("A later attempt is in progress.", html)
         self.assertIn('href="#/runs/r9"', html)
@@ -259,7 +256,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
     def test_scenario_5_a_failure_the_job_has_since_got_past_is_history_not_a_blocker(self):
         html = self.card("failed('r1', 'AssertionError: expected 3 got 4', { result: { headline: '3 tests failed', tone: 'bad', details: ['a', 'b', 'c'] } })",
                          "jobData({ job: { status: 'completed' } })")
-        self.assertIn("Tests failed", html)
+        self.assertIn("3 tests failed", html)
         self.assertIn("Job complete", html)
         self.assertIn("It finished after this run.", html)
         self.assertIn('href="#/jobs/job-1"', html)
@@ -303,7 +300,7 @@ console.log(JSON.stringify({ user, unrecorded, lost, unknown, build }));""")
 const data = jobData({ state: { label: 'Paused', next: { action: 'resume', label: 'Resume job', params: {} } } });
 const base = { id: 'r2', job: 'job-1', action: 'execute', running: false, stopped: true, stop_reason: 'user', progress: {} };
 console.log(JSON.stringify({ saved: runStatus({ ...base, result: { partial: true } }, null, data), plain: runStatus(base, null, data) }));""")
-        self.assertIn("Completed work is saved.", got["saved"])
+        self.assertIn("Your changes are saved.", got["saved"])
         self.assertNotIn("saved", got["plain"].lower())
 
     def test_a_run_of_no_job_keeps_its_own_wording_and_has_no_job_line(self):
@@ -311,6 +308,26 @@ console.log(JSON.stringify({ saved: runStatus({ ...base, result: { partial: true
   title: 'Build', progress: {}, error_summary: 'error: cannot find type Foo in scope' }, null, null)));""")
         self.assertNotIn("Job now", html)
         self.assertNotIn("run-outcome", html)
+
+    def test_a_blocked_run_says_what_blocks_it_whether_work_is_saved_and_what_to_do_once_each(self):
+        html = self.run_node(r"""
+const run = failed('r2', '[task-owner] {"job": "job-1", "machine": "x"}\nNo valid Unity Editor license found',
+  { started: 100, ended: 2920, progress: { step: 1, total: 1, pct: 50, machines: ['MacBook-Air-6'], models: ['flint'] } });
+const data = jobData({ job: { ai_modified_files: ['A.cs'] }, state: { label: 'Unity license required', blocker_kind: 'license',
+  reason: "This computer needs a valid Unity Editor license to run the project's build.", steps: ['Open Unity Hub on this computer and add a license.', 'second'],
+  next: { action: 'retry_blocked', label: 'Try again', params: {} } } });
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        shown = self.outside_details(html)
+        order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "Your changes are saved.", "Open Unity Hub on MacBook-Air-6", "Try again", "data-run-machines", "47m"]
+        self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
+        self.assertEqual(sorted(order, key=shown.index), order)
+        for noise in ("1 of 1", "50%", "<progress", "Needs your next step", "Job now", "flint", "YOLO", "Space available", "task-owner"):
+            self.assertNotIn(noise, shown)
+        self.assertIn("flint", html)
+        self.assertNotIn("task-owner", html, "a line printed for Orchestrator to read is not an error")
+        self.assertEqual(shown.count("<button"), 1)
+        self.assertNotIn("this computer", shown.lower(), "named: the page may be open on another one")
+        self.assertIn('class="banner attention', html, "something to set up is not a failure")
 
     def test_the_card_is_drawn_again_from_the_job_when_the_job_moves_on(self):
         got = self.run_node(r"""
@@ -347,12 +364,9 @@ const container = {}, r = { id: 'r1' };
 class RunCardLayoutTests(unittest.TestCase):
     """The card's regions: the run's facts, the job's settings, the one action. The action is contextual; the settings are persistent."""
 
-    def test_the_action_row_is_right_aligned_and_full_width_on_a_phone(self):
+    def test_the_action_row_is_full_width_on_a_phone(self):
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        row = css[css.index(".run-status-actions {"):][:400]
-        self.assertIn("justify-content: flex-end;", row)
-        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.run-status-actions \{ flex-direction: column-reverse; align-items: stretch; \}\s*\.run-status-actions \.btn \{ width: 100%;")
-        self.assertRegex(css, r"\.job-settings \{[^}]*border-top: 1px solid var\(--border\)")
+        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.run-status-actions \{ flex-direction: column; align-items: stretch; \}\s*\.run-status-actions \.btn \{ width: 100%;")
 
     def test_the_fix_action_is_called_fix_issues_everywhere(self):
         root = STATIC.parents[1]
@@ -364,8 +378,8 @@ class RunCardLayoutTests(unittest.TestCase):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
         component = app[app.index("function jobSettingsHtml("):app.index("// The run card's settings:")]
         self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
-        card = app[app.index("function runStatus("):app.index("function runOutcome(")]
-        self.assertLess(card.index("${runJobSwitches(r, runCardJob(r, jobData), recovery)}"), card.index('<div class="run-status-actions">${primaryAction}</div>'))
+        card = app[app.index("function runCardHtml("):app.index("function sameState(")]
+        self.assertLess(card.index('class="run-status-actions"'), card.index('"Job settings"'), "the action comes first; the settings are folded below it")
 
 
 if __name__ == "__main__":

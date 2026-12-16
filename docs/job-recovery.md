@@ -72,7 +72,7 @@ shows which attempt it picked up.
 
 The card's wording follows the same split: **what happened** (this run only; "Stopped by you" when you stopped it, "Run
 interrupted" for a usage limit or an unexpected end, "Connection lost", "Build failed" / "Tests failed" only for real
-failures), then **Job now** (from the job's state label and reason), then collapsed error details. Older runs use neutral
+failures), whether work is saved and the next step, with everything technical closed under **Run details**. **Job now** (the job's state label and reason) shows only on a run the job has moved on from. Older runs use neutral
 styling, never the red or amber of a live problem. A run is never called "Job complete".
 
 ### How a fix runs

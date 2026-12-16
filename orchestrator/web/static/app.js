@@ -20100,13 +20100,17 @@ if (typeof document !== "undefined") document.addEventListener("change", (e) => 
 function runDiskSpaceHtml(r) {
   const disk = typeof state === "undefined" ? null : state;
   const free = disk?.disk_free_bytes;
-  const required = disk?.disk_required_bytes;
   const available = Number.isFinite(free) ? `${(free / (1024 ** 3)).toFixed(1)} GB` : "Unavailable";
-  const atLimit = Number.isFinite(free) && Number.isFinite(required) && free <= required;
+  const atLimit = diskAtLimit();
   const action = r.running && atLimit
     ? `<button type="button" class="btn small" data-disk-space data-disk-running data-job="${esc(r.job || r.result_job || "")}">Free up space</button>`
     : "";
   return `<div><dt>Space available</dt><dd class="row wrap align-center gap-8"><span data-run-disk class="${atLimit ? "text-bad" : ""}">${esc(available)}</span>${action}</dd></div>`;
+}
+
+function diskAtLimit() {
+  const { disk_free_bytes: free, disk_required_bytes: required } = typeof state === "undefined" || !state ? {} : state;
+  return Number.isFinite(free) && Number.isFinite(required) && free <= required;
 }
 
 function runStatus(r, vc = null, jobData = null) {
@@ -20156,16 +20160,16 @@ function runStatus(r, vc = null, jobData = null) {
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     }
-    const backBtn = target ? `<a class="btn small${isHistoricalStaleRun ? " primary" : ""}" href="#/jobs/${encodeURIComponent(target)}">${isHistoricalStaleRun ? "View job" : "Back to job"}</a>` : "";
-    const actions = (resumeBtn || backBtn) ? `<div class="row gap-8">${resumeBtn}${backBtn}</div>` : "";
+    const actions = resumeBtn || (target ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">View job</a>` : "");
     const stoppedAt = r.ended || r.stop_requested_at;
-    const when = stoppedAt ? ` · Stopped at ${esc(new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}` : "";
+    const when = stoppedAt ? `Stopped at ${new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
-    const details = progressView?.renderDetails(r, esc) || "";
-    // What happened to this run, and apart from it where the job stands now. Completed work is only called saved when the run recorded it.
-    const said = { ...outcome, detail: `${outcome.detail}${r.result?.partial ? " Completed work is saved." : ""}` };
-    const tone = isHistoricalStaleRun || outcome.historical ? "" : "attention";
-    return `<div class="banner${tone ? ` ${tone}` : ""} run-status"><div class="stack gap-8"><div class="row align-center gap-8">${progressView?.renderHero("paused") || ""}<strong>${esc(outcome.heading)}</strong><span class="muted">${when}</span></div>${runOutcomeHtml(said, { heading: false })}${restartNote ? `<p>${esc(restartNote)}</p>` : ""}${details}${actions}</div></div>`;
+    const said = runSays(r, outcome, recovery, effectiveJobData);
+    return runCardHtml({
+      tone: isHistoricalStaleRun || outcome.historical ? "" : "attention", icon: progressView?.renderHero("paused") || "",
+      ...said, next: said.next || restartNote, actions, meta: [...runMeta(r), when],
+      details: [...runFacts(r), technicalHtml(outcome.technical)], settings: runJobSwitches(r, runCardJob(r, effectiveJobData), recovery),
+    });
   }
   const p = r.progress || {};
   const stopping = Boolean(liveRun.stopping);
@@ -20267,21 +20271,6 @@ function runStatus(r, vc = null, jobData = null) {
     </section>`;
   }
 
-  if (failed && guidance && (guidance.title === "Execution error" || guidance.recoveryAction || guidance.isGhAuth || guidance.title.includes("failed") || guidance.title.includes("expired") || guidance.title.includes("sync") || guidance.title.includes("locked") || guidance.title.includes("required") || guidance.title.includes("incomplete") || guidance.title.includes("issue"))) {
-    return `<section class="banner${outcome ? (outcome.tone ? ` ${outcome.tone}${outcome.tone === "failed" ? " attention" : ""}` : "") : " failed attention"} run-status run-status-notice" aria-label="Run status">
-      <div class="run-status-notice-body">
-        ${outcome ? runOutcomeHtml(outcome) : `<div class="run-status-notice-title"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> <strong>${esc(guidance.title)}</strong></div>
-        ${guidance.title === "Execution error" && r.result?.headline
-          ? `<p class="run-status-notice-desc"><strong>${esc(r.result.headline)}</strong></p>${r.result.details?.length ? `<ul class="run-status-notice-list">${r.result.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}` // what the run found, instead of only its last line
-          : `<p class="run-status-notice-desc">${esc(guidance.detail)}</p>`}`}
-      </div>
-      <div class="run-status-notice-actions row gap-8">
-        ${guidance.action || ""}
-        ${guidance.secondary || ""}
-      </div>
-    </section>`;
-  }
-
   const pendingUpdate = done && r.action === "update_local" ? readPendingUpdateResume() : null;
   const caveat = done && r.action !== "update_local" ? p.notice || "" : ""; // a run that finished but only partly did its job
   const partial = Boolean(done && r.result?.partial); // the work is saved but the job stopped short of finishing it
@@ -20305,7 +20294,7 @@ function runStatus(r, vc = null, jobData = null) {
   const counter = numbered && progressView ? progressView.countLabel({ ...p, total: totalSteps }, currentStep) : "";
   // The job's own name for this run ("Fix attempt 6"), once its history has loaded.
   const runLabel = typeof runHeader === "function" ? runHeader.families?.get(r.id)?.job_runs?.find((x) => x.id === r.id)?.label || "" : "";
-  const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", counter].filter(Boolean).join(" · ");
+  const stepText = [/^Fix attempt/.test(runLabel) ? runLabel : "", r.running ? counter : ""].filter(Boolean).join(" · ");
   const liveProgress = progressView && r.running ? progressView.renderDetails(liveRun, esc, { connected }) : "";
   const completionLabel = r.action === "update_local"
     ? (pendingUpdate ? "Orchestrator updated — restarting UI to continue your job…" : "Orchestrator updated — restarting UI…")
@@ -20394,11 +20383,6 @@ function runStatus(r, vc = null, jobData = null) {
   } else {
     modelsText = "None";
   }
-  const fraction = Number.isFinite(p.step_fraction) ? Math.max(0, Math.min(1, p.step_fraction)) : 0;
-  const reported = Number.isFinite(p.pct) ? p.pct : Number.isFinite(p.percent) ? p.percent : null;
-  const estimated = numbered ? (currentStep - 1 + fraction) / totalSteps * 100 : 0;
-  const pct = workCompleted ? 100 : Math.max(0, Math.min(99, Math.round(reported ?? estimated)));
-  const duration = runDuration(r.started, r.ended);
   // The one action a finished run of a job offers: the job's own next step, or the way to the job (see runRecovery); none until it is loaded.
   const jobAction = outcome && recovery.kind !== "unknown" ? runRecoveryHtml(recovery, r) : "";
   const actionBtn = done ? (r.action === "update_local"
@@ -20413,8 +20397,7 @@ function runStatus(r, vc = null, jobData = null) {
     : historicalNote ? runRecoveryHtml(historicalNote, r)
     : jobAction)
     : failed && !guidance ? jobAction : "";
-  // One row, at the foot of the card, apart from the settings: the primary action last (rightmost).
-  const primaryAction = actionBtn || (guidance && (guidance.action || guidance.secondary) ? `${guidance.secondary || ""}${guidance.action || ""}` : "");
+  const actions = actionBtn || (guidance ? `${guidance.action || ""}${guidance.secondary || ""}` : "");
   const found = !r.running && r.result?.headline ? r.result : null; // what the run found, read from its output
   const showFound = Boolean(found && !guidance?.fromResult && (done || !guidance || found.details?.length)); // failed tests are already in the summary on top // a failure with guidance and nothing more to add would only repeat it
   const isServerAction = ["server_setup_profile", "server_start", "server_stop", "server_restart", "server_install_docker", "install_tool", "setup_environment"].includes(r.action);
@@ -20434,12 +20417,6 @@ function runStatus(r, vc = null, jobData = null) {
       <ul>${foundDetails.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : "";
   const resultText = showFound ? "" : done ? "Completed (exit 0)" : (failed && r.exit_code != null ? `Failed (exit ${r.exit_code})` : "");
   const resultItem = resultText ? `<div><dt>Result</dt><dd class="${caveat ? "" : done ? "text-ok" : "text-bad"}">${esc(resultText)}</dd></div>` : "";
-  const machines = Array.isArray(p.machines) ? p.machines : [];
-  const machineText = machines.length ? machines.join(", ")
-    : (nonAiActions.has(r.action) || omitModelsActions.has(r.action)) ? "This Mac (local run)"
-    : r.running ? "Assigning a machine…" : "None recorded";
-  const machineLabel = machines.length > 1 ? "Machines" : "Machine";
-  const machineItem = `<div><dt>${machineLabel}</dt><dd data-run-machines>${esc(machineText)}${machines.length && workActive ? " (active)" : ""}</dd></div>`;
   const hideModelsRow = isOmitModels && !calls.length && !displayModels.length && !(r.running && activeCount > 0);
   const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd>${modelsText}</dd></div>`;
   const summaryItem = r.summary ? `<div><dt>Summary</dt><dd>${esc(r.summary)}</dd></div>` : "";
@@ -20462,54 +20439,114 @@ function runStatus(r, vc = null, jobData = null) {
   const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
   const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
 
-  const diskItem = runDiskSpaceHtml(r);
+  const job = jobData || (jobTarget ? runStatus._jobCache?.get(jobTarget) : null) || null;
+  const linked = jobTarget && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === jobTarget) : null;
+  const settled = r.running || (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
+  const said = settled ? { title: headerText, now: outcome && !r.running ? jobNow(outcome, headerText) : "" }
+    : outcome ? runSays(r, outcome, recovery, job)
+    : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
+    : { title: guidance?.title || headerText, sentence: guidance ? (guidance.title === "Execution error" && found?.headline) || guidance.detail : "" };
+  const showsFound = foundBlock && (settled || recovery.kind === "standalone");
+  return runCardHtml({
+    tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
+    ...said, body: `${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
+    actions, meta: runMeta(r, workActive),
+    details: [
+      `<dl class="run-status-details">${summaryItem}${expVerItem}${specStageItem}${fbImpactItem}${gateStateItem}${suiteItem}${modelsItem}${skippedItem}${stateItem}${resultItem}${r.running && diskAtLimit() ? "" : runDiskSpaceHtml(r)}</dl>`,
+      foundBlock && !showsFound ? foundBlock : "",
+      renderStructuredIssues(r.issues || linked?.state?.issues, said.title, said.sentence),
+      technicalHtml(outcome && !foundBlock ? outcome.technical : outcome ? outcome.technical.split("\n").filter((l) => !foundDetails.includes(l)).join("\n") : ""),
+    ],
+    settings: runJobSwitches(r, runCardJob(r, jobData), recovery),
+    hint: done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : "",
+  });
+}
 
-  return `<section class="banner ${tone} run-status" aria-label="Run status">
+// Every run's card, whatever happened to it. Read from the top: what happened, whether the work is saved, what to do next. The rest is
+// folded away under it: what the run used and reported, and the job's settings.
+function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", title = "", sentence = "", saved = "", next = "", now = "", body = "",
+  actions = "", meta = [], details = [], settings = "", hint = "" }) {
+  const fold = (key, label, inside) => (inside ? `<details class="run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
+  const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
+  return `<section class="banner${tone ? ` ${tone}` : ""} run-status" aria-label="Run status">
     <div class="run-status-heading">
-      ${progressView?.renderHero(activity) || ""}
+      ${icon}
       <div class="run-status-heading-main">
-        ${stepText ? `<strong class="run-status-step">${esc(stepText)}</strong>` : ""}
-        <strong class="run-status-stage">${esc(headerText)}</strong>
+        ${step ? `<strong class="run-status-step">${esc(step)}</strong>` : ""}
+        <strong class="run-status-stage">${esc(title)}</strong>
       </div>
-      <span class="pill ${tone}">${esc(status)}</span>
+      ${pill ? `<span class="pill ${tone}">${esc(pill)}</span>` : ""}
     </div>
-    ${liveProgress}
-    ${foundBlock}
-    ${(() => {
-      const targetId = r.job || r.result_job;
-      const linked = targetId && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === targetId) : null;
-      return typeof renderStructuredIssues === "function" ? renderStructuredIssues(r.issues || linked?.state?.issues, status) : esc(status || "");
-    })()}
-    ${outcome && !guidance ? runOutcomeHtml(outcome, { heading: failed, what: failed || partial || planReviewWaiting }) : ""}
-    ${guidance ? `<div class="run-status-guidance">${outcome ? runOutcomeHtml(outcome) : `<div class="run-status-guidance-title"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> <strong>${esc(guidance.title)}</strong></div>
-        <p class="run-status-guidance-detail">${esc(guidance.detail)}</p>`}</div>` : ""}
-    ${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}
-    <dl class="run-status-details">
-      ${summaryItem}
-      ${expVerItem}
-      ${specStageItem}
-      ${fbImpactItem}
-      ${gateStateItem}
-      ${suiteItem}
-      ${machineItem}
-      ${modelsItem}
-      ${skippedItem}
-      <div><dt>Elapsed</dt><dd data-run-elapsed>${esc(duration)}</dd></div>
-      ${stateItem}
-      ${resultItem}
-      ${diskItem}
-    </dl>
-    ${numbered && !r.running ? `
-      <div class="run-status-progress-wrap">
-        ${progressView?.renderBar({ percent: pct }, { className: "run-status-progress", label: "Run progress" }) || ""}
-        <span class="run-status-pct">${pct}%</span>
-      </div>` : ""}
-    ${runJobSwitches(r, runCardJob(r, jobData), recovery)}
-    ${done && r.action === "update_local" ? `<p class="run-status-hint" data-update-next-hint hidden></p>` : ""}
-    ${primaryAction ? `<div class="run-status-actions">${primaryAction}</div>` : ""}
+    ${live}
+    ${sentence ? `<p class="run-status-sentence">${esc(sentence)}</p>` : ""}
+    ${body}
+    ${saved ? `<p class="run-status-sentence">${esc(saved)}</p>` : ""}
+    ${next ? `<p class="run-status-sentence">${esc(next)}</p>` : ""}
+    ${now}
+    ${actions ? `<div class="run-status-actions">${actions}</div>` : ""}
+    ${hint}
+    ${facts ? `<p class="run-status-meta">${facts}</p>` : ""}
+    ${fold("details", "Run details", details.filter(Boolean).join(""))}
+    ${fold("settings", "Job settings", settings)}
   </section>`;
 }
 
+function sameState(a, b) {
+  const root = (x) => String(x || "").trim().toLowerCase().replace(/(?:ed|ing)$/, "");
+  return root(a) === root(b);
+}
+
+// Where the job stands, only when that isn't what the card already says.
+function jobNow(outcome, title) {
+  const { label, detail } = outcome.job;
+  if ((!label && !detail) || sameState(label, title)) return "";
+  return `<p class="run-outcome-job"><span class="muted">Job now</span> ${label ? `<strong>${esc(label)}</strong>` : ""}${detail ? `${label ? " · " : " "}${esc(detail)}` : ""}</p>`;
+}
+
+// What a run that didn't finish its work says, each thing once. Its own diagnosis leads; with none, or when the job names what blocks
+// it, the job's state does. A run the job has moved on from says what happened to it, and apart from that where the job is now.
+function runSays(r, outcome, recovery, jobData) {
+  const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
+  const current = ["next", "none"].includes(recovery.kind);
+  const pausedHere = outcome.heading === "Stopped by you" && /^paused by you/i.test(now.label || "");
+  const generic = ["Run failed", "Run interrupted", "Run completed"].includes(outcome.heading);
+  const fromJob = current && now.label && now.reason && (now.blocker_kind || generic || pausedHere || sameState(now.label, outcome.heading));
+  const blocked = Boolean(fromJob && now.blocker_kind);
+  const machines = r.progress?.machines || [];
+  const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
+  const counted = !fromJob && /\btests? failed$/i.test(outcome.detail);  // "2 tests failed" says all that "Tests failed" does
+  const title = counted ? outcome.detail : fromJob && !pausedHere ? now.label : outcome.heading;
+  const sentence = counted ? "" : named(fromJob ? now.reason : outcome.detail);
+  const told = `${sentence}\n${outcome.technical}`.toLowerCase();
+  const more = current && !fromJob && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? now.reason : "";
+  const next = blocked ? named(now.steps?.[0] || "") : more;
+  const kept = r.result?.partial || ["ai_modified_files", "ai_untracked_files", "completed_task_indices"].some((k) => job[k]?.length) || Object.keys(job.task_commits || {}).length;
+  return {
+    title, sentence, next,
+    saved: kept && current && !/\b(?:saved|kept|preserved)\b/i.test(`${sentence} ${next}`) ? "Your changes are saved." : "",
+    now: current ? "" : jobNow(outcome, title),
+    ...(blocked && { tone: "attention" }),  // something to set up, not work that went wrong
+  };
+}
+
+// The line of small facts under the action: which computer, and how long it took.
+function runMeta(r, active = false) {
+  const machines = Array.isArray(r.progress?.machines) ? r.progress.machines : [];
+  const local = /^server_|^git_|^logs_/.test(r.action || "") || ["build", "test", "test_suite", "test_plan", "coverage"].includes(r.action);
+  const where = machines.length ? `${machines.join(", ")}${active ? " (active)" : ""}` : local ? "This Mac" : r.running ? "Assigning a machine…" : "";
+  return [where && { html: `<span data-run-machines>${esc(where)}</span>` }, { html: `<span data-run-elapsed>${esc(runDuration(r.started, r.ended))}</span>` }];
+}
+
+function runFacts(r) {
+  const models = [...new Set(r.progress?.models || [])];
+  return [`<dl class="run-status-details">${models.length ? `<div><dt>Models</dt><dd>${models.map(esc).join(", ")}</dd></div>` : ""}${runDiskSpaceHtml(r)}</dl>`];
+}
+
+// What the run itself reported, for someone looking into it. Lines the worker prints for Orchestrator to read aren't errors.
+function technicalHtml(text) {
+  const lines = String(text || "").split("\n").filter((l) => !/^\s*\[[\w-]+\]\s*\{/.test(l)).join("\n").trim();
+  return lines ? `<div class="run-outcome-technical"><strong class="t-secondary muted">Error details</strong><pre class="run-outcome-pre">${esc(lines)}</pre></div>` : "";
+}
 // What a finished run of a job says, in three parts that are kept apart: what happened to THIS attempt (history, which stays as it
 // was), where the job stands NOW (read from the job, so it can differ from the run: a later run may have settled what this one hit),
 // and the one action the job offers (runRecovery). The run explains what happened; the job explains what happens next.
@@ -20539,7 +20576,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   } else if (!r.running && r.exit_code !== 0) {
     const text = `${guidance?.title || ""} ${err}`;
     if (guidance?.recoveryAction === "quota") {
-      what = { heading: "Run interrupted", detail: "The AI provider reached its usage limit.", pill: "Interrupted", tone: "attention" };
+      what = { heading: "AI usage limit reached", detail: "The AI provider won't take more requests for now.", pill: "Interrupted", tone: "attention" };
     } else if (/^Run interrupted while model was thinking/.test(guidance?.title || "")) {
       what = { heading: "Run interrupted", detail: "The run ended while it waited for the AI model to respond.", pill: "Interrupted", tone: "attention" };
     } else if (/connection (?:lost|reset|closed)|disconnected|broken pipe|host is down|network is unreachable/i.test(text)) {
@@ -20553,7 +20590,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
     } else if (guidance && guidance.title !== "Execution error") {
       what = { heading: guidance.title, detail: guidance.detail, pill: "Blocked", tone: "attention" };  // an environment or sign-in problem, named by its diagnosis
     } else {
-      what = { heading: "Run failed", detail: err ? "The run ended with an error. The details are under Error details." : `The run ended${r.exit_code != null ? ` with exit code ${r.exit_code}` : ""}. The cause isn't recorded.`, pill: "Failed", tone: "failed" };
+      what = { heading: "Run failed", detail: err ? "The run ended with an error. The details are under Run details." : `The run ended${r.exit_code != null ? ` with exit code ${r.exit_code}` : ""}. The cause isn't recorded.`, pill: "Failed", tone: "failed" };
     }
   } else if (decision) {
     what = { heading: "Decision needed", detail: headline, pill: "Needs your decision", tone: "attention" };
@@ -20573,14 +20610,6 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.
   return { ...what, job, technical, historical, tone: historical ? "" : what.tone };
-}
-
-function runOutcomeHtml(o, { heading = true, what = true } = {}) {
-  const jobLine = o.job.label || o.job.detail
-    ? `<p class="run-outcome-job"><span class="muted">Job now</span> ${o.job.label ? `<strong>${esc(o.job.label)}</strong>` : ""}${o.job.detail ? `${o.job.label ? " · " : " "}${esc(o.job.detail)}` : ""}</p>`
-    : "";
-  return `<div class="run-outcome">${what ? `${heading ? `<div class="run-status-guidance-title"><strong>${esc(o.heading)}</strong></div>` : ""}<p class="run-status-guidance-detail">${esc(o.detail)}</p>` : ""}${jobLine}${o.technical
-    ? `<details class="run-outcome-technical"><summary class="t-secondary muted">Error details</summary><pre class="run-outcome-pre">${esc(o.technical)}</pre></details>` : ""}</div>`;
 }
 
 // What a finished run of a job may offer. A run's page is a record of one attempt; what to do about the job now is the job's own
@@ -20626,7 +20655,7 @@ function runRecoveryGuidance(guidance, recovery, r) {
     return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r), secondary: "" };
   }
   if (guidance.title === "Execution error") {  // no specific fix to offer: the job's own next step is the way on
-    return { ...guidance, action: runRecoveryHtml(recovery, r), secondary: `<a class="btn small" href="#/jobs/${encodeURIComponent(recovery.target)}">Back to job</a>` };
+    return { ...guidance, action: runRecoveryHtml(recovery, r), secondary: "" };
   }
   return guidance;
 }
@@ -20642,11 +20671,11 @@ function runCardJob(r, jobData) {
 
 // A job's persistent settings, one component for the job page and the run card: the same switches, labels, order and tooltips
 // everywhere. They belong to the job, not to any run; a change applies from the job's next step. `why` greys a switch out with the reason.
-function jobSettingsHtml(job, { why = "", freeWhy = "" } = {}) {
+function jobSettingsHtml(job, { why = "", freeWhy = "", titled = true } = {}) {
   const attrs = (reason) => (reason ? ` disabled data-why="${esc(reason)}"` : "");
   const projectFree = state?.free_only === true;
   return `<div class="job-settings" role="group" aria-label="Job settings">
-    <span class="job-settings-label">Job settings</span>
+    ${titled ? '<span class="job-settings-label">Job settings</span>' : ""}
     <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo || job.is_yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
     <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one. A change applies from its next step."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy || why)}><span>Free AI only</span></label>
   </div>`;
@@ -20660,7 +20689,7 @@ function runJobSwitches(r, job, recovery = null) {
   if (!r.running && !["next", "none"].includes(recovery?.kind)) return "";
   const why = r.running ? "Available when this run finishes" : state?.you?.role === "member" ? "Only an owner can change this" : "";
   const freeWhy = why || (state?.free_only === true ? "This project uses free AI only (Configuration › AI)" : "");
-  return jobSettingsHtml(job, { why, freeWhy });
+  return jobSettingsHtml(job, { why, freeWhy, titled: false });  // folded under that name
 }
 
 function wireKeychainUnlock(container) {
@@ -21102,9 +21131,10 @@ function selectionInside(node) {
 // leaves its signature unset and the next poll draws it once the selection is gone.
 function setRunStatusHtml(container, html, { keepSelection = false } = {}) {
   if (keepSelection && selectionInside(container)) return false;
-  const open = [...container.querySelectorAll("details")].map((d) => d.open);
+  const key = (d, i) => d.dataset?.fold || i;  // the card's folds keep their place by name: which of them there are changes with the run
+  const open = new Set([...container.querySelectorAll("details")].map((d, i) => d.open && key(d, i)).filter((k) => k !== false));
   container.innerHTML = html;
-  container.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+  container.querySelectorAll("details").forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
   keepLoopsSmooth(container);
   return true;
 }
@@ -21291,9 +21321,9 @@ function nextStep(r) {
     : "Done.";
   const extra = !failed && r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">See pulled logs</a>`
     : !failed && r.action === "coverage" ? `<a class="btn small primary" href="#/tests">View coverage</a>`
-    : failed && guidance ? `<div class="run-status-guidance-actions row gap-8">${guidance.action || ""}${guidance.secondary || ""}</div>`
+    : failed && guidance ? `<div class="run-status-actions">${guidance.action || ""}${guidance.secondary || ""}</div>`
     : "";
-  return `<div class="banner ${failed ? "failed attention" : "done"}">${guidance ? `<div class="run-status-guidance-title"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> <strong>${esc(guidance.title)}</strong></div>` : ""}<p>${esc(text)}</p>${extra}${open}</div>`;
+  return `<div class="banner ${failed ? "failed attention" : "done"}">${guidance ? `<strong class="run-status-stage">${esc(guidance.title)}</strong>` : ""}<p>${esc(text)}</p>${extra}${open}</div>`;
 }
 
 async function finishRunStatus(run) {

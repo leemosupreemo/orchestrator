@@ -6263,7 +6263,6 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         css = (self.STATIC / "style.css").read_text()
         self.assertIn("text-align: center;", css[css.index(".btn, .btn.secondary {"):css.index(".btn, .btn.secondary {") + 600])
         self.assertIn("justify-content: flex-start;", css[css.index(".run-status-notice-actions {"):css.index(".run-status-notice-actions {") + 200])  # left, like every other banner
-        self.assertIn("justify-content: center;", css[css.index(".run-status-guidance-actions {"):css.index(".run-status-guidance-actions {") + 200])
         # visual_check has dedicated failure guidance
         js = self.js
         guidance = js[js.index("function runFailureGuidance(r"):js.index("function runStatus(")]
@@ -10609,6 +10608,8 @@ const start = source.indexOf('function runDiskSpaceHtml(');
 const esc = String;
 const limit = 15 * 1024 ** 3;
 const state = {disk_required_bytes: limit};
+const limitAt = source.indexOf('function diskAtLimit(');
+eval(source.slice(limitAt, source.indexOf('\n}', limitAt) + 2).replace('function diskAtLimit', 'globalThis.diskAtLimit = function'));
 const render = eval('(' + source.slice(start, source.indexOf('\n}', start) + 2) + ')');
 const run = {job: 'job-27', running: true};
 for (const [free, show] of [[limit + 1, false], [limit, true], [limit - 1, true], [0, true], [null, false]]) {

@@ -271,12 +271,12 @@ const ctx = {
   esc: (s) => String(s ?? ''),
   act: (a, p) => `data-action="${a}" data-params='${JSON.stringify(p || {})}'`,
   stoppingRuns: new Set(),
-  planMade: () => false,
+  planMade: () => false, state: {},
 };
 vm.createContext(ctx);
 vm.runInContext(rpvSrc, ctx);
 ctx.globalThis.RunProgressView = ctx.RunProgressView = ctx.window.RunProgressView;
-const fnStart = appSrc.indexOf('function runStatus(');
+const fnStart = appSrc.indexOf('function runDuration(');
 const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
 vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
 
@@ -305,9 +305,10 @@ console.log(html);
         proc = subprocess.run(["node", "-e", script, str(APP_JS), str(RUN_PROGRESS_JS)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         html = proc.stdout
-        self.assertIn("Paused by you", html)
+        self.assertIn("Stopped by you", html)
+        self.assertNotIn("Paused by you", html)  # the same fact in other words
         self.assertIn("Resume job", html)
-        self.assertIn("Back to job", html)
+        self.assertNotIn("<progress", html)  # nothing is progressing
         self.assertIn("1 of 2 tasks completed", html)
         self.assertIn("#i-pause", html)
         self.assertNotIn("banner failed", html)
@@ -324,12 +325,12 @@ const ctx = {
   esc: (s) => String(s ?? ''),
   act: (a, p) => `data-action="${a}" data-params='${JSON.stringify(p || {})}'`,
   stoppingRuns: new Set(),
-  planMade: () => false,
+  planMade: () => false, state: {},
 };
 vm.createContext(ctx);
 vm.runInContext(rpvSrc, ctx);
 ctx.globalThis.RunProgressView = ctx.RunProgressView = ctx.window.RunProgressView;
-const fnStart = appSrc.indexOf('function runStatus(');
+const fnStart = appSrc.indexOf('function runDuration(');
 const fnEnd = appSrc.indexOf('function nextStep(', fnStart);
 vm.runInContext(appSrc.slice(fnStart, fnEnd), ctx);
 

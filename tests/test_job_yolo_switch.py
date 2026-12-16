@@ -48,7 +48,7 @@ class JobYoloSwitchTests(unittest.TestCase):
         self.assertIn("data-job-free=", src)
         self.assertIn("state?.free_only === true", src)  # a free-only project keeps every job free-only: shown on, can't change here
         self.assertIn('["completed", "archived"].includes(job.status)', src)  # same rule as the job page
-        self.assertIn("${runJobSwitches(r,", APP)
+        self.assertIn("settings: runJobSwitches(r,", APP)
 
     def test_the_run_cards_switches_survive_a_refresh_that_has_no_job_data(self):
         """The first draw has the job's data; live refreshes call runStatus(run) without it, and the switches used to vanish."""
@@ -92,7 +92,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(APP.count("data-job-free="), 1, "one place draws the switch")
         self.assertEqual(APP.count("data-job-yolo=\""), 1)
         self.assertIn("jobSettingsHtml({ ...s, yolo: jobYoloOn }", APP)  # the job page
-        self.assertIn("return jobSettingsHtml(job, { why, freeWhy });", APP)  # the run card
+        self.assertIn("return jobSettingsHtml(job, { why, freeWhy, titled: false });", APP)  # the run card
 
     def test_a_run_the_job_has_moved_past_offers_no_settings(self):
         import json
@@ -123,10 +123,6 @@ console.log(JSON.stringify({
         self.assertIn("jobs/${encodeURIComponent(id)}/models", handler)
         self.assertIn("{ free_only: on }", handler)
         self.assertIn('"free_only": only_free_models(job.get("allowed_models"))', (STATIC.parent / "server.py").read_text(encoding="utf-8"))
-
-    def test_the_run_card_shows_one_progress_bar_while_running(self):
-        self.assertIn("const stageListHasBar = Boolean(progressView && r.running)", APP)  # its bar and percentage are already at the top
-        self.assertIn("${numbered && !stageListHasBar ?", APP)  # so the bottom bar only shows when nothing above has one
 
     def test_the_row_has_styles_and_reuses_the_existing_switch(self):
         css = (STATIC / "style.css").read_text(encoding="utf-8")

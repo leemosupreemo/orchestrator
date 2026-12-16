@@ -183,7 +183,7 @@
       "tokens": 18943,
       "recurring_problems": 0,
       "seconds": 14.2,
-      "stopped_on": "Build blocked: Unity needs a license",
+      "stopped_on": "Unity license required",
       "stopped_because": "the computer has no license for the build",
       "as_expected": true
     },

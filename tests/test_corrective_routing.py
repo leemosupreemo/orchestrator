@@ -382,7 +382,6 @@ console.log(JSON.stringify(g));
 
         app_path = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
         app_src = app_path.read_text(encoding="utf-8")
-        self.assertIn("const pct = workCompleted ? 100 :", app_src)
         self.assertIn('partial ? "Interrupted"', app_src)
         self.assertIn('flagged ? "Blocked"', app_src)
         start = app_src.index("function renderStructuredIssues(issues")

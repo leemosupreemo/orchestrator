@@ -599,25 +599,22 @@ A **job** is a whole piece of work and its five stages: Plan, Build, Verify, Doc
 - **On a run's page**, the line under the title says which job it belongs to and where it sits ("Run 3 of 5 of the job …", or "The only run of the job …"), with links to the runs before and after it. Back returns to the job.
 - Runs are remembered after they end and after Orchestrator restarts, so a job keeps its full list.
 
-**What a finished run's page says.** The run explains what happened to that attempt. The job says what happens next.
-A finished run's card has three parts, in this order:
+**What a finished run's page says.** The card answers three questions from the top down, without opening anything:
 
-1. **What happened.** The outcome of this run only, and it stays true however the job moves on: **Run completed**,
-   **Stopped by you**, **Run interrupted** (a usage limit, or an unexpected end; when no reason was recorded it says
-   "Why it ended isn't recorded"), **Connection lost**, **Build failed**, **Tests failed**, **Verification blocked** or
-   **Decision needed**. **Failed** is kept for a build or tests that really failed. "Completed work is saved" appears
-   only when the run recorded that it was.
-2. **Job now.** The job's current state and the reason, read from the job, so an old run never claims the job is
-   still stuck. **Job complete** is shown only when the job itself is complete, never from a run's exit code.
-3. **Error details.** The technical text, collapsed.
+1. **What happened?** One heading and one sentence. When something blocks the job, that is the heading (**Unity license
+   required**, **Reference missing**). Otherwise it is how the run ended: **Stopped by you**, **AI usage limit reached**,
+   **Connection lost**, **Build failed**, **2 tests failed**, **Verification blocked** or **Run interrupted**. Something to
+   set up is amber; a build or tests that really failed are red.
+2. **Is my work saved?** **Your changes are saved** appears when the job has recorded work.
+3. **What do I do next?** The job's own next step, as one main button: **Fix issues**, **Resume job**, **Try again**…
 
-Below that the card lists the run's facts (**Machine**, **Model**, **Elapsed**), then one **Job settings** group, then one
-button at the bottom (right-aligned on a computer, full width on a phone). The button is the job's own next step, such as
-**Fix issues**, **Resume job** or **Approve**. It is offered only on the run the job is on now, so an older run never
-offers it. An older run of a job that has moved on shows **View job**, **View active run** or **Open job on that
-computer** instead. **Job settings** and the button are hidden on an older run, on a finished job, on a
-job kept on another computer and while the job can't be read. A run that belongs to no job still offers **Run again**.
-The page re-reads the job about every 10 seconds, so the outcome, the settings and the button always match.
+Under the button are the computer and how long the run took, then two closed sections. **Run details** holds the models used
+and skipped, disk space and the technical error text. **Job settings** holds **YOLO** and **Free AI only**. Only a running run
+shows a progress bar.
+
+An older run, or a run of a finished job or one on another computer, never offers the next step or the settings. It shows
+**Job now** with where the job stands, and **View job**, **View active run** or **Open job on that computer**. A run that
+belongs to no job still offers **Run again**. The page re-reads the job about every 10 seconds, so the card always matches it.
 
 ### The job page
 

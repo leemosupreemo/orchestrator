@@ -561,7 +561,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -587,13 +587,13 @@ assert.match(yolo, /checked/); assert.match(yolo, /disabled data-why="Available 
 assert.doesNotMatch(free, /checked/); assert.match(free, /disabled data-why="Available when this run finishes"/);
 // the card's regions: the run's facts, then one labelled group of the job's settings, then the one action at the foot
 assert.match(html, /Job settings/); assert.match(html, /<span>Free AI only<\/span>/); assert.doesNotMatch(html, /<span>Free<\/span>/);
-assert.ok(html.indexOf('run-status-details') < html.indexOf('job-settings'), 'settings follow the run facts');
+assert.ok(html.indexOf('data-fold="details"') < html.indexOf('data-fold="settings"'), 'settings follow the run facts');
 // finished: both can be changed again (on the run the job is on now), and a free-only project shows Free AI only on and fixed
 const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1', yolo: true, state: {label: 'Needs a fix', next: {action: 'debug', label: 'Fix issues', params: {}}}}, job_runs: [{id: 'r1', side: false}], ...over});
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
 html = runStatus(done1, null, job());
 assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
-assert.ok(html.indexOf('job-settings') < html.indexOf('run-status-actions'), 'the action is last, apart from the switches');
+assert.ok(html.indexOf('run-status-actions') < html.indexOf('data-fold="settings"'), 'the action comes first, apart from the switches');
 assert.match(html, /run-status-actions">[^]*Fix issues/);
 state.free_only = true;
 const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
@@ -614,7 +614,7 @@ assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job(
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -656,7 +656,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -718,7 +718,7 @@ assert.doesNotMatch(fresh, /run-slow-hint|Skipped models/);  // nothing to say u
 assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0, progress: {...run.progress, calls: [{model: 'm', age: 500, timeout: 600}]}}), /run-slow-hint/);
 const flagged = runStatus({...run, running: false, exit_code: 0, progress: {label: 'Reading the model\'s answer', models: ['gpt-5.4', 'claude-opus-4-7'], failed: [{model: 'gpt-5.4', reason: 'Not supported'}]},
   result: {headline: '4 test files added with 49 tests, not checked yet', details: ['Location: Tests/'], tone: 'warn', partial: true}});
-for (const part of ['Interrupted', '4 test files added with 49 tests', 'Location: Tests/', 'claude-opus-4-7']) assert(flagged.includes(part), part);
+for (const part of ['Run interrupted', '4 test files added with 49 tests', 'Location: Tests/', 'claude-opus-4-7']) assert(flagged.includes(part), part);
 assert.doesNotMatch(flagged, /Reading the model|<dd>gpt-5.4/);  // not where it was, and not the model that couldn't run
 assert.match(runStatus({...run, running: false, exit_code: 0, progress: {label: 'Scheduling worker'}}), /Job execution complete|Run complete/);  // a finished run is never headlined with where it started
 assert.match(runStatus({...run, waiting: true}), /Waiting for you/);
@@ -733,11 +733,8 @@ assert.match(stoppedJobRun, /Run interrupted/);  // a stop nobody recorded as th
 assert.match(stoppedJobRun, /Checking where the job stands/);  // the run says what happened; what to do next is the job's, shown once it loads (runRecovery)
 assert.doesNotMatch(stoppedJobRun, /Open job/);
 const completedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 0, progress: {step: 5, total: 5, label: 'Coverage measurement complete'}});
-assert.match(completedCov, /pill done/);
-assert.match(completedCov, /Completed/);
-assert.match(completedCov, /Step 5 of 5/);
+assert.doesNotMatch(completedCov, /class="pill|Step 5 of 5|<progress/);  // it is over: its title says how it ended
 assert.match(completedCov, /View coverage/);
-assert.match(completedCov, /100%/);
 assert.match(completedCov, /Completed \(exit 0\)/);
 assert.match(completedCov, /None \(local run\)/);
 assert.match(html, /<dt>Models<\/dt>/);
@@ -748,10 +745,8 @@ assert.match(runStatus({...run, progress: {label: 'Building', assigned_models: [
 // Failure guidance and action buttons
 const failedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
 assert.match(failedCov, /banner failed/);
-assert.match(failedCov, /run-status-notice/);
 assert.match(failedCov, /No source files or tests yet/);
 assert.doesNotMatch(failedCov, /Next steps to fix/);
-assert.doesNotMatch(failedCov, /<dt>Models<\/dt>/);
 assert.doesNotMatch(failedCov, /Elapsed/);
 assert.doesNotMatch(failedCov, /Measuring code coverage failed/);
 assert.match(failedCov, /Add tests/);
@@ -909,7 +904,7 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runOutcomeHtml', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -946,13 +941,13 @@ const serverDone = runStatus({
   },
 });
 assert(serverDone.includes('<strong class="run-status-stage">OpenDAoC-Core is running</strong>'), 'Server title should strip redundant Done: prefix');
-assert(serverDone.indexOf('OpenDAoC-Core is running') < serverDone.indexOf('>Completed<'), 'Title should lead ahead of status pill');
+assert(!serverDone.includes('class="pill'), 'The title says how it ended');
 assert(serverDone.includes('<li>opendaoc-server — started</li>'), 'Container subpoints should be cleanly formatted');
 assert(serverDone.includes('<li>opendaoc-db — started</li>'));
 assert(!serverDone.includes('Waiting for every service'), 'Stale waiting line should not appear in completed server summary');
 assert(!serverDone.includes('<dt>Models</dt>'), 'Non-AI server runs should omit Models row');
-assert(serverDone.includes('<dt>Machine</dt><dd data-run-machines>Leemos-MBP</dd>'));
-assert(serverDone.includes('<dt>Elapsed</dt><dd data-run-elapsed>4s</dd>'));
+assert(serverDone.includes('<span data-run-machines>Leemos-MBP</span>'));
+assert(serverDone.includes('<span data-run-elapsed>4s</span>'));
 assert.match(serverDone, /<dt>Space available<\/dt>[^]*data-run-disk[^]*>14.0 GB<\/span>/);
 
 // When disk space is healthy and the run isn't about disk space, omit the Disk space item.

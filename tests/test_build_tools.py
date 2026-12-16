@@ -455,8 +455,8 @@ console.log(JSON.stringify({{ html, htmlNoTs }}));
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertIn('<strong class="run-status-stage">Docker is installed and running</strong>', out["html"])
         self.assertNotIn("Docker is running. Docker", out["html"])
-        self.assertIn("<dd data-run-elapsed>18s</dd>", out["html"])
-        self.assertIn("<dd data-run-elapsed>—</dd>", out["htmlNoTs"])
+        self.assertIn("<span data-run-elapsed>18s</span>", out["html"])
+        self.assertIn("<span data-run-elapsed>—</span>", out["htmlNoTs"])
 
 
 if __name__ == "__main__":

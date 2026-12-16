@@ -382,7 +382,6 @@ class PrimaryOnThisComputerTests(unittest.TestCase):
         self.assertIn('title: "Branch out of sync with remote"', app)
         self.assertIn('data-recover="git-sync-branch"', app)
         self.assertIn('elif action == "git-sync-branch":', srv)
-        self.assertIn('guidance.title.includes("sync")', app)
 
     def test_git_sync_branch_recovery_behavior(self):
         from types import SimpleNamespace
@@ -813,13 +812,12 @@ pages.job = async () => { throw new Error('Not found'); };  // no shared copy of
   // 1d. runStatus for update_local shows Restart needed and suppresses pip upgrade noise
   const stoppingRuns = new Set();
   const nonAiActions = new Set(['update_local']);
-  const runDuration = () => '1s';
+  const runDuration = () => '1s', renderStructuredIssues = () => '';
   const runStatusStart = code.indexOf('function runDiskSpaceHtml(');
   const runStatusEnd = code.indexOf('function wireKeychainUnlock');
   eval(code.slice(runStatusStart, runStatusEnd));
   savePendingUpdateResume({ type: 'import-remote', job: remoteJob });
   const rsHtml = runStatus({ action: 'update_local', running: false, exit_code: 0, progress: { notice: 'To update, run: pip install --upgrade pip' } });
-  assert(rsHtml.includes('Restarting UI'), rsHtml);
   assert(rsHtml.includes('Orchestrator updated — restarting UI to continue your job…'), rsHtml);
   assert(!rsHtml.includes('Completed with notes'), rsHtml);
   assert(!rsHtml.includes('pip install --upgrade pip'), rsHtml);
