@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator import account, experience_loop, job_files, job_runs, model_outcomes, state_ref, sync_health
+from orchestrator import account, experience_loop, job_files, job_runs, model_outcomes, project_instructions, state_ref, sync_health, workflows
 
 CHECK_SECONDS = 60
 JOBS_DIR = "jobs/"
@@ -106,6 +106,7 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
     jobs = runtime / "jobs"
     paths = sorted(jobs.glob("*.json")) + [p for p in sorted((jobs / "archive").glob("*.json")) if now - p.stat().st_mtime < account.ARCHIVE_WINDOW]
     repo = account.project_repo(Path(root))
+    private: bool | None = None   # asked once, and only when a job has something that depends on it
     out: dict[str, dict[str, Any]] = {}
     for path in paths:
         if _TASK_SCRATCH_RE.search(path.stem):  # scratch copy the worker makes per task; not a job
@@ -137,6 +138,9 @@ def local_entries(root: Path, name: str, now: float | None = None) -> dict[str, 
             k: v for k, v in job.items()
             if k not in PRESENTATION_ONLY_FIELDS and k not in TRANSIENT_LOCAL_KEYS and not str(k).startswith("_")
         })
+        if mine := entry["authoritative_job"].get(project_instructions.JOB_FIELD):
+            private = job_files.sendable(Path(root)) if private is None else private
+            entry["authoritative_job"][project_instructions.JOB_FIELD] = project_instructions.for_sharing(mine, private)
         if entry["status"] not in ("completed", "archived") and (files := job_files.manifest(Path(root), job)):
             entry["authoritative_job"]["attached_files"] = files  # its uploads, whose contents go beside it (job_files)
         brief_path = runtime / "output" / path.stem / "brief.md"
@@ -343,6 +347,8 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
         merged_lessons = experience_loop.sync_lessons(root, theirs_lessons)
         if merged_lessons and _lessons_bytes(merged_lessons) != _lessons_bytes(experience_loop.merge_lessons(theirs_lessons)):
             changes[LESSONS] = _lessons_bytes(merged_lessons)
+        if (saved := workflows.sync(root, state_ref.read(root, head, workflows.FILE))) is not None:
+            changes[workflows.FILE] = saved
         for job_id, entry in mine.items():
             theirs = _remote_entry(root, head, job_id)
             if theirs is not None:

@@ -6508,10 +6508,11 @@ if (typeof document !== "undefined") {
 // of the request, or none of those. Shown on the job page; nothing for jobs made before intake existed.
 function intakeRouteHtml(job) {
   const r = job?.intake?.route;
-  if (!r?.reason) return "";
+  const workflow = job?.workflow?.name ? `<p class="muted mb-16 job-route-note">Started from the workflow “${esc(job.workflow.name)}”.</p>` : "";
+  if (!r?.reason) return workflow;
   const c = job.intake.classification || {};
   const reading = [c.deliverable, (c.disciplines || []).join(" + "), c.scope].filter(Boolean).join(" · ");
-  return `<p class="muted mb-16 job-route-note">${esc(r.reason)}${reading ? ` <span class="t-secondary">First reading: ${esc(reading)}.</span>` : ""}</p>`;
+  return `${workflow}<p class="muted mb-16 job-route-note">${esc(r.reason)}${reading ? ` <span class="t-secondary">First reading: ${esc(reading)}.</span>` : ""}</p>`;
 }
 
 // New jobs whose planning ended without making the job (a restart, a model with no usage left): what was asked is kept
@@ -6550,6 +6551,8 @@ function jobHeaderActions(s, links = [], ctx = {}) {
       ...(!archived && s.branch && ctx.hasChanges ? (ctx.abilities || []).filter((a) => !a.billed || state.you?.role !== "member")
         .map((a) => [`${a.label}${a.billed ? "…" : ""}`, act(a.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job: s.id, ability: a.id }), a.what]) : []),
       ["New related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
+      ["review-needed", "completed"].includes(s.status) && state.you?.role !== "member"
+        && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
       !archived && Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator") && !s.submitted_for_inclusion
         && ["Submit for Prize 🏆", `data-submit-inclusion="${esc(s.id)}" data-job-title="${esc(s.title || '')}"`, "Submit this improvement to the core team for permanent inclusion"],
@@ -6580,6 +6583,12 @@ function jobHeaderActions(s, links = [], ctx = {}) {
 document.addEventListener("click", (e) => {  // New job, linked to this job (outcome-first A.4)
   const el = e.target.closest("[data-related-job]");
   if (el) location.hash = `#/new?related=${encodeURIComponent(el.dataset.relatedJob)}`;
+});
+
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-save-workflow]");
+  if (!el) return;
+  try { await Workflows.saveFromJob(el.dataset.saveWorkflow); } catch (err) { toast(err.message, true); }
 });
 
 document.addEventListener("click", async (e) => {
@@ -10190,6 +10199,8 @@ pages.new = async (_, query) => {
   try { projectFreeOnly = (await api("config")).free_only === true; } catch { /* older server: the box decides */ }
   let undefinedProduct = false; // nothing says what the product is, so plans would be guessing
   try { undefinedProduct = !(await api("product")).sections.some((x) => x.filled); } catch { /* older server: no nudge */ }
+  let workflows = [];  // saved ways of doing a job (workflows.js); none on an older server
+  try { workflows = (await api("workflows")).workflows || []; } catch { /* the menu just doesn't show */ }
   const skipKey = `orchestrator_skip_discovery:${state.project?.root || ""}`;
   const skipped = () => { try { return localStorage.getItem(skipKey) === "1"; } catch { return false; } };
   const wanted = query.get("type");
@@ -10339,7 +10350,7 @@ pages.new = async (_, query) => {
   };
   const chips = () => {
     const box = $("#nj-chips"); if (!box) return;
-    box.innerHTML = mine().map((u, i) => `<span class="chip"${u.source === "project" ? ` title="${esc(u.path)}"` : ""}>${esc(u.name)}${u.size ? ` · ${esc(formatBytes(u.size))}` : ""}<button type="button" data-nj-remove="${i}" aria-label="Remove ${esc(u.name)}">✕</button></span>`).join("")
+    box.innerHTML = Workflows.chipHtml(workflows, st.v.workflow) + mine().map((u, i) => `<span class="chip"${u.source === "project" ? ` title="${esc(u.path)}"` : ""}>${esc(u.name)}${u.size ? ` · ${esc(formatBytes(u.size))}` : ""}<button type="button" data-nj-remove="${i}" aria-label="Remove ${esc(u.name)}">✕</button></span>`).join("")
       + (st.uploading ? `<span class="muted">Uploading…</span>` : "");
   };
 
@@ -10566,7 +10577,7 @@ pages.new = async (_, query) => {
         ${caps.canPickLogs ? `<button class="btn small" type="button" data-nj-menu="logs">Add logs</button>` : ""}
         <div id="nj-add-context"></div>
       </div>
-    </details>`;
+    </details>${Workflows.menuHtml(workflows)}`;
   const afterEntryHtml = `<div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
       ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
@@ -10648,6 +10659,17 @@ pages.new = async (_, query) => {
         if (other) other.hidden = e.target.value !== "__other";
       });
       form().addEventListener("click", async (e) => {
+        const picked = e.target.closest("[data-nj-workflow]"), manage = e.target.closest("[data-workflows-manage]");
+        if (picked || manage) $("#nj-workflow-menu").open = false;
+        if (manage) { capture(); saveDraft(); await Workflows.manage(); route(); return; }
+        if (picked) {
+          capture();
+          st.v.workflow = picked.dataset.njWorkflow;
+          const chosen = Workflows.find(workflows, st.v.workflow), box = $("#nj-request-box");
+          if (box && !box.value.trim()) { box.value = chosen.summary || chosen.name; capture(); }
+          chips(); updateButtons(); saveDraft(); box?.focus();
+          return;
+        }
         const add = e.target.closest("[data-nj-add-cap]");
         if (add) {
           const id = add.dataset.njAddCap;
@@ -10763,7 +10785,7 @@ pages.new = async (_, query) => {
         saveDraft(); await render(); chips();
       }));
       // One list for the request, wired once.
-      $("#nj-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
+      $("#nj-chips")?.addEventListener("click", (e) => { if (e.target.closest("[data-nj-workflow-remove]")) { st.v.workflow = ""; chips(); saveDraft(); } const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
       const updateFeatureMeasurement = () => {
         const feature = features.find((f) => f.id === $("#nj-feature-select")?.value);
         const note = $("#nj-feature-measurement");
@@ -10893,6 +10915,7 @@ pages.new = async (_, query) => {
           feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
           project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), local: of("local").map(({ path, computer, folder }) => ({ path, computer, folder })), urls: of("link").map((u) => u.path),
           reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
+        if (Workflows.find(workflows, v.workflow)) params.workflow = v.workflow;
         const onScreen = njContextParams(v, shown(), st.logs);  // only the context on screen
         Object.assign(params, onScreen, { urls: [...params.urls, ...(onScreen.urls || [])] });
         if (st.type === "coverage") params.title = st.gap && v.summary === (st.gap.summary || `Add tests for ${st.gap.area}`) ? st.gap.summary || v.summary : "Coverage expanding";
@@ -13805,11 +13828,12 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
 }
 
 pages.product = async (_, query) => {
-  const [p0, integrationsData0, epicsData, saved] = await Promise.all([
+  const [p0, integrationsData0, epicsData, saved, learned] = await Promise.all([
     api("product"),
     api("integrations").catch(() => ({ integrations: [] })),
     api("epics").catch(() => null),
     api("project-references").then((d) => d.references, () => null), // null: an older server without them
+    api("learning").then((d) => d.suggestions, () => []),
   ]);
   let p = p0, integrationsData = integrationsData0;
   let connectedApps = (integrationsData?.integrations || []).filter((i) => i.connected);
@@ -13890,6 +13914,7 @@ pages.product = async (_, query) => {
         <div class="list">${p.sources.map((d) => `<div class="item"><div class="main-col"><div class="title">${esc(d.label)}</div><div class="meta mono">docs/product/${esc(d.target)}</div></div>
           <div class="side"><button type="button" class="btn small ghost" data-prd-source="${esc(d.target.replace("source/", ""))}">Download</button></div></div>`).join("")}</div></div></section>` : ""}
       ${saved ? projectReferencesHtml(saved) : ""}
+      ${Learning.cardHtml(learned)}
       ${epics ? epics.html() : ""}
       <section class="card mb-16 prd-sec" id="sec-architecture"><div class="card-h"><h2>Architecture</h2></div>
         <div class="card-b stack" id="arch-section"><div class="muted">Loading…</div></div></section>
@@ -14105,6 +14130,10 @@ pages.product = async (_, query) => {
             await reload();
           } catch (e) { btn.disabled = false; toast(e.message, true); }
         }));
+        $("#sec-learning")?.addEventListener("click", async (e) => {
+          const button = e.target.closest("[data-learning]");
+          if (button && await Learning.handle(button, learned)) route();
+        });
         $("#prd-auto")?.addEventListener("change", async (e) => { try { p = await api("product/settings", { method: "POST", body: { auto_update: e.target.checked } }); toast(p.auto_update ? "It will keep itself up to date" : "Automatic updates are off"); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); } });
         const updateModelSelect = $("#prd-update-model-select");
         if (updateModelSelect) {
@@ -18982,6 +19011,7 @@ function executionMeasuresHtml(m) {
     ["AI attempts ruling a model out first would have saved", m.model_attempts ? `${m.avoidable_attempts} of ${m.model_attempts}` : "—"],
     ["Jobs that needed rework or hit a regression", m.jobs_needing_rework],
     ["Lessons kept (recovered, with an established remedy)", `${m.lessons} (${m.lessons_recovered}, ${m.lessons_with_remedy})`],
+    ["Verified work kept for similar jobs to start from", m.solutions_kept ?? "—"],
     ["Problems that came back", m.problems_that_came_back],
     ["Verified fixes that did not hold", m.fixes_that_did_not_hold],
   ];

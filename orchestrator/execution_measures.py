@@ -119,6 +119,8 @@ def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] |
             spent_tokens.append(float(used))
         outcomes.append((end if end is not None else 0.0, spent == 0, spent))
     lessons = [e for e in lessons or [] if isinstance(e, dict)]
+    solutions = sum(1 for e in lessons if e.get("kind") == "solution")   # what worked; everything below counts what went wrong
+    lessons = [e for e in lessons if e.get("kind") != "solution"]
     outcomes.sort(key=lambda row: row[0])
     half = len(outcomes) // 2
     trend = ({"earlier": _rate(outcomes[:half]), "later": _rate(outcomes[half:]),
@@ -143,6 +145,7 @@ def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] |
         "median_tokens_per_verified": _median(spent_tokens),
         "jobs_needing_rework": sum(1 for j in jobs if needed_rework(j)),
         "lessons": len(lessons),
+        "solutions_kept": solutions,
         "lessons_recovered": resolutions.count("recovered"),
         "lessons_with_remedy": resolutions.count("remedied"),
         "problems_that_came_back": sum(max(0, len(e.get("jobs") or []) - 1) for e in lessons),

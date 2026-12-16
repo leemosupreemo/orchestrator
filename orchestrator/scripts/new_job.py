@@ -2594,6 +2594,8 @@ def _plan(args_override: list[str] | None = None) -> None:
         elif isinstance(verification, dict) and verification.get("status") in ("approved", "concerns", "rejected") \
                 and usage_limits.detect(str(job.get("last_error") or "")):
             job["last_error"] = None
+        from orchestrator import project_instructions
+        project_instructions.snapshot(ROOT, job)
         # Recorded as the job is created, so jobs created at the same time each know their own feature.
         if args.feature:
             job["feature"] = args.feature
@@ -2702,6 +2704,9 @@ def _plan(args_override: list[str] | None = None) -> None:
         # Only once the planned job is safely on disk does the waiting one go.
         if args.replaces and not existing_job and living_spec.replace_waiting_job(PROJECT_CONFIG.runtime_dir, args.replaces, job):
             write_json(paths.job_file, job)
+        if not existing_job:
+            from orchestrator import run_events
+            run_events.emit("job_created", job_id=job["job_id"])  # how `orchestrator job create` learns which job it made
         try:
             write_json(paths.output_dir / "spec.json", spec)
             write_text(paths.output_dir / "spec.md", living_spec.to_markdown(spec, gate_result))

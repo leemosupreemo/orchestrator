@@ -2716,8 +2716,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         try:  # lessons this job recorded on the way are now known to have been recovered from
             from orchestrator import experience_loop
             experience_loop.confirm_recovery(ROOT, job, now_iso=now_iso())
-        except Exception:
-            pass
+            experience_loop.record_solution(ROOT, job, now_iso=now_iso())
+        except Exception as exc:  # the finished job stands without it
+            print(f"  What this job learned wasn't kept: {type(exc).__name__}: {exc}", flush=True)
         write_json(job_path, job)
         update_product_requirements(job_path)
         print_status_report(job, True, True, pr_number=pr_number, pr_url=pr_url, distributed_status=distributed_status)

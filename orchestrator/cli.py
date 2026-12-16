@@ -3063,7 +3063,12 @@ def _main(argv: list[str] | None = None) -> int:
     import_parser.add_argument("--prn-yes", action="store_true", help="Auto-accept the drafted PRD without prompting")
     import_parser.add_argument("--check", action="store_true", help="Run orchestrator check after importing")
 
+    from orchestrator import automation
+    automation.add_parsers(subparsers)
+
     args = parser.parse_args(argv)
+    if args.command in automation.COMMANDS:
+        return automation.run(args)
     if args.command == "init":
         return init_project(args)
     if args.command == "import":

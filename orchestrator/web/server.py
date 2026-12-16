@@ -92,6 +92,7 @@ from orchestrator import task_revert
 from orchestrator import preflight
 from orchestrator import integration_check
 from orchestrator import home_status
+from orchestrator import workflows
 from orchestrator import new_job_form
 from orchestrator.web.local_server import LocalHTTPServer
 from orchestrator import notifier, slack_alerts
@@ -4411,7 +4412,7 @@ def relation_param(root: Path, value: Any) -> dict[str, str] | None:
     return {"kind": kind, "job": target}
 
 
-RECORDED_FIELDS = ("discovered_in", "follow_up_to", "supersedes", "intake_measures")
+RECORDED_FIELDS = ("discovered_in", "follow_up_to", "supersedes", "intake_measures", "workflow")
 
 
 def _record_created_job(job_path: Path, mutate: Any) -> None:
@@ -6517,6 +6518,16 @@ def project_context_files(root: Path, chosen: Any) -> list[tuple[str, str]]:
 
 
 def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
+    workflow = None
+    if params.get("workflow"):  # a saved way of doing this: its text joins the request, and the rest is an ordinary job
+        try:
+            workflow = workflows.find(root, str(params["workflow"]))
+        except workflows.WorkflowError as exc:
+            raise UIError(str(exc))
+        if str(params.get("type") or "freestyle") == "freestyle":
+            params["type"] = workflow["type"]
+        if not str(params.get("summary") or "").strip():
+            params["summary"] = workflow["summary"] or workflow["name"]
     job_type = _choice(params, "type", JOB_TYPES, "freestyle")
     # What Continue read and what the person answered (intake slices 3 and 4). The route is decided here, not on the page:
     # a shortcut or the person's answer wins; the reading may only send a plain fix to the bug planner (intake.route).
@@ -6546,6 +6557,8 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     block, linked = context_for_new_job(root, _clean_links(params.get("links")))
     params["_linked"] = linked  # picked up by _start_run to record the links on the created job
     spec += block
+    if workflow:
+        spec += workflows.request_block(workflow)
     # The reading and answers go in the spec, and to new_job.py so the answers count as already-asked questions and the
     # reading (with its route) is kept on the job.
     if intake_seen and (intake_seen["answers"] or intake_seen["classification"]):
@@ -6651,6 +6664,8 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         fields[relation["kind"]] = relation["job"]
     if measures := intake_mod.clean_measures(params.get("measures")):
         fields["intake_measures"] = measures
+    if workflow:
+        fields["workflow"] = workflows.used(workflow)
     if fields:
         params["_fields"] = fields
     return argv
@@ -8770,7 +8785,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures", "idempotency_key"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures", "workflow", "idempotency_key"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),
@@ -10790,6 +10805,46 @@ class UIHandler(BaseHTTPRequestHandler):
             self._audit("required_part_added", job=parts[1], part=part_id)
             from orchestrator import job_parts
             self._json({"part": part_id, "number": job_parts.numbers(job).get(part_id)}, HTTPStatus.CREATED)
+        elif method == "GET" and parts == ["learning"]:
+            from orchestrator import project_learning
+            self._json({"suggestions": project_learning.suggestions(root) if self._is_owner() else []})
+        elif method == "POST" and len(parts) == 2 and parts[0] == "learning" and parts[1] in ("promote", "remove", "settle"):
+            # A person's decision about a proven or outdated lesson: the only way one changes the project's guidance.
+            from orchestrator import project_learning
+            self._require_owner("change the project's instructions")
+            body = self._body()
+            lesson = str(body.get("id") or "")
+            try:
+                if parts[1] == "promote":
+                    done = project_learning.promote(root, lesson, str(body.get("text") or ""))
+                elif parts[1] == "remove":
+                    done = project_learning.remove(root, lesson)
+                else:
+                    workflow = str(body.get("workflow") or "")[:100]
+                    project_learning.settle(root, lesson, "promoted" if workflow else "dismissed", workflow)
+                    done = {"ok": True}
+            except project_learning.LearningError as exc:
+                raise UIError(str(exc))
+            self._audit(f"learning_{parts[1]}", lesson=lesson)
+            self._json(done)
+        elif method == "GET" and parts == ["workflows"]:
+            self._json({"workflows": workflows.available(root, personal=self._is_owner())})
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["workflows", "from-job"]:
+            self._json({"workflow": workflows.from_job(read_json_file(resolve_job_path(root, parts[2], include_archived=True)))})
+        elif method == "POST" and parts in (["workflows"], ["workflows", "delete"]):
+            self._require_owner("change workflows")
+            body = self._body()
+            scope = str(body.get("scope") or "")
+            try:
+                if parts[-1] == "delete":
+                    workflows.delete(root, scope, str(body.get("id") or ""))
+                    self._json({"ok": True})
+                else:
+                    self._json({"workflow": workflows.save(root, scope, body.get("workflow"), replace=bool(body.get("replace")))}, HTTPStatus.CREATED)
+            except workflows.WorkflowError as exc:
+                raise UIError(str(exc))
+            if scope == "project" and getattr(self.server, "_state_sync_running", False):
+                self.server.wake_state_sync()
         elif method == "POST" and parts == ["new-job", "suggest"]:
             # Instant context suggestions for the request being typed (intake.py): rules only, no AI, nothing attached
             from orchestrator import intake
@@ -12969,6 +13024,8 @@ class UIHandler(BaseHTTPRequestHandler):
             job = read_json_file(resolve_job_path(root, str(params["job"])))
             if job.get("clarification_asker") == quality_gate.HOLD_ASKER:
                 self._require_owner("answer engineering quality holds")
+        if key == "new_job" and str(params.get("workflow") or "").startswith("personal:"):
+            self._require_owner("use this computer's personal workflows")
         if key == "new_job" and not params.pop("allow_duplicate", False) and ask_about_duplicates:
             # The same work twice: two branches changing the same code. Ask first (the page offers "create anyway").
             if matches := job_overlap.similar_jobs(job_overlap.description_of(params), list_jobs(root)):

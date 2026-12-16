@@ -36,7 +36,7 @@ class MeasureTests(unittest.TestCase):
             "architect_second_rounds": 1, "outcomes_verified": 1, "final_checks_failed": 1,
             "median_hours_to_verified": 6.0, "median_interventions_per_verified": 3.0,   # mp: an answer and an approval; p2: one answer
             "verified_first_pass": 1, "corrections_per_verified": 0.0,
-            "capability_failures": None, "avoidable_attempts": None, "model_attempts": None, "median_tokens_per_verified": None, "jobs_needing_rework": 0, "lessons": 0, "lessons_recovered": 0, "lessons_with_remedy": 0,
+            "capability_failures": None, "avoidable_attempts": None, "model_attempts": None, "median_tokens_per_verified": None, "jobs_needing_rework": 0, "lessons": 0, "solutions_kept": 0, "lessons_recovered": 0, "lessons_with_remedy": 0,
             "problems_that_came_back": 0, "fixes_that_did_not_hold": 0, "trend": None})
 
     def verified(self, n, corrections, hour):

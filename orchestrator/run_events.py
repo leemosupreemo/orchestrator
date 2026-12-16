@@ -10,6 +10,8 @@ shape, so the worker that writes them and the timeline that reads them can't dri
     result_deferred         it overlapped another task's result: set aside, and the task runs again on top of that work
     integration_failed      its result could not be put in (the project moved, or has changes of its own)
     task_stopped            a task's run was ended by a stop before it finished
+    instructions            which instruction files an AI call was given, and what of them was left out (project_instructions)
+    job_created             a new job's file exists, and its id (`orchestrator job create` reads it)
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from typing import Any
 
 MARKER = "[run-event] "
 KINDS = frozenset({"ownership_acquired", "ownership_refused", "ownership_released", "ownership_lost", "task_dispatched",
-                   "result_accepted", "result_deferred", "integration_failed", "task_stopped"})
+                   "result_accepted", "result_deferred", "integration_failed", "task_stopped", "instructions", "job_created"})
 _SCALARS = (str, int, float, bool)
 
 

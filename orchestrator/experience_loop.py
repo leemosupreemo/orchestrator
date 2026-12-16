@@ -26,7 +26,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from orchestrator import living_spec
@@ -673,6 +673,7 @@ def compute_convergence_metrics(jobs: list[dict[str, Any]]) -> dict[str, Any]:
 
 LESSON_VERSION = 2
 MAX_LESSONS = 40
+MAX_SOLUTIONS = 20     # what worked has its own room, so it never pushes out what went wrong
 MAX_ATTEMPTS = 40
 MAX_JOBS = 8
 MAX_REFS = 6
@@ -686,9 +687,12 @@ CATEGORIES = {
     "ux_inconsistency": "a material UX or design inconsistency",
     "corrective_regression": "a correction that broke something that worked",
     "misunderstood_intent": "the requested outcome was not delivered",
+    "proven_solution": "work that finished verified, and how",
     "other": "an unsuccessful job",
 }
+SOLUTION = "solution"  # the kind of a lesson that records what worked rather than what failed
 KIND_CATEGORY = {
+    SOLUTION: "proven_solution",
     "no_op_loop": "ineffective_attempts", "identical_code_state": "ineffective_attempts", "file_churn": "ineffective_attempts",
     "oscillating_hypothesis": "ineffective_attempts", "stagnant_failures": "ineffective_attempts", "stagnation": "ineffective_attempts",
     "debug_stall": "ineffective_attempts", "scope_runaway": "unnecessary_complexity",
@@ -700,6 +704,7 @@ ROLE_INTRO = {
     "debugger": "Known unsuccessful attempts and verified fixes; do not repeat a failed hypothesis:",
     "reviewer": "If one applies to this diff, check it:",
 }
+SOLUTION_INTRO = "Similar work that finished verified here; start from it where it fits:"
 ROLE_CATEGORIES = {
     "planner": {"unnecessary_complexity", "misunderstood_intent"},
     "builder": {"unnecessary_complexity", "ux_inconsistency", "corrective_regression"},
@@ -788,7 +793,7 @@ def _upgrade(entry: Any) -> dict[str, Any] | None:
         local[owner] = _refs([*local.get(owner, []), *loose])
     out = {
         "id": str(entry.get("id") or entry.get("pattern_key") or f"{kind}:{_topic(what)}")[:120],
-        "category": entry.get("category") if entry.get("category") in CATEGORIES else KIND_CATEGORY.get(kind, "other"),
+        "category": entry.get("category") if entry.get("category") in CATEGORIES and kind != SOLUTION else KIND_CATEGORY.get(kind, "other"),
         "kind": kind, "what": what, "why": _clean(entry.get("why"), 200), "files": files, "symbols": _refs(entry.get("symbols")),
         "ids": [i for i in raw_ids if _is_stable_key(i)][:MAX_REFS], "local": dict(sorted(local.items())[:MAX_JOBS]),
         "subsystem": str(entry.get("subsystem") or _subsystem(files))[:200],
@@ -796,6 +801,8 @@ def _upgrade(entry: Any) -> dict[str, Any] | None:
         "first_seen": str(entry.get("first_seen") or entry.get("last_seen") or ""), "last_seen": str(entry.get("last_seen") or ""),
         "resolution": resolution, "file_state": entry.get("file_state") if isinstance(entry.get("file_state"), dict) else {},
     }
+    if isinstance(entry.get("decision"), dict) and entry["decision"].get("status") in ("promoted", "dismissed"):
+        out["decision"] = entry["decision"]             # what a person said about making it lasting guidance (project_learning)
     out["count"] = len(attempts)
     return out
 
@@ -824,6 +831,9 @@ def _same_problem(a: dict[str, Any], b: dict[str, Any]) -> bool:
     problems however alike their wording."""
     if a["category"] != b["category"]:
         return False
+    if a["kind"] == SOLUTION:                           # the same work done again: alike in words, and in a place they share
+        from orchestrator.job_overlap import similarity
+        return bool(set(a["files"]) & set(b["files"])) and bool(similarity(a["what"], b["what"]))
     strong_a, strong_b = _strong_evidence(a), _strong_evidence(b)
     if strong_a and strong_b:
         return bool(strong_a & strong_b)
@@ -862,6 +872,9 @@ def _fold(into: dict[str, Any], other: dict[str, Any]) -> None:
     mine, theirs = into.get("resolution"), other.get("resolution")
     if theirs and (not mine or _resolution_order(theirs) > _resolution_order(mine)):
         into["resolution"] = theirs
+    decisions = [d for d in (into.get("decision"), other.get("decision")) if d]
+    if decisions:
+        into["decision"] = max(decisions, key=lambda d: (str(d.get("at")), json.dumps(d, sort_keys=True)))
     into["count"] = len(into["attempts"])
 
 
@@ -877,7 +890,8 @@ def merge_lessons(*stores: Any) -> list[dict[str, Any]]:
         else:
             _fold(match, entry)
     merged.sort(key=lambda e: (len(e["jobs"]), e["count"], e["last_seen"]), reverse=True)
-    return merged[:MAX_LESSONS]
+    solutions = [e for e in merged if e["kind"] == SOLUTION]
+    return [e for e in merged if e["kind"] != SOLUTION][:MAX_LESSONS] + solutions[:MAX_SOLUTIONS]
 
 
 def _update(root: Path, mutate) -> None:
@@ -980,7 +994,7 @@ def record_failure_lesson(
         return None
     job_dict = job if isinstance(job, dict) else {}
     evidence = job_evidence(job_dict)
-    rel_files = _refs(files or job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files"))
+    rel_files = _refs(files) or _job_files(job_dict)
     job_id = str(job_dict.get("job_id") or "")
     stamp = now_iso or datetime.now(timezone.utc).isoformat()
     category = category if category in CATEGORIES else _category(clean_kind, job_dict, evidence)
@@ -1008,6 +1022,47 @@ def record_failure_lesson(
 
     _update(Path(root), mutate)
     return next((e for e in stored_lessons(Path(root)) if e["id"] == kept[0]["id"] or _same_problem(e, kept[0])), kept[0])
+
+
+def _job_files(job: dict[str, Any]) -> list[str]:
+    """The files the job really changed; before it has any, the ones its plan expects to."""
+    from orchestrator import acceptance
+    return _refs(acceptance.changed_files(job) or job.get("touched_files") or (job.get("plan") or {}).get("likely_files"))
+
+
+def record_solution(root: Path, job: dict[str, Any] | None, *, now_iso: str = "") -> dict[str, Any] | None:
+    """A job finished with every mandatory outcome verified: keep what it was, where, and how, so similar work later starts from it.
+    Read from the job's own record, with nothing inferred and no AI call. The same job recorded again changes nothing."""
+    from orchestrator import acceptance
+    job = job if isinstance(job, dict) else {}
+    job_id, files = str(job.get("job_id") or ""), acceptance.changed_files(job)
+    what = _clean(job.get("title"), 160)
+    if not job_id or not files or not what:
+        return None                                     # nothing was changed, so there is no solution to reuse
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    tests = [f for f in files if acceptance.is_test_file(PurePosixPath(f))]
+    approach = _clean(plan.get("approach") if isinstance(plan.get("approach"), str) else plan.get("summary"), 170)
+    guidance = _clean(" ".join(filter(None, [approach, f"Its tests: {', '.join(tests[:2])}." if tests else ""])), 240)
+    stamp = now_iso or datetime.now(timezone.utc).isoformat()
+    kept = _refs([f for f in files if f not in tests] + tests)
+    candidate = _upgrade({"id": f"solution:{_topic(what)}", "kind": SOLUTION, "what": what, "files": kept, "attempts": [f"{job_id}:{SOLUTION}"],
+                          "jobs": [job_id], "first_seen": stamp, "last_seen": stamp, "file_state": {f: _digest(root, f) for f in kept},
+                          "resolution": {"status": "remedied", "job": job_id, "at": stamp, "files": kept, "verified_by": "every mandatory outcome verified",
+                                         "remedy": {"action": "approach", "resolved": [], "guidance": guidance}}})
+    if candidate is None or any(candidate["attempts"][0] in e["attempts"] for e in stored_lessons(Path(root))):
+        return None
+    _update(Path(root), lambda stored: merge_lessons(stored, [candidate]))
+    return candidate
+
+
+def decide(root: Path, lesson_id: str, decision: dict[str, Any]) -> None:
+    """Keep what a person decided about a lesson (project_learning)."""
+    def mutate(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for entry in stored:
+            if entry["id"] == lesson_id:
+                entry["decision"] = decision
+        return stored
+    _update(Path(root), mutate)
 
 
 def _open_items(entry: dict[str, Any]) -> set[str]:
@@ -1049,7 +1104,7 @@ def confirm_recovery(root: Path, job: dict[str, Any] | None, *, now_iso: str = "
     if not job_id:
         return 0
     stamp = now_iso or datetime.now(timezone.utc).isoformat()
-    touched = _refs(job_dict.get("touched_files") or (job_dict.get("plan") or {}).get("likely_files"))
+    touched = _job_files(job_dict)
     resolved: list[str] = []
 
     def mutate(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1094,6 +1149,11 @@ def _lesson_line(entry: dict[str, Any], currency: str) -> str:
     files = f" [{', '.join(entry['files'][:3])}]" if entry["files"] else ""
     seen = f" Seen {entry['count']}x in {len(entry['jobs'])} job(s)." if entry["count"] > 1 else ""
     resolution = entry.get("resolution") or {}
+    if entry["kind"] == SOLUTION:
+        how = (resolution.get("remedy") or {}).get("guidance", "")
+        since = " The code has changed since; check it first." if currency == "changed" else ""
+        again = f" Done {len(entry['jobs'])} times." if len(entry["jobs"]) > 1 else ""
+        return f"- {entry['what']} (job {resolution.get('job')}){files} {how}{again}{since}"[:420]
     if currency == "changed":
         tail = "Historical: the code has changed since; check it against the code as it is now before relying on this."
     elif resolution.get("status") == "remedied":
@@ -1119,6 +1179,7 @@ def relevant_lessons_block(
     A lesson is relevant by where it happened (files, subsystem), which findings or tests it names, or the words of the task;
     how often it happened only orders lessons that are already relevant. Lessons about code that has changed are shown as
     history, and ones whose files are gone are left out."""
+    from orchestrator import project_learning
     stored = stored_lessons(Path(root))
     if not stored:
         return ""
@@ -1137,8 +1198,8 @@ def relevant_lessons_block(
         if not relevance:
             continue
         currency = _currency(Path(root), entry)
-        if currency == "retired":
-            continue
+        if currency == "retired" or project_learning.in_force(Path(root), entry):
+            continue                                    # gone, or already said by the project's own instructions
         resolution = (entry.get("resolution") or {}).get("status")
         score = (relevance + (3 if resolution == "remedied" and currency == "current" else 0) + min(len(entry["jobs"]), 3)
                  + min(entry["count"], 5) * 0.5 + _age_bonus(entry["last_seen"])
@@ -1148,12 +1209,15 @@ def relevant_lessons_block(
         return ""
     scored.sort(key=lambda item: (-item[0], item[1]["id"]))
     lines = ["### PRIOR PROJECT LESSONS (the request, approved requirements and the code as it is now take precedence over these)",
-             ROLE_INTRO.get(role, ROLE_INTRO["builder"])]
-    for _, entry, currency in scored[:limit]:
-        line = _lesson_line(entry, currency)
-        if len("\n".join([*lines, line])) > MAX_BLOCK_CHARS:
-            break                                       # whole lessons only: a cut-off lesson would read as a different instruction
-        lines.append(line)
+             ]
+    worked = [x for x in scored if x[1]["kind"] == SOLUTION][:2]
+    failed = [x for x in scored if x[1]["kind"] != SOLUTION][:limit - len(worked)]
+    for intro, group in ((ROLE_INTRO.get(role, ROLE_INTRO["builder"]), failed), (SOLUTION_INTRO, worked)):
+        for n, (_, entry, currency) in enumerate(group):
+            added = ([intro] if n == 0 else []) + [_lesson_line(entry, currency)]
+            if len("\n".join([*lines, *added])) > MAX_BLOCK_CHARS:
+                break                                   # whole lessons only: a cut-off lesson would read as a different instruction
+            lines += added
     body = "\n".join(lines)
     return f"<!-- ctx:begin priority=relevant category=prior_lessons source=experience_loop -->\n{body}\n<!-- ctx:end -->\n\n"
 
