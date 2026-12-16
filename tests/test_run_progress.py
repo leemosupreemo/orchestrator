@@ -561,7 +561,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -614,7 +614,7 @@ assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job(
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -656,7 +656,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -710,7 +710,11 @@ assert.match(last, /value="99" max="100"/);
 const slow = runStatus({...run, progress: {label: 'Waiting for claude-opus-4-7', agents: 1, models: ['gpt-5.4', 'claude-opus-4-7'], active_models: ['claude-opus-4-7'],
   calls: [{model: 'claude-opus-4-7', age: 485, timeout: 1200}],
   failed: [{model: 'gpt-5.4', reason: "Not supported <here>"}, {model: 'o1', reason: "couldn't start (is it installed?)"}]}});
-for (const part of ['Waiting for claude-opus-4-7', 'claude-opus-4-7 (working for 8m)', '2 models couldn&#39;t run', 'Not supported &lt;here&gt;']) assert(slow.includes(part) || slow.includes(part.replace('&#39;', "'")), part);
+for (const part of ['Waiting for claude-opus-4-7', 'claude-opus-4-7 (working for 8m)', 'Skipped models', 'Not supported &lt;here&gt;']) assert(slow.includes(part) || slow.includes(part.replace('&#39;', "'")), part);
+const retrying = runStatus({...run, progress: {...run.progress, retrying: true, retry: {model: 'x/free', attempt: 1, reason: '502_upstream_error'}, failed: [{model: 'x/free', reason: '502_upstream_error'}]}});
+assert.match(retrying, />Retrying<\/span>/);
+assert.equal(retrying.split('502_upstream_error').length, 2, 'why a model failed is only under Run details');
+assert(retrying.indexOf('502_upstream_error') > retrying.indexOf('data-fold="details"'));
 assert.doesNotMatch(slow, /data-run-slow-hint|Reasoning models often take/);
 const fresh = runStatus({...run, progress: {label: 'Waiting for m', agents: 1, models: ['m'], active_models: ['m'], calls: [{model: 'm', age: 30, timeout: 600}], failed: []}});
 assert(fresh.includes('m (working for 30s)'));
@@ -828,6 +832,17 @@ assert.equal(replacements, 2);
 assert.match(panel.html, /Waiting for you/);
 updateRunStatus({...run, running: false, exit_code: 1});
 assert.match(panel.html, /banner failed/);
+// a model call getting older updates its own text, not the card: a redraw would lose a click on a fold
+const callsText = {innerHTML: ''}, calling = (age, model = 'm') => ({...run, progress: {...run.progress, calls: [{model, age, timeout: 600}]}});
+panel.querySelector = selector => selector === '[data-run-calls]' ? callsText : clock;
+updateRunStatus(calling(12));
+const drawn = replacements;
+assert.match(panel.html, /data-run-calls>m \(working for 12s\)/);
+updateRunStatus(calling(14));
+assert.equal(replacements, drawn, 'an older call must not redraw the card');
+assert.equal(callsText.innerHTML, 'm (working for 14s)');
+updateRunStatus(calling(1, 'other'));
+assert.equal(replacements, drawn + 1, 'another call does');
 
 // Adaptive specification & planning statuses in status container
 for (const phaseLabel of [
@@ -904,7 +919,7 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -1071,7 +1086,8 @@ const run = {{ id: "r1", running: true, progress: snap }};
 const compact = globalThis.RunProgressView.renderCompact(run, Html.escape);
 const details = globalThis.RunProgressView.renderDetails(run, Html.escape);
 assert(compact.includes(String(snap.percent) + "%"));
-assert(compact.includes("Retrying"));
+assert.equal(globalThis.RunProgressView.labelFor(globalThis.RunProgressView.runActivity(run)), "Retrying");  // the status says it
+assert(!/Retrying|after /.test(details), "and it isn't said again under the bar");
 assert(details.includes("2 parallel"));
 assert(details.includes("1/3 requirements"));
 assert(!details.includes("Test (skipped)") && !details.includes("tasks"));

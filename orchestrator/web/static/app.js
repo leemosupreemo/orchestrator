@@ -20348,15 +20348,9 @@ function runStatus(r, vc = null, jobData = null) {
   const activeCount = Number.isInteger(p.agents) ? p.agents : activeModels.length;
 
   const calls = workActive && Array.isArray(p.calls) ? p.calls : []; // model calls in flight, with how long each has been going
-  const ageText = (secs) => (secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m`);
-  const modelList = (entries, format) => {
-    const limit = 3;
-    const shown = entries.slice(0, limit).map(format).join(", ");
-    return entries.length > limit ? `${shown}, and ${entries.length - limit} more` : shown;
-  };
   let modelsText = "";
   if (calls.length) {
-    modelsText = modelList(calls, (c) => `${esc(c.model)} (working for ${ageText(c.age)})`);
+    modelsText = runCallsText(calls);
   } else if (displayModels.length) {
     const list = modelList([...new Set(displayModels)], esc);
     if (r.running) {
@@ -20418,7 +20412,7 @@ function runStatus(r, vc = null, jobData = null) {
   const resultText = showFound ? "" : done ? "Completed (exit 0)" : (failed && r.exit_code != null ? `Failed (exit ${r.exit_code})` : "");
   const resultItem = resultText ? `<div><dt>Result</dt><dd class="${caveat ? "" : done ? "text-ok" : "text-bad"}">${esc(resultText)}</dd></div>` : "";
   const hideModelsRow = isOmitModels && !calls.length && !displayModels.length && !(r.running && activeCount > 0);
-  const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd>${modelsText}</dd></div>`;
+  const modelsItem = hideModelsRow ? "" : `<div><dt>Models</dt><dd${calls.length ? " data-run-calls" : ""}>${modelsText}</dd></div>`;
   const summaryItem = r.summary ? `<div><dt>Summary</dt><dd>${esc(r.summary)}</dd></div>` : "";
   const suites = Array.isArray(p.suites) ? p.suites : []; // the new test suites a coverage plan set out to add
   const suiteNow = Number.isInteger(p.suite) && p.suite > 0 && p.suite <= suites.length ? p.suite : 0;
@@ -20427,7 +20421,7 @@ function runStatus(r, vc = null, jobData = null) {
   const suiteItem = suiteText ? `<div><dt>New test suites</dt><dd data-run-suites>${esc(suiteText)}</dd></div>` : "";
   const skipped = Array.isArray(p.failed) ? p.failed : []; // models the run tried and moved on from
   const skippedItem = skipped.length
-    ? `<div><dt>Skipped models</dt><dd data-run-skipped><details><summary>${plural(skipped.length, "model")} couldn't run</summary><ul class="run-status-skipped">${skipped.map((f) => `<li><strong>${esc(f.model)}</strong>: ${esc(f.reason)}</li>`).join("")}</ul></details></dd></div>`
+    ? `<div><dt>Skipped models</dt><dd data-run-skipped>${skipped.map((f) => `<div>${esc(f.model)}: ${esc(f.reason)}</div>`).join("")}</dd></div>`
     : "";
   const stateText = stopping ? "Stopping the run and saving available progress"
     : activity === "offline" ? "Showing the last reported progress" : r.waiting ? "Waiting for input" : "";
@@ -20466,7 +20460,7 @@ function runStatus(r, vc = null, jobData = null) {
 // folded away under it: what the run used and reported, and the job's settings.
 function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", title = "", sentence = "", saved = "", next = "", now = "", body = "",
   actions = "", meta = [], details = [], settings = "", hint = "" }) {
-  const fold = (key, label, inside) => (inside ? `<details class="run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
+  const fold = (key, label, inside) => (inside ? `<details class="fold run-fold" data-fold="${key}"><summary>${label}</summary>${inside}</details>` : "");
   const facts = meta.filter(Boolean).map((m) => (typeof m === "string" ? `<span>${esc(m)}</span>` : m.html)).join(" · ");
   return `<section class="banner${tone ? ` ${tone}` : ""} run-status" aria-label="Run status">
     <div class="run-status-heading">
@@ -20489,6 +20483,17 @@ function runCardHtml({ tone = "", icon = "", step = "", pill = "", live = "", ti
     ${fold("details", "Run details", details.filter(Boolean).join(""))}
     ${fold("settings", "Job settings", settings)}
   </section>`;
+}
+
+function modelList(entries, format) {
+  const limit = 3;
+  const shown = entries.slice(0, limit).map(format).join(", ");
+  return entries.length > limit ? `${shown}, and ${entries.length - limit} more` : shown;
+}
+
+// The model calls in flight, with how long each has been going.
+function runCallsText(calls) {
+  return modelList(calls, (c) => `${esc(c.model)} (working for ${c.age < 60 ? `${c.age}s` : `${Math.floor(c.age / 60)}m`})`);
 }
 
 function sameState(a, b) {
@@ -21213,13 +21218,18 @@ function updateRunStatus(r) {
     }
     return;
   }
-  const signature = JSON.stringify([r.progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml(r)]);
+  const calls = Array.isArray(r.progress?.calls) ? r.progress.calls : [];
+  // How long a call has been going isn't a change: redrawing for it would replace a fold's title under the pointer and lose the click.
+  const progress = r.progress && { ...r.progress, calls: calls.map(({ age, ...call }) => call) };
+  const signature = JSON.stringify([progress, r.waiting, r.stopping, stoppingRuns.has(r.id), r.title, typeof presentingRun === "function" && presentingRun(r)?.waiting_for_resources, typeof runConnected === "function" ? runConnected() : true, runDiskSpaceHtml(r)]);
   if (container.runStatusSignature !== signature && setRunStatusHtml(container, runStatus(r), { keepSelection: true })) {
     container.runStatusSignature = signature;
   } else {
     // Unchanged, or held while text is selected: keep the live region in place; a ticking clock shouldn't re-announce the headline.
     const clock = container.querySelector("[data-run-elapsed]");
     if (clock && !selectionInside(clock)) clock.textContent = runDuration(r.started);
+    const working = calls.length ? container.querySelector("[data-run-calls]") : null;
+    if (working && !selectionInside(working)) working.innerHTML = runCallsText(calls);
   }
 }
 

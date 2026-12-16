@@ -651,8 +651,6 @@ a.item:hover { background: var(--panel-2); }
 .run-status-progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
 .run-status .run-status-caveat { display: flex; align-items: flex-start; gap: var(--space-2); flex: none; margin: 0; font-size: var(--type-secondary); line-height: 1.5; color: var(--text); }
 .run-status .run-status-hint { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
-.run-status .run-status-skipped { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: var(--type-secondary); }
-.run-status [data-run-skipped] summary { cursor: pointer; }
 .run-status-details .text-ok {
   color: var(--ok);
 }
@@ -674,11 +672,15 @@ a.item:hover { background: var(--panel-2); }
 /* A run's card, from the top: what happened, whether the work is saved, the one thing to do next; then small facts and two folds. */
 .run-status .run-status-sentence { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .run-status .run-status-meta { margin: 0; font-size: var(--type-secondary); color: var(--muted); font-variant-numeric: tabular-nums; }
-.run-fold { width: 100%; border-top: 1px solid var(--border); padding-top: var(--container-sub-gap); }
-.run-fold > summary { cursor: pointer; font-size: var(--type-secondary); font-weight: var(--weight-medium); min-height: var(--control-xs); display: list-item; align-content: center; }
-.run-fold[open] > summary { margin-bottom: var(--container-sub-gap); }
-.run-fold > :not(summary) + :not(summary) { margin-top: var(--container-title-gap); }
-.run-fold .run-status-details, .run-fold .job-settings { margin: 0; padding-top: 0; border-top: 0; }
+.run-fold { width: 100%; }
+.run-fold > summary { font-size: var(--type-secondary); font-weight: var(--weight-medium); min-height: var(--control-xs); }
+.run-fold > :not(summary) { margin-top: var(--container-sub-gap); }
+.run-fold .job-settings { padding-top: 0; border-top: 0; }
+/* Flat: one plain "label value" line per fact, with no rules, boxes or small capitals inside the fold. */
+.run-status .run-fold .run-status-details { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: 0; padding-top: 0; border-top: 0; }
+.run-status .run-fold .run-status-details > div { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-2); }
+.run-status .run-fold .run-status-details dt { font-size: var(--type-secondary); font-weight: var(--weight-regular); text-transform: none; letter-spacing: normal; }
+.run-fold .run-outcome-pre { padding: 0; background: none; border: 0; border-radius: 0; }
 @media (max-width: 760px) { .run-fold > summary { min-height: var(--control-lg); } }
 .run-outcome-job { margin: 0; font-size: var(--type-secondary); line-height: 1.5; }
 .run-outcome-pre { margin: var(--space-1) 0 0; padding: var(--container-pad-y) var(--container-pad-x); max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: var(--type-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); user-select: text; }
@@ -2374,7 +2376,7 @@ dialog h2 {
 .live-run-progress.is-indeterminate { position: relative; overflow: hidden; background: var(--border); border-radius: var(--r-pill); }
 .live-run-progress.is-indeterminate .live-run-progress-fill { position: absolute; inset: 0 auto 0 0; width: 40%; background: var(--accent); border-radius: var(--r-pill); animation: liveRunIndeterminate 1.4s ease-in-out infinite; }
 @keyframes liveRunIndeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-.run-progress-metrics, .run-retry-note { font-size: var(--type-secondary); margin-top: var(--space-1); }
+.run-progress-metrics { font-size: var(--type-secondary); margin-top: var(--space-1); }
 .live-run-doing { margin-top: var(--space-2); font-size: var(--type-secondary); color: var(--muted); overflow-wrap: anywhere; }
 /* The newest output line can be one long unbroken path or URL; keep it to the card's width. */
 .last-line { margin-top: var(--space-1); font-size: var(--type-secondary); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

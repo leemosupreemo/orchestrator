@@ -138,8 +138,7 @@
     const indeterminate = Boolean(r?.running && animated(activity) && !measured);  // 0% of live work would look stuck
     const percent = indeterminate ? null : measured;
     const metrics = p.metrics && typeof p.metrics === "object" ? p.metrics : {};
-    const retry = p.retry && typeof p.retry === "object" ? p.retry : null;
-    return { activity, done, percent, indeterminate, metrics, retry };
+    return { activity, done, percent, indeterminate, metrics };
   }
 
   function renderBar(state, { className = "live-run-progress", label = "Progress" } = {}) {
@@ -179,18 +178,10 @@
       : "";
   }
 
-  function retryNotice(state, esc) {
-    if (!["retrying", "retry-scheduled"].includes(state.activity)) return "";
-    const parts = [labelFor(state.activity)];
-    if (state.retry?.model) parts.push(`after ${state.retry.model}`);
-    if (state.retry?.reason) parts.push(`(${state.retry.reason})`);
-    return `<div class="run-retry-note muted">${esc(parts.join(" "))}</div>`;
-  }
-
   // The bar says how far along it is and the status says what is happening, so neither is written out again underneath.
+  // A model that failed is listed under the run's details (Skipped models).
   function renderCompact(r, esc, options) {
-    const state = computeProgress(r, options);
-    return `${renderBar(state)}${retryNotice(state, esc)}`;
+    return renderBar(computeProgress(r, options));
   }
 
   function renderDetails(r, esc, options) {
