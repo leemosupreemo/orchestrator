@@ -82,7 +82,7 @@ def unity_dir(root: Path | None) -> str | None:
     return "" if found == root else str(found.relative_to(root))
 
 
-def profile(task: dict[str, Any], number: int, unity_dir: str | None = None) -> dict[str, Any]:
+def profile(task: dict[str, Any], number: int, unity_dir: str | None = None, job: dict[str, Any] | None = None) -> dict[str, Any]:
     files = _files(task)
     task_risk = risk(task)
     level = reasoning(task, task_risk)
@@ -91,9 +91,21 @@ def profile(task: dict[str, Any], number: int, unity_dir: str | None = None) -> 
                                           if not unity_dir or f.startswith(unity_dir + "/"))
     return {
         "task": number, "reasoning": level, "compute": heavy, "risk": task_risk,
-        "capabilities": BUILDER_CAPABILITIES + (["long_context"] if len(files) >= LONG_CONTEXT_FILES else []),
+        "capabilities": BUILDER_CAPABILITIES + (["long_context"] if len(files) >= LONG_CONTEXT_FILES else []) + sorted(needs(task, job)),
         "resources": ["unity_editor"] if unity else [],
     }
+
+
+IMAGE = re.compile(r"\.(png|jpe?g|webp|gif|heic)$", re.I)
+
+
+def needs(task: dict[str, Any], job: dict[str, Any] | None = None) -> frozenset[str]:
+    """What this task asks of a model beyond any building work: to look at images, when the images it names are its input."""
+    from orchestrator.references import ref_id
+    named = {str(n) for n in task.get("references") or []} if isinstance(task.get("references"), list) else set()
+    images = any(isinstance(r, dict) and IMAGE.search(str(r.get("name") or "")) and ({ref_id(r), str(r.get("name"))} & named)
+                 for r in (job or {}).get("reference_artifacts") or []) if named else False
+    return frozenset({"vision"} if images else ())
 
 
 def profiles(job: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
@@ -101,4 +113,4 @@ def profiles(job: dict[str, Any], root: Path | None = None) -> list[dict[str, An
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     tasks = [t for t in plan.get("tasks") or [] if isinstance(t, dict)]
     found = unity_dir(root)
-    return [profile(task, i + 1, found) for i, task in enumerate(tasks)]
+    return [profile(task, i + 1, found, job) for i, task in enumerate(tasks)]

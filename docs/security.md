@@ -44,19 +44,37 @@ Some actions are the owner's only. A member who tries one is refused, and the re
 
 ## What AI agents can do
 
-| Tool | Building and debugging | Planning and review |
-|---|---|---|
-| Claude Code | May edit files | Read only |
-| Codex | Auto-approved workspace writes | Its default sandbox |
-| Antigravity, Gemini, Pool, OpenCode | Auto-approve flag on | **Also on**, unless you turn it off for the tool on the AI tools page |
-| Local models (Ollama) | Text only | Text only |
+What an agent may change depends on the work, not on which AI does it (`orchestrator/permissions.py`). Every AI tool is started
+inside the same operating-system boundary (`sandbox-exec` on macOS, `bwrap` on Linux), on every computer and for every retry,
+fallback and parallel task:
 
-- The Gemini command line is also given a read-only tool list outside building; the others in that row are not.
-- Design and Tests jobs run with the project read-only (`sandbox-exec` or `bwrap`) and fail closed without it.
-- A reply-format repair runs in an empty folder with the project read-only.
-- **Builds and tests run your project's code with your user's permissions, unsandboxed.**
-- MCP servers are set up in each AI tool's own settings. An agent can use whatever its tool has; Orchestrator only limits
-  the list for Gemini.
+| Work | The project | Temporary folders and tools' own hidden folders | Everything else in your home folder, and other projects |
+|---|---|---|---|
+| Planning, review, verification, Ask AI | Read only | Can write | Read only |
+| Building and debugging | Can write | Can write | Read only |
+
+- **Never writable, building included:** references and other protected files, git's hooks and settings, credentials (`.ssh`, `.aws`,
+  `.npmrc`, GitHub's sign-in and similar), shell startup files, and Orchestrator's own records (`~/.orchestrator` and the project's
+  `.orchestrator`). One exception: a job with screens may write the one report file it is asked for. Orchestrator's sign-in tokens
+  and the project's saved keys can't be read either.
+- **Ask AI** also can't read files in the project that look like keys or passwords, such as `.env`. A job's agents can.
+- **Without a sandbox** (Linux without `bwrap`), Claude Code and Codex run under their own limits where those are as strict. Other
+  tools aren't started: another allowed model is used, or the job says what to install.
+- **YOLO and a tool's auto-approve switch don't change any of this.** They decide who answers a question.
+- **Publishing is Orchestrator's step.** `git push` to a network address from inside an agent's call fails.
+- Text-only models (Ollama) have no tools, so there is nothing to confine.
+- The Gemini command line is also given a read-only tool list outside building.
+- Design and Tests jobs also keep the project read-only while building, and stop without a sandbox.
+
+What this doesn't cover:
+
+- **The network is open.** An agent can send what it can read, and it can read most files you can.
+- Only `git push` is stopped. An agent could use another signed-in command, such as `gh`, or a remote with its own separate push address.
+- MCP servers are set up in each AI tool's own settings. One that runs as a separate service works outside the boundary.
+- Tools' own folders stay writable, because they don't run otherwise. That includes some of their settings.
+- **Builds and tests that Orchestrator runs use your project's code with your user's permissions, unsandboxed.**
+- A command that starts its own macOS sandbox fails inside an agent's call. Swift's build tools do;
+  builders on Swift projects are told which flags to add (`permissions.build_note`). Orchestrator's own builds aren't affected.
 
 ## What can be decided without you
 
@@ -101,8 +119,8 @@ and be careful what you attach.
 A reference to a file or folder on a computer (`orchestrator/local_references.py`) works only inside folders the owner allowed there
 (`~/.orchestrator/reference_folders.json`, owner only, empty to begin with). Home folders, whole disks, `~/Library`, and anything
 hidden (`.ssh`, `.env`, a project's `.orchestrator`) are refused, as a folder to allow and as a reference inside one; links that lead outside an allowed folder are refused; each path is checked again when used. While an AI tool
-works with one, the operating system refuses writes to it (`job_scope.protect_command`), and without a sandbox to do that the AI isn't
-started. Codex uses its own sandbox instead, with approvals off. This protects against changes, not reading: AI tools run as you and could read other files you can read.
+works with one, the same boundary as for all agent work refuses writes to it (`permissions.enforce`); without a sandbox, only a tool whose
+own limits are as strict is started. This protects against changes, not reading: AI tools run as you and could read other files you can read.
 Where a reference is (a computer's name and a path) is part of the job's record, so it travels with it; its contents don't.
 
 Files uploaded to a job do travel, with its record, while the job is unfinished and jobs are shared (`orchestrator/job_files.py`). They

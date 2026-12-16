@@ -6,9 +6,12 @@ from typing import Any
 import re
 from dataclasses import dataclass, field
 try:
-    from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
+    from model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities  # noqa: F401 (abilities: used through this module)
 except ImportError:
-    from orchestrator.scripts.model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities
+    from orchestrator.scripts.model_registry import get_all_models, ModelMetadata, ModelTier, ModelCapability, get_model, model_usable, runnable_here, abilities  # noqa: F401 (abilities: used through this module)
+
+from orchestrator import capability_checks
+
 
 class ModelRole:
     INTAKE = "intake"
@@ -116,9 +119,13 @@ def get_prioritized_models(role: str | None = None, allowed_models: list[str] | 
 
     # Filter by required capabilities for the role (or explicit override).
     # Never restore incapable candidates when the eligible set is empty.
-    needed = set(required_abilities) if required_abilities is not None else set((ROLE_REQUIREMENTS.get(role) or {}).get("required_abilities") or ())
+    needed = frozenset(required_abilities) if required_abilities is not None else capability_checks.needs(role)
     if needed:
-        models_to_score = [m for m in models_to_score if needed <= abilities(m)]
+        able = [m for m in models_to_score if not capability_checks.lacks(m, needed, role)]
+        if not able and role == ModelRole.REVIEWER and "repo_read" in needed:
+            # A text-only model can still review: what it would have opened is looked up for it (llm.run_llm, project_lookup).
+            able = [m for m in models_to_score if not capability_checks.lacks(m, needed - {"repo_read"}, role)]
+        models_to_score = able
 
     # Leave out models their provider can't run now, unless that would leave nothing to try.
     models_to_score = [m for m in models_to_score if model_usable(m)] or models_to_score
@@ -287,7 +294,6 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
       job's builder, and a model must be able to do what the task needs (edit files, run commands, long context).
     - A cheaper model whose record on this project (`job["model_track_record"]`, model_stats) shows it failing tasks like
       this one more often than not first time is passed over."""
-    from model_registry import abilities
     from orchestrator import task_profile
     configured_builder = job.get("builder")
     strategy = job.get("compute_strategy") if job.get("compute_strategy") in STRATEGIES else "balanced"
@@ -299,11 +305,11 @@ def builder_for_task(task: dict[str, Any], job: dict[str, Any]) -> str | None:
 
     from orchestrator import model_stats
     allowed = job.get("allowed_models")
-    needs = set(shape["capabilities"])
+    needs = set(shape["capabilities"]) | task_profile.needs(task, job)
     record = job.get("model_track_record") or {}
     candidates = [
         model for model_id in get_prioritized_models(ModelRole.BUILDER, allowed_models=allowed)
-        if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and needs <= abilities(model)
+        if (model := get_model(model_id)) and ModelCapability.CODING in model.capabilities and not capability_checks.lacks(model, needs, ModelRole.BUILDER)
         and not model_stats.unproven_for(record, model.id, shape["reasoning"])  # it keeps failing this kind of task here
     ]
     if not candidates:

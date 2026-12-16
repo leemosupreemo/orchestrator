@@ -43,7 +43,7 @@ class ModelCrashCleanupTests(unittest.TestCase):
                      "time.sleep(2); pathlib.Path(%r).write_text('late')") % (leaf, str(ready), str(late))
             caller = ("import shlex,sys; from pathlib import Path; sys.path.insert(0,%r); import llm; "
                       "llm.get_llm_command=lambda *a,**k: shlex.join([sys.executable,'-c',%r]); "
-                      "llm._run_llm_single_unlimited('fake-model','test',cwd=Path(%r),timeout=10,raw=True)") % (
+                      "llm._run_llm_single_unlimited('fake-model','test',cwd=Path(%r),timeout=10,role='builder',raw=True)") % (
                           str(ROOT / "orchestrator" / "scripts"), model, tmp)
             process = subprocess.Popen([sys.executable, "-c", caller], cwd=ROOT,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

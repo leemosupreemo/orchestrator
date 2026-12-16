@@ -1,6 +1,7 @@
 """Local model response history and shadow recommendations for jobs."""
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +19,48 @@ def _parse_iso_ts(raw: object) -> float | None:
         return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
     except ValueError:
         return None
+
+
+RULED_OUT = {"incapable", "auth", "unavailable"}   # failures of a model that couldn't have done the work, whatever it was asked
+SUMMARY_BYTES = 16 * 1024 * 1024
+
+
+def _rows(path: Path, limit: int) -> list[dict]:
+    try:
+        with path.open("rb") as stream:
+            start = max(0, stream.seek(0, os.SEEK_END) - limit)
+            stream.seek(start)
+            if start:
+                stream.readline()
+            lines = stream.read(limit).splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if isinstance(row, dict) and row.get("kind") == "attempt":
+            found.append(row)
+    return found
+
+
+def summary(path: Path) -> dict:
+    """What choosing models cost here: attempts by models that couldn't do the work (`incapable`), attempts that could have been
+    avoided by ruling a model out first (those, and ones signed out or not offered), and each job's tokens over all its attempts.
+    A call whose provider reported its tokens counts as reported; the rest are estimated from the characters sent and received."""
+    rows = _rows(path, SUMMARY_BYTES)
+    tokens: dict[str, int] = {}
+    for row in rows:
+        used = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+        if row.get("job_id"):
+            whole = used.get("provider_tokens") if used.get("provider_calls") and used.get("provider_calls") == used.get("calls") else None
+            spent = whole if whole is not None else int(used.get("est_input_tokens") or 0) + int(used.get("est_output_tokens") or 0)
+            job = re.sub(r"_(?:task_\d+|final)$", "", str(row["job_id"]))  # a task's and the final check's calls are the job's
+            tokens[job] = tokens.get(job, 0) + spent
+    return {"attempts": len(rows), "incapable": sum(1 for r in rows if r.get("result") == "incapable"),
+            "avoidable": sum(1 for r in rows if r.get("result") in RULED_OUT), "tokens_by_job": tokens}
 
 
 class AttemptAudit:

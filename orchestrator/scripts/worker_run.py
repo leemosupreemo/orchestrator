@@ -1630,7 +1630,9 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             except Exception:
                 pass
             from orchestrator import task_states
-            prerequisites = blockers.unresolved_external_prerequisites(job, ROOT)
+            from orchestrator import capability_checks
+            # A task no model this job may use can do waits like any other missing thing: nothing is sent to a model that can't do it.
+            prerequisites = blockers.unresolved_external_prerequisites(job, ROOT) + capability_checks.task_blocks(job)
             blocked_task_indices = set(task_states.partition_ready_and_blocked(job, prerequisites)["blocked"])
             write_json(job_path, job)
             completed = job.get("completed_task_indices", [])
@@ -3150,8 +3152,11 @@ def record_placement(job: dict, only: set[int] | None = None) -> None:
             return stats.get("first_time") if stats.get("tasks", 0) >= 3 else None
 
         def able(shape: dict) -> list[dict]:
-            """The computers, with what each lacks of the local references this task needs."""
-            return [{**c, "lacks": local_references.missing(job, "" if c.get("here") else c["name"], shape.get("task"))} for c in found]
+            """The computers, with what each lacks for this task: a local reference, or an AI tool that can do it."""
+            from orchestrator import capability_checks
+            return [{**c, "lacks": local_references.missing(job, "" if c.get("here") else c["name"], shape.get("task"))
+                     or ("" if c.get("here") else capability_checks.computer_lacks(job, c["name"], (c.get("inventory") or {}).get("tools")))}
+                    for c in found]
         fresh = {p.get("task"): placement.decide(p, able(p), history, now, job.get("job_id"), share, first_time(p))
                  for p in job["task_profiles"] if only is None or p.get("task") in only}
         kept = [d for d in (job.get("placement") or {}).get("decisions") or [] if d.get("task") not in fresh]

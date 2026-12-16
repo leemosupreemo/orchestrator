@@ -646,7 +646,7 @@ class LivingPrdTests(unittest.TestCase):
 class ReadOnlyModelCallTests(unittest.TestCase):
     """The web app's "just answer me" model calls (chat, Help me, Import, Draft) must not be able to change the project."""
 
-    def test_an_agentic_model_asked_for_an_answer_writes_into_the_scratch_folder_not_the_project(self):
+    def test_an_agentic_model_asked_for_an_answer_works_in_the_scratch_folder_and_writes_nothing(self):
         import tempfile
         project = DummyProject([FREE]).create(with_product_docs=False).fake_models("writes_files")
         self.addCleanup(project.cleanup)
@@ -654,7 +654,8 @@ class ReadOnlyModelCallTests(unittest.TestCase):
             res = project.orchestrator("script", "job_chat_run.py", "--model", FREE, "--cwd", scratch, "--timeout", "60", input="Say hello")
             self.assertEqual(res.returncode, 0, res.stderr[-600:])
             self.assertIn("<<<ORCHESTRATOR-REPLY>>>", res.stdout)
-            self.assertTrue((Path(scratch) / "docs" / "product" / "prd.md").exists(), "the model did not run in the folder it was given")
+            self.assertEqual([Path(c["cwd"]).resolve() for c in project.llm_calls()], [Path(scratch).resolve()])
+            self.assertFalse((Path(scratch) / "docs").exists(), "a question may not write, even there")
         self.assertFalse((project.root / "docs" / "product" / "prd.md").exists(), "the model changed the project")
         self.assertEqual(project.git("status", "--porcelain"), "")
 

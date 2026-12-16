@@ -280,7 +280,7 @@ class SignInFallbackTests(StateDirCase):
             return '```json\n{"summary": "done via openai"}\n```'
 
         with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
-             patch.object(llm, "get_prioritized_models", side_effect=lambda role=None, allowed_models=None, preferred_family=None: list(allowed_models or [OTHER_CLAUDE, CLAUDE])), \
+             patch.object(llm, "get_prioritized_models", side_effect=lambda role=None, allowed_models=None, preferred_family=None, **_: list(allowed_models or [OTHER_CLAUDE, CLAUDE])), \
              patch.object(project_setup, "models_ready_here", return_value=[OPENAI]):
             _, used, _ = llm.run_llm(OTHER_CLAUDE, "BUILD IT", allowed_models=[OTHER_CLAUDE, CLAUDE], role=ModelRole.BUILDER)
 
@@ -347,7 +347,7 @@ class SignInFallbackTests(StateDirCase):
             return '```json\n{"summary": "rescued via openai"}\n```'
 
         with patch.object(llm, "_run_llm_single", side_effect=fake_single), \
-             patch.object(llm, "get_prioritized_models", side_effect=lambda role=None, allowed_models=None, preferred_family=None: list(allowed_models) if allowed_models else [free_model, "pool"]), \
+             patch.object(llm, "get_prioritized_models", side_effect=lambda role=None, allowed_models=None, preferred_family=None, **_: list(allowed_models) if allowed_models else [free_model, "pool"]), \
              patch.object(project_setup, "models_ready_here", return_value=[OPENAI]):
             out, used, _ = llm.run_llm(
                 free_model,

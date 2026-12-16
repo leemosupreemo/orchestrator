@@ -3,10 +3,12 @@
 import json
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 from orchestrator import execution_measures as em
+from orchestrator import model_attempts
 
 APP = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"
 
@@ -33,7 +35,8 @@ class MeasureTests(unittest.TestCase):
             "jobs": 3, "pauses_avoided": 1, "yolo_answers": 1, "person_interventions": 3, "continuations": 3,
             "architect_second_rounds": 1, "outcomes_verified": 1, "final_checks_failed": 1,
             "median_hours_to_verified": 6.0, "median_interventions_per_verified": 3.0,   # mp: an answer and an approval; p2: one answer
-            "verified_first_pass": 1, "corrections_per_verified": 0.0, "jobs_needing_rework": 0, "lessons": 0, "lessons_recovered": 0, "lessons_with_remedy": 0,
+            "verified_first_pass": 1, "corrections_per_verified": 0.0,
+            "capability_failures": None, "avoidable_attempts": None, "model_attempts": None, "median_tokens_per_verified": None, "jobs_needing_rework": 0, "lessons": 0, "lessons_recovered": 0, "lessons_with_remedy": 0,
             "problems_that_came_back": 0, "fixes_that_did_not_hold": 0, "trend": None})
 
     def verified(self, n, corrections, hour):
@@ -47,6 +50,22 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual((got["outcomes_verified"], got["verified_first_pass"], got["corrections_per_verified"]), (3, 1, 1.33))
         self.assertEqual(got["jobs_needing_rework"], 1)
         self.assertIsNone(got["trend"])                                              # too few outcomes to compare halves
+
+    def test_what_choosing_models_cost_comes_from_the_attempts_kept_here(self):
+        row = lambda job, result, **usage: json.dumps({"kind": "attempt", "job_id": job, "result": result, "usage": usage})  # noqa: E731
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "model-attempts.jsonl"
+            log.write_text("\n".join([
+                row("mp", "incapable", calls=1, est_input_tokens=100, est_output_tokens=0),
+                row("mp_task_1", "response_accepted", calls=1, provider_calls=1, provider_tokens=900, est_input_tokens=5, est_output_tokens=5),
+                row("p2", "auth", calls=1, est_input_tokens=50), row("other", "timeout", calls=1, est_input_tokens=7),
+                json.dumps({"kind": "shadow"}), "{broken"]) + "\n")
+            attempts = model_attempts.summary(log)
+        self.assertEqual((attempts["attempts"], attempts["incapable"], attempts["avoidable"]), (4, 1, 2))
+        got = em.measures(JOBS, attempts=attempts)
+        self.assertEqual((got["capability_failures"], got["avoidable_attempts"]), (1, 2))
+        self.assertEqual(got["median_tokens_per_verified"], 1050.0)      # every attempt of the job and its part, not "other"
+        self.assertEqual(model_attempts.summary(Path("/nowhere"))["attempts"], 0)
 
     def test_a_correction_that_introduced_a_new_problem_counts_as_rework(self):
         history = [{"is_baseline": True, "blocking_ids": ["a"]}, {"is_baseline": False, "blocking_ids": ["a", "b"]}]

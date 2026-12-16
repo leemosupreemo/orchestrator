@@ -54,6 +54,23 @@ here. Estimates are characters divided by three and don't include a tool's own r
 Planning gets the openings of the first few project documents (agent notes, README, documentation map and architecture
 first), plus the section names of any cut short. Open the file for the section that matters.
 
+## Finding the relevant part of a project
+
+`project_lookup.look(root, text, budget=…)` finds what a question or task is about without a model: the paths, code names and less
+common words in the text, where those names are defined and used, the tests beside them, the nearest folder's `AGENTS.md` or
+`CLAUDE.md`, and the files' recent commits. It returns numbered excerpts within the budget, and `evidence`: path, lines and a hash of
+each file read. Text that names nothing specific finds nothing, so a general question costs nothing extra.
+
+- **Ask AI** puts the result in place of the general look at main files, in at most 30% of its context, and keeps the evidence on
+  the answer (`sources`). A follow-up that names nothing itself starts from the last answer's files if they haven't changed. Where the
+  boundary can be enforced, the question runs inside the project, read-only, so a tool that opens files can look further.
+- **A model that can't open files** gets the result as a `relevant` section when it reviews, plans, verifies or debugs for a job, and
+  what was read is recorded in the handoff as inspected. A model with tools gets nothing: it looks for itself.
+- **Planning** gets paths and line numbers only, instead of the list of workspace files.
+
+A result is reused while the commit and the working tree are unchanged. Secrets, dependencies, build output, links and files git
+ignores are never read, and token-shaped text is removed. Outside a git repository nothing is looked up.
+
 ## Verification
 
 `tests/test_context_budgeting.py`, `tests/test_llm_json_retry.py`, `tests/test_prompt_duplication.py`,

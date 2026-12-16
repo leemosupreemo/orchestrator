@@ -25,6 +25,7 @@ from typing import Any
 SKIP_DIRS = {".git", ".orchestrator", ".worktrees", ".claude", ".idea", ".vscode", "node_modules", "build", "dist", "target", "out", "venv", ".venv",
              "env", "__pycache__", ".pytest_cache", ".mypy_cache", "Pods", "Carthage", "DerivedData", ".build", ".gradle", ".dart_tool", ".next",
              ".nuxt", "coverage", "Library", "Temp", "Logs", "obj", "UserSettings", "vendor", ".terraform", "site-packages", "bower_components"}
+_NO_SECRETS = {".git", ".worktrees", "node_modules", "__pycache__", "Pods", "DerivedData", ".build", "site-packages"}  # bulky, and not the project's own
 SECRET_NAME = re.compile(
     r"(^|/)(\.env(\..*)?|\.npmrc|\.netrc|\.pypirc|id_[a-z0-9]+|.*\.(pem|key|p8|p12|pfx|jks|keystore|crt|cer|mobileprovision|keychain)|"
     r".*(secret|credential|password|passwd|private[-_]?key|token)s?(\.[a-z0-9]+)?|google-services\.json|GoogleService-Info\.plist|"
@@ -74,6 +75,19 @@ def _walk(root: Path, now: float | None = None) -> tuple[list[str], bool]:
         if time.monotonic() - started > MAX_SECONDS:
             return files, True
     return files, False
+
+
+def secret_files(root: Path) -> list[Path] | None:
+    """The project's files that look like keys or passwords, hidden folders included, so a reader can be kept from them. None when
+    the project is too large to be sure of having seen them all."""
+    found, seen, started = [], 0, time.monotonic()
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _NO_SECRETS]
+        found += [Path(folder, n) for n in names if SECRET_NAME.search(n)]
+        seen += len(names)
+        if seen > MAX_FILES * 10 or time.monotonic() - started > MAX_SECONDS:
+            return None
+    return found
 
 
 def languages(files: list[str]) -> list[tuple[str, int]]:

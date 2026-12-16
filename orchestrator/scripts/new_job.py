@@ -1749,10 +1749,18 @@ def _plan(args_override: list[str] | None = None) -> None:
                                        and not existing_job.get("user_scope_amendment_pending")
                                        and isinstance(existing_job.get("spec"), dict))
 
-            # Include a compact, pruned workspace file list so planners stay scoped to the active workspace.
+            # Where the request's own words lead in the project; without a match, a compact list of the workspace's files.
             if "Workspace files" not in extra_input and not reuse_existing_spec:
                 try:
-                    ws_files = list_workspace_files(ROOT, limit=60)
+                    from orchestrator import project_lookup
+                    starts = project_lookup.starting_points(ROOT, raw_input_text)
+                except Exception as exc:
+                    print(f"      - Couldn't look up where to start in the project ({exc}).", flush=True)
+                    starts = ""
+                if starts:
+                    extra_input += f"\n\n{starts}"
+                try:
+                    ws_files = [] if starts else list_workspace_files(ROOT, limit=60)
                     if ws_files:
                         extra_input += "\n\nWorkspace files (active workspace only):\n- " + "\n- ".join(ws_files)
                 except Exception:

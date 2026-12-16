@@ -19,6 +19,7 @@ from typing import Any
 
 from orchestrator import disk_space, job_problem, resource_recovery, usage_limits
 
+NO_CAPABLE_MODEL = "No AI model here can do this step"  # how capability_checks.explain starts
 AUTO_RESUME_EVERY = 3600  # seconds: one automatic resume per job per hour, per blocker
 LOCK_STALE_AFTER = 10
 
@@ -38,6 +39,8 @@ def detect(text: str) -> dict[str, Any] | None:
         return None
     if disk_space.is_disk_error(text):
         return _make("disk_full", "machine", "disk", "Low disk space", "You must free up space before running this job.")
+    if (at := text.find(NO_CAPABLE_MODEL)) >= 0:
+        return _make("capability", "project", "models", "No allowed AI model can do this step", text[at:].splitlines()[0].strip())
     if _GIT_LOCK.search(text):
         return _make("git_lock", "project", "git", "Git is locked in this project",
                      "A git command that didn't finish left .git/index.lock behind, so every git step fails.")
@@ -194,7 +197,9 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
         return os.access(root, os.W_OK)
     if kind == "job_work":  # the other job's files are committed (or put away) now
         return not (dirty_files(root) & set(blocker.get("files") or []))
-    if kind == "usage_limit":
+    if kind == "capability" and job is None:
+        return None  # it depends on the models the job may use
+    if kind in ("usage_limit", "capability"):
         try:
             from orchestrator import opencode_providers
             from orchestrator.scripts import model_router
@@ -309,6 +314,8 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
         when = usage_limits.when(until) if until > 0 else "the limit resets"
         return [f"Wait until around {when} — this job resumes by itself once the limit resets.",
                 "Or press Try again to retry sooner."]
+    if kind == "capability":
+        return ["Do what it suggests; the job then resumes by itself. Nothing else about the job has to change."]
     return ["Fix it as it says, then press Try again."]
 
 

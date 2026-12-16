@@ -496,7 +496,7 @@ class StreamLoopTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         with contextlib_redirect():
-            return llm._run_llm_single_unlimited("fake-model", "do it", cwd=cwd, timeout=30, raw=True)
+            return llm._run_llm_single_unlimited("fake-model", "do it", cwd=cwd, timeout=30, role="builder", raw=True)  # the scripts edit files
 
     def test_a_provider_that_keeps_failing_raises_an_ordinary_error_not_a_rabbit_hole(self):
         import llm

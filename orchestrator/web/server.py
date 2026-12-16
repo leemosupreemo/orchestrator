@@ -5150,7 +5150,7 @@ def chat_call(server: Any, root: Path, prompt: str, models: list[str], timeout: 
     """One Ask AI turn using only `models`, in that order (see project_chat). Returns (answer, the model that answered).
     Every model that gave up on the way is noted, so the tiers stop offering one that doesn't answer."""
     try:
-        head, reply = model_turn(server, root, prompt, ["--allow", ",".join(models)], timeout, progress)
+        head, reply = model_turn(server, root, prompt, ["--allow", ",".join(models)], timeout, progress, inside=project_chat.may_explore(root))
     except UIError as exc:
         gave_up = note_model_failures(getattr(exc, "output", ""))
         if not gave_up and models:
@@ -5183,12 +5183,14 @@ def probe_model(server: Any, root: Path, model: str) -> tuple[bool, str, str]:
 
 
 def model_turn(server: Any, root: Path, prompt: str, extra: list[str], timeout: int = 240,
-               progress: "TaskProgress | None" = None) -> tuple[str, str]:
-    """job_chat_run.py in an empty scratch folder, reporting its steps to `progress`. Returns (what it printed before the answer, the answer)."""
+               progress: "TaskProgress | None" = None, inside: bool = False) -> tuple[str, str]:
+    """job_chat_run.py in an empty scratch folder, or `inside` the project, which permissions.enforce keeps read-only; its steps are
+    reported to `progress`. Returns (what it printed before the answer, the answer)."""
     out: list[str] = []
     err: list[str] = []
     with tempfile.TemporaryDirectory(prefix="orchestrator-model-") as scratch:
-        argv = orchestrator_argv("script", "job_chat_run.py", *extra, *(["--stream"] if progress else []), "--timeout", str(max(30, timeout - 15)), "--cwd", scratch)
+        argv = orchestrator_argv("script", "job_chat_run.py", *extra, *(["--stream"] if progress else []), "--timeout", str(max(30, timeout - 15)),
+                                 "--cwd", str(root) if inside else scratch)
         env = {**server.child_env(), "PYTHONUNBUFFERED": "1"}
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, env=env, text=True,
                                 start_new_session=True)
@@ -10830,11 +10832,12 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"task": self.server.tasks.start(work)}, HTTPStatus.ACCEPTED)
         elif method == "GET" and parts == ["activity", "measures"]:
             # How jobs are running toward their outcomes (execution_measures), over every job here, active and archived
-            from orchestrator import execution_measures
+            from orchestrator import execution_measures, model_attempts
             jobs = [read_json_file(p) for folder in (jobs_dir(root), jobs_dir(root) / "archive") if folder.is_dir()
                     for p in sorted(folder.glob("*.json")) if not re.search(r"_task_\d+$", p.stem)]
             from orchestrator import experience_loop
-            self._json(execution_measures.measures(jobs, experience_loop.stored_lessons(root)))
+            attempts = model_attempts.summary(runtime_dir(root) / "logs" / "model-attempts.jsonl")
+            self._json(execution_measures.measures(jobs, experience_loop.stored_lessons(root), attempts))
         elif method == "GET" and parts == ["new-job", "measures"]:
             # How New job is doing (intake gap 19), over every job it made here, active and archived
             from orchestrator import intake

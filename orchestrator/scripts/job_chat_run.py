@@ -16,6 +16,8 @@ from pathlib import Path
 from llm import run_llm, web_capable
 from model_router import get_prioritized_models
 
+from orchestrator import project_scan
+
 MARKER = "<<<ORCHESTRATOR-REPLY>>>"
 WEB_MARKER = "<<<ORCHESTRATOR-WEB>>>"
 STAGE_MARKER = "<<<ORCHESTRATOR-STAGE>>>"  # a progress line for the page, before the reply
@@ -31,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=120, help="seconds the model may take")
     parser.add_argument("--web", action="store_true", help="let the model search the web, using one that can (Claude Code or the Gemini CLI)")
     parser.add_argument("--allow", default="", help="comma-separated models: try only these, in this order")
-    parser.add_argument("--cwd", default="", help="folder the model works in (an empty scratch folder, so an agentic model can't change the project)")
+    parser.add_argument("--cwd", default="", help="folder the model works in: an empty scratch folder, or the project, read-only and without its keys")
     parser.add_argument("--stream", action="store_true", help="stream chunks of reply as they arrive")
     args = parser.parse_args(argv)
     prompt = sys.stdin.read()
@@ -53,6 +55,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"{STAGE_MARKER}{model}{' with web search' if web else ''}", flush=True)
 
+    private = project_scan.secret_files(Path(args.cwd)) if args.cwd else []
+    if private is None:
+        print("The project is too large to be sure its keys stay private, so the question wasn't asked inside it.", file=sys.stderr)
+        return 1
+
     def chunk_handler(chunk: str | None) -> None:
         if chunk is None:
             print(RESET_MARKER, flush=True)
@@ -62,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         text, model_used, _session = run_llm(model, prompt, cwd=Path(args.cwd) if args.cwd else None, timeout=args.timeout, role="reviewer", web=web,
-                                              allowed_models=[model, *fallbacks], raw=True,
+                                              allowed_models=[model, *fallbacks], raw=True, **({"private_files": private} if private else {}),
                                               on_chunk=chunk_handler if args.stream else None)
     except Exception as exc:  # surfaced to the UI as the error message
         print(f"{exc}", file=sys.stderr)

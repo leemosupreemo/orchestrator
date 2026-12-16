@@ -258,7 +258,10 @@ def main() -> int:
                     elif tool_name == "shell":
                         command = args_dict.get("command", "")
                         print(f"  $ {command}")
-                        tool_result, exit_code = run_streaming_shell(command, ROOT)
+                        # --yolo skips the question, not the limits: the command gets what a builder gets.
+                        from orchestrator import job_scope, permissions
+                        tool_result, exit_code = run_streaming_shell(
+                            job_scope.confine(command, permissions.boundary(permissions.BUILD, ROOT)), ROOT)
                         tool_result = f"OUTPUT:\n{tool_result}\nEXIT CODE: {exit_code}"
                     elif tool_name == "dispatch":
                         job_type = args_dict.get("job_type", "feature")

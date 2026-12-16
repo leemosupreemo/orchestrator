@@ -288,10 +288,10 @@ def opened(command: str, paths: list[Path]) -> str:
     return command + "".join(f" {flag} {shlex.quote(str(p))}" for p in paths if p.is_dir()) if flag else command
 
 
-def confined_codex(command: str, paths: list[Path]) -> str:
-    """Codex held to its own sandbox: it can read these folders but write only in the project, or nowhere when it isn't building.
-    Its usual automatic approval is left out, since that can approve a command outside the sandbox."""
-    builds = any(flag in command for flag in _CODEX_AUTO)
+def confined_codex(command: str, paths: list[Path], *, builds: bool) -> str:
+    """Codex held to its own sandbox, for a computer without one (permissions.native): it can read these folders but write only
+    in the project, or nowhere when it isn't building. Its usual automatic approval is left out, since that can approve a
+    command outside the sandbox."""
     for flag in _CODEX_AUTO:
         command = command.replace(f" {flag}", "")
     mode = "workspace-write -c 'sandbox_workspace_write.writable_roots=[]'" if builds else "read-only"

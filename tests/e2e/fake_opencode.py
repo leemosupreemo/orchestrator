@@ -318,6 +318,9 @@ def prd_reply(prompt: str) -> str:
 
 
 def main() -> int:
+    if "--help" in sys.argv:  # permissions asks which flags this version has; not a model call
+        print("opencode run [message..]\n  --model\n  --standalone")
+        return 0
     if "models" in sys.argv:
         print("opencode/big-pickle\nopencode/deepseek-v4-flash-free")
         return 0

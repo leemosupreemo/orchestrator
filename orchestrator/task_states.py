@@ -67,6 +67,7 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
     } if job.get("status") == "executing" else {}
     graph = job_runs.dependency_graph(tasks, job_runs.uses_shared_branch(job))
     blocked_by = [(p, {str(x) for x in (p.get("requirement_ids") or [])}) for p in (prerequisites or []) if p.get("requirement_ids")]
+    blocked_tasks = [p for p in prerequisites or [] if p.get("tasks")]  # what no model this job may use can do (capability_checks.task_blocks)
     lacking = required_resources.task_waits(job)
 
     entries: list[dict[str, Any]] = []
@@ -80,7 +81,7 @@ def compute(job: dict[str, Any], runs: list[dict[str, Any]], prerequisites: list
         elif task_id in live:
             entry["state"] = live[task_id]
         else:
-            held = [p for p, ids in blocked_by if ids & set(reqs)]
+            held = [p for p, ids in blocked_by if ids & set(reqs)] + [p for p in blocked_tasks if i in p["tasks"]]
             named = [lacking[str(r)] for r in (task.get("resources") or [] if isinstance(task, dict) else []) if str(r) in lacking]
             held += [{"id": n["id"], "summary": n["name"]} for n in named if not set(n.get("findings") or []) & {p.get("id") for p in held}]
             waits = sorted(d for d in graph[i] if d != i and d not in done)

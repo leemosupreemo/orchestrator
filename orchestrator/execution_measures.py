@@ -11,6 +11,8 @@ execution-design.md). Read from what jobs already record; nothing new is stored 
   per verified outcome, jobs that needed rework or hit a regression, how often a problem already in the lessons came back
   (and whether a verified fix held), and, with enough verified outcomes, how first-pass rate and corrections differ between the
   earlier and later half. These are observations over time: nothing here shows the lessons caused a change.
+- what choosing models cost: attempts by models that couldn't do the work, attempts that ruling a model out first would have
+  saved, and tokens per verified outcome over all its attempts (model_attempts.summary, this computer's calls).
 """
 from __future__ import annotations
 
@@ -87,13 +89,18 @@ def _rate(rows: list[tuple[float, bool, int]]) -> dict[str, Any]:
             "corrections_per_outcome": round(sum(n for _, _, n in rows) / len(rows), 2)}
 
 
-def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """The summary the Activity page shows, over every job here, active and archived."""
+def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] | None = None,
+             attempts: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The summary the Activity page shows, over every job here, active and archived. `attempts` is this computer's record of its
+    model calls (model_attempts.summary): calls another computer made for a job aren't in it."""
     jobs = [j for j in jobs if isinstance(j, dict)]
     by_id = {str(j.get("job_id") or ""): j for j in jobs}
     routed = sum(1 for j in jobs for e in _history(j) if e.get("routed"))
     yolo = sum(1 for j in jobs for e in _history(j) if e.get("auto") and not e.get("routed"))
     verified, failed, hours, per_outcome = 0, 0, [], []
+    attempts = attempts or {}
+    tokens = attempts.get("tokens_by_job") or {}
+    spent_tokens: list[float] = []
     outcomes: list[tuple[float, bool, int]] = []   # (when verified, needed no correction, corrections spent)
     for job in jobs:
         record = job.get("outcome_verification") if isinstance(job.get("outcome_verification"), dict) else {}
@@ -108,6 +115,8 @@ def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] |
         family = _family(job, by_id)
         per_outcome.append(sum(person_interventions(j) for j in family))
         spent = sum(corrections(j) for j in family)
+        if used := sum(int(tokens.get(str(j.get("job_id"))) or 0) for j in family):
+            spent_tokens.append(float(used))
         outcomes.append((end if end is not None else 0.0, spent == 0, spent))
     lessons = [e for e in lessons or [] if isinstance(e, dict)]
     outcomes.sort(key=lambda row: row[0])
@@ -128,6 +137,10 @@ def measures(jobs: Iterable[dict[str, Any]], lessons: Iterable[dict[str, Any]] |
         "median_interventions_per_verified": _median([float(n) for n in per_outcome]),
         "verified_first_pass": sum(1 for _, first, _ in outcomes if first),
         "corrections_per_verified": round(sum(n for _, _, n in outcomes) / len(outcomes), 2) if outcomes else None,
+        "capability_failures": attempts.get("incapable"),
+        "avoidable_attempts": attempts.get("avoidable"),
+        "model_attempts": attempts.get("attempts"),
+        "median_tokens_per_verified": _median(spent_tokens),
         "jobs_needing_rework": sum(1 for j in jobs if needed_rework(j)),
         "lessons": len(lessons),
         "lessons_recovered": resolutions.count("recovered"),

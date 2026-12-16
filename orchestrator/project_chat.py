@@ -24,6 +24,7 @@ import json
 import re
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -44,6 +45,8 @@ TIER_HINTS = {
 }
 # How much of the project goes with each question. Free models tend to have small context windows.
 CONTEXT_BUDGET = {"free": 24_000, "balanced": 60_000, "complex": 90_000}
+
+LOOKUP_SHARE = 0.3  # of the context, at most, for what was looked up for the question
 
 LlmFn = Callable[[str, list[str]], tuple[str, str]]  # (prompt, models to try in order) -> (answer, model that answered)
 
@@ -672,12 +675,35 @@ def _jobs(jobs: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def context_budget(tier: str, max_chars: int | None = None) -> int:
+    budget = CONTEXT_BUDGET.get(tier, CONTEXT_BUDGET["balanced"])
+    return min(budget, max_chars) if max_chars else budget
+
+
+def find_for(root: Path, question: str, history: list[dict[str, Any]], budget: int) -> Any:
+    """What the question is about in the project's own files (project_lookup). A follow-up that names nothing itself ("and why?") is
+    about what was asked before it, and starts from the files that answer used, if they haven't changed since."""
+    from orchestrator import project_lookup
+    try:
+        found = project_lookup.look(root, question, budget=budget)
+        if found.block or not history:
+            return found
+        before = next((m for m in reversed(history) if m.get("role") == "user"), {})
+        used = next((m for m in reversed(history) if m.get("role") == "assistant"), {}).get("sources")
+        files = [e["path"] for e in project_lookup.still_current(root, used)]
+        return project_lookup.look(root, f"{before.get('text') or ''}\n{question}", budget=budget, files=files)
+    except Exception as exc:  # must never stop a question: the general view of the project still answers it
+        print(f"Ask AI couldn't look up the project's files: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return project_lookup.Found()
+
+
 def project_context(root: Path, tier: str = "balanced", jobs: list[dict[str, Any]] | None = None, name: str = "",
-                    max_chars: int | None = None) -> str:
+                    max_chars: int | None = None, found: str = "") -> str:
     """Everything known about the project, in priority order, within the tier's budget (and `max_chars`, a local model's window).
-    Rebuilt for every question. Without written requirements, the README, documents, build files, structure and code speak for it."""
+    Rebuilt for every question. Without written requirements, the README, documents, build files, structure and code speak for it.
+    `found`, the parts of the project this question is about, takes the place of the general look at its main files."""
     from orchestrator import prd, project_scan
-    budget = min(CONTEXT_BUDGET.get(tier, CONTEXT_BUDGET["balanced"]), max_chars) if max_chars else CONTEXT_BUDGET.get(tier, CONTEXT_BUDGET["balanced"])
+    budget = context_budget(tier, max_chars)
     small = tier == "free"
     branch = _git(root, "branch", "--show-current") or "(detached)"
     try:
@@ -690,13 +716,14 @@ def project_context(root: Path, tier: str = "balanced", jobs: list[dict[str, Any
     share = lambda fraction: int(budget * fraction)  # no section may take more than its share: a big docs folder used to leave no room for the rest
     sections = [
         ("Project", f"Name: {name or root.name}\nFolder: {root.name}\nCurrent branch: {branch}"),
+        ("From the project's files, looked up for this question (with line numbers, as they are now)", found),
         ("Product requirements (the source of truth for what is being built)", requirements),
         ("Documents attached to the requirements", _clip(_attached_documents(root, 3_000 if small else 12_000), share(.10))),
         ("What it is built with", _clip(scanned.get("What it's built with", ""), share(.05))),
         ("Project notes and docs (README first)", _project_notes(root, 2_500 if small else 8_000, share(.25))),
         ("Project structure (folders, with how many files each holds)", _clip(scanned.get("Project structure", ""), share(.08))),
         ("Recent commits (newest first)", _clip(_git(root, "log", "-n", "25" if small else "60", "--date=short", "--format=%h %ad %an: %s"), share(.08))),
-        ("Key source files (the start of each)", _clip(scanned.get("Key source files (the start of each)", ""), share(.22))),
+        ("Key source files (the start of each)", "" if found else _clip(scanned.get("Key source files (the start of each)", ""), share(.22))),
         ("Jobs (planned, in progress and done)", _clip(_jobs(jobs or []), share(.05))),
         ("Uncommitted changes", _clip(_git(root, "status", "--short"), min(2_000, share(.03)))),
         ("Branches", _clip(_git(root, "branch", "--format=%(refname:short)"), min(1_500, share(.02)))),
@@ -731,7 +758,14 @@ def context_cap(models: list[str]) -> int | None:
     return min(caps) if caps else None
 
 
-def build_prompt(context: str, history: list[dict[str, Any]], question: str) -> str:
+def may_explore(root: Path) -> bool:
+    """Whether a question can be answered from inside the project: only where the operating system keeps it read-only and its keys
+    unread (permissions.enforce)."""
+    from orchestrator import job_scope, project_scan
+    return job_scope.sandbox_tool() is not None and project_scan.secret_files(root) is not None
+
+
+def build_prompt(context: str, history: list[dict[str, Any]], question: str, explore: bool = False) -> str:
     transcript = "\n".join(f"{'User' if m.get('role') == 'user' else 'Assistant'}: {m.get('text', '')}"
                            for m in history[-MAX_HISTORY_MESSAGES:])
     return "\n\n".join(part for part in [
@@ -739,7 +773,10 @@ def build_prompt(context: str, history: list[dict[str, Any]], question: str) -> 
         "Everything known about the project is below: its product requirements (when written), attached documents, README and notes, what it is built with, "
         "its folder structure, the start of its main source files, Git history and jobs. "
         "Answer from it, concisely and concretely. When the requirements aren't written, say what the project is from the README, documents and code. "
+        "Name the file and line behind what you say about the code, and keep what you saw apart from what you infer. "
         "Say plainly when the project information doesn't settle something instead of guessing. "
+        + ("When what is below doesn't settle the question and you have tools that open files, the current folder is the project, read-only: "
+           "open only what the question needs. " if explore else "") +
         "You can't change code or files; when something should change, say what, and suggest starting a job for it from Home.",
         f"# The project\n\n{context}" if context else "",
         f"# Conversation so far\n{transcript}" if transcript else "",
@@ -800,7 +837,9 @@ def ask(root: Path, question: str, tier: str, llm: LlmFn, tiers: dict[str, dict[
     history = messages(root)
     cap = context_cap(list(choice["models"]))
     room = None if cap is None else max(3_000, cap - len(build_prompt("", history, question)) - 500)  # what is left for the project once the rest is counted
-    prompt = build_prompt(project_context(root, tier, jobs, name, max_chars=room), history, question)
+    found = find_for(root, question, history, int(context_budget(tier, room) * LOOKUP_SHARE))
+    prompt = build_prompt(project_context(root, tier, jobs, name, max_chars=room, found=found.block), history, question,
+                          explore=may_explore(root))
     reply, used = llm(prompt, list(choice["models"]))
     reply = (reply or "").strip()
     if not reply:
@@ -808,6 +847,7 @@ def ask(root: Path, question: str, tier: str, llm: LlmFn, tiers: dict[str, dict[
     if used:
         record_check(used, True)  # a real answer is the best check there is
     thread = messages(root) + [{"role": "user", "text": question, "t": asked_at, "tier": tier},
-                               {"role": "assistant", "text": reply, "t": time.time(), "tier": tier, "model": used or choice["model"]}]
+                               {"role": "assistant", "text": reply, "t": time.time(), "tier": tier, "model": used or choice["model"],
+                                **({"sources": found.evidence} if found.evidence else {})}]
     _save(root, thread)
     return thread

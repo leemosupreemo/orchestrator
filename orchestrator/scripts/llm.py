@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from common import CONFIG_DIR, JOBS_DIR, INBOX_DIR, LOGS_DIR, ROOT, append_log, ProgressIndicator, colorize_diff_line, LoopTroubleDetector, emit_progress
-from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, can_edit_files, model_context_budget_chars
-from model_router import get_prioritized_models, ModelRole, ROLE_REQUIREMENTS
-from orchestrator import usage_limits, ai_tool_updates
+from model_registry import get_model, ModelTier, get_all_models, get_free_models, preferred_cli, summarize_cli_error, model_usable, model_substitute, runnable_here, model_context_budget_chars
+from model_router import get_prioritized_models, job_free_only, ModelRole, ROLE_REQUIREMENTS
+from orchestrator import capability_checks, usage_limits, ai_tool_updates
 from orchestrator.model_attempts import AttemptAudit
 
 OPENCODE_VERSION_ERROR = re.compile(r"OpenCode\s+[\d.]+\s+or newer is required", re.IGNORECASE)
@@ -1141,6 +1141,39 @@ def _is_free_only_allowlist(allowed_models: list[str] | None) -> bool:
     return bool(metas) and all(m.cost_factor == 0.0 for m in metas)
 
 
+def _job_record(job_id: str | None, cwd: Path | str | None) -> dict | None:
+    path = _find_job_file(job_id, cwd)
+    try:
+        found = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _looked_up(model: Any, role: str | None, prompt: str, cwd: Path | None, budget_chars: int) -> tuple[str, list[str]]:
+    """What a model that can't open files would have opened (project_lookup), as a prompt section, and what was read. Nothing for a
+    model with tools, or a call that isn't about the project's files."""
+    from orchestrator import project_lookup
+    if role not in (ModelRole.REVIEWER, ModelRole.PLANNER, ModelRole.VERIFIER, ModelRole.DEBUGGER) or model is None:
+        return "", []
+    if not capability_checks.lacks(model, {"repo_read"}) or Path(cwd or ROOT).resolve() != ROOT.resolve():
+        return "", []
+    try:
+        found = project_lookup.look(ROOT, prompt, budget=max(0, min(12_000, budget_chars)))
+    except Exception as exc:
+        print(f"        [warning] Couldn't look up the project's files for {model.id}: {exc}", flush=True)
+        return "", []
+    return project_lookup.prompt_block(found), [f"Read {e['path']} lines {e['lines']}" for e in found.evidence]
+
+
+def _ready_ids() -> list[str]:
+    try:
+        from orchestrator.project_setup import models_ready_here
+        return models_ready_here(ROOT)
+    except Exception:
+        return []  # only the suggestion in a message depends on it
+
+
 FREE_ONLY_ENV = "ORCHESTRATOR_FREE_ONLY"
 
 
@@ -1153,9 +1186,9 @@ def _free_only_choice(model: str, allowed_models: list[str] | None, role: str | 
     """The model to ask first and the models that may stand in, all free: the job's own free picks when it has any."""
     from orchestrator.project_setup import models_ready_here
     ready = set(models_ready_here(ROOT))
-    edits = role in (ModelRole.BUILDER, ModelRole.DEBUGGER)
+    edits, needed = role in (ModelRole.BUILDER, ModelRole.DEBUGGER), capability_checks.needs(role)
     free = [m.id for m in get_free_models() if m.id in ready and model_usable(m)
-            and not (edits and not can_edit_files(m))]  # text-only local CLIs can't change files
+            and not (edits and capability_checks.lacks(m, needed, role))]
     if not free:
         raise RuntimeError(f"No model could answer: {FREE_ONLY_ENV} is on and no free model is ready for this step.")
     resolve = lambda mid: meta.id if (meta := get_model(mid)) else mid
@@ -1206,6 +1239,7 @@ def _auth_fallback_models(
     free_only: bool = False,
     allowed_models: list[str] | None = None,
     avoid_family: str | None = None,
+    needed: frozenset[str] | None = None,
 ) -> list[str]:
     """Ready, signed-in models on this computer from OTHER providers when every allowed model's tool rejected auth."""
     try:
@@ -1215,7 +1249,8 @@ def _auth_fallback_models(
         ready_ids = set()
     if not ready_ids:
         return []
-    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids), **({"avoid_family": avoid_family} if avoid_family else {}))
+    prioritized = get_prioritized_models(role=role, allowed_models=list(ready_ids), **({"avoid_family": avoid_family} if avoid_family else {}),
+                                         **({"required_abilities": needed} if needed is not None else {}))
     candidates: list[str] = []
     for mid in prioritized:
         if mid in already_tried:
@@ -1225,8 +1260,6 @@ def _auth_fallback_models(
             continue
         if free_only and m.cost_factor != 0.0:
             continue
-        if role in (ModelRole.BUILDER, ModelRole.DEBUGGER) and not can_edit_files(m):
-            continue  # text-only local CLIs have no file-editing tools and cannot modify the repository
         if set(m.required_clis) & failed_clis:
             continue
         candidates.append(mid)
@@ -1247,8 +1280,12 @@ def _auth_fallback_models(
     return candidates[:max_fallbacks]
 
 
-def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None) -> tuple[str, str, str]:
-    """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer."""
+def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, allowed_models: list[str] | None = None, role: str | None = None, session_id: str | None = None, stream: bool = False, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str | None], None] | None = None, *, job_type: str | None = None, job_id: str | None = None, response_problem: Callable[[object], str] | None = None, avoid_family: str | None = None, preferred_model: str | None = None, is_ui: bool | None = None, complexity: str | None = None, report_files: list[Path] | None = None, private_files: list[Path] | None = None) -> tuple[str, str, str]:
+    """`raw` returns the whole answer. Otherwise only its JSON part comes back, which cuts prose and links from a conversational answer.
+
+    `role` also decides what the call may change (orchestrator/permissions.py), whichever model answers; `report_files` are the files
+    outside the project a builder is asked to write, and `private_files` ones its tools may not read."""
+    from orchestrator import permissions
     from orchestrator.project_chat import PROBE
     requested_allowlist = allowed_models
     if free_only_testing() and prompt != PROBE:  # "does this model answer?" is only worth asking of that model
@@ -1271,20 +1308,32 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
 
     # Define fallback sequence based on the role and allowed models
     preferred_family = resolved_model.family if resolved_model else None
-    
+    # A job in Free AI mode stays free whatever its list of models says, or when it has none.
+    free_only = prompt != PROBE and (free_only_testing() or _is_free_only_allowlist(allowed_models) or job_free_only(_job_record(job_id, cwd)))
+    needed = capability_checks.needs(role, images=bool(images))
     attempts = get_prioritized_models(
         role=role, 
         allowed_models=allowed_models, 
         preferred_family=preferred_family,
         **({"avoid_family": avoid_family} if avoid_family else {}),
+        **({"required_abilities": needed} if images else {}),
+        **({"free_only": True} if free_only else {}),
     )
+    unfit = prompt != PROBE and resolved_model is not None and primary_id not in attempts and (
+        (free_only and resolved_model.cost_factor != 0.0) or bool(capability_checks.lacks(resolved_model, needed, role)))
     
     # Ensure the requested primary model (or preferred_model from a preceding successful step) is tried first
     if primary_id in attempts:
         attempts.remove(primary_id)
         attempts.insert(0, primary_id)
+    elif unfit:
+        if attempts:
+            print(f"ℹ️  {primary_id} can't be used for this step here. Using {attempts[0]} instead.", flush=True)
     elif not allowed_models or substituted:
         attempts.insert(0, primary_id)
+
+    if not attempts and prompt != PROBE and (unfit or allowed_models):
+        raise capability_checks.NoCapableModel(capability_checks.explain(needed, role, allowed_models or [primary_id], free_only, _ready_ids()))
 
     if preferred_model:
         pref_resolved = get_model(preferred_model)
@@ -1353,7 +1402,8 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 spent["provider_tokens"] = spent.get("provider_tokens", 0) + tokens
                 spent["provider_calls"] = spent.get("provider_calls", 0) + 1
 
-    protection = {"protected_paths": protected_paths} if protected_paths else {}
+    protection = {**({"protected_paths": protected_paths} if protected_paths else {}), **({"report_files": report_files} if report_files else {}),
+                  **({"private_files": private_files} if private_files else {})}
     last_error = None
     quota_error = None
     actual_session_id = session_id or str(uuid.uuid4())
@@ -1380,8 +1430,7 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
             ):
                 expanded_auth_fallback = True
                 extras = _auth_fallback_models(role, failed_auth_clis, set(attempts), primary_id,
-                                               free_only=free_only_testing() or _is_free_only_allowlist(allowed_models),
-                                               avoid_family=avoid_family)
+                                               free_only=free_only, avoid_family=avoid_family, needed=needed)
                 if extras:
                     if auth_failed_count > 0:
                         print(f"ℹ️  Primary tool sign-in expired or rejected; switching to ready signed-in AI model(s) on this computer: {', '.join(extras[:3])}...")
@@ -1420,8 +1469,12 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 prev_model, prev_reason = attempt_errors[-1]
                 print(f"🔁 Model handoff: {prev_model} ({prev_reason}) -> {current_model} (previous work preserved).", flush=True)
                 handoff = build_handoff(attempt_errors, cwd=cwd, job_id=job_id, edits_files=edits_files, independent_review=independent_review)
+            supplied, read_for_it = ("", []) if not job_id else _looked_up(
+                current_meta, role, prompt, cwd, (model_context_budget_chars(current_model, role=role).get("budget_chars") or 40_000) - len(prompt))
+            supplied += permissions.build_note(role, Path(cwd or ROOT))
+            capture.inspected.extend(read_for_it)  # Orchestrator read these itself: evidence like a tool's own reads
             attempt_prompt, ctx_stats = budget_prompt_context(
-                prompt, handoff, cwd, role,
+                prompt + supplied, handoff, cwd, role,
                 model_id=current_model, job_type=job_type, is_ui=is_ui, complexity=complexity,
             )
             if prompt != PROBE:
@@ -1594,6 +1647,14 @@ def run_llm(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300
                 attempt_errors.append((current_model, quota_reason))
                 _persist_handoff_checkpoint(job_id, cwd, failed_attempt=attempt_errors[-1], findings=captured_findings, inspected=capture.inspected)
                 quota_error = exc
+                last_error = exc
+                continue
+            if current_meta and (missing := capability_checks.refused(summary)):
+                # Not a passing failure: this model can't do this kind of work, so it isn't asked again here, by this job or another.
+                capability_checks.note_lacking(current_meta, missing, summary)
+                report("incapable")
+                attempt_errors.append((current_model, summary[:80]))
+                print(f"⏭️  {current_model} can't {capability_checks.WORDS[missing[0]]}. {fallback_note}", flush=True)
                 last_error = exc
                 continue
             unusable, key_rejected = is_unusable_model_error(err_str)
@@ -1911,7 +1972,7 @@ def _run_llm_single(model: str, prompt: str, *args, **kwargs) -> str:
         return _run_llm_single_unlimited(model, prompt, *args, **kwargs)
 
 
-def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, role: str | None = None, session_id: str | None = None, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str], None] | None = None) -> str:
+def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, timeout: int = 300, role: str | None = None, session_id: str | None = None, images: list[Path] | None = None, protected_paths: list[Path] | None = None, web: bool = False, raw: bool = False, on_chunk: Callable[[str], None] | None = None, report_files: list[Path] | None = None, private_files: list[Path] | None = None) -> str:
     source = os.environ.get("AI_REQUEST_SOURCE")
     if source:
         prompt = f"[SOURCE: {source}]\n\n{prompt}"
@@ -1922,21 +1983,15 @@ def _run_llm_single_unlimited(model: str, prompt: str, cwd: Path | None = None, 
 
     actual_session_id = session_id or str(uuid.uuid4())
     cmd = get_llm_command(model, prompt_file, role=role, session_id=actual_session_id, images=images, web=web)
-    from orchestrator import local_references
-    if local := local_references.named_in(prompt, cwd or ROOT):
-        cmd = local_references.opened(cmd, local)
-        if "codex exec" in cmd and not protected_paths:
-            cmd = local_references.confined_codex(cmd, local)  # macOS can't put a sandbox around one that has its own
-        else:
-            protected_paths = [*(protected_paths or []), *local]
-    if protected_paths:
-        from orchestrator.job_scope import protect_command
-        if "codex exec" in cmd:
-            # Codex sandboxes its own shell commands, and macOS refuses a sandbox inside another, so it couldn't read the project at all.
-            # The read-only sandbox around it is the one that protects the project, which is what this flag is for.
-            cmd = cmd.replace("codex exec", "codex exec --dangerously-bypass-approvals-and-sandbox", 1)
-        cmd = protect_command(cmd, protected_paths)
-    env = get_llm_env()
+    from orchestrator import local_references, permissions
+    local = local_references.named_in(prompt, cwd or ROOT)
+    try:
+        cmd = permissions.enforce(local_references.opened(cmd, local), role, Path(cwd or ROOT), [*(protected_paths or []), *local],
+                                  report_files, private_files)
+    except RuntimeError:
+        os.remove(prompt_file)
+        raise
+    env = permissions.environment(get_llm_env())
 
     prompt_chars = len(prompt)
     print(f"      - Running LLM ({model}, timeout={timeout}s)...", flush=True)

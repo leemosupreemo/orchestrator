@@ -4546,7 +4546,8 @@ function askAiMessage(m) {
       : `<div class="chat-text">${esc(m.text)}</div>`}</div>`;
   }
   const tier = { free: "Free", balanced: "Balanced", complex: "Complex" }[m.tier] || "";
-  return `<div class="chat-msg assistant"><span class="chat-who">AI${m.model ? ` · ${esc(m.model)}` : ""}${tier ? ` · ${tier}` : ""}</span><div class="md chat-md">${Markdown.render(m.text)}</div></div>`;
+  return `<div class="chat-msg assistant"><span class="chat-who">AI${m.model ? ` · ${esc(m.model)}` : ""}${tier ? ` · ${tier}` : ""}</span><div class="md chat-md">${Markdown.render(m.text)}</div>${m.sources?.length
+    ? `<details class="fold"><summary class="muted">Looked up in ${m.sources.length === 1 ? "1 file" : `${m.sources.length} files`}</summary><ul class="muted">${m.sources.map((s) => `<li><code>${esc(s.path)}</code>${s.lines ? ` lines ${esc(s.lines)}` : ""}</li>`).join("")}</ul></details>` : ""}</div>`;
 }
 
 function askAiThread(dlg, messages) {
@@ -18976,6 +18977,9 @@ function executionMeasuresHtml(m) {
     ["Your interventions per verified outcome", m.median_interventions_per_verified ?? "—"],
     ["Verified without any correction", m.outcomes_verified ? `${m.verified_first_pass} of ${m.outcomes_verified}` : "—"],
     ["Corrections per verified outcome", m.corrections_per_verified ?? "—"],
+    ["Typical AI tokens per verified outcome", m.median_tokens_per_verified == null ? "—" : `about ${Math.round(m.median_tokens_per_verified).toLocaleString()}`],
+    ["AI attempts by a model that couldn't do the work", m.model_attempts ? `${m.capability_failures} of ${m.model_attempts}` : "—"],
+    ["AI attempts ruling a model out first would have saved", m.model_attempts ? `${m.avoidable_attempts} of ${m.model_attempts}` : "—"],
     ["Jobs that needed rework or hit a regression", m.jobs_needing_rework],
     ["Lessons kept (recovered, with an established remedy)", `${m.lessons} (${m.lessons_recovered}, ${m.lessons_with_remedy})`],
     ["Problems that came back", m.problems_that_came_back],

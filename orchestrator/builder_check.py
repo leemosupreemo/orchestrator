@@ -31,6 +31,20 @@ _BLOCKED = [re.compile(p) for p in (
 )]
 
 
+_REFUSED = [re.compile(p) for p in (
+    r"\b(?:writes?|edits?|file (?:writes?|edits?|changes?))\b[^.\n]{0,80}\b(?:were|was|are|is|got|been)\s+(?:all\s+)?(?:blocked|denied|refused|rejected)\b",
+    r"\b(?:blocked|denied|refused|prevented)\s+by\s+(?:the\s+)?(?:session'?s?\s+)?permission",
+    r"\bonce\s+write\s+permissions?\s+(?:is|are)\s+granted\b",
+)]
+
+
+def writes_refused(text: str) -> bool:
+    """Whether the report says the tool itself refused the writes. Narrower than `writes_blocked`, which also takes a report that
+    nothing was changed: that can be a finished job's honest answer, and says nothing about what the model can do."""
+    flat = re.sub(r"\s+", " ", (text or "").lower().replace("’", "'"))
+    return any(p.search(flat) for p in _REFUSED)
+
+
 def writes_blocked(text: str) -> bool:
     """Whether a builder's report says its file writes were refused, or that no file was changed."""
     flat = re.sub(r"\s+", " ", (text or "").lower().replace("’", "'"))

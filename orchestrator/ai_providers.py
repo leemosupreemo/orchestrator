@@ -98,9 +98,9 @@ API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("ke
 # Providers the orchestrator runs with an explicit flag that auto-accepts all tool / permission requests
 # ("yolo"), so they never stall mid-job waiting for a human to approve a tool call:
 #   gemini -> --yolo, agy -> --dangerously-skip-permissions, pool -> --unsafe-auto-allow, opencode -> --auto
-# (see orchestrator/scripts/llm.py get_llm_command for the flags). Providers not listed here either give the
-# model no tools to call (claude -p, codex exec, ollama — it outputs a plan the orchestrator applies) or are
-# interactive and not used in headless runs (copilot). This is surfaced on the AI tools page so a user can pick
+# (see orchestrator/scripts/llm.py get_llm_command for the flags). The flag only decides whether the tool stops to ask. What it
+# may change is decided by orchestrator/permissions.py, the same for every provider and whatever this is set to.
+# Providers not listed here don't need one (claude -p, codex exec, ollama) or aren't used in headless runs (copilot). This is surfaced on the AI tools page so a user can pick
 # a yolo provider for fully-unattended jobs.
 YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto"}
 AUTO_APPROVE_CLIS = set(YOLO_FLAGS)

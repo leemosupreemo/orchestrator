@@ -122,34 +122,38 @@ class AiAccessTests(Folders):
         self.assertEqual(texture.read_text(), "texture")
         self.assertTrue((self.project / "built").exists())  # its own work carries on
 
-    def test_the_ai_call_is_wrapped_once_and_codex_keeps_its_own_sandbox(self):
+    def ran(self, command, sandbox="/usr/bin/sandbox", **options):
+        """The command a call with a reference in its prompt would start."""
         import llm
-        local.allow(str(self.game))
-        prompt = local.prompt_line(self.ref())
+        with patch.object(llm, "get_llm_command", return_value=command), \
+                patch.object(llm.subprocess, "Popen", side_effect=RuntimeError("stop")) as popen, \
+                patch("orchestrator.job_scope.sandbox_tool", return_value=sandbox), \
+                patch("orchestrator.job_scope.confine", side_effect=lambda c, rules: f"SAFE{[str(x) for x in rules.deny_after]} {c}"):
+            with self.assertRaises(Exception):
+                llm._run_llm_single_unlimited("claude", local.prompt_line(self.ref()), cwd=self.project, **options)
+        return popen.call_args.args[0][-1]
 
-        def ran(command, **options):
-            with patch.object(llm, "get_llm_command", return_value=command), \
-                    patch.object(llm.subprocess, "Popen", side_effect=RuntimeError("stop")) as popen, \
-                    patch("orchestrator.job_scope.protect_command", side_effect=lambda c, p: f"SAFE{[str(x) for x in p]} {c}"):
-                with self.assertRaises(Exception):
-                    llm._run_llm_single_unlimited("claude", prompt, cwd=self.project, **options)
-            return popen.call_args.args[0][-1]
-        sent = ran('cat "p" | claude -p')
-        self.assertTrue(sent.startswith(f"SAFE['{self.game}']"), sent)
+    def test_every_tool_gets_the_reference_read_only_in_the_same_way(self):
+        local.allow(str(self.game))
+        sent = self.ran('cat "p" | claude -p', role="builder")
         self.assertIn(f"--add-dir {self.game}", sent)
-        for flag in ("--approve-for-me", "--full-auto"):
-            sent = ran(f'cat "p" | codex exec {flag}')
-            self.assertIn("--sandbox workspace-write", sent)
-            self.assertNotIn(flag, sent)  # it could approve a command outside the sandbox
-            self.assertNotIn("SAFE", sent)
-        self.assertIn("--sandbox read-only", ran('cat "p" | codex exec'))  # a planner or reviewer writes nothing
-        self.assertEqual(ran('cat "p" | codex exec', protected_paths=[self.project]).count("SAFE"), 1)
+        for command in ('cat "p" | claude -p', 'cat "p" | codex exec --approve-for-me', 'cat "p" | agy --dangerously-skip-permissions'):
+            sent = self.ran(command, role="builder")
+            self.assertEqual(sent.count("SAFE"), 1, command)
+            self.assertIn(f"'{self.game}'] ", sent)  # refused last, so nothing opens it again
+
+    def test_without_a_sandbox_codex_is_held_by_its_own(self):
+        local.allow(str(self.game))
+        for flag in ("", " --approve-for-me", " --full-auto"):
+            sent = self.ran(f'cat "p" | codex exec{flag}', sandbox=None, role="reviewer")
+            self.assertIn("--sandbox read-only", sent)  # a planner or reviewer writes nothing
+            self.assertNotIn(flag or "SAFE", sent)
 
     def test_codex_may_not_write_in_a_temporary_folder_that_is_a_reference(self):
-        sent = local.confined_codex("codex exec --full-auto", [Path(tempfile.gettempdir()).resolve() / "refs"])
+        sent = local.confined_codex("codex exec --full-auto", [Path(tempfile.gettempdir()).resolve() / "refs"], builds=True)
         self.assertIn("exclude_slash_tmp=true", sent)
         self.assertIn("exclude_tmpdir_env_var=true", sent)
-        self.assertNotIn("exclude", local.confined_codex("codex exec --full-auto", [Path("/Games/DAoC")]))  # builds need one
+        self.assertNotIn("exclude", local.confined_codex("codex exec --full-auto", [Path("/Games/DAoC")], builds=True))  # builds need one
 
     def test_a_project_reference_doesnt_open_itself_to_every_job(self):
         local.allow(str(self.game))

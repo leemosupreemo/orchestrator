@@ -114,34 +114,37 @@ class LLMRunSingleTests(unittest.TestCase):
         expected_json = '{"plan": []}'
         mock_popen.return_value = self._create_mock_popen([expected_json + "\n"])
 
-        with patch.dict(os.environ, {"AI_REQUEST_SOURCE": "unit_test_suite"}):
+        with patch.dict(os.environ, {"AI_REQUEST_SOURCE": "unit_test_suite"}), \
+             patch("orchestrator.permissions._opencode_standalone", return_value=" --standalone"):
             result = llm._run_llm_single("opencode/model-test", "Generate plan", cwd=ROOT_DIR)
             self.assertEqual(result, expected_json)
 
     @patch("subprocess.Popen")
     @patch.object(llm, "append_log")
-    def test_run_llm_single_with_protected_paths(self, mock_append, mock_popen):
-        mock_popen.return_value = self._create_mock_popen(['{"ok": true}\n'])
-
-        with patch("orchestrator.job_scope.protect_command", side_effect=lambda cmd, p: f"PROTECTED({cmd})") as mock_protect:
-            res = llm._run_llm_single(
-                "gemini", "Do not touch config", cwd=ROOT_DIR, protected_paths=[Path(".orchestrator/config.json")]
-            )
+    def test_every_call_is_confined_and_keeps_the_callers_protected_paths(self, mock_append, mock_popen):
+        for role, op in ((None, "read"), ("reviewer", "read"), ("builder", "build")):
+            mock_popen.return_value = self._create_mock_popen(['{"ok": true}\n'])
+            with patch("orchestrator.job_scope.sandbox_tool", return_value="/usr/bin/sandbox"), \
+                 patch("orchestrator.job_scope.confine", side_effect=lambda cmd, rules: f"CONFINED({cmd})") as confine, \
+                 patch("orchestrator.permissions.boundary", side_effect=lambda *a: MagicMock(unreadable=[])) as boundary:
+                res = llm._run_llm_single("claude-sonnet-4-6", "Do not touch config", cwd=ROOT_DIR, role=role, protected_paths=[Path("/keep")])
             self.assertEqual(res, '{"ok": true}')
-            mock_protect.assert_called_once()
+            confine.assert_called_once()
+            self.assertEqual((boundary.call_args.args[0], boundary.call_args.args[2]), (op, [Path("/keep")]))
+            self.assertIn("CONFINED(", mock_popen.call_args.args[0][-1])
 
     @patch("subprocess.Popen")
     @patch.object(llm, "append_log")
-    def test_codex_under_the_read_only_sandbox_is_not_asked_to_sandbox_itself(self, mock_append, mock_popen):
-        for protected, flagged in ((True, True), (False, False)):
+    def test_codex_inside_the_boundary_is_not_asked_to_sandbox_itself(self, mock_append, mock_popen):
+        for role in ("reviewer", "builder"):
             mock_popen.return_value = self._create_mock_popen(['{"ok": true}\n'])
             seen = []
-            with patch("orchestrator.job_scope.protect_command", side_effect=lambda cmd, p: seen.append(cmd) or cmd):
-                llm._run_llm_single("gpt-5.4", "p", cwd=ROOT_DIR, protected_paths=[Path("/proj")] if protected else None)
-            if protected:
-                self.assertIn("codex exec --dangerously-bypass-approvals-and-sandbox --model gpt-5.4", seen[0])  # a sandbox cannot nest in another
-            else:
-                self.assertEqual(seen, [])  # unprotected runs keep Codex's own sandbox
+            with patch("orchestrator.job_scope.sandbox_tool", return_value="/usr/bin/sandbox"), \
+                 patch.object(llm, "_codex_exec_auto_flag", return_value="--approve-for-me"), \
+                 patch("orchestrator.job_scope.confine", side_effect=lambda cmd, rules: seen.append(cmd) or cmd):
+                llm._run_llm_single("gpt-5.4", "p", cwd=ROOT_DIR, role=role)
+            self.assertIn("codex exec --dangerously-bypass-approvals-and-sandbox --model gpt-5.4", seen[0])  # a sandbox cannot nest in another
+            self.assertNotIn("--approve-for-me", seen[0])
 
     @patch("subprocess.Popen")
     @patch.object(llm, "append_log")

@@ -47,9 +47,10 @@ def abilities(model: ModelMetadata) -> frozenset[str]:
     """What `model` can do where Orchestrator runs it. Coding CLIs (Claude Code, Codex, Antigravity, OpenCode, Poolside,
     Copilot, Hermes) are agents with repository, editing and shell tools; text-only local models only answer."""
     found = {"structured_output"} if model.family in TEXT_ONLY_FAMILIES else set(_AGENT_ABILITIES)
-    if ModelCapability.VISION in model.capabilities:
+    declared = {c.value for c in model.capabilities}  # by value: this file can be loaded twice, as a script and as part of the package
+    if ModelCapability.VISION.value in declared:
         found.add("vision")
-    if ModelCapability.CONTEXT in model.capabilities:
+    if ModelCapability.CONTEXT.value in declared:
         found.add("long_context")
     return frozenset(found)
 
@@ -63,18 +64,6 @@ def runtime_of(model: ModelMetadata) -> str:
     if model.required_clis:
         return str(model.required_clis[0])
     return str(model.family)
-
-
-def capability_status(model: ModelMetadata, verified: set[str] | frozenset[str] | None = None) -> dict[str, set[str]]:
-    """Return supported, available, and verified capability sets for `model`."""
-    supported = set(abilities(model))
-    available = set(supported) if model_usable(model) else set()
-    verified_set = (set(verified) & supported) if verified else set()
-    return {
-        "supported": supported,
-        "available": available,
-        "verified": verified_set,
-    }
 
 
 @dataclass

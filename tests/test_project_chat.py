@@ -179,7 +179,7 @@ class AllowListTests(unittest.TestCase):
         seen = {}
 
         def fake_run_llm(model, prompt, **kw):
-            seen.update(model=model, allowed=kw.get("allowed_models"))
+            seen.update(model=model, allowed=kw.get("allowed_models"), private=kw.get("private_files"))
             return "answer", kw["allowed_models"][-1], "s"
 
         out = io.StringIO()
@@ -195,6 +195,15 @@ class AllowListTests(unittest.TestCase):
         self.assertEqual(seen["model"], "free-flash")
         self.assertEqual(seen["allowed"], ["free-flash", "ollama-big"])  # never opus or sonnet
         self.assertIn("<<<ORCHESTRATOR-MODEL>>>ollama-big", out)  # says which one answered
+
+    def test_a_question_asked_inside_the_project_is_kept_from_its_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".env").write_text("KEY=1")
+            _, seen, _ = self.run_main(["--allow", "free-flash", "--cwd", tmp])
+            self.assertEqual(seen["private"], [Path(tmp) / ".env"])
+            with patch("orchestrator.project_scan.secret_files", return_value=None):  # too large to know
+                code, seen, _ = self.run_main(["--allow", "free-flash", "--cwd", tmp])
+            self.assertEqual((code, seen), (1, {}))
 
     def test_without_an_allow_list_it_works_as_before(self):
         code, seen, _ = self.run_main([])
