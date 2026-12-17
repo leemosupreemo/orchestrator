@@ -17,7 +17,7 @@ def between(start: str, end: str) -> str:
 
 class ComponentCardTests(unittest.TestCase):
     def render(self, *components, role="owner"):
-        source = between("// How tested a component is.", "// What Orchestrator found for testing")
+        source = between("// How tested a component is.", "// The checks Orchestrator found in the project")
         data = {"platforms": {"measured_at": 1, "platforms": [{"name": "docs", "paths": ["docs"], "label": "Other", "lines": 104, "files": 1, "tests": 0,
                 "tested_files": 0, "untested_files": 0, "gaps": [], "languages": [{"name": "Python"}], **c} for c in components]}}
         script = ("const esc=v=>String(v??''),ago=()=>'2h ago',plural=(n,w)=>n+' '+w+(n===1?'':'s'),infoPopover=(i,l,h)=>'<i>'+h+'</i>';"

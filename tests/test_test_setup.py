@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -287,6 +288,54 @@ class EndpointTests(ServerTestCase):
         self.assertEqual(self.post("/api/test-setup/apply", {"accept": ["nope"]})[0].status, 400)
         with patch.object(__import__("orchestrator.web.server", fromlist=["x"]).UIHandler, "_is_owner", return_value=False):
             self.assertEqual(self.post("/api/test-setup/apply", {"accept": ["all"]})[0].status, 403)
+
+
+class RecommendedChecksPageTests(unittest.TestCase):
+    """The Tests page: a short card, then a dialog with every check, what it needs and what it could do."""
+    FOUND = {"test_command": {"id": "test_command", "command": "dotnet test a", "framework": "xUnit", "tests": 12, "what": "Automated tests."},
+             "commands": [{"id": "check-a", "title": "Check assets", "command": "python3 tools/check-a.py", "tier": "manual", "requires": [], "risky": False, "what": "Looks for mistakes."},
+                          {"id": "live", "title": "Test live server", "command": "python3 tools/live.py", "tier": "manual", "requires": ["docker", "command:node"],
+                           "risky": True, "what": "Connects.", "warning": "it can change its data"}], "notes": []}
+
+    def page(self, expression, role="owner"):
+        app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text()
+        start = app.index("// The checks Orchestrator found in the project")
+        source = app[start:app.index("// Extra test commands (`test_commands`", start)]
+        script = f"""const esc=v=>String(v??''),plural=(n,w)=>n+' '+w+(n===1?'':'s'),state={{you:{{role:'{role}'}}}},localStorage={{getItem:()=>null}};
+            const infoPopover=(i,l,h)=>'<i>'+h+'</i>'; const found={json.dumps(self.FOUND)};
+            const ok={{}},count={{}},boxes=[true,false,false]; let onChange,finish;
+            const list={{querySelectorAll:()=>boxes.filter(Boolean),addEventListener:(_,f)=>onChange=f}};
+            const $=s=>s==='#dialog-ok'?ok:s==='#setup-check-count'?count:list; const formDialog=(...a)=>{{formDialog.args=a;return new Promise(r=>finish=r)}};
+            {source}; (async()=>console.log(JSON.stringify(await ({expression}))))()"""
+        return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+
+    def test_the_card_only_says_how_many_there_are(self):
+        card = self.page("testSetupHtml(found)")
+        self.assertIn("Found 3 checks you can add to your project.", card)
+        for absent in ("<details", "<form", "dotnet"):
+            self.assertNotIn(absent, card)
+
+    def test_it_goes_away_when_nothing_is_left_to_add_and_for_members(self):
+        self.assertEqual(self.page("testSetupHtml({test_command:null,commands:[],notes:['x']})"), "")
+        self.assertEqual(self.page("testSetupHtml(found)", role="member"), "")
+
+    def test_every_check_is_shown_with_when_it_runs_what_it_needs_and_what_it_could_do(self):
+        tests, assets, live = self.page("suggestedChecks(found).map(suggestedCheckHtml)")
+        self.assertIn("After every job · 12 tests", tests)
+        self.assertIn(" checked", tests)
+        self.assertNotIn(" checked", assets + live)
+        self.assertIn("Manually · Requires Docker, node", live)
+        self.assertIn("Be careful: it can change its data.", live)
+        self.assertNotIn("Be careful", assets)
+        self.assertIn("Technical details", live)
+
+    def test_the_count_follows_the_ticks_and_nothing_selected_cannot_be_added(self):
+        seen = self.page("""(async()=>{const p=chooseChecks(found);const a=[count.textContent,ok.disabled];boxes[0]=false;onChange();
+            const b=[count.textContent,ok.disabled];finish({check_1:'on'});return [a,b,await p,formDialog.args[2]]})()""")
+        self.assertEqual(seen, [["1 selected", False], ["0 selected", True], ["check-a"], "Add selected checks"])
+
+    def test_names_are_plain_words(self):
+        self.assertEqual([test_setup.humanize(n) for n in ("check-assets", "TerrainReview", "NPCAudit")], ["Check assets", "Terrain review", "Npc audit"])
 
 
 if __name__ == "__main__":

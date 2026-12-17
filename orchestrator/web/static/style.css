@@ -5866,16 +5866,17 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 #dialog-body .row > .field.grow { flex: 1 1 0; }
 #extra-commands .item .title .pill { margin-left: var(--space-1); }
 
-/* Suggested test setup: one tick-box row per suggestion. */
-.setup-suggestion { display: flex; gap: var(--space-3); align-items: flex-start; cursor: pointer; }
-.setup-suggestion input { margin-top: 4px; flex: none; }
-.setup-suggestion code { overflow-wrap: anywhere; }
-.setup-group { display: flex; flex-direction: column; gap: var(--container-title-gap); padding-top: var(--container-section-gap); border-top: 1px solid var(--divider); }
-.setup-group h3 { margin: 0; font-size: var(--type-body); }
-.setup-legend summary { cursor: pointer; color: var(--accent); }
-.setup-legend dl { margin: var(--space-3) 0 0; } .setup-legend dd { margin: 0; }
+/* Recommended checks: one tick-box row each in the dialog. */
+.setup-check { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) 0; }
+.setup-check + .setup-check { border-top: 1px solid var(--divider); }
+.setup-check > input { margin-top: 4px; flex: none; }
+.setup-check-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.setup-check-risk { color: var(--warn); }
 .setup-command summary { cursor: pointer; }
 .setup-command code { display: block; margin-top: var(--space-2); overflow-wrap: anywhere; }
+
+.setup-group { display: flex; flex-direction: column; gap: var(--container-title-gap); padding-top: var(--container-section-gap); border-top: 1px solid var(--divider); }
+.setup-group h3 { margin: 0; font-size: var(--type-body); }
 
 /* Suites grouped by test framework. */
 .fw-summary { padding: var(--container-pad-y) var(--container-pad-x); border-bottom: 1px solid var(--divider); }

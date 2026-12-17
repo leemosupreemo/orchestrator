@@ -15174,54 +15174,54 @@ function componentCoverageHtml(data) {
     <div class="card-b stack gap-16">${rows}</div></section>`;
 }
 
-// What Orchestrator found for testing that isn't set up yet, explained for someone who doesn't write tests.
+// The checks Orchestrator found in the project that aren't set up yet: a short card, and a dialog to choose from them.
 const testSetupDismissKey = () => `orch.testSetupHidden:${state.project?.root || ""}`;
 const testSetupHidden = () => { try { return localStorage.getItem(testSetupDismissKey()) === "1"; } catch { return false; } };
 
+function suggestedChecks(found) {
+  const main = found?.test_command;
+  return [...(main ? [{ ...main, title: "Your project's automated tests", tier: "per-job", main: true }] : []), ...(found?.commands || [])];
+}
+
 function testSetupHtml(found) {
-  if (!found || state.you?.role === "member" || !(found.test_command || found.commands?.length)) return "";
-  if (testSetupHidden()) return `<p class="muted t-secondary mb-16">Test setup suggestions are hidden. <button type="button" class="btn small ghost" id="test-setup-show">Show them</button></p>`;
-  const item = (id, checked, title, pills, body, command) => `<label class="setup-suggestion"><input type="checkbox" name="accept" value="${esc(id)}"${checked ? " checked" : ""}>
-      <span class="stack gap-4"><span><strong>${esc(title)}</strong> ${pills}</span>${body}
-      <details class="setup-command"><summary class="muted t-secondary">Show the command</summary><code class="mono t-secondary">${esc(command)}</code></details></span></label>`;
-  const safe = (found.commands || []).filter((c) => !c.risky);
-  const careful = (found.commands || []).filter((c) => c.risky);
-  const main = found.test_command;
-  const mainHtml = main ? `<div class="setup-group"><h3>Runs automatically after every job</h3>
-      <p class="muted t-secondary">This is how Orchestrator knows a change didn't break something. If it fails, the job is sent back to be fixed before you review it.</p>
-      ${item("test_command", true, "Your project's automated tests",
-        `<span class="pill">After every job</span> <span class="pill">${esc(main.framework)}</span>${main.tests ? ` <span class="pill">${main.tests}+ tests</span>` : ""}`,
-        `<span class="muted">${esc(main.what)}</span>`, main.command)}</div>` : "";
-  const schedule = (c) => c.tier === "per-job" ? "After every job" : "Run manually";
-  const requirements = (c) => (c.requires || []).includes("docker") ? ` <span class="pill">Needs Docker</span>` : "";
-  const safeHtml = safe.length ? `<div class="setup-group">
-      <p class="muted t-secondary">Choose the checks you want on the Tests page. You can change when they run after adding them.</p>
-      ${safe.map((c) => item(c.id, false, c.title,
-        `<span class="pill">${schedule(c)}</span>${requirements(c)}`,
-        `<span class="muted">${esc(c.description || c.what)}</span>`, c.command)).join("")}</div>` : "";
-  const carefulHtml = careful.length ? `<div class="setup-group"><h3>Requires review</h3>
-      <p class="muted t-secondary">These checks may connect to a running server and change its data. Review each command and its target before adding it.</p>
-      ${careful.map((c) => item(c.id, false, c.title,
-        `<span class="pill">${schedule(c)}</span>${requirements(c)}`,
-        `<span class="muted">${esc(c.description || c.what)}</span>`, c.command)).join("")}</div>` : "";
-  const notes = (found.notes || []).map((n) => `<p class="muted t-secondary">${esc(n)}</p>`).join("");
-  return `<section class="card mb-16" id="test-setup"><div class="card-h"><h2>Set up testing for this project</h2></div>
-    <form id="test-setup-form" class="card-b stack gap-12">
-      <p>Choose the tests and checks to add. Each one shows when it runs.</p>
-      <details class="setup-legend"><summary>What do these words mean?</summary>
-        <dl class="stack gap-8 muted">
-          <div><dt><strong>Unit test</strong></dt><dd>A small check that one piece of your code gives the right answer. Quick, and needs nothing else running.</dd></div>
-          <div><dt><strong>Integration test</strong></dt><dd>A check that the real pieces work together, such as your app talking to a server. Slower, and often needs a server or Docker running.</dd></div>
-          <div><dt><strong>Data check</strong></dt><dd>A script that looks over your files and data for mistakes. It isn't a test of the code itself.</dd></div>
-          <div><dt><strong>Docker</strong></dt><dd>A program that runs a private copy of a server on your computer, so tests can try things without touching the real one.</dd></div>
-        </dl></details>
-      ${mainHtml}
-      ${safe.length || careful.length ? `<details class="advanced setup-additional"><summary>Additional checks (${safe.length + careful.length})</summary>
-        <div class="stack gap-12">${safeHtml}${carefulHtml}</div>
-      </details>` : ""}
-      ${notes}
-      <div class="row gap-8"><button type="submit" class="btn primary">Add what's ticked</button><button type="button" class="btn ghost" id="test-setup-hide">Not now</button></div>
-    </form></section>`;
+  const count = suggestedChecks(found).length;
+  if (!count || state.you?.role === "member") return "";
+  if (testSetupHidden()) return `<p class="muted t-secondary mb-16">Recommended checks are hidden. <button type="button" class="btn small ghost" id="test-setup-show">Show them</button></p>`;
+  return `<section class="card mb-16" id="test-setup"><div class="card-h"><h2>Recommended project checks</h2></div>
+    <div class="card-b stack gap-12"><p class="m-0">Found ${plural(count, "check")} you can add to your project.</p>
+      <div class="row gap-8"><button type="button" class="btn primary" id="test-setup-review">Review checks</button><button type="button" class="btn ghost" id="test-setup-hide">Not now</button></div></div></section>`;
+}
+
+const REQUIREMENT_LABELS = { docker: "Docker" };
+
+function suggestedCheckHtml(c, i) {
+  const needs = (c.requires || []).map((r) => REQUIREMENT_LABELS[r] || r.replace(/^\w+:/, ""));
+  const when = [c.tier === "per-job" ? "After every job" : "Manually", needs.length ? `Requires ${needs.join(", ")}` : "", c.main && c.tests ? plural(c.tests, "test") : ""].filter(Boolean).join(" · ");
+  const about = [c.what, c.description && c.description !== c.title ? `From the project: ${c.description}` : ""].filter(Boolean).map((text) => `<p>${esc(text)}</p>`).join("");
+  // Only the project's own tests start ticked: everything else is the person's choice.
+  return `<div class="setup-check"><input type="checkbox" id="setup-check-${i}" name="check_${i}"${c.main ? " checked" : ""}>
+    <div class="setup-check-main"><div><label for="setup-check-${i}"><strong>${esc(c.title)}</strong></label>${infoPopover(`setup-check-info-${i}`, `About ${c.title}`, about)}</div>
+      <div class="muted t-secondary">${esc(when)}</div>
+      ${c.risky ? `<div class="setup-check-risk t-secondary">Be careful: ${esc(c.warning)}.</div>` : ""}
+      <details class="setup-command"><summary class="muted t-secondary">Technical details</summary><code class="mono t-secondary">${esc(c.command)}</code></details></div></div>`;
+}
+
+// The ids of the checks chosen, or null when nothing was.
+async function chooseChecks(found) {
+  const checks = suggestedChecks(found);
+  const chosen = formDialog("Choose project checks", `<div class="setup-checks">${checks.map(suggestedCheckHtml).join("")}</div>
+    ${(found.notes || []).map((n) => `<p class="muted t-secondary">${esc(n)}</p>`).join("")}
+    <p class="m-0" id="setup-check-count" role="status"></p>`, "Add selected checks");
+  const list = $("#dialog-body .setup-checks");
+  const count = () => {
+    const n = list.querySelectorAll("input:checked").length;
+    $("#setup-check-count").textContent = `${n} selected`;
+    $("#dialog-ok").disabled = !n;
+  };
+  list.addEventListener("change", count);
+  count();
+  const values = await chosen;
+  return values && checks.filter((_, i) => values[`check_${i}`]).map((c) => c.id);
 }
 
 // Extra test commands (`test_commands` in project.json): what each is, what is missing right now, and how it last went.
@@ -15549,11 +15549,10 @@ pages.tests = async (_, query) => {
       $("#next-step")?.addEventListener("click", (e) => { if (e.target.closest("[data-show-suites]")) { e.preventDefault(); toSuites(); } }); // the card can be filled in later
       $("#test-setup-hide")?.addEventListener("click", () => { try { localStorage.setItem(testSetupDismissKey(), "1"); } catch {} route(); });
       $("#test-setup-show")?.addEventListener("click", () => { try { localStorage.removeItem(testSetupDismissKey()); } catch {} route(); });
-      $("#test-setup-form")?.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const accept = [...e.target.querySelectorAll('input[name="accept"]:checked')].map((i) => i.value);
-        if (!accept.length) { toast("Tick what you want to use.", true); return; }
-        try { await api("test-setup/apply", { method: "POST", body: { accept } }); toast("Saved your test setup"); route(); } catch (err) { toast(err.message, true); }
+      $("#test-setup-review")?.addEventListener("click", async () => {
+        const accept = await chooseChecks(testSetup);
+        if (!accept?.length) return;
+        try { await api("test-setup/apply", { method: "POST", body: { accept } }); toast(`Added ${plural(accept.length, "check")}`); route(); } catch (err) { toast(err.message, true); }
       });
       $("#test-suites")?.addEventListener("click", async (e) => {
         const target = e.target.closest("[data-group-mode]");

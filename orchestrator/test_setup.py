@@ -156,7 +156,8 @@ def dotnet_summary(root: Path, projects: list[str]) -> dict[str, Any]:
 
 
 def humanize(stem: str) -> str:
-    return re.sub(r"[-_.]+", " ", stem).strip().capitalize()
+    """`check-assets` and `CheckAssets` as "Check assets"."""
+    return re.sub(r"[-_.]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", stem).strip().capitalize()
 
 
 UNITY_METHOD = re.compile(r"public\s+static\s+void\s+(\w+)\s*\(\s*\)")
@@ -233,7 +234,7 @@ def _unity_candidates(root: Path, configured_text: str, taken: set[str]) -> list
     out = []
     label, what = KINDS["unity"]
     for item in unity_checks(root, configured_text):
-        out.append({"id": _name_for(Path(f"unity-{item['owner']}-{item['method']}.cs"), taken), "title": f"{humanize(item['owner'])}: {humanize(item['method'])}",
+        out.append({"id": _name_for(Path(f"unity-{item['owner']}-{item['method']}.cs"), taken), "title": humanize(item["owner"]) + ("" if item["method"] in ("Run", "RunBatch") else f": {humanize(item['method']).lower()}"),
                     "command": item["command"], "source": item["source"], "tier": "manual", "requires": [], "risky": True,
                     "kind": "unity", "kind_label": label, "what": what, "description": item["description"],
                     "why": f"{item['source']} runs a check in the Unity Editor", "warning": "it runs inside the Unity Editor, which can change project files, and the project must not be open in the editor"})
@@ -272,7 +273,7 @@ def script_candidates(root: Path, configured: set[str]) -> list[dict[str, Any]]:
                     "source": rel.as_posix(), "tier": "manual", "requires": ["docker"] if docker else [], "risky": risky,
                     "kind": kind, "kind_label": label, "what": what, "description": describe(path, text),
                     "why": f"{rel.as_posix()} is named like a test or check" + (" and uses Docker" if docker else ""),
-                    "warning": "it looks like it connects to a server that may already be running" if risky else ""})
+                    "warning": "it looks like it connects to a server that may already be running, and can change its data" if risky else ""})
         if len(out) >= MAX_CANDIDATES:
             break
     return out
