@@ -186,7 +186,7 @@ vm.runInContext(source.slice(source.indexOf('pages.home = async'),source.indexOf
  const home=context.pages.home([],new URLSearchParams());await settle();
  assert.equal(picker.pending().phase,'loading'); // Clone finished, but Home data is still in flight.
  newJobs.resolve({jobs:[]});const loaded=await home;
- assert.equal(loaded.title,'New project');assert.ok(loaded.html.includes('home-project-status'));
+ assert.equal(loaded.title,'New project');assert.ok(loaded.html.includes('home-jobs'));
  assert.equal(picker.pending(),null);
  process.stdout.write('ok');
 })().catch(e=>{console.error(e);process.exitCode=1;});

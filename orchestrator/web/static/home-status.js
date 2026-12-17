@@ -23,7 +23,7 @@
     const hasGroups = Array.isArray(groups) && groups.length > 0;
 
     if (!attention && !pausedCount && !hasGroups) {
-      return `${open("")}${head(`<span class="home-status-side"><span class="muted">No jobs need attention</span>${runningLink}</span>`)}</section>`;
+      return "";
     }
 
     if (hasGroups) {

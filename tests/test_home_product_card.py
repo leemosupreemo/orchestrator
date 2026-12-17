@@ -227,7 +227,7 @@ vm.runInContext(take('pages.home = async','function jobHeaderActions('),context)
         for count in (0, 3):
             with self.subTest(filled=count):
                 html = self.home({"sections": self.sections(count), "updated": None})
-                self.assertLess(html.index('id="home-project-status"'), html.index('id="product-strip"'))
+                self.assertNotIn('id="home-project-status"', html)
                 self.assertLess(html.index('id="product-strip"'), html.index('id="home-jobs"'))
                 self.assertNotIn('<details class="fold">', self.card(html))
         completed_html = self.home({"sections": self.sections(6), "updated": None})

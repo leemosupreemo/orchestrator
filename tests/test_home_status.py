@@ -219,12 +219,9 @@ class HomeStatusRenderTests(unittest.TestCase):
         self.assertIn('state=Unity+license+required&amp;jump=jobs">1 · Unity license required</a>', html)
         self.assertIn('data-status-link="running" href="#/">2 running</a>', html)
 
-    def test_nothing_needing_attention_is_one_quiet_line(self):
-        html = self.render({})
-        self.assertIn('No jobs need attention', html)
-        self.assertNotIn('has-attention', html)
-        self.assertNotIn('card-b', html)
-        self.assertIn('1 running', self.render({'running': 1}))
+    def test_nothing_needing_attention_hides_project_status_card(self):
+        self.assertEqual(self.render({}).strip(), '')
+        self.assertEqual(self.render({'running': 1}).strip(), '')
 
     def test_statuses_are_escaped(self):
         html = self.render({'attention': 1, 'states': [{'label': '<img src=x>', 'count': 1}]})
@@ -360,9 +357,9 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         page = json.loads(result.stdout)
-        self.assertLess(page['html'].index('id="home-project-status"'), page['html'].index('id="product-strip"'))
+        self.assertNotIn('id="home-project-status"', page['html'])
         self.assertNotIn('uncommitted', page['sub'])
-        self.assertIn('No jobs need attention', page['html'])
+        self.assertNotIn('No jobs need attention', page['html'])
         self.assertNotIn('href="#/new?', page['html'])  # no suggestions any more
 
     def test_home_lists_archived_jobs(self):
