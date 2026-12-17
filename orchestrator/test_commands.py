@@ -228,6 +228,14 @@ def mandatory_for(config: Any) -> tuple[list[str], list[str]]:
     return sorted(mandatory_names(commands, getattr(config, "verification_mode", "off"))), errors
 
 
+def repeats(check: ExtraTestCommand, main_command: str, mode: str = "off") -> bool:
+    """Whether the main test command already runs exactly this check, so running it again after the main tests pass would only repeat
+    them. A mandatory check is never a repeat: it has to produce its own result."""
+    from orchestrator import test_stages
+    return (check.tier == "per-job" and check.cwd == "." and not is_mandatory(check, mode)
+            and " ".join(check.command.split()) in test_stages.plain_commands(main_command))
+
+
 def missing_required(commands: list[ExtraTestCommand], results: list[dict[str, Any]], mode: str = "off") -> list[str]:
     """The mandatory per-job checks of `commands` that have no result: a check that was filtered out before it ran
     must fail the job, never pass it by absence."""
@@ -497,9 +505,20 @@ def run_all(commands: list[ExtraTestCommand], root: Path, out_dir: Path, *, tier
         results.append(result)
     if finalize is not None:
         finalize(results)
-    (out_dir / "test_commands.json").write_text(
-        json.dumps([{k: v for k, v in r.items() if k != "output"} for r in results], indent=2), encoding="utf-8")
+    write_results(out_dir, results)
     return results
+
+
+def write_results(out_dir: Path, results: list[dict[str, Any]]) -> None:
+    """`test_commands.json`: what the job's page and the Tests page read. The output stays in each check's own log."""
+    from orchestrator import private_files
+    private_files.write_json(out_dir / "test_commands.json", [{k: v for k, v in r.items() if k != "output"} for r in results])
+
+
+def repeated_result(check: ExtraTestCommand) -> dict[str, Any]:
+    """The result of a check the main tests just ran and passed."""
+    return {"name": check.name, "command": check.command, "tier": check.tier, "required": False, "attempts": 0, "flaky": False, "seconds": 0.0,
+            "status": "passed", "reason": "Ran with the main tests.", "output": ""}
 
 
 def unexplained_skips(counts: dict[str, Any], optional: tuple[str, ...] | list[str]) -> list[str] | bool:
@@ -628,10 +647,12 @@ def view(config: Any, results: dict[str, dict[str, Any]] | None = None, *,
     root = Path(getattr(config, "root", "."))
     check = requirements or (lambda r, p: unmet_requirements(r, p))
     commands, _ = from_config(config)
+    main, mode = getattr(config, "test_command", None) or "", getattr(config, "verification_mode", "off")
     backend = (getattr(config, "backend_test_command", None) or "").strip()
     rows = []
     for c in commands:
-        rows.append({"name": c.name, "command": c.command, "cwd": c.cwd, "timeout": c.timeout, "retries": c.retries,
+        words = re.sub(r"[-_.]+", " ", c.name).strip()
+        rows.append({"name": c.name, "title": words[:1].upper() + words[1:], "in_main": repeats(c, main, mode), "command": c.command, "cwd": c.cwd, "timeout": c.timeout, "retries": c.retries,
                      "tier": c.tier, "requires": list(c.requires), "results": c.results, "parallel_verify": c.parallel_verify, "required": c.required,
                      "optional_skips": list(c.optional_skips),
                      "unmet": check(c.requires, root) if c.requires else [],
@@ -674,6 +695,9 @@ def with_entry(raw: Any, entry: dict[str, Any], original: str | None, root: Path
     """The `test_commands` list with `entry` added, or replacing `original`, and what is wrong with the result."""
     items = [dict(x) for x in raw] if isinstance(raw, list) else []
     index = next((i for i, x in enumerate(items) if original and x.get("name") == original), None)
+    def what(x: dict[str, Any]) -> tuple[str, str]:
+        return " ".join(str(x.get("command") or "").split()), str(x.get("cwd") or ".")
+    twin = next((x for i, x in enumerate(items) if i != index and what(x) == what(entry)), None)
     if index is None:
         items.append(entry)
     else:
@@ -681,7 +705,7 @@ def with_entry(raw: Any, entry: dict[str, Any], original: str | None, root: Path
             if key in items[index] and key not in entry:
                 entry = {**entry, key: items[index][key]}
         items[index] = entry
-    return items, parse(items, root)[1]
+    return items, parse(items, root)[1] + ([f"The check {twin.get('name')} already runs this command."] if twin else [])
 
 
 def without_entry(raw: Any, name: str) -> list[dict[str, Any]]:

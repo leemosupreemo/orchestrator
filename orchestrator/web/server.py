@@ -12823,6 +12823,7 @@ class UIHandler(BaseHTTPRequestHandler):
             data = dict(self._tests(root, refresh=bool(query.get("refresh"))))
             data["suites"] = with_last_runs(root, data.get("suites") or [])  # outside the cache: these change with every run
             data["plans"] = with_plan_last_runs(root, data.get("plans") or [])
+            data["main_last"] = read_json_file(_suite_runs_path(root)).get("all")
             if data.get("commands") or data.get("groups"):
                 from orchestrator import test_commands
                 latest = test_commands.latest_results(runtime_dir(root))

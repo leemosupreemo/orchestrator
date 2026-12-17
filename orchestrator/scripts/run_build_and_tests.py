@@ -446,7 +446,12 @@ def run_extra_test_commands(
         return _required_checks_missing(dropped, out_dir)
     if not any(c.tier == "per-job" for c in commands):
         return True
-    print_phase("testing", subtext="extra test commands")
+    ran = job.get("_test_execution") or {}
+    repeated = [] if ran.get("empty_tests") else [c for c in commands if test_commands.repeats(c, str(ran.get("command") or ""), mode)]
+    commands = [c for c in commands if c not in repeated]
+    print_phase("testing", subtext="automated checks")
+    for check in repeated:
+        print(f"      - {check.name}: already ran with the main tests, so it isn't run again.")
     if mode == "assist":
         from orchestrator import verification_assist
 
@@ -461,6 +466,9 @@ def run_extra_test_commands(
         verification.calibrate(OUTPUT_DIR.parent, job.get("assigned_machine") or "local", commands, results)
     else:
         results = test_commands.run_all(commands, ROOT, out_dir)
+    if repeated:
+        results = [test_commands.repeated_result(check) for check in repeated] + results
+        test_commands.write_results(out_dir, results)
     job["_extra_test_results"] = [{"name": result.get("name"), "status": result.get("status")}
                                    for result in results]
     # Required checks that could not run (and nothing else failed): the environment is at fault, not the code, so the job
@@ -469,7 +477,7 @@ def run_extra_test_commands(
                   for result in results if result.get("status") == "blocked" and result.get("required")]
     job["_verification_blocked"] = cannot_run if cannot_run and not any(
         result.get("status") in ("failed", "timeout") for result in results) else []
-    print("      - Extra test commands:\n" + test_commands.summary(results))
+    print("      - Automated checks:\n" + test_commands.summary(results))
     if dropped := test_commands.missing_required(every_check, results, mode):
         return _required_checks_missing(dropped, out_dir)
     missing_cases = []

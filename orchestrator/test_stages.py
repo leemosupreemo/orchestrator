@@ -63,6 +63,13 @@ def _words(part: str) -> list[str]:
         return []
 
 
+def plain_commands(command: str) -> list[str]:
+    """Each command of a chain that stands on its own: [] when any of them changes the folder, variables or shell for the others."""
+    parts = _chain(command or "") or []
+    words = [_words(part) for part in parts]
+    return [] if not all(words) or any(_is_setup(w) or w[0] in _SHELL_ONLY for w in words) else [" ".join(part.split()) for part in parts]
+
+
 def _is_setup(words: list[str]) -> bool:
     return words[0] in _SETUP or all(_ASSIGNMENT.match(word) for word in words)
 

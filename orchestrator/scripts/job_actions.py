@@ -810,6 +810,7 @@ def test_inventory() -> dict[str, Any]:
         "coverage": cov,
         "frameworks": frameworks_inventory(),
         "commands": _extra_test_commands(PROJECT_CONFIG),
+        "main_command": PROJECT_CONFIG.test_command or "",
     }
 
 

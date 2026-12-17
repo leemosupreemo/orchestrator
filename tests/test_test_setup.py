@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -291,7 +292,7 @@ class EndpointTests(ServerTestCase):
 
 
 class RecommendedChecksPageTests(unittest.TestCase):
-    """The Tests page: a short card, then a dialog with every check, what it needs and what it could do."""
+    """The Tests page's Automated checks: the main tests, the checks set up, and a dialog to add the ones found in the project."""
     FOUND = {"test_command": {"id": "test_command", "command": "dotnet test a", "framework": "xUnit", "tests": 12, "what": "Automated tests."},
              "commands": [{"id": "check-a", "title": "Check assets", "command": "python3 tools/check-a.py", "tier": "manual", "requires": [], "risky": False, "what": "Looks for mistakes."},
                           {"id": "live", "title": "Test live server", "command": "python3 tools/live.py", "tier": "manual", "requires": ["docker", "command:node"],
@@ -300,7 +301,7 @@ class RecommendedChecksPageTests(unittest.TestCase):
     def page(self, expression, role="owner"):
         app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text()
         start = app.index("// The checks Orchestrator found in the project")
-        source = app[start:app.index("// Extra test commands (`test_commands`", start)]
+        source = app[start:app.index("// One suite: its name, size", start)]
         script = f"""const esc=v=>String(v??''),plural=(n,w)=>n+' '+w+(n===1?'':'s'),state={{you:{{role:'{role}'}}}},localStorage={{getItem:()=>null}};
             const infoPopover=(i,l,h)=>'<i>'+h+'</i>'; const found={json.dumps(self.FOUND)};
             const ok={{}},count={{}},boxes=[true,false,false]; let onChange,finish;
@@ -309,15 +310,32 @@ class RecommendedChecksPageTests(unittest.TestCase):
             {source}; (async()=>console.log(JSON.stringify(await ({expression}))))()"""
         return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
 
-    def test_the_card_only_says_how_many_there_are(self):
-        card = self.page("testSetupHtml(found)")
-        self.assertIn("Found 3 checks you can add to your project.", card)
-        for absent in ("<details", "<form", "dotnet"):
-            self.assertNotIn(absent, card)
+    CHECKS = """{main_command:'dotnet test a',main_last:null,commands:[{name:'protocol-tests',title:'Protocol tests',tier:'per-job',command:'dotnet test a',in_main:true,editable:true},
+        {name:'server',title:'Server',tier:'manual',command:'python3 s.py',unmet:['Docker is not running'],editable:true}]}"""
 
-    def test_it_goes_away_when_nothing_is_left_to_add_and_for_members(self):
-        self.assertEqual(self.page("testSetupHtml({test_command:null,commands:[],notes:['x']})"), "")
-        self.assertEqual(self.page("testSetupHtml(found)", role="member"), "")
+    def section(self, data, found="found", role="owner"):
+        return self.page(f"(()=>{{globalThis.act=(a,p)=>`data-act=\"${{a}}\"`;globalThis.suiteLastRun=()=>'Not run yet';globalThis.ago=()=>'now';globalThis.moreMenu=(i)=>'<menu>'+i.map(x=>x[0])+'</menu>';return automatedChecksHtml({data},{found})}})()", role)
+
+    def test_one_section_has_the_main_tests_the_checks_and_how_many_more_there_are(self):
+        html = self.section(self.CHECKS)
+        self.assertLess(html.index("Main tests"), html.index("Protocol tests"))
+        self.assertIn("as part of the main tests (not run twice)", html)
+        self.assertIn("3 additional checks available", html)
+        visible = re.sub(r"<details.*?</details>", "", html, flags=re.S)
+        self.assertNotIn("dotnet", visible)
+        self.assertIn("Edit,-,Remove", visible)
+
+    def test_requirements_are_only_offered_for_a_blocked_check_in_place_of_run(self):
+        html = self.section(self.CHECKS)
+        self.assertEqual(html.count("Check requirements"), 1)
+        self.assertEqual(html.count(">Run<"), 2)
+
+    def test_the_recommendation_goes_away_when_nothing_is_left_to_add_and_for_members(self):
+        self.assertNotIn("available", self.section(self.CHECKS, "{test_command:null,commands:[],notes:['x']}"))
+        member = self.section(self.CHECKS, role="member")
+        for absent in ("available", "Add check", "<menu>"):
+            self.assertNotIn(absent, member)
+        self.assertIn("No checks yet", self.section("{}", "null"))
 
     def test_every_check_is_shown_with_when_it_runs_what_it_needs_and_what_it_could_do(self):
         tests, assets, live = self.page("suggestedChecks(found).map(suggestedCheckHtml)")

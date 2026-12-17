@@ -5864,8 +5864,9 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 #delivery-target-form [hidden] { display: none !important; }
 /* Extra test commands: side-by-side numeric fields in the editor. */
 #dialog-body .row > .field.grow { flex: 1 1 0; }
-#extra-commands .item .title .pill { margin-left: var(--space-1); }
+#automated-checks .item .title .pill { margin-left: var(--space-1); }
 
+#automated-checks .list + .checks-available { border-top: 1px solid var(--divider); }
 /* Recommended checks: one tick-box row each in the dialog. */
 .setup-check { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) 0; }
 .setup-check + .setup-check { border-top: 1px solid var(--divider); }

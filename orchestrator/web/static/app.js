@@ -15174,22 +15174,10 @@ function componentCoverageHtml(data) {
     <div class="card-b stack gap-16">${rows}</div></section>`;
 }
 
-// The checks Orchestrator found in the project that aren't set up yet: a short card, and a dialog to choose from them.
-const testSetupDismissKey = () => `orch.testSetupHidden:${state.project?.root || ""}`;
-const testSetupHidden = () => { try { return localStorage.getItem(testSetupDismissKey()) === "1"; } catch { return false; } };
-
+// The checks Orchestrator found in the project that aren't set up yet, and the dialog to choose from them.
 function suggestedChecks(found) {
   const main = found?.test_command;
   return [...(main ? [{ ...main, title: "Your project's automated tests", tier: "per-job", main: true }] : []), ...(found?.commands || [])];
-}
-
-function testSetupHtml(found) {
-  const count = suggestedChecks(found).length;
-  if (!count || state.you?.role === "member") return "";
-  if (testSetupHidden()) return `<p class="muted t-secondary mb-16">Recommended checks are hidden. <button type="button" class="btn small ghost" id="test-setup-show">Show them</button></p>`;
-  return `<section class="card mb-16" id="test-setup"><div class="card-h"><h2>Recommended project checks</h2></div>
-    <div class="card-b stack gap-12"><p class="m-0">Found ${plural(count, "check")} you can add to your project.</p>
-      <div class="row gap-8"><button type="button" class="btn primary" id="test-setup-review">Review checks</button><button type="button" class="btn ghost" id="test-setup-hide">Not now</button></div></div></section>`;
 }
 
 const REQUIREMENT_LABELS = { docker: "Docker" };
@@ -15224,56 +15212,70 @@ async function chooseChecks(found) {
   return values && checks.filter((_, i) => values[`check_${i}`]).map((c) => c.id);
 }
 
-// Extra test commands (`test_commands` in project.json): what each is, what is missing right now, and how it last went.
-const TEST_COMMAND_TIERS = { "per-job": "Every job", nightly: "Nightly", manual: "By hand" };
+// The project's automated checks: its main tests, then the ones that follow them (`test_commands` in project.json).
+const CHECK_TIERS = { "per-job": "After every job", nightly: "Nightly", manual: "Manually" };
 
 function testCommandStatus(c) {
   const last = c.last;
   const counts = last?.tests ? `${plural(last.tests.total_run, "test")}${last.tests.failed_count ? `, ${last.tests.failed_count} failed` : ""}` : "";
   const when = last?.at ? ago(last.at) : "";
   if (c.unmet?.length) return { tone: "warn", label: "Blocked", detail: c.unmet.join("; ") };
-  if (!last) return { tone: "", label: "Not run yet", detail: c.tier === "per-job" ? "Runs after the main tests pass on each job." : "Run it by hand when you need it." };
+  if (!last) return { tone: "", label: "Not run yet", detail: "" };
   const detail = [counts, last.status === "timeout" ? last.reason : last.seconds != null ? `${last.seconds}s` : "", when, last.flaky ? "passed only on a retry" : ""].filter(Boolean).join(" · ");
   if (last.status === "passed") return { tone: "ok", label: last.flaky ? "Flaky" : "Passed", detail };
   if (last.status === "blocked") return { tone: "warn", label: "Blocked", detail: last.reason || detail };
   return { tone: "bad", label: last.status === "timeout" ? "Timed out" : "Failed", detail };
 }
 
-function extraCommandsHtml(commands) {
-  const owner = state.you?.role !== "member";
+function automatedChecksHtml(data, found) {
+  const owner = state.you?.role !== "member", commands = data.commands || [], more = owner ? suggestedChecks(found).length : 0;
+  const details = (command) => `<details class="setup-command"><summary class="muted t-secondary">Technical details</summary><code class="mono t-secondary">${esc(command)}</code></details>`;
+  const main = data.main_command ? `<div class="item" id="main-tests"><div class="main-col">
+        <div class="title">Main tests</div>
+        <div class="muted t-secondary">${CHECK_TIERS["per-job"]}, before the other checks</div>
+        <div class="muted t-secondary">${suiteLastRun(data.main_last && { ...data.main_last, all: false })}</div>${details(data.main_command)}</div>
+      <div class="side"><button type="button" class="btn small" ${act("test")}>Run</button></div></div>` : "";
   const rows = commands.map((c) => {
-    const status = testCommandStatus(c);
+    const status = testCommandStatus(c), title = c.title || c.name, blocked = c.unmet?.length;
     return `<div class="item" data-command="${esc(c.name)}"><div class="main-col">
-        <div class="title">${esc(c.name)} <span class="pill">${esc(TEST_COMMAND_TIERS[c.tier] || c.tier)}</span> <span class="pill ${status.tone}">${esc(status.label)}</span></div>
-        <div class="muted mono t-secondary">${esc(c.command)}</div>
-        <div class="muted t-secondary">${esc(status.detail)}</div></div>
+        <div class="title">${esc(title)} <span class="pill ${status.tone}">${esc(status.label)}</span></div>
+        <div class="muted t-secondary">${esc(CHECK_TIERS[c.tier] || c.tier)}${c.in_main ? ", as part of the main tests (not run twice)" : ""}</div>
+        ${status.detail ? `<div class="muted t-secondary">${esc(status.detail)}</div>` : ""}${details(c.command)}</div>
       <div class="side">
-        <button type="button" class="btn small" ${act("test_command", { name: c.name })} ${c.unmet?.length ? 'disabled title="Fix what is missing, then choose Check again."' : ""}>Run</button>
-        ${owner && c.editable ? `<button type="button" class="btn small ghost" data-command-edit="${esc(c.name)}">Edit</button>` : ""}</div></div>`;
+        ${blocked ? `<button type="button" class="btn small" data-checks-recheck title="Look again for what this check needs">Check requirements</button>`
+          : `<button type="button" class="btn small" ${act("test_command", { name: c.name })}>Run</button>`}
+        ${owner && c.editable ? moreMenu([["Edit", `data-command-edit="${esc(c.name)}"`], "---", ["Remove", `data-command-remove="${esc(c.name)}"`, "", "danger"]], { icon: true, ariaLabel: `More for ${title}` }) : ""}</div></div>`;
   }).join("");
-  return `<section class="card" id="extra-commands"><div class="card-h"><h2>Extra test commands <span class="count">${commands.length}</span></h2>
-      <div class="row gap-8"><button type="button" class="btn small ghost" id="commands-recheck" title="Look again at Docker, files and tools these need">Check again</button>
-      ${owner ? `<button type="button" class="btn small ghost" id="command-add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add command</button>` : ""}</div></div>
-    ${commands.length ? `<div class="list">${rows}</div>`
-      : `<div class="card-b stack"><p class="muted">Optional extra checks to run after main tests or on demand.</p></div>`}</section>`;
+  return `<section class="card" id="automated-checks"><div class="card-h"><h2>Automated checks</h2>
+      ${owner ? `<button type="button" class="btn small" id="command-add">Add check</button>` : ""}</div>
+    ${main || rows ? `<div class="list">${main}${rows}</div>` : more ? "" : `<div class="card-b"><p class="muted m-0">No checks yet.</p></div>`}
+    ${more ? `<div class="card-b row gap-8 align-center checks-available"><span>${more} ${main || rows ? "additional " : ""}check${more === 1 ? "" : "s"} available</span><button type="button" class="btn small" id="test-setup-review">Review</button></div>` : ""}</section>`;
 }
 
 async function editTestCommand(existing) {
   const c = existing || { name: "", command: "", tier: "per-job", timeout: 1800, retries: 0, cwd: ".", requires: [], results: "" };
-  const values = await formDialog(existing ? `Edit ${c.name}` : "Add test command", `
-    <label class="field"><span>Name</span><input type="text" name="name" value="${esc(c.name)}" placeholder="server" required pattern="[A-Za-z0-9][A-Za-z0-9._-]*"></label>
+  const title = c.title || c.name;
+  const answer = formDialog(existing ? `Edit ${title}` : "Add check", `
+    <label class="field"><span>Name</span><input type="text" name="name" value="${esc(title)}" placeholder="Server tests" required maxlength="60"></label>
+    <label class="field"><span>When to run</span><select name="tier">${Object.entries(CHECK_TIERS).map(([k, v]) => `<option value="${k}"${k === c.tier ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
     <label class="field"><span>Command</span><input type="text" name="command" class="mono" value="${esc(c.command)}" placeholder="python3 tools/test-server.py" required></label>
-    <label class="field"><span>When to run</span><select name="tier">${Object.entries(TEST_COMMAND_TIERS).map(([k, v]) => `<option value="${k}"${k === c.tier ? " selected" : ""}>${esc(v)}${k === "per-job" ? " (after the main tests pass)" : k === "manual" ? " (Run button or orchestrator run-tests)" : ""}</option>`).join("")}</select></label>
+    <details class="advanced"><summary>Advanced</summary><div class="stack gap-12">
     <div class="row gap-12"><label class="field grow"><span>Time limit (seconds)</span><input type="number" name="timeout" min="1" value="${esc(c.timeout)}"></label>
       <label class="field grow"><span>Retries</span><input type="number" name="retries" min="0" max="5" value="${esc(c.retries)}"></label></div>
     <label class="field"><span>Needs <span class="muted">(one per line)</span></span><textarea name="requires" rows="3" placeholder="docker&#10;container:my-server&#10;path:.local/data&#10;env:API_TOKEN&#10;command:dotnet">${esc((c.requires || []).join("\n"))}</textarea>
-      <small class="muted">If something is missing the command shows as blocked and the job carries on.</small></label>
+      <small class="muted">If something is missing the check shows as blocked and the job carries on.</small></label>
     <label class="field"><span>Folder <span class="muted">(inside the project)</span></span><input type="text" name="cwd" value="${esc(c.cwd || ".")}"></label>
     <label class="field"><span>Results file <span class="muted">(optional, TRX or JUnit XML, or a pattern like TestResults/*.trx)</span></span><input type="text" name="results" value="${esc(c.results || "")}"></label>
     <label class="check"><input type="checkbox" name="parallel_verify"${c.parallel_verify ? " checked" : ""}><span><strong>Can run on another computer</strong><br><span class="muted">It runs from a clean copy of the code and needs nothing but its own requirements, so a helper can run it alongside the others (every job, two to eight of these next to each other).</span></span></label>
-    ${existing ? `<div><button type="button" class="btn small danger" id="command-remove">Remove this command</button></div>` : ""}
-  `, existing ? "Save" : "Add");
-  return values;
+    </div></details>
+  `, existing ? "Save" : "Add check");
+  // A value that isn't allowed under Advanced has to be visible for the browser to point at it.
+  $("#dialog-body").querySelector("details.advanced").addEventListener("invalid", (e) => { e.currentTarget.open = true; }, true);
+  const values = await answer;
+  if (!values) return null;
+  // Kept by a short name jobs and the command line use; an unchanged title keeps the one it has.
+  const name = values.name.trim() === title ? c.name : values.name.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+|-+$/g, "");
+  return { ...values, name };
 }
 
 // One suite: its name, size, last run and Run button, and (when known) the names of its tests.
@@ -15466,8 +15468,7 @@ pages.tests = async (_, query) => {
           <div class="side"><button type="button" class="btn small ghost icon-only" ${act("test_plan", { name })} aria-label="Run ${esc(name)}" title="Run ${esc(name)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg></button></div></div>`;
       }).join("")}</div></section>` : ""}
       ${componentCoverageHtml(data)}
-      ${testSetupHtml(testSetup)}
-      ${extraCommandsHtml(data.commands || [])}
+      ${automatedChecksHtml(data, testSetup)}
       <section class="card" id="test-suites"><div class="card-h"><h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>
         <form id="suite-filter" class="row"><input type="search" name="q" value="${esc(query.get("q") || "")}" placeholder="Filter" aria-label="Filter suites"></form></div>
         ${data.groups?.length && suites.length ? frameworkGroupsHtml(data.groups, suites, { filtering: Boolean(filter) }) : suiteGroupsHtml(suites, { open: Boolean(filter) })}</section>
@@ -15547,8 +15548,6 @@ pages.tests = async (_, query) => {
       const toSuites = () => $("#test-suites")?.scrollIntoView({ block: "start" });
       if (query.get("show") === "suites") toSuites();
       $("#next-step")?.addEventListener("click", (e) => { if (e.target.closest("[data-show-suites]")) { e.preventDefault(); toSuites(); } }); // the card can be filled in later
-      $("#test-setup-hide")?.addEventListener("click", () => { try { localStorage.setItem(testSetupDismissKey(), "1"); } catch {} route(); });
-      $("#test-setup-show")?.addEventListener("click", () => { try { localStorage.removeItem(testSetupDismissKey()); } catch {} route(); });
       $("#test-setup-review")?.addEventListener("click", async () => {
         const accept = await chooseChecks(testSetup);
         if (!accept?.length) return;
@@ -15606,22 +15605,23 @@ pages.tests = async (_, query) => {
         const values = await editTestCommand(null);
         if (values) await saveCommand(values, `Added ${values.name}`);
       });
-      $("#commands-recheck")?.addEventListener("click", async (e) => {
-        e.target.disabled = true;
-        try { await api("tests?refresh=1"); route(); } catch (err) { toast(err.message, true); e.target.disabled = false; }
-      });
-      $("#extra-commands")?.addEventListener("click", async (e) => {
-        const name = e.target.closest("[data-command-edit]")?.dataset.commandEdit;
-        if (!name) return;
-        const existing = commands.find((c) => c.name === name);
-        const dlg = $("#dialog");
-        let removing = false;
-        const onRemove = (ev) => { if (ev.target.closest("#command-remove")) { removing = true; dlg.returnValue = "ok"; dlg.close(); } };
-        dlg.addEventListener("click", onRemove);
+      $("#automated-checks")?.addEventListener("click", async (e) => {
+        const recheck = e.target.closest("[data-checks-recheck]");
+        if (recheck) {
+          recheck.disabled = true;
+          try { await api("tests?refresh=1"); route(); } catch (err) { toast(err.message, true); recheck.disabled = false; }
+          return;
+        }
+        const { commandEdit, commandRemove } = e.target.closest("[data-command-edit], [data-command-remove]")?.dataset || {};
+        const existing = commands.find((c) => c.name === (commandEdit || commandRemove));
+        if (!existing) return;
+        const title = existing.title || existing.name;
+        if (commandRemove) {
+          if (await formDialog(`Remove ${title}?`, "<p>It stops running with your jobs. The tests themselves stay in your project.</p>", "Remove", { danger: true, compact: true })) await saveCommand({ remove: commandRemove }, `Removed ${title}`);
+          return;
+        }
         const values = await editTestCommand(existing);
-        dlg.removeEventListener("click", onRemove);
-        if (removing) return saveCommand({ remove: name }, `Removed ${name}`);
-        if (values) await saveCommand({ ...values, original: name }, `Saved ${name}`);
+        if (values) await saveCommand({ ...values, original: commandEdit }, `Saved ${title}`);
       });
       $("#suite-filter").addEventListener("submit", (e) => {
         e.preventDefault();

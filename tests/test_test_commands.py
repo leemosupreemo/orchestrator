@@ -367,5 +367,42 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((self.out / "j" / "test_backend.log").read_text().strip(), "backend ok")
 
 
+class RepeatedCheckTests(unittest.TestCase):
+    """A check the main test command already runs isn't run a second time."""
+    MAIN = "dotnet test a --nologo && dotnet  test b --nologo"
+
+    def check(self, **more):
+        return tc.ExtraTestCommand(**{"name": "a", "command": "dotnet test a --nologo", **more})
+
+    def test_only_the_exact_command_in_the_same_place_is_a_repeat(self):
+        self.assertTrue(tc.repeats(self.check(), self.MAIN))
+        self.assertTrue(tc.repeats(self.check(command="dotnet test b --nologo"), self.MAIN))
+        for other in (self.check(command="dotnet test a"), self.check(cwd="sub"), self.check(tier="manual"), self.check(required=True)):
+            self.assertFalse(tc.repeats(other, self.MAIN), other)
+        self.assertFalse(tc.repeats(self.check(parallel_verify=True), self.MAIN, "assist"))  # mandatory there
+        for main in ("", "cd x && dotnet test a --nologo", "dotnet test a --nologo || true", "X=1 && dotnet test a --nologo"):
+            self.assertFalse(tc.repeats(self.check(), main), main)
+
+    def test_the_same_command_cannot_be_added_twice(self):
+        items = [{"name": "one", "command": "pytest a"}]
+        self.assertIn("one already runs this", tc.with_entry(items, {"name": "two", "command": "pytest  a"}, None, Path("."))[1][0])
+        self.assertEqual(tc.with_entry(items, {"name": "one", "command": "pytest a", "retries": 1}, "one", Path("."))[1], [])
+        self.assertEqual(tc.with_entry(items, {"name": "two", "command": "pytest a", "cwd": "tests"}, None, Path("."))[0][1]["name"], "two")
+
+    def test_a_job_does_not_run_it_again_but_records_that_it_passed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            config = SimpleNamespace(root=root, runtime_dir=root / ".orchestrator", verification_mode="observe", test_command="echo a && echo b", backend_test_command=None,
+                                     test_commands=[{"name": "same", "command": "echo a", "parallel_verify": True}, {"name": "other", "command": "echo c", "parallel_verify": True}])
+            with patch.object(runner, "PROJECT_CONFIG", config), patch.object(runner, "ROOT", root), patch.object(runner, "OUTPUT_DIR", root / "out"):
+                for ran, expected in (({"command": "echo a && echo b"}, {"same": 0, "other": 1}), ({"command": "echo b"}, {"same": 1, "other": 1}),
+                                      ({"command": "echo a", "empty_tests": True}, {"same": 1, "other": 1})):
+                    with self.subTest(ran):
+                        self.assertTrue(runner.run_extra_test_commands({"job_id": "j", "_test_execution": ran}))
+                        rows = json.loads((root / "out" / "j" / "test_commands.json").read_text())
+                        self.assertEqual({r["name"]: r["attempts"] for r in rows}, expected)
+                        self.assertEqual({r["status"] for r in rows}, {"passed"})
+
+
 if __name__ == "__main__":
     unittest.main()
