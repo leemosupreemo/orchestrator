@@ -14961,8 +14961,7 @@ function epicsSection(initial, { onPrdChanged }) {
   return {
     data: () => ov,
     set: (data) => { ov = data; },
-    html: () => `<div class="page-part" id="sec-epics"><h2>Epics ${infoTip("An epic is a big piece of work, like a whole feature or goal, that's too large for one job. It's split into smaller jobs that together deliver it.")}</h2>
-      <p class="muted">Your product broken into epics. Approved ones become jobs marked Epic, waiting until you plan them.</p></div>
+    html: () => `<div class="page-part" id="sec-epics"><h2>Epics ${infoTip("An epic is a big piece of work, like a whole feature or goal, that's too large for one job. It's split into smaller jobs that together deliver it.")}</h2></div>
       <div id="epics-body">${body()}</div>`,
     breakDown,
     // Listens on the view, so it keeps working when the Product page redraws around it.
