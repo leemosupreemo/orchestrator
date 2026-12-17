@@ -467,10 +467,19 @@ def assess_project_mismatch(root: Path | None, text: str) -> dict[str, Any] | No
         str(cfg.get("build_command") or ""),
         str(prod.get("summary") or prod.get("pitch") or ""),
     ])
-    domain_words = {w for w in re.findall(r"[a-z0-9]{3,}", domain_text.lower())
-                    if w not in {"the", "and", "for", "with", "app", "web", "game", "project", "mobile", "core"}}
+    domain_words = {
+        w for w in re.findall(r"[a-z0-9]{3,}", domain_text.lower())
+        if w not in {
+            "the", "and", "for", "with", "app", "web", "game", "project", "mobile",
+            "core", "build", "create", "new", "make", "standalone", "browser",
+            "batchmode", "quit", "test", "tests",
+        }
+    }
     req_words = set(re.findall(r"[a-z0-9]{3,}", raw.lower()))
-    if domain_words & req_words:
+    overlap = domain_words & req_words
+    if len(overlap) >= 2:
+        return None
+    if len(overlap) == 1 and any(w in overlap for w in {"unity", "unreal", "godot", "swift", "xcode", "ios", "android", "daoc", "camelot"}):
         return None
     return {
         "mismatch": True,

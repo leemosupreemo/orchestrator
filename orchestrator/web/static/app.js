@@ -10363,12 +10363,17 @@ pages.new = async (_, query) => {
   }
   st.overrides = st.overrides || { deliverable: "auto", designDirection: "match", branch: "", workflow: "" };
   st.mismatchConfirmed = false;
-  const saveDraft = () => {
+  // Forward declaration so askSuggestions (outer scope) can update the mismatch banner immediately.
+  let renderMismatchBanner = () => {};
+  const saveDraft = (overrideTarget = null) => {
+    const targetRoot = overrideTarget?.root ?? (state.project?.root || "");
+    const targetName = overrideTarget?.name ?? (state.project?.name || "");
+    const targetKey = `orchestrator_new_job_draft:${targetRoot}`;
     const payload = { v: st.v, type: st.type, overrides: st.overrides, added: [...st.added], at: Date.now() };
-    try { localStorage.setItem(draftKey, JSON.stringify(payload)); } catch { /* storage full or off */ }
+    try { localStorage.setItem(targetKey, JSON.stringify(payload)); } catch { /* storage full or off */ }
     cc?.savePendingDraft?.({
       ...(pendingCreateDraft || {}),
-      intent: { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "", originalRequest: st.v.summary || "" },
+      intent: { mode: "active", targetProjectRoot: targetRoot, targetProjectName: targetName, originalRequest: st.v.summary || "" },
       v: st.v,
       type: st.type,
       overrides: st.overrides,
@@ -10508,7 +10513,7 @@ pages.new = async (_, query) => {
       }
       if (seq !== suggestSeq) return;
       st.suggest = out; showSuggestions(); renderNudge();
-      if (typeof renderMismatchBanner === "function") renderMismatchBanner();
+      renderMismatchBanner();
     }, 400);
   };
 
@@ -10681,7 +10686,7 @@ pages.new = async (_, query) => {
       chips.push({ key: "deliverable", label: labels[st.overrides.deliverable] || st.overrides.deliverable });
     }
     if (st.overrides?.designDirection === "custom") chips.push({ key: "designDirection", label: "Custom design" });
-    if (st.overrides?.workflow) chips.push({ key: "workflow", label: st.overrides.workflow });
+    if (st.v?.workflow) chips.push({ key: "workflow", label: st.v.workflow });
     if (st.overrides?.branch) chips.push({ key: "branch", label: `Branch: ${st.overrides.branch}` });
     return chips;
   };
@@ -10775,7 +10780,7 @@ pages.new = async (_, query) => {
         const wrap = $("#nj-override-chips-wrap");
         if (wrap && cc?.renderOverrideChips) wrap.innerHTML = cc.renderOverrideChips(computeOverrideChips());
       };
-      const renderMismatchBanner = () => {
+      renderMismatchBanner = () => {
         const box = $("#nj-mismatch");
         if (!box) return;
         const m = st.suggest?.mismatch;
@@ -10813,7 +10818,7 @@ pages.new = async (_, query) => {
           else if (k === "deliverable") { st.overrides.deliverable = "auto"; if ($("#nj-deliverable")) $("#nj-deliverable").value = "auto"; if (form()?.elements.no_dispatch) form().elements.no_dispatch.checked = false; }
           else if (k === "designDirection") { st.overrides.designDirection = "match"; if ($("#nj-design-direction")) $("#nj-design-direction").value = "match"; }
           else if (k === "branch") { st.overrides.branch = ""; if ($("#nj-branch")) $("#nj-branch").value = ""; }
-          else if (k === "workflow") { st.overrides.workflow = ""; }
+          else if (k === "workflow") { st.v.workflow = ""; if (form()?.elements.workflow) form().elements.workflow.value = ""; }
           syncOverrideChips(); saveDraft();
           return;
         }
@@ -10842,9 +10847,14 @@ pages.new = async (_, query) => {
       });
       $("#nj-project-switch")?.addEventListener("change", async (e) => {
         capture();
-        saveDraft();
+        const destRoot = e.target.value;
+        const destProj = knownProjects.find((p) => p.root === destRoot) || { root: destRoot, name: "" };
+        // Drop project-specific references/logs when transferring draft to another project.
+        st.logs.clear();
+        st.uploads = (st.uploads || []).filter((u) => !["project", "reference"].includes(u.source));
+        saveDraft({ root: destRoot, name: destProj.name || "" });
         try {
-          await switchProject(e.target.value);
+          await switchProject(destRoot);
           route();
         } catch (err) { toast(err.message, true); }
       });
@@ -11112,7 +11122,18 @@ pages.new = async (_, query) => {
         const of = (...sources) => mine().filter((u) => sources.includes(u.source));
         const f = new FormData(form());
         const v = st.v;
-        const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current", no_dispatch: f.has("no_dispatch"), yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
+        if (st.suggest?.mismatch && !st.mismatchConfirmed) {
+          renderMismatchBanner();
+          $("#nj-mismatch")?.scrollIntoView({ block: "center", behavior: "smooth" });
+          toast(`Confirm whether to start a new project or keep this in ${state.project?.name || "this project"}.`, "warning");
+          return;
+        }
+        const deliverable = st.overrides?.deliverable || "auto";
+        const designDirection = st.overrides?.designDirection || "match";
+        const branch = st.overrides?.branch || "";
+        const params = { type: st.type, summary: v.summary, branch_mode: f.get("branch_mode") || "current",
+          deliverable, design_direction: designDirection, ...(branch ? { branch } : {}),
+          no_dispatch: f.has("no_dispatch") || deliverable === "plan_only", yolo: f.has("yolo"), free: f.has("free") || projectFreeOnly,
           feature: f.get("feature") || "", links: of("app").map((u) => ({ provider: u.link.provider, ref: u.link.ref })), files: of("upload", undefined).map((u) => u.path),
           project_files: of("project").map((u) => u.path), project_references: of("reference").map((u) => u.path), local: of("local").map(({ path, computer, folder }) => ({ path, computer, folder })), urls: of("link").map((u) => u.path),
           reference_notes: Object.fromEntries(mine().filter((u) => u.note).map((u) => [u.path, u.note])) };
@@ -18967,11 +18988,12 @@ pages["new-project"] = async (_, query) => {
     const projectQs = data.questions.filter((q) => q.section === "project");
     const prdQs = data.questions.filter((q) => q.section !== "project");
     const pitchVal = draft.answers.pitch || "";
-    const advancedHtml = `<details class="advanced" id="np-advanced"><summary>Advanced</summary>
+    const advancedHtml = `<div id="np-context-panel" hidden>${npDesignPicker()}</div>
+      <details class="advanced" id="np-advanced"><summary>Advanced</summary>
         <div class="stack">
           ${projectQs.filter((q) => q.key !== "pitch").map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}
           <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
-            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "") + (q.key === "look" ? npDesignPicker() : "")).join("")}</fieldset>
+            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}</fieldset>
         </div>
       </details>
       <div class="row gap-8 wrap align-center">
@@ -19006,7 +19028,11 @@ pages["new-project"] = async (_, query) => {
         };
         syncGo();
         box?.addEventListener("input", syncGo);
-        $("#np-add-context")?.addEventListener("click", () => { const adv = $("#np-advanced"); if (adv) adv.open = true; });
+        $("#np-add-context")?.addEventListener("click", () => {
+          const panel = $("#np-context-panel");
+          if (panel) panel.hidden = false;
+          $("#np-design-file")?.click();
+        });
         go?.addEventListener("click", () => $("#np-describe")?.requestSubmit());
         // "Not sure" and a platform contradict each other: picking one clears the other.
         $("#np-describe").addEventListener("change", (e) => {

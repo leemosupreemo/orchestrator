@@ -6915,7 +6915,7 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     branch_mode = _choice(params, "branch_mode", BRANCH_MODES)
     if branch_mode:
         argv += ["--branch-mode", branch_mode]
-    if params.get("no_dispatch"):
+    if params.get("no_dispatch") or params.get("deliverable") == "plan_only":
         argv.append("--no-dispatch")
     if params.get("yolo"):
         argv.append("--yolo")
@@ -6926,6 +6926,16 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     # Recorded on the job once it exists (_watch_for_created_job): its link to the job it was started from, and New job's
     # measures of how making it went (intake gap 19).
     fields: dict[str, Any] = {}
+    if deliverable := _choice(params, "deliverable", {"auto", "plan_only", "prototype", "production"}):
+        if deliverable != "auto":
+            fields["deliverable"] = deliverable
+    if design_dir := _choice(params, "design_direction", {"match", "custom"}):
+        if design_dir != "match":
+            fields["design_direction"] = design_dir
+    if raw_branch := str(params.get("branch") or "").strip():
+        if re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", raw_branch) and ".." not in raw_branch:
+            fields["base_branch"] = raw_branch
+            fields["branch_override"] = raw_branch
     if relation := relation_param(root, params.get("relation")):
         fields[relation["kind"]] = relation["job"]
     if measures := intake_mod.clean_measures(params.get("measures")):
@@ -9080,7 +9090,7 @@ ACTIONS: dict[str, Action] = {
     "check_config": Action("Config check", lambda p, r: orchestrator_argv("check-config")),
     "wizard": Action("Setup wizard", lambda p, r: orchestrator_argv("wizard")),
     "worker_check": Action("Worker check", lambda p, r: orchestrator_argv("worker-check")),
-    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures", "workflow", "idempotency_key"]),
+    "new_job": Action("New job", build_new_job, fields=["type", "title", "summary", "spec", "repro", "expected", "vibe", "subsystems", "test_cases", "branch_mode", "branch", "deliverable", "design_direction", "no_dispatch", "yolo", "free", "links", "feature", "epic", "logs", "files", "project_files", "urls", "tag", "is_orchestrator_improvement", "intake", "relation", "measures", "workflow", "idempotency_key"]),
     "fix": Action("Fix", build_fix, fields=["feedback", "job"]),
     "plan_epic": Action("Plan epic", build_plan_epic, fields=["job", "epic"]),
     "final_check": Action("Final verification", lambda p, r: orchestrator_argv("script", "final_check.py", _any_job_path(p, r)),

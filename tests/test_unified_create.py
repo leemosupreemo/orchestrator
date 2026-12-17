@@ -84,5 +84,44 @@ def test_project_mismatch_detection_flags_unrelated_snake_and_allows_related_wor
     assert mismatch["mismatch"] is True
     assert "DAoC Mobile" in mismatch["reason"]
 
+    # Incidental single word ("mobile" or "game") must not suppress mismatch
+    mobile_snake = intake.assess_project_mismatch(tmp_path, "Build a standalone mobile Snake game")
+    assert mobile_snake is not None and mobile_snake["mismatch"] is True
+
     assert intake.assess_project_mismatch(tmp_path, "Fix DAoC Mobile login screen") is None
     assert intake.assess_project_mismatch(tmp_path, "Update CamelotHills texture shader in Unity") is None
+
+
+def test_build_new_job_records_deliverable_design_direction_and_branch(tmp_path: Path) -> None:
+    from orchestrator.web import server as ui
+    params = {
+        "type": "feature",
+        "summary": "Build character selection screen",
+        "deliverable": "prototype",
+        "design_direction": "custom",
+        "branch": "feature/char-select",
+    }
+    argv = ui.build_new_job(params, tmp_path)
+    assert "--no-dispatch" not in argv
+    fields = params.get("_fields") or {}
+    assert fields["deliverable"] == "prototype"
+    assert fields["design_direction"] == "custom"
+    assert fields["base_branch"] == "feature/char-select"
+    assert fields["branch_override"] == "feature/char-select"
+
+    plan_only_params = {"type": "freestyle", "summary": "Plan auth", "deliverable": "plan_only"}
+    plan_argv = ui.build_new_job(plan_only_params, tmp_path)
+    assert "--no-dispatch" in plan_argv
+
+
+def test_app_js_wires_mismatch_banner_project_switch_and_submission_fields() -> None:
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    new_job_fn = app[app.index("pages.new = async"):app.index('pages["new-project"] = async')]
+    assert new_job_fn.index("let renderMismatchBanner = () => {};") < new_job_fn.index("const askSuggestions = () =>")
+    assert "deliverable, design_direction: designDirection" in new_job_fn
+    assert "if (st.suggest?.mismatch && !st.mismatchConfirmed)" in new_job_fn
+    assert "saveDraft({ root: destRoot" in new_job_fn
+
+    new_proj_fn = app[app.index('pages["new-project"] = async'):]
+    assert 'id="np-context-panel"' in new_proj_fn
+    assert '$("#np-design-file")?.click()' in new_proj_fn
