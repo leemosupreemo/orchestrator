@@ -1673,7 +1673,7 @@ process.stdout.write(JSON.stringify({ids: entries.map((e) => e.id), menu}));"""
         for result in (local, hosted):
             self.assertIn("fleet", result["ids"])
             self.assertNotIn("computers", result["ids"])
-            self.assertIn("Machines", result["menu"])
+            self.assertIn("Computers", result["menu"])
             self.assertNotIn("Your computers</span>", result["menu"])
 
     def test_the_hosted_app_can_be_installed_and_receive_push(self):
@@ -5741,7 +5741,7 @@ class AccessibilityStaticTests(unittest.TestCase):
 
     def test_configuration_uses_plain_names_and_keeps_the_old_term_in_the_description(self):
         config = (self.STATIC / "configuration.js").read_text()
-        for label, old in (("Machines", "fleet"), ("Tester build setup", "firebase app distribution")):
+        for label, old in (("Computers", "computers"), ("Tester build setup", "firebase app distribution")):
             line = next(l for l in config.splitlines() if f'label: "{label}"' in l)
             self.assertIn(old, line.lower(), label)
         app = (self.STATIC / "app.js").read_text()
@@ -9262,7 +9262,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertIn("pages.help = async", self.source)
         self.assertIn('href="#/help"', (static / "index.html").read_text())
         self.assertIn('label: "Undo"', self.source)
-        self.assertIn('href="#/git?show=changes">Open Git setup</a>', self.job_page)
+        self.assertIn('href="#/git?show=changes">Open Git &amp; repository</a>', self.job_page)
         self.assertNotIn('id="scope-section"', self.job_page)
         self.assertIn("pages.checkup = async", self.source)
         self.assertIn('query.get("summary")', self.source)

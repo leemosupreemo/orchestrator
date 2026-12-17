@@ -37,7 +37,7 @@ class AiToolsPageTests(unittest.TestCase):
     def test_a_needs_attention_card_comes_first_and_only_when_there_is_a_problem(self):
         self.assertIn("problems.length ? `<section", self.card)
         self.assertIn("<h2>Needs attention</h2>", self.card)
-        page = CONFIG[CONFIG.index('title: "Manage AI tools"'):]
+        page = CONFIG[CONFIG.index('title: "AI providers & models"'):]
         self.assertLess(page.index("${problemCard}"), page.index("ai-free-card"))
         self.assertLess(page.index("${problemCard}"), page.index('providerGroup("Installed"'))
 
