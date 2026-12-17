@@ -1529,6 +1529,31 @@ def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
     return dependencies.blocker_identities(blocker)
 
 
+def _job_dependency_assessment(root: Path | None, job: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Authoritative dependency assessment shared by job_summary (Home) and job_detail (Job page)."""
+    from orchestrator import dependencies, product_sync
+    active = (
+        root is not None
+        and str(job.get("status") or "") not in {"completed", "archived"}
+        and not assigned_ssh_machine(root, job)
+        and job.get("type") not in {"design", "feature-design", "bug-investigate"}
+    )
+    environment = environment_setup_for(root) if active and root is not None else {"ready": True, "auto_steps": [], "manual_items": []}
+    tools = missing_tools_for_job(root, job) if active and root is not None else []
+    deps = (
+        dependencies.collect_dependencies(
+            job,
+            root,
+            environment=environment,
+            tools=tools,
+            computer_name=product_sync.computer_name(),
+        )
+        if root is not None and str(job.get("status") or "") not in {"completed", "archived"}
+        else []
+    )
+    return environment, tools, deps
+
+
 def job_prerequisites(job: dict[str, Any], root: Path, state: dict[str, Any], environment: dict[str, Any], tools: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Derive legacy `[{id, name}]` prerequisites from the authoritative unified dependency registry."""
     from orchestrator import dependencies
@@ -2227,17 +2252,12 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
     is_auto_improve = bool(job.get("is_orchestrator_improvement") or tag == "improve_orchestrator" or "improve_orchestrator" in (job.get("tags") or []) or job.get("target") == "orchestrator")
     approach = job.get("approach") or job.get("execution_strategy") or "Standard workflow"
 
-    from orchestrator import dependencies as _deps
     is_archived = path.parent.name == "archive"
     job_root = (
         path.parents[3] if is_archived and len(path.parents) > 3
         else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
     )
-    job_deps = (
-        _deps.collect_dependencies(job, job_root)
-        if job_root is not None and not is_archived and job.get("status") not in ("completed", "archived")
-        else []
-    )
+    _, _, job_deps = _job_dependency_assessment(None if is_archived else job_root, job)
     summary = {
         "id": path.stem,
         "job_id": job_id,
@@ -4745,17 +4765,17 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     summary = job_summary(path, job, _feature_names(root))
     summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
-    from orchestrator import blockers, dependencies
+    from orchestrator import blockers, dependencies, product_sync
     # what stopped the job has its own row on its status card, so it isn't listed a second time
-    environment = (
-        environment_setup_for(root)
+    environment, tools, unified_deps = _job_dependency_assessment(root, job)
+    resolved_deps = (
+        [d for d in dependencies.collect_dependencies(
+            job, root, environment=environment, tools=tools,
+            computer_name=product_sync.computer_name(), include_ready=True,
+        ) if d["status"] == dependencies.READY]
         if str(job.get("status") or "") not in {"completed", "archived"}
-        and not assigned_ssh_machine(root, job)
-        and job.get("type") not in {"design", "feature-design", "bug-investigate"}
-        else {"ready": True, "auto_steps": [], "manual_items": []}
+        else []
     )
-    tools = missing_tools_for_job(root, job)
-    unified_deps = dependencies.collect_dependencies(job, root, environment=environment, tools=tools)
     if (job.get("status") in ("completed", "archived") or job.get("moved_to") or summary["state"].get("elsewhere")
             or summary["state"].get("blocker_kind") == "disk_full" or not (environment.get("ready") is False or tools)):
         needed = list(summary["state"].get("prerequisites") or [])
@@ -4768,6 +4788,7 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         "summary": summary,
         "prerequisites": needed,
         "dependencies": unified_deps,
+        "resolved_dependencies": resolved_deps,
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
@@ -12182,6 +12203,32 @@ class UIHandler(BaseHTTPRequestHandler):
                     raise UIError("Git is still using that lock. Wait a moment, then try again.", HTTPStatus.CONFLICT)
                 resumed = self._resume_cleared_jobs(root, force=parts[-1] == "clear-lock")
             self._json({"blockers": blocker_groups(root), "resumed": resumed})
+        elif method == "POST" and parts == ["dependencies", "resolve"]:
+            self._require_owner("resolve shared dependencies")
+            from orchestrator import blockers, dependencies
+            body = self._body()
+            dep_kind = str(body.get("kind") or "").strip().lower()
+            dep_action = str(body.get("action") or "").strip().lower()
+            dep_id = str(body.get("id") or "").strip()
+            dep_scope = str(body.get("scope") or "").strip()
+            dep_scope_id = str(body.get("scope_id") or "").strip()
+            if (dep_kind == "git_lock" or dep_action == "clear_lock") and not blockers.clear_git_lock(root):
+                raise UIError("Git is still using that lock. Wait a moment, then try again.", HTTPStatus.CONFLICT)
+            resumed = self._resume_cleared_jobs(root, force=True)
+            # Reassess every affected job in the project using the shared dependency assessment.
+            reassessed: list[dict[str, Any]] = []
+            for jid, _, jdata in blocked_jobs(root):
+                _, _, jdeps = _job_dependency_assessment(root, jdata)
+                still_blocked = any(d["id"] == dep_id and d["status"] != dependencies.READY for d in jdeps) if dep_id else bool(jdeps)
+                reassessed.append({"job_id": jid, "still_blocked": still_blocked, "open_count": len(jdeps)})
+            self._json({
+                "ok": True,
+                "id": dep_id,
+                "scope": dep_scope,
+                "scope_id": dep_scope_id,
+                "resumed": resumed,
+                "reassessed": reassessed,
+            })
         elif method == "POST" and parts == ["architecture", "propose"]:
             self._require_owner("decide the architecture")
             # A model proposes candidate stacks for this product and picks one, in the background; feedback revises the last proposal.

@@ -3,11 +3,16 @@
   // Home's Project status card: an adaptive project-level triage rollup.
   // - Zero jobs: hidden.
   // - One job: direct job, concise reason, missing requirements, and contextual action.
-  // - Multiple jobs: collapsible status categories (initially collapsed, max 3 previews + View all)
+  // - Multiple jobs: collapsible status categories (initially collapsed, max 3 previews + View all when > 3)
   //   plus at most one highest-impact shared dependency resolution.
   const esc = (s) => root.Html.escape(String(s ?? ""));
   const MAX_PREVIEW = 3;
-  const CAT_ICONS = { blocked: "⚠", failed: "✕", approval: "◷", paused: "⏸" };
+  const CAT_ICONS = { blocked: "i-alert", failed: "i-stop", approval: "i-eye", paused: "i-pause" };
+
+  function renderIcon(key) {
+    const id = CAT_ICONS[key] || "i-alert";
+    return `<svg class="icon icon-sm home-status-cat-icon is-${esc(key)}" aria-hidden="true"><use href="#${id}"/></svg>`;
+  }
 
   function renderAction(action) {
     if (!action || !action.label) return "";
@@ -43,8 +48,8 @@
   }
 
   function renderCategory(g, href, { openByDefault = false } = {}) {
-    const icon = CAT_ICONS[g.key] || "•";
-    const filterHref = g.filter ? href(g.stateLabel || "", g.filter) : "#/?filter=needs_you&jump=jobs";
+    const filterParams = new URLSearchParams({ filter: g.filter || "needs_you", category: g.key, jump: "jobs" });
+    const filterHref = `#/?${filterParams}`;
     const preview = g.items.slice(0, MAX_PREVIEW);
     const rows = preview.map((item) => `
       <a class="home-status-preview" data-status-job="${esc(item.id || "")}" href="${esc(item.href || "#/")}">
@@ -52,15 +57,15 @@
           <span class="home-status-job">${esc(item.title)}</span>
           ${item.reason ? `<span class="home-status-reason">${esc(item.reason)}</span>` : ""}
         </span>
-        <span class="home-status-chev" aria-hidden="true">›</span>
+        <svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
       </a>`).join("");
-    const viewAll = g.items.length > MAX_PREVIEW || g.filter
-      ? `<a class="home-status-view-all" data-status-link="state" href="${esc(filterHref)}">View all ${g.items.length} ›</a>`
+    const viewAll = g.items.length > MAX_PREVIEW
+      ? `<a class="home-status-view-all" data-status-link="category" href="${esc(filterHref)}">View all ${g.items.length} ›</a>`
       : "";
     return `<details class="home-status-cat" data-status-group="${esc(g.key)}"${openByDefault ? " open" : ""}>
       <summary class="home-status-cat-summary">
-        <span class="home-status-cat-left"><span class="home-status-cat-icon" aria-hidden="true">${icon}</span><span>${esc(g.label)}</span></span>
-        <span class="home-status-cat-right"><span class="count">${g.items.length}</span><span class="home-status-chev" aria-hidden="true">›</span></span>
+        <span class="home-status-cat-left">${renderIcon(g.key)}<span>${esc(g.label)}</span></span>
+        <span class="home-status-cat-right"><span class="count">${g.items.length}</span><svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg></span>
       </summary>
       <div class="home-status-cat-body">${rows}${viewAll}</div>
     </details>`;
@@ -69,10 +74,11 @@
   function renderSharedDependency(dep) {
     if (!dep || !dep.name || !(dep.count >= 2)) return "";
     const action = dep.action ? renderAction(dep.action) : "";
+    const scopeNote = dep.scope_id && dep.scope_id !== "local" ? ` · ${dep.scope_id}` : "";
     return `<div class="home-status-shared" data-shared-dep="${esc(dep.id || "")}">
       <div class="home-status-item-main">
         <div class="home-status-job">${esc(dep.name)}</div>
-        <div class="home-status-reason">Blocking ${dep.count} jobs</div>
+        <div class="home-status-reason">Blocking ${dep.count} jobs${esc(scopeNote)}</div>
       </div>
       ${action ? `<div class="home-status-action">${action}</div>` : ""}
     </div>`;
@@ -95,7 +101,7 @@
       const groupedAttentionCount = attentionGroups.reduce((sum, g) => sum + g.items.length, 0);
       const effectiveAttention = groupedAttentionCount || attention;
 
-      // Single job needing attention (and no paused-only ambiguity)
+      // Single job needing attention
       if (effectiveAttention === 1 && attentionGroups.length === 1 && attentionGroups[0].items.length === 1 && !pausedGroups.length) {
         return renderSingleJob(attentionGroups[0], attentionGroups[0].items[0], {
           attention: effectiveAttention,

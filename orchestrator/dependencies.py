@@ -144,6 +144,9 @@ def _default_scope_id(scope: str, *, computer_name: str = "", root: Path | None 
     return "default"
 
 
+_IMPACT_PRECEDENCE = {"job": 0, "tasks": 1, "verification": 2}
+
+
 def _record(
     *,
     kind: str,
@@ -165,12 +168,15 @@ def _record(
     finding_id: str = "",
     requirement_ids: list[str] | None = None,
     affected_tasks: list[str] | None = None,
+    impact: str = "job",
+    impact_label: str = "Blocks job",
 ) -> dict[str, Any]:
     norm_kind = _CANONICAL_KIND.get(str(kind or "external").strip().lower(), str(kind or "external").strip().lower())
     norm_key = str(key or "unknown").strip() or "unknown"
     norm_scope = normalize_scope(scope, norm_kind)
     norm_scope_id = str(scope_id or "").strip() or _default_scope_id(norm_scope)
     norm_status = status if status in _STATE_PRECEDENCE else MISSING
+    norm_impact = impact if impact in _IMPACT_PRECEDENCE else "job"
     return {
         "id": canonical_id(norm_kind, norm_key),
         "kind": norm_kind,
@@ -179,6 +185,8 @@ def _record(
         "scope": norm_scope,
         "scope_id": norm_scope_id,
         "status": norm_status,
+        "impact": norm_impact,
+        "impact_label": str(impact_label or "Blocks job").strip(),
         "detected_by": list(dict.fromkeys(str(s) for s in detected_by if s)),
         "reason": str(reason or "").strip(),
         "action": str(action or "").strip(),
@@ -287,6 +295,30 @@ def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Pat
     can_add = kind in ADDABLE
     action = "locate_files" if can_add else ("check_license" if kind == "license" else "check_again")
     action_label = "Locate files" if can_add else ("Check license" if kind == "license" else "Check again")
+
+    # Compute impact from remaining plan tasks referencing this resource.
+    rid = str(entry.get("id") or "")
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)]
+    completed = set(job.get("completed_task_indices") or [])
+    remaining = [(idx, t) for idx, t in enumerate(tasks) if idx not in completed]
+    affected_tasks = [
+        str(t.get("title") or t.get("id") or f"Task {idx + 1}")
+        for idx, t in remaining
+        if rid and rid in (t.get("resources") or [])
+    ]
+    if entry.get("stopped_work") or (remaining and len(affected_tasks) >= len(remaining)):
+        impact, impact_label = "job", "Blocks job"
+    elif affected_tasks:
+        impact = "tasks"
+        impact_label = f"Blocks {len(affected_tasks)} task{'s' if len(affected_tasks) != 1 else ''}"
+    elif kind == "evidence" or (entry.get("requirement_ids") and not entry.get("required", True)):
+        impact, impact_label = "verification", "Blocks verification"
+    elif not entry.get("required", True):
+        impact, impact_label = "verification", "Blocks verification"
+    else:
+        impact, impact_label = "job", "Blocks job"
+
     return _record(
         kind=kind,
         key=key,
@@ -297,10 +329,13 @@ def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Pat
         reason=str(entry.get("why") or "").strip(),
         action=action,
         action_label=action_label,
-        params={"resource_id": str(entry.get("id") or "")},
+        params={"resource_id": rid},
         recheck=str(entry.get("check") or ""),
-        resource_id=str(entry.get("id") or ""),
+        resource_id=rid,
         requirement_ids=list(entry.get("requirement_ids") or []),
+        affected_tasks=affected_tasks,
+        impact=impact,
+        impact_label=impact_label,
     )
 
 
@@ -366,10 +401,13 @@ def from_external_finding(finding: dict[str, Any], root: Path | None = None, job
 
 
 def _merge_record(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
-    """Merge two dependency records sharing `(id, scope)`."""
+    """Merge two dependency records sharing `(id, scope, scope_id)`."""
     merged = dict(existing)
     if _STATE_PRECEDENCE.get(incoming["status"], 99) < _STATE_PRECEDENCE.get(existing["status"], 99):
         merged["status"] = incoming["status"]
+    if _IMPACT_PRECEDENCE.get(incoming.get("impact", "job"), 99) < _IMPACT_PRECEDENCE.get(existing.get("impact", "job"), 99):
+        merged["impact"] = incoming.get("impact", "job")
+        merged["impact_label"] = incoming.get("impact_label", "Blocks job")
     merged["detected_by"] = list(dict.fromkeys([*existing["detected_by"], *incoming["detected_by"]]))
     merged["requirement_ids"] = list(dict.fromkeys([*existing["requirement_ids"], *incoming["requirement_ids"]]))
     merged["affected_tasks"] = list(dict.fromkeys([*existing["affected_tasks"], *incoming["affected_tasks"]]))
@@ -430,7 +468,10 @@ def collect_dependencies(
         else:
             deduped[dedup_key] = rec
 
-    result = list(deduped.values())
+    result = sorted(
+        deduped.values(),
+        key=lambda r: (_IMPACT_PRECEDENCE.get(r.get("impact", "job"), 9), _STATE_PRECEDENCE.get(r.get("status", MISSING), 9)),
+    )
     if not include_ready:
         result = [r for r in result if r["status"] != READY]
     return result

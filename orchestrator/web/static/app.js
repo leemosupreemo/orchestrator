@@ -6297,8 +6297,16 @@ pages.home = async (_, query) => {
   const activeJobs = sortedJobs.filter((j) => !isFinished(j));
   const listed = (fn) => sortedJobs.filter((j) => !isRunningNow(j) && fn(j));
   const requestedState = (query && query.get("state")) || ""; // one status within the filter, from the Project status card
+  const requestedCategory = (query && query.get("category")) || "";
+  const homeStatusCategory = (j) => {
+    const st = j.state || {};
+    if (st.blocker_kind || j.status === "blocked" || /block|license|missing|required/i.test(st.label || "")) return "blocked";
+    if (st.tone === "failed" || j.status === "failed" || st.next?.action === "debug" || ["Failed", "Stopped", "Needs a fix"].includes(st.label)) return "failed";
+    return "approval";
+  };
   const onlyState = requestedState && listed(HOME_FILTERS[filter][1]).some((j) => j.state.label === requestedState) ? requestedState : "";
-  const filteredJobs = listed((j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState));
+  const onlyCategory = ["blocked", "failed", "approval"].includes(requestedCategory) ? requestedCategory : "";
+  const filteredJobs = listed((j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState) && (!onlyCategory || homeStatusCategory(j) === onlyCategory));
   // Grouped by outcome (outcome-first A.3): a job with parts is one row group, its parts nested; counts are of groups.
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
@@ -6314,8 +6322,21 @@ pages.home = async (_, query) => {
   };
   const conciseStatusReason = (j, st) => {
     const deps = Array.isArray(j.dependencies) ? j.dependencies.filter((d) => d && d.status !== "ready") : [];
-    if (deps.length > 1) return { reason: `${deps.length} requirements missing`, requirements: deps.map((d) => d.name).filter(Boolean) };
-    if (deps.length === 1) return { reason: `${deps[0].name} required`, requirements: [] };
+    if (deps.length > 1) {
+      const statuses = new Set(deps.map((d) => d.status || "missing"));
+      let summary = `${deps.length} requirements need attention`;
+      if (statuses.size === 1) {
+        if (statuses.has("missing")) summary = `${deps.length} requirements missing`;
+        else if (statuses.has("unverified")) summary = `${deps.length} requirements need verification`;
+        else if (statuses.has("resolving")) summary = `Resolving ${deps.length} requirements`;
+      }
+      return { reason: summary, requirements: deps.map((d) => d.name).filter(Boolean) };
+    }
+    if (deps.length === 1) {
+      const d = deps[0];
+      const suffix = d.status === "unverified" ? "unverified" : (d.status === "resolving" ? "resolving" : "required");
+      return { reason: d.status === "resolving" ? `Resolving ${d.name}` : `${d.name} ${suffix}`, requirements: [] };
+    }
     const raw = String(st.reason || st.label || "").replace(/^It can['’]t go on without:\s*/i, "").replace(/^Nothing more is done until it['’]s there\.?$/i, "").trim();
     return { reason: raw || st.label || "", requirements: [] };
   };
@@ -6337,19 +6358,29 @@ pages.home = async (_, query) => {
       const existing = sharedDepCounts.get(key);
       if (existing) {
         existing.count += 1;
+        existing.jobIds.push(j.id);
       } else {
+        const directResolve = ["check_license", "clear_lock", "check_again", "install_tool"].includes(d.action);
         sharedDepCounts.set(key, {
           id: d.id,
+          kind: d.kind,
+          key: d.key,
           name: d.name,
+          scope: d.scope,
+          scope_id: d.scope_id || "",
           count: 1,
-          action: { label: d.action_label || "Resolve", href, primary: false },
+          jobIds: [j.id],
+          action: directResolve
+            ? { label: d.action_label || "Resolve", command: "resolve-dependency", params: { id: d.id, kind: d.kind, key: d.key, scope: d.scope, scope_id: d.scope_id || "", action: d.action } }
+            : { label: d.action_label || "Resolve", href: `${href}#needed` },
         });
       }
     }
-    if (st.blocker_kind || j.status === "blocked" || /block|license|missing|required/i.test(st.label || "")) {
+    const cat = homeStatusCategory(j);
+    if (cat === "blocked") {
       const actionLabel = requirements.length > 1 ? "Resolve requirements" : "Resolve blockers";
       statusBuckets.blocked.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: actionLabel, href, primary: true } });
-    } else if (st.tone === "failed" || j.status === "failed" || st.next?.action === "debug" || ["Failed", "Stopped", "Needs a fix"].includes(st.label)) {
+    } else if (cat === "failed") {
       statusBuckets.failed.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
     } else {
       statusBuckets.approval.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Review", href, primary: true } });
@@ -6543,13 +6574,34 @@ pages.home = async (_, query) => {
       }
       // Tapped on Home itself: filter in place and glide down, instead of a hash change that reloads the whole page first.
       $("#home-project-status")?.addEventListener("click", async (e) => {
+        const resolveBtn = e.target.closest('button[data-action="resolve-dependency"]');
+        if (resolveBtn) {
+          e.preventDefault();
+          if (resolveBtn.disabled) return;
+          let params = {};
+          try { params = JSON.parse(resolveBtn.dataset.params || "{}"); } catch {}
+          resolveBtn.disabled = true;
+          try {
+            const res = await api("dependencies/resolve", { method: "POST", body: params });
+            const resumed = Array.isArray(res?.resumed) ? res.resumed.length : 0;
+            const total = Array.isArray(res?.reassessed) ? res.reassessed.length : 0;
+            if (resumed > 0) toast(`Resumed ${resumed} job${resumed === 1 ? "" : "s"}.`);
+            else if (total > 0) toast(`Reassessed ${total} job${total === 1 ? "" : "s"} — still waiting on resolution.`);
+            const result = await pages.home(current.args, current.query);
+            if (current.page === "home" && !result?.stale) apply(result);
+          } catch (err) {
+            toast(err?.message || "Could not resolve dependency.");
+            resolveBtn.disabled = false;
+          }
+          return;
+        }
         const link = e.target.closest("a[data-status-link]");
         if (!link) return;
         e.preventDefault();
         if (link.dataset.statusLink === "running") return $("#home-running")?.scrollIntoView({ behavior: "smooth", block: "start" });
         const wanted = new URLSearchParams(link.getAttribute("href").split("?")[1]);
         wanted.delete("jump");
-        if (filter === wanted.get("filter") && onlyState === (wanted.get("state") || "")) return flashListedJobs();
+        if (filter === wanted.get("filter") && onlyState === (wanted.get("state") || "") && onlyCategory === (wanted.get("category") || "")) return flashListedJobs();
         const token = routeToken;
         history.replaceState(null, "", `#/?${wanted}`);
         current.query = wanted;
@@ -9299,19 +9351,19 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   };
   // One card for everything in the job's way. Something to set up isn't a failure, so it is never red. The count is of the rows drawn.
   const blockedHero = () => {
-    const left = prerequisitesLeft(data, setupRows);
-    const later = (data.required_resources || []).filter((r) => openResource(r) && !left.some((p) => p.id === r.id));
-    const list = (required, more) => requirementsHtml(s.id, data.references, required, { readOnly: Boolean(data.remote || s.archived), otherWay: data.other_way, ...more });
-    const needed = (data.required_resources || []).filter((r) => !later.includes(r));
+    const unified = unifiedDependenciesHtml(data, setupRows, {
+      jobId: s.id,
+      job,
+      state: s.state,
+      readOnly: Boolean(data.remote || s.archived),
+      otherWay: data.other_way,
+    });
     return hero({
       tone: "attention", icon: activityView.renderHero("blocked"), title: "Job blocked",
-      why: [`${plural(left.length, "prerequisite")} remaining.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
-      body: `${list(needed, { waiting: left, blocked: [...left.filter((p) => !needed.some((r) => r.id === p.id)).map((p) => setupRows[p.id] || { title: p.name }), ...Object.values(setupRows).filter((row) => row?.met)] })}${
-        renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
+      why: [`${plural(unified.count, "requirement")} need attention.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
+      body: `${unified.html}${renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
       actions: toolBlocked ? "" : heroAction,
       meta: movedHereHtml(job),
-      foot: `${later.length ? `<details class="fold"><summary>Needed by some tasks only (${later.length})</summary>${list(later, { id: "" })}</details>` : ""}${
-        computersHtml(data.computers, { title: "Computers and technical details", more: [job.last_error, s.state.blocker].filter(Boolean).map((t) => `<p class="muted">${esc(t)}</p>`).join("") })}`,
     });
   };
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
@@ -18361,13 +18413,98 @@ function blockerRowHtml(b) {
       ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
 }
 
-// What still has to be there before the job can go on: prefer the authoritative unified dependency assessment (`data.dependencies`)
+// What still has to be there before the job can go on: preserve full canonical dependency records from `data.dependencies`
 // when present, falling back to `data.prerequisites` or local setup rows on older servers.
 function prerequisitesLeft(data, setupRows) {
-  if (Array.isArray(data.dependencies)) return data.dependencies.filter((d) => d.status !== "ready").map((d) => ({ id: d.id, name: d.name }));
+  if (Array.isArray(data.dependencies)) return data.dependencies.filter((d) => d.status !== "ready").map((d) => ({ ...d }));
   if (data.prerequisites) return data.prerequisites;
-  return [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title })),
-    ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, name: r.name }))];
+  return [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title, status: "missing", impact: "job", impact_label: "Blocks job" })),
+    ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, resource_id: r.id, name: r.name, reason: r.why || "", status: "missing", impact: "job", impact_label: "Blocks job" }))];
+}
+
+// Unified, prioritized, expandable dependency list for Job blocked cards.
+function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobState = {}, readOnly = false, otherWay = null } = {}) {
+  const openDeps = prerequisitesLeft(data, setupRows);
+  const resources = data.required_resources || [];
+  const refs = data.references || [];
+  const computers = Array.isArray(data.computers) ? data.computers : [];
+  const matchResource = (d) => resources.find((r) => r.id === d.resource_id || r.id === d.id);
+  const matchSetup = (d) => {
+    if (d.blocker_kind && setupRows.blocker) return setupRows.blocker;
+    if (Array.isArray(d.detected_by) && d.detected_by.includes("preflight") && setupRows.environment) return setupRows.environment;
+    if (setupRows[d.id]) return setupRows[d.id];
+    return null;
+  };
+  const usable = (r) => refs.some((ref) => ref.kind !== "log" && !(r.references || []).some((x) => x.id === ref.id));
+  const impactBadge = (d) => {
+    const imp = d.impact || "job";
+    const label = d.impact_label || (imp === "tasks" ? "Blocks tasks" : imp === "verification" ? "Blocks verification" : "Blocks job");
+    const icon = imp === "verification" ? "i-check" : "i-alert";
+    return `<span class="dep-impact is-${esc(imp)}"><svg class="icon icon-xs" aria-hidden="true"><use href="#${icon}"/></svg><span>${esc(label)}</span></span>`;
+  };
+  const defaultActionHtml = (d, res, setup) => {
+    if (readOnly) return "";
+    if (res) {
+      if (res.here && (!res.here.allow || state.you?.role !== "member")) {
+        return `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(res.here))}">Use it</button>`;
+      }
+      if (res.addable) return `<button type="button" class="btn small" data-resource-add>${esc(d.action_label || "Locate files")}</button>`;
+    }
+    if (setup?.actions) return setup.actions;
+    if (d.action === "locate_files") return `<button type="button" class="btn small" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Locate files")}</button>`;
+    if (d.action === "confirm_prerequisite") return `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
+    return `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || (d.kind === "license" ? "Check license" : "Check again"))}</button>`;
+  };
+  const computerSectionHtml = (d) => {
+    if (!computers.length || (d.scope !== "computer" && !["license", "tool"].includes(d.kind))) return "";
+    const readyAlt = computers.find((c) => !c.here && c.ready);
+    const rows = computers.map((c) => `<div class="dep-comp-row"><span>${esc(c.name)}</span><span class="muted">${esc(c.ready ? "Ready" : (c.why || "Unavailable"))}</span></div>`).join("");
+    const useAlt = readyAlt && !readOnly ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Use ${esc(readyAlt.name)}</a></div>` : "";
+    return `<div class="dep-computers"><div class="label">Computer availability</div>${rows}${useAlt}</div>`;
+  };
+  const hashDep = (typeof location !== "undefined" && location.hash ? (new URLSearchParams(location.hash.split("?")[1] || "").get("dep") || "") : "");
+  const rowsHtml = openDeps.map((d, idx) => {
+    const res = matchResource(d);
+    const setup = matchSetup(d);
+    const statusWord = DEPENDENCY_STATE_LABELS[d.status || "missing"] || "Missing";
+    const reason = d.reason || res?.why || setup?.why || "Required to proceed.";
+    const steps = (d.steps && d.steps.length ? d.steps : (setup?.how || []));
+    const isOpen = hashDep ? (d.id === hashDep || d.resource_id === hashDep) : idx === 0;
+    const primaryBtn = defaultActionHtml(d, res, setup);
+    const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.here && (!res.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(res.here))}">Use it</button>` : ""}${res.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
+    const techParts = [
+      d.id ? `Identity: ${d.id}` : "",
+      d.scope ? `Scope: ${d.scope}${d.scope_id ? ` (${d.scope_id})` : ""}` : "",
+      Array.isArray(d.detected_by) && d.detected_by.length ? `Detected by: ${d.detected_by.join(", ")}` : "",
+      job.last_error && idx === 0 ? `Last error: ${job.last_error}` : "",
+    ].filter(Boolean);
+    return `<details class="dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
+      <summary class="dep-row-summary">
+        <div class="dep-row-main">
+          <div class="dep-row-top">
+            <span class="dep-row-name">${esc(d.name || "Requirement")}</span>
+            ${impactBadge(d)}
+          </div>
+          <div class="dep-row-sub"><span class="dep-status">${esc(statusWord)}</span> · ${esc(reason)}</div>
+        </div>
+        <div class="dep-row-actions">
+          ${primaryBtn}
+          <svg class="icon icon-sm dep-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </div>
+      </summary>
+      <div class="dep-row-body">
+        ${res?.here ? `<div class="reference-why">Suggested folder found · Unverified: <span class="mono">${esc(res.here.path)}</span></div>` : ""}
+        ${steps.length ? `<ol class="status-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+        ${computerSectionHtml(d)}
+        ${resControls}
+        ${techParts.length ? `<details class="fold mt-8"><summary>Technical details</summary><div class="dep-tech">${techParts.map((t) => `<p class="muted">${esc(t)}</p>`).join("")}</div></details>` : ""}
+      </div>
+    </details>`;
+  }).join("");
+
+  const resolved = Array.isArray(data.resolved_dependencies) ? data.resolved_dependencies : [];
+  const resolvedHtml = resolved.length ? `<details class="fold mt-12"><summary>Resolved (${resolved.length})</summary><div class="list mt-8">${resolved.map((r) => `<div class="item reference-item">${requirementIcon("met")}<div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta">Ready</div></div></div>`).join("")}</div></details>` : "";
+  return { count: openDeps.length, html: `<div class="dep-list" id="needed" tabindex="-1">${rowsHtml}</div>${resolvedHtml}` };
 }
 
 // Everything the job needs that isn't there, in its status card: one row each with its own way to get it, in no order of importance.
@@ -18621,7 +18758,9 @@ document.addEventListener("click", (e) => {
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
   if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources(), add.dataset.refResource || undefined);
   const needed = e.target.closest("[data-resource]");
-  if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, wantedResources(), needed.dataset.resource);
+  if (needed && e.target.closest("[data-resource-add]")) { e.preventDefault(); void addReferencesToJob(needed.dataset.resourceJob, wantedResources(), needed.dataset.resource); }
+  const depLocate = e.target.closest("[data-dep-locate]");
+  if (depLocate) { e.preventDefault(); const row = depLocate.closest(".dep-row"); void addReferencesToJob(row?.dataset.resourceJob || current?.args?.[0], wantedResources(), depLocate.dataset.depLocate); }
   const here = needed && e.target.closest("[data-resource-here]");
   if (here) void useWhatIsHere(needed.dataset.resourceJob, needed.dataset.resource, JSON.parse(here.dataset.resourceHere));
   if (needed && e.target.closest("[data-resource-use]")) {

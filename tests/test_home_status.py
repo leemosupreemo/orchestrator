@@ -399,9 +399,70 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Job 3', multi_html)
         self.assertNotIn('Job 4', multi_html)
         self.assertIn('View all 4 ›', multi_html)
+        self.assertIn('category=blocked', multi_html)
+        self.assertIn('<use href="#i-alert"/>', multi_html)
+        self.assertIn('<use href="#i-stop"/>', multi_html)
+        self.assertIn('<use href="#i-pause"/>', multi_html)
         self.assertIn('Blocking 4 jobs', multi_html)
         self.assertIn('data-shared-dep="license:unity"', multi_html)
         self.assertIn('data-status-group="paused"', multi_html)
+
+        # Hide View all when every item is already visible (<= 3 items)
+        small_multi_html = self.render({
+            'attention': 2,
+            'groups': [
+                {'key': 'blocked', 'label': 'Blocked', 'filter': 'needs_you', 'items': [
+                    {'id': 'j1', 'title': 'Job 1', 'href': '#/jobs/j1', 'reason': 'Unity license required'},
+                ]},
+                {'key': 'failed', 'label': 'Failed', 'filter': 'needs_you', 'items': [
+                    {'id': 'j2', 'title': 'Job 2', 'href': '#/jobs/j2', 'reason': 'Tests failed'},
+                ]},
+            ],
+        })
+        self.assertNotIn('View all', small_multi_html)
+
+    def test_mixed_dependency_states_and_shared_dependency_resolve_action(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
+const source=fs.readFileSync(dir+'/app.js','utf8');
+const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+ state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
+ api:async path=>{
+   if(path==='jobs')return {jobs:[
+     {id:'j-unv',job_id:'j-unv',title:'Unverified job',type:'feature',status:'blocked',updated:100,
+      dependencies:[{id:'license:unity',kind:'license',key:'unity',name:'Unity license',scope:'computer',scope_id:'MacBook Pro',status:'unverified',action:'check_license',action_label:'Check license'},
+                    {id:'external:vpn',kind:'external',key:'vpn',name:'VPN',scope:'project',scope_id:'DAoC',status:'unverified',action:'confirm_prerequisite',action_label:'Confirm'}],
+      state:{group:'needs_you',tone:'attention',label:'Blocked',reason:'Blocked'}},
+     {id:'j-mix',job_id:'j-mix',title:'Mixed job',type:'feature',status:'blocked',updated:95,
+      dependencies:[{id:'license:unity',kind:'license',key:'unity',name:'Unity license',scope:'computer',scope_id:'MacBook Pro',status:'missing',action:'check_license',action_label:'Check license'},
+                    {id:'folder:client',kind:'folder',key:'client',name:'Client source',scope:'project',scope_id:'DAoC',status:'resolving',action:'locate_files',action_label:'Locate'}],
+      state:{group:'needs_you',tone:'attention',label:'Blocked',reason:'Blocked'}},
+   ]};
+   if(path==='inbox')return {elsewhere:[]};
+   if(path==='product')return {sections:[]};
+   if(path==='jobs/archived')return {archived:[]};
+   return {};
+ },
+ sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
+ jobSwipeRow:j=>`<div class="row-item">${j.title}</div>`,productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
+let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
+vm.runInContext(source.slice(start,end),context);
+start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
+vm.runInContext(source.slice(start,end),context);
+(async()=>{const page=await context.pages.home([],new URLSearchParams());console.log(page.html);})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = result.stdout
+        self.assertIn('2 requirements need verification', html)
+        self.assertIn('2 requirements need attention', html)
+        self.assertIn('data-action="resolve-dependency"', html)
+        self.assertIn('Blocking 2 jobs · MacBook Pro', html)
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')

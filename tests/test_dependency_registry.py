@@ -191,3 +191,85 @@ def test_can_auto_resume_blocks_unverified_after_bounded_attempt_and_blocks_miss
         ok3, reason3 = dependencies.can_auto_resume(job_with_missing, tmp_path)
         assert ok3 is False
         assert "Client source" in reason3
+
+
+def test_dependency_impact_classification_and_ui_unified_list(tmp_path: Path) -> None:
+    import json
+    import shutil
+    import subprocess
+
+    job = {
+        "blocker": {
+            "kind": "license",
+            "scope": "machine",
+            "key": "unity",
+            "title": "Unity license required",
+            "detail": "Required to build and test the project.",
+        },
+        "plan": {
+            "tasks": [
+                {"id": "t1", "title": "Textures", "resources": ["res-client"]},
+                {"id": "t2", "title": "NPCs", "resources": ["res-spawn"]},
+                {"id": "t3", "title": "Spawn check", "resources": ["res-spawn"]},
+                {"id": "t4", "title": "Docs", "resources": []},
+            ]
+        },
+        "required_resources": [
+            {"id": "res-client", "name": "Client source", "kind": "folder", "why": "Required to regenerate missing textures.", "stopped_work": True},
+            {"id": "res-spawn", "name": "Spawn dump", "kind": "file", "why": "Required to verify NPC placement."},
+        ],
+    }
+    with mock.patch("orchestrator.build_tools.unity_license_here", return_value=False):
+        deps = dependencies.collect_dependencies(job, tmp_path, computer_name="Leemos MacBook Pro")
+
+    assert [d["name"] for d in deps] == ["Unity license required", "Client source", "Spawn dump"]
+    assert deps[0]["impact"] == "job"
+    assert deps[0]["impact_label"] == "Blocks job"
+    assert deps[1]["impact"] == "job"
+    assert deps[2]["impact"] == "tasks"
+    assert deps[2]["impact_label"] == "Blocks 2 tasks"
+
+    if not shutil.which("node"):
+        return
+    app_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    html_js = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "html.js").read_text(encoding="utf-8")
+    script = r"""
+const fs=require('fs'),vm=require('vm');
+const htmlJs=process.argv[1], appSrc=fs.readFileSync(process.argv[2],'utf8'), deps=JSON.parse(process.argv[3]);
+require(htmlJs);
+const ctx={esc:Html.escape,state:{you:{role:'owner'}},location:{hash:''},act:(a,p)=>`data-action="${a}"`,requirementIcon:()=>'',DEPENDENCY_STATE_LABELS:{missing:'Missing',unverified:'Unverified',resolving:'Resolving',ready:'Ready'},openResource:()=>true};
+vm.createContext(ctx);
+const s1=appSrc.indexOf('function prerequisitesLeft('), e1=appSrc.indexOf('\n// Everything the job needs', s1);
+vm.runInContext(appSrc.slice(s1,e1), ctx);
+const data={
+  dependencies:deps,
+  resolved_dependencies:[{id:'tool:git',name:'Git',status:'ready'}],
+  required_resources:[
+    {id:'res-client',name:'Client source',addable:true,why:'Required to regenerate missing textures.',references:[]},
+    {id:'res-spawn',name:'Spawn dump',addable:true,why:'Required to verify NPC placement.',references:[]},
+  ],
+  computers:[
+    {name:'Leemos MacBook Pro',here:true,ready:false,why:'Missing license'},
+    {name:'MacBook Air',here:false,ready:true,why:''},
+  ],
+  references:[],
+};
+const left=ctx.prerequisitesLeft(data,{});
+if(!left[0].impact_label) throw new Error('prerequisitesLeft stripped impact_label');
+const res=ctx.unifiedDependenciesHtml(data,{},{jobId:'j1',job:{},state:{}});
+console.log(JSON.stringify(res));
+"""
+    proc = subprocess.run(
+        ["node", "-e", script, html_js if len(html_js) < 200 else str(Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "html.js"),
+         str(Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js"), json.dumps(deps)],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["count"] == 3
+    assert "Blocks 2 tasks" in out["html"]
+    assert "Use MacBook Air" in out["html"]
+    assert "Locate files" in out["html"]
+    assert "Check license" in out["html"]
+    assert "Resolved (1)" in out["html"]
+    assert "Needed by some tasks only" not in out["html"]
