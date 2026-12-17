@@ -9753,7 +9753,8 @@ eval(source.slice(start, end));
         composer_js = (static / "create-composer.js").read_text()
         self.assertIn('name="yolo"', composer_js + app_js)
         self.assertIn('aria-label="YOLO (Autopilot)"', composer_js + app_js)
-        self.assertIn("YOLO on — runs without confirmations or review pauses.", app_js)
+        for gone in ("YOLO on —", "YOLO on:", "YOLO off:", "YOLO off for", "Free AI only is off"):  # the switch itself shows it; only a failure gets a message
+            self.assertNotIn(gone, app_js)
         self.assertNotIn("Firebase releases to testers", app_js)
 
     def test_coverage_job_form_area_cases_and_logs(self):

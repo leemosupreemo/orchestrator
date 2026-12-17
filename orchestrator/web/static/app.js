@@ -6015,12 +6015,7 @@ async function yoloAll(input, jobs) {
   label.textContent = on ? "Starting…" : "Turning off…";
   try {
     const r = await api("jobs/yolo-all", { method: "POST", body: { on } });
-    if (on) {
-      const parts = [r.started.length && `${r.started.length} started`, r.switched.length && `${r.switched.length} already building, switched to YOLO`, r.failed.length && `${r.failed.length} couldn't start`].filter(Boolean);
-      toast(parts.join(" · ") || "Nothing to continue.", r.failed.length > 0);
-    } else {
-      toast(r.turned_off.length ? `YOLO off for ${plural(r.turned_off.length, "job")}: they stop for review again.` : "YOLO was already off.");
-    }
+    if (on && r.failed.length) toast(`${plural(r.failed.length, "job")} couldn't start`, true);
     input.checked = on;
     label.textContent = idle;
     input.disabled = false;
@@ -10824,20 +10819,8 @@ pages.new = async (_, query) => {
         if (looksLikeSeveralBugs(box.value)) form().requestSubmit();
         else toast(`Added ${file.name}. Check it, then create the job.`, "info");
       };
-      const explainToggleOnce = (name, on) => {
-        const key = `orchestrator_nj_toggle_seen:${name}`;
-        try {
-          if (sessionStorage.getItem(key)) return;
-          sessionStorage.setItem(key, "1");
-        } catch { /* private mode */ }
-        const msg = name === "yolo"
-          ? (on ? "YOLO on — runs without confirmations or review pauses." : "YOLO off — pauses for confirmations and plan review.")
-          : (on ? "Free AI only — uses only free models and never falls back to paid ones." : "All AI models — free and paid models can be used.");
-        toast(msg, "info");
-      };
       form().addEventListener("change", (e) => {
         if (e.target.name === "nj-scope" && $("#nj-create")) $("#nj-create").textContent = e.target.value === "report" ? "Ask AI" : "Create job";
-        if (e.target.name === "yolo" || e.target.name === "free") explainToggleOnce(e.target.name, e.target.checked);
         if (e.target.name === "yolo" || e.target.name === "no_dispatch") {
           const note = $("#nj-mode-note");
           if (note) note.hidden = !(form().elements.yolo?.checked && form().elements.no_dispatch?.checked);
@@ -16529,10 +16512,6 @@ pages.config = async (args = []) => {
           if (action.startsWith("email-")) await handleEmailAction(action, button, email);
           else if (action.startsWith("chat-")) await handleChatAction(action, button);
           else if (action.startsWith("device-")) await handleDeviceAction(action);
-          else if (action === "free-only-toggle") {
-            const turningOff = button.dataset.enabled === "1";
-            await runConfigMutation(button, {part: "free-only", body: {enabled: !turningOff}}, turningOff ? "Free AI only is off for this project." : "This project now uses free AI only.");
-          }
           else if (action === "desktop-toggle") {
             const turningOff = button.dataset.enabled === "1";
             await runConfigMutation(button, {part: "desktop", body: {enabled: !turningOff}}, turningOff ? "Mac notifications are off." : "Mac notifications are on.");
@@ -16687,7 +16666,7 @@ pages.config = async (args = []) => {
           const freeToggle = event.target.closest("[data-free-only-toggle]");
           if (freeToggle && !freeToggle.disabled) {
             const enabled = Boolean(freeToggle.checked);
-            await runConfigMutation(freeToggle, {part: "free-only", body: {enabled}}, enabled ? "This project now uses free AI only." : "Free AI only is off for this project.");
+            if (!await runConfigMutation(freeToggle, {part: "free-only", body: {enabled}})) freeToggle.checked = !enabled;
             return;
           }
           const toggle = event.target.closest("[data-desktop-toggle]");
@@ -16844,7 +16823,6 @@ pages.config = async (args = []) => {
             input.disabled = true;
             try {
               await api("ai-providers/yolo", {method: "POST", body: {cli: input.dataset.yoloCli, on}});
-              toast(on ? "YOLO on: this tool changes files without asking." : "YOLO off: this tool asks before changing files.");
             } catch (error) {
               input.checked = !on;
               toast(error.message, true);
@@ -20129,8 +20107,6 @@ async function changeJobSwitch(input) {
     if (job) job[yolo ? "yolo" : "free_only"] = on;
     const cached = runStatus._jobCache?.get(id)?.summary;  // the run card redraws from this when it refreshes
     if (cached) cached[yolo ? "yolo" : "free_only"] = on;
-    toast(yolo ? (on ? "YOLO on: it builds on without stopping, from its next step." : "YOLO off: it stops for review and confirmations from its next step.")
-      : (on ? "Free AI only: it uses free models only, from its next step." : "Free AI only is off: it can use any model again, from its next step."));
   } catch (err) { input.checked = !on; toast(err.message, true); }
   input.disabled = false;
 }

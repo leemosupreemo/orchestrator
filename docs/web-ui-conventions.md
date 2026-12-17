@@ -302,7 +302,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 
 ## Messages
 
-Everything the app tells you appears the same way: a short message over the top of the page (`messages.js`; `toast(...)` and `notify(...)` in `app.js`). It sits 16 px from the top, centred, at most 560 px wide, with 8 px between messages, above open dialogs, and never blocks the page behind it.
+Everything the app tells you appears the same way: a short message over the top of the page (`messages.js`; `toast(...)` and `notify(...)` in `app.js`). It sits 16 px from the top, centred, at most 560 px wide, with 8 px between messages, above open dialogs, and never blocks the page behind it. The **YOLO** and **Free AI only** switches give no message when changed, since the switch shows it; only a change that failed does.
 
 | Kind | Use for | Stays |
 |---|---|---|
