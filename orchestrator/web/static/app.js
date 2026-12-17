@@ -22384,6 +22384,18 @@ async function tick() {
   } catch { /* keep showing the last good render */ }
 }
 
+window.addEventListener("hashchange", route);
+trackFirstUseAndSession();
+document.addEventListener("visibilitychange", () => {
+  document.documentElement.toggleAttribute("data-activity-hidden", document.hidden);
+  if (document.hidden) return;
+  setupFetched = 0;
+  tick().catch(() => {}); // retry on the next poll if the connection is unavailable
+});
+const connBtn = $("#backend-settings-btn");
+if (connBtn) {
+  connBtn.addEventListener("click", () => showSignInGate());
+}
 const pageVersion = PageVersion.create({
   fetchVersion: async () => { const res = await fetch("version.txt", { cache: "no-store" }); return res.ok ? (await res.text()).trim() : ""; },
   busy: () => PageVersion.unsaved(document) || [...steerDrafts.values()].some((note) => note.trim()),
@@ -22395,19 +22407,8 @@ for (const kind of ["pointerdown", "keydown", "scroll"]) document.addEventListen
 const checkPageVersion = () => void pageVersion.check({ hidden: document.hidden });
 checkPageVersion();
 setInterval(checkPageVersion, 60e3);
-window.addEventListener("hashchange", () => { if (!pageVersion.leaving()) route(); });
-trackFirstUseAndSession();
-document.addEventListener("visibilitychange", () => {
-  document.documentElement.toggleAttribute("data-activity-hidden", document.hidden);
-  checkPageVersion();
-  if (document.hidden) return;
-  setupFetched = 0;
-  tick().catch(() => {}); // retry on the next poll if the connection is unavailable
-});
-const connBtn = $("#backend-settings-btn");
-if (connBtn) {
-  connBtn.addEventListener("click", () => showSignInGate());
-}
+document.addEventListener("visibilitychange", checkPageVersion);
+window.addEventListener("hashchange", () => void pageVersion.leaving(), { capture: true }); // before route() replaces what is typed on this page
 $("#skip-link")?.addEventListener("click", () => { $("#view").focus({ preventScroll: false }); });
 
 const navigationDrawer = NavigationDrawer.mount({document, window});
