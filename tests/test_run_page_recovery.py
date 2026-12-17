@@ -341,6 +341,7 @@ const data = jobData({
     label: 'Waiting for 2 requirements',
     blocker_kind: 'requirements',
     missing_requirements: ['Unity license', 'Client source'],
+    next: null,
   },
 });
 console.log(JSON.stringify(runStatus(run, null, data)));""")
@@ -392,10 +393,43 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn("Required to regenerate missing textures.", shown)
         self.assertIn("Resolve ›", shown)
         self.assertIn("Locate files ›", shown)
+        self.assertIn('href="#/checkup#computer-readiness"', shown)
+        self.assertIn('href="#/jobs/job-1?locate=res-client#references"', shown)
+        self.assertIn('href="#/jobs/job-1#needed"', shown)
         self.assertNotIn("tone-done", html)
         self.assertNotIn("Run completed", shown)
         for internal in ("[run-event]", "Ownership", "run-20261217-exit0"):
             self.assertNotIn(internal, shown)
+
+        # Resolving one blocker preserves the remaining blocker
+        one_left = self.run_node(r"""
+const run = { id: 'run-20261217-exit0', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 1000, ended: 1001, progress: {} };
+const data = jobData({
+  top: {
+    prerequisites: [{ id: 'res-client', name: 'Client source' }],
+    required_resources: [{ id: 'res-client', name: 'Client source', state: 'missing', why: 'Required to regenerate missing textures.' }],
+  },
+  state: { label: 'Blocked', group: 'needs_you', next: null },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        self.assertIn("Blocked · 1 requirement missing", one_left)
+        self.assertIn("Client source", one_left)
+        self.assertNotIn("Unity license", one_left)
+
+        # Older connected computer without `prerequisites` falls back to open `required_resources`
+        older_machine = self.run_node(r"""
+const run = { id: 'run-20261217-old', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 1000, ended: 1001, progress: {} };
+const data = jobData({
+  top: {
+    required_resources: [{ id: 'res-client', name: 'Client source', state: 'missing', why: 'Required to regenerate missing textures.' }],
+  },
+  state: { label: 'Blocked', group: 'needs_you', next: null },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        self.assertIn("Blocked · 1 requirement missing", older_machine)
+        self.assertIn("Client source", older_machine)
+        self.assertIn("Locate files ›", older_machine)
+        self.assertIn("Resolve requirements", older_machine)
 
         # While job status is loading (jobData is null), never prematurely show Run completed
         loading_html = self.run_node(r"""

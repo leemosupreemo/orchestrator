@@ -18576,7 +18576,7 @@ async function changeReference(row, what) {
 
 document.addEventListener("click", (e) => {
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
-  if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources());
+  if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources(), add.dataset.refResource || undefined);
   const needed = e.target.closest("[data-resource]");
   if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, wantedResources(), needed.dataset.resource);
   const here = needed && e.target.closest("[data-resource-here]");
@@ -20329,6 +20329,50 @@ function runStatus(r, vc = null, jobData = null) {
   const connected = typeof runConnected === "function" ? runConnected() : true;
   const activity = progressView?.runActivity(liveRun, { connected });
   const workActive = r.running && (progressView ? progressView.animated(activity) : !r.waiting && !liveRun.stopping);
+  const resolvePrereqItems = (jd, targetId) => {
+    if (!jd) return [];
+    const st = jd.state || jd.summary?.state || {};
+    const prereqs = Array.isArray(jd.prerequisites) ? jd.prerequisites : [];
+    const resources = Array.isArray(jd.required_resources) ? jd.required_resources : [];
+    const openResources = resources.filter((x) => x.state === "missing" || x.state === "not_found");
+    const rawReqs = st.missing_requirements || st.requirements || st.blockers || jd.job?.missing_requirements || [];
+    const jobUrl = targetId ? `#/jobs/${encodeURIComponent(targetId)}` : "";
+    if (prereqs.length) {
+      return prereqs.map((p) => {
+        const res = resources.find((x) => x.id === p.id);
+        const name = p.name || res?.name || p.id;
+        const isEnv = p.id === "environment" || /license|environment|unity/i.test(name);
+        const reason = p.reason || res?.why || (isEnv ? "Required to build on this computer." : "Required for this job.");
+        return {
+          name,
+          reason,
+          actLabel: res ? "Locate files ›" : "Resolve ›",
+          href: res && jobUrl ? `${jobUrl}?locate=${encodeURIComponent(res.id)}#references` : isEnv ? "#/checkup#computer-readiness" : (jobUrl ? `${jobUrl}#needed` : ""),
+        };
+      });
+    }
+    if (openResources.length) {
+      return openResources.map((res) => ({
+        name: res.name || res.id,
+        reason: res.why || "Required for this job.",
+        actLabel: "Locate files ›",
+        href: jobUrl ? `${jobUrl}?locate=${encodeURIComponent(res.id)}#references` : "",
+      }));
+    }
+    return Array.isArray(rawReqs) ? rawReqs.map((x) => {
+      const name = typeof x === "string" ? x : x?.label || x?.title || x?.name || "";
+      const isEnv = /license|environment|unity/i.test(name);
+      return {
+        name,
+        reason: typeof x === "object" ? (x?.reason || "") : "",
+        actLabel: isEnv ? "Resolve ›" : "Locate files ›",
+        href: isEnv ? "#/checkup#computer-readiness" : (jobUrl ? `${jobUrl}#needed` : ""),
+      };
+    }).filter((x) => x.name) : [];
+  };
+  const renderPrereqList = (items) => (items.length
+    ? `<div class="run-prereq-list">${items.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
+    : "");
   if (!r.running && (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130)) {
     const target = r.result_job || r.job;
     const cachedJob = !jobData && target && typeof runStatus !== "undefined" ? runStatus._jobCache?.get(target) : null;
@@ -20363,34 +20407,13 @@ function runStatus(r, vc = null, jobData = null) {
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     }
-    const st = effectiveJobData?.state || effectiveJobData?.summary?.state || {};
-    const actionLabel = st.blocker_kind || /wait|block|requir/i.test(st.label || "") ? "Resolve requirements"
-      : st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
-      : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
-    const actions = resumeBtn || (target ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">${esc(actionLabel)}</a>` : "");
+    const actions = resumeBtn || (target ? runRecoveryHtml(recovery, r, effectiveJobData) : "");
     const stoppedAt = r.ended || r.stop_requested_at;
     const when = stoppedAt ? `Stopped at ${new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
     const said = runSays(r, outcome, recovery, effectiveJobData);
-    const rawReqs = st.missing_requirements || st.requirements || st.blockers || effectiveJobData?.job?.missing_requirements || [];
-    const prereqs = Array.isArray(effectiveJobData?.prerequisites) ? effectiveJobData.prerequisites : [];
-    const resources = Array.isArray(effectiveJobData?.required_resources) ? effectiveJobData.required_resources : [];
-    const reqItems = prereqs.length
-      ? prereqs.map((p) => {
-          const res = resources.find((x) => x.id === p.id);
-          const name = p.name || res?.name || p.id;
-          const reason = p.reason || res?.why || (/license|environment|unity/i.test(name) ? "Required to build on this computer." : "Required for this job.");
-          return { name, reason, actLabel: res ? "Locate files ›" : "Resolve ›", href: target ? `#/jobs/${encodeURIComponent(target)}` : "" };
-        })
-      : (Array.isArray(rawReqs) ? rawReqs.map((x) => ({
-          name: typeof x === "string" ? x : x?.label || x?.title || x?.name || "",
-          reason: typeof x === "object" ? (x?.reason || "") : "",
-          actLabel: "Resolve ›",
-          href: target ? `#/jobs/${encodeURIComponent(target)}` : "",
-        })).filter((x) => x.name) : []);
-    const reqBody = reqItems.length
-      ? `<div class="run-prereq-list">${reqItems.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
-      : "";
+    const reqItems = resolvePrereqItems(effectiveJobData, target);
+    const reqBody = renderPrereqList(reqItems);
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     return runCardHtml({
       tone: isHistoricalStaleRun || outcome.historical ? "" : (said.tone || "attention"), icon: progressView?.renderHero("paused") || "",
@@ -20405,11 +20428,12 @@ function runStatus(r, vc = null, jobData = null) {
   // A finished run of a job: what it may offer is the job's to say (runRecovery), so the job's state is read here, from the page's data
   // or the last copy of it, and a failure's own recovery controls are only offered while this run is the one to recover from.
   const jobTarget = r.result_job || r.job;
-  const recovery = runRecovery(r, jobData || (jobTarget ? runStatus._jobCache?.get(jobTarget) : null) || null);
-  const guidance = failed && typeof runFailureGuidance === "function" ? runRecoveryGuidance(runFailureGuidance(r, recovery), recovery, r) : null;
+  const job = jobData || (jobTarget ? runStatus._jobCache?.get(jobTarget) : null) || null;
+  const recovery = runRecovery(r, job);
+  const guidance = failed && typeof runFailureGuidance === "function" ? runRecoveryGuidance(runFailureGuidance(r, recovery), recovery, r, job) : null;
   const planReviewWaiting = Boolean(done && r.result?.tone === "warn" && /nothing built yet|ready for approval|waiting on your answer|architect raised concerns/i.test(r.result?.headline || ""));
   // A finished run of a job: what happened to this attempt, and (apart from it) where the job stands now.
-  const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, jobData || (jobTarget ? runStatus._jobCache?.get(jobTarget) : null) || null, { decision: planReviewWaiting });
+  const outcome = recovery.kind === "standalone" ? null : runOutcome(r, recovery, guidance, job, { decision: planReviewWaiting });
 
   // When no tests exist, simplify the container completely: no telemetry clutter, no redundant headline or elapsed
   if (failed && guidance && guidance.title === "No source files or tests yet") {
@@ -20576,7 +20600,7 @@ function runStatus(r, vc = null, jobData = null) {
     modelsText = "None";
   }
   // The one action a finished run of a job offers: the job's own next step, or the way to the job (see runRecovery); none until it is loaded.
-  const jobAction = outcome && recovery.kind !== "unknown" ? runRecoveryHtml(recovery, r) : "";
+  const jobAction = outcome && recovery.kind !== "unknown" ? runRecoveryHtml(recovery, r, job) : "";
   const actionBtn = done ? (r.action === "update_local"
     ? `<button type="button" class="btn small primary" data-update-reconnect>${pendingUpdate ? "Reconnect & continue" : "Reconnect"}</button>`
     : ["install_tool", "setup_environment"].includes(r.action) && r.job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.job)}">Back to job</a>`
@@ -20586,7 +20610,7 @@ function runStatus(r, vc = null, jobData = null) {
     : r.result_job && !r.job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.result_job)}">Open job</a>`
     : planReviewWaiting ? ""  // the plan card under it has Open job and the decision
     : doneNext ? `<button type="button" class="btn small primary" ${act(doneNext.action, recovery.kind === "next" ? { job: recovery.target, ...doneNext.params } : doneNext.params || {})}>${esc(doneNext.label)}</button>`
-    : historicalNote ? runRecoveryHtml(historicalNote, r)
+    : historicalNote ? runRecoveryHtml(historicalNote, r, job)
     : jobAction)
     : failed && !guidance ? jobAction : "";
   const actions = actionBtn || (guidance ? `${guidance.action || ""}${guidance.secondary || ""}` : "");
@@ -20631,7 +20655,6 @@ function runStatus(r, vc = null, jobData = null) {
   const expVerItem = p.experience_version ? `<div><dt>Experience version</dt><dd data-run-experience-version>${esc(p.experience_version)}</dd></div>` : "";
   const fbImpactItem = p.feedback_impact ? `<div><dt>Feedback impact</dt><dd data-run-feedback-impact>${esc(p.feedback_impact)}</dd></div>` : "";
 
-  const job = jobData || (jobTarget ? runStatus._jobCache?.get(jobTarget) : null) || null;
   const linked = jobTarget && typeof state !== "undefined" && Array.isArray(state?.jobs) ? state.jobs.find((j) => j.id === jobTarget) : null;
   const settled = r.running || (done && tone === "done") || planReviewWaiting || isServerAction; // its header says what it did; anything else says what stopped it
   const said = settled ? { title: headerText, now: outcome && !r.running ? jobNow(outcome, headerText) : "" }
@@ -20639,26 +20662,7 @@ function runStatus(r, vc = null, jobData = null) {
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance ? (guidance.title === "Execution error" && found?.headline) || guidance.detail : "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
-  const jobSt = job?.state || job?.summary?.state || {};
-  const jobPrereqs = !r.running && ["next", "none"].includes(recovery.kind) && Array.isArray(job?.prerequisites) ? job.prerequisites : [];
-  const jobRes = Array.isArray(job?.required_resources) ? job.required_resources : [];
-  const jobRawReqs = !r.running && ["next", "none"].includes(recovery.kind) ? (jobSt.missing_requirements || jobSt.requirements || jobSt.blockers || job?.job?.missing_requirements || []) : [];
-  const reqItems = jobPrereqs.length
-    ? jobPrereqs.map((p) => {
-        const res = jobRes.find((x) => x.id === p.id);
-        const name = p.name || res?.name || p.id;
-        const reason = p.reason || res?.why || (/license|environment|unity/i.test(name) ? "Required to build on this computer." : "Required for this job.");
-        return { name, reason, actLabel: res ? "Locate files ›" : "Resolve ›", href: jobTarget ? `#/jobs/${encodeURIComponent(jobTarget)}` : "" };
-      })
-    : (Array.isArray(jobRawReqs) ? jobRawReqs.map((x) => ({
-        name: typeof x === "string" ? x : x?.label || x?.title || x?.name || "",
-        reason: typeof x === "object" ? (x?.reason || "") : "",
-        actLabel: "Resolve ›",
-        href: jobTarget ? `#/jobs/${encodeURIComponent(jobTarget)}` : "",
-      })).filter((x) => x.name) : []);
-  const reqBody = reqItems.length
-    ? `<div class="run-prereq-list">${reqItems.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
-    : "";
+  const reqBody = !r.running && ["next", "none"].includes(recovery.kind) ? renderPrereqList(resolvePrereqItems(job, jobTarget)) : "";
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
     ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
@@ -20736,7 +20740,8 @@ function runSays(r, outcome, recovery, jobData) {
   const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
   const rawReqs = current ? (now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || []) : [];
   const prereqs = current && Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
-  const reqCount = prereqs.length || (Array.isArray(rawReqs) ? rawReqs.length : 0);
+  const openRes = current ? (jobData?.required_resources || []).filter((x) => x.state === "missing" || x.state === "not_found") : [];
+  const reqCount = prereqs.length || openRes.length || (Array.isArray(rawReqs) ? rawReqs.length : 0);
   const counted = !fromJob && /\btests? failed$/i.test(outcome.detail);  // "2 tests failed" says all that "Tests failed" does
   const title = counted ? outcome.detail
     : current && reqCount > 0 ? `Blocked · ${reqCount} requirement${reqCount === 1 ? "" : "s"} missing`
@@ -20903,22 +20908,27 @@ function runRecoveryHtml(recovery, r, jobData = null) {
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open job on that computer</a>`;
   if (recovery.kind === "unknown") return "";
   const st = jobData?.state || jobData?.summary?.state || {};
-  const label = st.blocker_kind || /wait|block|requir/i.test(st.label || "") ? "Resolve requirements"
-    : st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
+  const hasPrereqs = Boolean((jobData?.prerequisites || []).length
+    || (jobData?.required_resources || []).some((x) => x.state === "missing" || x.state === "not_found")
+    || (st.missing_requirements || st.requirements || st.blockers || jobData?.job?.missing_requirements || []).length);
+  if (hasPrereqs || st.blocker_kind || /wait|block|requir/i.test(st.label || "")) {
+    return `<a class="btn small primary" href="${job}#needed">Resolve requirements</a>`;
+  }
+  const label = st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
     : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
   return `<a class="btn small primary" href="${job}">${esc(label)}</a>`;
 }
 
 // A failure keeps its diagnosis (what went wrong, in words) but not its own recovery controls: what to do about the job is read from
 // the job (runRecovery). A run that isn't the job's to recover from, or a job not loaded yet, offers none of the diagnosis's actions.
-function runRecoveryGuidance(guidance, recovery, r) {
+function runRecoveryGuidance(guidance, recovery, r, jobData = null) {
   if (!guidance || !recovery || recovery.kind === "standalone") return guidance;
   const detail = [guidance.detail, recovery.note].filter(Boolean).join(" ");
   if (recovery.kind !== "next") {
-    return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r), secondary: "" };
+    return { ...guidance, detail, isKeychain: false, isApiKey: false, isGitAuth: false, isGhAuth: false, recoveryAction: guidance.recoveryAction || "job-state", action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
   }
   if (guidance.title === "Execution error") {  // no specific fix to offer: the job's own next step is the way on
-    return { ...guidance, action: runRecoveryHtml(recovery, r), secondary: "" };
+    return { ...guidance, action: runRecoveryHtml(recovery, r, jobData), secondary: "" };
   }
   return guidance;
 }
