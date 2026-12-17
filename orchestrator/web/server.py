@@ -3839,6 +3839,8 @@ def missing_tools_for_job(root: Path, job: dict[str, Any], *, refresh: bool = Fa
         return []
     if job.get("type") in {"design", "feature-design", "bug-investigate"}:
         return []
+    from orchestrator import dependencies
+    cfg = machine_fit._config(root)
     seen: dict[str, dict[str, Any]] = {}
     for item in preflight.failures(preflight_overview(root, refresh=refresh)):
         if item.get("id") not in {"build-tool", "test-tool"}:
@@ -3848,7 +3850,7 @@ def missing_tools_for_job(root: Path, job: dict[str, Any], *, refresh: bool = Fa
             if not isinstance(tool, dict):
                 continue
             tid = str(tool.get("id") or tool.get("binary") or "")
-            if not tid:
+            if not tid or not dependencies.tool_applies_to_job(tid, job, cfg)[0]:
                 continue
             entry = seen.setdefault(tid, {**tool, "needed_by": []})
             if role not in entry["needed_by"]:

@@ -1077,13 +1077,13 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
     if not cfg_path.is_file():
         return None
     try:
-        from orchestrator import build_tools, machine_fit, manifest_deps
+        from orchestrator import build_tools, dependencies, machine_fit, manifest_deps
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         if not isinstance(cfg, dict):
             return None
         if unlicensed := machine_fit.blocker_here(job, OUTPUT_DIR.parent.parent):
             return unlicensed
-        missing = build_tools.missing_project_tools(cfg)
+        missing = [m for m in build_tools.missing_project_tools(cfg) if dependencies.tool_applies_to_job(m["id"], job, cfg)[0]]
         if missing:
             return blockers.missing_tool_blocker(missing)
         unhydrated = manifest_deps.unhydrated_manifests(ROOT, cfg)

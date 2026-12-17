@@ -18438,7 +18438,7 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
   const usable = (r) => refs.some((ref) => ref.kind !== "log" && !(r.references || []).some((x) => x.id === ref.id));
   const impactBadge = (d) => {
     const imp = d.impact || "job";
-    const label = d.impact_label || (imp === "tasks" ? "Blocks tasks" : imp === "verification" ? "Blocks verification" : "Blocks job");
+    const label = imp === "job" ? "Blocker" : (d.impact_label || (imp === "tasks" ? "Blocks tasks" : "Blocks verification"));
     const icon = imp === "verification" ? "i-check" : "i-alert";
     return `<span class="dep-impact is-${esc(imp)}"><svg class="icon icon-xs" aria-hidden="true"><use href="#${icon}"/></svg><span>${esc(label)}</span></span>`;
   };
@@ -18457,8 +18457,23 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
   };
   const computerSectionHtml = (d) => {
     if (!computers.length || (d.scope !== "computer" && !["license", "tool"].includes(d.kind))) return "";
-    const readyAlt = computers.find((c) => !c.here && c.ready);
-    const rows = computers.map((c) => `<div class="dep-comp-row"><span>${esc(c.name)}</span><span class="muted">${esc(c.ready ? "Ready" : (c.why || "Unavailable"))}</span></div>`).join("");
+    const hasOtherProjectBlockers = openDeps.some((other) => other.id !== d.id && other.scope !== "computer" && other.status === "missing");
+    const readyAlt = !hasOtherProjectBlockers ? computers.find((c) => !c.here && c.ready) : null;
+    const depFactKey = d.kind === "license" ? "license" : d.key;
+    const depStateLabel = (c) => {
+      const fact = c.facts && depFactKey ? c.facts[depFactKey] : undefined;
+      let label = "Unverified";
+      if (fact === "works" || fact === "installed") label = "Available";
+      else if (fact === "missing" || fact === "refused") label = d.kind === "license" ? "Missing license" : "Missing";
+      else if (c.here && d.status === "missing") label = d.kind === "license" ? "Missing license" : "Missing";
+      if (!c.online) label = label === "Unverified" ? "Offline" : `${label} · Offline`;
+      if (!c.here && c.verified_at && (Date.now() / 1000 - Number(c.verified_at)) > 900) {
+        const mins = Math.max(1, Math.round((Date.now() / 1000 - Number(c.verified_at)) / 60));
+        label += ` · Verified ${mins}m ago`;
+      }
+      return label;
+    };
+    const rows = computers.map((c) => `<div class="dep-comp-row"><span>${esc(c.name)}</span><span class="muted">${esc(depStateLabel(c))}</span></div>`).join("");
     const useAlt = readyAlt && !readOnly ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Use ${esc(readyAlt.name)}</a></div>` : "";
     return `<div class="dep-computers"><div class="label">Computer availability</div>${rows}${useAlt}</div>`;
   };
@@ -18469,22 +18484,14 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     const statusWord = DEPENDENCY_STATE_LABELS[d.status || "missing"] || "Missing";
     const reason = d.reason || res?.why || setup?.why || "Required to proceed.";
     const steps = (d.steps && d.steps.length ? d.steps : (setup?.how || []));
-    const isOpen = hashDep ? (d.id === hashDep || d.resource_id === hashDep) : idx === 0;
+    const isOpen = Boolean(hashDep && (d.id === hashDep || d.resource_id === hashDep));
     const primaryBtn = defaultActionHtml(d, res, setup);
     const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.here && (!res.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(res.here))}">Use it</button>` : ""}${res.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
-    const techParts = [
-      d.id ? `Identity: ${d.id}` : "",
-      d.scope ? `Scope: ${d.scope}${d.scope_id ? ` (${d.scope_id})` : ""}` : "",
-      Array.isArray(d.detected_by) && d.detected_by.length ? `Detected by: ${d.detected_by.join(", ")}` : "",
-      job.last_error && idx === 0 ? `Last error: ${job.last_error}` : "",
-    ].filter(Boolean);
     return `<details class="dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
       <summary class="dep-row-summary">
         <div class="dep-row-main">
-          <div class="dep-row-top">
-            <span class="dep-row-name">${esc(d.name || "Requirement")}</span>
-            ${impactBadge(d)}
-          </div>
+          <div class="dep-row-name">${esc(d.name || "Requirement")}</div>
+          <div class="dep-row-impact-row">${impactBadge(d)}</div>
           <div class="dep-row-sub"><span class="dep-status">${esc(statusWord)}</span> · ${esc(reason)}</div>
         </div>
         <div class="dep-row-actions">
@@ -18497,7 +18504,6 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
         ${steps.length ? `<ol class="status-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
         ${computerSectionHtml(d)}
         ${resControls}
-        ${techParts.length ? `<details class="fold mt-8"><summary>Technical details</summary><div class="dep-tech">${techParts.map((t) => `<p class="muted">${esc(t)}</p>`).join("")}</div></details>` : ""}
       </div>
     </details>`;
   }).join("");

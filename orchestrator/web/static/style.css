@@ -5720,7 +5720,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }
 
 /* Home: how many jobs need attention; coloured only when some do. */
-.home-project-status.has-attention { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--panel)); overflow: hidden; }
+.home-project-status.has-attention { border-color: var(--warn); background: linear-gradient(var(--warn-soft), var(--panel)); overflow: hidden; }
 .home-project-status .card-h { flex-wrap: wrap; gap: var(--space-2); }
 .home-project-status:not(.has-attention) .card-h { border-bottom: 0; }
 .home-status-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); }
@@ -5757,7 +5757,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .dep-row-summary::-webkit-details-marker { display: none; }
 .dep-row-summary:hover { background: var(--panel-2); }
 .dep-row-main { min-width: 0; flex: 1 1 auto; }
-.dep-row-top { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.dep-row-impact-row { margin-top: 4px; }
 .dep-row-name { font-weight: var(--weight-semibold); color: var(--text); }
 .dep-row-sub { font-size: var(--type-secondary); color: var(--muted); margin-top: 2px; }
 .dep-status { font-weight: var(--weight-semibold); color: var(--text); }

@@ -224,7 +224,7 @@ def test_dependency_impact_classification_and_ui_unified_list(tmp_path: Path) ->
 
     assert [d["name"] for d in deps] == ["Unity license required", "Client source", "Spawn dump"]
     assert deps[0]["impact"] == "job"
-    assert deps[0]["impact_label"] == "Blocks job"
+    assert deps[0]["impact_label"] == "Blocker"
     assert deps[1]["impact"] == "job"
     assert deps[2]["impact"] == "tasks"
     assert deps[2]["impact_label"] == "Blocks 2 tasks"
@@ -249,15 +249,17 @@ const data={
     {id:'res-spawn',name:'Spawn dump',addable:true,why:'Required to verify NPC placement.',references:[]},
   ],
   computers:[
-    {name:'Leemos MacBook Pro',here:true,ready:false,why:'Missing license'},
-    {name:'MacBook Air',here:false,ready:true,why:''},
+    {name:'Leemos MacBook Pro',here:true,online:true,ready:false,why:'Missing license',facts:{license:'missing'}},
+    {name:'MacBook Air',here:false,online:true,ready:true,why:'',facts:{license:'works'}},
   ],
   references:[],
 };
 const left=ctx.prerequisitesLeft(data,{});
 if(!left[0].impact_label) throw new Error('prerequisitesLeft stripped impact_label');
 const res=ctx.unifiedDependenciesHtml(data,{},{jobId:'j1',job:{},state:{}});
-console.log(JSON.stringify(res));
+// Also verify Use MacBook Air appears when no project-scoped blockers remain:
+const onlyLic=ctx.unifiedDependenciesHtml({dependencies:[deps[0]],computers:data.computers,required_resources:[],references:[]},{},{jobId:'j1',job:{},state:{}});
+console.log(JSON.stringify({res,onlyLic}));
 """
     proc = subprocess.run(
         ["node", "-e", script, html_js if len(html_js) < 200 else str(Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "html.js"),
@@ -265,11 +267,82 @@ console.log(JSON.stringify(res));
         capture_output=True, text=True, timeout=10,
     )
     assert proc.returncode == 0, proc.stderr
-    out = json.loads(proc.stdout)
+    parsed = json.loads(proc.stdout)
+    out = parsed["res"]
     assert out["count"] == 3
+    assert "Blocker" in out["html"]
     assert "Blocks 2 tasks" in out["html"]
-    assert "Use MacBook Air" in out["html"]
+    assert "Missing license" in out["html"]
+    assert "Available" in out["html"]
+    assert "Use MacBook Air" not in out["html"]  # Client source & Spawn dump still missing
+    assert "Use MacBook Air" in parsed["onlyLic"]["html"]  # Only license missing -> switch allowed
     assert "Locate files" in out["html"]
     assert "Check license" in out["html"]
     assert "Resolved (1)" in out["html"]
     assert "Needed by some tasks only" not in out["html"]
+    assert "Technical details" not in out["html"]
+    assert 'data-dep-id="license:unity" open>' not in out["html"]
+    assert blockers.unity_license()["detail"] == "An active Unity license is required to build this project."
+
+
+def test_dependency_applicability_excludes_unity_and_dotnet_for_standalone_web_job(tmp_path: Path) -> None:
+    import json
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "project.json").write_text(json.dumps({
+        "build_command": "unity -batchmode -quit",
+        "test_command": "dotnet test",
+    }), encoding="utf-8")
+
+    snake_job = {
+        "job_id": "snake-web",
+        "title": "Build standalone Snake game",
+        "plan": {
+            "tasks": [
+                {"id": "t1", "title": "Canvas game", "files": ["snake/index.html", "snake/game.js", "snake/style.css"]},
+                {"id": "t2", "title": "Tests", "files": ["snake/game.test.js"], "test_command": "node --test snake/game.test.js"},
+            ]
+        },
+    }
+    reqs = machine_fit.requirements(snake_job, tmp_path)
+    assert "node" in reqs
+    assert "unity" not in reqs
+    assert "license:unity" not in reqs
+    assert "dotnet" not in reqs
+
+    unity_env = {
+        "ready": False,
+        "manual_items": [{"id": "unity-license", "name": "Unity license", "status": "fail"}],
+    }
+    deps = dependencies.collect_dependencies(snake_job, tmp_path, environment=unity_env)
+    assert deps == []
+
+    # A job touching Unity assets still requires Unity and its license
+    unity_job = {
+        "job_id": "unity-shader",
+        "title": "Update water shader",
+        "plan": {"tasks": [{"id": "t1", "title": "Shader", "files": ["Assets/Shaders/Water.shader"]}]},
+    }
+    unity_reqs = machine_fit.requirements(unity_job, tmp_path)
+    assert "unity" in unity_reqs
+    assert "license:unity" in unity_reqs
+
+
+def test_mandatory_project_checks_are_preserved_even_for_unrelated_jobs(tmp_path: Path) -> None:
+    import json
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "project.json").write_text(json.dumps({
+        "build_command": "unity -batchmode -quit",
+        "test_commands": [{"command": "python3 scripts/check_policy.py", "mandatory": True}],
+    }), encoding="utf-8")
+
+    docs_job = {
+        "job_id": "docs-only",
+        "title": "Update README",
+        "plan": {"tasks": [{"id": "t1", "title": "Docs", "files": ["README.md"]}]},
+    }
+    reqs = machine_fit.requirements(docs_job, tmp_path)
+    assert "python3" in reqs
+    assert "unity" not in reqs
+    assert "license:unity" not in reqs

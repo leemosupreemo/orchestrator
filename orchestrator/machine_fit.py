@@ -50,17 +50,19 @@ def _project_needs(config: dict[str, Any]) -> list[str]:
 
 
 def requirements(job: dict[str, Any], project: Path) -> list[str]:
-    """The ids of what a computer must have to do this job. A license a build was refused for counts even when the command hides Unity."""
-    from orchestrator import build_tools, required_resources
+    """The ids of what a computer must have to do this job. Derives applicability from the job's plan, files, and commands while preserving mandatory project checks."""
+    from orchestrator import build_tools, dependencies, required_resources
     if job.get("type") in NO_BUILD:
         return []
-    wanted = _project_needs(_config(project))
+    cfg = _config(project)
+    wanted = dependencies.applicable_project_needs(job, cfg, _project_needs(cfg))
     for entry in required_resources.recorded(job):
         check = str(entry.get("check") or "")
         if entry.get("required", True) and not entry.get("settled"):
             wanted += [LICENSE] if check == LICENSE else [build_tools.canonical_tool_id(check[8:])] if check.startswith("command:") else []
     if any(isinstance(b, dict) and b.get("kind") == "license" for b in (job.get("blocker"), job.get("last_blocker"))):
-        wanted.append(LICENSE)
+        if dependencies.tool_applies_to_job(LICENSE, job, cfg)[0]:
+            wanted.append(LICENSE)
     return list(dict.fromkeys(w for w in wanted if w))
 
 
@@ -301,12 +303,13 @@ def computers(job: dict[str, Any], project: Path) -> list[dict[str, Any]]:
         proven = (-sum(theirs.get(n) in HERE for n in wanted), -sum(theirs.get(n) == WORKS for n in wanted),
                   int((other["inventory"].get("busy") or {}).get("builds") or 0), other["name"])
         out.append(({"key": other["key"], "name": other["name"], "here": False, "online": other["online"], "can": not why, "ready": not why and not now,
-                     "why": why or now, "has": _words(theirs, wanted) if other["said"] else ""}, (bool(why), bool(now), *proven)))
+                     "why": why or now, "has": _words(theirs, wanted) if other["said"] else "",
+                     "facts": dict(theirs), "verified_at": (other.get("said") or {}).get("at")}, (bool(why), bool(now), *proven)))
     local_name = product_sync.computer_name()
     local_deps = dependencies.collect_dependencies(job, project, computer_name=local_name)
     here = {"key": this_key(), "name": local_name, "here": True, "online": True, "can": not lacks, "ready": not lacks,
             "why": f"Doesn't have {_and([name_of(n) for n in lacks])}" if lacks else "", "has": _words(facts, wanted),
-            "dependencies": local_deps}
+            "facts": dict(facts), "verified_at": time.time(), "dependencies": local_deps}
     return [here, *(c for c, _ in sorted(out, key=lambda pair: pair[1]))]
 
 

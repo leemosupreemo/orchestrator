@@ -80,9 +80,8 @@ def _make(kind: str, scope: str, key: str, title: str, detail: str, **extra: Any
 
 
 def unity_license() -> dict[str, Any]:
-    from orchestrator import product_sync  # named, since the job can be looked at from another computer
     return _make("license", "machine", "unity", "Unity license required",
-                 f"{product_sync.computer_name()} needs a valid Unity Editor license to build this project.")
+                 "An active Unity license is required to build this project.")
 
 
 FINISHED = ("completed", "archived")
@@ -316,9 +315,7 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
     if kind == "sign_in":
         return [f"Sign in to {blocker.get('name') or 'the AI tool'}; waiting jobs then resume."]
     if kind == "license":
-        from orchestrator import product_sync
-        return [f"Open Unity Hub on {product_sync.computer_name()}, sign in, and activate a license under Settings → Licenses. "
-                "The job carries on by itself once one of your computers has a license."]
+        return ["Open Unity Hub, sign in, and activate a license under Settings → Licenses."]
     if kind == "tool":
         from orchestrator import build_tools
         info = blocker.get("tool") if isinstance(blocker.get("tool"), dict) else build_tools.describe_tool(str(blocker.get("key") or ""))

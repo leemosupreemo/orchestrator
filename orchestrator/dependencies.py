@@ -169,7 +169,7 @@ def _record(
     requirement_ids: list[str] | None = None,
     affected_tasks: list[str] | None = None,
     impact: str = "job",
-    impact_label: str = "Blocks job",
+    impact_label: str = "Blocker",
 ) -> dict[str, Any]:
     norm_kind = _CANONICAL_KIND.get(str(kind or "external").strip().lower(), str(kind or "external").strip().lower())
     norm_key = str(key or "unknown").strip() or "unknown"
@@ -252,6 +252,8 @@ def from_blocker(blocker: dict[str, Any], root: Path | None = None, job: dict[st
             return records
 
     norm_kind = _CANONICAL_KIND.get(raw_kind, raw_kind)
+    if norm_kind == "license" and ("needs a valid Unity Editor license" in detail or not detail):
+        detail = "An active Unity license is required to build this project."
     key = str(blocker.get("key") or blocker.get("provider") or _slug(title)).strip()
     recheck = f"{norm_kind}:{key}" if norm_kind in ("license", "tool", "auth", "git_lock", "disk_full", "write_access") else ""
     action = "check_license" if norm_kind == "license" else ("clear_lock" if norm_kind == "git_lock" else "check_again")
@@ -308,7 +310,7 @@ def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Pat
         if rid and rid in (t.get("resources") or [])
     ]
     if entry.get("stopped_work") or (remaining and len(affected_tasks) >= len(remaining)):
-        impact, impact_label = "job", "Blocks job"
+        impact, impact_label = "job", "Blocker"
     elif affected_tasks:
         impact = "tasks"
         impact_label = f"Blocks {len(affected_tasks)} task{'s' if len(affected_tasks) != 1 else ''}"
@@ -317,7 +319,7 @@ def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Pat
     elif not entry.get("required", True):
         impact, impact_label = "verification", "Blocks verification"
     else:
-        impact, impact_label = "job", "Blocks job"
+        impact, impact_label = "job", "Blocker"
 
     return _record(
         kind=kind,
@@ -451,10 +453,16 @@ def collect_dependencies(
         if root is not None and rec["scope"] == SCOPE_PROJECT and rec["scope_id"] == "project":
             rec["scope_id"] = Path(root).name
         records.append(rec)
+    cfg = _load_project_config(root)
     env = environment or {}
     env_items = [t for t in [*(tools or []), *(env.get("auto_steps") or []), *(env.get("manual_items") or [])] if isinstance(t, dict)]
     for item in env_items:
         rec = from_env_item(item)
+        if rec["kind"] in ("tool", "license"):
+            probe_id = rec["id"] if rec["kind"] == "license" else rec["key"]
+            applies, _ = tool_applies_to_job(probe_id, job, cfg)
+            if not applies:
+                continue
         item_computer = str(item.get("computer") or item.get("scope_id") or computer_name or "").strip()
         if item_computer and rec["scope"] == SCOPE_COMPUTER:
             rec["scope_id"] = item_computer
@@ -722,3 +730,216 @@ def waiting(job: dict[str, Any], root: Path, now: float | None = None) -> dict[s
     if not move or move["action"] != "resume" or (time.time() if now is None else now) - float(job.get("carried_on_at") or 0) < CONTINUE_EVERY:
         return None
     return {"action": "resume"}
+
+
+# ---- 4-level dependency applicability & scoping ----
+
+_UNITY_EXTS = frozenset({".unity", ".prefab", ".asset", ".shader", ".mat", ".asmdef", ".meta"})
+_CS_EXTS = frozenset({".cs", ".csproj", ".sln", ".fsproj"})
+_APPLE_EXTS = frozenset({".swift", ".m", ".mm", ".h", ".xib", ".storyboard", ".pbxproj"})
+_WEB_EXTS = frozenset({".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"})
+
+
+def _load_project_config(root: Path | None) -> dict[str, Any]:
+    if root is None:
+        return {}
+    try:
+        import json
+        data = json.loads((Path(root) / ".orchestrator" / "project.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _job_scope_signals(job: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    """Collect (files, commands, explicit_requires) from a job's plan, tasks, affected files, and verification commands."""
+    files: list[str] = []
+    commands: list[str] = []
+    explicit_reqs: list[str] = []
+
+    for field in ("affected_files", "files_to_modify", "target_files"):
+        val = job.get(field)
+        if isinstance(val, list):
+            files.extend(str(f) for f in val if isinstance(f, str) and f.strip())
+
+    for field in ("test_command", "build_command"):
+        if isinstance(job.get(field), str) and job[field].strip():
+            commands.append(job[field].strip())
+
+    for field in ("verification_commands", "test_commands", "build_commands"):
+        val = job.get(field)
+        if isinstance(val, list):
+            for c in val:
+                if isinstance(c, str) and c.strip():
+                    commands.append(c.strip())
+                elif isinstance(c, dict) and isinstance(c.get("command"), str) and c["command"].strip():
+                    commands.append(c["command"].strip())
+
+    if isinstance(job.get("requires"), list):
+        explicit_reqs.extend(str(r) for r in job["requires"] if isinstance(r, str) and r.strip())
+
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    for field in ("files_to_modify", "target_files", "affected_files"):
+        if isinstance(plan.get(field), list):
+            files.extend(str(f) for f in plan[field] if isinstance(f, str) and f.strip())
+    for field in ("verification_commands", "test_commands", "build_commands"):
+        if isinstance(plan.get(field), list):
+            for c in plan[field]:
+                if isinstance(c, str) and c.strip():
+                    commands.append(c.strip())
+                elif isinstance(c, dict) and isinstance(c.get("command"), str) and c["command"].strip():
+                    commands.append(c["command"].strip())
+
+    for task in plan.get("tasks") or []:
+        if not isinstance(task, dict):
+            continue
+        for field in ("files", "files_to_modify", "target_files"):
+            if isinstance(task.get(field), list):
+                files.extend(str(f) for f in task[field] if isinstance(f, str) and f.strip())
+        for field in ("test_command", "build_command", "verification_command", "command"):
+            if isinstance(task.get(field), str) and task[field].strip():
+                commands.append(task[field].strip())
+        for field in ("verification_commands", "test_commands", "commands"):
+            if isinstance(task.get(field), list):
+                commands.extend(str(c) for c in task[field] if isinstance(c, str) and c.strip())
+        if isinstance(task.get("requires"), list):
+            explicit_reqs.extend(str(r) for r in task["requires"] if isinstance(r, str) and r.strip())
+
+    return list(dict.fromkeys(files)), list(dict.fromkeys(commands)), list(dict.fromkeys(explicit_reqs))
+
+
+def _mandatory_project_tools(config: dict[str, Any]) -> set[str]:
+    """Tools/licenses explicitly marked mandatory in project configuration (cannot be waived by planner)."""
+    from orchestrator import build_tools, preflight
+    mandatory: set[str] = set()
+    for field in ("mandatory_tools", "mandatory_requires"):
+        val = config.get(field)
+        if isinstance(val, list):
+            for item in val:
+                s = str(item or "").strip()
+                if s.startswith("command:"):
+                    mandatory.add(build_tools.canonical_tool_id(s[8:]))
+                elif s:
+                    mandatory.add(s if s == "license:unity" else build_tools.canonical_tool_id(s))
+    for entry in config.get("test_commands") or []:
+        if isinstance(entry, dict) and (entry.get("mandatory") or str(entry.get("tier") or "") == "mandatory"):
+            cmd = entry.get("command")
+            if isinstance(cmd, str):
+                for raw in preflight.command_tools(cmd):
+                    mandatory.add(build_tools.canonical_tool_id(raw))
+            for req in entry.get("requires") or []:
+                s = str(req or "").strip()
+                if s.startswith("command:"):
+                    mandatory.add(build_tools.canonical_tool_id(s[8:]))
+                elif s:
+                    mandatory.add(s)
+    if "unity" in mandatory or any(m.startswith("unity:") for m in mandatory):
+        mandatory.add("license:unity")
+    return mandatory
+
+
+def job_required_tools(job: dict[str, Any]) -> list[str]:
+    """Tools explicitly needed by the job's own plan, tasks, verification commands, or `requires`."""
+    from orchestrator import build_tools, preflight
+    _, commands, explicit_reqs = _job_scope_signals(job)
+    tools: list[str] = []
+    for cmd in commands:
+        for raw in preflight.command_tools(cmd):
+            resolved = preflight._resolve_tool(raw, {}) or raw
+            if resolved and not resolved.startswith(("./", "../")):
+                tools.append(build_tools.canonical_tool_id(resolved))
+    for req in explicit_reqs:
+        if req == "license:unity":
+            tools.append(req)
+        elif req.startswith("command:"):
+            tools.append(build_tools.canonical_tool_id(req[8:]))
+    return list(dict.fromkeys(tools))
+
+
+def assess_job_applicability(job: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Assess which project-level and job-level tools/licenses actually apply to `job`."""
+    cfg = config if isinstance(config, dict) else {}
+    files, commands, explicit_reqs = _job_scope_signals(job)
+    has_scope_evidence = bool(files or commands or explicit_reqs)
+    mandatory = _mandatory_project_tools(cfg)
+    job_tools = set(job_required_tools(job))
+
+    lower_files = [f.lower() for f in files]
+    exts = {Path(f).suffix.lower() for f in lower_files}
+    cmds_lower = " ".join(commands).lower()
+
+    uses_unity = (
+        "unity" in job_tools
+        or "license:unity" in job_tools
+        or any(e in _UNITY_EXTS for e in exts)
+        or any(f.startswith(("assets/", "projectsettings/", "packages/")) or "/assets/" in f for f in lower_files)
+        or "unity" in cmds_lower
+    )
+    uses_dotnet = (
+        "dotnet" in job_tools
+        or any(e in _CS_EXTS for e in exts)
+        or "dotnet" in cmds_lower
+    )
+    uses_apple = (
+        bool(job_tools & {"xcodebuild", "simctl", "swift", "xcrun"})
+        or any(e in _APPLE_EXTS for e in exts)
+        or any(f.endswith((".xcodeproj", ".xcworkspace", "package.swift")) for f in lower_files)
+        or any(tok in cmds_lower for tok in ("xcodebuild", "simctl", "swift "))
+    )
+
+    return {
+        "has_scope_evidence": has_scope_evidence,
+        "mandatory_tools": mandatory,
+        "job_tools": job_tools,
+        "uses_unity": uses_unity,
+        "uses_dotnet": uses_dotnet,
+        "uses_apple": uses_apple,
+        "uses_web": bool(exts & _WEB_EXTS),
+        "uses_python": ".py" in exts or "pytest" in cmds_lower or "python" in cmds_lower,
+    }
+
+
+def tool_applies_to_job(tool_id: str, job: dict[str, Any], config: dict[str, Any] | None = None) -> tuple[bool, str]:
+    """Return `(applies, justification)` for whether a project/job tool or license is needed for `job`."""
+    tid = str(tool_id or "").strip()
+    if not tid:
+        return False, "Empty tool identifier"
+    assessment = assess_job_applicability(job, config)
+    if tid in assessment["mandatory_tools"]:
+        return True, "Mandatory project requirement"
+    if tid in assessment["job_tools"]:
+        return True, "Required by job plan or verification commands"
+    if not assessment["has_scope_evidence"]:
+        return True, "Candidate project build requirement (no scoped plan/files yet)"
+
+    if tid == "license:unity" or tid == "unity" or tid.startswith("unity:"):
+        if assessment["uses_unity"]:
+            return True, "Job touches Unity assets or scripts"
+        return False, "Not applicable: job files and commands do not use Unity"
+    if tid == "dotnet":
+        if assessment["uses_dotnet"]:
+            return True, "Job touches C#/.NET files or commands"
+        return False, "Not applicable: job files and commands do not use .NET"
+    if tid in ("xcodebuild", "simctl", "swift", "xcrun"):
+        if assessment["uses_apple"]:
+            return True, "Job touches Apple/Xcode files or commands"
+        return False, "Not applicable: job files and commands do not use Xcode/Swift"
+    # Other project tools: if the job has explicit scoped files/commands that don't mention this tool,
+    # treat it as not applicable unless it's Python/Node matching the job's files.
+    if tid in ("node", "npm", "npx") and assessment["uses_web"]:
+        return True, "Job touches web/JavaScript files"
+    if tid in ("python", "python3", "pytest") and assessment["uses_python"]:
+        return True, "Job touches Python files or commands"
+    return False, f"Not applicable: job scope does not reference {tid}"
+
+
+def applicable_project_needs(job: dict[str, Any], config: dict[str, Any] | None, project_needs: list[str]) -> list[str]:
+    """Filter project-level build/test needs by applicability to `job`, and include mandatory + job-derived tool needs."""
+    kept = [need for need in project_needs if tool_applies_to_job(need, job, config)[0]]
+    for mt in sorted(_mandatory_project_tools(config or {})):
+        if mt not in kept:
+            kept.append(mt)
+    for jt in job_required_tools(job):
+        if jt not in kept:
+            kept.append(jt)
+    return kept
