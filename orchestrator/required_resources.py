@@ -5,11 +5,13 @@ finds them (`external_prerequisite` findings). `job["required_resources"]` keeps
 failed runs, other models and later rounds until the thing is supplied, settled by the person, or no longer stands between the job and
 its proof. The status card, References, the task list and Verification all read it from here.
 
-An entry: `id`, `name`, `why`, `kind` (file, folder, access, evidence), `required`, `requirement_ids` (what can't be proven without it),
+An entry: `id`, `name`, `why`, `kind` (see KINDS), `required`, `requirement_ids` (what can't be proven without it),
 `found_by` (plan, build, review), `findings` (the review findings that are about it), `supplied_by` (the references said to have it: one
 can need several, and one reference can have several of these), `checked` (what the AI found when it looked, see `verdict`),
 `reassessed` (whether there is another way to do without it) and `settled` (done, or a plan found another way). `plan_lacked` says the
-plan in use was made around its absence. A task that can't be done without one names it in its own `resources`.
+plan in use was made around its absence. A task that can't be done without one names it in its own `resources`. `stopped_work` says the
+last attempt stopped on it, for a job without tasks. `check` is how Orchestrator sees for itself whether it is here (`here_now`), read
+each time, since it is about this computer. `source` is where the person can get it: an address to open, never one to fetch.
 
 Supplying one lets the work carry on and be checked. It never proves a requirement: completion still needs the evidence (acceptance),
 and a review finding still holds completion up by itself (blockers.unresolved_external_prerequisites)."""
@@ -20,7 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-FILE, FOLDER, ACCESS, EVIDENCE = KINDS = ("file", "folder", "access", "evidence")
+FILE, FOLDER, ACCESS, TOOL, LICENSE, EVIDENCE = KINDS = ("file", "folder", "access", "tool", "license", "evidence")
 ADDABLE = (FILE, FOLDER)  # what adding a reference can supply
 FOUND, ABSENT, UNCLEAR = "found", "absent", "unclear"
 _GENERIC = frozenset("""a an and any are asset assets authorized available be been before can cannot check computer could data device directory
@@ -37,6 +39,30 @@ _FILE = re.compile(r"\b(?:files?|dumps?|textures?|sounds?|images?|data(?:base|se
 _EVIDENCE = re.compile(r"\b(?:evidence|screenshots?|recordings?|captures?)\b", re.I)
 # "No authorized client source is available to regenerate the textures": what an older plan says it did without
 _WITHOUT = re.compile(r"^(no\b.+?)\s+(?:is|are|was|were)\s+(?:currently\s+)?(?:available|provided|supplied|present)\b(?:\s+(to|for)\s+(.+))?", re.I | re.S)
+
+
+_COMMAND = re.compile(r"command:([\w.+-]{1,40})")
+UNITY_LICENSE = "license:unity"
+
+
+def here_now(entry: dict[str, Any]) -> str | None:
+    """FOUND, ABSENT or UNCLEAR for what this computer can be asked about, None for anything else. A license that is there may still be
+    refused: only the work shows that."""
+    from orchestrator import build_tools
+    check = str(entry.get("check") or "")
+    if said := _COMMAND.fullmatch(check):
+        return FOUND if build_tools.default_which(said[1]) else ABSENT
+    if check == UNITY_LICENSE:
+        return UNCLEAR if build_tools.unity_license_in_env() or build_tools.unity_license_files() else ABSENT
+    return None
+
+
+def _source(raw: Any) -> dict[str, str] | None:
+    """Where an AI says the person can get it: a plain https address and what to know first, or None. It is shown, never opened."""
+    url = str(raw.get("url") or "").strip() if isinstance(raw, dict) else ""
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/[^\s\\@<>\"']{0,400})?", url):
+        return None
+    return {"url": url, "note": " ".join(str(raw.get("note") or "").split())[:200]}
 
 
 def words(text: str) -> set[str]:
@@ -94,7 +120,9 @@ def verdict(job: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any] | None
 def kind_of(text: str) -> str:
     """What sort of thing `text` says is missing. Anything that isn't plainly a file or folder is something to do, not to attach."""
     from orchestrator import blockers
-    if CREDENTIALS.search(text) or blockers.detect(text):
+    if found := blockers.detect(text):
+        return found["kind"] if found["kind"] in (TOOL, LICENSE) else ACCESS
+    if CREDENTIALS.search(text):
         return ACCESS
     return next((kind for kind, said in ((FOLDER, _FOLDER), (FILE, _FILE), (EVIDENCE, _EVIDENCE)) if said.search(text)), ACCESS)
 
@@ -115,9 +143,12 @@ def read(raw: Any) -> list[dict[str, Any]]:
             continue
         name, why = " ".join(item["name"].split()), " ".join(str(item.get("why") or "").split())
         ids = item.get("requirement_ids") if isinstance(item.get("requirement_ids"), list) else []
+        check = str(item.get("check") or "").strip()
         found.append({"id": str(item.get("id") or "").strip(), "name": name, "why": why,
                       "kind": item["kind"] if item.get("kind") in KINDS else kind_of(name), "required": item.get("required") is not False,
                       "requirement_ids": [str(x).strip() for x in ids if re.fullmatch(r"[A-Z]{1,4}-\d+", str(x).strip())],
+                      **({"check": check} if _COMMAND.fullmatch(check) or check == UNITY_LICENSE else {}),
+                      **({"source": source} if (source := _source(item.get("source"))) else {}),
                       **({"claim": {k: item.get(k) for k in _CLAIM}} if "found" in item
                          else {"claim": item["claim"]} if isinstance(item.get("claim"), dict) else {})})
     return found
@@ -140,6 +171,7 @@ def _merge(into: list[dict[str, Any]], entry: dict[str, Any], found_by: str) -> 
         into.append(known)
     elif found_by == "plan":  # the plan in use says what it is for now
         known.update({k: entry[k] for k in ("name", "kind", "required", "requirement_ids")}, why=entry["why"] or known.get("why") or "")
+    known.update({k: entry[k] for k in ("check", "source") if entry.get(k)})
     return known
 
 
@@ -220,7 +252,7 @@ def planned(job: dict[str, Any], root: Path | None = None) -> None:
         for entry in read(plan["required_resources"]):
             known = _merge(found, entry, "plan")
             ids.update({entry["id"]: known["id"], known["id"]: known["id"]})
-            listed.append({k: known[k] for k in ("id", "name", "why", "kind", "required", "requirement_ids")})
+            listed.append({k: known[k] for k in ("id", "name", "why", "kind", "required", "requirement_ids", "check", "source") if k in known})
             if "claim" in entry:
                 claims.append((known["id"], entry["claim"]))
             if known.get("settled") == "other_way" and (entry.get("claim") or {}).get("found") is not True:
@@ -232,6 +264,7 @@ def planned(job: dict[str, Any], root: Path | None = None) -> None:
                 task["resources"] = list(dict.fromkeys(ids[str(x).strip()] for x in named if str(x).strip() in ids))
         covered = {str(x) for t in plan.get("tasks") or [] if isinstance(t, dict) for x in t.get("requirement_ids") or []}
         for entry in found:
+            entry.pop("stopped_work", None)  # a new plan is another approach, worth one attempt
             other = entry.pop("reassessed", None)  # this plan was told of it
             if isinstance(other, dict) and other.get("possible") and entry["id"] not in ids.values() and set(entry.get("requirement_ids") or []) <= covered:
                 entry["settled"] = "other_way"  # the work does without it, and what it was for is still planned and still has to be proven
@@ -300,7 +333,8 @@ def conclude(job: dict[str, Any], rid: str, claim: dict[str, Any], root: Path | 
     from orchestrator import references
     asked = [f for f in findings(job) if finding_id(f) in (entry.get("findings") or [])]
     looked_in = [ref] if ref is not None else [] if state == FOUND else [r for r in job.get("reference_artifacts") or [] if isinstance(r, dict)]
-    entry["checked"] = {"state": state, "note": note, "references": [_version(r) for r in looked_in]}
+    entry["checked"] = {"state": state, "note": note, "references": [_version(r) for r in looked_in],
+                        **({"path": str(claim.get("path") or "").strip()} if state == FOUND and claim.get("path") else {})}
     if state == FOUND:
         entry.pop("reassessed", None)
         entry.pop("taken_up", None)
@@ -335,7 +369,7 @@ def reassess(job: dict[str, Any], rid: str, answer: dict[str, Any]) -> bool:
 
 
 def lacked(job: dict[str, Any], raw: Any, task: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """A builder stopped without these. `task`, the one it was on, then waits for them."""
+    """A builder stopped without these. `task`, the one it was on, then waits for them; a job without tasks does as a whole."""
     entries = read(raw)
     if not entries:
         return []
@@ -347,6 +381,8 @@ def lacked(job: dict[str, Any], raw: Any, task: dict[str, Any] | None = None) ->
         entry.pop("checked", None)
         if has := suppliers(job, entry):
             entry["checked"] = {"state": ABSENT, "note": "The last build couldn't find it there.", "references": [_version(r) for r in has]}
+        if task is None and entry["required"]:
+            entry["stopped_work"] = True
     if task is not None:
         task["resources"] = list(dict.fromkeys([*(task.get("resources") or []), *(n["id"] for n in named if n["required"])]))
     record(job, found)
@@ -384,9 +420,11 @@ def still_open(job: dict[str, Any], root: Any = None) -> list[dict[str, Any]]:
         ids = set(entry.get("requirement_ids") or [])
         if state == FOUND or entry.get("settled") in ("done", "other_way") or asked & confirmed or (ids and ids <= over):
             return False
+        if now := here_now(entry):
+            return now == ABSENT
         if suppliers(job, entry):
             return state == ABSENT
-        return not (state == UNCLEAR and entry["kind"] == ACCESS)  # the person says it's there and nobody can tell: the work will show
+        return not (state == UNCLEAR and entry["kind"] in (ACCESS, TOOL, LICENSE))  # the person says it's there and nobody can tell: the work will show
 
     return [n for n in found if waits(n)]
 
@@ -427,10 +465,18 @@ def planning_block(job: dict[str, Any] | None) -> str:
     return said
 
 
+def _installable(entry: dict[str, Any]) -> dict[str, Any] | None:
+    from orchestrator import build_tools
+    said = _COMMAND.fullmatch(str(entry.get("check") or ""))
+    tool = build_tools.describe_tool(said[1]) if said else {}
+    return tool if tool.get("installable") and build_tools.is_valid_install_id(tool.get("id")) else None
+
+
 def for_page(job: dict[str, Any], rows: list[dict[str, Any]], root: Any = None) -> list[dict[str, Any]]:
     """The required ones as References shows them, each with every reference said to have it. `rows` is what is attached
     (references.records). `state`: missing, not_found (the AI looked in what was supplied), added (nobody has looked), unclear (it
-    couldn't tell), unavailable (what was supplied can't be read here) or available (the AI found it). Evidence is Verification's to ask for."""
+    couldn't tell), unavailable (what was supplied can't be read here), available (it was found) or ready (this computer has it). `install`
+    is what Orchestrator can install by itself once the person says so; the rest needs the person. Evidence is Verification's to ask for."""
     missing = {n["id"] for n in still_open(job, root)}
     live = live_findings(job)
     tasks = [t for t in (job.get("plan") or {}).get("tasks") or []] if isinstance(job.get("plan"), dict) else []
@@ -441,7 +487,11 @@ def for_page(job: dict[str, Any], rows: list[dict[str, Any]], root: Any = None) 
         has = [attached[x] for x in supplier_ids(entry) if x in attached]
         said = verdict(job, entry) or {}
         state = said.get("state")
-        unsure = entry["kind"] == ACCESS and state == UNCLEAR and not entry.get("settled")
+        if entry["id"] not in missing and not has and entry.get("required", True) and (now := here_now(entry)):
+            out.append({"id": entry["id"], "name": entry["name"], "why": entry.get("why") or "", "kind": entry["kind"], "state": "ready", "confirmed": now == FOUND,
+                        "note": "", "addable": False, "finding": "", "references": [], "reassessed": None, "tasks": []})
+            continue
+        unsure = entry["kind"] in (ACCESS, TOOL, LICENSE) and state == UNCLEAR and not entry.get("settled")
         if not entry.get("required", True) or (entry["id"] not in missing and not has and not unsure) or (entry["kind"] == EVIDENCE and not has):
             continue
         readable = not has or any(r.get("available") is not False for r in has)
@@ -456,5 +506,6 @@ def for_page(job: dict[str, Any], rows: list[dict[str, Any]], root: Any = None) 
                     "note": said.get("note") or "", "addable": entry["kind"] in ADDABLE, "finding": next((f for f in entry.get("findings") or [] if f in live), ""),
                     "references": [{"id": r["id"], "state": of(r)} for r in has],
                     "reassessed": {"possible": bool(other.get("possible")), "how": str(other.get("how") or "")} if other else None,
+                    "install": _installable(entry) if entry["id"] in missing else None, "source": entry.get("source"),
                     "tasks": [i + 1 for i, t in enumerate(tasks) if i not in done and isinstance(t, dict) and entry["id"] in (t.get("resources") or [])]})
     return out

@@ -1391,12 +1391,21 @@ Each job page is focused on getting the feature realized and reviewed, with plum
 
 - **Agile iterative lifecycle stepper.** Shows the current iteration badge (`↻ Iter N`) alongside **Plan → Build → Verify → Document → Decide** (automatically omitting **Document** on quick, bug, and tests-only jobs when no docs are affected) on the Job page (the Run page is only that run: its status, steps and logs). **Plan** stays approved across fix and change cycles; when a new iteration loops back into **Build** or **Verify**, downstream stages partially reset (`Pending re-verify` / `Pending re-check`) until the new iteration passes. In **Decide**, the hero shows the recommended next action (release/merge) alongside direct routing controls: **Build again** (fix an implementation issue while keeping the goal), **Frame again** (revise the goal/plan before editing code), **Try again** (re-verify without code changes when evidence is inconclusive), or **Pause / Close** (archive and move on).
 - **Hero status, Plan correction & Stop/Pause lifecycle.** Shows the job's current state and primary action. When the Senior Architect flags a correctable plan gap, the status card shows **Plan needs correction** with a plain-language summary, one-click **Fix plan**, **Review findings**, and optional **Add guidance** (merged with the architect's findings). Stopping a run transitions the status card and AI orb from **Stopping…** (frozen progress bar) to **Paused by you** (static pause icon, timestamp, preserved progress, **View stopped run**, and a context-aware primary action such as **Resume planning**, **Resume job**, **Resume debugging**, or **Resume verification**) while preventing Autopilot or background schedulers from restarting it automatically. Unexpected worker exits show **Interrupted** or **Needs attention** with `last_error`, unreported run failure headline, or structured problem summary while skipping already-cleared blockers, and starting a new run clears stale `last_error`. When ready for review, a structured summary separates the file count and `+add/-del` diffstat, compact file chips, and **Inspect diff ↓** / **Open PR ↗** actions.
+- **Needed first.** When a job can't be finished without something, a card right under its status lists each thing, what it's for, which
+  tasks wait for it and what you can do: **Add reference**, **Install** (a program Orchestrator knows how to install), or a link to the
+  owner's official page with its terms. Orchestrator never downloads from an address an AI suggested; you do that, then add the folder.
+  Planning lists what the job needs before any work starts: source files, access, licenses, reference material, tools and what proving
+  it takes. Before asking you, Orchestrator looks on this computer and in what earlier jobs of the project found.
+  Tasks that don't need a missing thing still run. Nothing that stopped for one is tried again until it's there.
+  **Once it's added**, a job that stopped for it goes on by itself: the AI looks whether it's really there (a short run that only reads),
+  and the job resumes if so. If it isn't, or the AI can't tell, the job says so and waits for you. A job you paused stays paused.
+  **Found once, kept for the project.** A file or folder found to have what a job needed becomes a project reference, with what it has and
+  which computer it's on. Later jobs that need the same thing get it without asking. Remove it on the Product page to stop that.
 - **References.** Everything the AI was given to work from: files, project documents, links, connected-app items and logs. **Add reference**
-  works at any point in the job, with an optional note on what it's for. Nothing runs, restarts or re-plans: one added during a run
+  works at any point in the job, with an optional note on what it's for. Nothing is re-planned, and nothing runs unless the job stopped for it (see **Needed first**): one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.
   **⋯** edits, replaces or removes one; the original file is never deleted. One whose file is gone says so.
-  **What the job needs from you** is at the top of the card, marked **Required · Missing**, with what it's for and **Add reference**.
-  Tick everything the reference contains: one folder can have several of them. If something already on the job has it, **Use existing
+  When you add one for something the job needs, tick everything the reference contains: one folder can have several of them. If something already on the job has it, **Use existing
   reference** says which, so you don't attach it twice. Each reference lists what it's said to contain and whether that was found. The AI finds out for
   each one when it plans or builds, or right away with **Check availability**, a short AI run that only reads. The status card says why the last run stopped and, apart from that, what is
   missing. Its button is **Resume** while something can be done without it, and **Add required reference** when nothing can. Under **⋯**,
@@ -1405,7 +1414,7 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   plan while something is missing says the original request isn't fully met. Adding something never counts as proof: checks still have to pass.
   Adding what a stopped job was missing any other way changes its button too. When the name or note matches what was missing, the job says what can be
   checked again and what is still missing, and offers **Resume work**. If its plan was made without it, it offers **Update plan**. If
-  only another computer has it, it offers **Continue on** that computer. You press it; nothing starts by itself, finished work and an
+  only another computer has it, it offers **Continue on** that computer. Finished work and an
   approved plan are kept, and the work still has to pass its checks. So say what a reference is for: that's what is matched.
   Files you upload go with the job to your other computers, through the project's private repository. A job doesn't start where one
   hasn't arrived; it says which. They are never sent through a public repository: attach them again on the other computer.
@@ -1414,7 +1423,7 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   anything inside it. Pick another of your computers at the top of that list when it's connected. Work that needs it starts only on a
   computer that has it; the job says so, and **Choose on this computer…** adds where it is there. If the plan says only some tasks need
   it, the others can run elsewhere: the job does what it can, then stops and says which computer to continue on. One saved for the
-  project isn't opened to every job; add it to the jobs that need it. AI tools can read it but not change it: macOS or Linux refuses the write. They can still send what
+  project isn't opened to every job: only to those you add it to, and those that need something it was found to have. AI tools can read it but not change it: macOS or Linux refuses the write. They can still send what
   they read to their provider. An AI tool working under this rule can't run commands that start a macOS sandbox of their own, such as
   `swift build`; Orchestrator's own build and tests aren't affected.
   **Project references**, on the Product page, are saved once for every job: tick **Make available to other jobs in this project** when

@@ -114,7 +114,20 @@ Home's **Blocked** card shows it once with every job it holds up.
 ### Something missing that a person adds
 
 A file, folder or piece of evidence nobody can fetch by itself is supplied by adding a reference. `resource_recovery.py` decides what
-that changes, for the job page, Home and the worker alike. Unlike a cleared blocker it never resumes the job: the person presses the button.
+that changes, for the job page, Home and the worker alike. `dependencies.py` does what
+needs no person: it looks before asking, keeps what was found for the project, and carries the job on once the thing is there.
+
+- **Looked for first** (`dependencies.supply`), when a plan is saved and before a run or a fix asks any AI: what the project's references were found to have
+  (`has`) is added to a job that lacks the same thing by name, and looked for again where this computer can see it. A program (`check: command:NAME`) or a
+  Unity license (`license:unity`) is looked for on this computer each time the list is read (`here_now`), so installing it is enough.
+- **Kept** (`dependencies.remember`): when an entry is found in a file, folder or link, that reference joins the project's, with what it has, where in it, when, and on
+  which computer. Items from connected apps stay with their job.
+- **Not tried again** (`dependencies.stopped`): a job without tasks whose last attempt stopped on something doesn't ask an AI again, in a run or a fix, while it
+  is missing. Feedback or logs from the person, or a new plan, are worth one attempt. Jobs with tasks pass over the ones that wait.
+- **Carried on** (`dependencies.waiting`, `UIServer.continue_supplied_jobs`, every 15 seconds): a job with `stopped_for_resource` or `stopped_for_reference` is looked at
+  once for each thing added, then resumed when it was found, at most once an hour. Not found or unclear waits for the person, and so does a job that was paused, has a
+  question, or whose plan has to change (**Update plan**).
+- **Where to get it** (`source`) is an https address the planner gives. It is shown, never fetched. Installing a program takes a press.
 
 - **What is missing** is one list on the job, `required_resources` (`required_resources.py`). Planning names each thing, a builder that
   stopped says what it lacked (`missing_resources`), and a review's `external_prerequisite` findings join it. An entry has a lasting id and

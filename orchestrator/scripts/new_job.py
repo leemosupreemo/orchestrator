@@ -48,7 +48,7 @@ import test_cases as tc
 from orchestrator.project_config import PROJECT_CONFIG
 from orchestrator import architecture, boundaries, prd, project_docs, reuse_brief
 from orchestrator import architect_recovery, decisions, living_spec, new_job_form, oversight, plan_edit, risk_engine, usage_limits
-from orchestrator import job_runs, model_outcomes, plan_notes, plan_size, required_resources, resource_recovery, scope_level, slice_check
+from orchestrator import dependencies, job_runs, model_outcomes, plan_notes, plan_size, required_resources, resource_recovery, scope_level, slice_check
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
@@ -2664,6 +2664,9 @@ def _plan(args_override: list[str] | None = None) -> None:
         if "required_resources" not in plan and isinstance(spec, dict) and "required_resources" in spec:  # said while the spec was written
             plan["required_resources"] = spec["required_resources"]
         required_resources.planned(job, ROOT)
+        dependencies.remember(job, OUTPUT_DIR.parent)
+        if got := dependencies.supply(job, ROOT, OUTPUT_DIR.parent):
+            print(f"      - Already in this project, so added to the job: {', '.join(got)}.")
         if replan_stop:
             job["replan_stop"] = replan_stop   # what each violation is and what it needs: the job page, the question gate and dispatch read it
         else:

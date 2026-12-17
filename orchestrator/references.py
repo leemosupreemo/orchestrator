@@ -84,7 +84,7 @@ def records(job: dict[str, Any], root: Path, runtime: Path, logs: list[dict[str,
         if not name:
             name = _stored_name(path) if path else url
         row: dict[str, Any] = {"id": ref_id(ref), "name": name, "description": "" if note == name else note, "available": None,
-                               "can": ["edit", "replace", "remove"]}
+                               "can": ["edit", "replace", "remove"], **({"has": list(dict.fromkeys(str(h.get("name")) for h in ref["has"]))} if ref.get("has") else {})}
         if local_references.is_local(ref):
             here, where = local_references.here(ref), local_references.computers(ref)
             mine = local_references.this_computer() in where
@@ -149,6 +149,7 @@ def update(job: dict[str, Any], rid: str, *, name: str | None = None, descriptio
         ref["id"] = rid
         if source is not None:
             _note_gone(job, ref)
+            ref.pop("has", None)  # that was about the old one
             for key in ("path", "url", "type", "provider", "ref", "name", "locations"):
                 ref.pop(key, None)
             ref.update(source)
@@ -299,7 +300,9 @@ def project_index(runtime: Path, job: dict[str, Any] | None = None) -> str:
     """The project's references for a prompt: what each is for and where it is, never its contents. The job's own are left out."""
     have = [r for r in (job or {}).get("reference_artifacts") or [] if isinstance(r, dict)]
     lines = [f"- {r.get('name') or r.get('path') or r.get('url')}" + (f": {r['description']}" if r.get("description") else "")
-             + (f" (on {' and '.join(local_references.computers(r))}, not open to this job: if the work needs it, say so, so it can be added)"
+             + (f". Found to have: {', '.join(dict.fromkeys(str(h.get('name')) for h in r['has']))}" if r.get("has") else "")
+             + (f" (on {' and '.join(local_references.computers(r))}, not open to this job yet: if the work needs it, list it in `required_resources` under that name and "
+                "on the tasks that need it, and it is added)"
                 if local_references.is_local(r) else f" (`{r.get('path') or r.get('url')}`)")
              for r in of_project(runtime) if not any(_same_source(r, old) for old in have)]
     if not lines:

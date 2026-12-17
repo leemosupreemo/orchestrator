@@ -319,6 +319,15 @@ def run_debug_iteration(
         except Exception:
             pass
 
+    from orchestrator import dependencies
+    dependencies.supply(job, ROOT, OUTPUT_DIR.parent)
+    # A fix can't supply it, so no attempt is spent finding that out again. New words or logs from the person are worth one.
+    if not (feedback or logs) and (still_missing := dependencies.stopped(job, ROOT)):
+        print(f"\n⏸ {still_missing}", flush=True)
+        job.update(status="human-needed", last_error=still_missing, stopped_for_resource=True, updated_at=now_iso())
+        write_json(job_path, job)
+        return
+
     job["iteration"] += 1
     iteration = job["iteration"]
     owns_worker_pid = job.get("worker_pid") != os.getpid()

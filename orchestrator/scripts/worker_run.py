@@ -1101,6 +1101,14 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
         return None
 
 
+def look_for_dependencies(job: dict) -> str:
+    """Before any AI is asked: add what the project already has of what this job lacks. Returns why the attempt can't help, or ""."""
+    from orchestrator import dependencies
+    if got := dependencies.supply(job, ROOT, OUTPUT_DIR.parent):
+        print(f"      - Already in this project, so added to the job: {', '.join(got)}.", flush=True)
+    return dependencies.stopped(job, ROOT)
+
+
 def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Optional[int]) -> None:
     print(f"\n⚠️ {blocker['title']}. {blocker['detail']} This isn't a code problem, so no fix attempt is started; "
           "the job resumes once it's cleared.")
@@ -1529,6 +1537,12 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         require_build_space()
         if missing_tool := missing_build_tool_blocker(job):
             pause_on_blocker(job_path, job, missing_tool, issue_number)
+            return
+        if still_missing := look_for_dependencies(job):
+            print(f"\n⏸ {still_missing}", flush=True)
+            job.update(status="human-needed", last_error=still_missing, stopped_for_resource=True, worker_pid=None, updated_at=now_iso())
+            write_json(job_path, job)
+            update_issue_status(issue_number, "status:human-needed", ["status:executing"])
             return
         print_phase("git_prep")
         status_bar.render()
@@ -1992,7 +2006,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
                     note_tag = f' — "{note_raw[:160]}"' if note_raw else ""
                     job["status"] = "human-needed"
                     job["last_error"] = f"Task {i+1}{model_tag}: {outcomes[i][1]}{note_tag}"
-                    required_resources.lacked(job, (task_output or {}).get("missing_resources"), task)
+                    if any(n["required"] for n in required_resources.lacked(job, (task_output or {}).get("missing_resources"), task)):
+                        job["stopped_for_resource"] = True  # it carries on once that is there (dependencies.waiting)
                     print(f"      - {job['last_error']}")
                     note_unconfirmed(job, outcomes)
                     write_json(job_path, job)
@@ -2107,7 +2122,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             if task_output.get("hypothesis"):
                 job["builder_hypothesis"] = task_output["hypothesis"]
             if remaining_work(task_output):  # a job without a task list: there is no task to hold back
-                required_resources.lacked(job, task_output.get("missing_resources"))
+                if any(n["required"] for n in required_resources.lacked(job, task_output.get("missing_resources"))):
+                    job["stopped_for_resource"] = True
 
         # Files already committed task by task (checkpoint_task) are still this job's changes.
         job["ai_modified_files"] = sorted(set(job.get("ai_modified_files") or []) | set(ai_modified))

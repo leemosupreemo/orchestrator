@@ -1433,6 +1433,9 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
             why = re.sub(r"\s*(?:Resume|Run a fix)\b[^.]*\.$", "", state["reason"])
         return {**state, "whole_reason": True, "reason": why, "steps": [], "work_remaining": [],
                 "next": {"action": "add_reference", "label": "Add required reference", "params": {"resource": lacks["add"]}}}
+    if lacks["waits"] and lacks["here"] and action in (None, "resume"):  # a program or license for this computer: resuming without it can't help
+        return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "next": None,
+                "reason": "Nothing more can be built until what's missing is on this computer. The job then carries on by itself."}
     if lacks["independent"] and action == "confirm_prerequisite" and not job.get("replan_stop"):  # that plan isn't settled: nothing goes on from it
         return {**state, "whole_reason": True, "steps": [], "work_remaining": [], "reason": "What doesn't need the missing resources can still be built.",
                 "next": {"action": "resume", "label": "Resume"}}
@@ -3816,6 +3819,8 @@ def change_references(root: Path, job_id: str, body: dict[str, Any], *, ref: str
         move = None if running else resource_recovery.next_move(job, root)
         message = "This job already has that." if not (added or links or needed) else f"Added. {move['reason']}" if move and job.get("status") in ("human-needed", "planned") \
             else references.when_used(job, running=running, missing="" if needed else missing)
+        if needed and not running and (job.get("stopped_for_resource") or job.get("stopped_for_reference")):
+            message = "Added. Orchestrator looks at it now, and the job carries on by itself if what it needs is there."
         if isinstance(body.get("use"), list) and message.startswith("Added. "):  # it was here all along
             message = "Noted. " + message.removeprefix("Added. ")
         if body.get("share") and sources:
@@ -9480,6 +9485,11 @@ class UIServer(LocalHTTPServer):
                     print(f"  Blocked jobs: {exc}", flush=True)
                 try:
                     if self.root is not None:
+                        self.continue_supplied_jobs(self.root)  # jobs that stopped for something missing that is there now
+                except Exception as exc:
+                    print(f"  Missing resources: {exc}", flush=True)
+                try:
+                    if self.root is not None:
                         self.repair_jobs(self.root)  # runs that were cut off, plans that can't be scheduled
                 except Exception as exc:
                     print(f"  Repairs: {exc}", flush=True)
@@ -9736,6 +9746,56 @@ class UIServer(LocalHTTPServer):
             self.audit.record("blocked_job_resumed", "Orchestrator", ip="server", job=job_id, blocker=blocker.get("kind"))
             resumed.append(job_id)
         return resumed
+
+    def continue_supplied_jobs(self, root: Path) -> list[str]:
+        """Carries on the jobs that stopped for something missing once it is there (dependencies.py): what the project has is added, what
+        a person added is looked at once, and the job resumes only when that found it. Runs from the notifier loop only."""
+        from orchestrator import architect_recovery, controller_lease, dependencies
+        from orchestrator.scripts import model_router
+        running, carried = self.sessions.running_job_ids(), []
+        folder = jobs_dir(root)
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            job, job_id = read_json_file(path), path.stem
+            if job.get("status") != "human-needed" or not (job.get("stopped_for_resource") or job.get("stopped_for_reference")) \
+                    or job_id in running or job.get("moved_to") or job.get("paused_by_user") or job.get("blocker") or (str(root), job_id) in self._publishing_jobs \
+                    or (job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job)) \
+                    or _verification_requires_human(job.get("verification")) or controller_lease.blocking_holder(job) \
+                    or not model_router.local_machine_permitted(root, job):
+                continue
+            step: dict[str, Any] | None = None
+
+            def claim(current: dict[str, Any]) -> None:
+                nonlocal step
+                if current.get("moved_to") or current.get("status") != "human-needed":
+                    return
+                dependencies.supply(current, root, runtime_dir(root))
+                step = dependencies.waiting(current, root)
+                if step and step["action"] == "check_resource":
+                    found = required_resources.everything(current)
+                    entry = next(n for n in found if n["id"] == step["id"])
+                    entry["looked_by_itself"] = step["seen"]
+                    required_resources.record(current, found, entry)
+                elif step:
+                    current["carried_on_at"] = time.time()
+
+            before = json.dumps(job, sort_keys=True, default=str)
+            trial = json.loads(before)
+            claim(trial)
+            if json.dumps(trial, sort_keys=True, default=str) == before:
+                continue  # nothing to do: the record isn't written every round
+            try:
+                job = update_job_file(path, claim)
+            except UIError as exc:
+                if exc.status != HTTPStatus.NOT_FOUND:
+                    raise
+                continue
+            if not step:
+                continue
+            params = {"id": step["id"], "ask": "availability"} if step["action"] == "check_resource" else None
+            _start_unattended(self, root, job_id, path, job, step["action"] if params else None, params)
+            self.audit.record("supplied_job_checked" if params else "supplied_job_resumed", "Orchestrator", ip="server", job=job_id)
+            carried.append(job_id)
+        return carried
 
     def repair_jobs(self, root: Path) -> list[str]:
         """Puts right what needs no decision (job_repair), each once per standstill. The repair is claimed on the job file before

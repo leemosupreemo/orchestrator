@@ -91,7 +91,8 @@ class VerificationStatusCardTests(unittest.TestCase):
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
         self.assertIn('${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}', source)
-        self.assertLess(source.index("</section>`}\n\n      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
+        self.assertLess(source.index("</section>`}\n\n      ${neededFirstHtml("), source.index("      ${verificationStatusHtml("))  # what it can't be done without comes first
+        self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))
 
     def test_the_page_holds_no_second_interpretation_of_whether_a_job_is_verified(self):

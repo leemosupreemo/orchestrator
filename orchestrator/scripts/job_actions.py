@@ -342,7 +342,7 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
 
 def check_resource(path: Path, rid: str, ask: str = "availability", llm: Any = None) -> int:
     """Have the AI look for something the job is missing, in its references and the project, with everything kept read-only."""
-    from orchestrator import private_files, resource_check
+    from orchestrator import dependencies, private_files, resource_check
     from common import PROMPTS_DIR
     from llm import extract_json_object, run_llm
     from model_router import ModelRole, get_prioritized_models
@@ -369,6 +369,8 @@ def check_resource(path: Path, rid: str, ask: str = "availability", llm: Any = N
 
     private_files.update_json(path, save)
     print(f"\n{said}")
+    if kept := dependencies.remember(read_json(path), path.parent.parent):
+        print(f"Kept for this project's other jobs: {', '.join(kept)}.")
     return 0
 
 

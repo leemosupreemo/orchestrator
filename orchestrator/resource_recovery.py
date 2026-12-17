@@ -150,6 +150,15 @@ def _named(items: list[str]) -> str:
     return "; ".join(i.rstrip(". ") for i in items)
 
 
+def _can_go_on(job: dict[str, Any], root: Path | None, missing: list[dict[str, Any]]) -> bool:
+    """Whether a job that stopped for something has work it can do now. It stopped with none left that it could."""
+    from orchestrator import dependencies, task_states
+    split = task_states.partition_ready_and_blocked(job, missing)
+    if split["ready"] or split["blocked"]:
+        return bool(split["ready"])
+    return not missing and not dependencies.stopped(job, root)
+
+
 def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | None:
     """The way on that something added since the job stopped opens: {label, reason, action, button, params?, remaining}, or None."""
     from orchestrator import blockers, task_states
@@ -187,6 +196,9 @@ def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] |
         if job.get("stopped_for_reference") and not missing and root is not None and not elsewhere(job, root):
             return {"label": "Ready to continue", "action": "resume", "button": "Resume work", "remaining": [],
                     "reason": "What it needed can be used on this computer now. Resume work carries on from where it stopped."}
+        if job.get("stopped_for_resource") and _can_go_on(job, root, missing):  # nothing was attached: it's on this computer now
+            return {"label": "Ready to continue", "action": "resume", "button": "Resume work", "remaining": remaining,
+                    "reason": "What it stopped for is here now. Resume work carries on from where it stopped."}
         return None
     names = ", ".join(dict.fromkeys(f"“{r.get('name')}”" for _, has in added for r in has))
     count = len({id(r) for _, has in added for r in has})
@@ -209,7 +221,7 @@ def standing(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | 
     """What the job still lacks, for its status card: {title, text, add (the first one a reference can supply), waits (only adding it
     lets anything go on), independent (something can be built without it)}. None when nothing is missing. Why the last run stopped is
     another matter, and is said apart from this."""
-    from orchestrator import blockers, task_states
+    from orchestrator import blockers, dependencies, task_states
     missing = [n for n in required_resources.still_open(job, root) if n["kind"] != required_resources.EVIDENCE]
     if not missing:
         return None
@@ -225,4 +237,5 @@ def standing(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | 
     tied = all(p.get("requirement_ids") for p in asked)  # one tied to no requirement may be in the way of anything
     return {"title": f"{n} resource{'' if n == 1 else 's'} needed", "text": f"{names}. {effect}",
             "add": next((m["id"] for m in missing if m["kind"] in required_resources.ADDABLE), ""),
-            "waits": not split["ready"] and bool(held or asked), "independent": bool(split["ready"]) and tied}
+            "here": all(required_resources.here_now(m) == required_resources.ABSENT for m in missing),  # this computer says when it's there
+            "waits": not split["ready"] and bool(held or asked or dependencies.stopped(job, root)), "independent": bool(split["ready"]) and tied}

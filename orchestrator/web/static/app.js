@@ -8342,8 +8342,8 @@ function verificationStatusHtml(v, jobId = "") {
 }
 
 // What the job still lacks, apart from why its last run stopped (resource_recovery.standing). Each one is listed under References.
-const resourcesNeededHtml = (r) => r ? `<div class="hero-issue-group mt-8"><strong class="t-secondary">${esc(r.title)}</strong>
-    <p class="job-hero-reason">${esc(r.text)} <button type="button" class="linklike" data-scroll-to="#references">See References</button></p></div>` : "";
+// How many, only: which ones, what waits for them and what to do about each is the card under this one (neededFirstHtml).
+const resourcesNeededHtml = (r) => r ? `<p class="job-hero-reason"><button type="button" class="linklike" data-scroll-to="#needed">${esc(r.title)}</button></p>` : "";
 
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
   // Missing verification is the Verification card's to say.
@@ -9352,6 +9352,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ${machineDiskLineHtml}
       </section>`}
 
+      ${neededFirstHtml(s.id, data.references, data.required_resources, Boolean(data.remote || s.archived))}
       ${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
@@ -18117,46 +18118,58 @@ function referenceRowHtml(at, r, readOnly, needed = [], jobId = "") {
       <div class="meta">${esc(meta)}</div>
       ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
       ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}
+      ${r.has?.length ? `<div class="reference-why muted">Found to have: ${esc(r.has.join(", "))}. Added by itself to jobs that need it.</div>` : ""}
       ${needed.map((n) => `<div class="reference-why">${esc(n.name)} · <span class="${n.state === "not_found" || n.state === "unavailable" ? "warn" : "muted"}">${RESOURCE_IN[n.state] || ""}</span></div>`).join("")}</div>
     ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
       <div class="more-menu">${unsure && jobId ? `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: unsure.id, ask: "availability" })}>Check availability</button>` : ""}${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
 }
 
-// Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
-// `required`: what only the person can provide (required_resources.for_page). What is still missing comes first, with nothing attached too.
 const RESOURCE_OPEN = { missing: "Missing", not_found: "Not found in what was added", unclear: "Couldn't be confirmed" };
+const NEEDED_ICON = { ...REF_ICON, tool: "i-terminal", license: "i-key", access: "i-lock" };
 const openResource = (r) => ["missing", "not_found"].includes(r.state) || (r.state === "unclear" && !r.references.length);
 
 // `usable`: whether something else on the job could have it, so nothing has to be attached again.
 function missingResourceHtml(jobId, r, readOnly, usable) {
   const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
   const check = (ask, label) => `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask })}>${label}</button>`;
-  const look = check("availability", "Check availability");
+  const look = check("availability", "Check availability"), install = installToolButtonHtml(r.install, { jobId });
+  const get = r.source ? `<a class="btn small" href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">Get it from ${esc(new URL(r.source.url).hostname.replace(/^www\./, ""))} ↗</a>` : "";
   const menu = `${r.addable ? look : ""}${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${check("need", "Reassess need")}`;
   const other = r.reassessed;
   return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
-    <svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-alert"}"/></svg>
-    <div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta warn">Required · ${RESOURCE_OPEN[r.state]}</div>
+    <svg class="icon" aria-hidden="true"><use href="#${NEEDED_ICON[r.kind] || "i-alert"}"/></svg>
+    <div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta warn">${r.install ? "Can be installed" : RESOURCE_OPEN[r.state]}</div>
       ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
       ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : look}</div>`}</div>
+      ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : look}</div>`}</div>
     ${readOnly ? "" : `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${esc(r.name)}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">${menu}</div></details>`}</div>`;
 }
 
+// What the job can't be finished without, right under its status: getting these is the next thing to do. `required` is
+// required_resources.for_page.
+function neededFirstHtml(jobId, refs, required, readOnly = false) {
+  const open = (required || []).filter(openResource), ready = (required || []).filter((r) => r.state === "ready");
+  if (!open.length) return "";
+  const usable = (r) => (refs || []).some((ref) => ref.kind !== "log" && !r.references.some((x) => x.id === ref.id));
+  return `<section class="card mb-16" id="needed" tabindex="-1" aria-label="Needed first"><div class="card-h"><h2>Needed first <span class="count">${open.length}</span></h2></div>
+    <div class="list">${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r))).join("")}</div>
+    ${ready.length ? `<div class="card-b reference-why muted">Already on this computer: ${ready.map((r) => esc(r.name) + (r.confirmed ? "" : " (not confirmed yet)")).join(", ")}.</div>` : ""}</section>`;
+}
+
+// Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.
 function jobReferencesHtml(jobId, refs, readOnly = false, shared = 0, required = []) {
   refs = refs || []; required = required || [];
-  const open = required.filter(openResource);
   const has = (ref) => required.flatMap((r) => r.references.filter((x) => x.id === ref.id).map((x) => ({ id: r.id, name: r.name, state: x.state })));
-  const usable = (r) => refs.some((ref) => ref.kind !== "log" && !r.references.some((x) => x.id === ref.id));
   const at = `jobs/${encodeURIComponent(jobId)}/references`;
-  if (!refs.length && !open.length && readOnly) return "";
+  if (!refs.length && readOnly) return "";
   const add = readOnly ? "" : `<div class="card-actions"><button type="button" class="btn small" data-ref-add="${esc(jobId)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add reference</button></div>`;
   // What the dialogs offer under "What does this contain?"
   const wanted = required.filter((r) => r.addable).map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, references: r.references.map((x) => x.id) }));
-  return `<aside class="${refs.length || open.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References" data-resources="${esc(JSON.stringify(wanted))}"><section class="card rail-card">
+  return `<aside class="${refs.length ? "job-rail" : "job-refs-empty"}" id="references" tabindex="-1" aria-label="References" data-resources="${esc(JSON.stringify(wanted))}"><section class="card rail-card">
     <div class="card-h"><h2>References${refs.length ? ` <span class="count">${refs.length}</span>` : ""}</h2>${add}</div>
-    ${refs.length || open.length ? `<div class="list">${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r))).join("")}${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
+    ${refs.length ? `<div class="list">${refs.map((r) => referenceRowHtml(at, r, readOnly, has(r), jobId)).join("")}</div>` : `<div class="empty">Files, links or notes the AI should use for this job.</div>`}
     ${shared ? `<div class="reference-shared"><a href="#/product?section=references">${plural(shared, "project reference")}</a> available to every job.</div>` : ""}</section></aside>`;
 }
 
@@ -18315,7 +18328,7 @@ async function addProjectReferences() {
 // `wanted`: the job's required resources a reference can have. `needed`: the one this was opened for, ticked to begin with.
 async function addReferencesToJob(jobId, wanted = [], needed = "") {
   const open = wanted.filter((r) => r.state !== "available");
-  const v = await pickReferences({ openLocal: open.find((r) => r.id === needed)?.kind === "folder", contains: open.map((r) => ({ ...r, checked: r.id === needed })), hint: "It's added to this job. Nothing runs or restarts." });
+  const v = await pickReferences({ openLocal: open.find((r) => r.id === needed)?.kind === "folder", contains: open.map((r) => ({ ...r, checked: r.id === needed })), hint: open.length ? "If this job stopped for it, Orchestrator looks at it and carries on by itself once it's found there." : "It's added to this job. Nothing runs or restarts." });
   if (v) await postReferences(jobId, { ...referenceBody(v), description: v.description, share: v.share });
 }
 
@@ -18329,7 +18342,7 @@ async function useExistingReference(jobId, resource, card) {
   const refs = [...card.querySelectorAll("[data-ref-id]")].filter((el) => el.dataset.refKind !== "log" && !resource.references.includes(el.dataset.refId));
   const pending = formDialog("Use existing reference", `<fieldset class="field ref-contains"><legend>Which of these has ${esc(resource.name)}?</legend>
       ${refs.map((el) => `<label class="check"><input type="checkbox" name="use" value="${esc(el.dataset.refId)}"${refs.length === 1 ? " checked" : ""}><span>${esc(el.dataset.refName || "Untitled")}</span></label>`).join("")}</fieldset>
-    <small class="hint-text">The AI checks before relying on it. Nothing runs or restarts.</small>`, "Use");
+    <small class="hint-text">The AI checks before relying on it.</small>`, "Use");
   const form = $("#dialog-form");
   let use = [];
   const keep = () => { use = [...form.querySelectorAll("input[name=use]:checked")].map((el) => el.value); };
@@ -18339,14 +18352,14 @@ async function useExistingReference(jobId, resource, card) {
   if (ok && use.length) await postReferences(jobId, { resources: [resource.id], use });
 }
 
-const wantedResources = (el) => JSON.parse(el.closest("#references")?.dataset.resources || "[]");
+const wantedResources = () => JSON.parse($("#references")?.dataset.resources || "[]");
 
 async function changeReference(row, what) {
   const { refAt, refId, refName, refKind, refDescription } = row.dataset;
   const path = `${refAt}/${encodeURIComponent(refId)}`, project = refAt === "project-references";
   let body = {}, done = "Saved";
   if (what === "edit") {
-    const wanted = project ? [] : wantedResources(row);
+    const wanted = project ? [] : wantedResources();
     const pending = formDialog("Edit reference", `${refKind === "app" ? `<p>${esc(refName)}</p>` : `<label class="field"><span>Name</span><input type="text" name="name" maxlength="200" required value="${esc(refName)}"></label>`}
       <label class="field"><span>What should the AI use this for? <span class="muted">(optional)</span></span><input type="text" name="description" maxlength="1000" value="${esc(refDescription)}"></label>
       ${containsHtml(wanted.map((r) => ({ ...r, checked: r.references.includes(refId) })))}`, "Save");
@@ -18373,12 +18386,12 @@ async function changeReference(row, what) {
 
 document.addEventListener("click", (e) => {
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
-  if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources(add));
+  if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources());
   const needed = e.target.closest("[data-resource]");
-  if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, wantedResources(needed), needed.dataset.resource);
+  if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, wantedResources(), needed.dataset.resource);
   if (needed && e.target.closest("[data-resource-use]")) {
-    const resource = wantedResources(needed).find((r) => r.id === needed.dataset.resource);
-    if (resource) void useExistingReference(needed.dataset.resourceJob, resource, needed.closest("#references"));
+    const resource = wantedResources().find((r) => r.id === needed.dataset.resource);
+    if (resource) void useExistingReference(needed.dataset.resourceJob, resource, $("#references"));
   }
   if (e.target.closest("[data-ref-add-project]")) void addProjectReferences();
   if (act) void changeReference(act.closest(".reference-item"), act.dataset.refDo);
