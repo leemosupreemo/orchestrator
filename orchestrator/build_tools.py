@@ -716,6 +716,11 @@ def unity_license_here(home: Path | None = None) -> bool | None:
     return said
 
 
+def forget_license_answer() -> None:
+    """Ask Unity again next time, not within the minute its last answer is kept: the person just activated one."""
+    _asked_unity.clear()
+
+
 def check_platform_sdks(
     root: Path,
     config: Mapping[str, Any],

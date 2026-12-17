@@ -141,12 +141,19 @@ needs no person: it looks before asking, keeps what was found for the project, a
   matched by words. References and resources are many to many: every id counts, an entry keeps each of its suppliers (`supplied_by`), and a
   reference already on the job can be named for another one (`use`) or corrected (**Edit**, `resource_recovery.contains`).
 - **Whether it is really there** is found out for each entry by itself (`checked`, read through `verdict`): by the planner for what was supplied, by a
-  builder that couldn't find it, or by **Check availability** (`check_resource`, `resource_check.py`), one read-only AI turn over the references and the
+  builder that couldn't find it, or by a search (`check_resource`, `resource_check.py`), one read-only AI turn over the references and the
   project that looks for the job's other missing things too. Found takes a path that exists in something on the job; otherwise it is unclear. Not found
   puts the entry back among the missing. An answer lapses when the reference it was about is replaced or removed, and not finding something
   says nothing about a reference added since. A check that fails or is stopped leaves the job's state alone.
-- **Reassess need** asks the same turn whether another approach meets every requirement the entry is for. The answer settles nothing. If there is a way,
-  **Update plan** offers it, and the entry goes only when the new plan leaves it out and its tasks still name those requirements.
+- **Searching needs no button.** A stopped job is searched by itself (`dependencies.waiting`, from the notifier loop): without an AI each round
+  (`missing_files.look`, `here_now`), then with one when something missing hasn't been looked for in what there is now. What a search covered is kept on the
+  entry (`searched`: this computer and the references then attached; planning and building count as one), so it runs again only after the job moved or
+  got a reference, and once even if no AI could answer (`looked_by_itself`). It runs while another blocker stands, but not while an AI is what is missing.
+- **Find alternative** (`ask: need`, also part of the search by itself) asks whether another approach meets every requirement the entry is for. The answer settles
+  nothing. If there is a way, **Update plan** offers it (`resource_recovery.other_way`), and the entry goes only when the new plan leaves it out and its tasks still name those requirements.
+- **Everything in the way counts alike.** What stopped a job (`blocker`) and what else the whole job needs (`resource_recovery.holding`) are one count on one card
+  (`_with_requirements`). `dependencies.held` is the one rule for whether a job may carry on once its blocker is cleared: the automatic resume, a job
+  taken over by another computer, the worker and the fix run all ask it. An entry named by some tasks, or by a requirement those tasks are for, holds only them.
 - **What it answers** is otherwise marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
   note. A review finding of kind `external_prerequisite` gets `supplied_by`, and stops holding the job up while that reference stays on it
   (`blockers.unresolved_external_prerequisites`). A plan assumption that something wasn't available is kept on the reference as

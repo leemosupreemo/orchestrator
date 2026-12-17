@@ -150,9 +150,36 @@ def _named(items: list[str]) -> str:
     return "; ".join(i.rstrip(". ") for i in items)
 
 
+def holding(job: dict[str, Any], root: Path | None = None) -> list[dict[str, Any]]:
+    """What the job lacks that everything left to do waits for. One that a task, or a requirement a task is for, names holds only those
+    tasks while others are ready; one nothing names is needed by the job as a whole. What stopped the job may be another of its
+    requirements (its blocker): that one is left out here."""
+    from orchestrator import blockers, living_spec, task_states
+    missing = [n for n in required_resources.still_open(job, root) if n["kind"] != required_resources.EVIDENCE and not blockers.is_same(job.get("blocker"), n)]
+    if not missing:
+        return []
+    asked = blockers.unresolved_external_prerequisites(job, root)
+    if not task_states.partition_ready_and_blocked(job, asked)["ready"]:
+        return missing
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    done = {int(i) for i in job.get("completed_task_indices") or [] if str(i).isdigit()}
+    left = [t for i, t in enumerate([t for t in plan.get("tasks") or [] if t]) if i not in done]
+    named = {str(r) for t in left if isinstance(t, dict) for r in t.get("resources") or []}
+    wanted = {r for t in left for r in living_spec.task_requirement_ids(t)}
+    by_finding = {p["id"]: set(p.get("requirement_ids") or []) for p in asked}
+
+    def some_tasks_only(n: dict[str, Any]) -> bool:
+        ids = set(n.get("requirement_ids") or []).union(*(by_finding.get(f, set()) for f in n.get("findings") or []))
+        return n["id"] in named or bool(ids & wanted)
+
+    return [n for n in missing if not some_tasks_only(n)]
+
+
 def _can_go_on(job: dict[str, Any], root: Path | None, missing: list[dict[str, Any]]) -> bool:
     """Whether a job that stopped for something has work it can do now. It stopped with none left that it could."""
     from orchestrator import dependencies, task_states
+    if holding(job, root):
+        return False
     split = task_states.partition_ready_and_blocked(job, missing)
     if split["ready"] or split["blocked"]:
         return bool(split["ready"])
@@ -163,6 +190,20 @@ def _at(known: dict[str, Any]) -> str:
     """Where in the project it was found, for the planner."""
     said = known.get("checked") if isinstance(known.get("checked"), dict) else {}
     return f" at `{said['path']}`" if said.get("path") and not said.get("references") else ""
+
+
+def other_way(opened: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Update the plan to do without what is missing (`opened`), where the AI saw how. Nothing the job has to meet goes with it."""
+    other = [n for n in opened if (n.get("reassessed") or {}).get("possible")]
+    if not other:
+        return None
+    return {"label": "There may be another way", "action": "revise", "button": "Update plan", "remaining": [],
+            "reason": f"The AI sees a way to do this without {_named([n['name'] for n in other])}: {_named([n['reassessed']['how'] for n in other])}. "
+                      "Update plan works it out. Every requirement stays, and still has to be proven.",
+            "params": {"corrective": True, "change": "There may be another way to do without these: "
+                       + " ".join(f"{n['name']}: {n['reassessed']['how'].rstrip('. ')}." for n in other)
+                       + " Plan it that way if it holds up. Keep every requirement and acceptance criterion as it is, and the work that is "
+                         "finished. If a requirement can't be fully met that way, say what is still missing instead."}}
 
 
 def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | None:
@@ -181,14 +222,8 @@ def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] |
                            + " ".join(f"{r.get('name')}{_at(r)} (the plan assumed: {r['plan_lacked']})" for r in new)
                            + " Plan the work they make possible. Keep the original requirements and the work that is finished. What is "
                              "still missing stays missing: don't claim it."}}
-    if other := [n for n in opened if (n.get("reassessed") or {}).get("possible")]:
-        return {"label": "There may be another way", "action": "revise", "button": "Update plan", "remaining": [],
-                "reason": f"The AI sees a way to do this without {_named([n['name'] for n in other])}: {_named([n['reassessed']['how'] for n in other])}. "
-                          "Update plan works it out. Every requirement stays, and still has to be proven.",
-                "params": {"corrective": True, "change": "There may be another way to do without these: "
-                           + " ".join(f"{n['name']}: {n['reassessed']['how'].rstrip('. ')}." for n in other)
-                           + " Plan it that way if it holds up. Keep every requirement and acceptance criterion as it is, and the work that is "
-                             "finished. If a requirement can't be fully met that way, say what is still missing instead."}}
+    if move := other_way(opened):
+        return move
     missing = blockers.unresolved_external_prerequisites(job, root)
     live = required_resources.live_findings(job)
     listed = [n for n in opened if not live & set(n.get("findings") or [])]
@@ -244,4 +279,4 @@ def standing(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | 
     return {"title": f"{n} resource{'' if n == 1 else 's'} needed", "text": f"{names}. {effect}",
             "add": next((m["id"] for m in missing if m["kind"] in required_resources.ADDABLE), ""),
             "here": all(required_resources.here_now(m) == required_resources.ABSENT for m in missing),  # this computer says when it's there
-            "waits": not split["ready"] and bool(held or asked or dependencies.stopped(job, root)), "independent": bool(split["ready"]) and tied}
+            "waits": not split["ready"] and bool(held or asked or dependencies.stopped(job, root)) or bool(job.get("stopped_for_resource") and holding(job, root)), "independent": bool(split["ready"]) and tied}

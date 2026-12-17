@@ -1383,6 +1383,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     attention (amber) = your move, working (blue), done (green), failed (red).
     `find` (job_lineage.finder) looks up the job's parent and siblings when it is a part of another."""
     res = _with_resources(_job_state_core(job, root=root, active_run=active_run, archived=archived, find=find), job, root)
+    res = _with_requirements(res, job, root)
     if root is not None and (res.get("next") or {}).get("action") in STARTS_HERE and (away := resource_recovery.elsewhere(job, root)):
         # Starting here would only stop again: what its next work needs is on another computer, or can't be read here.
         then = res["next"]
@@ -1399,6 +1400,8 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
         return res
     if res.get("group") == "needs_you" or res.get("tone") == "failed" or job.get("blocker") or job.get("architectural_findings"):
         issues = _interpret_job_issues(job, res, root=root)
+        if res.get("requirements"):  # something to set up, listed as a requirement of its own: not a failure
+            issues = [i for i in issues if i["relationship"] != "additional_blocker"]
         if issues:
             res = {**res, "issues": issues}
             has_primary_failure = any(i["relationship"] in ("primary_failure", "additional_blocker") for i in issues)
@@ -1478,6 +1481,38 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
                 "next": next_step,
             }
     return res
+
+
+AI_BLOCKERS = ("usage_limit", "capability")  # an AI to wait for or connect: said with its own ways on (quota_recovery_state)
+
+
+def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | None) -> dict[str, Any]:
+    """A job stopped by something to set up (its blocker), with everything else the whole job needs counted beside it: none is ranked
+    above another, and it isn't offered to carry on while one is missing. `requirements`: how many are left; `holding`: the ids of the
+    missing resources among them."""
+    kind, cleared = state.get("blocker_kind"), state.get("label") == "Blocker cleared"
+    away = bool(state.get("elsewhere"))  # another computer has what stopped it
+    if root is None or state.get("group") != "needs_you" or not (kind or cleared or away) or kind in (*AI_BLOCKERS, "disk_full"):
+        return state
+    held = resource_recovery.holding(job, root)
+    if away:
+        return {**state, "next": None, "holding": [n["id"] for n in held]} if held else state
+    if cleared and not held:
+        return state
+    count = len(held) + (0 if cleared else 1)
+    state = {**state, "tone": "attention", "requirements": count, "holding": [n["id"] for n in held], "saved": _has_saved_progress(job)}
+    if kind == "license":
+        others = machine_fit.computers(job, root)
+        from orchestrator import build_tools
+        if len(others) > 1 and not any(c["can"] for c in others):
+            state["reason"] = "No eligible computer has a valid license."
+        if build_tools.unity_license_here() is False:  # a build would only be refused again
+            state["next"] = None
+    state.update(blocker_title=(job.get("blocker") or {}).get("title"), blocker_reason=state["reason"], blocker_steps=state.get("steps") or [], blocker_cleared=cleared)
+    if held:  # more than what stopped it: said and solved one by one on the job's page
+        state.update(next=None, resources=None, steps=[], whole_reason=True, label=f"{count} requirements needed" if count > 1 else f"{held[0]['name'].rstrip('. ')} needed",
+                     reason=f"Resolve {count} requirements to continue." if count > 1 else "Nothing more is done until it's there.")
+    return state
 
 
 # A stop that says nothing about what to do next beyond carrying on, so what is missing decides whether that can help.
@@ -4609,6 +4644,9 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     summary = job_summary(path, job, _feature_names(root))
     summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
+    from orchestrator import blockers
+    # what stopped the job has its own row on its status card, so it isn't listed a second time
+    stopped_it = {n["id"] for n in required_resources.everything(job) if summary["state"].get("requirements") and blockers.is_same(job.get("blocker"), n)}
     return {
         "summary": summary,
         "job": job,
@@ -4617,7 +4655,8 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         "project_reference_count": len(references.of_project(runtime_dir(root))),
         "references": (attached := [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)]),  # its files are on that computer
         "required_resources": [{**r, "here": missing_files.elsewhere_here(r, root)} if r["state"] in ("missing", "not_found") and not remote else r
-                               for r in required_resources.for_page(job, attached, root)],
+                               for r in required_resources.for_page(job, attached, root) if r["id"] not in stopped_it],
+        "other_way": (resource_recovery.other_way(required_resources.still_open(job, root)) or {}).get("params"),
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,
         "changes": job_changes(root, job),
@@ -9798,7 +9837,7 @@ class UIServer(LocalHTTPServer):
         """Resumes the paused jobs whose blocker is cleared now (blockers.py): each at most once an hour (`force`, after Clear
         the lock, skips that wait), so a blocker that comes straight back pauses the job again instead of looping. Runs from
         the notifier loop, so it works with no browser open; Home's refresh and Clear the lock call it too."""
-        from orchestrator import blockers
+        from orchestrator import blockers, dependencies
         from orchestrator.scripts import model_router
         running = self.sessions.running_job_ids()
         resumed = []
@@ -9810,7 +9849,7 @@ class UIServer(LocalHTTPServer):
             from orchestrator import architect_recovery
             needs_human = bool((job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job))
                                or _verification_requires_human(verification))
-            has_prereq = bool(blockers.unresolved_external_prerequisites(job, root))
+            has_prereq = bool(blockers.unresolved_external_prerequisites(job, root) or dependencies.held(job, root))
             if job_id in running or job.get("moved_to") or machine_fit.moving(job) or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
@@ -9893,6 +9932,7 @@ class UIServer(LocalHTTPServer):
     def _start_taken_over(self, root: Path, running: set[str]) -> list[str]:
         """The jobs an offer brought here that haven't been started: their unfinished files come back, then they carry on. Apart from
         bringing them, so one interrupted between the two is started at the next round."""
+        from orchestrator import dependencies
         started = []
         for path in sorted(jobs_dir(root).glob("*.json")) if jobs_dir(root).is_dir() else []:
             job, job_id = read_json_file(path), path.stem
@@ -9910,6 +9950,8 @@ class UIServer(LocalHTTPServer):
             def settle(current: dict[str, Any]) -> None:
                 machine_fit.taken_over(current)
                 missing_files.look(current, root)  # what the other computer lacked may be here
+                if dependencies.held(current, root):
+                    current["stopped_for_resource"] = True  # this computer has what that one lacked, and the job needs more than that
                 if left:
                     current["last_error"] = left
                 elif backup:
@@ -9918,7 +9960,7 @@ class UIServer(LocalHTTPServer):
             job = update_job_file(path, settle)
             source = job["handovers"][-1].get("from")
             self.audit.record("job_taken_over", "Orchestrator", ip="server", job=job_id, source=source)
-            if not left and (resource_recovery.next_move(job, root) or {}).get("action") != "revise":
+            if not left and not job.get("stopped_for_resource") and (resource_recovery.next_move(job, root) or {}).get("action") != "revise":
                 _start_unattended(self, root, job_id, path, job)
                 started.append(job_id)
                 print(f"  Continuing {job_id}, which {source} couldn't run", flush=True)
@@ -9926,7 +9968,8 @@ class UIServer(LocalHTTPServer):
 
     def continue_supplied_jobs(self, root: Path) -> list[str]:
         """Carries on the jobs that stopped for something missing once it is there (dependencies.py): what the project has is added, what
-        a person added is looked at once, and the job resumes only when that found it. Runs from the notifier loop only."""
+        a person added is looked at once, what nobody has looked for on this
+        computer is searched for once, and the job resumes only when that found it. Runs from the notifier loop only."""
         from orchestrator import architect_recovery, controller_lease, dependencies
         from orchestrator.scripts import model_router
         running, carried = self.sessions.running_job_ids(), []
@@ -9941,8 +9984,10 @@ class UIServer(LocalHTTPServer):
                     if exc.status != HTTPStatus.NOT_FOUND:
                         raise
                     continue
-            if job.get("status") != "human-needed" or not (job.get("stopped_for_resource") or job.get("stopped_for_reference")) \
-                    or job_id in running or job.get("moved_to") or job.get("paused_by_user") or job.get("blocker") or (str(root), job_id) in self._publishing_jobs \
+            # stopped by something to set up, what was added meanwhile is still looked at (that asks an AI, so not while one is what it lacks)
+            blocked = (job.get("blocker") or {}).get("kind") if isinstance(job.get("blocker"), dict) else None
+            if job.get("status") != "human-needed" or not (blocked or job.get("stopped_for_resource") or job.get("stopped_for_reference")) \
+                    or job_id in running or job.get("moved_to") or job.get("paused_by_user") or blocked in (*AI_BLOCKERS, "sign_in") or (str(root), job_id) in self._publishing_jobs \
                     or (job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job)) \
                     or _verification_requires_human(job.get("verification")) or controller_lease.blocking_holder(job) \
                     or not model_router.local_machine_permitted(root, job):
@@ -9976,7 +10021,7 @@ class UIServer(LocalHTTPServer):
                 continue
             if not step:
                 continue
-            params = {"id": step["id"], "ask": "availability"} if step["action"] == "check_resource" else None
+            params = {"id": step["id"], "ask": step["ask"]} if step["action"] == "check_resource" else None
             _start_unattended(self, root, job_id, path, job, step["action"] if params else None, params)
             self.audit.record("supplied_job_checked" if params else "supplied_job_resumed", "Orchestrator", ip="server", job=job_id)
             carried.append(job_id)
@@ -12200,6 +12245,10 @@ class UIHandler(BaseHTTPRequestHandler):
             self._require_owner("refresh this job's startup checks")
             job = read_json_file(resolve_job_path(root, parts[1]))
             self._json({"blockers": job_blockers(root, job, refresh=True)})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "check-requirement":
+            # Look again, now, at what stopped the job; it carries on if that was the last thing it needed.
+            self._require_owner("check what a job needs")
+            self._json(self._check_requirement(root, parts[1]))
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "runs":
             # A job's runs on their own, for the run page: the job it belongs to and its sibling runs.
             _, job = _load_job_for_read(root, parts[1])
@@ -13119,6 +13168,26 @@ class UIHandler(BaseHTTPRequestHandler):
 
     def _resume_cleared_jobs(self, root: Path, force: bool = False) -> list[str]:
         return self.server.resume_cleared_jobs(root, force=force)
+
+    def _check_requirement(self, root: Path, job_id: str) -> dict[str, Any]:
+        from orchestrator import blockers, build_tools, dependencies
+        job = read_json_file(resolve_job_path(root, job_id))
+        blocker = job.get("blocker") if isinstance(job.get("blocker"), dict) else None
+        if not blocker:
+            return {"cleared": True, "resumed": False, "message": "That isn't in the way any more."}
+        if blocker.get("kind") == "license":
+            build_tools.forget_license_answer()
+        cleared = blockers.is_cleared(blocker, root, job=job)
+        if cleared:
+            if job_id in self._resume_cleared_jobs(root, force=True):
+                return {"cleared": True, "resumed": True, "message": "It's there now. The job is carrying on."}
+            held = dependencies.held(job, root)
+            return {"cleared": True, "resumed": False, "message": f"It's there now. {held}".strip()}
+        here = product_sync.computer_name()
+        if blocker.get("kind") == "license":
+            return {"cleared": False, "resumed": False, "message": f"{here} still has no valid license." if cleared is False
+                    else f"{here} has a license, but Unity refused it last time. Activate it again in Unity Hub, or try again to see if it's accepted now."}
+        return {"cleared": False, "resumed": False, "message": "Still not there." if cleared is False else "Only trying again can tell whether it's fixed."}
 
     def _after_opencode_provider_connected(self, root: Path, provider: str, retry_job: str = "") -> dict[str, Any]:
         from orchestrator import opencode_providers

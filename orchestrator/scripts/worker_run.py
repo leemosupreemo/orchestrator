@@ -1504,6 +1504,10 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         print(f"\nThis job moved to {job['moved_to']} and is worked on there now. Nothing was run here.")
         return
     note_automatic_models(job)
+    from orchestrator import dependencies
+    if isinstance(job.get("blocker"), dict) and (held := dependencies.held(job, ROOT, by_person=True)):  # it needs more than what stopped it
+        print(f"\n⏸ {held}", flush=True)
+        return
     if isinstance(job.get("blocker"), dict):  # running again: what it waited on is cleared (or the person chose to try)
         job["last_blocker"] = job.pop("blocker")  # kept so a blocker that comes straight back isn't auto-resumed again
         job.pop("handover", None)  # it runs here after all

@@ -656,14 +656,15 @@ const recentHandoffs = (() => {
   };
 })();
 // Which of the person's computers can do this job, and why not the others (machine_fit.computers). Nothing to choose between with one that can.
-function computersHtml(computers) {
-  if (!computers?.length || (computers.length === 1 && computers[0].can)) return "";
+function computersHtml(computers, { title = "Computers for this job", more = "" } = {}) {
+  const shown = computers?.length && !(computers.length === 1 && computers[0].can);
+  if (!shown) return more ? `<details class="fold"><summary>Technical details</summary>${more}</details>` : "";
   const says = (c) => (c.ready ? ["done", "Can run this"] : c.can && !c.online ? ["idle", "Offline"] : c.can ? ["idle", "Busy"] : ["failed", "Can't run this"]);
-  return `<details class="fold" data-computers><summary>Computers for this job</summary><ul class="status-computers">${computers.map((c) => {
+  return `<details class="fold" data-computers><summary>${title}</summary><ul class="status-computers">${computers.map((c) => {
     const [tone, word] = says(c);
     const why = c.has || c.why;
     return `<li><span><strong>${esc(c.name)}</strong>${c.here ? " (this one)" : ""}${why ? `<span class="muted">${esc(why)}${c.has && c.why && c.why !== "Offline" && !c.why.startsWith("Doesn't have") ? `. ${esc(c.why)}` : ""}</span>` : ""}</span><span class="pill ${tone}">${word}</span></li>`;
-  }).join("")}</ul></details>`;
+  }).join("")}</ul>${more}</details>`;
 }
 
 // Why this computer has the job, when another couldn't run it.
@@ -8327,10 +8328,6 @@ function verificationStatusHtml(v, jobId = "") {
       <ul class="assumptions">${details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>` : ""}`);
 }
 
-// What the job still lacks, apart from why its last run stopped (resource_recovery.standing). Each one is listed under References.
-// How many, only: which ones, what waits for them and what to do about each is the card under this one (neededFirstHtml).
-const resourcesNeededHtml = (r) => r ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#needed">${esc(r.title)}</button></p>` : "";
-
 function recoveryPolicyHtml(policy, jobId = "", next = null) {
   // Missing verification is the Verification card's to say.
   const escalations = (Array.isArray(policy?.escalations) ? policy.escalations : []).filter((e) => e.kind !== "missing_verification");
@@ -8478,7 +8475,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     : "";
   const clearLockAction = !activeRun && !asRemote && s.state.blocker_kind === "git_lock"
     ? `<button type="button" class="btn small primary" data-clear-git-lock>Clear lock</button>` : "";
-  const nextBtnClass = signInAction || clearLockAction ? "btn small" : "btn small primary";
+  const blockedBySetup = Boolean(s.state.requirements) && !activeRun; // stopped by something to set up: each one is a row with its own button
+  const nextBtnClass = blockedBySetup || signInAction || clearLockAction ? "btn small" : "btn small primary";
   // Another job building the same files right now: merging this one would race it, so Merge waits (overlapAdviceHtml says why).
   const overlapHold = next?.action === "merge" ? (data.overlaps || []).find((o) => o.running) : null;
   const diskErrorText = [s.state.reason, job.last_error, runRel?.unreported?.headline].filter(Boolean).join(" ");
@@ -8490,7 +8488,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const diskBlocked = !s.archived && (s.state.blocker_kind === "disk_full"
     || localDiskBlocked
     || (!activeRun && state?.disk_low !== false && /not enough disk space|free up space|no space left on device|builds need \d+\s*gb/i.test(diskErrorText)));
-  const showNextAction = next && !diskBlocked && !(signInAction && next.action === "debug");
+  const showNextAction = next && next.action !== "add_reference" && !diskBlocked && !(signInAction && next.action === "debug");
   const stoppedRunForJob = !activeRun && s.state.label === "Paused by you"
     ? ((data.runs || []).find((r) => !r.running && (r.stopped || r.id === s.state.paused_by_user?.run_id)) || null)
     : null;
@@ -8503,7 +8501,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
-    : `${signInAction}${clearLockAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
+    : `${blockedBySetup ? "" : `${signInAction}${clearLockAction}`}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
       ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : ""}`;
 
   const envSetup = !s.archived && data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
@@ -8588,7 +8586,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     if (nothingBuilt && idx === 1) return { state: "active failed", icon: "!" };
     if (isJobComplete || idx < currentPhaseIndex) return { state: "done", icon: "✓" };
     if (idx === currentPhaseIndex) {
-      const isBlockedOrFailed = s.state.tone === "failed" || diskBlocked || Boolean(s.state.blocker) || Boolean(s.state.blocker_kind);
+      const isBlockedOrFailed = !s.state.requirements && (s.state.tone === "failed" || diskBlocked || Boolean(s.state.blocker) || Boolean(s.state.blocker_kind));
       const tone = isBlockedOrFailed ? "failed" : ["merge", "complete"].includes(s.state.next?.action) ? "done" : s.state.group === "needs_you" ? "attention" : "active";
       const icon = isBlockedOrFailed ? "!" : (loopingBack ? "↻" : String(idx + 1));
       return { state: `active ${tone}${loopingBack ? " iterating" : ""}`, icon };
@@ -9239,6 +9237,26 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const hero = (parts) => Html.statusCard({ id: "job-hero", kind: "job-hero", corner: copyFailureBtnHtml, ...parts });
   const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
   const stepsHtml = (steps) => (steps?.length > 1 ? `<ol class="status-steps">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : steps?.length ? `<p class="status-text">${esc(steps[0])}</p>` : "");
+  const plainButtons = (html) => html.replaceAll("btn small primary", "btn small"); // no requirement comes before another
+  const blockedRows = [
+    ...(toolBlocked ? [{ title: toolBlockedTitle, why: toolBlockedReason, how: toolBlockedSteps, actions: plainButtons(toolBlockedActions) }] : []),
+    ...(blockedBySetup && s.state.blocker_title && !(toolBlocked && s.state.blocker_kind === "tool") ? [{
+      title: s.state.blocker_title, why: s.state.blocker_reason, how: s.state.blocker_steps, met: s.state.blocker_cleared,
+      actions: data.remote ? "" : plainButtons(signInAction || clearLockAction
+        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">${s.state.blocker_kind === "license" ? "Check license" : "Check again"}</button>`) }] : []),
+  ];
+  const requirements = (blocked = []) => requirementsHtml(s.id, data.references, data.required_resources, { readOnly: Boolean(data.remote || s.archived), blocked, otherWay: data.other_way });
+  const leftToResolve = blockedRows.filter((b) => !b.met).length + (s.state.holding || []).length;
+  // One card for everything in the job's way. Something to set up isn't a failure, so it is never red.
+  const blockedHero = () => hero({
+    tone: "attention", icon: activityView.renderHero("blocked"), title: "Job blocked",
+    why: [`Resolve ${leftToResolve === 1 ? "this" : `${leftToResolve} requirements`} to continue.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
+    body: `${requirements(blockedRows)}${renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
+    actions: toolBlocked ? "" : heroAction,
+    meta: movedHereHtml(job),
+    foot: computersHtml(data.computers, { title: "Computers and technical details", more: [job.last_error, s.state.blocker].filter(Boolean).map((t) => `<p class="muted">${esc(t)}</p>`).join("") }),
+  });
+  const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || label)}</button>`;
     const alts = (s.state?.recovery_alternatives || []).map((alt) => alt.action === "ollama_models" ? `<button type="button" class="btn small" data-ollama-models>${esc(alt.label)}</button>` : `<a class="btn small" href="#/config/ai">${esc(alt.label)}</a>`);
@@ -9246,7 +9264,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     return hero({
       tone: "failed", icon: activityView.renderHero("failed"), title: esc(s.state?.label || "Run interrupted"),
       why: [s.state?.blocker_headline ? `<strong>${esc(s.state.blocker_headline)}</strong>` : "", esc(s.state?.reason || "Connect another AI provider or resume when your limit resets.")],
-      body: `${resourcesNeededHtml(s.state?.resources)}
+      body: `${requirements()}
         ${(s.state?.work_remaining || []).length ? `<div class="hero-issue-group"><strong class="t-secondary">Work remaining</strong><ul class="hero-issues stack gap-4 mt-4">${s.state.work_remaining.map((w) => `<li class="hero-issue-row">${esc(w)}</li>`).join("")}</ul></div>` : ""}`,
       note: s.state?.progress_summary ? esc(s.state.progress_summary) : "",
       actions: s.state?.machine_restricted ? ""
@@ -9258,14 +9276,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ${s.state?.technical_details ? `<details class="fold"><summary>Technical details</summary><pre class="hero-error-pre">${esc(s.state.technical_details)}</pre></details>` : ""}`,
     });
   };
-  const heroHtml = reviewingPlan ? ""
-    : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
-    : toolBlocked ? hero({ tone: "failed", icon: activityView.renderHero("blocked"), title: esc(toolBlockedTitle), corner: "", why: [esc(toolBlockedReason)], fix: stepsHtml(toolBlockedSteps), actions: toolBlockedActions })
+  const heroHtml = reviewingPlan ? (requirements() ? hero({ tone: "attention", icon: activityView.renderHero("input"), title: "Needed for this plan", corner: "", body: requirements() }) : "")
+    : diskBlocked ? hero({ tone: esc(heroTone), icon: activityView.renderHero("blocked"), title: "Low disk space", corner: "", why: [esc(diskBlockedReason)], body: requirements(), fix: stepsHtml(s.state.steps), actions: heroAction, meta: machineDiskLineHtml })
+    : toolBlocked || blockedBySetup ? blockedHero()
     : (s.state?.free_ai_exhausted || s.state?.no_eligible_ai || s.state?.label === "Run interrupted") && !activeRun ? interruptedHero()
     : hero({
       tone: esc(heroTone), icon: heroOrbHtml, title: heroTitle, why: [heroReason],
       body: `${heroReasonDetails}
-          ${resourcesNeededHtml(s.state?.resources)}
+          ${needsTitle}${requirements()}
           ${typeof renderStructuredIssues === "function" ? renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason) : ""}
           ${movedMissingNote}
           ${autoStopped ? "" : wipRestoreNote(job, !activeRun)}
@@ -9319,15 +9337,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
 
       ${heroHtml}
 
-      ${neededFirstHtml(s.id, data.references, data.required_resources, Boolean(data.remote || s.archived))}
-      ${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}
+      ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
 
       ${unvalidatedTestsHtml}
       ${defectsHtml}
-      ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : data.blockers, data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
+      ${jobStartBlockers(toolBlocked ? (data.blockers || []).filter((b) => !["build-tool", "test-tool", "manifest-deps"].includes(b.id) && !String(b.id || "").startsWith("version-") && !String(b.id || "").startsWith("req-") && !String(b.id || "").startsWith("android-") && !String(b.id || "").startsWith("unity-")) : (data.blockers || []).filter((b) => !(blockedBySetup && b.id === "unity-license")), data.startup_recheck && state.you?.role !== "member", id, effectiveEnvSetup)}
 
       ${intakeRouteHtml(job)}
       ${unplacedPartsHtml(job)}
@@ -11068,6 +11085,16 @@ document.addEventListener("click", (e) => {
     api("blockers/clear-lock", { method: "POST", body: {} })
       .then((res) => { toast(res.resumed?.length ? `Lock cleared. Resumed ${plural(res.resumed.length, "job")}.` : "Lock cleared."); return route(); })
       .catch((err) => { clearLock.disabled = false; toast(err.message, true); });
+    return;
+  }
+  const check = e.target.closest("[data-check-requirement]");
+  if (check) { // a blocked job's row: look again now; the job carries on by itself if that was the last thing it needed
+    const label = check.textContent;
+    check.disabled = true;
+    check.textContent = "Checking…";
+    api(`jobs/${encodeURIComponent(check.dataset.checkRequirement)}/check-requirement`, { method: "POST", body: {} })
+      .then((res) => { toast(res.message, res.cleared ? "success" : "warning"); return route(); })
+      .catch((err) => { if (check.isConnected) { check.disabled = false; check.textContent = label; } toast(err.message, true); });
     return;
   }
   const all = e.target.closest("[data-show-all]");
@@ -18074,42 +18101,59 @@ function referenceRowHtml(at, r, readOnly, needed = [], jobId = "") {
       ${r.has?.length ? `<div class="reference-why muted">Found to have: ${esc(r.has.join(", "))}. Added by itself to jobs that need it.</div>` : ""}
       ${needed.map((n) => `<div class="reference-why">${esc(n.name)} · <span class="${n.state === "not_found" || n.state === "unavailable" ? "warn" : "muted"}">${RESOURCE_IN[n.state] || ""}</span></div>`).join("")}</div>
     ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
-      <div class="more-menu">${unsure && jobId ? `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: unsure.id, ask: "availability" })}>Check availability</button>` : ""}${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
+      <div class="more-menu">${unsure && jobId ? `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: unsure.id, ask: "availability" })}>Check again</button>` : ""}${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
 }
 
-const RESOURCE_OPEN = { missing: "Missing", not_found: "Not found in what was added", unclear: "Couldn't be confirmed" };
-const NEEDED_ICON = { ...REF_ICON, tool: "i-terminal", license: "i-key", access: "i-lock" };
+const RESOURCE_OPEN = { not_found: "Not found in what was added", unclear: "Couldn't be confirmed" };
+const RESOURCE_MET = { ready: "On this computer", available: "Found" };
 const openResource = (r) => ["missing", "not_found"].includes(r.state) || (r.state === "unclear" && !r.references.length);
 
 // `usable`: whether something else on the job could have it, so nothing has to be attached again.
-function missingResourceHtml(jobId, r, readOnly, usable) {
+// `otherWay`: how the plan would be updated to do without what is missing, where the AI saw a way (resource_recovery.other_way).
+function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
   const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
-  const check = (ask, label) => `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask })}>${label}</button>`;
-  const look = check("availability", "Check availability"), install = installToolButtonHtml(r.install, { jobId });
+  const install = installToolButtonHtml(r.install, { jobId });
   const get = r.source ? `<a class="btn small" href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">Get it from ${esc(new URL(r.source.url).hostname.replace(/^www\./, ""))} ↗</a>` : "";
-  const menu = `${r.addable ? look : ""}${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${check("need", "Reassess need")}`;
   const other = r.reassessed;
+  const more = `${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${
+    other?.possible && otherWay ? `<button type="button" class="btn small" ${act("revise", { job: jobId, ...otherWay })}>Update plan</button>`
+      : `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask: "need" })} title="The AI looks for it again, then for a way to meet the same requirements without it">Find alternative</button>`}`;
+  const said = r.install ? "Can be installed" : RESOURCE_OPEN[r.state];
   return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
-    <svg class="icon" aria-hidden="true"><use href="#${NEEDED_ICON[r.kind] || "i-alert"}"/></svg>
-    <div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta warn">${r.install ? "Can be installed" : RESOURCE_OPEN[r.state]}</div>
+    ${requirementIcon("missing")}
+    <div class="main-col"><div class="title">${esc(r.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
       ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
       ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
       ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
       ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(r.here))}">Use it</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : look}</div>`}</div>
-    ${readOnly ? "" : `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${esc(r.name)}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">${menu}</div></details>`}</div>`;
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(r.here))}">Use it</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
+    </div>`;
 }
 
-// What the job can't be finished without, right under its status: getting these is the next thing to do. `required` is
-// required_resources.for_page.
-function neededFirstHtml(jobId, refs, required, readOnly = false) {
-  const open = (required || []).filter(openResource), ready = (required || []).filter((r) => r.state === "ready");
-  if (!open.length) return "";
+// Whether one requirement is there: amber while it's missing, green once it is. Red is for work that failed, never for something to set up.
+const requirementIcon = (is) => `<svg class="icon requirement-icon is-${is}" aria-hidden="true"><use href="#${is === "met" ? "i-check" : "i-alert"}"/></svg><span class="sr-only">${is === "met" ? "Done:" : is === "added" ? "Waiting to be checked:" : "Missing:"}</span>`;
+
+// What stopped the job, as one of its requirements: { title, why, how: [steps], actions, met }.
+function blockerRowHtml(b) {
+  return `<div class="item reference-item" data-requirement>
+    ${requirementIcon(b.met ? "met" : "missing")}
+    <div class="main-col"><div class="title">${esc(String(b.title || "Blocked").replace(/ required$/, ""))}</div>
+      ${b.met || !b.why ? "" : `<div class="reference-why">${esc(b.why)}</div>`}
+      ${b.met || !b.how?.length ? "" : `<details class="fold"><summary>How to set it up</summary>${b.how.map((step) => `<p class="reference-why">${esc(step)}</p>`).join("")}</details>`}
+      ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
+}
+
+// Everything the job needs that isn't there, in its status card: one row each with its own way to get it, in no order of importance.
+// `blocked`: what stopped it (blockerRowHtml). `required` is required_resources.for_page. Those that are there show only while others aren't.
+function requirementsHtml(jobId, refs, required, { readOnly = false, blocked = [], otherWay = null } = {}) {
+  const open = (required || []).filter(openResource);
+  if (!open.length && !blocked.length) return "";
   const usable = (r) => (refs || []).some((ref) => ref.kind !== "log" && !r.references.some((x) => x.id === ref.id));
-  return `<section class="card mb-16" id="needed" tabindex="-1" aria-label="Needed first"><div class="card-h"><h2>Needed first <span class="count">${open.length}</span></h2></div>
-    <div class="list">${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r))).join("")}</div>
-    ${ready.length ? `<div class="card-b reference-why muted">Already on this computer: ${ready.map((r) => esc(r.name) + (r.confirmed ? "" : " (not confirmed yet)")).join(", ")}.</div>` : ""}</section>`;
+  const done = (icon, r, word) => `<div class="item reference-item" data-requirement>${requirementIcon(icon)}<div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta">${word}</div></div></div>`;
+  return `<div class="list requirements" id="needed" tabindex="-1">${blocked.map(blockerRowHtml).join("")}${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r), otherWay)).join("")}${
+    (required || []).filter((r) => r.state === "added").map((r) => done("added", r, "Added, not checked yet")).join("")}${
+    (required || []).filter((r) => RESOURCE_MET[r.state]).map((r) => done("met", r, `${RESOURCE_MET[r.state]}${r.state === "ready" && !r.confirmed ? " (not confirmed yet)" : ""}`)).join("")}</div>`;
 }
 
 // Beside the job on wide screens, under its top section on narrow ones; with nothing in it, one slim row that still offers to add.

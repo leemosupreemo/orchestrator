@@ -360,7 +360,7 @@ class PageTests(unittest.TestCase):
         self.assertIn(".hero-copy-log-btn {", css)
         self.assertIn(".hero-copy-log-btn.is-copied {", css)
         self.assertIn("const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null", app)
-        self.assertIn('const showNextAction = next && !diskBlocked && !(signInAction && next.action === "debug");', app)
+        self.assertIn('const showNextAction = next && next.action !== "add_reference" && !diskBlocked && !(signInAction && next.action === "debug");', app)
 
     def test_job_and_list_titles_wrap_up_to_two_lines_before_clamping(self):
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()

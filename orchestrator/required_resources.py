@@ -98,6 +98,24 @@ def _version(ref: dict[str, Any]) -> str:
     return f"{references.ref_id(ref)}@{ref.get('added_at') or ''}"  # replacing what it points to gives it a new time
 
 
+def _where(job: dict[str, Any]) -> dict[str, Any]:
+    """What a search covers: this computer's project and everything attached. While that is the same, searching again finds the same."""
+    from orchestrator import local_references
+    return {"computer": local_references.this_computer(),
+            "references": sorted(_version(r) for r in job.get("reference_artifacts") or [] if isinstance(r, dict) and r.get("kind") != "log")}
+
+
+def searched(job: dict[str, Any], entry: dict[str, Any]) -> None:
+    """An AI looked for `entry` in all there is now."""
+    entry["searched"] = _where(job)
+
+
+def unsearched(job: dict[str, Any], root: Any = None) -> dict[str, Any] | None:
+    """The first missing file or folder nobody has looked for in what there is now: on this computer, in what is attached."""
+    here = _where(job)
+    return next((n for n in still_open(job, root) if n["kind"] in ADDABLE and n.get("searched") != here), None)
+
+
 def look_again(entry: dict[str, Any], ref: dict[str, Any]) -> None:
     """The person says `ref` has it, so not finding it there earlier no longer stands. What was seen in the others does."""
     said = entry.get("checked")
@@ -251,6 +269,7 @@ def planned(job: dict[str, Any], root: Path | None = None) -> None:
         claims = []
         for entry in read(plan["required_resources"]):
             known = _merge(found, entry, "plan")
+            searched(job, known)  # planning reads the project and the references before it says what is missing
             ids.update({entry["id"]: known["id"], known["id"]: known["id"]})
             listed.append({k: known[k] for k in ("id", "name", "why", "kind", "required", "requirement_ids", "check", "source") if k in known})
             if "claim" in entry:
@@ -327,8 +346,10 @@ def conclude(job: dict[str, Any], rid: str, claim: dict[str, Any], root: Path | 
     entry = next((n for n in found if n["id"] == rid), None)
     if entry is None:
         return ""
+    searched(job, entry)
     state, note, ref = _shown(job, entry, claim, root)
     if state != FOUND and not asked_for:
+        record(job, found, entry)
         return ""
     from orchestrator import references
     asked = [f for f in findings(job) if finding_id(f) in (entry.get("findings") or [])]
@@ -375,6 +396,8 @@ def lacked(job: dict[str, Any], raw: Any, task: dict[str, Any] | None = None) ->
         return []
     found = everything(job)
     named = [_merge(found, entry, "build") for entry in entries]
+    for entry in named:
+        searched(job, entry)
     for entry in named:
         entry.pop("assumed", None)
         entry.pop("settled", None)  # what it stopped on isn't settled, whatever was said before

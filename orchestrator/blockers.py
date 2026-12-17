@@ -348,6 +348,17 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
     return ["Fix it as it says, then press Try again."]
 
 
+def is_same(blocker: Any, resource: dict[str, Any]) -> bool:
+    """Whether a listed requirement (required_resources) is the very thing that stopped the job, so it is said and counted once."""
+    if not isinstance(blocker, dict):
+        return False
+    check = str(resource.get("check") or "")
+    if blocker.get("kind") == "license":
+        return check == f"license:{blocker.get('key')}" or (resource.get("kind") == "license" and str(blocker.get("key") or "-") in str(resource.get("name") or "").lower())
+    return blocker.get("kind") == "tool" and check in {f"command:{t.get('binary')}" for t in [*(blocker.get("missing_tools") or []), {"binary": blocker.get("key")}]
+                                                       if isinstance(t, dict) and t.get("binary")}
+
+
 def due_for_auto_resume(blocker: dict[str, Any], now: float | None = None) -> bool:
     return (time.time() if now is None else now) - float(blocker.get("auto_resumed_at") or 0) >= AUTO_RESUME_EVERY
 

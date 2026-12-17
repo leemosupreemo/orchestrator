@@ -132,10 +132,10 @@ class JobsWithPartsTests(unittest.TestCase):
         self.assertIn("Waive it", found["next"])
         self.assertIn("more work", found["next"])
 
-    def test_an_unresolved_blocker_is_a_decision_for_the_person(self):
+    def test_a_blocked_job_says_its_checks_wait(self):
         job = {**single(), "blocker": {"kind": "needs_person", "title": "Pick a payment provider"}}
         found = vs.summarize(job, head="c1", root=None)
-        self.assertEqual(found["state"], "decision")
+        self.assertEqual(found["state"], "blocked")
         self.assertIn("Pick a payment provider", found["why"])
 
 

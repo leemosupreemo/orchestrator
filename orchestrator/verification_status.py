@@ -167,8 +167,7 @@ def summarize(job: dict[str, Any], *, find: Callable[[str], dict[str, Any] | Non
         return result(DECISION, "Every part was set aside, so there is nothing left to build or verify.",
                       "Bring a part back (Undo, in the plan), or archive this job.")
     if blocker and gaps and gaps[0].startswith("Unresolved blocker"):
-        return result(DECISION, f"{blocker.get('title') or 'Something'} needs your decision before this can finish.",
-                      "Resolve it, then retry verification.", action=RETRY if check is None else None)
+        return result(BLOCKED, f"{str(blocker.get('title') or 'Something').rstrip('. ')}. Checks run once the job can continue.", "", action=RETRY if check is None else None)
     if prerequisites and gaps and gaps[0].startswith("Unresolved external prerequisite"):
         return result(BLOCKED, f"Something only you can provide is missing: {prerequisites[0]['summary']}", "Provide it, then confirm it here.",
                       action=blockers.prerequisite_action(prerequisites[0]))

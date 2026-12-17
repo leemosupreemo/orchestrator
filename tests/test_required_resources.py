@@ -449,36 +449,41 @@ const act = (name, params) => `data-action="${name}" data-params="${esc(JSON.str
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, formatBytes = String;
 const state = {};
 const installToolButtonHtml = (tool) => tool ? `<button data-install-tool="${tool.id}">Install ${tool.name}…</button>` : '';
-eval(cut('const REF_ICON', '// The project\'s own: saved once') + cut('// What a reference has, of what', '// The one Add reference dialog') + cut('const resourcesNeededHtml', 'function recoveryPolicyHtml') + `
+eval(cut('const REF_ICON', '// The project\'s own: saved once') + cut('// What a reference has, of what', '// The one Add reference dialog') + `
 const client = { id: 'N-1', name: 'DAoC <client>', why: 'Rebuilds textures.', kind: 'folder', state: 'missing', addable: true, tasks: [2], references: [], finding: '', note: '', reassessed: null };
 const ref = { id: 'r1', name: 'stuff', kind: 'file', storage: 'copy', available: true, detail: 'Copy', can: ['edit'] };
-let html = neededFirstHtml('j', [], [client]);
-assert(html.includes('DAoC &lt;client&gt;') && html.includes('>Missing<') && html.includes('data-resource-add') && html.includes('Task 2 waits for it.'), 'shown with nothing attached');
+let html = requirementsHtml('j', [], [client]);
+assert(html.includes('DAoC &lt;client&gt;') && html.includes('is-missing') && html.includes('Missing:') && html.includes('data-resource-add') && html.includes('Task 2 waits for it.'), 'shown with nothing attached');
 assert(!html.includes('data-resource-use'), 'there is nothing to reuse');
-assert(neededFirstHtml('j', [], []) === '' && !jobReferencesHtml('j', [], false, 0, [client]).includes('data-resource='), 'said in one place');
-assert(html.includes('Check availability') && html.includes('Reassess need') && !html.includes("It's there now") && !html.includes('Not needed'), 'each action says what it does');
+assert(requirementsHtml('j', [], []) === '' && !jobReferencesHtml('j', [], false, 0, [client]).includes('data-resource='), 'said in one place');
+assert(html.includes('>Find alternative<') && !html.includes('Check availability') && !html.includes('Update plan') && !html.includes('Not needed'), 'it is looked for by itself; the person adds it or asks for another way');
+html = requirementsHtml('j', [], [{ ...client, reassessed: { possible: true, how: 'Redraw them' } }], { otherWay: { change: 'x', corrective: true } });
+assert(html.includes('Another way: Redraw them') && html.includes('data-action="revise"') && !html.includes('Find alternative'), 'what was found is under the resource, with the way to use it');
 const all = [client, { ...client, id: 'N-2', name: 'Spawns', state: 'available', references: [{ id: 'r1', state: 'available' }] }, { ...client, id: 'N-3', name: 'Maps', state: 'not_found', note: 'No maps', references: [{ id: 'r1', state: 'not_found' }] }];
-html = neededFirstHtml('j', [ref], all);
+html = requirementsHtml('j', [ref], all);
 assert((html.match(/data-resource=/g) || []).length === 2, 'what is missing or was not found');
 const row = jobReferencesHtml('j', [ref], false, 0, all);
 assert(row.includes('Spawns · ') && row.includes('>Found<') && row.includes('Maps · ') && row.includes('Not found here'), 'a reference says everything it is said to have, each with its own answer');
 assert((html.match(/data-resource-use/g) || []).length === 1, 'only what could still be in something attached offers to use it');
 const found = { ...client, here: { path: '/Users/me/<x>', folder: true, allow: '/Users/me/<x>' } };
-html = neededFirstHtml('j', [], [found]);
+html = requirementsHtml('j', [], [found]);
 assert(html.includes('/Users/me/&lt;x&gt;') && html.includes('data-resource-here=') && html.includes('data-resource-add'), 'offered where it is, beside adding another');
 state.you = { role: 'member' };
-assert(!neededFirstHtml('j', [], [found]).includes('data-resource-here=') && neededFirstHtml('j', [], [{ ...found, here: { ...found.here, allow: '' } }]).includes('data-resource-here='), 'only an owner allows a folder');
+assert(!requirementsHtml('j', [], [found]).includes('data-resource-here=') && requirementsHtml('j', [], [{ ...found, here: { ...found.here, allow: '' } }]).includes('data-resource-here='), 'only an owner allows a folder');
 state.you = null;
-html = neededFirstHtml('j', [], [client], true);
-assert(html.includes('Missing') && !html.includes('<button'), 'a copy of another computer\\'s job only says so');
-html = neededFirstHtml('j', [], [{ ...client, kind: 'access', addable: false, finding: 'P-1', reassessed: { possible: false, how: 'It signs the build' } }]);
+html = requirementsHtml('j', [], [client], { readOnly: true });
+assert(html.includes('Missing:') && !html.includes('<button'), 'a copy of another computer\\'s job only says so');
+html = requirementsHtml('j', [], [{ ...client, kind: 'access', addable: false, finding: 'P-1', reassessed: { possible: false, how: 'It signs the build' } }]);
 assert(html.includes('confirm_prerequisite') && !html.includes('data-resource-add') && html.includes('Still needed: It signs the build'), 'a review asked: it is confirmed, and nothing is attached');
-html = neededFirstHtml('j', [], [{ ...client, source: { url: 'https://www.darkageofcamelot.com/download', note: 'Needs an account' } },
+html = requirementsHtml('j', [], [{ ...client, source: { url: 'https://www.darkageofcamelot.com/download', note: 'Needs an account' } },
   { ...client, id: 'N-4', kind: 'tool', name: 'FFmpeg', addable: false, install: { id: 'ffmpeg', name: 'FFmpeg' } }, { ...client, id: 'N-5', name: 'Unity', state: 'ready', confirmed: false }]);
 assert(html.includes('Get it from darkageofcamelot.com') && html.includes('rel="noopener noreferrer"') && html.includes('Needs an account'), 'where to get it, and on what terms');
-assert(html.includes('Can be installed') && html.includes('data-install-tool="ffmpeg"') && html.includes('Unity (not confirmed yet)') && html.includes('>2</span>'), 'each with its own status and way on');
+assert(html.includes('Can be installed') && html.includes('data-install-tool="ffmpeg"') && html.includes('is-met') && html.includes('On this computer (not confirmed yet)') && (html.match(/is-missing/g) || []).length === 2, 'each with its own status and way on');
+html = requirementsHtml('j', [], [client, { ...client, id: 'N-6', name: 'Maps', state: 'added', references: [{ id: 'r1', state: 'added' }] }], { blocked: [{ title: 'Unity license required', why: 'No eligible computer has a valid license.', how: ['Open Unity Hub'], actions: '<button>Check license</button>' }] });
+assert((html.match(/is-missing/g) || []).length === 2 && html.includes('>Unity license<') && html.includes('Check license') && html.includes('Added, not checked yet') && !html.includes('tone-failed'), 'what stopped the job is one row among them');
+html = requirementsHtml('j', [], [client], { blocked: [{ title: 'Unity license required', why: 'x', how: ['y'], actions: '<button>Check license</button>', met: true }] });
+assert(html.includes('is-met') && !html.includes('Check license') && html.includes('data-resource-add'), 'one that is there is ticked off while the other still asks');
 assert(containsHtml([]) === '' && (containsHtml([{ id: 'a', name: 'A', checked: true }, { id: 'b', name: 'B' }]).match(/ checked/g) || []).length === 1, 'asked only when the job needs something');
-assert(resourcesNeededHtml(null) === '' && resourcesNeededHtml({ title: '2 resources needed', text: 'A, B.' }).includes('data-scroll-to="#needed"'));
 `);
 """
 

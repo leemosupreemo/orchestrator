@@ -135,7 +135,9 @@ class OutsideTests(Here):
 class ServiceTests(Here):
     def setUp(self):
         super().setUp()
-        self.server = SimpleNamespace(sessions=SimpleNamespace(running_job_ids=lambda: set()), _publishing_jobs=set(), audit=mock.Mock())
+        self.server = SimpleNamespace(sessions=SimpleNamespace(running_job_ids=lambda: set(), start=lambda key, *a, **k: self.started.append(key) or SimpleNamespace()),
+                                      _publishing_jobs=set(), child_env=lambda: {}, audit=mock.Mock())
+        self.started = []
 
     def save(self, record):
         ui.write_json_file(self.jobs / "j1.json", record)
@@ -143,12 +145,14 @@ class ServiceTests(Here):
     def read(self):
         return ui.read_json_file(self.jobs / "j1.json")
 
-    def test_a_job_brought_here_is_looked_at_by_itself_and_starts_nothing(self):
+    def test_a_job_brought_here_is_looked_at_by_itself_and_builds_nothing(self):
         self.dump()
         blocker = {"kind": "license", "key": "unity", "title": "Unity license required", "detected_at": time.time()}
         self.save(self.old(blocker=blocker))
-        self.assertEqual(ui.UIServer.continue_supplied_jobs(self.server, self.project), [])
-        self.assertEqual([n["name"] for n in needs.recorded(self.read())], ["Spawn dump"])
+        with mock.patch("orchestrator.scripts.model_router.local_machine_permitted", return_value=True):
+            ui.UIServer.continue_supplied_jobs(self.server, self.project)
+        self.assertEqual(self.started, ["check_resource"])  # an AI looks for the rest, read-only
+        self.assertIn("Spawn dump", [n["name"] for n in needs.recorded(self.read()) if (n.get("checked") or {}).get("state") == "found"])
         with mock.patch("orchestrator.blockers.is_cleared", return_value=True):
             shown = ui.job_state(self.read(), self.project)
             self.assertEqual((shown["label"], shown["next"]["action"]), ("Plan can use what was found", "revise"))

@@ -286,6 +286,12 @@ def run_debug_iteration(
         return
 
     if isinstance(job.get("blocker"), dict):
+        from orchestrator import dependencies
+        if not (feedback or logs) and (held := dependencies.held(job, ROOT, by_person=True)):  # it needs more than what stopped it
+            print(f"\n⏸ {held}", flush=True)
+            job["status"] = "human-needed"
+            write_json(job_path, job)
+            return
         job["last_blocker"] = job.pop("blocker")
         write_json(job_path, job)
 

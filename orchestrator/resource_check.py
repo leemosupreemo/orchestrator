@@ -1,6 +1,7 @@
-"""Looking for what a job is missing: one read-only AI turn over its references and the project, asked for by the person.
+"""Looking for what a job is missing: one read-only AI turn over its references and the project, once by itself for what nobody has looked for yet
+(dependencies.waiting), or asked for by the person.
 
-It answers for each thing by itself whether it is there (required_resources.conclude) and, when the person doubts that one is needed,
+It answers for each thing by itself whether it is there (required_resources.conclude) and, when asked for another way,
 whether the same requirements can be met without it (required_resources.reassess). It changes no plan, requirement or acceptance
 criterion, and proves none. Run by scripts/job_actions.py check-resource."""
 from __future__ import annotations
@@ -14,7 +15,7 @@ from orchestrator import local_references, references, required_resources
 AVAILABILITY, NEED = ASKS = ("availability", "need")
 REMINDER = "\n\nReply with the JSON object only, in the form asked for."
 _WITHOUT = """
-The person doubts that {name} ({id}) is needed. When it isn't there, also say whether the job can do without it: whether another approach meets
+When {name} ({id}) isn't there, also say whether the job can do without it: whether another approach meets
 every requirement listed for it in full, with what is available now. Doing less, stand-in content, or calling something blocked is not another
 way. Add this to the JSON object:
   "alternative": {{"possible": true, "how": "the other approach, in plain words under 60 words; when there is none, why it is needed", "meets": ["R-1"]}}

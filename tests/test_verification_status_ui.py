@@ -90,8 +90,8 @@ class VerificationStatusCardTests(unittest.TestCase):
 
     def test_the_job_page_places_the_card_under_the_hero(self):
         source = APP.read_text(encoding="utf-8")
-        self.assertIn('${verificationStatusHtml(data.verification_status, asRemote ? "" : s.id)}', source)
-        self.assertLess(source.index("${heroHtml}\n\n      ${neededFirstHtml("), source.index("      ${verificationStatusHtml("))  # what it can't be done without comes first
+        self.assertIn('why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}', source)  # what blocks it is said once, in the hero
+        self.assertIn("${heroHtml}\n\n      ${verificationStatusHtml(", source)  # what it can't be done without is in the hero itself
         self.assertLess(source.index("      ${verificationStatusHtml("), source.index("${outputPicturesCard(outputs)}"))
         self.assertLess(source.index("function verificationStatusHtml("), source.index("pages.job = async"))
 

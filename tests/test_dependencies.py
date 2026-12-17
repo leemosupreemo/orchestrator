@@ -36,6 +36,8 @@ class Project(Folders):
         references.add(record, [{**self.ref(), "supplies": [rid]}])
         ref = record["reference_artifacts"][0]
         self.assertEqual(needs.conclude(record, rid, {"found": True, "reference": ref["id"], "path": str(self.game / "zones"), "note": "Zone files"}, self.project), "found")
+        for entry in needs.recorded(record):
+            needs.searched(record, entry)  # the same look covers the rest
         return record
 
 
