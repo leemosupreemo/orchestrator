@@ -80,28 +80,68 @@ def _snapshot(root: Path, commit: str) -> dict[str, Any]:
         if oversized or cycle or complexity:
             hotspots.append({"path": path, "lines": lines, "oversized": oversized, "complexity": complexity,
                              "cycle": cycle, "recent_commits": recent[path]})
+    for item in hotspots:
+        c_ratio = (item["complexity"]["decisions"] / settings["complexity_max"]) if item["complexity"] else 0.0
+        s_ratio = (item["lines"] / settings["oversized_file_lines"]) if item["oversized"] else 0.0
+        cycle_score = 1.5 if item["cycle"] else 0.0
+        magnitude = max(c_ratio, s_ratio, cycle_score)
+        churn_boost = 1.0 + min(item["recent_commits"], 10) * 0.15
+        item["score"] = round(magnitude * churn_boost, 3)
     hotspots.sort(key=lambda item: (
-        -item["recent_commits"], -sum(bool(item[key]) for key in ("oversized", "complexity", "cycle")),
-        -item["lines"], item["path"],
+        -item["score"], -item["recent_commits"], -item["lines"], item["path"],
     ))
     omitted = len(files) - len(paths) + sum(text is None for text in blobs.values())
     coverage = {"source_files": len(sources), "skipped_files": omitted, "python_files": len(python_sources),
                 "python_parse_failures": parse_failures, "python_graph_limited": graph_limited,
                 "history_available": history is not None, "history_limit": HISTORY_COMMITS}
     partial = bool(omitted or parse_failures or graph_limited or history is None or problems)
+    thresholds = {"complexity_max": settings["complexity_max"], "oversized_file_lines": settings["oversized_file_lines"]}
+    counts = {
+        "all": len(hotspots),
+        "complexity": sum(1 for h in hotspots if h["complexity"]),
+        "size": sum(1 for h in hotspots if h["oversized"]),
+        "dependencies": sum(1 for h in hotspots if h["cycle"]),
+    }
     return {"commit": commit, "status": "partial" if partial else "checked", "coverage": coverage,
-            "hotspots": hotspots[:MAX_HOTSPOTS], "hotspot_count": len(hotspots), "config_problems": problems}
+            "thresholds": thresholds, "counts": counts,
+            "hotspots": hotspots, "hotspot_count": len(hotspots), "config_problems": problems}
 
 
-def scan(root: Path, branch: str) -> dict[str, Any]:
+def _filter_hotspots(hotspots: list[dict[str, Any]], category: str | None) -> list[dict[str, Any]]:
+    if category == "complexity":
+        return [h for h in hotspots if h.get("complexity")]
+    if category == "size":
+        return [h for h in hotspots if h.get("oversized")]
+    if category == "dependencies":
+        return [h for h in hotspots if h.get("cycle")]
+    return hotspots
+
+
+def scan(root: Path, branch: str, *, offset: int = 0, limit: int | None = MAX_HOTSPOTS,
+         category: str | None = None, refresh: bool = False) -> dict[str, Any]:
     """Report current debt from the immutable base commit. Never read pending changes or invoke analyzers."""
+    if refresh:
+        _snapshot.cache_clear()
     repo = quality_gate.Repo(root)
     commit = repo.resolve(f"refs/heads/{branch}") or repo.resolve(f"refs/remotes/origin/{branch}")
     if not commit:
-        return {"status": "unavailable", "branch": branch, "hotspots": [],
+        return {"status": "unavailable", "branch": branch, "hotspots": [], "hotspot_count": 0,
+                "counts": {"all": 0, "complexity": 0, "size": 0, "dependencies": 0},
                 "reason": "The configured base branch has no local Git history."}
     try:
-        return {"branch": branch, **_snapshot(root.resolve(), commit)}
+        snap = _snapshot(root.resolve(), commit)
+        filtered = _filter_hotspots(snap["hotspots"], category)
+        start = max(0, int(offset))
+        end = start + max(1, int(limit)) if limit is not None else None
+        return {
+            "branch": branch,
+            **snap,
+            "hotspots": filtered[start:end],
+            "filtered_count": len(filtered),
+            "offset": start,
+            "limit": limit,
+        }
     except (RuntimeError, ValueError, OSError):
-        return {"status": "unavailable", "branch": branch, "hotspots": [],
+        return {"status": "unavailable", "branch": branch, "hotspots": [], "hotspot_count": 0,
+                "counts": {"all": 0, "complexity": 0, "size": 0, "dependencies": 0},
                 "reason": "The committed source could not be read."}

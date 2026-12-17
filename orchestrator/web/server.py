@@ -1703,7 +1703,7 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                                           or architect_recovery.retryable_stop(job.get("verification"))):
             # what is open is the plan's review, not a question: resuming revises the plan, with nothing for you to answer
             prog, saved_note = "", "Work is saved. Resuming revises the plan to address the remaining review concerns."
-        res = state("needs_you", "attention", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=resume_params)
+        res = state("working", "neutral", "Paused by you", f"{prog}{saved_note}".strip(), resume_action, resume_label, params=resume_params)
         res["paused_by_user"] = paused_meta
         return res
 
@@ -11377,6 +11377,21 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(analytics_overview(root))
         elif method == "GET" and parts == ["health"]:
             self._json({**project_health.evaluate(project_facts(root)), "name": project_display_name(root)})
+        elif method == "GET" and parts == ["code-quality"]:
+            base = read_json_file(runtime_dir(root) / "project.json").get("base_branch") or "main"
+            try:
+                offset = max(0, int((query.get("offset") or ["0"])[0]))
+            except ValueError:
+                offset = 0
+            try:
+                limit = max(1, min(100, int((query.get("limit") or ["20"])[0])))
+            except ValueError:
+                limit = 20
+            category = (query.get("category") or ["all"])[0]
+            if category not in {"all", "complexity", "size", "dependencies"}:
+                category = "all"
+            refresh = (query.get("refresh") or [""])[0] in {"1", "true", "yes"}
+            self._json(technical_debt.scan(root, base, offset=offset, limit=limit, category=category, refresh=refresh))
         elif method == "GET" and parts == ["recent-logs"]:
             self._json({"logs": recent_logs(root)})
         elif method == "POST" and parts == ["uploads"]:

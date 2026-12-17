@@ -741,13 +741,32 @@ def check_platform_sdks(
         version = _unity_project_version(unity_dir)
         editor_bin = env_map.get("UNITY_PATH") or (str(unity_editors_root / version / "Unity.app/Contents/MacOS/Unity") if version else "")
         if editor_bin and which(editor_bin):
-            if unity_license_here(home_dir) is False:
+            lic = unity_license_here(home_dir)
+            if lic is False:
                 out.append({
                     "id": "unity-license",
-                    "status": "warn",
-                    "title": "Unity license couldn't be confirmed",
-                    "detail": "No valid Unity license was found on this computer; batchmode builds need an active Unity license.",
+                    "status": "fail",
+                    "title": "Unity license",
+                    "detail": "No active license detected; batchmode builds need an active Unity license.",
                     "fix": "Open Unity Hub and sign in to activate your Personal or Pro license",
+                    "route": "",
+                })
+            elif lic is None:
+                out.append({
+                    "id": "unity-license",
+                    "status": "unknown",
+                    "title": "Unity license",
+                    "detail": "License unverified; couldn't confirm an active Unity license from local files.",
+                    "fix": "Verify your Unity Hub activation or license server configuration",
+                    "route": "",
+                })
+            else:
+                out.append({
+                    "id": "unity-license",
+                    "status": "ok",
+                    "title": "Unity license",
+                    "detail": "Active Unity license detected.",
+                    "fix": "",
                     "route": "",
                 })
             # A platform module (iOS, Android) is needed by the build or test commands, or only to make a build to send to

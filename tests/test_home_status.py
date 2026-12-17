@@ -244,6 +244,96 @@ class HomeStatusRenderTests(unittest.TestCase):
         self.assertIn('await refreshState();\n    route();', yolo)
         self.assertNotIn('HOME_FILTERS', yolo)                           # not in scope here: the switch flipped back with an error
 
+    def test_blocked_and_paused_groups_render_job_reason_and_action(self):
+        blocked_html = self.render({
+            'attention': 1,
+            'pausedCount': 0,
+            'groups': [{
+                'key': 'blocked',
+                'label': 'Blocked',
+                'filter': 'needs_you',
+                'stateLabel': 'Blocked',
+                'items': [{
+                    'id': 'j1',
+                    'title': 'CamelotHills textures and NPCs',
+                    'href': '#/jobs/j1',
+                    'reason': 'Waiting for 2 required references',
+                    'action': {'label': 'Resolve blockers', 'href': '#/jobs/j1', 'primary': True},
+                }],
+            }],
+        })
+        self.assertIn('1 job needs attention', blocked_html)
+        self.assertIn('CamelotHills textures and NPCs', blocked_html)
+        self.assertIn('Waiting for 2 required references', blocked_html)
+        self.assertIn('Resolve blockers', blocked_html)
+        self.assertIn('has-attention', blocked_html)
+
+        paused_html = self.render({
+            'attention': 0,
+            'pausedCount': 1,
+            'groups': [{
+                'key': 'paused',
+                'label': 'Paused',
+                'filter': 'working',
+                'stateLabel': 'Paused by you',
+                'items': [{
+                    'id': 'j2',
+                    'title': 'CamelotHills textures and NPCs',
+                    'href': '#/jobs/j2',
+                    'reason': 'Paused by you',
+                    'action': {'label': 'Resume job', 'command': 'resume', 'params': {'job': 'j2'}, 'primary': True},
+                }],
+            }],
+        })
+        self.assertIn('1 paused job', paused_html)
+        self.assertNotIn('needs attention', paused_html)
+        self.assertNotIn('has-attention', paused_html)
+        self.assertIn('Paused by you', paused_html)
+        self.assertIn('data-action="resume"', paused_html)
+        self.assertIn('Resume job', paused_html)
+
+    def test_multiple_states_are_grouped_and_unverified_paused_by_you_is_suppressed(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
+const source=fs.readFileSync(dir+'/app.js','utf8');
+const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'2m ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+ state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
+ api:async path=>{
+   if(path==='jobs')return {jobs:[
+     {id:'j-blk',job_id:'j-blk',title:'Blocked job',type:'feature',status:'blocked',updated:100,state:{group:'needs_you',tone:'attention',label:'Blocked',reason:'Waiting for 2 required references'}},
+     {id:'j-fail',job_id:'j-fail',title:'Failed job',type:'feature',status:'failed',updated:90,state:{group:'needs_you',tone:'failed',label:'Failed',reason:'Tests failed',next:{action:'debug',label:'Fix'}}},
+     {id:'j-pause',job_id:'j-pause',title:'Paused job',type:'feature',status:'planned',updated:80,state:{group:'working',tone:'neutral',label:'Paused by you',reason:'Paused',next:{action:'resume',label:'Resume run'}}},
+   ]};
+   if(path==='inbox')return {elsewhere:[]};
+   if(path==='product')return {sections:[]};
+   if(path==='jobs/archived')return {archived:[]};
+   return {};
+ },
+ sortJobs:x=>x,sortArrow:()=>'',homeRemoteSnaps:{key:null,at:0,snaps:[],machines:[],selfName:''},remoteArchivePending:{has:()=>false,add:()=>{},delete:()=>{}},homeProjectTitle:p=>p.name,homeHealthIndicator:()=>'',
+ jobSwipeRow:j=>`<div class="row-item">${j.title}</div>`,productStripHtml:()=>'',previewCard:()=>'',elsewhereLine:()=>'',HOME_JOBS_SHOWN:10};
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('// ---- Home grouping'),source.indexOf('// ---- end Home grouping')),context);
+vm.runInContext(source.slice(source.indexOf('function homeGroupHtml('),source.indexOf('// Opening or closing a group')),context);
+vm.runInContext('function homeGroupsSaved(){return {};}',context);
+let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',start)+3;
+vm.runInContext(source.slice(start,end),context);
+start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
+vm.runInContext(source.slice(start,end),context);
+(async()=>{const page=await context.pages.home([],new URLSearchParams());console.log(page.html);})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = result.stdout
+        self.assertIn('2 jobs need attention', html)
+        self.assertIn('1 · Blocked', html)
+        self.assertIn('1 · Failed', html)
+        self.assertIn('1 · Paused', html)
+        self.assertIn('Resolve blockers', html)
+        self.assertIn('Fix issues', html)
+        status_card = html[html.index('id="home-project-status"'):html.index('</section>', html.index('id="home-project-status"'))]
+        self.assertNotIn('Paused by you', status_card)
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class HomeIntegrationTests(unittest.TestCase):

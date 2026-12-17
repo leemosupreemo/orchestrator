@@ -150,7 +150,7 @@ class BuildToolsAndVersionTests(unittest.TestCase):
                 unity_editors_root=Path(tmp) / "Editors",
             )
             by_id = {f["id"]: f for f in findings}
-            self.assertEqual(by_id["unity-license"]["status"], "warn")
+            self.assertEqual(by_id["unity-license"]["status"], "fail")
             (home / "Library/Application Support/UnityHub").mkdir(parents=True)
             (home / "Library/Application Support/UnityHub/prefs.json").write_text("{}")
             self.assertEqual(build_tools.unity_license_files(home), [])   # Unity Hub being there isn't a license

@@ -2230,6 +2230,7 @@ function renderProjectSelect(select) {
     select.innerHTML = html;
     select.dataset.html = html;
   }
+  if (select.id === "project-select") renderProjectPicker(select, groups, selectedRoot);
   const mobileTitle = $("#mobile-title");
   // Not when this call is filling the phone title's own select: setMobileProjectTitle calls back into here, and would loop.
   if (mobileTitle && !select.classList.contains("mobile-project-select") && !document.body.classList.contains("signin-gate")) {
@@ -2249,6 +2250,53 @@ function setMobileProjectTitle(name, kind) {
     mobileTitle.dataset.html = html;
   }
   renderProjectSelect(mobileTitle.querySelector(".mobile-project-select"));
+}
+
+function renderProjectPicker(select, groups, selectedRoot) {
+  const parent = select.parentElement;
+  if (!parent) return;
+  let picker = parent.querySelector(".project-picker");
+  if (!picker) {
+    picker = document.createElement("div");
+    picker.className = "machine-picker project-picker";
+    picker.innerHTML = `<button type="button" class="machine-picker-trigger" aria-haspopup="listbox" aria-expanded="false"></button><div class="machine-picker-menu" role="listbox" hidden></div>`;
+    select.insertAdjacentElement("afterend", picker);
+    const trigger = picker.querySelector(".machine-picker-trigger");
+    const menu = picker.querySelector(".machine-picker-menu");
+    const close = () => { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const opening = menu.hidden;
+      menu.hidden = !opening;
+      trigger.setAttribute("aria-expanded", opening ? "true" : "false");
+    });
+    menu.addEventListener("click", (e) => {
+      const opt = e.target.closest("[data-project-value]");
+      if (!opt) return;
+      close();
+      select.value = opt.dataset.projectValue;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !picker.contains(e.target)) close(); }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { close(); trigger.focus(); } });
+  }
+  picker.hidden = false;
+  const allProjects = groups.flatMap(([, items]) => items);
+  const active = allProjects.find((o) => o.root === selectedRoot) || allProjects[0];
+  const labelFor = (o) => `${o.name}${KIND_LABELS[o.kind] ? ` · ${KIND_LABELS[o.kind]}` : ""}${o.source_type === "git" && o.source_label ? ` · ${o.source_label}` : ""}`;
+  const trigger = picker.querySelector(".machine-picker-trigger");
+  const menu = picker.querySelector(".machine-picker-menu");
+  const triggerHtml = `<span class="machine-picker-name">${esc(active ? labelFor(active) : "")}</span><span class="machine-picker-caret" aria-hidden="true"></span>`;
+  if (trigger.dataset.html !== triggerHtml) { trigger.innerHTML = triggerHtml; trigger.dataset.html = triggerHtml; }
+  let menuHtml = groups.map(([groupLabel, items]) =>
+    `${groups.length > 1 ? `<div class="project-picker-group-label">${esc(groupLabel)}</div>` : ""}${items.map((o) =>
+      `<button type="button" role="option" class="machine-picker-item${o.root === selectedRoot ? " is-selected" : ""}" aria-selected="${o.root === selectedRoot ? "true" : "false"}" data-project-value="${esc(o.root)}"><span class="machine-picker-name">${esc(labelFor(o))}</span></button>`
+    ).join("")}`
+  ).join("");
+  if (state.you?.role !== "member") {
+    menuHtml += `<div class="machine-picker-divider"></div><button type="button" role="option" class="machine-picker-item machine-picker-manage" data-project-value="__manage__">📁 Manage all projects...</button>`;
+  }
+  if (menu.dataset.html !== menuHtml) { menu.innerHTML = menuHtml; menu.dataset.html = menuHtml; }
 }
 
 // The new project's view, straight away: its name in the headers and the page's shape while its data loads.
@@ -4437,7 +4485,7 @@ function jobTableRow(j, { hidden = false, note = "" } = {}) {
   const rowHref = j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
     : `#/jobs/${encodeURIComponent(j.id)}`;
-  const meta = [note, awayNote(j)].filter(Boolean).join(" · ");
+  const meta = [j.updated ? ago(j.updated) : "", note, awayNote(j)].filter(Boolean).join(" · ");
   return `
     <a class="job-table-row job-summary-row${testsClass(j)}"${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
@@ -4447,9 +4495,6 @@ function jobTableRow(j, { hidden = false, note = "" } = {}) {
       </div></div>
       <div class="col-type">${typeTag}</div>
       <div class="col-status">${jobPill(j)}</div>
-      <div class="col-date" title="${esc(new Date(j.updated * 1000).toLocaleString())}">
-        <span class="date-relative">${esc(ago(j.updated))}</span>
-      </div>
     </a>`;
 }
 
@@ -5665,12 +5710,6 @@ function homeGroupOpen(group, filter, saved) {
   return group.attention > 0 || filter === "needs_you";
 }
 
-// How far a job with parts is: its required parts once some are done, else how many it has. Its own tasks are never mixed in.
-function partsNote(j, members = 0) {
-  const { done = 0, required = 0 } = j.outcome || {};
-  const n = required || members;
-  return required > 0 && done > 0 ? `${done} of ${required} parts complete` : n ? `${n} part${n === 1 ? "" : "s"}` : "";
-}
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
 function jobSwipeRow(j, { hidden = false, note = "" } = {}) {
@@ -5688,14 +5727,13 @@ function jobSwipeRow(j, { hidden = false, note = "" } = {}) {
 // A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
 function homeGroupHtml(group, { open = false, hidden = false } = {}) {
   const { root, members, attention } = group;
-  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, note: partsNote(root) });
+  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const note = [partsNote(root, members.filter(({ depth }) => depth === 1).length), attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");  // its own status says so already when it needs you itself
+  const note = attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "";  // its own status says so already when it needs you itself
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
   const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
-      <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${job === root ? "Parent archived" : "Archived"}${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
-      <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div>
-      <div class="col-date"><span class="date-relative">${esc(ago(job.updated))}</span></div></a>`;
+      <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${[job.updated ? ago(job.updated) : "", job === root ? "Parent archived" : "Archived", job === root ? note : ""].filter(Boolean).join(" · ")}</div></div></div>
+      <div class="col-type"></div><div class="col-status"><span class="pill ${job.status === "completed" ? "done" : "neutral"}">${esc(job.outcome || "Archived")}</span></div></a>`;
   const archivable = members.filter(({ job }) => !job.archived && !job.active_run);
   const archivableMembers = archivable.map(({ job }) => job.id);
   const remoteMachine = archivable.find(({ job }) => job.remote_machine)?.job.remote_machine;
@@ -5710,11 +5748,11 @@ function homeGroupHtml(group, { open = false, hidden = false } = {}) {
   const head = root.archived ? swipeArchivedHead(archivedRow(root)) : root.placeholder
     ? `<a class="job-table-row job-group-standin" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(root.title)}</div><div class="job-meta">Its job isn't on this computer (archived, or not synced yet)</div></div></div>
-        <div class="col-type"></div><div class="col-status"></div><div class="col-date"></div></a>`
+        <div class="col-type"></div><div class="col-status"></div></a>`
     : jobSwipeRow(root, { note });
   const memberRow = ({ job, depth }) => {
     const row = job.archived ? archivedRow(job)
-      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title }, { note: partsNote(job) });
+      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title });
     return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
   };
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
@@ -6265,10 +6303,49 @@ pages.home = async (_, query) => {
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
   const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows
-  const needsYouLabels = [...new Set(listed(HOME_FILTERS.needs_you[1]).map((j) => j.state.label))];
+  const jobHref = (j) => j.remote_machine
+    ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
+    : `#/jobs/${encodeURIComponent(j.id)}`;
+  const needsYouJobs = listed(HOME_FILTERS.needs_you[1]);
+  const pausedJobs = listed((j) => Boolean(j.state?.paused_by_user) || j.state?.label === "Paused" || j.state?.label === "Paused by you");
+  const statusBuckets = {
+    blocked: { key: "blocked", label: "Blocked", filter: "needs_you", items: [] },
+    failed: { key: "failed", label: "Failed", filter: "needs_you", items: [] },
+    approval: { key: "approval", label: "Awaiting approval", filter: "needs_you", items: [] },
+    paused: { key: "paused", label: "Paused", filter: "working", items: [] },
+  };
+  for (const j of needsYouJobs) {
+    const st = j.state || {};
+    const href = jobHref(j);
+    const reason = st.reason || st.label || "";
+    if (st.blocker_kind || j.status === "blocked" || /block|license|missing|required/i.test(st.label || "")) {
+      statusBuckets.blocked.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Resolve blockers", href, primary: true } });
+    } else if (st.tone === "failed" || j.status === "failed" || st.next?.action === "debug" || ["Failed", "Stopped", "Needs a fix"].includes(st.label)) {
+      statusBuckets.failed.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
+    } else {
+      statusBuckets.approval.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Review", href, primary: true } });
+    }
+  }
+  for (const j of pausedJobs) {
+    const st = j.state || {};
+    const href = jobHref(j);
+    const userPaused = Boolean(st.paused_by_user);
+    const reason = userPaused ? "Paused by you" : (st.reason || (st.label === "Paused by you" ? "Paused" : st.label) || "Paused");
+    const action = !j.remote_machine && st.next?.action
+      ? { label: "Resume job", command: st.next.action, params: { job: j.id, ...(st.next.params || {}) }, primary: true }
+      : { label: "Resume", href, primary: true };
+    statusBuckets.paused.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action });
+  }
+  const statusGroups = Object.values(statusBuckets)
+    .filter((g) => g.items.length > 0)
+    .map((g) => {
+      const labels = [...new Set(g.items.map((i) => i.stateLabel).filter(Boolean))];
+      return { key: g.key, label: g.label, filter: g.filter, stateLabel: labels.length === 1 ? labels[0] : "", items: g.items };
+    });
   const statusCounts = {
     attention: countOf(HOME_FILTERS.needs_you[1]),
-    states: needsYouLabels.map((label) => ({ label, count: countOf((j) => HOME_FILTERS.needs_you[1](j) && j.state.label === label) })),
+    pausedCount: pausedJobs.length,
+    groups: statusGroups,
     running: runningRuns.length,
   };
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
@@ -6327,7 +6404,6 @@ pages.home = async (_, query) => {
     html: `
       ${syncHealthBanner(syncHealth)}
       ${HomeStatus.render(statusCounts)}
-      <section class="card mb-16" id="home-server-card" hidden></section>
       ${!productComplete ? productCardHtml : ""}
 
       ${unfinishedPlansHtml(unfinishedPlans?.requests)}
@@ -6351,10 +6427,9 @@ pages.home = async (_, query) => {
         ${filteredGroups.length ? `
           <div class="job-table">
             <div class="job-table-header">
-              <div class="col-job">Job</div>
+              <div class="col-job"></div>
               <button type="button" class="col-type sort-head" data-sort="type" aria-label="Sort by type">Type${sortArrow("type")}</button>
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
-              <button type="button" class="col-date sort-head" data-sort="updated" aria-label="Sort by last modified"><span class="date-header-long">Last modified</span><span class="date-header-short">Date</span>${sortArrow("updated")}</button>
             </div>
             <div class="job-table-body" id="job-list">
               ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups) })).join("")}
@@ -6363,6 +6438,7 @@ pages.home = async (_, query) => {
           </div>
         ` : `<div class="empty">${runningRuns.length && activeJobs.every(isRunningNow) ? "Everything in progress is running above." : !activeJobs.length ? (jobs.length ? "Nothing in progress. Finished jobs are below." : 'No jobs yet. <a href="#/new">Start a new job</a> to plan work from a description, bug report, or design.') : "No jobs match this filter."}</div>`}
       </section>
+      <section class="card mt-16 mb-16" id="home-server-card" hidden></section>
 
       ${finishedGroups.length ? `<section class="card mb-16" id="home-finished">
         <div class="card-h"><h2>Completed <span class="count">${finishedGroups.length}</span></h2></div>
@@ -11226,6 +11302,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
   const note = serverRowNote(sv, st, { dockerOff, dockerMissing, onSend, machine: view.machine || "local", machineCount: machines.length });
   return `<details class="fold server-item" data-server="${esc(sv.id)}"${open ? " open" : ""}>
     <summary class="server-row">
+      <svg class="icon icon-sm server-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
       <div class="server-row-main">
         <span class="server-row-name" title="${esc(name)}">${esc(name)}</span>
         ${note ? `<span class="server-row-note muted t-secondary">${esc(note)}</span>` : ""}
@@ -13030,9 +13107,32 @@ const READINESS_CHECKS = [["check", "Tools and logins", "Command-line tools, sig
   ["check_config", "Project config", "Validate .orchestrator/project.json"], ["worker_check", "Worker machines", "Remote build machines respond"],
   ["test", "Orchestrator health check", "Orchestrator's own self-tests, to confirm it works on this computer"]];
 
+function buildRefactorJobSummary(item, thresholds = {}) {
+  const maxC = thresholds.complexity_max || 15;
+  const maxL = thresholds.oversized_file_lines || 1500;
+  const goals = [];
+  if (item.complexity) {
+    goals.push(`reduce ${item.complexity.symbol} from ${item.complexity.decisions} decision points to <= ${maxC}`);
+  }
+  if (item.oversized) {
+    goals.push(`split or trim ${item.path} from ${item.lines.toLocaleString()} lines to < ${maxL} lines`);
+  }
+  if (item.cycle?.length) {
+    goals.push(`break the circular dependency (${item.cycle.join(" -> ")})`);
+  }
+  const location = item.complexity?.line ? `${item.path}:${item.complexity.line}` : item.path;
+  return [
+    `Refactor ${location} to ${goals.join(" and ")}.`,
+    `Scope: limit changes to ${item.path} and directly extracted helpers; do not refactor unrelated files.`,
+    `Acceptance criteria: preserve existing behavior, pass all existing tests, and verify before-and-after quality metrics meet thresholds.`,
+  ].join(" ");
+}
+
 function technicalDebtCard(report) {
   if (!report) return "";
-  const coverage = report.coverage;
+  const coverage = report.coverage || {};
+  const thresholds = report.thresholds || { complexity_max: 15, oversized_file_lines: 1500 };
+  const counts = report.counts || { all: report.hotspot_count || 0 };
   const notes = [];
   if (coverage?.skipped_files) notes.push(`${plural(coverage.skipped_files, "source file")} skipped by scan limits`);
   if (coverage?.python_parse_failures) notes.push(`${plural(coverage.python_parse_failures, "Python file")} could not be parsed`);
@@ -13040,29 +13140,114 @@ function technicalDebtCard(report) {
   if (coverage && !coverage.history_available) notes.push("Recent change counts are unavailable");
   if (report.config_problems?.length) notes.push("Some quality settings could not be read");
   const status = report.reason || (notes.length ? `Partial scan. ${notes.join(" · ")}.` : "");
-  const rows = report.hotspots.map((item) => {
+  const rows = (report.hotspots || []).map((item) => {
+    const base = item.path.split("/").pop() || item.path;
     const signals = [];
-    if (item.oversized) signals.push(`${item.lines.toLocaleString()} lines`);
-    if (item.complexity) signals.push(`${item.complexity.symbol} has ${item.complexity.decisions} decision points`);
-    if (item.cycle.length) signals.push(`Import cycle with ${plural(item.cycle.length, "module")}`);
-    const summary = `Refactor ${item.path} to address ${signals.join(", ")}. Preserve behavior and verify with the existing tests.`;
-    if (coverage.history_available) signals.push(plural(item.recent_commits, "recent change"));
-    return `<div class="item"><div class="main-col"><div class="title"><code>${esc(item.path)}</code></div>
-      <div class="meta">${esc(signals.join(" · "))}</div></div>
-      <div class="side"><a class="btn small" href="#/new?type=feature&summary=${encodeURIComponent(summary)}" aria-label="Draft refactor for ${esc(item.path)}">Draft refactor</a></div></div>`;
+    const details = [];
+    if (item.complexity) {
+      signals.push(`Complex function · ${item.complexity.decisions} decision points (recommended max: ${thresholds.complexity_max})`);
+      details.push(`${item.complexity.symbol}${item.complexity.line ? ` (line ${item.complexity.line})` : ""} has ${item.complexity.decisions} decision points`);
+    }
+    if (item.oversized) {
+      signals.push(`Oversized file · ${item.lines.toLocaleString()} lines (recommended max: ${thresholds.oversized_file_lines.toLocaleString()})`);
+      details.push(`${item.lines.toLocaleString()} lines`);
+    }
+    if (item.cycle?.length) {
+      signals.push(`Circular dependency · ${plural(item.cycle.length, "module")}`);
+      details.push(`Import cycle: ${item.cycle.join(" → ")}`);
+    }
+    const churn = coverage.history_available ? plural(item.recent_commits || 0, "recent change") : "";
+    const summary = buildRefactorJobSummary(item, thresholds);
+    return `<details class="fold cq-finding">
+      <summary class="cq-finding-row">
+        <div class="cq-finding-main">
+          <div class="title" title="${esc(item.path)}">${esc(base)}</div>
+          <div class="meta">${esc(signals[0] || "")}${churn ? ` · ${esc(churn)}` : ""}</div>
+        </div>
+        <span class="muted t-secondary">Review</span>
+      </summary>
+      <div class="cq-finding-body stack gap-8">
+        <div class="meta"><code>${esc(item.path)}</code></div>
+        <div class="meta">${esc(details.join(" · "))}</div>
+        <div class="muted t-secondary">Target: meet configured quality thresholds while preserving existing behavior and passing regression tests.</div>
+        <div><a class="btn small primary" href="#/new?type=feature&summary=${encodeURIComponent(summary)}" aria-label="Create refactor job for ${esc(item.path)}">Create refactor job</a></div>
+      </div>
+    </details>`;
   }).join("");
-  const scope = report.commit ? `<p class="card-b muted card-note">Base branch ${esc(report.branch)} at <code>${esc(report.commit.slice(0, 8))}</code>. File size and Python complexity and import cycles.</p>` : "";
-  const count = report.hotspot_count > report.hotspots.length ? `<span class="count">Top ${report.hotspots.length} of ${report.hotspot_count}</span>` : "";
-  let empty = "";
-  if (report.status !== "unavailable") {
-    const message = report.status === "partial" ? "No hotspots found in the files scanned."
-      : coverage.source_files === 0 ? "No supported source files in this commit." : "No hotspots found.";
-    empty = `<div class="empty">${message}</div>`;
-  }
-  return `<section class="card mb-16"><div class="card-h"><h2>Technical debt</h2>${count}</div>${scope}
+  const empty = report.status !== "unavailable"
+    ? `<div class="empty">${coverage.source_files === 0 ? "No supported source files in this commit." : "No findings match this filter."}</div>`
+    : "";
+  return `<section class="card mb-16"><div class="card-h"><h2>Recommended improvements</h2><span class="count">${counts.all ?? 0} flagged</span></div>
     ${status ? `<p class="card-b muted card-note">${esc(status)}</p>` : ""}
     <div class="list">${rows || empty}</div></section>`;
 }
+
+pages["code-quality"] = async (_args, query) => {
+  const category = ["all", "complexity", "size", "dependencies"].includes(query?.get("category")) ? query.get("category") : "all";
+  const offset = Math.max(0, Number.parseInt(query?.get("offset") || "0", 10) || 0);
+  const limit = 20;
+  const refresh = query?.get("refresh") === "1";
+  const report = await api(`code-quality?${new URLSearchParams({ category, offset: String(offset), limit: String(limit), ...(refresh ? { refresh: "1" } : {}) })}`);
+  const counts = report.counts || { all: report.hotspot_count || 0, complexity: 0, size: 0, dependencies: 0 };
+  const thresholds = report.thresholds || { complexity_max: 15, oversized_file_lines: 1500 };
+  const coverage = report.coverage || {};
+  const totalFiltered = report.filtered_count ?? counts[category] ?? report.hotspots?.length ?? 0;
+  const pageHref = (nextOffset, nextCat = category, nextRefresh = false) => `#/code-quality?${new URLSearchParams({ category: nextCat, offset: String(nextOffset), ...(nextRefresh ? { refresh: "1" } : {}) })}`;
+  const filterTabs = [
+    ["all", "All", counts.all ?? 0],
+    ["complexity", "Complexity", counts.complexity ?? 0],
+    ["size", "Size", counts.size ?? 0],
+    ["dependencies", "Dependencies", counts.dependencies ?? 0],
+  ].map(([k, label, n]) => `<a class="btn small ${category === k ? "on" : ""}" href="${pageHref(0, k)}">${label} (${n})</a>`).join("");
+  const pager = totalFiltered > limit ? `<div class="card-b row gap-8 align-center">
+    ${offset > 0 ? `<a class="btn small" href="${pageHref(Math.max(0, offset - limit))}">Previous</a>` : ""}
+    <span class="muted t-secondary">Showing ${offset + 1}–${Math.min(offset + (report.hotspots?.length || 0), totalFiltered)} of ${totalFiltered}</span>
+    ${offset + (report.hotspots?.length || 0) < totalFiltered ? `<a class="btn small" href="${pageHref(offset + limit)}">Next</a>` : ""}
+  </div>` : "";
+  return {
+    title: "Code quality",
+    sub: report.commit ? `${esc(report.branch || "main")} · ${esc(report.commit.slice(0, 8))}` : esc(report.branch || "main"),
+    actions: `<button type="button" class="btn small" id="cq-scan-btn">↻ Scan</button>`,
+    html: `
+      <section class="card mb-16">
+        <div class="card-h"><h2>Overview</h2><span class="count">${plural(counts.all ?? 0, "file")} flagged</span></div>
+        <div class="card-b stack gap-8">
+          <div class="muted t-secondary">Python complexity and dependencies · File size across supported languages</div>
+          <div class="filters">${filterTabs}</div>
+        </div>
+      </section>
+      ${technicalDebtCard(report)}
+      ${pager ? `<section class="card mb-16">${pager}</section>` : ""}
+      <section class="card mb-16">
+        <details class="fold">
+          <summary class="card-h"><h2>Scan coverage</h2></summary>
+          <div class="card-b stack gap-8 muted t-secondary">
+            <div>Source files scanned: ${coverage.source_files ?? 0}</div>
+            <div>Python files analyzed (complexity &amp; cycles): ${coverage.python_files ?? 0}</div>
+            <div>Skipped files: ${coverage.skipped_files ?? 0}</div>
+            <div>Python parse failures: ${coverage.python_parse_failures ?? 0}</div>
+            <div>Commit history window: ${coverage.history_available ? `${coverage.history_limit || 100} commits` : "Unavailable"}</div>
+          </div>
+        </details>
+      </section>
+      <section class="card mb-16">
+        <details class="fold">
+          <summary class="card-h"><h2>Quality rules</h2></summary>
+          <div class="card-b stack gap-8 muted t-secondary">
+            <div>Function complexity (Python): &gt; ${thresholds.complexity_max} decision points</div>
+            <div>File size: ≥ ${thresholds.oversized_file_lines.toLocaleString()} lines</div>
+            <div>Circular dependencies (Python): any detected cycle</div>
+          </div>
+        </details>
+      </section>`,
+    after: () => {
+      $("#cq-scan-btn")?.addEventListener("click", () => {
+        location.hash = pageHref(0, category, true);
+        route();
+      });
+    },
+  };
+};
 
 pages.checkup = async () => {
   const owner = state.you?.role !== "member";
@@ -13130,42 +13315,88 @@ pages.checkup = async () => {
     return "";
   };
   const count = (items) => `${items.filter((i) => i.status === "ok").length} of ${items.length} configured`;
-  const group = (title, items, description) => `<section class="card mb-16"><div class="card-h"><h2>${title}</h2><span class="count">${count(items)}</span></div><div class="card-b muted card-note">${description}</div>
+  const group = (title, items, description = "") => `<section class="card mb-16"><div class="card-h"><h2>${title}</h2><span class="count">${count(items)}</span></div>${description ? `<div class="card-b muted card-note">${description}</div>` : ""}
     <div class="list onboarding-list">${items.map((i) => i.setup ? setupItem(i) : `<div class="item"><span class="pill ${i.status === "ok" ? "done" : i.status === "todo" || i.status === "warn" ? "attention" : ""}">${i.status === "ok" ? "Configured" : i.status === "unknown" ? "Status unavailable" : i.status === "warn" ? "Needs attention" : "Needs setup"}</span><div class="main-col"><div class="title">${esc(i.title)}</div><div class="meta">${esc(i.detail)}</div></div><div class="side">${action(i)}</div></div>`).join("") || `<div class="empty">No additional prerequisites reported for this project.</div>`}</div></section>`;
   const envCatchAllBtn = preflight?.environment_setup?.auto_steps?.length
     ? setupEnvironmentButtonHtml(preflight.environment_setup, { primary: true })
     : "";
+  const READINESS_META = {
+    ok: ["Ready", "done"],
+    fail: ["Action needed", "failed"],
+    todo: ["Action needed", "failed"],
+    warn: ["Unverified", "attention"],
+    unknown: ["Unverified", "attention"],
+    checking: ["Checking", "working"],
+    not_required: ["Not required", ""],
+  };
+  const READINESS_RANK = { fail: 0, todo: 0, warn: 1, unknown: 1, checking: 2, ok: 3, not_required: 4 };
+  const sortedEnvChecks = [...environmentChecks].sort((a, b) => (READINESS_RANK[a.status] ?? 2) - (READINESS_RANK[b.status] ?? 2));
+  const otherReadyComputer = (config?.machines || []).find((m) => m.enabled !== false && m.online !== false && !m.is_local);
+  const readinessSummaryHtml = (items, available = Boolean(preflight)) => {
+    if (!available) return `<div class="card-b"><div class="title">Readiness unverified</div><p class="muted m-0">Environment checks are unavailable. Recheck to verify this computer.</p></div>`;
+    const failing = items.filter((i) => i.status === "fail" || i.status === "todo");
+    const unverified = items.filter((i) => i.status === "warn" || i.status === "unknown");
+    const passed = items.filter((i) => i.status === "ok");
+    if (failing.length) {
+      const lead = failing.length === 1 ? `${failing[0].title} needs attention.` : `${plural(failing.length, "check")} need attention.`;
+      const alt = otherReadyComputer ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Use another computer</a></div>` : "";
+      return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill failed">Action needed</span><strong>Not ready to build</strong></div><p class="muted m-0 mt-4">${esc(lead)}${passed.length ? " Other project checks have passed." : ""}</p>${alt}</div>`;
+    }
+    if (unverified.length) {
+      return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill attention">Unverified</span><strong>Readiness unverified</strong></div><p class="muted m-0 mt-4">${esc(unverified.length === 1 ? `${unverified[0].title} couldn't be verified.` : `${plural(unverified.length, "check")} couldn't be verified.`)}</p></div>`;
+    }
+    return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill done">Ready</span><strong>Ready to build</strong></div><p class="muted m-0 mt-4">All required project checks passed on this computer.</p></div>`;
+  };
   const environmentRow = (i) => {
-    const icon = {ok: `<span class="setup-icon done" aria-label="fine">✓</span>`, warn: `<span class="pill attention">Maybe</span>`, fail: `<span class="pill failed">Blocks</span>`, todo: `<span class="pill failed">Blocks</span>`};
-    const sideHtml = i.route && i.status !== "ok" ? `<a class="btn small" href="${esc(i.route)}">${esc(i.label || "Review setup")}</a>` : "";
-    return `<div class="item">${icon[i.status] || `<span class="pill">Status unavailable</span>`}<div class="main-col"><div class="title">${esc(i.title)}</div><div class="meta">${codeSpans(i.detail)}${i.fix && !i.route ? ` · ${codeSpans(i.fix)}` : ""}</div></div>${sideHtml ? `<div class="side row wrap gap-8">${sideHtml}</div>` : ""}</div>`;
+    const [badgeLabel, badgeTone] = READINESS_META[i.status] || READINESS_META.unknown;
+    const pill = `<span class="pill ${badgeTone}">${esc(badgeLabel)}</span>`;
+    const actionBtn = i.status !== "ok" && i.status !== "not_required"
+      ? (i.route ? `<a class="btn small" href="${esc(i.route)}">${esc(i.label || "Set up")}</a>` : "")
+      : "";
+    const hasTech = Boolean(i.fix && !i.route && i.status !== "ok");
+    return `<div class="item">${pill}<div class="main-col"><div class="title">${esc(i.title)}</div><div class="meta">${esc(i.detail)}${hasTech ? ` · ${esc(i.fix)}` : ""}</div></div>${actionBtn ? `<div class="side row wrap gap-8">${actionBtn}</div>` : ""}</div>`;
   };
   const environmentHtml = (items, available = Boolean(preflight)) => items.length ? items.map(environmentRow).join("") : `<div class="empty">${available ? "No build or machine checks are needed for this project." : "Environment checks are unavailable. Try again."}</div>`;
   const next = required.find((i) => i.status !== "ok") || workflows.find((i) => i.status !== "ok") || environmentChecks.find((i) => i.status !== "ok" && i.route);
   return {
     title: "Onboarding checklist",
     sub: `${esc(d.name)} · ${esc(d.stage)}`,
-    html: `<p class="muted mb-16">Set up the essentials, then the workflows and connections you need. Optional items do not affect required setup counts. Configured does not guarantee access; job checks verify tools and workers when used.</p>
+    html: `
       ${next ? `<section class="card mb-16 card-next"><div class="card-h"><h2>Next: ${esc(next.title)}</h2></div><div class="card-b stack">${next.setup ? action(next, true) : `<p>${esc(next.detail)}</p><div>${action(next, true)}</div>`}</div></section>` : ""}
-      ${group("Required to run jobs", required, "Project, Git, an AI model, and an enabled machine.")}
-      ${group("Required for selected workflows", workflows, "Applies when using GitHub, building or testing this app, or distributing builds.")}
-      <section class="card mb-16"><div class="card-h"><h2>Tools and environment</h2></div><div class="card-b muted card-note">Build tools on this computer, remote worker access, sign-ins, and project checks.</div>
-        <div class="card-h"><h3>Will this computer build it?</h3><div class="row gap-8"><span id="preflight-setup-slot">${envCatchAllBtn}</span><button type="button" class="btn small" id="preflight-refresh">Check again</button></div></div>
-        <div class="list" id="preflight-list">${environmentHtml(environmentChecks)}</div>
-        <div class="card-h"><h3>Run a check</h3></div><div class="list">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
-          `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div></section>
-      ${technicalDebtCard(d.technical_debt)}
-      ${group("Optional", optional, 'Product guidance, milestones, and connections. Add what helps your work. Unavailable or undetected statuses are shown explicitly. <a href="#/connections">Manage connections</a>.')}
+      ${group("Required to run jobs", required)}
+      ${group("Required for selected workflows", workflows)}
+      <section class="card mb-16" id="computer-readiness">
+        <div class="card-h"><h2>Computer readiness</h2><div class="row gap-8"><span id="preflight-setup-slot">${envCatchAllBtn}</span><button type="button" class="btn small" id="preflight-refresh">Recheck</button></div></div>
+        <div id="preflight-summary">${readinessSummaryHtml(sortedEnvChecks)}</div>
+        <div class="list" id="preflight-list">${environmentHtml(sortedEnvChecks)}</div>
+        <details class="fold server-details card-b">
+          <summary class="muted t-secondary">Technical details</summary>
+          <div class="list mt-8">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
+            `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div>
+        </details>
+      </section>
+      ${group("Optional", optional)}
       <section class="card mt-16"><div class="card-h"><h2>UX and design</h2><a class="btn small" href="#/ux-review">Open UX review</a></div><div class="card-b muted" id="ux-checkup">Checking…</div></section>`,
     after: () => {
       const paintPreflight = async (refresh) => {
         const box = $("#preflight-list");
+        const summary = $("#preflight-summary");
         const slot = $("#preflight-setup-slot");
+        const btn = $("#preflight-refresh");
+        if (btn) { btn.disabled = true; btn.textContent = "Checking…"; }
         try {
           const result = refresh ? await api("preflight?refresh=1") : preflight;
-          box.innerHTML = environmentHtml((result?.items || []).map((i) => ({...i, status: i.status === "fail" ? "todo" : i.status, route: i.route, label: i.route ? i.fix || "Review setup" : "Review setup"})), Boolean(result));
+          const items = (result?.items || []).map((i) => ({...i, status: i.status === "fail" ? "todo" : i.status, route: i.route, label: i.route ? i.fix || "Set up" : "Set up"}))
+            .sort((a, b) => (READINESS_RANK[a.status] ?? 2) - (READINESS_RANK[b.status] ?? 2));
+          if (summary) summary.innerHTML = readinessSummaryHtml(items, Boolean(result));
+          box.innerHTML = environmentHtml(items, Boolean(result));
           if (slot) slot.innerHTML = result?.environment_setup?.auto_steps?.length ? setupEnvironmentButtonHtml(result.environment_setup, { primary: true }) : "";
-        } catch (error) { box.innerHTML = `<div class="empty">${esc(error.message)}</div>`; }
+        } catch (error) {
+          if (summary) summary.innerHTML = readinessSummaryHtml([], false);
+          box.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = "Recheck"; }
+        }
       };
       $("#preflight-refresh")?.addEventListener("click", () => paintPreflight(true));
       api("ux-pass").then(({passes, settings}) => {
@@ -17631,7 +17862,6 @@ pages.connections = async (_, query) => {
         </div></section>`;
   return {
     title: "Connections",
-    sub: "Manage plugins, notifications, Git, analytics, mobile portals, and recommended MCP servers.",
     html: `<div class="connections-sections stack">
       <section class="connections-section" id="connections-plugins" aria-label="Plugins">
         ${pluginGroups.map((group) => {

@@ -1894,7 +1894,7 @@ dialog h2 {
 }
 .job-table-header {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 120px 180px 140px;
+  grid-template-columns: minmax(220px, 1fr) 120px 180px;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--container-pad-x);
@@ -1912,7 +1912,7 @@ dialog h2 {
 }
 .job-table-row {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 120px 180px 140px;
+  grid-template-columns: minmax(220px, 1fr) 120px 180px;
   align-items: center;
   gap: var(--space-4);
   padding: var(--container-pad-y) var(--container-pad-x);
@@ -1948,7 +1948,7 @@ dialog h2 {
 .job-group[hidden], .job-group-parts[hidden] { display: none; }
 .job-group-part { --depth: 1; }   /* its nesting under the job; set per row */
 .job-group-head { position: relative; }
-.job-group-head .job-table-row { padding-left: calc(var(--container-pad-x) + 32px); }
+.job-group-head .job-table-row { padding-left: calc(var(--container-pad-x) + 22px); }
 .job-group-toggle {
   position: absolute; z-index: var(--z-inner); left: var(--space-1); top: 50%; transform: translateY(-50%);
   width: 36px; height: 36px; display: grid; place-items: center;
@@ -2167,24 +2167,10 @@ dialog h2 {
 
 @media (max-width: 760px) {
   .job-table-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: var(--space-2) var(--space-3);
-  }
-  .job-table-header .col-type,
-  .job-table-header .col-status {
     display: none;
-  }
-  .job-table-header .col-date {
-    display: block;
-  }
-  .job-table-header .date-header-long {
-    display: none;
-  }
-  .job-table-header .date-header-short {
-    display: inline;
   }
   .job-table-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     align-items: flex-start;
     gap: var(--space-3);
     padding: var(--space-4) var(--space-3);
@@ -3950,6 +3936,10 @@ body[data-page="product"] .topbar-actions .btn:hover {
 .server-item { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel); overflow: hidden; }
 .server-item > summary { list-style: none; }
 .server-item > summary::-webkit-details-marker { display: none; }
+.server-item > summary.server-row::before { content: none; }
+.server-chevron { color: var(--muted); transition: transform var(--motion-fast) ease; }
+.server-item[open] > .server-row .server-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .server-chevron { transition: none; } }
 .server-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; padding: var(--space-2) var(--space-3);
   background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .server-row:hover { background: var(--panel-2); }
@@ -4106,7 +4096,7 @@ body[data-page="product"] .topbar-actions .btn:hover {
   .account-bar { margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-4); }
   .home-new-job-btn { top: var(--space-5); right: var(--space-5); }
   .search-btn kbd { display: none; }
-  .job-table-row, .job-table-header { grid-template-columns: minmax(180px, 1fr) 100px 170px 110px; gap: var(--space-3); }
+  .job-table-row, .job-table-header { grid-template-columns: minmax(180px, 1fr) 100px 170px; gap: var(--space-3); }
 }
 
 /* UX review: screenshot strips and findings */
@@ -5698,7 +5688,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 /* The sidebar's "which computer am I on": the primary for this session, and how many supporting computers it uses. */
 /* Machines, under Project: its label, the menu or chip, then a rule and a little room before Search */
 .machine-switch { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-2) var(--space-4); margin-bottom: var(--space-1); border-bottom: 1px solid var(--divider); }
+.project-switch:has(.project-picker:not([hidden])) #project-select,
 .machine-switch:has(.machine-picker:not([hidden])) #computer-select { display: none; }
+.project-picker-group-label { padding: var(--space-1-5) var(--space-2) var(--space-0); font-size: var(--type-tag); font-weight: var(--weight-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .machine-picker { position: relative; }
 .machine-picker[hidden] { display: none; }
 .machine-picker-trigger { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-md); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); color: var(--text); font: inherit; font-size: var(--type-body); text-align: left; cursor: pointer; }
@@ -5732,8 +5724,23 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-project-status .card-h { flex-wrap: wrap; gap: var(--space-2); }
 .home-project-status:not(.has-attention) .card-h { border-bottom: 0; }
 .home-status-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); }
-.home-status-count { font-size: var(--type-body); font-weight: var(--weight-bold); color: var(--text); }
+.home-status-count { display: inline-block; font-size: var(--type-body); font-weight: var(--weight-bold); color: var(--text); margin-bottom: var(--space-2); }
 .home-status-why { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--type-secondary); color: var(--muted); }
+.home-status-group + .home-status-group { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
+.home-status-group-h { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--muted); margin-bottom: var(--space-1-5); }
+.home-status-items { display: flex; flex-direction: column; gap: var(--space-2); }
+.home-status-item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.home-status-item-main { min-width: 0; flex: 1 1 220px; }
+.home-status-job { display: block; font-weight: var(--weight-semibold); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.home-status-job:hover { text-decoration: underline; }
+.home-status-reason { font-size: var(--type-secondary); color: var(--muted); margin-top: 2px; }
+.home-status-action { flex: none; }
+.cq-finding { border-bottom: 1px solid var(--divider); }
+.cq-finding:last-child { border-bottom: 0; }
+.cq-finding-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--container-pad-x); }
+.cq-finding-row:hover { background: var(--panel-2); }
+.cq-finding-main { flex: 1 1 auto; min-width: 0; }
+.cq-finding-body { padding: 0 var(--container-pad-x) var(--space-3) calc(var(--container-pad-x) + var(--space-5)); }
 
 /* Ask AI: the chat button opposite the branch picker on Home, and the conversation it opens.
    The same round, raised look as the setup-health button, so both read as something to tap. */

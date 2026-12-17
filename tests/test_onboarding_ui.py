@@ -51,10 +51,13 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
         html = self.render(self.setup(), {"integrations": []}, {"items": [
             {"id": "build-tool", "title": "Xcode command line tools", "status": "fail", "detail": "Install Xcode tools", "route": "#/config/fleet", "fix": "Review machines"}
         ]})
-        self.assertIn("Tools and environment", html)
-        self.assertIn("Will this computer build it?", html)
+        self.assertIn("Computer readiness", html)
+        self.assertIn("Recheck", html)
+        self.assertIn("Not ready to build", html)
+        self.assertIn("Action needed", html)
         self.assertIn("Xcode command line tools", html)
-        self.assertIn("Run a check", html)
+        self.assertIn("Technical details", html)
+        self.assertNotIn("Maybe", html)
         self.assertNotIn("Open Readiness", html)
 
     def test_release_uses_an_action_instead_of_a_shell_command(self):
@@ -103,7 +106,8 @@ createReleaseTag().then(() => {
         html = self.render()
         self.assertIn("Status unavailable", html)
         self.assertNotIn("Required setup is complete", html)
-        self.assertIn("Tools and environment", html)
+        self.assertIn("Computer readiness", html)
+        self.assertIn("Readiness unverified", html)
 
     def test_unselected_firebase_does_not_become_a_required_next_step(self):
         setup = self.setup()

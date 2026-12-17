@@ -62,3 +62,17 @@ class TechnicalDebtTests(unittest.TestCase):
         report = technical_debt.scan(self.repo.root, "main")
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["coverage"]["python_parse_failures"], 1)
+
+    def test_ranks_higher_magnitude_complexity_above_minor_churn_and_paginates(self):
+        self.repo.commit({
+            ".quality-gate.json": '{"complexity_max": 15}',
+            "app/high.py": branchy("extract_zone", 75),
+            "app/low.py": branchy("build_effects", 16),
+        })
+        for n in range(3):
+            self.repo.commit({"app/low.py": branchy("build_effects", 16) + f"\n# edit {n}\n"})
+        report = technical_debt.scan(self.repo.root, "main", offset=0, limit=1, category="complexity")
+        self.assertEqual(report["filtered_count"], 2)
+        self.assertEqual([h["path"] for h in report["hotspots"]], ["app/high.py"])
+        page2 = technical_debt.scan(self.repo.root, "main", offset=1, limit=1, category="complexity")
+        self.assertEqual([h["path"] for h in page2["hotspots"]], ["app/low.py"])

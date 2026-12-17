@@ -5165,8 +5165,8 @@ class TechnicalDebtCardTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
     def test_renders_measured_evidence_and_encodes_the_refactor_draft(self):
         source = (PACKAGE_ROOT / "orchestrator/web/static/app.js").read_text()
-        begin = source.index("function technicalDebtCard(")
-        end = source.index("pages.checkup =", begin)
+        begin = source.index("function buildRefactorJobSummary(")
+        end = source.index('pages["code-quality"] =', begin)
         script = """
 const assert = require("node:assert/strict");
 const esc = Html.escape;
@@ -5845,7 +5845,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('<span class="job-type-tag', row)
         self.assertIn("job-type-epic", row)  # an epic's job is marked Epic
         self.assertIn('class="col-status"', row)
-        self.assertIn('class="col-date"', row)
+        self.assertIn('ago(j.updated)', row)
 
         home = self.js[self.js.index("pages.home = async"):self.js.index("function jobHeaderActions")]
         self.assertIn('class="col-type sort-head"', home)
@@ -5855,7 +5855,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('key === "type"', sort_fn)
 
         css = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
-        self.assertIn(".job-table-header .col-type", css)
+        self.assertIn(".job-table-header {\n    display: none;", css)
         self.assertIn(".job-table-row .col-type", css)
         self.assertIn(".job-table-row .job-mobile-info", css)
 
@@ -5916,8 +5916,8 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('Expand coverage', self.js)
         self.assertNotIn('["Build", act("build")', self.js)
         onboarding = self.js[self.js.index("pages.checkup = async"):self.js.index("pages.help = async")]
-        self.assertIn('Tools and environment', onboarding)
-        self.assertIn('Will this computer build it?', onboarding)
+        self.assertIn('Computer readiness', onboarding)
+        self.assertIn('Technical details', onboarding)
         for action in ("check", "check_config", "worker_check", "test"):  # and every environment check, in one place
             self.assertIn(f'["{action}", ', self.js)
         self.assertNotIn('href="#/readiness"', onboarding)
