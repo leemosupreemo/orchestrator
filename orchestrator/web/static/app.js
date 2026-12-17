@@ -520,15 +520,11 @@ function renderLanguagesBar(languages, { className = "", maxLabels = 3 } = {}) {
   return inner;
 }
 
-// A <details> dropdown: `items` are [label, attrs, hint?] or "---" or ["header", title].
-// items: [label, attributes, description?, "danger"?], "---", or ["header", text]. `compact` (long menus) keeps each
+// items: [label, attributes, description?, "danger"?], or "---". `compact` (long menus) keeps each
 // item to one line and moves its description into the tooltip, so the whole menu fits without scrolling.
 function moreMenu(items, { label = "More", left = false, compact = false, icon = false, ariaLabel = "" } = {}) {
   const body = items.map((it) => {
     if (it === "---") return "<hr>";
-    if (Array.isArray(it) && it[0] === "header") {
-      return `<div class="more-menu-header">${esc(it[1])}</div>`;
-    }
     const tip = compact && it[2] ? ` title="${esc(it[2])}"` : "";
     return `<button class="btn${it[3] === "danger" ? " danger" : ""}" ${it[1]}${tip}>${esc(it[0])}</button>${!compact && it[2] ? `<div class="hint">${esc(it[2])}</div>` : ""}`;
   }).join("");
@@ -1310,37 +1306,48 @@ const dialogs = {
       <label class="field"><span>Release notes <span class="muted">(optional)</span></span><textarea name="notes"></textarea></label>`, "Distribute");
     if (values) runAction("distribute", { notes: values.notes }, { skipConfirm: true });
   },
-  async select_models(params) {
-    // The same choices as Configuration > Model team, for this job only; "Project's choice" removes the job's own pick.
-    const [jobData, config] = await Promise.all([api(`jobs/${encodeURIComponent(params.job)}`), api("config").catch(() => ({}))]);
-    const job = jobData.job || {};
+  // Everything that controls how a job runs, in one place: opened from the job's ⋯ menu and from its run card.
+  async job_settings({ job: id }) {
+    const [now, config, { features }] = await Promise.all([api(`jobs/${encodeURIComponent(id)}/settings`), api("config").catch(() => ({})), api("features")]);
     const available = config.models?.available || [];
-    const freeIds = new Set(available.filter((m) => m.free).map((m) => m.id));
-    const allowed = Array.isArray(job.allowed_models) ? job.allowed_models : [];
-    const isFreeOnly = allowed.length > 0 && allowed.every((id) => freeIds.has(id) || String(id).startsWith("ollama/") || String(id).endsWith("-free"));
-    const roles = [["planner", "Planner", "Turns the request into tasks"], ["builder", "Builder", "Writes the code and the tests"], ["reviewer", "Reviewer", "Reads the changes and looks for what could break"]];
     const select = ([role, label, hint]) => {
-      const current = String(job[role] || "");
+      const current = now[role];
       const listed = !current || available.some((m) => m.id === current);
       return `<label class="field"><span>${label} <span class="muted">· ${hint}</span></span><select name="${role}">
-        <option value=""${current ? "" : " selected"}>Project's choice (Model team)</option>
+        <option value=""${current ? "" : " selected"}>Automatic</option>
         ${listed ? "" : `<option value="${esc(current)}" selected>${esc(current)} (not available here)</option>`}
         ${available.map((m) => `<option value="${esc(m.id)}"${m.id === current ? " selected" : ""}>${esc(m.label || m.name || m.id)}${m.provider ? ` (${esc(m.provider)})` : ""}</option>`).join("")}
       </select></label>`;
     };
-    const values = await formDialog("Models for this job", `<p class="muted mb-8">Used from the next run of this job. Other jobs keep the project's choice.</p>
-      <label class="check mb-8"><input type="checkbox" name="free"${isFreeOnly ? " checked" : ""}><span><strong>Use free AI only</strong><small>Only uses free models and blocks fallback to paid ones.</small></span></label>
-      ${roles.map(select).join("")}`, "Save");
-    if (values) {
-      api(`jobs/${encodeURIComponent(params.job)}/models`, {
-        method: "POST",
-        body: { planner: values.planner ?? "", builder: values.builder ?? "", reviewer: values.reviewer ?? "", free_only: Boolean(values.free) }
-      }).then(async () => {
-        toast("Models updated for this job");
-        await refreshState();
-        route();
-      }).catch(err => toast(err.message, true));
-    }
+    const check = (name, on, label, hint = "", fixed = false) => `<label class="check"><input type="checkbox" name="${name}"${on ? " checked" : ""}${fixed ? " disabled" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
+    const projectFree = state?.free_only === true;
+    const values = await formDialog("Job settings", `<p class="muted">Used from the job's next step.</p>
+      <label class="field"><span>Feature</span><select name="feature"><option value="">None</option>${
+        features.map((f) => `<option value="${esc(f.id)}"${f.id === now.feature ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
+      <fieldset class="field"><legend>AI models</legend><div class="stack gap-8">
+        ${[["planner", "Planner", "turns the request into tasks"], ["builder", "Builder", "writes the code and the tests"], ["reviewer", "Reviewer", "looks for what could break"]].map(select).join("")}</div></fieldset>
+      <fieldset class="field"><legend>Allowed computers</legend><div class="stack gap-8">
+        ${now.computers.map((c, i) => check(`computer-${i}`, c.allowed, c.name, c.here ? "Has the job now" : "", c.here)).join("")}</div></fieldset>
+      <fieldset class="field"><legend>Execution preferences</legend><div class="stack gap-8">
+        ${check("yolo", now.yolo, "YOLO", "Builds on without stopping for review or confirmations.")}
+        ${check("free_only", now.free_only, "Free AI only", projectFree ? "This project uses free AI only." : "Never falls back to a paid model.", projectFree)}</div></fieldset>`, "Save");
+    if (!values) return;
+    try {
+      await api(`jobs/${encodeURIComponent(id)}/settings`, { method: "POST", body: {
+        feature: values.feature, planner: values.planner, builder: values.builder, reviewer: values.reviewer, yolo: Boolean(values.yolo),
+        ...(projectFree ? {} : { free_only: Boolean(values.free_only) }),
+        computers: now.computers.filter((c, i) => c.here || values[`computer-${i}`]).map((c) => c.name),
+      } });
+    } catch (err) { toast(err.message, true); return; }
+    await refreshState();
+    route();
+  },
+  // The AI tools' own reviews of a job's changes (tool_abilities.py), one to choose.
+  async review_changes({ job, abilities }) {
+    const values = await formDialog("Review changes", `<div class="stack gap-8">${abilities.map((a, i) => `<label class="radio-card"><input type="radio" name="ability" value="${esc(a.id)}"${i ? "" : " checked"}>
+      <div><strong class="block">${esc(a.label)}</strong><span class="muted">${esc(a.what)}</span></div></label>`).join("")}</div>`, "Start review");
+    const chosen = abilities.find((a) => a.id === values?.ability);
+    if (chosen) runAction(chosen.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job, ability: chosen.id });
   },
   async export_context(params) {
     const data = await api(`jobs/${encodeURIComponent(params.job)}`);
@@ -1379,18 +1386,6 @@ const dialogs = {
     document.body.removeChild(a);
     URL.revokeObjectURL(u);
     toast(`Exported context to job-${params.job}-context.md`);
-  },
-  async close_issue(params) {
-    if (await formDialog(`Close issue #${params.issue}?`, `<p>Closes the issue on GitHub and marks this job complete.</p>`, "Close issue")) {
-      api(`jobs/${encodeURIComponent(params.job)}/close_issue`, {
-        method: "POST",
-        body: {}
-      }).then(async () => {
-        toast(`Closed issue #${params.issue}`);
-        await refreshState();
-        route();
-      }).catch(err => toast(err.message, true));
-    }
   },
   discard_job(params) { return runAction("discard", { job: params.job }); },
   async delete_job(params) {
@@ -6521,56 +6516,38 @@ function unfinishedPlansHtml(requests) {
   </section>`;
 }
 
-function jobHeaderActions(s, links = [], ctx = {}) {
-  // Categorised list with subheaders: work on the job, share or export it, its settings, then ending it.
-  // Only what fits the job's stage, and never something the page already shows as a button (the hero's next step, the
-  // plan card's Revise and Split, the hero's Run a fix).
+// The job's secondary actions. What to do next is the status card's button and never repeated here; how the job runs is Job settings.
+function jobHeaderActions(s, ctx = {}) {
   const j = { job: s.id };
-  const next = s.state.next?.action;
-  const archived = Boolean(s.archived);
+  const archived = Boolean(s.archived), owner = state.you?.role !== "member";
   const idle = !s.active_run && !archived;
-  const reviewed = ["review-needed", "completed"].includes(s.status);
-  const canShareBuild = Boolean(idle && state.you?.role !== "member" && s.branch && ["review-needed", "debugging"].includes(s.status));
+  const ready = s.status === "review-needed", done = s.status === "completed";
+  const canShareBuild = Boolean(idle && owner && s.branch && ["review-needed", "debugging"].includes(s.status));
+  const abilities = (ctx.abilities || []).filter((a) => !a.billed || owner);
   const groups = [
-    ["Work on this job", [
-      // Run a fix and Revise plan live in the status box's "Tell the AI what to change" box; here only when it is hidden.
-      idle && !ctx.diskBlocked && !ctx.steerShown && next !== "debug" && ["review-needed", "completed", "debugging", "failed"].includes(s.status)
-        && ["Run fix", act("debug", j), "Start a fix attempt"],
-      idle && !ctx.diskBlocked && !reviewed && s.tasks_total && s.tasks_done < s.tasks_total && next !== "resume" && ["Resume", act("resume", j), "Continue from the next task"],
-      idle && !ctx.diskBlocked && s.status === "scheduled" && next !== "execute" && ["Run now", act("execute", j)],
-      idle && !ctx.planShown && !ctx.steerShown && ["planned", "designing", "human-needed", "debugging"].includes(s.status)
+    [
+      idle && !ctx.diskBlocked && !ctx.planShown && !ctx.steerShown && s.state.next?.action !== "revise" && ["planned", "designing", "human-needed", "debugging"].includes(s.status)
         && ["Revise plan…", act("revise", j), "Ask the AI to re-plan with what should change"],
-      // Reviews by the AI tools themselves (tool_abilities.py), only those this computer's ready tools have
-      ...(!archived && s.branch && ctx.hasChanges ? (ctx.abilities || []).filter((a) => !a.billed || state.you?.role !== "member")
-        .map((a) => [`${a.label}${a.billed ? "…" : ""}`, act(a.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job: s.id, ability: a.id }), a.what]) : []),
-      ["New related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
-      ["review-needed", "completed"].includes(s.status) && state.you?.role !== "member"
-        && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
+      idle && ready && ctx.hasChanges && abilities.length > 0
+        && ["Review changes…", act("review_changes", { job: s.id, abilities: abilities.map(({ id, label, what, mode }) => ({ id, label, what, mode })) }), "Have one of your AI tools review what changed"],
+      (ready || done) && owner && ["Save as workflow…", `data-save-workflow="${esc(s.id)}"`, "Keep what this job did, to use again on a new job"],
+      ["Create related job…", `data-related-job="${esc(s.id)}"`, "Work this job needs, or a follow-up to it: you'll be asked which"],
       ["Share & export…", act("export_job_bundle", { job: s.id, branch: s.branch || "", can_share_build: canShareBuild, web_app: Boolean(state.project?.web_app) }), "Choose what to share or export"],
-      !archived && Boolean(s.is_orchestrator_improvement || s.tag === "improve_orchestrator") && !s.submitted_for_inclusion
-        && ["Submit for Prize 🏆", `data-submit-inclusion="${esc(s.id)}" data-job-title="${esc(s.title || '')}"`, "Submit this improvement to the core team for permanent inclusion"],
-    ]],
-    ["Links", [
-      ...links.map((link) => [`${link.where ? `Open a ${link.label}` : link.label} ↗`, `data-open="${esc(link.url)}"`, link.where || "On GitHub"]),
-    ]],
-    ["Settings", [
-      !archived && ["Move to feature…", `data-job-feature="${esc(s.id)}"`, "Group this job under a feature"],
-      idle && s.status !== "completed" && ["Choose models…", act("select_models", j), "Which AI plans, builds and reviews this job"],
-    ]],
-    ["Finish or remove", [ // ending the job: last, and only when nothing is running
-      archived && s.status === "completed" && state.you?.role !== "member"
-        && ["Reopen", `data-restore-job="${esc(s.id)}" data-reopen-job="1"`, "Bring this job back to Home to make further changes"],
-      idle && s.issue_number && [`Close issue #${s.issue_number} and finish job`, act("close_issue", { job: s.id, issue: s.issue_number }), "Closes it on GitHub and marks this job complete"],
-      idle && ["Archive", `data-archive-jobs='${attrJSON([s.id])}'`, "Hide it from Home; branch and files stay. Restore from Configuration."],
-      idle && ["Delete…", act("delete_job", j), "Remove the job, and optionally its changes", "danger"],
-    ]],
+    ],
+    [idle && !done && owner && !ctx.remote && ["Job settings…", act("job_settings", j), "Its feature, AI models, allowed computers and how it runs"]],
+    [
+      archived && done && owner && ["Reopen", `data-restore-job="${esc(s.id)}" data-reopen-job="1"`, "Bring this job back to Home to make further changes"],
+      idle && ["Archive", `data-archive-jobs='${attrJSON([s.id])}'`, "Hide it from Home; branch and files stay. Restore it from Home's Archived filter."],
+    ],
+    [idle && ["Delete job…", act("delete_job", j), "Remove the job, and optionally its changes", "danger"]],
   ];
-  const items = [];
-  for (const [heading, entries] of groups) {
-    const shown = entries.filter(Boolean);
-    if (shown.length) items.push(["header", heading], ...shown);
-  }
-  return moreMenu(items, { compact: true });
+  return moreMenu(groups.map((group) => group.filter(Boolean)).filter((group) => group.length).flatMap((group, i) => (i ? ["---", ...group] : group)), { compact: true });
+}
+
+// The job's issue, pull request and tickets, beside its title. A ticket already shown by its own chip isn't repeated.
+function jobLinkChips(links = [], shown = []) {
+  return links.filter((link) => !shown.some((t) => t.url === link.url))
+    .map((link) => `<a class="ticket-chip" href="${esc(link.url)}" target="_blank" rel="noopener" title="${esc(link.where || "On GitHub")}">${esc(link.where ? `Open a ${link.label}` : link.label)} ↗</a>`);
 }
 
 document.addEventListener("click", (e) => {  // New job, linked to this job (outcome-first A.4)
@@ -6582,24 +6559,6 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-save-workflow]");
   if (!el) return;
   try { await Workflows.saveFromJob(el.dataset.saveWorkflow); } catch (err) { toast(err.message, true); }
-});
-
-document.addEventListener("click", async (e) => {
-  const mv = e.target.closest("[data-job-feature]");
-  if (!mv) return;
-  const jobId = mv.dataset.jobFeature;
-  try {
-    const [{ features }, { job }] = [await api("features"), await api(`jobs/${encodeURIComponent(jobId)}`)];
-    if (!features.length) {
-      toast("This project has no features yet.", "info", { label: "Create one", run: () => { location.hash = "#/product?section=epics"; } });
-      return;
-    }
-    const v = await formDialog("Move to feature", `<label class="field"><span>Feature</span><select name="feature">
-      <option value="">None</option>${features.map((f) => `<option value="${esc(f.id)}" ${f.id === job.feature ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`, "Move");
-    if (!v) return;
-    await api(`jobs/${encodeURIComponent(jobId)}/feature`, { method: "POST", body: { feature: v.feature } });
-    toast("Moved"); route();
-  } catch (err) { toast(err.message, true); }
 });
 
 async function downloadApiFile(apiPath, fallbackName = "download.zip") {
@@ -6625,22 +6584,6 @@ async function downloadApiFile(apiPath, fallbackName = "download.zip") {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-document.addEventListener("click", async (e) => {
-  const open = e.target.closest("[data-open]");
-  if (!open) return;
-  const target = open.dataset.open || "";
-  if (target.startsWith("/api/")) {
-    try {
-      await downloadApiFile(target);
-      toast("Download started", "info");
-    } catch (err) {
-      toast(err.message, true);
-    }
-  } else {
-    window.open(target, "_blank", "noopener");
-  }
-});
 
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-submit-inclusion]");
@@ -6678,8 +6621,8 @@ function waitingEpicPage({ id, s, job, runs, docs, links }) {
   const brief = (docs || []).find((d) => d.name === "brief.md");
   return {
     title: s.title,
-    sub: `<span class="status-line"><span>Epic</span><span class="sep">·</span><span>${planning ? "Planning" : "No plan yet"}</span>${s.feature ? `<span class="sep">·</span>${featureChip(s)}` : ""}</span>`,
-    actions: jobHeaderActions({ ...s, active_run: Boolean(planning) }, links, {}),
+    sub: `<span class="status-line"><span>Epic</span><span class="sep">·</span><span>${planning ? "Planning" : "No plan yet"}</span>${[s.feature ? featureChip(s) : "", ...jobLinkChips(links)].filter(Boolean).map((chip) => `<span class="sep">·</span>${chip}`).join("")}</span>`,
+    actions: jobHeaderActions({ ...s, active_run: Boolean(planning) }),
     html: `<div class="job-layout"><div class="job-top">
       ${planning ? `<section class="card mb-16"><div class="list">${liveRunCard(planning)}</div></section>` : ""}
       ${Html.statusCard({
@@ -9118,6 +9061,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     ...(data.context?.ticket || []).map((t) => t.url
       ? `<a class="ticket-chip" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(`${t.source}: ${t.title}`)}">${esc(t.ref || t.title)} ↗</a>`
       : `<span class="ticket-chip" title="${esc(t.source)}">${esc(t.ref || t.title)}</span>`),
+    ...jobLinkChips(links, data.context?.ticket),
     isAutoImprove ? `<span class="prize-pill"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-sparkle"/></svg> Orchestrator Improvement</span>` : "",
     s.submitted_for_inclusion || job.submitted_for_inclusion ? `<span class="accent">✓ Submitted for inclusion</span>` : "",
   ].filter(Boolean);
@@ -9299,7 +9243,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     remote: data.remote || null, // set when the job lives on another computer: pages["remote-job"] adds what that means
     title: cleanJobTitle,
     sub: jobHeaderSubs.length ? `<span class="status-line">${jobHeaderSubs.join('<span class="sep">·</span>')}</span>` : "",
-    actions: jobHeaderActions(summary, links, { canSplinter, planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
+    actions: jobHeaderActions(summary, { remote: Boolean(data.remote), planShown: reviewingPlan, steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0,
       abilities: aiAbilities.highlights }),
     html: `<div class="job-layout"><div class="job-top">
       ${jobYoloHtml}
@@ -20667,6 +20611,7 @@ function jobSettingsHtml(job, { why = "", freeWhy = "", titled = true } = {}) {
     ${titled ? '<span class="job-settings-label">Job settings</span>' : ""}
     <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo || job.is_yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
     <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one. A change applies from its next step."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy || why)}><span>Free AI only</span></label>
+    ${titled || why ? "" : `<button type="button" class="btn small" ${act("job_settings", { job: job.id })}>All job settings…</button>`}
   </div>`;
 }
 

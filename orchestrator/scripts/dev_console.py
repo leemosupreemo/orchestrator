@@ -3743,10 +3743,12 @@ def handle_manage_tests(session_allowed_machines: list[str], session_allowed_mod
 
 handle_app_tests = handle_manage_tests
 
-def archive_job(job: dict[str, Any], status: str = "completed"):
+def archive_job(job: dict[str, Any], status: str):
+    """Move the job to the archive as `status`. "completed" is only for a job job_actions.completion_refused lets through."""
     print(f"      - Archiving job {job.get('job_id')}...")
     job["status"] = status
-    job["completed_at"] = now_iso()
+    if status != "archived":
+        job["completed_at"] = now_iso()
     # What this job delivered, so a combined check can later confirm it reached the base (integration_check). The merge paths
     # record it before deleting the branch; here, only a branch with commits of its own counts.
     branch, base = job.get("branch"), job.get("base_branch") or PROJECT_CONFIG.base_branch
@@ -3803,10 +3805,10 @@ def handle_cleanup_closed(silent: bool = False, confirm: bool = True):
     for job in jobs:
         issue_num = job.get("issue_number")
         if issue_num and issue_num in closed_numbers:
-            from orchestrator.quality_gate import completion_blocked
+            from job_actions import completion_refused
 
-            if completion_blocked(ROOT, job):
-                print(f"  - Issue #{issue_num} is closed. Resolve the engineering quality hold before archiving.")
+            if why := completion_refused(job, "complete it"):  # closing an issue doesn't finish the work: the job stays until it is verified or put away
+                print(f"  - Issue #{issue_num} is closed, but its job isn't finished. {why}")
                 continue
             print(f"  - Issue #{issue_num} is closed. Archiving...")
             archive_job(job, status="completed")
@@ -4230,7 +4232,7 @@ def handle_merge_cleanup(job: dict[str, Any]):
         print(f"      - Note: couldn't update linked apps: {exc}")
 
     # 5. Archive Job
-    archive_path = archive_job(job)
+    archive_path = archive_job(job, status="completed")
 
     print(f"\n✅ Successfully merged and archived to {archive_path.name}")
     _back_to_menu()
@@ -4241,7 +4243,7 @@ def handle_local_merge(job: dict[str, Any]):
     base = job.get("base_branch") or PROJECT_CONFIG.base_branch
     job["delivered_commit"] = integration_check.commit_of(ROOT, branch) or job.get("delivered_commit")  # before the branch is deleted
     if branch == base:  # the job worked on the base branch itself: nothing to merge
-        archive_path = archive_job(job)
+        archive_path = archive_job(job, status="completed")
         print(f"\n✅ The changes are already on {base}. Archived to {archive_path.name}")
         _back_to_menu()
         return
@@ -4260,7 +4262,7 @@ def handle_local_merge(job: dict[str, Any]):
         notify_job_event(job, "merged", CONFIG_DIR / "settings.json", Path(job["_path"]) if job.get("_path") else None)
     except Exception as exc:
         print(f"      - Note: couldn't update linked apps: {exc}")
-    archive_path = archive_job(job)
+    archive_path = archive_job(job, status="completed")
     print(f"\n✅ Merged and archived to {archive_path.name}")
     _back_to_menu()
 
@@ -5071,13 +5073,14 @@ def handle_job_selection(job: dict[str, Any], session_allowed_machines: list[str
                 open_action_screen("Close Issue in GitHub")
                 issue_num = job.get("issue_number")
                 if issue_num:
-                    print(f"This will close GitHub Issue #{issue_num} and archive this local job.")
-                    print("\033[90mUse this only when the issue is no longer needed or was handled elsewhere.\033[0m\n")
-                    if prompt_confirm("Close this issue and archive the job?", default=False):
-                        print(f"Closing Issue #{issue_num}...")
-                        subprocess.run(["gh", "issue", "close", str(issue_num)], cwd=str(ROOT))
-                        archive_job(job)
-                        print(f"Job archived.")
+                    import job_actions
+                    unfinished = job_actions.completion_refused(job, "mark complete")
+                    if unfinished:
+                        print(f"This job isn't finished. {unfinished}\nYou can abandon it: the issue is closed as not planned and the job is put away, not completed.\n")
+                    else:
+                        print(f"This closes GitHub issue #{issue_num} and marks the job complete.\n")
+                    if prompt_confirm("Abandon this job?" if unfinished else "Mark this job complete?", default=False):
+                        (job_actions.abandon if unfinished else job_actions.complete)(Path(job["_path"]))
                         input("\n\033[1;96mTap Enter to return to menu...\033[0m")
                         break # Back to main menu since job is archived
                 else:
@@ -5210,7 +5213,8 @@ def handle_job_selection(job: dict[str, Any], session_allowed_machines: list[str
                 job = refresh_job(job)
             elif choice == "m" and "m" in actions:
                 open_action_screen("Merge & Mark Completed")
-                handle_merge_cleanup(job)
+                import job_actions
+                job_actions.merge(Path(job["_path"]))
                 break
             elif choice == "a" and "a" in actions:
                 # 1. Answer Clarification Question

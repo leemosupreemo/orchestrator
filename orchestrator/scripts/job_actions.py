@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -104,46 +106,52 @@ def _current_git_head(root: Path, branch: str | None = None) -> str | None:
     return verification_status.current_head(root, branch)
 
 
-def merge(path: Path) -> int:
-    from dev_console import handle_merge_cleanup
-
-    job = load_job(path)
+def completion_refused(job: dict[str, Any], doing: str) -> str:
+    """Why `job` can't be finished, or "". Everything that ends a job as completed asks this first, from the web app or the console:
+    what it has to show is acceptance.missing_completion_evidence's to say."""
     if quality_gate.completion_blocked(ROOT, job):
-        print("Resolve the engineering quality hold before merging this job.")
-        return 1
+        return f"Resolve the engineering quality hold before {'merging this job' if doing == 'merge' else 'marking this job complete'}."
     from orchestrator import acceptance, job_lineage
     from orchestrator.project_config import PROJECT_CONFIG
-    if gaps := acceptance.missing_completion_evidence(
+    gaps = acceptance.missing_completion_evidence(
         job,
         root=ROOT,
         head=_current_git_head(ROOT, job.get("branch")),
         find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
         config=PROJECT_CONFIG,
-    ):
-        print("Cannot merge while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
+    )
+    return f"Cannot {doing} while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]) if gaps else ""
+
+
+def close_issue(job: dict[str, Any], finished: bool) -> None:
+    """Close the job's GitHub issue to match how the job ended. A failure is reported; it doesn't undo the job's own ending."""
+    number = job.get("issue_number")
+    if not number or job.get("code_host") == "git" or not shutil.which("gh"):
+        return
+    done = subprocess.run(["gh", "issue", "close", str(number), "--reason", "completed" if finished else "not planned"],
+                          cwd=str(ROOT), capture_output=True, text=True, check=False)
+    print(f"Closed issue #{number} on GitHub." if done.returncode == 0
+          else f"Issue #{number} couldn't be closed on GitHub: {(done.stderr or done.stdout).strip() or 'no reason given'}")
+
+
+def merge(path: Path) -> int:
+    from dev_console import handle_merge_cleanup
+
+    job = load_job(path)
+    if why := completion_refused(job, "merge"):
+        print(why)
         return 1
     drop_worktree(job)
     return 0 if handle_merge_cleanup(job) is not False else 1
 
 
 def complete(path: Path) -> int:
-    """Archive a reviewed job that has no PR to merge. Its branch is left alone."""
+    """Archive a reviewed job that has no PR to merge, and close its GitHub issue. Its branch is left alone."""
     from dev_console import archive_job
 
     job = load_job(path)
-    if quality_gate.completion_blocked(ROOT, job):
-        print("Resolve the engineering quality hold before marking this job complete.")
-        return 1
-    from orchestrator import acceptance, job_lineage
-    from orchestrator.project_config import PROJECT_CONFIG
-    if gaps := acceptance.missing_completion_evidence(
-        job,
-        root=ROOT,
-        head=_current_git_head(ROOT, job.get("branch")),
-        find=job_lineage.finder(PROJECT_CONFIG.runtime_dir),
-        config=PROJECT_CONFIG,
-    ):
-        print("Cannot mark complete while required outcomes remain unmet or unverified: " + "; ".join(gaps[:3]))
+    if why := completion_refused(job, "mark complete"):
+        print(why)
         return 1
     if job.get("pr_number"):
         print("This job has a pull request; use Merge & complete so the PR is merged.")
@@ -151,7 +159,21 @@ def complete(path: Path) -> int:
     job["restore_status"] = job.get("status")  # so the web UI can undo this
     drop_worktree(job)
     archive_job(job, status="completed")
+    close_issue(job, finished=True)
     print("Job marked complete.")
+    return 0
+
+
+def abandon(path: Path) -> int:
+    """Put an unfinished job away because it is no longer wanted, and close its GitHub issue as not planned. Never completed; it can be restored."""
+    from dev_console import archive_job
+
+    job = load_job(path)
+    job["restore_status"] = job.get("status")
+    job["archived_at"] = time.time()
+    archive_job(job, status="archived")
+    close_issue(job, finished=False)
+    print("Job abandoned. Restore it from the Archived filter to carry on.")
     return 0
 
 

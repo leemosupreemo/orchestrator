@@ -157,7 +157,9 @@ One module decides each question. `orchestrator/test_commands.py` says which che
 `mandatory_names`, `mandatory_for`), what a required check's report must show (`run_one`), what the project's own test run can
 show (`main_suite_problem`) and what setup evidence was recorded under (`setup_fingerprint`). `orchestrator/acceptance.py` is the
 one authority on whether a job can be completed or merged (`missing_completion_evidence`); every completion path (the manual
-actions, the worker's final gate, integrated parent jobs and the status shown on the page) asks it. `orchestrator/verification_status.py`
+actions, the worker's final gate, integrated parent jobs and the status shown on the page) asks it. `job_actions.completion_refused` is how
+the web app and the console ask it, before merging, marking complete or clearing up jobs whose issue was closed. A job put away
+unfinished is `archived` with its `restore_status`, never `completed`. `orchestrator/verification_status.py`
 only translates its answer, and the job's own states, into what a person reads: it never decides completion. The page renders
 that translation and interprets nothing. Evidence is not valid for a different setup, commit, or requirement set; legacy evidence
 with no record of its setup is never given one after the fact.

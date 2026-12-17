@@ -259,7 +259,7 @@ class AFinishedJobRecordsWhatItDeliveredTests(unittest.TestCase):
         path = self.repo.parent / f"{fields['job_id']}.json"
         path.write_text(json.dumps(fields))
         with patch("builtins.print"):
-            return json.loads(self.dc.archive_job({**fields, "_path": str(path)}).read_text())
+            return json.loads(self.dc.archive_job({**fields, "_path": str(path)}, status="completed").read_text())
 
     def test_marking_a_job_complete_records_its_branchs_commit(self):
         self.job("a")

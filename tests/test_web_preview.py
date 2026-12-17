@@ -450,8 +450,8 @@ const shortReason = "The last attempt's diagnosis: overall cover improved";
 const machineDiskFreeGb = "14.1";
 const next = {{ action: "debug", label: "Run fix" }};
 {reason_snippet}
-const menuBlocked = jobHeaderActions({{ id: "j1", status: "scheduled", tasks_total: 2, tasks_done: 1, state: {{ next: {{ action: "resume" }} }} }}, [], {{ diskBlocked: true }});
-const menuAllowed = jobHeaderActions({{ id: "j1", status: "scheduled", tasks_total: 2, tasks_done: 1, state: {{ next: {{ action: "resume" }} }} }}, [], {{ diskBlocked: false }});
+const menuBlocked = jobHeaderActions({{ id: "j1", status: "planned", state: {{ next: {{ action: "approve" }} }} }}, {{ diskBlocked: true }});
+const menuAllowed = jobHeaderActions({{ id: "j1", status: "planned", state: {{ next: {{ action: "approve" }} }} }}, {{ diskBlocked: false }});
 console.log(JSON.stringify({{ diskBlockedReason, menuBlocked, menuAllowed }}));
 """
         out2 = _json.loads(_sp.run(["node", "-e", script2], capture_output=True, text=True, check=True).stdout)
@@ -459,8 +459,8 @@ console.log(JSON.stringify({{ diskBlockedReason, menuBlocked, menuAllowed }}));
             out2["diskBlockedReason"],
             "Free at least 1 GB on Mac before running a fix. Builds need 15 GB free and Mac has 14.1 GB.",
         )
-        self.assertNotIn("Run now", out2["menuBlocked"])
-        self.assertIn("Run now", out2["menuAllowed"])
+        self.assertNotIn("Revise plan", out2["menuBlocked"])
+        self.assertIn("Revise plan", out2["menuAllowed"])
         server_src = (PACKAGE_ROOT / "orchestrator" / "web" / "server.py").read_text()
         self.assertIn('"disk_required_bytes": disk_report.get("required_bytes")', server_src)
         self.assertIn('"disk_needed_bytes": disk_report.get("needed_bytes")', server_src)

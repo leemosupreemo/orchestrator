@@ -1683,6 +1683,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
     if archived or status == "archived":
         if status == "completed":
             return state("done", "done", "Completed", "Merged and archived." if pr else "Finished.")
+        if job.get("restore_status") not in (None, "archived", "completed", "review-needed"):  # put away before it was finished
+            return state("done", "neutral", "Abandoned", "Put away before it was finished. Restore it to continue working on it.")
         return state("done", "neutral", "Archived", "Put away from Home. Restore it to continue working on it.")
 
     if job.get("moved_to"):  # continued on another computer: owned and worked on there now
@@ -3325,6 +3327,65 @@ def import_remote_job(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         except (OSError, subprocess.TimeoutExpired):
             fetched = False
     return {"ok": True, "id": job_id, "already_existed": not imported, "fetched_branch": fetched}
+
+
+def apply_job_models(root: Path, job: dict[str, Any], body: dict[str, Any]) -> None:
+    """Set the job's own models and its free-only limit from `body`; what isn't sent is left as it is."""
+    for role in ("planner", "builder", "reviewer"):
+        if role not in body:
+            continue
+        choice = str(body.get(role) or "").strip()
+        if choice:
+            job[role] = choice
+        else:
+            job.pop(role, None)  # sent empty: back to the project's choice
+    if "free_only" in body or project_free_only(root):
+        from orchestrator.project_setup import models_ready_here
+        from orchestrator.scripts.model_registry import get_free_models, get_model
+        if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
+            ready_here = set(models_ready_here(root))
+            free_ids = [m.id for m in get_free_models() if m.id in ready_here]
+            if not free_ids:
+                raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
+            job["allowed_models"], job["models_automatic"] = free_ids, True  # free is the limit; these are the ones ready now
+            for role in ("planner", "builder", "reviewer"):
+                picked = str(job.get(role) or "").strip()
+                meta = get_model(picked) if picked else None
+                if picked and (meta is None or meta.cost_factor != 0.0):
+                    job.pop(role, None)
+        elif only_free_models(job.get("allowed_models")):
+            job.pop("allowed_models", None)
+            job.pop("models_automatic", None)
+
+
+def apply_job_settings(root: Path, job: dict[str, Any], body: dict[str, Any]) -> None:
+    """The Job settings dialog: feature, AI models, allowed computers and YOLO. Only what is sent is changed."""
+    if job.get("status") in plan_edit.LOCKED_STATUSES:
+        raise UIError("This job is finished, so its settings can't be changed.", HTTPStatus.CONFLICT)
+    target = str(body.get("feature") or "").strip()
+    if "feature" in body and target != str(job.get("feature") or ""):
+        if target:
+            try:
+                feature_store.note_work_attached(runtime_dir(root), target, job_state(job)["group"])
+            except feature_store.FeatureError as exc:
+                raise UIError(str(exc), HTTPStatus.NOT_FOUND)
+            job["feature"] = target
+        else:
+            job.pop("feature", None)
+    if set(body) & {"planner", "builder", "reviewer", "free_only"}:
+        apply_job_models(root, job, body)
+    if "computers" in body:
+        names = body["computers"]
+        if not isinstance(names, list) or len(names) > 100 or not all(isinstance(n, str) for n in names):
+            raise UIError("computers must be a list of names.")
+        try:
+            machine_fit.limit(job, root, names)
+        except ValueError as exc:
+            raise UIError(str(exc))
+    if "yolo" in body:
+        if not isinstance(body["yolo"], bool):
+            raise UIError("yolo must be true or false.")
+        job["yolo"] = job["is_yolo"] = body["yolo"]
 
 
 def restore_archived_job(root: Path, name: str, at: float | None = None) -> None:
@@ -8985,7 +9046,7 @@ ACTIONS: dict[str, Action] = {
                       confirm="Reverts the files this job changed, deletes its AI branch and archives the job. This can't be undone.", fields=["job"]),
     "delete_job": Action("Delete job", build_delete_job, fields=["job", "keep_changes"]),
     "complete": Action("Mark complete", lambda p, r: orchestrator_argv("script", "job_actions.py", "complete", _job_path(p, r)),
-                       confirm="Archives the job as completed. Its branch is left as it is. You can bring it back from the Archived filter on Home.", fields=["job"]),
+                       confirm="Archives the job as completed and closes its GitHub issue, if it has one. Its branch is left as it is. You can bring it back from the Archived filter on Home.", fields=["job"]),
     "web_preview": Action("Publish preview link", build_web_preview, fields=["branch"],
                           confirm="Builds this branch's latest commit and publishes it on a Firebase preview link that anyone with the link can open. It expires in 7 days."),
     "dev_preview": Action("Live preview", build_dev_preview, fields=["branch"]),
@@ -12212,21 +12273,21 @@ class UIHandler(BaseHTTPRequestHandler):
             _sync_snapshot_async(root)
             self.server.wake_state_sync()
             self._json(result)
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "feature":
+        elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
+            job = read_json_file(resolve_job_path(root, parts[1]))
+            self._json({"feature": job.get("feature") or "", "planner": job.get("planner") or "", "builder": job.get("builder") or "",
+                        "reviewer": job.get("reviewer") or "", "free_only": project_free_only(root) or only_free_models(job.get("allowed_models")),
+                        "yolo": bool(job.get("yolo") or job.get("is_yolo")), "computers": machine_fit.choices(job, root)})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "settings":
+            # Everything the Job settings dialog changes, saved together or not at all. Used from the job's next step.
+            self._require_owner("change a job's settings")
             job_path = resolve_job_path(root, parts[1])
-            target = str(self._body().get("feature") or "").strip()
-            def assign_feature(job: dict[str, Any]) -> None:
-                try:
-                    if target:
-                        feature_store.note_work_attached(runtime_dir(root), target, job_state(job)["group"])
-                        job["feature"] = target
-                    else:
-                        job.pop("feature", None)
-                except feature_store.FeatureError as exc:
-                    raise UIError(str(exc), HTTPStatus.NOT_FOUND)
-
-            job = update_job_file(job_path, assign_feature)
-            self._json({"ok": True, "feature": job.get("feature")})
+            if parts[1] in self.server.sessions.running_job_ids():
+                raise UIError("This job is running. Change its settings when the run finishes.", HTTPStatus.CONFLICT)
+            body = self._body()
+            job = update_job_file(job_path, lambda current: apply_job_settings(root, current, body))
+            self._audit("job_settings_changed", job=parts[1], changed=sorted(body))
+            self._json({"ok": True, "feature": job.get("feature"), "computers": machine_fit.choices(job, root)})
         elif method == "GET" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "diff":
             job = read_json_file(resolve_job_path(root, parts[1], include_archived=True))
             if (query.get("full") or [""])[0] in ("1", "true"):
@@ -12292,36 +12353,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 target = job_image_preview(target)
             self._send(HTTPStatus.OK, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "image/png", {})
         elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "models":
-            job_path = resolve_job_path(root, parts[1])
+            self._require_owner("change a job's AI models")
             body = self._body()
-            def edit_models(job: dict[str, Any]) -> None:
-                for role in ("planner", "builder", "reviewer"):
-                    if role not in body:
-                        continue  # not sent: left as it is
-                    choice = str(body.get(role) or "").strip()
-                    if choice:
-                        job[role] = choice
-                    else:
-                        job.pop(role, None)  # sent empty: back to the project's choice
-                if "free_only" in body or project_free_only(root):
-                    from orchestrator.project_setup import models_ready_here
-                    from orchestrator.scripts.model_registry import get_free_models, get_model
-                    if bool(body.get("free_only")) or project_free_only(root):  # a free-only project keeps every job free-only
-                        ready_here = set(models_ready_here(root))
-                        free_ids = [m.id for m in get_free_models() if m.id in ready_here]
-                        if not free_ids:
-                            raise UIError("No free AI models are ready on this computer. Install OpenCode or Ollama first, or turn off Use free AI only.")
-                        job["allowed_models"], job["models_automatic"] = free_ids, True  # free is the limit; these are the ones ready now
-                        for role in ("planner", "builder", "reviewer"):
-                            picked = str(job.get(role) or "").strip()
-                            meta = get_model(picked) if picked else None
-                            if picked and (meta is None or meta.cost_factor != 0.0):
-                                job.pop(role, None)
-                    elif only_free_models(job.get("allowed_models")):
-                        job.pop("allowed_models", None)
-                        job.pop("models_automatic", None)
-
-            job = update_job_file(job_path, edit_models)
+            job = update_job_file(resolve_job_path(root, parts[1]), lambda current: apply_job_models(root, current, body))
             self._json({"ok": True, "planner": job.get("planner"), "builder": job.get("builder"), "reviewer": job.get("reviewer"),
                         "allowed_models": job.get("allowed_models"), "free_only": only_free_models(job.get("allowed_models"))})
         elif method == "GET" and parts == ["chat"]:
@@ -12376,18 +12410,6 @@ class UIHandler(BaseHTTPRequestHandler):
             except job_chat.ChatError as exc:
                 raise UIError(str(exc))
             self._json({"ok": True, "conversation": thread})
-        elif method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "close_issue":
-            job_path = resolve_job_path(root, parts[1])
-            job = read_json_file(job_path)
-            issue_num = job.get("issue_number")
-            if not issue_num:
-                raise UIError("Job has no issue number")
-            try:
-                subprocess.run(["gh", "issue", "close", str(issue_num)], cwd=str(root), check=True)
-            except Exception as e:
-                raise UIError(f"Failed to close issue #{issue_num}: {e}")
-            update_job_file(job_path, lambda current: {**current, "status": "completed"})
-            self._json({"ok": True, "closed": issue_num})
         elif ((method == "DELETE" and len(parts) == 2 and parts[0] == "jobs") or
               (method == "POST" and len(parts) == 3 and parts[0] == "jobs" and parts[2] == "delete")):
             job_id = parts[1]

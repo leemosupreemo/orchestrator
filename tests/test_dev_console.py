@@ -541,7 +541,7 @@ class DevConsoleTests(unittest.TestCase):
                     stack.enter_context(patch("dev_console.refresh_job", return_value=job))
                     mock_save = stack.enter_context(patch("dev_console.save_job"))
                     mock_run_script = stack.enter_context(patch("dev_console.run_script"))
-                    mock_merge = stack.enter_context(patch("dev_console.handle_merge_cleanup"))
+                    mock_merge = stack.enter_context(patch("job_actions.merge"))  # the same gated merge the web app uses
                     mock_tweak = stack.enter_context(patch("dev_console.handle_tweak_revise", return_value=job))
                     mock_discard = stack.enter_context(patch("dev_console.handle_discard_job"))
                     mock_logs = stack.enter_context(patch("dev_console.prompt_for_logs", return_value=["build.log"]))
@@ -563,7 +563,7 @@ class DevConsoleTests(unittest.TestCase):
                     dev_console.handle_job_selection(job, ["local"], ["gemini"])
 
                 if key == "m":
-                    mock_merge.assert_called_once_with(job)
+                    mock_merge.assert_called_once_with(job["_path"])
                 elif key == "f":
                     mock_run_script.assert_any_call(
                         "deliver_build.py",

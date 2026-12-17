@@ -6727,7 +6727,7 @@ class UndoEndpointTests(ServerTestCase):
 
     def test_deleting_a_feature_returns_what_is_needed_to_undo_it(self):
         self.post("/api/features", {"name": "Lobby", "paths": "src/"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         res, data = self.request("DELETE", "/api/features/lobby", headers=UI_HEADERS)
         self.assertEqual((res.status, data["features"]), (200, []))
         self.assertEqual((data["undo"]["feature"]["id"], data["undo"]["jobs"]), ("lobby", [self.JOB]))
@@ -6740,9 +6740,9 @@ class UndoEndpointTests(ServerTestCase):
     def test_restore_does_not_steal_jobs_that_were_reassigned_meanwhile(self):
         self.post("/api/features", {"name": "Lobby"})
         self.post("/api/features", {"name": "Chat"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         _, data = self.request("DELETE", "/api/features/lobby", headers=UI_HEADERS)
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "chat"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "chat"})
         self.post("/api/features/restore", {"feature": data["undo"]["feature"], "jobs": data["undo"]["jobs"]})
         _, jobs = self.request("GET", "/api/jobs")
         self.assertEqual(jobs["jobs"][0]["feature"], "chat")
@@ -8646,7 +8646,7 @@ class FeatureEndpointTests(ServerTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(data["features"][0]["id"], "lobby")
         self.assertEqual(data["unassigned"], [self.JOB])
-        res, _ = self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        res, _ = self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         self.assertEqual(res.status, 200)
         res, data = self.request("GET", "/api/features")
         feature = data["features"][0]
@@ -8662,11 +8662,11 @@ class FeatureEndpointTests(ServerTestCase):
         self.assertIn("featureChip(s, featureName)", app)
 
     def test_assigning_to_an_unknown_feature_fails_and_unassign_works(self):
-        res, _ = self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "nope"})
+        res, _ = self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "nope"})
         self.assertEqual(res.status, 404)
         self.post("/api/features", {"name": "Lobby"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": ""})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": ""})
         _, jobs = self.request("GET", "/api/jobs")
         self.assertIsNone(jobs["jobs"][0]["feature"])
 
@@ -8674,7 +8674,7 @@ class FeatureEndpointTests(ServerTestCase):
         self.post("/api/features", {"name": "Lobby"})
         _, data = self.post("/api/features/lobby", {"status": "complete"})
         self.assertEqual(data["features"][0]["status"], "complete")
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         _, data = self.request("GET", "/api/features")
         self.assertEqual((data["features"][0]["status"], data["features"][0]["reopened"]), ("in-progress", True))
 
@@ -8685,7 +8685,7 @@ class FeatureEndpointTests(ServerTestCase):
 
     def test_delete_unassigns_its_jobs(self):
         self.post("/api/features", {"name": "Lobby"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         res, data = self.request("DELETE", "/api/features/lobby", headers=UI_HEADERS)
         self.assertEqual((res.status, data["features"]), (200, []))
         _, jobs = self.request("GET", "/api/jobs")
@@ -8708,7 +8708,7 @@ class FeatureEndpointTests(ServerTestCase):
         (archive / "20260901-feature-8.json").write_text(json.dumps(
             {"title": "Thrown away", "type": "feature", "status": "discarded", "feature": "lobby"}))
         self.post("/api/features", {"name": "Lobby"})
-        self.post(f"/api/jobs/{self.JOB}/feature", {"feature": "lobby"})
+        self.post(f"/api/jobs/{self.JOB}/settings", {"feature": "lobby"})
         _, data = self.request("GET", "/api/features")
         lobby = data["features"][0]
         self.assertEqual((lobby["jobs_total"], lobby["jobs_done"]), (2, 1))
@@ -8980,6 +8980,7 @@ const runPill = () => '';
 const runItem = () => '';
 const phaseProgressBarHtml = () => '';
 const jobHeaderActions = () => '';
+const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobRunsCard = () => '';
 const jobChangeSummary = () => '';
@@ -9138,7 +9139,6 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         app_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('runAction("refine", { job: s.id, feedback: text }, { button: submitBtn });', app_js)
         self.assertIn('mode: "iterate", button: "Request changes"', self.job_page)
-        self.assertIn('idle && !ctx.diskBlocked && !ctx.steerShown && next !== "debug"', app_js)
         self.assertNotIn("Keep iterating", app_js)
         self.assertIn("starts with `CHANGE REQUEST:`", (PACKAGE_ROOT / "orchestrator" / "prompts" / "debug_agent.md").read_text())
         # A Quick change can show its scope without empty task rows.
@@ -9196,8 +9196,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn('data-route="features"', (static / "index.html").read_text())
         self.assertIn("pages.features = async", self.source)
         self.assertIn('location.hash = "#/"', self.source)
-        self.assertEqual(self.source.count("data-job-feature="), 1)  # rendered once, in the job menu
-        self.assertIn('closest("[data-job-feature]")', self.source)
+        self.assertEqual(self.source.count('<select name="feature"><option value="">None</option>'), 1)  # a job's feature is set in Job settings
         self.assertIn("drawFeatureLinks", self.source)
         self.assertIn("job.plan?.slice_warnings", self.job_page)
         self.assertIn('matchMedia("(max-width: 760px)")', self.job_page)
@@ -9229,28 +9228,25 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         start = self.source.index("function jobHeaderActions")
         end = self.source.index('document.addEventListener("click", async (e)', start)
         header_actions_fn = self.source[start:end]
-        self.assertIn('["Delete…", act("delete_job", j), "Remove the job, and optionally its changes", "danger"]', header_actions_fn)
-        self.assertLess(header_actions_fn.index('["Archive"'), header_actions_fn.index('["Delete…"'))
+        self.assertIn('["Delete job…", act("delete_job", j), "Remove the job, and optionally its changes", "danger"]', header_actions_fn)
+        self.assertLess(header_actions_fn.index('["Archive"'), header_actions_fn.index('["Delete job…"'))
         self.assertNotIn(">Delete</button>", header_actions_fn)
-        self.assertIn('items.push(["header", heading], ...shown)', header_actions_fn)  # each group headed; ending the job comes last
-        self.assertIn("return moreMenu(items, { compact: true });", header_actions_fn)
 
     def test_job_menu_is_one_plain_list_that_never_repeats_a_button_on_the_page(self):
         fn = self.source[self.source.index("function jobHeaderActions"):self.source.index('document.addEventListener("click", async (e)', self.source.index("function jobHeaderActions"))]
-        for heading in ("Work on this job", "Links", "Settings", "Finish or remove"):
-            self.assertIn(f'"{heading}"', fn)
+        self.assertNotIn('"header"', fn)  # dividers group it; headings over one or two items each didn't help
         self.assertNotIn("Still broken?", fn)  # one way to ask for a fix
         self.assertNotIn("Split into jobs", fn)
         self.assertNotIn('act("splinter_job"', fn)
-        self.assertIn('idle && !ctx.diskBlocked && !ctx.steerShown && next !== "debug"', fn)  # not when the status box offers Run fix
+        for recovery in ('act("debug"', 'act("resume"', 'act("execute"'):  # what to do next is the status card's
+            self.assertNotIn(recovery, fn)
         self.assertNotIn("Check on simulator", fn)
         self.assertNotIn('act("run_visual_check"', fn)
         delivery_start = self.source.index("pages.delivery = async")
         delivery = self.source[delivery_start:self.source.index("\npages.", delivery_start + 1)]
         self.assertIn("Check on simulator", delivery)
         self.assertIn('act("run_visual_check"', delivery)
-        self.assertIn('idle && s.status !== "completed" && ["Choose models…"', fn)
-        self.assertIn('idle && s.issue_number && [`Close issue #${s.issue_number} and finish job`', fn)  # says it finishes the job; not mid-run
+        self.assertNotIn("issue_number", fn)  # finishing a job is the status card's, after verification; its issue is a link beside the title
         self.assertIn('["Share & export…", act("export_job_bundle"', fn)
         self.assertNotIn('["Download ZIP"', fn)
         self.assertNotIn('["Export to…"', fn)
@@ -9261,18 +9257,13 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn("const recommendFixBtn", self.source)  # the status box's one Tell-the-AI box replaced the page's fix button
         self.assertIn("steerShown: Boolean(steer), diskBlocked, hasChanges: allFiles.length > 0", self.source)
 
-    def test_choosing_models_uses_the_model_team_list_and_can_go_back_to_the_projects_choice(self):
-        dialog = self.source[self.source.index("async select_models(params)"):self.source.index("async export_context(params)")]
+    def test_job_settings_choose_models_from_the_list_and_can_go_back_to_automatic(self):
+        dialog = self.source[self.source.index("async job_settings({ job: id })"):self.source.index("async review_changes(")]
         self.assertIn('api("config")', dialog)
-        self.assertIn("Project's choice (Model team)", dialog)
-        self.assertIn('type="checkbox" name="free"', dialog)
-        self.assertIn("free_only: Boolean(values.free)", dialog)
+        self.assertIn(">Automatic</option>", dialog)
+        for part in ("Feature", "AI models", "Allowed computers", "Execution preferences"):
+            self.assertIn(part, dialog)
         self.assertNotIn('<input type="text"', dialog)  # no free-text model names
-        server = (PACKAGE_ROOT / "orchestrator" / "web" / "server.py").read_text()
-        route = server[server.index('parts[2] == "models"'):][:1400]
-        self.assertIn("job.pop(role, None)", route)
-        self.assertIn("if role not in body:", route)
-        self.assertIn('if "free_only" in body or project_free_only(root):', route)
 
     def test_delete_job_dialog_flow_defined(self):
         start = self.source.index("async delete_job(params)")
@@ -9385,6 +9376,7 @@ const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jiraChip = () => '';
 const jobHeaderActions = () => '';
+const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
 const requirementsHtml = () => '';
@@ -9495,6 +9487,7 @@ const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
 const jiraChip = () => '';
 const jobHeaderActions = () => '';
+const jobLinkChips = () => [];
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
 const requirementsHtml = () => '';
@@ -9588,7 +9581,7 @@ const fs = require('fs');
 const assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 const start = source.indexOf('async function downloadApiFile(');
-const end = source.indexOf('\ndocument.addEventListener("click", async (e)', start);
+const end = source.indexOf('\ndocument.addEventListener(', start);
 let fetched = null, clicked = null, revoked = null;
 const getBackendUrl = () => 'https://remote.example';
 const getToken = () => 'tok-xyz';

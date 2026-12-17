@@ -99,7 +99,7 @@ console.log(JSON.stringify(out));
         import subprocess
         start = APP.index("function jobSettingsHtml(")
         src = APP[start:APP.index("function wireKeychainUnlock(", start)]
-        script = "globalThis.esc = (v) => String(v); globalThis.state = { you: { role: 'owner' } };\n" + src + """
+        script = "globalThis.esc = (v) => String(v); globalThis.act = (a) => `data-action=${a}`; globalThis.state = { you: { role: 'owner' } };\n" + src + """
 const job = { id: "job-1", status: "human-needed", yolo: true };
 const html = (running, kind) => runJobSwitches({ running }, job, kind ? { kind } : null);
 console.log(JSON.stringify({

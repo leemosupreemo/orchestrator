@@ -130,7 +130,7 @@ class WiringTests(unittest.TestCase):
         with self.assertRaises(ui.UIError):  # the billed cloud review never runs as a plain review
             ui.build_ai_review({"job": "x", "ability": "claude-ultrareview"}, Path("/tmp"), terminal=False)
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn('act(a.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job: s.id, ability: a.id })', app)
+        self.assertIn('runAction(chosen.mode === "terminal" ? "ai_review_terminal" : "ai_review", { job, ability: chosen.id })', app)
         self.assertIn('if (owner && (data.stale || !data.at)) scan(); else draw(data);', app)  # rescans when old
         config = (ROOT / "orchestrator" / "web" / "static" / "configuration.js").read_text(encoding="utf-8")
         self.assertIn('id="ai-abilities"', config)

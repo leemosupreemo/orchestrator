@@ -207,12 +207,56 @@ def _and(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def may_run_on(job: dict[str, Any], name: str) -> bool:
+    """Whether the job's own list of computers lets another one take it. "local" is every computer's name for itself and what a job gets
+    when nobody chose, so on its own it only limits a job whose computers were chosen (`computers_limited`, Job settings)."""
+    allowed = {str(m).strip().lower() for m in job.get("allowed_machines") or [] if str(m).strip()}
+    if not job.get("computers_limited") and (allowed <= {"local"} or "all" in allowed):
+        return True
+    return name.strip().lower() in allowed
+
+
+def _helpers(project: Path) -> list[str]:
+    """The other computers set up in this project's machine list (worked through ssh)."""
+    try:
+        listed = json.loads((Path(project) / ".orchestrator" / "config" / "machines.json").read_text(encoding="utf-8")).get("machines") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(m["name"]) for m in listed if isinstance(m, dict) and m.get("name") and m.get("enabled", True) and m.get("execution_mode", "local") != "local"]
+
+
+def choices(job: dict[str, Any], project: Path) -> list[dict[str, Any]]:
+    """The computers a person can allow for a job (Job settings): {name, here, allowed}. This one, which has the job, is always allowed. One
+    that was allowed and isn't known any more stays listed, so saving the settings doesn't drop it unseen."""
+    from orchestrator import product_sync
+    here = product_sync.computer_name()
+    names = [*(o["name"] for o in _others(project)), *_helpers(project)]
+    if job.get("computers_limited"):
+        names += [str(m) for m in job.get("allowed_machines") or [] if str(m).lower() != "local"]
+    others = {n.lower(): n for n in reversed(names) if n.lower() != here.lower()}
+    return [{"name": here, "here": True, "allowed": True}, *({"name": n, "here": False, "allowed": may_run_on(job, n)} for _, n in sorted(others.items()))]
+
+
+def limit(job: dict[str, Any], project: Path, names: list[str]) -> None:
+    """Let only these computers, and the one that has the job, run it. All of them is no limit: one added later may take it too."""
+    offered = choices(job, project)
+    known = {c["name"].lower(): c["name"] for c in offered}
+    if unknown := [n for n in names if n.lower() not in known]:
+        raise ValueError(f"{unknown[0]} isn't one of your computers.")
+    chosen = {n.lower() for n in names} | {offered[0]["name"].lower()}
+    if set(known) <= chosen:
+        job.pop("computers_limited", None)
+        job["allowed_machines"] = ["local", *_helpers(project)]
+    else:
+        job["computers_limited"] = True
+        job["allowed_machines"] = ["local", *(known[n] for n in known if n in chosen)]
+
+
 def _cannot(job: dict[str, Any], computer: dict[str, Any], wanted: list[str]) -> str:
     """Why another computer can't do this job at all, on or off, or ""."""
     from orchestrator import capability_checks, local_references, task_profile
     said, name = computer["said"], computer["name"]
-    allowed = {str(m).strip().lower() for m in job.get("allowed_machines") or [] if str(m).strip()}
-    if allowed and "all" not in allowed and name.lower() not in allowed:
+    if not may_run_on(job, name):
         return "Not one of the computers this job may use"
     if said is None:
         return "Hasn't said what it has for this project"
