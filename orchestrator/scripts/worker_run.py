@@ -1083,7 +1083,7 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
             return None
         if unlicensed := machine_fit.blocker_here(job, OUTPUT_DIR.parent.parent):
             return unlicensed
-        missing = [m for m in build_tools.missing_project_tools(cfg) if dependencies.tool_applies_to_job(m["id"], job, cfg)[0]]
+        missing = [m for m in build_tools.missing_project_tools(cfg) if dependencies.tool_applies_to_job(m["id"], job, cfg, root=ROOT)[0]]
         if missing:
             return blockers.missing_tool_blocker(missing)
         unhydrated = manifest_deps.unhydrated_manifests(ROOT, cfg)
@@ -1505,6 +1505,8 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         return
     note_automatic_models(job)
     from orchestrator import dependencies
+    if dependencies.reassess_obsolete_blocker(job, ROOT):
+        write_json(job_path, job)
     if isinstance(job.get("blocker"), dict):
         # Recheck via the unified dependency guard before auto-resuming so missing or exhausted-unverified blockers never loop.
         if job["blocker"].get("auto_resumed_at"):

@@ -588,7 +588,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             print(f"      - Warning: ignoring source-text-only test override ({', '.join(source_only_targets)}). Running the project's tests instead.")
             test_cmd = raw_test_cmd
             fell_back = True
-        elif "python3" in override or "pytest" in override or "sh " in override or "./" in override:
+        elif any(tok in override for tok in ("python3", "pytest", "node ", "npm ", "npx ", "sh ", "./")):
             test_cmd = override
             is_standalone_test = True
         elif "xcodebuild test" in override:
@@ -605,13 +605,19 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             fell_back = override.strip() != raw_test_cmd.strip()
 
     # Resolve commands locally on the worker machine
+    from orchestrator import dependencies, machine_fit
+    exec_cfg = machine_fit._config(ROOT)
+    exec_plan = dependencies.assess_execution_commands(job, exec_cfg, raw_build_cmd, raw_test_cmd, root=ROOT)
+    if not exec_plan["run_project_test"] and not is_standalone_test and not fell_back and test_cmd == raw_test_cmd:
+        test_cmd = None
     build_cmd = resolve_command(raw_build_cmd)
     final_test_cmd = resolve_command(test_cmd)
 
-    # Only run xcodebuild build if it's not a standalone non-ios test or if we are forced
-    if is_infra and is_standalone_test and "xcodebuild" in build_cmd:
-        print_phase("skipping_ios_build", subtext="infra task with standalone tests")
-        emit_progress("skip", stage="build", reason="infra task with standalone tests")
+    # Skip project build when dependency scoping determines it is not applicable (or infra standalone test on xcodebuild)
+    if (not exec_plan["run_build"]) or (is_infra and is_standalone_test and "xcodebuild" in build_cmd):
+        skip_reason = exec_plan["build_reason"] if not exec_plan["run_build"] else "infra task with standalone tests"
+        print_phase("skipping_build", subtext=skip_reason)
+        emit_progress("skip", stage="build", reason=skip_reason)
         build_ok = True
     else:
         print_phase("building")

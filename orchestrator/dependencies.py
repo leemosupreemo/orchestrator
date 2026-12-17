@@ -460,7 +460,7 @@ def collect_dependencies(
         rec = from_env_item(item)
         if rec["kind"] in ("tool", "license"):
             probe_id = rec["id"] if rec["kind"] == "license" else rec["key"]
-            applies, _ = tool_applies_to_job(probe_id, job, cfg)
+            applies, _ = tool_applies_to_job(probe_id, job, cfg, root=root)
             if not applies:
                 continue
         item_computer = str(item.get("computer") or item.get("scope_id") or computer_name or "").strip()
@@ -569,6 +569,11 @@ def can_auto_resume(job: dict[str, Any], root: Path, *, force: bool = False) -> 
     blocker = job.get("blocker")
     if not isinstance(blocker, dict):
         return False, "No active blocker"
+    if reassess_obsolete_blocker(dict(job), root):
+        # Obsolete blocker (e.g., Unity license on a web/Node job): eligible to resume if no other deps block.
+        if reason := held(job, root, by_person=False):
+            return False, reason
+        return True, "Obsolete blocker cleared"
     if not force and not blockers.due_for_auto_resume(blocker):
         return False, "Auto-resume cooldown active"
 
@@ -757,7 +762,7 @@ def _job_scope_signals(job: dict[str, Any]) -> tuple[list[str], list[str], list[
     commands: list[str] = []
     explicit_reqs: list[str] = []
 
-    for field in ("affected_files", "files_to_modify", "target_files"):
+    for field in ("affected_files", "files_to_modify", "target_files", "likely_files", "new_files"):
         val = job.get(field)
         if isinstance(val, list):
             files.extend(str(f) for f in val if isinstance(f, str) and f.strip())
@@ -765,6 +770,12 @@ def _job_scope_signals(job: dict[str, Any]) -> tuple[list[str], list[str], list[
     for field in ("test_command", "build_command"):
         if isinstance(job.get(field), str) and job[field].strip():
             commands.append(job[field].strip())
+    override = str(job.get("test_command_override") or "").strip()
+    if override and override.lower() not in {"none", "n/a", "na", "no tests", "no tests needed"} and any(
+        override.startswith(prefix) or f" {prefix}" in override
+        for prefix in ("node ", "npm ", "npx ", "python", "pytest", "dotnet ", "unity", "xcodebuild", "swift ", "sh ", "./")
+    ):
+        commands.append(override)
 
     for field in ("verification_commands", "test_commands", "build_commands"):
         val = job.get(field)
@@ -779,7 +790,7 @@ def _job_scope_signals(job: dict[str, Any]) -> tuple[list[str], list[str], list[
         explicit_reqs.extend(str(r) for r in job["requires"] if isinstance(r, str) and r.strip())
 
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-    for field in ("files_to_modify", "target_files", "affected_files"):
+    for field in ("files_to_modify", "target_files", "affected_files", "likely_files", "new_files"):
         if isinstance(plan.get(field), list):
             files.extend(str(f) for f in plan[field] if isinstance(f, str) and f.strip())
     for field in ("verification_commands", "test_commands", "build_commands"):
@@ -793,7 +804,7 @@ def _job_scope_signals(job: dict[str, Any]) -> tuple[list[str], list[str], list[
     for task in plan.get("tasks") or []:
         if not isinstance(task, dict):
             continue
-        for field in ("files", "files_to_modify", "target_files"):
+        for field in ("files", "files_to_modify", "target_files", "likely_files", "new_files"):
             if isinstance(task.get(field), list):
                 files.extend(str(f) for f in task[field] if isinstance(f, str) and f.strip())
         for field in ("test_command", "build_command", "verification_command", "command"):
@@ -856,7 +867,14 @@ def job_required_tools(job: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(tools))
 
 
-def assess_job_applicability(job: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
+def _has_unity_project_root(root: Path | None) -> bool:
+    if root is None:
+        return False
+    p = Path(root)
+    return (p / "ProjectSettings" / "ProjectVersion.txt").is_file() or (p / "ProjectSettings").is_dir()
+
+
+def assess_job_applicability(job: dict[str, Any], config: dict[str, Any] | None = None, *, root: Path | None = None) -> dict[str, Any]:
     """Assess which project-level and job-level tools/licenses actually apply to `job`."""
     cfg = config if isinstance(config, dict) else {}
     files, commands, explicit_reqs = _job_scope_signals(job)
@@ -868,11 +886,15 @@ def assess_job_applicability(job: dict[str, Any], config: dict[str, Any] | None 
     exts = {Path(f).suffix.lower() for f in lower_files}
     cmds_lower = " ".join(commands).lower()
 
+    unity_root = _has_unity_project_root(root)
+    touches_unity_assets = any(f.startswith("projectsettings/") for f in lower_files) or (
+        unity_root and any(f.startswith("assets/") for f in lower_files)
+    )
     uses_unity = (
         "unity" in job_tools
         or "license:unity" in job_tools
         or any(e in _UNITY_EXTS for e in exts)
-        or any(f.startswith(("assets/", "projectsettings/", "packages/")) or "/assets/" in f for f in lower_files)
+        or touches_unity_assets
         or "unity" in cmds_lower
     )
     uses_dotnet = (
@@ -899,12 +921,12 @@ def assess_job_applicability(job: dict[str, Any], config: dict[str, Any] | None 
     }
 
 
-def tool_applies_to_job(tool_id: str, job: dict[str, Any], config: dict[str, Any] | None = None) -> tuple[bool, str]:
+def tool_applies_to_job(tool_id: str, job: dict[str, Any], config: dict[str, Any] | None = None, *, root: Path | None = None) -> tuple[bool, str]:
     """Return `(applies, justification)` for whether a project/job tool or license is needed for `job`."""
     tid = str(tool_id or "").strip()
     if not tid:
         return False, "Empty tool identifier"
-    assessment = assess_job_applicability(job, config)
+    assessment = assess_job_applicability(job, config, root=root)
     if tid in assessment["mandatory_tools"]:
         return True, "Mandatory project requirement"
     if tid in assessment["job_tools"]:
@@ -933,9 +955,9 @@ def tool_applies_to_job(tool_id: str, job: dict[str, Any], config: dict[str, Any
     return False, f"Not applicable: job scope does not reference {tid}"
 
 
-def applicable_project_needs(job: dict[str, Any], config: dict[str, Any] | None, project_needs: list[str]) -> list[str]:
+def applicable_project_needs(job: dict[str, Any], config: dict[str, Any] | None, project_needs: list[str], *, root: Path | None = None) -> list[str]:
     """Filter project-level build/test needs by applicability to `job`, and include mandatory + job-derived tool needs."""
-    kept = [need for need in project_needs if tool_applies_to_job(need, job, config)[0]]
+    kept = [need for need in project_needs if tool_applies_to_job(need, job, config, root=root)[0]]
     for mt in sorted(_mandatory_project_tools(config or {})):
         if mt not in kept:
             kept.append(mt)
@@ -943,3 +965,66 @@ def applicable_project_needs(job: dict[str, Any], config: dict[str, Any] | None,
         if jt not in kept:
             kept.append(jt)
     return kept
+
+
+def _command_applies(command: str | None, job: dict[str, Any], config: dict[str, Any] | None, *, root: Path | None = None) -> tuple[bool, str]:
+    from orchestrator import build_tools, preflight
+    cmd = str(command or "").strip()
+    if not cmd:
+        return False, "No command configured"
+    tools = preflight.command_tools(cmd)
+    if not tools:
+        return True, "Shell command has no external tool filter"
+    reasons: list[str] = []
+    for raw in tools:
+        resolved = preflight._resolve_tool(raw, {}) or raw
+        if resolved.startswith(("./", "../")):
+            return True, f"Project script {resolved}"
+        tid = build_tools.canonical_tool_id(resolved)
+        applies, why = tool_applies_to_job(tid, job, config, root=root)
+        if applies:
+            return True, why
+        reasons.append(why)
+    return False, reasons[0] if reasons else "Not applicable to job scope"
+
+
+def assess_execution_commands(
+    job: dict[str, Any],
+    config: dict[str, Any] | None,
+    raw_build_cmd: str | None,
+    raw_test_cmd: str | None,
+    *,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Shared execution assessment determining whether project build/test commands apply to `job`."""
+    run_build, build_reason = _command_applies(raw_build_cmd, job, config, root=root)
+    run_project_test, test_reason = _command_applies(raw_test_cmd, job, config, root=root)
+    return {
+        "run_build": run_build,
+        "build_reason": build_reason,
+        "run_project_test": run_project_test,
+        "test_reason": test_reason,
+    }
+
+
+def reassess_obsolete_blocker(job: dict[str, Any], root: Path | None, config: dict[str, Any] | None = None) -> bool:
+    """Clear a persisted tool/license blocker if dependency scoping establishes it no longer applies to `job`."""
+    blocker = job.get("blocker")
+    if not isinstance(blocker, dict):
+        return False
+    kind = str(blocker.get("kind") or "").strip().lower()
+    if kind not in ("license", "tool"):
+        return False
+    cfg = config if isinstance(config, dict) else _load_project_config(root)
+    if not assess_job_applicability(job, cfg, root=root)["has_scope_evidence"]:
+        return False
+    tool_id = "license:unity" if kind == "license" else str(blocker.get("key") or "").strip()
+    if not tool_id:
+        return False
+    applies, why = tool_applies_to_job(tool_id, job, cfg, root=root)
+    if applies:
+        return False
+    job["obsolete_blocker"] = {**job.pop("blocker"), "cleared_reason": why}
+    if isinstance(job.get("last_blocker"), dict) and job["last_blocker"].get("kind") == kind:
+        job.pop("last_blocker", None)
+    return True

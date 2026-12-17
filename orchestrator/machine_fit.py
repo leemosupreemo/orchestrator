@@ -55,13 +55,13 @@ def requirements(job: dict[str, Any], project: Path) -> list[str]:
     if job.get("type") in NO_BUILD:
         return []
     cfg = _config(project)
-    wanted = dependencies.applicable_project_needs(job, cfg, _project_needs(cfg))
+    wanted = dependencies.applicable_project_needs(job, cfg, _project_needs(cfg), root=project)
     for entry in required_resources.recorded(job):
         check = str(entry.get("check") or "")
         if entry.get("required", True) and not entry.get("settled"):
             wanted += [LICENSE] if check == LICENSE else [build_tools.canonical_tool_id(check[8:])] if check.startswith("command:") else []
     if any(isinstance(b, dict) and b.get("kind") == "license" for b in (job.get("blocker"), job.get("last_blocker"))):
-        if dependencies.tool_applies_to_job(LICENSE, job, cfg)[0]:
+        if dependencies.tool_applies_to_job(LICENSE, job, cfg, root=project)[0]:
             wanted.append(LICENSE)
     return list(dict.fromkeys(w for w in wanted if w))
 

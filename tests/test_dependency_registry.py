@@ -346,3 +346,67 @@ def test_mandatory_project_checks_are_preserved_even_for_unrelated_jobs(tmp_path
     assert "python3" in reqs
     assert "unity" not in reqs
     assert "license:unity" not in reqs
+
+
+def test_snake_likely_files_new_files_assets_and_packages_do_not_trigger_unity(tmp_path: Path) -> None:
+    import json
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    cfg = {
+        "build_command": "unity -batchmode -quit",
+        "test_command": "dotnet test",
+    }
+    (cfg_dir / "project.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    # Original Snake planner output uses likely_files / new_files and generic web assets/ or packages/ folders
+    snake_job = {
+        "job_id": "snake-28",
+        "title": "Build Snake game",
+        "test_command_override": "node --test snake/game.test.js",
+        "plan": {
+            "likely_files": ["web-snake/assets/logo.png", "assets/styles.css", "packages/frontend/index.js"],
+            "new_files": ["snake/index.html", "snake/game.js", "snake/game.test.js"],
+            "tasks": [{"id": "t1", "title": "Implement Snake", "likely_files": ["snake/game.js"]}],
+        },
+    }
+    reqs = machine_fit.requirements(snake_job, tmp_path)
+    assert "node" in reqs
+    assert "unity" not in reqs
+    assert "license:unity" not in reqs
+    assert "dotnet" not in reqs
+
+    # Execution assessment skips Unity build and dotnet test, keeping Node verification
+    exec_plan = dependencies.assess_execution_commands(
+        snake_job, cfg, cfg["build_command"], cfg["test_command"], root=tmp_path
+    )
+    assert exec_plan["run_build"] is False
+    assert exec_plan["run_project_test"] is False
+
+
+def test_existing_snake_job_paused_for_unity_clears_obsolete_blocker_on_reassessment(tmp_path: Path) -> None:
+    import json
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "project.json").write_text(json.dumps({"build_command": "unity -batchmode -quit"}), encoding="utf-8")
+
+    snake_job = {
+        "job_id": "snake-28",
+        "blocker": {"kind": "license", "scope": "machine", "key": "unity", "title": "Unity license required"},
+        "plan": {"likely_files": ["snake/index.html", "snake/game.js"], "tasks": [{"id": "t1", "likely_files": ["snake/game.js"]}]},
+    }
+    cleared = dependencies.reassess_obsolete_blocker(snake_job, tmp_path)
+    assert cleared is True
+    assert "blocker" not in snake_job
+    assert snake_job["obsolete_blocker"]["key"] == "unity"
+
+
+def test_unknown_job_scope_falls_back_conservatively_to_project_requirements(tmp_path: Path) -> None:
+    import json
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "project.json").write_text(json.dumps({"build_command": "unity -batchmode -quit"}), encoding="utf-8")
+
+    unknown_job = {"job_id": "unknown-1", "title": "Investigate issue"}
+    reqs = machine_fit.requirements(unknown_job, tmp_path)
+    assert "unity" in reqs
+    assert "license:unity" in reqs

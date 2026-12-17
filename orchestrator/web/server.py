@@ -3850,7 +3850,7 @@ def missing_tools_for_job(root: Path, job: dict[str, Any], *, refresh: bool = Fa
             if not isinstance(tool, dict):
                 continue
             tid = str(tool.get("id") or tool.get("binary") or "")
-            if not tid or not dependencies.tool_applies_to_job(tid, job, cfg)[0]:
+            if not tid or not dependencies.tool_applies_to_job(tid, job, cfg, root=root)[0]:
                 continue
             entry = seen.setdefault(tid, {**tool, "needed_by": []})
             if role not in entry["needed_by"]:
