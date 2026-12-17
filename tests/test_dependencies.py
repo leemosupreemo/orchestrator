@@ -103,7 +103,8 @@ class ComputerTests(Project):
 
     def test_a_license_that_is_there_may_still_be_refused(self):
         entry = needs.read([{"name": "Unity license", "kind": "license", "check": "license:unity"}])[0]
-        with mock.patch("orchestrator.build_tools.unity_license_in_env", return_value=False):
+        with mock.patch("orchestrator.build_tools.unity_license_in_env", return_value=False), \
+                mock.patch("orchestrator.build_tools._ask_unity", return_value=None):
             for files, state in (([], "absent"), ([Path("x")], "unclear")):
                 with mock.patch("orchestrator.build_tools.unity_license_files", return_value=files):
                     self.assertEqual(needs.here_now(entry), state)

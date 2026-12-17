@@ -11,6 +11,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -457,6 +458,28 @@ console.log(JSON.stringify({{ html, htmlNoTs }}));
         self.assertNotIn("Docker is running. Docker", out["html"])
         self.assertIn("<span data-run-elapsed>18s</span>", out["html"])
         self.assertIn("<span data-run-elapsed>—</span>", out["htmlNoTs"])
+
+
+class AskUnityTests(unittest.TestCase):
+    def test_unitys_own_answer_is_read_and_anything_else_is_not_an_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(build_tools._ask_unity(Path(tmp)))
+            client = Path(tmp) / "6000.1.1f1/Unity.app/Contents/Helpers/UnityLicensingClient.app/Contents/MacOS/Unity.Licensing.Client"
+            client.parent.mkdir(parents=True)
+            client.write_text("")
+            for answer, said in (((0, "No licenses were found.\n", False), False), ((0, "com.unity.editor.ui\n", False), True),
+                                 ((0, "", False), None), ((1, "No licenses were found", False), None), ((124, "", True), None)):
+                with mock.patch.object(build_tools, "_default_run", return_value=answer):
+                    self.assertIs(build_tools._ask_unity(Path(tmp)), said, answer)
+
+    def test_a_license_server_or_key_is_left_for_the_build_to_tell(self):
+        with mock.patch.object(build_tools, "_ask_unity", return_value=False) as ask:
+            with mock.patch.object(build_tools, "unity_license_in_env", return_value=True):
+                self.assertIsNone(build_tools.unity_license_here())
+            with mock.patch.object(build_tools, "unity_license_in_env", return_value=False), \
+                    mock.patch.object(build_tools, "unity_license_files", return_value=[Path("/x/services-config.json")]):
+                self.assertIsNone(build_tools.unity_license_here())
+        ask.assert_not_called()
 
 
 if __name__ == "__main__":

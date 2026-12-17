@@ -204,10 +204,11 @@ def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None =
         return job_problem.signed_in_at(str(blocker.get("provider") or "")) > float(blocker.get("detected_at") or 0)
     if kind == "license":
         from orchestrator import build_tools
-        files = build_tools.unity_license_files()
-        if any(_modified(f) > float(blocker.get("detected_at") or 0) for f in files):
+        if build_tools.unity_license_here() is False:
+            return False
+        if any(_modified(f) > float(blocker.get("detected_at") or 0) for f in build_tools.unity_license_files()):
             return True
-        return None if files or build_tools.unity_license_in_env() else False  # one that was there already may be the one refused
+        return None  # one that was there already may be the one refused
     if kind == "tool":
         from orchestrator import build_tools
         listed = blocker.get("missing_tools")

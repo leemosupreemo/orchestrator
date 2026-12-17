@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -682,6 +683,39 @@ def unity_license_files(home: Path | None = None) -> list[Path]:
     return [f for folder, pattern in places if folder.is_dir() for f in sorted(folder.glob(pattern))]
 
 
+_asked_unity: dict[tuple, tuple[float, bool | None]] = {}
+ASK_UNITY_EVERY = 60.0
+
+
+def _ask_unity(editors_root: Path = Path("/Applications/Unity/Hub/Editor")) -> bool | None:
+    """Whether Unity's own licensing program (it comes with each editor) knows of a license here. None when it can't be asked."""
+    clients = sorted(editors_root.glob("*/Unity.app/Contents/Helpers/UnityLicensingClient.app/Contents/MacOS/Unity.Licensing.Client"))
+    if not clients:
+        return None
+    code, out, _ = _default_run([str(clients[-1]), "--showEntitlements"], 20)
+    if code != 0 or not out.strip():
+        return None
+    return "no licenses were found" not in out.lower()
+
+
+def unity_license_here(home: Path | None = None) -> bool | None:
+    """False when builds here would be refused for want of a license, None when only a build can tell (a license server, a key in the
+    environment, a file nothing could check). A file alone isn't enough: one that has lapsed stays on disk."""
+    files = unity_license_files(home)
+    if unity_license_in_env() or any(f.name == "services-config.json" for f in files):
+        return None
+    if not files:
+        return False
+    if home is not None and home != Path.home():
+        return None
+    key = tuple((str(f), f.stat().st_mtime if f.exists() else 0) for f in files)
+    at, said = _asked_unity.get(key, (0.0, None))
+    if time.time() - at > ASK_UNITY_EVERY:
+        said = _ask_unity()
+        _asked_unity[key] = (time.time(), said)
+    return said
+
+
 def check_platform_sdks(
     root: Path,
     config: Mapping[str, Any],
@@ -702,12 +736,12 @@ def check_platform_sdks(
         version = _unity_project_version(unity_dir)
         editor_bin = env_map.get("UNITY_PATH") or (str(unity_editors_root / version / "Unity.app/Contents/MacOS/Unity") if version else "")
         if editor_bin and which(editor_bin):
-            if not (unity_license_in_env() or unity_license_files(home_dir)):
+            if unity_license_here(home_dir) is False:
                 out.append({
                     "id": "unity-license",
                     "status": "warn",
                     "title": "Unity license couldn't be confirmed",
-                    "detail": "No Unity license file was found on this computer; batchmode builds need an active Unity license.",
+                    "detail": "No valid Unity license was found on this computer; batchmode builds need an active Unity license.",
                     "fix": "Open Unity Hub and sign in to activate your Personal or Pro license",
                     "route": "",
                 })

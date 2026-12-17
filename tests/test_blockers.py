@@ -197,6 +197,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn(found["kind"], blockers.ONLY_A_PERSON)
         self.assertIsNone(blockers.detect("Assets/License.cs(3,1): error CS1002: ; expected"))
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "home", return_value=Path(tmp) / "home"), \
+                mock.patch.object(build_tools, "_ask_unity", return_value=None), \
                 mock.patch.object(build_tools, "unity_license_in_env", return_value=False):
             home, stopped = Path(tmp) / "home", {**found, "detected_at": 1000.0}
             with mock.patch.object(build_tools, "unity_license_files", side_effect=lambda h=None: sorted((home / "Library/Unity/licenses").glob("*.xml"))):

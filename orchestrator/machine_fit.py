@@ -99,10 +99,10 @@ def build_passed(project: Path) -> None:
 def _license_state() -> str:
     from orchestrator import blockers, build_tools
     files, said = build_tools.unity_license_files(), _learned().get(LICENSE) or {}
+    if build_tools.unity_license_here() is False:    # also one that worked and has lapsed since
+        return MISSING
     if said.get("works") is True:
         return WORKS
-    if not files and not build_tools.unity_license_in_env():
-        return MISSING
     changed = any(blockers._modified(f) > float(said.get("at") or 0) for f in files)
     return REFUSED if said.get("works") is False and not changed else INSTALLED
 

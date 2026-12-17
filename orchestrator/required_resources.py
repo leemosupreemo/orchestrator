@@ -53,7 +53,7 @@ def here_now(entry: dict[str, Any]) -> str | None:
     if said := _COMMAND.fullmatch(check):
         return FOUND if build_tools.default_which(said[1]) else ABSENT
     if check == UNITY_LICENSE:
-        return UNCLEAR if build_tools.unity_license_in_env() or build_tools.unity_license_files() else ABSENT
+        return ABSENT if build_tools.unity_license_here() is False else UNCLEAR
     return None
 
 

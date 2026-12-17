@@ -99,7 +99,8 @@ Home's **Blocked** card shows it once with every job it holds up.
   worktrees (`parallel_jobs.DEFAULT_AT_ONCE = 2`) behind the scenes unless `max_concurrent_jobs` is set explicitly.
 - **Planned tasks.** A task builds in its own output folder, so `blocker_in_logs` reads the latest logs of the job and of its unfinished tasks.
 - **A Unity license** (`kind: license`). The build stops without asking an AI to analyze it. Tests that don't need the build still run, and
-  the job says if they passed. Another computer that has one takes the job (**Which computer** below). Otherwise it clears when a license file appears on the computer; Unity Hub alone isn't one. Until then, starting the
+  the job says if they passed. Another computer that has one takes the job (**Which computer** below). Otherwise it clears when Unity's own licensing program
+  lists a license on the computer (`build_tools.unity_license_here`): a file that has lapsed, or Unity Hub alone, isn't one. Until then, starting the
   job again there stops before any AI is asked.
 - **Cleared or not.** `is_cleared` checks the blocker now rather than trusting when it was recorded: the lock file is
   gone, the person signed in since (`job_problem.signed_in_at`), the tool is on `PATH`, the build's disk floor is met, the folder is

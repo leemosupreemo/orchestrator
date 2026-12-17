@@ -38,6 +38,8 @@ class Computers(unittest.TestCase):
         self.remote = self.base / "remote.git"
         git(self.base, "init", "-q", "--bare", "-b", "main", str(self.remote))
         self.root, self.licensed, self.online = {}, {"pro"}, {"air", "pro"}
+        self.unity_says = None
+        build_tools._asked_unity.clear()
         for name in ("air", "pro"):
             root = self.root[name] = self.base / name
             git(self.base, "clone", "-q", str(self.remote), str(root))
@@ -77,6 +79,7 @@ class Computers(unittest.TestCase):
                 mock.patch.object(build_tools, "check_toolchain_versions", return_value=[]), \
                 mock.patch.object(build_tools, "check_platform_sdks", return_value=[]), \
                 mock.patch.object(build_tools, "unity_license_in_env", return_value=False), \
+                mock.patch.object(build_tools, "_ask_unity", side_effect=lambda: self.unity_says), \
                 mock.patch.object(build_tools, "unity_license_files", side_effect=lambda home=None: [license_file] if license_file.exists() else []):
             yield self.root[name]
 
@@ -143,6 +146,21 @@ class WhichComputerTests(Computers):
             self.assertEqual(machine_fit.facts_here(root)[machine_fit.LICENSE], "refused")
             os.utime(self.base / "state-pro" / "license.xml", (time.time() + 5,) * 2)  # activated again
             self.assertEqual(machine_fit.facts_here(root)[machine_fit.LICENSE], "installed")
+
+    def test_a_license_file_unity_no_longer_accepts_is_not_a_license(self):
+        with self.on("pro") as root:
+            machine_fit.build_passed(root)
+            self.unity_says = False                      # lapsed since: the file is still there
+            build_tools._asked_unity.clear()
+            self.assertEqual(machine_fit.facts_here(root)[machine_fit.LICENSE], "missing")
+            job = {"job_id": "job-1", "status": "approved"}
+            stopped = machine_fit.blocker_here(job, root)    # before any AI, with no other computer to take it
+            self.assertEqual(stopped["kind"], "license")
+            self.assertIs(blockers.is_cleared({**stopped, "detected_at": 10.0}, root), False)
+            self.unity_says = True                       # activated again
+            build_tools._asked_unity.clear()
+            self.assertIsNone(machine_fit.blocker_here(job, root))
+            self.assertIs(blockers.is_cleared({**stopped, "detected_at": 10.0}, root), True)
 
     def test_a_computer_says_what_it_has_once_and_never_its_account_id(self):
         self.sync("pro")
