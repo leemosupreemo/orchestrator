@@ -40,6 +40,7 @@ KINDS: dict[str, tuple[str, str | None]] = {
     "new_job": ("Planning", "plan"),
     "fix": ("Planning", "plan"),
     "revise": ("Re-planning", "plan"),
+    "add_task": ("Adding a task", "plan"),
     "answer": ("Planning", "plan"),
     "plan_epic": ("Planning", "plan"),
     "approve": ("Approval", "plan"),
@@ -63,7 +64,7 @@ KINDS: dict[str, tuple[str, str | None]] = {
 # What a run is to its job: the one *controller* plans, schedules and verifies it; *task* runs do assigned work for the controller
 # (a parallel wave's tasks, recorded with `parent_run_id` and the `task_ids` they work on); a *side* run is an errand beside the job.
 RUN_TYPES = ("controller", "task", "side")
-NUMBERED = {"debug", "resume", "execute", "schedule", "revise"}  # kinds that repeat, so each gets its number
+NUMBERED = {"debug", "resume", "execute", "schedule", "revise", "add_task"}  # kinds that repeat, so each gets its number
 
 
 def kind(action: str) -> tuple[str, str | None]:

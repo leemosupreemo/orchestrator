@@ -273,7 +273,8 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
   | Parts progress | summary | detailed | no |
   | Blocker | its status | explanation | the failure |
   | Recovery action | no | yes | when it applies |
-  | Tasks | no | yes | yes |
+  | Tasks | no | title and status; the rest when opened | yes |
+  | Earlier runs | no | Job history only, which can show one task's | no |
   | Computer | only when it's offline | yes | yes |
   | Git branch | no | details | details |
   | AI models | no | settings | yes |

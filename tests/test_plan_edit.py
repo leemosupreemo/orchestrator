@@ -48,8 +48,6 @@ class EditTests(unittest.TestCase):
         for status in P.LOCKED_STATUSES:
             with self.assertRaises(P.PlanEditError):
                 P.edit(job(status=status), 1, {"title": "x"})
-            with self.assertRaises(P.PlanEditError):
-                P.add(job(status=status), {"title": "x"})
 
     def test_lists_are_capped(self):
         j = job()
@@ -57,15 +55,7 @@ class EditTests(unittest.TestCase):
         self.assertEqual(len(j["plan"]["tasks"][0]["likely_files"]), P.MAX_LIST)
 
 
-class AddRemoveMoveTests(unittest.TestCase):
-    def test_add_appends_with_defaults(self):
-        j = job()
-        P.add(j, {"title": "E"})
-        self.assertEqual((titles(j)[-1], j["plan"]["tasks"][-1]["complexity"]), ("E", "low"))
-        with self.assertRaises(P.PlanEditError):
-            P.add(j, {})
-        self.assertEqual(len(j["plan"]["tasks"]), 5)
-
+class RemoveMoveTests(unittest.TestCase):
     def test_removing_keeps_completed_indices_and_test_cases_consistent(self):
         j = job(done=[0, 3])
         P.remove(j, 1)  # B
@@ -102,11 +92,6 @@ class AddRemoveMoveTests(unittest.TestCase):
         j = {"status": "planned", "plan": {"tasks": ["Repro", "Fix"]}}
         P.edit(j, 1, {"title": "Fix it", "description": "details"})
         self.assertEqual(j["plan"]["tasks"], [{"title": "Repro"}, {"title": "Fix it", "description": "details"}])
-
-    def test_job_without_a_plan_gets_an_empty_one(self):
-        j = {"status": "planned"}
-        P.add(j, {"title": "First"})
-        self.assertEqual(titles(j), ["First"])
 
 
 if __name__ == "__main__":

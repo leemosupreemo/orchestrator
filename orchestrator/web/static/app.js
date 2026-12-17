@@ -1209,6 +1209,12 @@ const dialogs = {
   },
   // Look for something the job is missing, or ask whether it can do without: a short read-only AI run. What it finds shows under References.
   check_resource: (params) => runAction("check_resource", params, { stayOnJob: true }),
+  async add_task(params) {
+    const values = await formDialog("Add task to this job", `<p>Add another step needed to complete the original request.</p>
+      <label class="field"><span>What else needs to be done?</span><textarea name="request" rows="4" required maxlength="2000"></textarea></label>
+      <small class="hint-text">This updates the job's plan without starting a run. Completed work is preserved.</small>`, "Update plan");
+    if (values?.request.trim()) runAction("add_task", { job: params.job, request: values.request.trim() }, { stayOnJob: true });
+  },
   // The job needs a file or folder that only another computer has: take the job to it.
   async continue_on({ job, computer, then }) {
     const peer = await findReadyFailoverMachine(state.project, computer);
@@ -7913,9 +7919,10 @@ function guardrailsHtml(g, secs) {
 }
 
 // Compute placement: where a task would run best (explain mode) or ran (act mode), the runner-up, and why the other
-// computers were left out. Shown only when another computer was weighed.
-function placementLineHtml(decision) {
-  if (!decision || ((decision.estimates || []).length < 2 && !(decision.excluded || []).length)) return "";
+// computers were left out. Shown only when another computer was weighed, and never to recommend one that can't run the job
+// (`computers`, machine_fit.computers).
+function placementLineHtml(decision, computers = []) {
+  if (!decision || (!decision.ran_on && (computers || []).some((c) => c.name === decision.chosen && !c.can)) || ((decision.estimates || []).length < 2 && !(decision.excluded || []).length)) return "";
   const minutes = (seconds) => { const m = Math.max(1, Math.round(seconds / 60)); return `about ${m} min`; };
   const chosen = (decision.estimates || []).find((e) => e.name === decision.chosen);
   const lead = decision.ran_on ? `Ran on ${decision.ran_on}. ${decision.reason || ""}`
@@ -7927,42 +7934,22 @@ function placementLineHtml(decision) {
   return `<div class="task-placement muted t-secondary"><span class="label">Where it runs</span> ${esc(lead.trim())}${esc(second)}${others.length ? ` ${esc(others.join(" "))}` : ""}</div>`;
 }
 
-// A job that isn't a plan has no task rows: where it ran (or would run best) shows under its status instead.
-function wholeJobPlacementHtml(job) {
+// A job that isn't a plan has no task rows: where it ran (or would run best) shows with its runs instead.
+function wholeJobPlacementHtml(job, computers = []) {
   if ((job?.plan?.tasks || []).length) return "";
-  return placementLineHtml((job?.placement?.decisions || []).find((d) => d.task === 1));
-}
-
-function jobRunRow(r, hidden = false, attempt = null) {
-  const taskStatus = {
-    running: r.running ? ["Working", "working"] : ["Interrupted", "attention"],
-    passed: ["Task checks passed", "done"],
-    incomplete: ["Needs verification", "attention"],
-    failed: ["Checks failed", "failed"],
-    paused: ["Paused", "attention"],
-  };
-  const [label, tone] = taskStatus[attempt?.status] || RUN_STATUS[r.status] || RUN_STATUS.unknown;
-  const liveRun = typeof state !== "undefined" ? state.runs?.find((run) => run.id === r.id && run.running) : null;
-  const progressView = globalThis.RunProgressView;
-  const activity = attempt && attempt.status !== "running"
-    ? ({ passed: "complete", incomplete: "input", failed: "failed", paused: "paused" })[attempt.status]
-    : progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
-      { connected: typeof runConnected !== "function" || runConnected() });
-  const detail = attempt ? attempt.detail : r.status === "running" && r.now ? `Now: ${r.now}` : r.headline || "";
-  const thisHost = typeof state !== "undefined" ? state.project?.computer?.name : "";
-  const hostNote = r.machine && r.machine !== thisHost ? `on ${r.machine}` : "";
-  const meta = [r.started ? ago(r.started) : "", runSeconds(r.seconds), hostNote, detail].filter(Boolean);
-  return `<a${hidden ? " hidden" : ""} class="item job-run-row${r.side ? " is-side" : ""}" href="#/runs/${encodeURIComponent(r.id)}" data-run-row="${esc(r.id)}">
-    <div class="main-col"><div class="title">${esc(r.label)}${r.side ? ` <span class="muted">(side errand)</span>` : ""}</div>
-      <div class="meta">${meta.map(esc).join(" · ")}</div></div>
-    <div class="side">${progressView?.renderStatus(activity, esc, { label: liveRun && activity && (!attempt || attempt.status === "running") ? progressView.labelFor(activity) : label, ...(liveRun && activity ? {} : { tone }) }) || `<span class="pill ${tone}">${esc(label)}</span>`}</div></a>`;
+  return placementLineHtml((job?.placement?.decisions || []).find((d) => d.task === 1), computers);
 }
 
 const JOB_RUNS_SHOWN = 5;
 const JOB_RUNS_MAX = 25;
 
-function jobRunTableRow(r, { hidden = false, number = null } = {}) {
-  const [label, tone] = RUN_STATUS[r.status] || RUN_STATUS.unknown;
+const TASK_ATTEMPT = { passed: ["Task checks passed", "done", "complete"], incomplete: ["Needs verification", "attention", "input"],
+  failed: ["Checks failed", "failed", "failed"], paused: ["Paused", "attention", "paused"] };
+
+// `attempt`: how one task went in this run, when the list is of that task's runs.
+function jobRunTableRow(r, { hidden = false, number = null, attempt = null } = {}) {
+  const went = TASK_ATTEMPT[attempt?.status];
+  const [label, tone] = went || RUN_STATUS[r.status] || RUN_STATUS.unknown;
   const stage = r.side ? "Side errand"
     : r.phase ? `${r.phase[0].toUpperCase()}${r.phase.slice(1)}`
     : r.action ? `${r.action[0].toUpperCase()}${r.action.slice(1).replace(/_/g, " ")}`
@@ -7971,14 +7958,14 @@ function jobRunTableRow(r, { hidden = false, number = null } = {}) {
   const metaParts = [
     runSeconds(r.seconds),
     r.machine && r.machine !== thisHost ? `on ${r.machine}` : "",
-    r.status === "running" && r.now ? `Now: ${r.now}` : (r.headline || ""),
+    went ? attempt.detail : r.status === "running" && r.now ? `Now: ${r.now}` : (r.headline || ""),
   ].filter(Boolean);
   const metaHtml = metaParts.map(esc).join(" · ");
   const liveRun = typeof state !== "undefined" ? state.runs?.find((run) => run.id === r.id && run.running) : null;
   const progressView = globalThis.RunProgressView;
-  const activity = progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
+  const activity = went ? went[2] : progressView?.recordActivity(r.status, typeof presentingRun === "function" ? presentingRun(liveRun) : null,
     { connected: typeof runConnected !== "function" || runConnected() });
-  const pillHtml = progressView?.renderStatus(activity, esc, { label: liveRun && activity ? progressView.labelFor(activity) : label, ...(liveRun && activity ? {} : { tone }) })
+  const pillHtml = progressView?.renderStatus(activity, esc, { label: !went && liveRun && activity ? progressView.labelFor(activity) : label, ...(!went && liveRun && activity ? {} : { tone }) })
     || `<span class="pill ${tone}">${esc(label)}</span>`;
   const typeTag = `<span class="job-type-tag">${esc(stage)}</span>`;
   return `
@@ -8002,12 +7989,17 @@ function jobRunTableRow(r, { hidden = false, number = null } = {}) {
     </a>`;
 }
 
-function jobRunsCard(runs, rel, extraDetailsHtml = "") {
+// The one list of a job's runs. `tasks`: [{ key, title, runs: [ids] }], to show only one task's; `only` is the chosen key.
+function jobRunsCard(runs, rel, extraDetailsHtml = "", { tasks = [], only = "", job = "" } = {}) {
   if (!runs) return "";
-  const work = runs.filter((r) => !r.side);
-  const visibleRuns = runs.slice(0, JOB_RUNS_MAX);
+  const task = tasks.find((t) => t.key === only);
+  const listed = task ? runs.filter((r) => task.runs.includes(r.id)) : runs;
+  const work = listed.filter((r) => !r.side);
+  const visibleRuns = listed.slice(0, JOB_RUNS_MAX);
+  const pick = tasks.some((t) => t.runs.length) ? `<div class="card-actions"><label class="sr-only" for="job-runs-task">Show runs of</label><select id="job-runs-task" class="small">
+      <option value="">All runs</option>${tasks.filter((t) => t.runs.length).map((t) => `<option value="${esc(t.key)}"${t === task ? " selected" : ""}>${esc(t.title)}</option>`).join("")}</select></div>` : "";
   return `<section class="card mb-16" id="job-runs">
-    <div class="card-h"><h2>${rel?.single ? "Run" : "Runs"}</h2>${work.length ? `<span class="count">${work.length}</span>` : ""}</div>
+    <div class="card-h"><h2>${rel?.single ? "Run" : "Runs"}</h2>${work.length ? `<span class="count">${work.length}</span>` : ""}${pick}</div>
     ${visibleRuns.length ? `<div class="job-table">
       <div class="job-table-header">
         <div class="col-job">Run</div>
@@ -8015,7 +8007,7 @@ function jobRunsCard(runs, rel, extraDetailsHtml = "") {
         <div class="col-status">Status</div>
         <div class="col-date"><span class="date-header-long">Started</span><span class="date-header-short">Date</span></div>
       </div>
-      <div class="job-table-body" id="job-run-list">${visibleRuns.map((r, n) => jobRunTableRow(r, { hidden: n >= JOB_RUNS_SHOWN, number: n + 1 })).join("")}</div>
+      <div class="job-table-body" id="job-run-list">${visibleRuns.map((r, n) => jobRunTableRow(r, { hidden: n >= JOB_RUNS_SHOWN, number: n + 1, attempt: task ? r.task_attempts?.[job]?.[task.key] : null })).join("")}</div>
       ${visibleRuns.length > JOB_RUNS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-run-list">Show more (${visibleRuns.length})</button></div>` : ""}
     </div>` : `<div class="empty">Nothing has run for this job yet.</div>`}
     ${extraDetailsHtml ? `<div class="card-b stack">${extraDetailsHtml}</div>` : ""}
@@ -8347,6 +8339,33 @@ function recoveryPolicyHtml(policy, jobId = "", next = null) {
   </section>`;
 }
 
+const runTaskShown = new Map(); // job id → the task whose runs are listed, kept through a live redraw
+
+// Where one task stands, in one word, and what it waits for. `at` is task_states.py's; `job` says what holds the whole job.
+function taskStanding({ done, at, phase, waitingOn = [], after = "", current, job }) {
+  const is = (label, tone, key, note = "") => ({ label, tone, key, note });
+  if (done) return is("Complete", "done", "complete");
+  if (phase === "offline") return is("Running", "attention", "offline", "Its computer can't be reached");
+  if (at === "running" || (current && job.running && !at)) return phase === "paused" ? is("Queued", "neutral", "paused", "Paused") : is("Running", "working", "executing");
+  if (at === "waiting") return is("Blocked", "attention", "input", "Waiting for your answer");
+  if (at === "waiting_prerequisite") return is("Blocked", "attention", "waiting-resources", `Waiting for ${waitingOn.join(", ")}`);
+  if (at === "waiting_task" || (after && !current)) return is("Queued", "neutral", "queued", waitingOn.length ? `After ${waitingOn.join(", ").replace(/\bTask\b/g, "task")}` : `After task ${after}`);
+  if (current && job.failed) return is("Failed", "failed", "failed");
+  if (current && job.blocked) return is("Blocked", "attention", "waiting-resources", job.blocked);
+  if (current && job.paused) return is("Queued", "neutral", "paused", "Paused");
+  return job.started ? is("Queued", "neutral", "queued") : is("Not started", "neutral", "");
+}
+
+// A step the person asked for that the plan doesn't have: it looked like separate work, or the plan couldn't be updated (task_request.py).
+function taskRequestHtml(jobId, asked) {
+  if (!asked?.text) return "";
+  const button = (what, label) => `<button type="button" class="btn small" data-task-request="${what}">${label}</button>`;
+  const apart = asked.belongs === false;
+  return `<div class="notice ${apart ? "" : "warn "}task-request" id="task-request"><strong>${apart ? "This looks like a separate job" : "This step isn't in the plan yet"}</strong>
+    <p>“${esc(asked.text)}”</p>${apart ? (asked.why ? `<p class="muted">${esc(asked.why)}</p>` : "") : `<p class="muted">The plan couldn't be updated. Nothing was changed.</p>`}
+    <div class="row wrap gap-8">${apart ? `${button("related", "Create related job")}${button("anyway", "Add to this job anyway")}` : button("again", "Try again")}${button("drop", "Dismiss")}</div></div>`;
+}
+
 pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } = {}) => { // asRemote: shown from the remote-job page, which must not send it back there
   if (!aiAbilities.loaded) aiAbilities = { ...(await api("ai/abilities").catch(() => ({}))), loaded: true };
   let data;
@@ -8546,7 +8565,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const isIterating = iterationNum > 1 && !["completed", "archived"].includes(status);
 
   let currentPhase = "plan";
-  if (activeAction === "revise" || activeAction === "plan") {
+  if (["revise", "add_task", "plan"].includes(activeAction)) {
     currentPhase = "plan";
   } else if (activeAction === "debug" || activeAction === "fix") {
     currentPhase = job.debug_phase === "verify" ? "verify" : "build";
@@ -8786,7 +8805,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const currentTaskIndex = currentTaskActive
     ? (pausedIdx >= 0 && pausedIdx < tasks.length && !done.has(String(pausedIdx)) ? pausedIdx : firstUndoneIdx)
     : -1;
-  const runsById = new Map((jobRuns || []).map((run) => [run.id, run]));
+  const taskRunLists = tasks.map((t, i) => ({ key: (typeof t === "object" && t?.run_history_id) || String(i), title: typeof t === "string" ? t : t?.title || t?.name || `Task ${i + 1}`,
+    runs: (data.task_run_ids?.[i] || []).filter((runId) => (jobRuns || []).some((run) => run.id === runId)) }));
   const runBreakdown = data.run_breakdown || job.run_breakdown || null;
   const groupByTaskIndex = new Map();
   for (const g of runBreakdown?.groups || []) {
@@ -8795,9 +8815,14 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const currentPlanCard = typeof view !== "undefined" ? view.querySelector("#plan-section") : null;
   const openFolds = (key) => new Set(currentPlanCard?.dataset.jobId === id  // what the person opened stays open through a live redraw
     ? [...currentPlanCard.querySelectorAll(`details[data-${key}][open]`)].map((fold) => fold.getAttribute(`data-${key}`)) : []);
-  const expandedTaskRuns = openFolds("task-runs"), expandedTasks = openFolds("task-card");
+  const expandedTasks = openFolds("task-card");
   const planNotesHtml = jobPlanNotes(notes, openFolds("plan-note"));
   const placementByTask = new Map((job.placement?.decisions || []).map((d) => [d.task, d]));
+  const standingOfJob = {
+    running: Boolean(activeRun), started: Boolean(activeRun || job.approved || tasksDone || (jobRuns || []).some((r) => r.phase === "build")),
+    failed: s.state.tone === "failed" && !blockedBySetup && !toolBlocked && !diskBlocked && !activeRun, paused: heroActivity === "paused",
+    blocked: activeRun ? "" : blockedBySetup || toolBlocked ? "Waiting on required resources" : diskBlocked ? "Waiting for disk space" : s.state.group === "needs_you" && status === "human-needed" && heroActivity !== "paused" ? "Waiting for you" : "",
+  };
   const taskStates = data.task_states || null;  // where each task stands (task_states.py): running, queued, waiting on a task or something outside
   const taskRowsHtml = tasks.map((t, i) => {
     const ts = taskStates?.tasks?.[i];
@@ -8809,15 +8834,8 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ? (remoteReachable ? "" : "offline") : activityView.taskActivity(ts, heroActivity);
     const isWaiting = ["waiting-resources", "input", "queued", "offline"].includes(taskPhase);
     const isCurrent = !isDone && !isWaiting && (i === currentTaskIndex || ts?.state === "running");
-    const waitingOn = ts?.waiting_on || [];
-    const stateBadge = taskPhase && !isDone ? activityView.renderStatus(taskPhase, esc, {
-      label: waitingOn.length ? `Waiting for ${waitingOn.join(", ")}` : activityView.labelFor(taskPhase),
-    }) : "";
-    const taskGroup = groupByTaskIndex.get(i);
-    const after = (taskGroup?.depends_on || []).map((ref) => String(ref).replace(/^T/, "")).join(", ");
-    const orderBadge = isDone || !taskGroup ? ""
-      : taskGroup.parallel ? `<span class="muted t-secondary" title="It touches different files, so it can be built at the same time as other tasks">In parallel</span>`
-        : after ? `<span class="muted t-secondary">After task ${esc(after)}</span>` : "";
+    const after = isDone ? "" : (groupByTaskIndex.get(i)?.depends_on || []).map((ref) => String(ref).replace(/^T/, "")).join(", ");
+    const standing = taskStanding({ done: isDone, at: ts?.state || "", phase: taskPhase, waitingOn: ts?.waiting_on || [], after: ts ? "" : after, current: isCurrent, job: standingOfJob });
     const doneWhen = typeof t === "object" ? listOf(t.acceptance_criteria) : [];
     const files = typeof t === "object" ? listOf(t.likely_files) : [];
     const controls = canEditPlan && !isDone ? `<div class="side task-controls"><details class="more task-more"><summary class="btn small ghost icon-only more-icon-btn" aria-label="Task actions: ${esc(title)}" title="Task actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">
@@ -8826,24 +8844,16 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         <button class="btn small" data-task-op="down" data-i="${i}" data-why="Already last." ${i === tasks.length - 1 ? "disabled" : ""}>Move down</button>
         <hr><button class="btn small" data-task-op="remove" data-i="${i}">Remove</button></div></details></div>` : "";
     const undo = data.undoable_task === i && !activeRun ? `<div class="side task-controls"><button class="btn small ghost" data-undo-task="${i}" aria-label="Undo task: ${esc(title)}">Undo</button></div>` : "";
-    const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" role="img" aria-label="${isDone ? "Done" : isCurrent ? "Current step" : "To do"}">${isDone ? "✓" : i + 1}</span>`;
-    const statusBadge = stateBadge || (isDone ? `<span class="pill done">Done</span>`
-      : isCurrent ? `<span class="pill neutral task-current-badge">${heroActivity === "paused" ? "Paused" : "Current task"}</span>`
-        : `<span class="pill neutral">To do</span>`);
-    const whereHtml = placementLineHtml(placementByTask.get(i + 1));
+    const marker = `<span class="task-number${isDone ? " is-done" : isCurrent ? " is-current" : ""}" aria-hidden="true">${isDone ? "✓" : i + 1}</span>`;
+    const statusBadge = activityView.renderStatus(standing.key, esc, { label: standing.label, tone: standing.tone });
+    const whereHtml = placementLineHtml(placementByTask.get(i + 1), data.computers);
     const requirementsHtml = ts?.requirement_ids?.length ? `<div class="task-requirements"><span class="label">Requirements</span> ${ts.requirement_ids.map((r) => `<code>${esc(r)}</code>`).join(" ")}</div>` : "";
-    const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml;
-    const taskRuns = (data.task_run_ids?.[i] || []).map((runId) => runsById.get(runId)).filter(Boolean);
+    const orderHtml = !isDone && after ? `<div class="muted t-secondary">Starts after task ${esc(after)}.</div>` : "";
+    const more = detail || doneWhen.length || files.length || whereHtml || requirementsHtml || orderHtml;
     const historyKey = t?.run_history_id || key;
-    const runListId = `task-runs-${i}`;
-    const runList = !data.task_run_ids ? "" : taskRuns.length
-      ? `<details class="task-detail task-run-details" data-task-runs="${esc(historyKey)}"${expandedTaskRuns.has(historyKey) ? " open" : ""}>
-          <summary>${esc(plural(taskRuns.length, "run"))} · View run history</summary>
-          <div class="list" id="${runListId}">${taskRuns.map((run, index) =>
-            jobRunRow(run, index >= 5, run.task_attempts?.[id]?.[t?.run_history_id])).join("")}</div>
-          ${taskRuns.length > 5 ? `<button type="button" class="btn small" data-show-all="${runListId}">Show all ${taskRuns.length}</button>` : ""}
-        </details>`
-      : "";
+    const runCount = taskRunLists[i].runs.length;
+    const metaHtml = standing.note || runCount ? `<div class="meta task-meta">${standing.note ? `<span>${esc(standing.note)}</span>` : ""}${
+      runCount ? `<button type="button" class="linklike" data-task-history="${esc(taskRunLists[i].key)}" aria-label="${esc(plural(runCount, "run"))} of ${esc(title)}, in Job history">${esc(plural(runCount, "run"))}</button>` : ""}</div>` : "";
     const formatTaskDetail = (text) => {
       const clean = String(text || "").replace(/\s+/g, " ").trim();
       if (!clean) return "";
@@ -8854,33 +8864,21 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       return `<ul class="assumptions task-detail-steps">${shown.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
         + (rest.length ? `<details class="fold mt-4"><summary class="muted">More (${rest.length})</summary><ul class="assumptions task-detail-steps">${rest.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : "");
     };
-    const heading = `<span class="task-heading"><span class="title">${esc(title)}</span>${statusBadge}${orderBadge}</span>`;
+    const heading = `<span class="task-heading"><span class="title">${esc(title)}</span>${statusBadge}</span>`;
     return `<div class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? ' aria-current="step"' : ""}>${marker}<div class="main-col">
       ${more ? `<details class="fold task-card" data-task-card="${esc(historyKey)}"${expandedTasks.has(historyKey) ? " open" : ""}><summary>${heading}</summary>
-      <div class="task-instructions"><span class="label">Implementation instructions</span>${formatTaskDetail(detail)}
+      <div class="task-instructions">${detail ? `<span class="label">Implementation instructions</span>${formatTaskDetail(detail)}` : ""}
       ${doneWhen.length ? `<div class="task-done-when"><span class="label">Done when</span><ul>${doneWhen.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-      ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${whereHtml}</div></details>` : heading}
-      ${runList}</div>${controls}${undo}</div>`;
+      ${files.length ? `<div><span class="label">Files</span><div class="task-files">${files.slice(0, 4).map((f) => `<code title="${esc(f)}">${esc(f.split("/").pop() || f)}</code>`).join("")}${files.length > 4 ? `<span class="muted">+${files.length - 4} more</span>` : ""}</div></div>` : ""}${requirementsHtml}${orderHtml}${whereHtml}</div></details>` : heading}
+      ${metaHtml}</div>${controls}${undo}</div>`;
   }).join("") || `<div class="empty">No tasks yet.</div>`;
-  const addTaskHtml = canEditPlan ? `<button type="button" class="btn small ghost" data-task-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>` : "";
-  // How the tasks will be built (job_runs.breakdown): a forecast, so never worded as runs, which are what has happened.
-  const buildOrder = tasks.length < 2 || !runBreakdown ? "" : runBreakdown.parallel ? "Some can be built at the same time"
-    : runBreakdown.planned_runs > 1 ? "Built one after another" : "Built together";
-  const buildOrderHtml = buildOrder ? `<span class="muted t-secondary" title="${esc(runBreakdown.reason || "")}">${buildOrder}</span>` : "";
-  // Overall progress first: how many tasks are done, what is running now, what is waiting (and on whom); the runs are the detail.
-  const ps = taskStates?.summary;
-  const progressLineHtml = ps && ps.total > 1
-    ? `<div class="card-b task-progress" data-task-progress><strong>${ps.done} of ${ps.total} tasks complete</strong>${[
-        ps.running ? `${plural(ps.running, "task")} running${ps.machines?.length > 1 ? ` on ${ps.machines.length} computers` : ""}` : "",
-        ps.queued ? `${ps.queued} queued` : "",
-        ps.waiting_on_prerequisite ? `${ps.waiting_on_prerequisite} waiting on something outside the job` : "",
-        ps.waiting - (ps.waiting_on_prerequisite || 0) > 0 ? `${ps.waiting - (ps.waiting_on_prerequisite || 0)} waiting for another task` : "",
-      ].filter(Boolean).map((t) => ` <span class="muted">· ${esc(t)}</span>`).join("")}</div>`
-    : "";
+  const addTaskHtml = canEditPlan ? `<button type="button" class="btn small" ${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>` : "";
+  // How far it is; where each task stands is on its row, and how they are built is Orchestrator's to decide.
+  const progressLineHtml = reviewingPlan || !tasks.length ? "" : `<p class="task-progress" data-task-progress>${taskStates?.summary?.done ?? tasksDone} of ${tasks.length} complete</p>`;
   const taskProblemsHtml = taskStates?.problems?.length ? `<div class="card-b"><ul class="muted t-secondary task-problems">${taskStates.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : "";
   const hasTasksBlock = Boolean(tasksTotal || (canEditPlan && !quickNoPlan));
   const tasksSectionHtml = hasTasksBlock
-    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks (${tasks.length})</h3>${buildOrderHtml}${addTaskHtml}</div>${progressLineHtml}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
+    ? `<div class="plan-tasks" id="tasks-section" data-job-id="${esc(id)}" tabindex="-1"><div class="tasks-heading"><h3>Tasks</h3>${addTaskHtml}${progressLineHtml}</div>${activeRun || !canEditPlan ? "" : taskRequestHtml(s.id, job.task_request)}${taskProblemsHtml}<div class="list">${taskRowsHtml}</div></div>`
     : "";
   // One decision: what it is (a sentence), how big it is, and the one button. The tasks are one line each; the rest is a tap away.
   const size = data.plan_size || { label: "", files: 0, too_large: false, reasons: [], deferred: [] };
@@ -9290,7 +9288,6 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${autoStopped ? "" : strandedNote(job)}
           ${autoStopped ? "" : backupNote(job)}
           ${autoStopped ? "" : overlapAdviceHtml(data.overlaps, { readyHere: ["merge", "complete"].includes(nextAction), idle: !activeRun })}
-          ${wholeJobPlacementHtml(job)}
           ${autoStopped ? "" : (typeof meceCoverageHtml === "function" ? meceCoverageHtml(data.mece) : "")}
           ${runRel?.unreported ? `<div class="notice warn hero-unreported-notice"><span>Last run (<strong>${esc(runRel.unreported.label)}</strong>) ${runRel.unreported.status === "failed" ? "failed" : "ended without reporting back"} before it could update this job${unreportedHeadline ? `: ${esc(unreportedHeadline)}` : "."}</span><a class="btn small ghost" href="#/runs/${encodeURIComponent(runRel.unreported.id)}">Details</a></div>` : ""}
           ${nextExecutionPreview ? `<div class="job-hero-next-preview">${nextExecutionPreview}</div>` : ""}
@@ -9419,7 +9416,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${(data.context?.updates || []).length ? fold("Updates sent to linked apps", data.context.updates.length, `<div class="list">${data.context.updates.map((e) => `<div class="item"><span aria-label="${e.ok ? "sent" : "failed"}">${e.ok ? "✅" : "⚠️"}</span><div class="main-col">
           <div class="title">${esc(e.message)}</div><div class="meta">${esc([PROVIDER_LABEL[e.provider] || e.provider, e.ref, String(e.event || "").replace(":", " · ").replace("_", " "), e.t].filter(Boolean).join(" · "))}</div></div></div>`).join("")}</div>`) : ""}
 
-      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history"><summary class="card-h"><h2>Job history</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, "")}</details>` : ""}
+      ${jobRuns?.length ? `<details class="fold card mb-16" id="job-history"><summary class="card-h"><h2>Job history</h2><span class="count">${jobRuns.filter((r) => !r.side).length || jobRuns.length}</span></summary>${jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: runTaskShown.get(s.id) || "", job: s.id })}</details>` : ""}
 
       <!-- Raw Job Data -->
       <section class="card"><details class="raw"><summary><span>Raw job data (JSON)</span><span class="mono muted">${esc(s.id)}</span></summary><pre>${esc(JSON.stringify(job, null, 2))}</pre></details></section>
@@ -9667,10 +9664,33 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           <label class="field"><span>Details <span class="muted">(optional)</span></span><textarea name="description" rows="3" maxlength="2000">${esc(t.description || "")}</textarea></label>
           <label class="field"><span>Done when <span class="muted">(one per line)</span></span><textarea name="acceptance_criteria" rows="3">${esc((t.acceptance_criteria || []).join("\n"))}</textarea></label>
           <label class="field"><span>Files it should touch <span class="muted">(one per line)</span></span><textarea name="likely_files" rows="2">${esc((t.likely_files || []).join("\n"))}</textarea></label>`;
-        if (op === "add") { const v = await formDialog("Add a task", form(), "Add"); if (v) call({ op: "add", ...v }, "Task added"); }
-        else if (op === "edit") { const v = await formDialog("Edit task", form(tasks[i]), "Save"); if (v) call({ op: "edit", index: i, ...v }, "Task saved"); }
+        if (op === "edit") { const v = await formDialog("Edit task", form(tasks[i]), "Save"); if (v) call({ op: "edit", index: i, ...v }, "Task saved"); }
         else if (op === "remove") { call({ op: "remove", index: i }, "Task removed"); }
         else call({ op: "move", index: i, direction: op });
+      }));
+      view.querySelectorAll("[data-task-request]").forEach((btn) => btn.addEventListener("click", async () => {
+        const what = btn.dataset.taskRequest, asked = job.task_request;
+        if (what === "anyway" || what === "again") { runAction("add_task", { job: s.id, request: asked.text, ...(what === "anyway" ? { anyway: true } : {}) }, { button: btn, stayOnJob: true }); return; }
+        try { await api(`jobs/${encodeURIComponent(id)}/plan-tasks`, { method: "POST", body: { op: "drop_request" } }); }
+        catch (e) { toast(e.message, true); return; }
+        if (what === "related") location.hash = `#/new?${new URLSearchParams({ summary: asked.text.slice(0, 200), ...(asked.text.length > 200 ? { spec: asked.text } : {}), related: s.id })}`;
+        else route();
+      }));
+      const showRunsOf = (key) => { // the runs list again, of one task or of all
+        if (key) runTaskShown.set(s.id, key); else runTaskShown.delete(s.id);
+        view.querySelector("#job-runs").outerHTML = jobRunsCard(jobRuns, runRel, wholeJobPlacementHtml(job, data.computers), { tasks: taskRunLists, only: key, job: s.id });
+      };
+      view.querySelector("#job-history")?.addEventListener("change", (e) => {
+        if (e.target.id !== "job-runs-task") return;
+        showRunsOf(e.target.value);
+        view.querySelector("#job-runs-task")?.focus();
+      });
+      view.querySelectorAll("[data-task-history]").forEach((btn) => btn.addEventListener("click", () => {
+        const history = view.querySelector("#job-history");
+        if (!history) return;
+        history.open = true;
+        showRunsOf(btn.dataset.taskHistory);
+        history.scrollIntoView({ behavior: "smooth", block: "start" });
       }));
       view.querySelectorAll("[data-job-tc-op]").forEach((btn) => btn.addEventListener("click", async () => {
         const op = btn.dataset.jobTcOp;
@@ -20163,7 +20183,7 @@ function runStatus(r, vc = null, jobData = null) {
       )
     );
     const named = ["test_suite", "test_plan", "test_command"].includes(r.action) && r.command ? { name: r.command.trim().split(/\s+/).pop() } : undefined;
-    const planningActions = new Set(["new_job", "fix", "revise", "answer", "plan_epic", "splinter"]);
+    const planningActions = new Set(["new_job", "fix", "revise", "add_task", "answer", "plan_epic", "splinter"]);
     const verifyActions = new Set(["visual_check", "ux_review_job"]);
     let resumeBtn = "";
     let restartNote = "";
@@ -21627,7 +21647,7 @@ function attachSavedOrRemoteRun(run) {
   if ($("#term")) $("#term").textContent = note;
 }
 
-const RUN_PLAN_ACTIONS = new Set(["new_job", "plan_epic", "answer", "revise", "approve", "refine"]);
+const RUN_PLAN_ACTIONS = new Set(["new_job", "plan_epic", "answer", "revise", "add_task", "approve", "refine"]);
 
 function runPlanJobId(r) {
   if (!r) return "";

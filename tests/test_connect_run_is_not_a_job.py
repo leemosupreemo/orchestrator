@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 STATIC = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
 APP = (STATIC / "app.js").read_text()
-HOME = (STATIC / "home-status.js").read_text()
 CONNECT = (STATIC / "tool-connect.js").read_text()
 
 
@@ -20,7 +19,7 @@ class ConnectRunTests(unittest.TestCase):
     def test_a_connect_run_is_not_listed_or_counted_as_running(self):
         self.assertIn('r.action === "dev_preview" || r.action === "ai_connect"', APP)
         self.assertNotIn("!isPreviewRun(r)", APP)  # every list uses the wider rule; the Preview card alone wants the live preview
-        self.assertIn('r.action !== "ai_connect"', HOME)
+        self.assertIn("const runningRuns = state.runs.filter((r) => r.running && !isBackgroundRun(r));", APP)  # what Home's Project status card counts
 
     def test_closing_the_dialog_before_it_finishes_stops_the_sign_in(self):
         self.assertIn("runs/${encodeURIComponent(runId)}/stop", CONNECT)

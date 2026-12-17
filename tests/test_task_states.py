@@ -134,7 +134,7 @@ class ServerAndPageTests(ServerTestCase):
         self.assertEqual(data["task_states"]["summary"]["done"], 1)
 
     def test_the_page_leads_with_overall_progress_and_shows_each_tasks_state(self):
-        self.assertIn("tasks complete</strong>", APP)
+        self.assertIn("of ${tasks.length} complete</p>", APP)
         self.assertIn("data-task-progress", APP)
         self.assertIn("const taskStates = data.task_states", APP)
         for text in ("activityView.taskActivity(ts", "Waiting for ${waitingOn.join", "task-requirements"):

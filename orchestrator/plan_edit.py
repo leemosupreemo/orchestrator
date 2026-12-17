@@ -4,7 +4,7 @@ A plan's tasks are what the worker executes in order; finished ones are recorded
 by index in `completed_task_indices`, and test cases point at tasks by their
 1-based number. These helpers change the unfinished part of the plan while
 keeping both of those consistent, so editing never marks the wrong task done or
-orphans a test case. Finished tasks can't be changed.
+orphans a test case. Finished tasks can't be changed. Adding a task is a revision of the plan (task_request.py), not an edit here.
 
 A re-plan replaces the whole task list, so there a task is told apart by its `run_history_id`, never by its position:
 `carry_completed` keeps the finished tasks (and gives a revised task the id of the unfinished one it revises) and
@@ -73,9 +73,9 @@ def _check_index(job: dict[str, Any], index: Any) -> int:
     return index
 
 
-def _clean(fields: dict[str, Any], partial: bool) -> dict[str, Any]:
+def _clean(fields: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    if "title" in fields or not partial:
+    if "title" in fields:
         title = str(fields.get("title") or "").strip()
         if not title:
             raise PlanEditError("A task needs a title.")
@@ -97,14 +97,7 @@ def edit(job: dict[str, Any], index: Any, fields: dict[str, Any]) -> dict[str, A
     _check_open(job)
     i = _check_index(job, index)
     task = _tasks(job)[i]
-    task.update(_clean(fields, partial=True))
-    return task
-
-
-def add(job: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
-    _check_open(job)
-    task = {"description": "", "acceptance_criteria": [], "likely_files": [], "tests": [], "complexity": "low", **_clean(fields, partial=False)}
-    _tasks(job).append(task)
+    task.update(_clean(fields))
     return task
 
 
@@ -306,10 +299,8 @@ def carry_completed(job: dict[str, Any], plan: dict[str, Any]) -> list[Any]:
     job_runs.ensure_task_ids([t for t in prev if isinstance(t, dict)])
     done = _done(job)
     kept = [prev[i] for i in sorted(done) if 0 <= i < len(prev)]
-    if not kept:
-        return []
     kept_keys = [_key(t) for t in kept]
-    if [_key(t) for t in new[:len(kept)]] == kept_keys:
+    if kept and [_key(t) for t in new[:len(kept)]] == kept_keys:
         return kept  # already carried
     by_title = {_title(t): _key(t) for t in kept}
     open_titles: dict[str, list[dict[str, Any]]] = {}
@@ -323,6 +314,9 @@ def carry_completed(job: dict[str, Any], plan: dict[str, Any]) -> list[Any]:
             if match and len(match) == 1:
                 t["run_history_id"] = match[0]["run_history_id"]
     job_runs.ensure_task_ids(revised)
+    if not kept:
+        plan["tasks"] = revised
+        return []
     position_key: dict[int, str] = {}
     added: list[dict[str, Any]] = []
     for pos, t in enumerate(revised):

@@ -107,16 +107,16 @@ APP = Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"
 
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class PlacementLineTests(unittest.TestCase):
-    def line(self, decision):
+    def line(self, decision, computers=()):
         script = r"""
 const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const start = src.indexOf('function placementLineHtml('), end = src.indexOf('function jobRunRow(');
+const start = src.indexOf('function placementLineHtml('), end = src.indexOf('const TASK_ATTEMPT');
 const ctx = {esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')};
 vm.createContext(ctx); vm.runInContext(src.slice(start, end), ctx);
-console.log(JSON.stringify(ctx.placementLineHtml(JSON.parse(process.argv[2]))));
+console.log(JSON.stringify(ctx.placementLineHtml(...JSON.parse(process.argv[2]))));
 """
-        out = subprocess.run(["node", "-e", script, str(APP), json.dumps(decision)], capture_output=True, text=True, check=True)
+        out = subprocess.run(["node", "-e", script, str(APP), json.dumps([decision, list(computers)])], capture_output=True, text=True, check=True)
         return json.loads(out.stdout)
 
     def test_the_task_says_where_it_would_run_and_why_others_were_left_out(self):
@@ -125,6 +125,11 @@ console.log(JSON.stringify(ctx.placementLineHtml(JSON.parse(process.argv[2]))));
         self.assertIn("Where it runs", html)
         self.assertIn("Would run best on Pro (about", html)
         self.assertIn("Air isn't set up to help with this project.", html)
+
+    def test_a_computer_that_cannot_run_the_job_is_never_recommended(self):
+        decision = placement.decide(HEAVY, [computer("Pro", here=True), {**computer("Air"), "helper": False}], [], NOW)
+        self.assertEqual(self.line(decision, [{"name": "Pro", "can": False}]), "")
+        self.assertIn("Would run best on Pro", self.line(decision, [{"name": "Pro", "can": True}]))
 
     def test_a_task_that_ran_on_a_helper_says_so(self):
         decision = placement.decide(HEAVY, [computer("Pro", here=True), {**computer("Air"), "helper": False}], [], NOW)
@@ -192,7 +197,7 @@ const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = {esc: (s) => String(s)};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function placementLineHtml('), src.indexOf('function jobRunRow(')), ctx);
+vm.runInContext(src.slice(src.indexOf('function placementLineHtml('), src.indexOf('const TASK_ATTEMPT')), ctx);
 console.log(JSON.stringify(ctx.wholeJobPlacementHtml(JSON.parse(process.argv[2]))));
 """
         out = subprocess.run(["node", "-e", script, str(APP), json.dumps(job)], capture_output=True, text=True, check=True)

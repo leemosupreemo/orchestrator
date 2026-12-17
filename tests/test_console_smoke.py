@@ -27,6 +27,8 @@ else:
 
 class ConsoleSmokeTests(unittest.TestCase):
     def setUp(self) -> None:
+        for name in ("CONFIG_DIR", "PROJECT_CONFIG"):  # put back, or the fake ones reach whatever test runs next
+            self.addCleanup(setattr, dev_console, name, getattr(dev_console, name))
         self.old_root = dev_console.ROOT
         self.temp_root = Path("/tmp/orchestrator-smoke-root")
         self.temp_root.mkdir(parents=True, exist_ok=True)

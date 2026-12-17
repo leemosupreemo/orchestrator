@@ -115,6 +115,15 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(plan_edit.carry_completed(job, plan), [])
         self.assertEqual([t["title"] for t in plan["tasks"]], ["Z"])
 
+    def test_a_task_kept_in_a_revision_keeps_its_runs_with_nothing_finished(self):
+        job = job_with([task("A", ["a"]), task("B", ["b"])], [])
+        plan_edit.completed_keys(job)
+        before = [t["run_history_id"] for t in job["plan"]["tasks"]]
+        plan = {"tasks": [task("A", ["a"]), task("B", ["b"]), task("New", ["n"])]}
+        plan_edit.carry_completed(job, plan)
+        self.assertEqual([t["run_history_id"] for t in plan["tasks"]][:2], before)
+        self.assertNotIn(plan["tasks"][2]["run_history_id"], before)
+
     def test_tasks_of_an_older_plan_without_ids_are_matched_by_title(self):
         job = {"plan": {"tasks": ["Schema", "API"]}, "completed_task_indices": [1]}
         self.assertEqual(plan_edit.completed_keys(job), ["title:api"])

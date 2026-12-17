@@ -82,7 +82,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("sent = self.send_snapshot_if_changed(machine, sent)", server)
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("state: rj.state?.label ? { ...rj.state, next: null", app)  # another computer's job can't be acted on here
-        self.assertIn("continued on ${esc(j.continued_on)}", app)
+        self.assertIn("if (ownedElsewhere.has(j.id)) j.moved_to = j.continued_on;", app)
         self.assertIn("rj.imported_from_machine === homeRemoteSnaps.selfName", app)
 
 

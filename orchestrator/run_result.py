@@ -260,12 +260,12 @@ def plan_epic(lines: list[str], code: int | None, job_title: str = "") -> dict[s
 def planning_outcome(action: str, lines: list[str], code: int | None, job_title: str = "",
                      job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Plain-English summary for planning/re-planning runs (`answer`, `revise`, `approve`, `new_job`) that did not build code."""
-    if code or action not in ("answer", "revise", "approve", "new_job"):
+    if code or action not in ("answer", "revise", "add_task", "approve", "new_job"):
         return None
     is_plan_only = any("Skipping dispatch" in l for l in lines)
     if not is_plan_only:
         return None
-    is_update = action in ("answer", "revise") or any("Updating existing job" in l or "Updated job file" in l for l in lines)
+    is_update = action in ("answer", "revise", "add_task") or any("Updating existing job" in l or "Updated job file" in l for l in lines)
     plan = (job or {}).get("plan") if isinstance((job or {}).get("plan"), dict) else {}
     tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict) and str(t.get("title") or "").strip()]
     task_titles = [str(t["title"]).strip() for t in tasks]

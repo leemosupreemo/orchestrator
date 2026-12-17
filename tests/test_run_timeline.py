@@ -325,7 +325,6 @@ class PageTests(unittest.TestCase):
         # 2. Job detail Tasks / Steps list highlights the current task row and badge
         for snippet in (
             'class="item task-row${isCurrent ? " is-current" : ""}"${isCurrent ? \' aria-current="step"\' : ""}',
-            'task-current-badge',
         ):
             self.assertIn(snippet, app)
         for snippet in (

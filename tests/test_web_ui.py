@@ -7948,20 +7948,19 @@ class PlanTaskEditEndpointTests(ServerTestCase):
     def saved(self):
         return json.loads((self.root / ".orchestrator" / "jobs" / f"{self.JOB}.json").read_text())
 
-    def test_edit_add_move_and_remove_are_saved_on_the_job(self):
+    def test_edit_move_and_remove_are_saved_on_the_job(self):
         res, data = self.post({"op": "edit", "index": 1, "title": "Fix the seat bug", "likely_files": "src/seat.py"})
         self.assertEqual((res.status, data["tasks"][1]["title"]), (200, "Fix the seat bug"))
-        self.post({"op": "add", "title": "Write notes"})
         self.post({"op": "move", "index": 2, "direction": "up"})
-        self.assertEqual([t["title"] for t in self.saved()["plan"]["tasks"]], ["Repro", "Verify", "Fix the seat bug", "Write notes"])
-        _, data = self.post({"op": "remove", "index": 3})
-        self.assertEqual(len(data["tasks"]), 3)
+        self.assertEqual([t["title"] for t in self.saved()["plan"]["tasks"]], ["Repro", "Verify", "Fix the seat bug"])
+        _, data = self.post({"op": "remove", "index": 2})
+        self.assertEqual(len(data["tasks"]), 2)
         self.assertEqual(self.saved()["completed_task_indices"], [0])
 
     def test_finished_tasks_and_bad_input_are_rejected_without_changes(self):
         before = self.saved()
         for body in ({"op": "edit", "index": 0, "title": "x"}, {"op": "edit", "index": 1, "title": " "}, {"op": "remove", "index": 9},
-                     {"op": "move", "index": 1, "direction": "up"}, {"op": "add"}, {"op": "explode"}):
+                     {"op": "move", "index": 1, "direction": "up"}, {"op": "add", "title": "x"}, {"op": "explode"}):
             res, _ = self.post(body)
             self.assertEqual(res.status, 400, body)
         self.assertEqual(self.saved(), before)
@@ -7973,9 +7972,9 @@ class PlanTaskEditEndpointTests(ServerTestCase):
         self.assertIn("Pause it", data["error"])
 
     def test_requires_the_ui_header_and_a_real_job(self):
-        res, _ = self.request("POST", f"/api/jobs/{self.JOB}/plan-tasks", body={"op": "add", "title": "x"}, headers={"Content-Type": "application/json"})
+        res, _ = self.request("POST", f"/api/jobs/{self.JOB}/plan-tasks", body={"op": "remove", "index": 1}, headers={"Content-Type": "application/json"})
         self.assertIn(res.status, (400, 403))
-        res, _ = self.request("POST", "/api/jobs/nope/plan-tasks", body={"op": "add", "title": "x"}, headers=UI_HEADERS)
+        res, _ = self.request("POST", "/api/jobs/nope/plan-tasks", body={"op": "remove", "index": 1}, headers=UI_HEADERS)
         self.assertEqual(res.status, 404)
 
 
@@ -9411,7 +9410,7 @@ const unplacedPartsHtml = () => '';
 const partOfText = () => '';
 const outcomeButton = () => '';
 const checkpointRowHtml = () => '';
-const runRowStart = source.indexOf('function jobRunRow(');
+const runRowStart = source.indexOf('function jobRunTableRow(');
 eval(source.slice(source.indexOf('const RUN_STATUS ='), source.indexOf('\n}', runRowStart) + 2));
 const Markdown = { render: (t) => t };
 const runningMark = '';
@@ -9459,9 +9458,8 @@ eval(source.slice(source.indexOf('function planOverview('), pageEnd));
   const r2 = await pages.job(['f1']);
   assert.equal((r2.html.match(/class="item task-row/g) || []).length, 1, 'renders each task once');
   const tasksCard = r2.html.slice(r2.html.indexOf('id="tasks-section"'), r2.html.indexOf('id="results-section"'));
-  assert(tasksCard.includes('>1 run · View run history</summary>') && tasksCard.includes('#/runs/r2'), 'shows the expandable matched run');
-  assert(tasksCard.includes('Needs verification') && tasksCard.includes('Missing &lt;planned&gt; test'), 'renders task evidence safely');
-  assert(!tasksCard.includes('#/runs/r1'), 'omits unrelated runs');
+  assert(tasksCard.includes('data-task-history="task1"') && tasksCard.includes('>1 run</button>') && !tasksCard.includes('#/runs/'), 'a task counts its runs; Job history lists them');
+  assert(tasksCard.includes('1 of 1 complete') && tasksCard.includes('Complete</span>') && !tasksCard.includes('Current task'), 'says where each task stands');
   assert(r2.html.includes('data-iterating="1"'), 'marks stepper as iterating');
   assert(!r2.html.includes('job-iter-badge'), 'omits Iter badge from stepper');
   assert(r2.html.includes('>Document<'), 'keeps Document when feature/docs changed');
@@ -9522,7 +9520,7 @@ const unplacedPartsHtml = () => '';
 const partOfText = () => '';
 const outcomeButton = () => '';
 const checkpointRowHtml = () => '';
-const runRowStart = source.indexOf('function jobRunRow(');
+const runRowStart = source.indexOf('function jobRunTableRow(');
 eval(source.slice(source.indexOf('const RUN_STATUS ='), source.indexOf('\n}', runRowStart) + 2));
 const Markdown = { render: (t) => t };
 const runningMark = '';
@@ -9677,7 +9675,7 @@ eval(source.slice(start, end));
         self.assertEqual(overview("", {"plan": {}}), {"objective": "", "doneWhen": "", "more": 0})
 
     def test_creating_buttons_say_what_they_create_and_folds_are_not_links(self):
-        self.assertIn('data-task-op="add"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>', self.job_page)
+        self.assertIn('${act("add_task", { job: s.id })}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add task</button>', self.job_page)
         self.assertNotRegex(self.source, r'<summary class="[^"]*linklike')
 
     def test_add_existing_project_modal_is_tabbed_with_mobile_exit_controls(self):

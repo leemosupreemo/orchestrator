@@ -7214,6 +7214,16 @@ def build_answer(params: dict[str, Any], root: Path) -> list[str]:
                              "--answer", _text(params, "answer", required=True, limit=10_000))
 
 
+def build_add_task(params: dict[str, Any], root: Path) -> list[str]:
+    """Another step for a job (task_request). `anyway`: the person was told it looks like separate work and wants it here."""
+    from orchestrator import task_request
+    job_path = _job_path(params, root)
+    if read_json_file(Path(job_path)).get("status") in plan_edit.LOCKED_STATUSES:
+        raise UIError("This job is finished; its plan can't be changed. Make a related job for it.", HTTPStatus.CONFLICT)
+    argv = orchestrator_argv("script", "job_actions.py", "add-task", job_path, "--request", _text(params, "request", required=True, limit=task_request.MAX_REQUEST))
+    return argv + ["--anyway"] if params.get("anyway") is True else argv
+
+
 def build_revise(params: dict[str, Any], root: Path) -> list[str]:
     job_path = _job_path(params, root)
     argv = orchestrator_argv("script", "job_actions.py", "revise", job_path)
@@ -8945,6 +8955,7 @@ ACTIONS: dict[str, Action] = {
     "check_resource": Action("Check what's available", build_check_resource, fields=["job", "id", "ask"]),
     "approve": Action("Approve", lambda p, r: orchestrator_argv("script", "job_actions.py", "approve", _job_path(p, r)), fields=["job"]),
     "revise": Action("Revise plan", build_revise, fields=["job", "change", "where", "done_when"]),
+    "add_task": Action("Add task", build_add_task, fields=["job", "request"]),
     "refine": Action("Refine preview", build_refine, fields=["job", "feedback"]),
     "test_suite": Action("Run test suite", lambda p, r: orchestrator_argv("script", "job_actions.py", "run-suite", _name(p, "name")), fields=["name"]),
     "test_command": Action("Run test command", lambda p, r: orchestrator_argv("run-tests", "--", _name(p, "name")), fields=["name"]),
@@ -11754,14 +11765,14 @@ class UIHandler(BaseHTTPRequestHandler):
             if parts[1] in self.server.sessions.running_job_ids():
                 raise UIError("A worker is running this job. Pause it before changing its plan.", HTTPStatus.CONFLICT)
             body = self._body()
-            op = _choice(body, "op", ["edit", "add", "remove", "move"])
+            op = _choice(body, "op", ["edit", "remove", "move", "drop_request"])  # adding one revises the plan: the add_task action
 
             def edit_plan(job: dict[str, Any]) -> None:
                 try:
                     if op == "edit":
                         plan_edit.edit(job, body.get("index"), body)
-                    elif op == "add":
-                        plan_edit.add(job, body)
+                    elif op == "drop_request":
+                        job.pop("task_request", None)
                     elif op == "remove":
                         plan_edit.remove(job, body.get("index"))
                     else:

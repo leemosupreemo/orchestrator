@@ -9,6 +9,7 @@ implementation; the helpers below are shared with the console, not copies.
     job_actions.py answer  <job.json> --answer TEXT   # answer the planner's question
     job_actions.py approve <job.json>                 # accept suggestions / approve design / approve plan
     job_actions.py check-resource <job.json> --id ID [--ask need]  # look for something the job is missing (read-only)
+    job_actions.py add-task <job.json> --request TEXT [--anyway]  # revises the plan for another step; starts nothing
     job_actions.py revise  <job.json> --change TEXT [--where TEXT] [--done-when TEXT]
     job_actions.py tests   [--json]                   # test suites, test plans, last coverage
     job_actions.py run-suite <name>                   # run one discovered test suite
@@ -340,24 +341,27 @@ def confirm_prerequisite(path: Path, prereq_id: str = "") -> int:
     return _maybe_auto_schedule_yolo(path)
 
 
+def _read_only_llm(job: dict[str, Any]) -> Any:
+    """A function that asks the reviewer model the job may use, with the project kept read-only. RuntimeError when there is none."""
+    from llm import run_llm
+    from model_router import ModelRole, get_prioritized_models
+    allowed = job.get("allowed_models")
+    options = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed)
+    if not options:
+        raise RuntimeError("No AI model is available to look.")
+    return lambda prompt: run_llm(options[0], prompt, cwd=ROOT, timeout=600, allowed_models=allowed, role=ModelRole.REVIEWER,
+                                  job_type=job.get("type"), job_id=job.get("job_id"), protected_paths=[ROOT])[0]
+
+
 def check_resource(path: Path, rid: str, ask: str = "availability", llm: Any = None) -> int:
     """Have the AI look for something the job is missing, in its references and the project, with everything kept read-only."""
     from orchestrator import dependencies, private_files, resource_check
     from common import PROMPTS_DIR
-    from llm import extract_json_object, run_llm
-    from model_router import ModelRole, get_prioritized_models
+    from llm import extract_json_object
     job = read_json(path)
-    if llm is None:
-        allowed = job.get("allowed_models")
-        options = get_prioritized_models(role=ModelRole.REVIEWER, allowed_models=allowed)
-        if not options:
-            print("No AI model is available to look. Nothing was changed.")
-            return 1
-        llm = lambda prompt: run_llm(options[0], prompt, cwd=ROOT, timeout=600, allowed_models=allowed, role=ModelRole.REVIEWER,  # noqa: E731
-                                     job_type=job.get("type"), job_id=job.get("job_id"), protected_paths=[ROOT])[0]
     print("Looking for it in this job's references and the project…", flush=True)
     try:
-        answer = resource_check.run(job, rid, ask, (PROMPTS_DIR / "resource_check.md").read_text(encoding="utf-8"), llm, extract_json_object)
+        answer = resource_check.run(job, rid, ask, (PROMPTS_DIR / "resource_check.md").read_text(encoding="utf-8"), llm or _read_only_llm(job), extract_json_object)
     except (resource_check.CheckError, RuntimeError) as exc:  # unreadable twice, or no model answered
         print(f"{exc}\nNothing was changed.")
         return 1
@@ -467,9 +471,9 @@ def replan_from_review(path: Path) -> int:
 
 
 def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: Path | None = None,
-           record_user_scope: bool = True, confirmed_scope_ids: list[str] | None = None, corrective: bool = False) -> int:
+           record_user_scope: bool = True, confirmed_scope_ids: list[str] | None = None, corrective: bool = False, start: bool = True) -> int:
     """The console's Revise Plan (handle_tweak_revise) without the prompts. `corrective`: the change is Orchestrator's own
-    correction against review findings, so the approved spec is kept and only the plan is revised."""
+    correction against review findings, so the approved spec is kept and only the plan is revised. `start` False: not even a YOLO job goes on by itself."""
     job = read_json(path)
     if record_user_scope and confirmed_scope_ids and change.strip() and brief_file is None:
         from orchestrator import living_spec
@@ -497,7 +501,43 @@ def revise(path: Path, change: str, where: str, done_when: str, *, brief_file: P
         args.append("--stitch")
     print("Revising the plan with your feedback...\n")
     code = run_script("new_job.py", args)
-    return _maybe_auto_schedule_yolo(path) if code == 0 else code
+    return _maybe_auto_schedule_yolo(path) if code == 0 and start else code
+
+
+def add_task(path: Path, request: str, anyway: bool = False, llm: Any = None) -> int:
+    """Add a step to the job's plan by revising it, if it belongs to the job (task_request). Starts nothing. The request stays on the job
+    (`task_request`) until the plan has it or the person drops it, so it isn't lost when planning fails."""
+    from orchestrator import plan_edit, private_files, task_request
+    from llm import extract_json_object
+    job = read_json(path)
+    if job.get("status") in plan_edit.LOCKED_STATUSES:
+        print("This job is finished; its plan can't be changed. Make a related job for it.")
+        return 1
+    if not request or len(request) > task_request.MAX_REQUEST:
+        print(f"Say what else needs to be done, in under {task_request.MAX_REQUEST} characters.")
+        return 1
+
+    def note(why: str, fits: bool | None) -> None:
+        private_files.update_json(path, lambda current: current.update(task_request={"text": request, "why": why, "belongs": fits, "at": now_iso()}))
+
+    if not anyway:
+        print("Checking whether this step belongs to this job…", flush=True)
+        try:
+            fits, why = task_request.belongs(job, request, llm or _read_only_llm(job), extract_json_object)
+        except (task_request.RequestError, RuntimeError) as exc:  # unreadable twice, or no model answered
+            note("", None)
+            print(f"{exc}\nThe plan wasn't changed.")
+            return 1
+        if not fits:
+            note(why, False)
+            print(f"This looks like separate work. {why}\nThe plan wasn't changed: make a related job, or add it here anyway.")
+            return 0
+    note("", None)
+    code = revise(path, task_request.change(request), "", "", corrective=not anyway, start=False)
+    if code == 0:
+        private_files.update_json(path, lambda current: current.pop("task_request", None) and None)
+        print("The plan has the new step. Nothing was started.")
+    return code
 
 
 def replay_candidate(path: Path) -> int:
@@ -1022,6 +1062,10 @@ def main(argv: list[str] | None = None) -> int:
     revise_p.add_argument("--where", default="")
     revise_p.add_argument("--done-when", default="")
     revise_p.add_argument("--corrective", action="store_true")
+    step_p = sub.add_parser("add-task", help="Add a step to a job's plan, in your own words, without starting anything")
+    step_p.add_argument("job_file")
+    step_p.add_argument("--request", required=True)
+    step_p.add_argument("--anyway", action="store_true", help="Add it even if it looks like separate work")
     refine_p = sub.add_parser("refine", help="Refine a working preview from user experience feedback")
     refine_p.add_argument("job_file")
     refine_p.add_argument("--feedback", required=True)
@@ -1081,7 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 CONTROLLED_ACTIONS = {"merge", "approve", "complete", "fix-part", "replan-from-review", "quality-accept", "revise", "refine",
-                      "confirm-prerequisite", "answer", "check-resource"}
+                      "confirm-prerequisite", "answer", "check-resource", "add-task"}
 
 
 def _job_action(args: argparse.Namespace, path: Path) -> int:
@@ -1102,6 +1146,8 @@ def _job_action(args: argparse.Namespace, path: Path) -> int:
     if args.action == "revise":
         return revise(path, (args.change or "").strip(), args.where.strip(), args.done_when.strip(),
                       brief_file=args.brief_file, corrective=args.corrective)
+    if args.action == "add-task":
+        return add_task(path, args.request.strip(), args.anyway)
     if args.action == "refine":
         return refine(path, args.feedback.strip())
     if args.action == "confirm-prerequisite":
