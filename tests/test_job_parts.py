@@ -437,7 +437,7 @@ const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = {esc: (s) => String(s)};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('function jobItem(')), ctx);
+vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('// Job list sorting')), ctx);
 console.log(JSON.stringify(vm.runInContext(process.argv[2], Object.assign(ctx, {arg: JSON.parse(process.argv[3])}))));
 """
         out = subprocess.run(["node", "-e", script, str(app), expr, json.dumps(arg)], capture_output=True, text=True, check=True)

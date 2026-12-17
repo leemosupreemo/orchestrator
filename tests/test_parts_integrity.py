@@ -209,7 +209,7 @@ const fs = require('fs'), vm = require('vm');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = {esc: (s) => String(s)};
 vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('function jobItem(')), ctx);
+vm.runInContext(src.slice(src.indexOf('// A part of a larger job:'), src.indexOf('// Job list sorting')), ctx);
 console.log(JSON.stringify(vm.runInContext('partsSectionHtml(arg)', Object.assign(ctx, {arg: JSON.parse(process.argv[2])}))));
 """
         html = json.loads(subprocess.run(["node", "-e", script, str(app), json.dumps(out)], capture_output=True, text=True, check=True).stdout)

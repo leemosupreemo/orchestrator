@@ -239,10 +239,9 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("blocker", written[0])
         self.assertEqual(written[0]["last_blocker"]["auto_resumed_at"], 5.0)
 
-    def test_home_shows_blockers_and_resumes_cleared_jobs(self):
+    def test_home_resumes_cleared_jobs_and_a_lock_can_be_cleared(self):
         app = (ROOT / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn('api("blockers", { method: "POST", body: {} }).catch(() => api("blockers")', app)
-        self.assertIn("HomeStatus.render({git: homeGit, jobs: mergedJobs, archived: archivedJobs, runs: state.runs, blockers: homeBlockers?.blockers || []})", app)
         self.assertIn('api("blockers/clear-lock", { method: "POST", body: {} })', app)
 
     def test_disk_full_steps_report_needed_and_available_space(self):

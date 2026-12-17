@@ -4389,20 +4389,6 @@ function partsSectionHtml(parts, jobId = "") {
   </section>`;
 }
 
-function jobItem(j, { withAction = false } = {}) {
-  const { title: cleanTitle, task: taskSub } = splitJobTitle(j.title);
-  const bits = [taskSub, partOfText(j), jobKind(j), j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
-    j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "", ago(j.updated)].filter(Boolean);
-  const meta = withAction && j.state.reason ? [taskSub, j.state.reason, j.state.resources?.title].filter(Boolean).join(" · ") : bits.join(" · ");
-  const next = withAction && j.state.next && !j.active_run
-    ? `<button class="btn small ${["failed", "attention"].includes(j.state.tone) ? "primary" : ""}" ${act(j.state.next.action, { job: j.id, ...(j.state.next.params || {}) })}>${esc(j.state.next.label)}</button>` : "";
-  return `<div class="item${testsClass(j)}">
-    <a class="main-col" href="#/jobs/${encodeURIComponent(j.id)}"><div class="title">${esc(cleanTitle)}</div><div class="meta">${esc(meta)}</div></a>
-    <div class="side">${jobPill(j)}${next}</div></div>`;
-}
-
-
-
 // Job list sorting (tap Status / Last modified; tap again to reverse).
 const GROUP_ORDER = { needs_you: 0, working: 1, backlog: 2, done: 3 };
 let jobSort = { key: "status", dir: "asc" };
@@ -4433,55 +4419,32 @@ document.addEventListener("click", (e) => {
   route();
 });
 
-function jobTableRow(j, { hidden = false, number = null, note = "" } = {}) {
-  const { title: cleanTitle, task: taskSub } = splitJobTitle(j.title);
-  const parts = [
-    taskSub ? esc(taskSub) : "",
-    j.remote_machine ? `on ${esc(j.remote_machine.name)}${!j.remote_machine.online && j.synced_at ? ` (${j.remote_machine.known_presence === false ? "" : "offline, "}synced ${esc(ago(j.synced_at))})` : ""}` : "",
-    j.continued_on ? `continued on ${esc(j.continued_on)}` : "", // another computer took this job over (Continue here)
-    note ? `<span class="accent">${esc(note)}</span>` : (partOfText(j) && !j.in_group ? esc(partOfText(j)) : ""),
-    j.branch ? `<span class="mono">${esc(j.branch)}</span>` : "",
-    j.outcome ? `${j.outcome.done}/${j.outcome.required} parts` : "",
-    j.tasks_total ? `${j.tasks_done}/${j.tasks_total} tasks` : "",
-  ].filter(Boolean);
+// Where a job is, only when that holds it up or makes this copy of it old: its computer can't be reached.
+function awayNote(j) {
+  const m = j.remote_machine;
+  if (!m || m.online || j.state?.group === "done") return "";
+  return [m.known_presence === false ? `On ${m.name}` : `${m.name} is offline`, j.synced_at ? `synced ${ago(j.synced_at)}` : ""].filter(Boolean).join(" · ");
+}
 
-  const isAutoImprove = Boolean(j.is_orchestrator_improvement || j.tag === "improve_orchestrator");
-  if (j.submitted_for_inclusion) {
-    parts.push('<span class="accent">✓ Submitted for inclusion</span>');
-  }
-
-  // The status pill already says what the job needs; its longer reason is on the job page.
-  const metaHtml = parts.join(" · ");
-  const typeLabel = esc(jobKind(j));
-  const typeTag = isAutoImprove
+// A job in a list (Home, Auto-improve): title, status, when it last changed. Everything else about it is on its page
+// (docs/web-ui-conventions.md, Information depth).
+function jobTableRow(j, { hidden = false, note = "" } = {}) {
+  const typeTag = j.is_orchestrator_improvement || j.tag === "improve_orchestrator"
     ? `<span class="job-type-tag job-type-auto-improve" title="Orchestrator Improvement">🏆 Orchestrator</span>`
-    : `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${typeLabel}</span>`;
+    : `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${esc(jobKind(j))}</span>`;
   const rowHref = j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
     : `#/jobs/${encodeURIComponent(j.id)}`;
-
+  const meta = [note, awayNote(j)].filter(Boolean).join(" · ");
   return `
-    <a class="job-table-row${testsClass(j)}"${hidden ? " hidden" : ""} href="${rowHref}">
-      <div class="col-job${number != null ? " has-num" : ""}">
-        ${number != null ? `<span class="job-row-num" aria-hidden="true">${number}</span>` : ""}
-        <div class="col-job-main">
-          <div class="job-title-row">
-            <div class="job-title">${esc(cleanTitle)} ${jiraChip(j)}</div>
-            ${featureChip(j)}
-          </div>
-          <div class="job-mobile-info">
-            ${typeTag}
-            ${jobPill(j)}
-          </div>
-          ${metaHtml ? `<div class="job-meta">${metaHtml}</div>` : ""}
-        </div>
-      </div>
-      <div class="col-type">
-        ${typeTag}
-      </div>
-      <div class="col-status">
-        ${jobPill(j)}
-      </div>
+    <a class="job-table-row job-summary-row${testsClass(j)}"${hidden ? " hidden" : ""} href="${rowHref}">
+      <div class="col-job"><div class="col-job-main">
+        <div class="job-title">${esc(j.title)}</div>
+        <div class="job-mobile-info">${jobPill(j)}</div>
+        ${meta ? `<div class="job-meta">${esc(meta)}</div>` : ""}
+      </div></div>
+      <div class="col-type">${typeTag}</div>
+      <div class="col-status">${jobPill(j)}</div>
       <div class="col-date" title="${esc(new Date(j.updated * 1000).toLocaleString())}">
         <span class="date-relative">${esc(ago(j.updated))}</span>
       </div>
@@ -5699,29 +5662,33 @@ function homeGroupOpen(group, filter, saved) {
   if (saved && Object.prototype.hasOwnProperty.call(saved, group.root.id)) return Boolean(saved[group.root.id]);
   return group.attention > 0 || filter === "needs_you";
 }
+
+// How far a job with parts is: its required parts once some are done, else how many it has. Its own tasks are never mixed in.
+function partsNote(j, members = 0) {
+  const { done = 0, required = 0 } = j.outcome || {};
+  const n = required || members;
+  return required > 0 && done > 0 ? `${done} of ${required} parts complete` : n ? `${n} part${n === 1 ? "" : "s"}` : "";
+}
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
-function jobSwipeRow(j, { hidden = false, number = null, note = "" } = {}) {
-  if (j.active_run) return jobTableRow(j, { hidden, number, note });
+function jobSwipeRow(j, { hidden = false, note = "" } = {}) {
+  if (j.active_run) return jobTableRow(j, { hidden, note });
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    ${jobTableRow(j, { number, note })}
+    ${jobTableRow(j, { note })}
     <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" title="Archive${esc(where)} (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
   </div>`;
 }
 
 // One group on Home: the outcome's row with a toggle beside it (not inside its link), then its parts, indented by depth.
 // A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
-function homeGroupHtml(group, { open = false, hidden = false, number = null } = {}) {
+function homeGroupHtml(group, { open = false, hidden = false } = {}) {
   const { root, members, attention } = group;
-  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, number });
+  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, note: partsNote(root) });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const partsNote = root.outcome?.required > 0
-    ? `${root.outcome.done} of ${root.outcome.required} required parts complete`
-    : (members.length ? `${members.length} sub-job${members.length === 1 ? "" : "s"}` : "");
-  const note = [partsNote, attention ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");
+  const note = [partsNote(root, members.filter(({ depth }) => depth === 1).length), attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · ");  // its own status says so already when it needs you itself
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
   const archivedRow = (job) => `<a class="job-table-row job-row-archived" href="#/jobs/${encodeURIComponent(job.id)}"><div class="col-job"><div class="col-job-main">
       <div class="job-title">${job.number ? `Part ${job.number} · ` : ""}${esc(job.title)}</div><div class="job-meta">${job === root ? "Parent archived" : "Archived"}${job === root && note ? ` · ${esc(note)}` : ""}</div></div></div>
@@ -5742,10 +5709,10 @@ function homeGroupHtml(group, { open = false, hidden = false, number = null } = 
     ? `<a class="job-table-row job-group-standin" href="#/jobs/${encodeURIComponent(root.id)}"><div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(root.title)}</div><div class="job-meta">Its job isn't on this computer (archived, or not synced yet)</div></div></div>
         <div class="col-type"></div><div class="col-status"></div><div class="col-date"></div></a>`
-    : jobSwipeRow(root, { number, note });
+    : jobSwipeRow(root, { note });
   const memberRow = ({ job, depth }) => {
     const row = job.archived ? archivedRow(job)
-      : jobSwipeRow({ ...job, in_group: true, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title });
+      : jobSwipeRow({ ...job, title: job.part_of?.number ? `Part ${job.part_of.number} · ${job.title}` : job.title }, { note: partsNote(job) });
     return `<div class="job-group-part" style="--depth:${Math.min(depth, 4)}">${row}</div>`;
   };
   return `<div class="job-group${attention ? " has-attention" : ""}"${hidden ? " hidden" : ""} data-group="${esc(root.id)}">
@@ -6051,27 +6018,8 @@ async function yoloAll(input, jobs) {
     label.textContent = idle;
     input.disabled = false;
     input.removeAttribute("aria-busy");
-    const [freshJobs, freshRuns] = await Promise.all([api("jobs").catch(() => null), api("runs").catch(() => null), refreshState()]);
-    if (freshJobs?.jobs) state.jobs = freshJobs.jobs;
-    if (freshRuns?.runs) state.runs = freshRuns.runs;
-    const statusEl = $("#home-project-status");
-    if (statusEl && typeof HomeStatus !== "undefined") {
-      statusEl.outerHTML = HomeStatus.render({
-        git: state.git || null, jobs: state.jobs || [], archived: state.archived_jobs || [],
-        runs: state.runs || [], blockers: state.blockers || [],
-      });
-    }
-    const listEl = $("#job-list");
-    if (listEl && freshJobs?.jobs) {
-      const q = new URLSearchParams(location.hash.split("?")[1] || "");
-      const filter = q.get("filter") || "all";
-      const fn = HOME_FILTERS[filter]?.[1] || HOME_FILTERS.all[1];
-      const sorted = sortJobs(freshJobs.jobs, typeof homeSortKey === "function" ? homeSortKey() : "updated");
-      const active = sorted.filter((j) => !FINISHED_JOB_STATUSES.has(j.status) && !j.archived);
-      const groups = homeGroups(active.filter((j) => !isRunningNow(j) && fn(j)), sorted);
-      const saved = homeGroupsSaved();
-      listEl.innerHTML = groups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, filter, saved) })).join("");
-    }
+    await refreshState();
+    route();
   } catch (err) {
     toast(err.message, true);
     if (input.isConnected) { input.checked = !on; input.disabled = false; input.removeAttribute("aria-busy"); label.textContent = idle; }
@@ -6131,9 +6079,9 @@ pages.home = async (_, query) => {
     if (download && !finishProjectDownload(download)) return {stale:true};
     return setupPage(setupState);
   }
-  const [{ jobs }, waiting, product, archivedList, homeGit, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
+  const [{ jobs }, waiting, product, archivedList, homePreview, homeBlockers, syncHealth, ollamaRecs, unfinishedPlans] = await Promise.all([
     api("jobs"), api("inbox"), api("product").catch(() => null), api("jobs/archived").catch(() => null),
-    api("git").catch(() => ({})), api("preview").catch(() => null),
+    api("preview").catch(() => null),
     // POST also resumes the jobs whose blocker has cleared since; someone who can't start runs just reads the list
     api("blockers", { method: "POST", body: {} }).catch(() => api("blockers").catch(() => null)),
     api("sync-health").catch(() => null),
@@ -6312,10 +6260,20 @@ pages.home = async (_, query) => {
   const filter = HOME_FILTERS[requested] ? requested : "all";
   const jumpToFinished = requested === "done" || requested === "archived";
   const activeJobs = sortedJobs.filter((j) => !isFinished(j));
-  const filteredJobs = sortedJobs.filter((j) => !isRunningNow(j) && HOME_FILTERS[filter][1](j));
+  const listed = (fn) => sortedJobs.filter((j) => !isRunningNow(j) && fn(j));
+  const requestedState = (query && query.get("state")) || ""; // one status within the filter, from the Project status card
+  const onlyState = requestedState && listed(HOME_FILTERS[filter][1]).some((j) => j.state.label === requestedState) ? requestedState : "";
+  const filteredJobs = listed((j) => HOME_FILTERS[filter][1](j) && (!onlyState || j.state.label === onlyState));
   // Grouped by outcome (outcome-first A.3): a job with parts is one row group, its parts nested; counts are of groups.
   const groupPool = [...sortedJobs, ...archivedJobs];
   const filteredGroups = homeGroups(filteredJobs, groupPool);
+  const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows
+  const needsYouLabels = [...new Set(listed(HOME_FILTERS.needs_you[1]).map((j) => j.state.label))];
+  const statusCounts = {
+    attention: countOf(HOME_FILTERS.needs_you[1]),
+    states: needsYouLabels.map((label) => ({ label, count: countOf((j) => HOME_FILTERS.needs_you[1](j) && j.state.label === label) })),
+    running: runningRuns.length,
+  };
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
   const finishedJobs = sortedJobs.filter((j) => isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group
   const finishedGroups = homeGroups(finishedJobs, groupPool);
@@ -6325,7 +6283,7 @@ pages.home = async (_, query) => {
   const inProgress = sortedJobs.filter((j) => !j.remote_machine && HOME_FILTERS.working[1](j));
 
   const runningBanner = runningRuns.length
-    ? `<section class="card mb-16"><div class="card-h"><h2>Running now</h2><span class="count">${runningRuns.length}</span></div>
+    ? `<section class="card mb-16" id="home-running"><div class="card-h"><h2>Running now</h2><span class="count">${runningRuns.length}</span></div>
         <div class="list">${runningRuns.map((run) => liveRunCard(run, { showDetails: false, showDoing: false })).join("")}</div></section>`
     : "";
 
@@ -6371,7 +6329,7 @@ pages.home = async (_, query) => {
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
-      ${HomeStatus.render({git: homeGit, jobs: mergedJobs, archived: archivedJobs, runs: state.runs, blockers: homeBlockers?.blockers || []})}
+      ${HomeStatus.render(statusCounts)}
       <section class="card mb-16" id="home-server-card" hidden></section>
       ${!productComplete ? productCardHtml : ""}
 
@@ -6385,10 +6343,11 @@ pages.home = async (_, query) => {
           <div class="row home-jobs-filters">
             <div class="filters">
               ${Object.entries(HOME_FILTERS).map(([key, [label, fn]]) => {
-                const count = homeGroups(sortedJobs.filter((j) => !isRunningNow(j) && fn(j)), groupPool).length;  // outcomes, not rows
+                const count = countOf(fn);
                 if (key === "backlog" && !count && filter !== "backlog") return ""; // waiting epics only get a filter once there are some
                 return `<a class="btn small ${key === filter ? 'on' : ''}" href="#/?filter=${key}">${label} (${count})</a>`;
               }).join("")}
+              ${onlyState ? `<a class="btn small on" href="#/?filter=${filter}" aria-label="Stop showing only ${esc(onlyState)}">${esc(onlyState)} <span aria-hidden="true">✕</span></a>` : ""}
             </div>
           </div>
         </div>
@@ -6401,7 +6360,7 @@ pages.home = async (_, query) => {
               <button type="button" class="col-date sort-head" data-sort="updated" aria-label="Sort by last modified"><span class="date-header-long">Last modified</span><span class="date-header-short">Date</span>${sortArrow("updated")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, filter, savedGroups) })).join("")}
+              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups) })).join("")}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
@@ -6411,7 +6370,7 @@ pages.home = async (_, query) => {
       ${finishedGroups.length ? `<section class="card mb-16" id="home-finished">
         <div class="card-h"><h2>Completed <span class="count">${finishedGroups.length}</span></h2></div>
         <div class="job-table"><div class="job-table-body" id="finished-list">
-          ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
+          ${finishedGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, "done", savedGroups) })).join("")}</div>
           ${finishedGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="finished-list">Show all ${finishedGroups.length}</button></div>` : ""}</div>
       </section>` : ""}
       ${archivedJobs.length ? `<section class="card" id="home-archived-section">
@@ -6428,7 +6387,7 @@ pages.home = async (_, query) => {
               : `<button type="button" class="btn small" data-restore-job="${esc(j.id)}">Restore</button>`;
             const remoteMeta = j.remote_machine_name ? ` · on ${esc(j.remote_machine_name)}` : "";
             return `<div class="item"><div class="main-col">${titleHtml}
-              <div class="meta"><span class="mono">${esc(j.job_id)}</span> · ${statusHtml}${remoteMeta}</div></div>
+              <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div>
               <div class="side">${actionHtml}</div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
@@ -6454,9 +6413,9 @@ pages.home = async (_, query) => {
         }
       }
       if (jumpToFinished) ((requested === "archived" && $("#home-archived-section")) || $("#home-finished") || $("#home-archived-section"))?.scrollIntoView({ block: "start" });
-      // "2 jobs need you" on the Project status card: down to the job list, filtered to them. The marker is dropped from the
+      // A count on the Project status card: down to the job list, filtered to those jobs. The marker is dropped from the
       // address once used, so Home refreshing itself doesn't scroll again (and tapping it again still works).
-      const flashAttentionJobs = () => {
+      const flashListedJobs = () => {
         requestAnimationFrame(() => {
           $("#home-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
           const rows = [...view.querySelectorAll("#job-list > *:not([hidden])")];
@@ -6469,24 +6428,29 @@ pages.home = async (_, query) => {
         });
       };
       if (query?.get("jump") === "jobs") {
-        flashAttentionJobs();
+        flashListedJobs();
         const kept = new URLSearchParams(query);
         kept.delete("jump");
         history.replaceState(null, "", `#/${kept.toString() ? `?${kept}` : ""}`);
       }
       // Tapped on Home itself: filter in place and glide down, instead of a hash change that reloads the whole page first.
-      $("#home-project-status a.pill.attention")?.addEventListener("click", async (e) => {
+      $("#home-project-status")?.addEventListener("click", async (e) => {
+        const link = e.target.closest("a[data-status-link]");
+        if (!link) return;
         e.preventDefault();
-        if (filter === "needs_you") return flashAttentionJobs();
+        if (link.dataset.statusLink === "running") return $("#home-running")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        const wanted = new URLSearchParams(link.getAttribute("href").split("?")[1]);
+        wanted.delete("jump");
+        if (filter === wanted.get("filter") && onlyState === (wanted.get("state") || "")) return flashListedJobs();
         const token = routeToken;
-        history.replaceState(null, "", "#/?filter=needs_you");
-        current.query = new URLSearchParams("filter=needs_you");
+        history.replaceState(null, "", `#/?${wanted}`);
+        current.query = wanted;
         try {
           const result = await pages.home(current.args, current.query);
           if (token !== routeToken || current.page !== "home" || result?.stale) return;
           apply(result);
         } catch { /* the next refresh redraws it */ }
-        flashAttentionJobs();
+        flashListedJobs();
       });
       $("#home-ollama-browse")?.addEventListener("click", () => openOllamaModelsModal());
       $("#home-ollama-dismiss")?.addEventListener("click", () => {
@@ -8512,7 +8476,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
         ...(s.state.next?.params ? { retry_params: s.state.next.params } : {}),
       })}>Sign in to ${esc(signIn.name)}</button>`
     : "";
-  const nextBtnClass = signInAction ? "btn small" : "btn small primary";
+  const clearLockAction = !activeRun && !asRemote && s.state.blocker_kind === "git_lock"
+    ? `<button type="button" class="btn small primary" data-clear-git-lock>Clear lock</button>` : "";
+  const nextBtnClass = signInAction || clearLockAction ? "btn small" : "btn small primary";
   // Another job building the same files right now: merging this one would race it, so Merge waits (overlapAdviceHtml says why).
   const overlapHold = next?.action === "merge" ? (data.overlaps || []).find((o) => o.running) : null;
   const diskErrorText = [s.state.reason, job.last_error, runRel?.unreported?.headline].filter(Boolean).join(" ");
@@ -8537,7 +8503,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       : `<button class="btn small danger" data-stop="${esc(activeRun.id)}" title="Stops the worker. Resume continues from the next task.">Stop</button>`}`
     : s.archived && s.status !== "completed" && state.you?.role !== "member"
       ? `<button type="button" class="btn small primary" data-restore-job="${esc(s.id)}">Restore</button>`
-    : `${signInAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
+    : `${signInAction}${clearLockAction}${diskBlocked ? `<button type="button" class="btn small primary" data-disk-space data-job="${esc(id)}">Free up space</button>` : ""}${showNextAction ? `<button class="${nextBtnClass}" ${act(next.action, { job: s.id, ...(next.params || {}) })}${overlapHold ? ` disabled data-why="Wait for ${esc(overlapHold.title)} to finish building first."` : ""}>${esc(next.label)}</button>` : ""}${viewStoppedRunAction}${showNextAction && job.task_growth && data.undoable_task === job.task_growth.task
       ? `<button class="btn small" data-undo-task="${job.task_growth.task}" title="Reverts what that task changed. Then revise the plan to make it smaller.">Undo task ${job.task_growth.task + 1}</button>` : ""}`;
 
   const envSetup = !s.archived && data.environment_setup && data.environment_setup.ready === false ? data.environment_setup : null;
@@ -9157,6 +9123,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       : s.part_of ? `<span>${esc(partOfText(s).replace(/ of .*$/, ""))} of <a href="#/jobs/${encodeURIComponent(s.part_of.id)}">${esc(s.part_of.title)}</a></span>` : "",
     ...(data.related || []).filter((r) => r.direction === "out").map((r) => `<span>${esc(r.relation)} ${r.found ? `<a href="#/jobs/${encodeURIComponent(r.id)}">${esc(r.title)}</a>` : esc(r.title)}</span>`),
     featureChip(s, featureName),
+    jiraChip(s),
     ...(data.context?.ticket || []).map((t) => t.url
       ? `<a class="ticket-chip" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(`${t.source}: ${t.title}`)}">${esc(t.ref || t.title)} ↗</a>`
       : `<span class="ticket-chip" title="${esc(t.source)}">${esc(t.ref || t.title)}</span>`),
@@ -11096,7 +11063,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   const clearLock = e.target.closest("[data-clear-git-lock]");
-  if (clearLock) { // Home's Blocked card: remove a leftover git lock nothing has open, then resume the jobs it held up
+  if (clearLock) { // a blocked job's page: remove a leftover git lock nothing has open, then resume the jobs it held up
     clearLock.disabled = true;
     api("blockers/clear-lock", { method: "POST", body: {} })
       .then((res) => { toast(res.resumed?.length ? `Lock cleared. Resumed ${plural(res.resumed.length, "job")}.` : "Lock cleared."); return route(); })
@@ -21840,38 +21807,11 @@ pages["auto-improve"] = async (_, query) => {
               <div class="col-date"><span class="date-header-long">Last modified</span><span class="date-header-short">Date</span></div>
             </div>
             <div class="job-table-body">
-              ${improvementJobs.map((j) => {
-                const submitted = Boolean(j.submitted_for_inclusion);
-                return `
-                  <div class="job-table-row">
-                    <div class="col-job">
-                      <a class="job-title" href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>
-                      <div class="job-meta">
-                        <span class="mono">${esc(j.job_id || j.id)}</span>
-                        ${j.branch ? ` · <span class="mono">${esc(j.branch)}</span>` : ""}
-                        ${submitted ? ` · <span class="accent">✓ Submitted</span>` : ""}
-                      </div>
-                    </div>
-                    <div class="col-type">
-                      <span class="job-type-tag job-type-auto-improve">🏆 Orchestrator</span>
-                    </div>
-                    <div class="col-status">
-                      ${jobPill(j)}
-                    </div>
-                    <div class="col-date">
-                      <span class="date-relative">${esc(ago(j.updated))}</span>
-                    </div>
-                    <div class="row gap-8 align-center push-right">
-                      <a class="btn small ghost" href="#/jobs/${encodeURIComponent(j.id)}">Open</a>
-                      ${submitted ? `
-                        <button type="button" class="btn small ghost" data-why="Already submitted." disabled>Submitted</button>
-                      ` : `
-                        <button type="button" class="btn small prize-btn" data-submit-job="${esc(j.id)}" data-job-title="${esc(j.title)}" data-job-branch="${esc(j.branch || '')}">Submit for prize 🏆</button>
-                      `}
-                    </div>
-                  </div>
-                `;
-              }).join("")}
+              ${improvementJobs.map((j) => `<div class="job-with-action">${jobTableRow(j)}
+                ${j.submitted_for_inclusion
+                  ? `<button type="button" class="btn small ghost" data-why="Already submitted." disabled>Submitted</button>`
+                  : `<button type="button" class="btn small prize-btn" data-submit-job="${esc(j.id)}" data-job-title="${esc(j.title)}" data-job-branch="${esc(j.branch || '')}">Submit for prize 🏆</button>`}
+              </div>`).join("")}
             </div>
           </div>
         ` : `

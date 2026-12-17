@@ -459,7 +459,7 @@ assert.equal(p.taskActivity({state:'waiting'},'executing'),'input');
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['testsClass', 'splitJobTitle', 'jobTableRow', 'liveRunCard', 'elapsed', 'runPill']) {
+for (const name of ['testsClass', 'partsNote', 'awayNote', 'jobTableRow', 'liveRunCard', 'elapsed', 'runPill']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -485,11 +485,22 @@ const run = {id: 'r1', job: 'job-1', running: true, started: 875, title: 'Build'
   progress: {label: 'Implementing changes', task: 'Add <login>', step: 2, total: 10}};
 globalThis.state = {runs: [run]};
 const job = {id: 'job-1', title: 'Sign-in', updated: 999, kind: 'Feature', active_run: true};
-const row = jobTableRow(job, {number: 2});
+const row = jobTableRow({...job, branch: 'feature/x', tasks_total: 4, tasks_done: 1, feature: 'f', feature_name: 'Accounts', part_of: {id: 'p', title: 'Parent'}});
 assert.doesNotMatch(row, /job-tests/);
-assert.match(row, /class="col-job has-num"/);
-assert.match(row, /<span class="job-row-num" aria-hidden="true">2<\/span>/);
-assert.match(jobTableRow({...job, kind: 'Tests'}), /class="job-table-row job-tests"/);
+assert.doesNotMatch(row, /job-row-num|job-meta|feature\/x|1\/4|Accounts|Parent/); // title, status and when: the rest is on the job page
+assert.match(jobTableRow({...job, kind: 'Tests'}), /class="job-table-row job-summary-row job-tests"/);
+assert.match(jobTableRow({...job, title: 'Fix it (Task 2: wind)'}), /Fix it \(Task 2: wind\)/); // the actual title
+// parts only, never mixed with tasks
+assert.equal(partsNote({outcome: {done: 2, required: 5}, tasks_done: 1, tasks_total: 9}), '2 of 5 parts complete');
+assert.equal(partsNote({outcome: {done: 0, required: 2}}), '2 parts');
+assert.equal(partsNote({}, 1), '1 part');
+assert.equal(partsNote({tasks_done: 1, tasks_total: 9}), '');
+// its computer is named only when it can't be reached and the job isn't finished
+const on = (m, group = 'needs_you') => jobTableRow({...job, state: {group}, synced_at: 5, remote_machine: {id: 'm', name: 'Mac mini', ...m}});
+assert.doesNotMatch(on({online: true}), /Mac mini/);
+assert.match(on({online: false}), /Mac mini is offline · synced just now/);
+assert.match(on({online: false, known_presence: false}), /On Mac mini · synced/);
+assert.doesNotMatch(on({online: false}, 'done'), /Mac mini/);
 assert.doesNotMatch(row, /run-status|Step 2 of 10|Click for details/);
 assert.match(row, /href="#\/jobs\/job-1"/);
 const card = liveRunCard(run);

@@ -383,22 +383,13 @@ const startupHtml = jobStartBlockers([
   ],
   manual_items: [],
 }});
-const homeHtml = globalThis.HomeStatus.render({{
-  git: {{}}, jobs: [], runs: [],
-  blockers: [{{
-    kind: "tool", key: "dotnet", title: ".NET SDK isn't installed", cleared: false,
-    tool: {{ id: "dotnet", name: ".NET SDK", installable: true }},
-    jobs: [{{ id: "j1", title: "Camelot Hills" }}],
-  }}],
-}});
-console.log(JSON.stringify({{ startupHtml, homeHtml }}));
+console.log(JSON.stringify({{ startupHtml }}));
 """
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         # Exactly ONE setup button in startupHtml (no per-tool button spam!)
         self.assertEqual(out["startupHtml"].count("data-setup-env="), 1)
         self.assertEqual(out["startupHtml"].count("data-install-tool="), 0)
         self.assertIn("Set up environment…", out["startupHtml"])
-        self.assertIn("Install .NET SDK…", out["homeHtml"])
 
     def test_docker_install_run_status_deduplicates_headline_and_stretches_banner(self):
         # 1. Backend summarizer strips duplicated 'Docker is running.' prefix and omits redundant auto-start sub-bullet

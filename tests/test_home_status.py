@@ -205,117 +205,44 @@ class HomeStatusRenderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    NOW = 1_800_000_000  # a fixed "now" (seconds) so "2h ago" is predictable
-
-    def job(self, id, title, status, hours_ago, label=None, group="needs_you"):
-        return {'id': id, 'title': title, 'status': status, 'updated': self.NOW - hours_ago * 3600,
-                'state': {'group': group, 'label': label or status}}
-
-    def test_only_the_last_commit_and_job_runs_one_line_each(self):
-        html = self.render({'git': {'last_commit': 'abc123 Fix score (Ann, 4 hours ago)', 'last_commit_at': '2026-11-10T15:42:00-05:00'},
-                            'jobs': [self.job('j1', 'Add controls', 'failed', 2, 'Failed'),
-                                     self.job('j2', 'Add score', 'review-needed', 5, 'Ready to merge'),
-                                     self.job('j3', 'Not started', 'planned', 1, 'Planned')],
-                            'runs': [], 'now': self.NOW})
-        self.assertIn('<strong>Last commit</strong><span><span title="abc123 by Ann">Fix score</span> <span class="muted">· Nov 10', html)
-        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j1">Add controls</a> <span class="muted">· Failed · 2h ago</span>', html)
-        self.assertNotIn('Last success', html)
-        self.assertNotIn('Not started', html)  # a planned job hasn't run
-        for gone in ('About', 'Suggestions', 'home-suggestion', 'Changes', 'uncommitted'):
+    def test_one_job_is_said_once_with_its_status_and_links_to_the_filtered_list(self):
+        html = self.render({'attention': 1, 'states': [{'label': 'Unity license required', 'count': 1}], 'running': 0})
+        self.assertIn('href="#/?filter=needs_you&amp;jump=jobs">1 job needs attention</a>', html)
+        self.assertEqual(html.count('Unity license required'), 1)
+        for gone in ('Blocked', 'Last commit', 'Last job run', 'running'):
             self.assertNotIn(gone, html)
 
-    def test_the_success_line_is_left_out_when_the_last_run_succeeded(self):
-        html = self.render({'jobs': [self.job('j2', 'Add score', 'completed', 1, 'Completed', 'done')], 'now': self.NOW})
-        self.assertIn('Last job run', html)
-        self.assertNotIn('Last success', html)
+    def test_different_statuses_are_counted_and_each_links_to_its_own_jobs(self):
+        html = self.render({'attention': 3, 'running': 2, 'states': [{'label': 'Needs review', 'count': 2}, {'label': 'Unity license required', 'count': 1}]})
+        self.assertIn('3 jobs need attention', html)
+        self.assertIn('href="#/?filter=needs_you&amp;state=Needs+review&amp;jump=jobs">2 · Needs review</a>', html)
+        self.assertIn('state=Unity+license+required&amp;jump=jobs">1 · Unity license required</a>', html)
+        self.assertIn('data-status-link="running" href="#/">2 running</a>', html)
 
-    def test_empty_project_says_so_and_invents_nothing(self):
-        html = self.render({'jobs': [], 'runs': []})
-        self.assertIn('No commits yet', html)
-        self.assertIn('No jobs have run yet', html)
-        self.assertNotIn('Last success', html)
+    def test_nothing_needing_attention_is_one_quiet_line(self):
+        html = self.render({})
+        self.assertIn('No jobs need attention', html)
+        self.assertNotIn('has-attention', html)
+        self.assertNotIn('card-b', html)
+        self.assertIn('1 running', self.render({'running': 1}))
 
-    def test_the_pill_says_what_needs_you_and_links_to_it(self):
-        html = self.render({'jobs': [self.job('j1', 'A', 'planned', 1, 'Pending approval')], 'runs': []})
-        self.assertIn('<a class="pill attention" href="#/?filter=needs_you&amp;jump=jobs" title="Show them">1 job needs you</a>', html)
-        app = (STATIC / "app.js").read_text()
-        self.assertIn('if (query?.get("jump") === "jobs") {', app)  # Home scrolls down to the job list
-        self.assertIn('$("#home-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" })', app)
+    def test_statuses_are_escaped(self):
+        html = self.render({'attention': 1, 'states': [{'label': '<img src=x>', 'count': 1}]})
+        self.assertNotIn('<img', html)
 
-    def test_commit_and_job_text_are_escaped(self):
-        html = self.render({'git': {'last_commit': '<img src=x onerror=bad()>'},
-                            'jobs': [self.job('j1', '<script>bad()</script>', 'failed', 1)]})
-        self.assertNotIn('<script>', html)
-        self.assertNotIn('<img ', html)
-        self.assertIn('&lt;', html)
+    def test_what_left_the_card_is_where_it_is_acted_on(self):
+        app = (STATIC / 'app.js').read_text()
+        job_page = app[app.index('pages.job = async'):]
+        self.assertIn('s.state.blocker_kind === "git_lock"', job_page)   # Clear lock, once only on Home
+        self.assertIn('data-clear-git-lock>Clear lock</button>', job_page)
+        self.assertIn('jiraChip(s),', job_page)
+        self.assertIn('<span>Last commit</span>', app)                   # the Git page
 
-    def test_blockers_render_succinctly_inside_project_status_card(self):
-        html = self.render({
-            'jobs': [], 'runs': [],
-            'blockers': [{
-                'kind': 'sign_in', 'provider': 'claude', 'name': 'Claude',
-                'title': 'Claude sign-in expired',
-                'detail': "Jobs can't use Claude until you sign in again.",
-                'jobs': [{'id': 'j1', 'title': 'Grass wind'}],
-            }],
-        })
-        self.assertIn('class="home-status-blocked"', html)
-        self.assertIn('Claude sign-in expired', html)
-        self.assertIn('Grass wind', html)
-        self.assertIn('Sign in to Claude', html)
-        self.assertNotIn('waiting jobs then resume', html)
-        app = (STATIC / "app.js").read_text()
-        self.assertNotIn('id="home-blockers"', app)
-
-    def test_archived_completed_job_shows_as_last_job_run_when_no_active_jobs_remain(self):
-        html = self.render({
-            'jobs': [],
-            'archived': [
-                {'id': '20261126-slice', 'title': 'Deferred slice', 'status': 'archived', 'has_run': False, 'outcome': 'Not started', 'updated': self.NOW - 60},
-                {'id': '20261127-200548-feature-20', 'title': 'Denser grass', 'status': 'completed', 'has_run': True, 'outcome': 'Completed', 'updated': self.NOW - 3 * 3600},
-                {'id': '20261120-feature-18_task_1', 'title': 'Scratch task', 'status': 'completed', 'updated': self.NOW - 60},
-                {'id': '20261127-corrupt', 'title': 'Corrupt', 'status': 'completed', 'corrupt': True, 'updated': self.NOW - 30},
-            ],
-            'runs': [],
-            'now': self.NOW,
-        })
-        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/20261127-200548-feature-20">Denser grass</a> <span class="muted">· Completed · 3h ago</span></span>', html)
-        self.assertNotIn('No jobs have run yet', html)
-        self.assertNotIn('Last success', html)
-        self.assertNotIn('Deferred slice', html)
-        self.assertNotIn('Scratch task', html)
-        self.assertNotIn('Corrupt', html)
-
-    def test_archived_completed_job_is_not_shown_as_last_success_behind_failed_active_job(self):
-        html = self.render({
-            'jobs': [self.job('j-fail', 'Wind tuning', 'failed', 1, 'Failed')],
-            'archived': [{'id': 'j-arch', 'title': 'Denser grass', 'status': 'completed', 'updated': self.NOW - 4 * 3600}],
-            'runs': [],
-            'now': self.NOW,
-        })
-        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-fail">Wind tuning</a> <span class="muted">· Failed · 1h ago</span></span>', html)
-        self.assertNotIn('Last success', html)
-
-    def test_last_job_run_goes_by_when_work_happened_not_when_the_file_changed(self):
-        html = self.render({
-            'jobs': [{**self.job('j-restored', 'Grounding checks', 'completed', 1, 'Completed', 'done'),
-                      'worked': self.NOW - 30 * 3600}],
-            'archived': [{'id': 'j-arch', 'title': 'Denser grass', 'status': 'completed', 'updated': self.NOW - 4 * 3600}],
-            'runs': [],
-            'now': self.NOW,
-        })
-        self.assertIn('<strong>Last job run</strong><span><a href="#/jobs/j-arch">Denser grass</a> <span class="muted">· Completed · 4h ago</span></span>', html)
-
-    def test_run_history_fallback_shows_when_no_job_record_has_run_status(self):
-        html = self.render({
-            'jobs': [self.job('j-plan', 'Vegetation check', 'planned', 2, 'Planned')],
-            'archived': [],
-            'runs': [{'id': 'run-7', 'action': 'resume', 'job': 'j-plan', 'job_title': 'Vegetation check',
-                      'running': False, 'stopped': False, 'exit_code': 1, 'ended': self.NOW - 1800}],
-            'now': self.NOW,
-        })
-        self.assertIn('<strong>Last job run</strong><span><a href="#/runs/run-7">Vegetation check</a> <span class="muted">· Failed · 30m ago</span></span>', html)
-        self.assertNotIn('No jobs have run yet', html)
+    def test_turning_yolo_on_for_every_job_redraws_home_through_its_own_code(self):
+        app = (STATIC / 'app.js').read_text()
+        yolo = app[app.index('async function yoloAll('):app.index('pages.home = async')]
+        self.assertIn('await refreshState();\n    route();', yolo)
+        self.assertNotIn('HOME_FILTERS', yolo)                           # not in scope here: the switch flipped back with an error
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
@@ -345,15 +272,15 @@ vm.runInContext(source.slice(start,end),context);
         page = json.loads(result.stdout)
         self.assertLess(page['html'].index('id="home-project-status"'), page['html'].index('id="product-strip"'))
         self.assertNotIn('uncommitted', page['sub'])
-        self.assertIn('No jobs have run yet', page['html'])
+        self.assertIn('No jobs need attention', page['html'])
         self.assertNotIn('href="#/new?', page['html'])  # no suggestions any more
 
-    def test_home_passes_archived_jobs_to_project_status_card(self):
+    def test_home_lists_archived_jobs(self):
         script = r"""
 const fs=require('fs'),vm=require('vm');
 const dir=process.argv[1];require(dir+'/html.js');require(dir+'/home-status.js');
 const source=fs.readFileSync(dir+'/app.js','utf8');
-const context={HomeStatus,URLSearchParams,esc:Html.escape,projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
+const context={HomeStatus,URLSearchParams,esc:Html.escape,ago:()=>'1h ago',projectDownloads:{pending:()=>null},setupState:{complete:true},loadSetup:async()=>{},getBackendUrl:()=>'',
  state:{project:{root:'/sample',name:'DAoC',branch:'main',branches:[],machine_count:1,model_count:1},runs:[],you:{role:'owner'}},pages:{},
  api:async path=>{
    if(path==='jobs')return {jobs:[]};
@@ -380,7 +307,6 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Denser grass in Camelot Hills', html)
         self.assertIn('href="#/jobs/feature-20"', html)
         self.assertIn('Reopen', html)
-        self.assertNotIn('No jobs have run yet', html)
 
     def test_home_shares_job_status_and_state_across_computers_without_account_active(self):
         script = r"""
@@ -418,7 +344,7 @@ let start=source.indexOf('function statusLine('),end=source.indexOf('\n}\n',star
 vm.runInContext(source.slice(start,end),context);
 start=source.indexOf('pages.home = async');end=source.indexOf('function jobHeaderActions(',start);
 vm.runInContext(source.slice(start,end),context);
-(async()=>{const page=await context.pages.home([],new URLSearchParams());console.log(JSON.stringify({html:page.html,movedCalls}));})().catch(e=>{console.error(e);process.exit(1)});
+(async()=>{const page=await context.pages.home([],new URLSearchParams());const one=await context.pages.home([],new URLSearchParams('filter=needs_you&state=Needs+review')),gone=await context.pages.home([],new URLSearchParams('filter=needs_you&state=Fixed+since'));console.log(JSON.stringify({html:page.html,movedCalls:movedCalls.slice(0,1),one:one.html,gone:gone.html}));})().catch(e=>{console.error(e);process.exit(1)});
 """
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -436,7 +362,12 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Denser grass', html)
         self.assertIn('Old stopped experiment', html)
         self.assertIn('on Mac', html)
-        self.assertIn('1 job needs you', html)
+        self.assertIn('1 job needs attention', html)
+        # A count on the card opens just those jobs, and says so; a status no job has any more shows the whole filter instead of nothing
+        self.assertIn('aria-label="Stop showing only Needs review"', payload['one'])
+        self.assertIn('data-id="local-stale"', payload['one'])
+        self.assertNotIn('Stop showing only', payload['gone'])
+        self.assertIn('data-id="local-stale"', payload['gone'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')

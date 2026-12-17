@@ -673,7 +673,7 @@ class CrossMachineJobsTests(unittest.TestCase):
 
     def test_ui_merges_remote_jobs_and_provides_handoff_page(self):
         app = APP.read_text(encoding="utf-8")
-        for bit in ('pages["remote-job"] = async', 'api("jobs/import-remote"', '#/remote-job/', 'on ${esc(j.remote_machine.name)}',
+        for bit in ('pages["remote-job"] = async', 'api("jobs/import-remote"', '#/remote-job/', '`${m.name} is offline`',
                     'if (parts[0] === "remote-job" && parts[1] && parts[2]) return { page: "remote-job", args: [parts[1], parts[2]], nav: "home", query };'):
             self.assertIn(bit, app)
 
@@ -1098,7 +1098,7 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
     def test_job_hero_keeps_problem_succinct_with_single_primary_action(self):
         app = APP.read_text(encoding="utf-8")
         self.assertIn("Details (${problem.lines.length})", app)
-        self.assertIn('const nextBtnClass = signInAction ? "btn small" : "btn small primary";', app)
+        self.assertIn('const nextBtnClass = signInAction || clearLockAction ? "btn small" : "btn small primary";', app)
 
     def test_analytics_page_includes_performance_metrics_subsection(self):
         app = APP.read_text(encoding="utf-8")

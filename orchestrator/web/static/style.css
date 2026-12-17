@@ -1894,7 +1894,7 @@ dialog h2 {
 }
 .job-table-header {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 120px 140px 160px;
+  grid-template-columns: minmax(220px, 1fr) 120px 180px 140px;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--container-pad-x);
@@ -1912,7 +1912,7 @@ dialog h2 {
 }
 .job-table-row {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 120px 140px 160px;
+  grid-template-columns: minmax(220px, 1fr) 120px 180px 140px;
   align-items: center;
   gap: var(--space-4);
   padding: var(--container-pad-y) var(--container-pad-x);
@@ -1935,6 +1935,11 @@ dialog h2 {
   overflow: hidden;
   touch-action: pan-y;
 }
+/* a job row with one action beside its link */
+.job-with-action { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--container-pad-x); border-bottom: 1px solid var(--divider); }
+.job-with-action:last-child { border-bottom: 0; }
+.job-with-action > .job-table-row { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
+.job-with-action > .btn { flex-shrink: 0; }
 .job-swipe-wrap[hidden] {
   display: none;
 }
@@ -2200,6 +2205,9 @@ dialog h2 {
     flex-wrap: wrap;
     margin-top: var(--space-1);
   }
+  /* a job's status and its parts share one line under the title */
+  .job-summary-row .col-job-main { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+  .job-summary-row .job-title { flex: 0 0 100%; }
   .job-table-row .job-title-row {
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
@@ -4098,7 +4106,7 @@ body[data-page="product"] .topbar-actions .btn:hover {
   .account-bar { margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-4); }
   .home-new-job-btn { top: var(--space-5); right: var(--space-5); }
   .search-btn kbd { display: none; }
-  .job-table-row, .job-table-header { grid-template-columns: minmax(180px, 1fr) 100px 130px 110px; gap: var(--space-3); }
+  .job-table-row, .job-table-header { grid-template-columns: minmax(180px, 1fr) 100px 170px 110px; gap: var(--space-3); }
 }
 
 /* UX review: screenshot strips and findings */
@@ -5719,17 +5727,13 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 /* Under the analytics stats: the provider's region and status, lined up with the stats above. */
 .analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }
 
-/* Home: a brief, source-backed project overview with suggestions that open a draft job. */
-.home-project-status { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--panel)); overflow: hidden; }
+/* Home: how many jobs need attention; coloured only when some do. */
+.home-project-status.has-attention { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--panel)); overflow: hidden; }
 .home-project-status .card-h { flex-wrap: wrap; gap: var(--space-2); }
-.home-status-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.home-status-facts > li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-3); font-size: var(--type-secondary); }
-.home-status-facts > li > span { min-width: 0; overflow-wrap: anywhere; }
-.home-status-facts strong { color: var(--text); font-weight: var(--weight-bold); }
-.home-status-blockers { display: flex; flex-direction: column; gap: var(--space-1-5); }
-.home-status-blocker { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.home-status-blocked > strong { color: var(--warn); }
-@media (max-width: 680px) { .home-status-facts > li { grid-template-columns: 1fr; gap: var(--space-1); } }
+.home-project-status:not(.has-attention) .card-h { border-bottom: 0; }
+.home-status-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--type-secondary); }
+.home-status-count { font-size: var(--type-body); font-weight: var(--weight-bold); color: var(--text); }
+.home-status-why { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--type-secondary); color: var(--muted); }
 
 /* Ask AI: the chat button opposite the branch picker on Home, and the conversation it opens.
    The same round, raised look as the setup-health button, so both read as something to tap. */

@@ -74,8 +74,8 @@ class HomeGroupTests(unittest.TestCase):
         self.assertEqual(got, [True, False, False, True])                        # attention opens it; the person's choice wins
 
     def test_the_group_row_says_progress_and_attention_and_its_toggle_is_outside_the_link(self):
-        html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: false, number: 1 });")
-        self.assertIn("[MP|1 of 4 required parts complete · 1 needs you]", html)
+        html = self.run_js("return homeGroupHtml(homeGroups([mp], all)[0], { open: false });")
+        self.assertIn("[MP|1 of 4 parts complete · 1 needs you]", html)
         head = html[html.index('class="job-group-head"'):html.index('class="job-group-parts"')]
         self.assertLess(head.index("<button"), head.index("<a "))                 # a button beside the link, not in it
         self.assertIn('aria-expanded="false"', head)
@@ -86,7 +86,7 @@ class HomeGroupTests(unittest.TestCase):
         self.assertIn('style="--depth:2"', html)                                  # p2a, nested under p2
 
     def test_a_standalone_job_is_just_its_row(self):
-        html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0], { number: 3 });")
+        html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);")
         self.assertEqual(html, '<a class="job-table-row" href="#/jobs/solo">[SOLO|]</a>')
 
 
@@ -95,7 +95,7 @@ class HomeGroupWiringTests(unittest.TestCase):
         js = APP.read_text()
         home = js[js.index("pages.home = async"):js.index("function jobHeaderActions")]
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)
-        self.assertIn("homeGroups(sortedJobs.filter((j) => !isRunningNow(j) && fn(j)), groupPool).length;  // outcomes, not rows", home)
+        self.assertIn("const countOf = (fn) => homeGroups(listed(fn), groupPool).length;  // outcomes, not rows", home)
         self.assertIn("isFinished(j) && !inActiveGroup.has(j.id));  // a finished part shows in its job's group", home)
         self.assertIn('list.querySelectorAll("[hidden]:not(.job-group-parts)")', js)   # Show all doesn't open collapsed groups
 

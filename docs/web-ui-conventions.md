@@ -263,11 +263,28 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
 ## Home
 
 - One list of jobs. A job that needs you is a job in an earlier status: it sorts first and its status says what it needs ("Approve plan"). The whole row is one link to the job, where the next step is the primary action; rows carry no buttons. There is no second "waiting" list; "Needs you" is a filter.
+- **Information depth.** Home is for monitoring and navigation, the job page for managing work, the run page for inspecting execution. Each shows more than the one before instead of repeating it:
+
+  | Information | Home | Job page | Run page |
+  |---|---|---|---|
+  | Title, current status | yes | yes | yes |
+  | Last modified | yes | yes | no |
+  | Parts progress | summary | detailed | no |
+  | Blocker | its status | explanation | the failure |
+  | Recovery action | no | yes | when it applies |
+  | Tasks | no | yes | yes |
+  | Computer | only when it's offline | yes | yes |
+  | Git branch | no | details | details |
+  | AI models | no | settings | yes |
+  | Build and test results | no | summary | detailed |
+  | Timeline, terminal output | no | no | yes |
+
+- A job in a list is drawn by `jobTableRow`: title, status, last modified, plus parts progress for a job with parts (`partsNote`; never mixed with its tasks). No row number, branch, task count or feature. The type is a sortable column on desktop and isn't shown on phones. Say "parts", not "sub-jobs".
 - Actions belong to the page for what they act on (Tests: run, build, coverage; Delivery: send a build; Device logs: pull; Readiness: environment checks and the setup checklist). Home has no menu of them.
 - The sidebar leads with what people open most (Home, Activity, Product), then Build & ship (Tests, Delivery, Git, Device logs) and Review (Check-up, UX review, Analytics, Docs). Settings is one entry: Configuration, whose "Set up" group holds Readiness, Connections and Projects. "Finish setup" sits at the top of the sidebar only until the required setup is done. The phone tab bar is Home, Product, New job, Activity, Tests.
 - One home per setting. Check-up is about the product; Readiness is about whether jobs can run here (setup checklist, build tools, tool and health checks); Slack alerts are on Connections; Orchestrator's guides are in Docs; archived jobs are a filter on Home; the test case library is under Tests (`#/tests/cases`). The terminal console's Configuration menu uses the same groups and names (checked by `MenuParityTests`).
 - A route that moves keeps its old address working: add it to `routes.js`, which sends old links to the new place with their query.
-- Things that are not jobs go where they belong: blockers fold concisely into the top **Project status** card, and the **Product** card moves to the bottom of the Home stack collapsed once all sections are completed. Home stays focused on the active project without cross-project waiting lines.
+- Things that are not jobs go where they belong: the top **Project status** card only counts (jobs needing attention by status, runs in progress), each count linking to those jobs; it never names a job, the last run or the last commit, and never calls the whole project blocked; a blocker's fix is on the job page; the **Product** card moves to the bottom of the Home stack collapsed once all sections are completed. Home stays focused on the active project without cross-project waiting lines.
 
 ## Sign-in
 

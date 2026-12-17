@@ -331,7 +331,7 @@ class JobTitleSplitTests(unittest.TestCase):
     def test_split_job_title_moves_task_suffix_to_subtitle(self):
         import json as _json, subprocess as _sp
         source = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        fn = source[source.index("function splitJobTitle"):source.index("function jobItem")]
+        fn = source[source.index("function splitJobTitle"):source.index("// Job list sorting")]
         script = fn + """
 console.log(JSON.stringify([
   splitJobTitle("[World Vegetation] Fuller, more varied ground cover in Camelot Hills (Task 1: Capture the baseline and tune the Camelot Hills flora profile)"),

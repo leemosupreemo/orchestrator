@@ -2862,7 +2862,7 @@ process.stdout.write(JSON.stringify({
         filters = home[home.index("const HOME_FILTERS"):home.index("const requested")]
         self.assertNotIn("stale", filters.lower())  # the job filters never hide older jobs; suggestions have their own cache freshness
         self.assertIn("const filteredGroups = homeGroups(filteredJobs, groupPool);", home)   # every job is in a group; groups are paged, not hidden
-        self.assertIn("filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, number: n + 1,", home)
+        self.assertIn("filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN,", home)
         css = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "style.css").read_text()
         self.assertIn(".job-table-body > .job-table-row:last-child", css)
 
@@ -5809,7 +5809,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('needs_you: ["Needs you"', home)  # a filter, not a separate section
         self.assertIn('all: ["All"', home)
         row = self.js[self.js.index("function jobTableRow"):self.js.index("function elapsed")]
-        self.assertIn('<a class="job-table-row${testsClass(j)}"', row)  # the whole row is one link
+        self.assertIn('<a class="job-table-row job-summary-row${testsClass(j)}"', row)  # the whole row is one link
         self.assertNotIn("row-hover-hint", row)
         self.assertNotIn("runStatus(", row)  # a running job's progress lives in Running now, not in the list
         self.assertNotIn("<button", row)  # no button on the row: the next step is on the job page
@@ -8660,7 +8660,6 @@ class FeatureEndpointTests(ServerTestCase):
         self.assertEqual(detail["summary"]["feature"], "lobby")
         self.assertEqual(detail["summary"]["feature_name"], "Lobby")
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn("featureChip(j)", app)
         self.assertIn("featureChip(s, featureName)", app)
 
     def test_assigning_to_an_unknown_feature_fails_and_unassign_works(self):
@@ -9385,6 +9384,7 @@ const attrJSON = (v) => JSON.stringify(v);
 const act = (a) => `data-action="${a}"`;
 const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
+const jiraChip = () => '';
 const jobHeaderActions = () => '';
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
@@ -9495,6 +9495,7 @@ const SIDE_RUNS = new Set(['preview']);
 const act = (a) => `data-action="${a}"`;
 const matchMedia = () => ({ matches: false });
 const featureChip = () => '';
+const jiraChip = () => '';
 const jobHeaderActions = () => '';
 const jobSettingsHtml = () => '';
 const jobReferencesHtml = () => '';
