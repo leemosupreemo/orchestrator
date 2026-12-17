@@ -5735,6 +5735,9 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-status-job:hover { text-decoration: underline; }
 .home-status-reason { font-size: var(--type-secondary); color: var(--muted); margin-top: 2px; }
 .home-status-action { flex: none; }
+.run-prereq-list { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) 0; }
+.run-prereq-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); }
+.run-prereq-main { min-width: 0; flex: 1 1 auto; }
 .cq-finding { border-bottom: 1px solid var(--divider); }
 .cq-finding:last-child { border-bottom: 0; }
 .cq-finding-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--container-pad-x); }

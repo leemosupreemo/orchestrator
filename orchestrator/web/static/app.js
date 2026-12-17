@@ -20373,8 +20373,24 @@ function runStatus(r, vc = null, jobData = null) {
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
     const said = runSays(r, outcome, recovery, effectiveJobData);
     const rawReqs = st.missing_requirements || st.requirements || st.blockers || effectiveJobData?.job?.missing_requirements || [];
-    const reqs = Array.isArray(rawReqs) ? rawReqs.map((x) => (typeof x === "string" ? x : x?.label || x?.title || x?.name || "")).filter(Boolean) : [];
-    const reqBody = reqs.length ? `<ul class="run-missing-reqs">${reqs.map((req) => `<li>${esc(req)}</li>`).join("")}</ul>` : "";
+    const prereqs = Array.isArray(effectiveJobData?.prerequisites) ? effectiveJobData.prerequisites : [];
+    const resources = Array.isArray(effectiveJobData?.required_resources) ? effectiveJobData.required_resources : [];
+    const reqItems = prereqs.length
+      ? prereqs.map((p) => {
+          const res = resources.find((x) => x.id === p.id);
+          const name = p.name || res?.name || p.id;
+          const reason = p.reason || res?.why || (/license|environment|unity/i.test(name) ? "Required to build on this computer." : "Required for this job.");
+          return { name, reason, actLabel: res ? "Locate files ›" : "Resolve ›", href: target ? `#/jobs/${encodeURIComponent(target)}` : "" };
+        })
+      : (Array.isArray(rawReqs) ? rawReqs.map((x) => ({
+          name: typeof x === "string" ? x : x?.label || x?.title || x?.name || "",
+          reason: typeof x === "object" ? (x?.reason || "") : "",
+          actLabel: "Resolve ›",
+          href: target ? `#/jobs/${encodeURIComponent(target)}` : "",
+        })).filter((x) => x.name) : []);
+    const reqBody = reqItems.length
+      ? `<div class="run-prereq-list">${reqItems.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
+      : "";
     const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     return runCardHtml({
       tone: isHistoricalStaleRun || outcome.historical ? "" : (said.tone || "attention"), icon: progressView?.renderHero("paused") || "",
@@ -20465,8 +20481,8 @@ function runStatus(r, vc = null, jobData = null) {
     : recovery.kind === "next" ? { action: recovery.action, label: recovery.label, params: { ...recovery.params, recovery_of: r.id } }
     : null;
   const historicalNote = done && runNext && !["standalone", "next"].includes(recovery.kind) ? recovery : null;
-  const status = r.running ? (progressView?.labelFor(activity) || (r.waiting ? "Waiting for you" : "Running")) : failed ? (outcome?.pill || "Failed") : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : "Completed";
-  const tone = stopping || r.waiting || caveat || flagged || partial || (r.running && activity && !progressView.animated(activity)) ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : "done";
+  const status = r.running ? (progressView?.labelFor(activity) || (r.waiting ? "Waiting for you" : "Running")) : failed ? (outcome?.pill || "Failed") : done && r.action === "update_local" ? "Restarting UI" : partial ? "Interrupted" : doneNext ? "Needs your next step" : planReviewWaiting ? "Needs review" : flagged ? "Blocked" : caveat ? "Completed with notes" : (outcome?.pill || "Completed");
+  const tone = stopping || r.waiting || caveat || flagged || partial || (r.running && activity && !progressView.animated(activity)) ? "attention" : r.running || (done && r.action === "update_local") ? "working" : failed ? (outcome ? outcome.tone : "failed") : (outcome ? outcome.tone : "done");
   const numbered = !planReviewWaiting && ((Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total) || (done && r.action === "coverage"));
   const workCompleted = done && !partial && !flagged && !doneNext && !planReviewWaiting;
   const currentStep = workCompleted && numbered ? (p.total || 5) : (p.step || 1);
@@ -20623,9 +20639,29 @@ function runStatus(r, vc = null, jobData = null) {
     : r.result?.partial && !guidance ? { title: "Run interrupted", sentence: headerText }
     : { title: guidance?.title || headerText, sentence: guidance ? (guidance.title === "Execution error" && found?.headline) || guidance.detail : "" };
   const showsFound = foundBlock && (settled || recovery.kind === "standalone");
+  const jobSt = job?.state || job?.summary?.state || {};
+  const jobPrereqs = !r.running && ["next", "none"].includes(recovery.kind) && Array.isArray(job?.prerequisites) ? job.prerequisites : [];
+  const jobRes = Array.isArray(job?.required_resources) ? job.required_resources : [];
+  const jobRawReqs = !r.running && ["next", "none"].includes(recovery.kind) ? (jobSt.missing_requirements || jobSt.requirements || jobSt.blockers || job?.job?.missing_requirements || []) : [];
+  const reqItems = jobPrereqs.length
+    ? jobPrereqs.map((p) => {
+        const res = jobRes.find((x) => x.id === p.id);
+        const name = p.name || res?.name || p.id;
+        const reason = p.reason || res?.why || (/license|environment|unity/i.test(name) ? "Required to build on this computer." : "Required for this job.");
+        return { name, reason, actLabel: res ? "Locate files ›" : "Resolve ›", href: jobTarget ? `#/jobs/${encodeURIComponent(jobTarget)}` : "" };
+      })
+    : (Array.isArray(jobRawReqs) ? jobRawReqs.map((x) => ({
+        name: typeof x === "string" ? x : x?.label || x?.title || x?.name || "",
+        reason: typeof x === "object" ? (x?.reason || "") : "",
+        actLabel: "Resolve ›",
+        href: jobTarget ? `#/jobs/${encodeURIComponent(jobTarget)}` : "",
+      })).filter((x) => x.name) : []);
+  const reqBody = reqItems.length
+    ? `<div class="run-prereq-list">${reqItems.map((item) => `<div class="run-prereq-row"><div class="run-prereq-main"><strong>${esc(item.name)}</strong>${item.reason ? `<div class="muted t-secondary">${esc(item.reason)}</div>` : ""}</div>${item.href ? `<a class="btn small ghost" href="${esc(item.href)}">${esc(item.actLabel)}</a>` : ""}</div>`).join("")}</div>`
+    : "";
   return runCardHtml({
     tone, icon: progressView?.renderHero(activity) || "", step: stepText, pill: r.running ? status : "", live: liveProgress,
-    ...said, body: `${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
+    ...said, body: `${reqBody}${showsFound ? foundBlock : ""}${caveat ? `<p class="run-status-caveat"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg> ${esc(caveat)}</p>` : ""}${r.running && diskAtLimit() ? `<dl class="run-status-details">${runDiskSpaceHtml(r)}</dl>` : ""}`,
     actions, meta: runMeta(r, workActive),
     details: [
       `<dl class="run-status-details">${summaryItem}${expVerItem}${specStageItem}${fbImpactItem}${gateStateItem}${suiteItem}${modelsItem}${skippedItem}${stateItem}${resultItem}${r.running && diskAtLimit() ? "" : runDiskSpaceHtml(r)}</dl>`,
@@ -20699,21 +20735,24 @@ function runSays(r, outcome, recovery, jobData) {
   const machines = r.progress?.machines || [];
   const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
   const rawReqs = current ? (now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || []) : [];
-  const reqs = Array.isArray(rawReqs) ? rawReqs.map((x) => (typeof x === "string" ? x : x?.label || x?.title || x?.name || "")).filter(Boolean) : [];
+  const prereqs = current && Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
+  const reqCount = prereqs.length || (Array.isArray(rawReqs) ? rawReqs.length : 0);
   const counted = !fromJob && /\btests? failed$/i.test(outcome.detail);  // "2 tests failed" says all that "Tests failed" does
-  const title = counted ? outcome.detail : fromJob && !pausedHere ? now.label : outcome.heading;
-  const rawSentence = counted ? "" : reqs.length ? "" : named(fromJob ? now.reason : outcome.detail);
+  const title = counted ? outcome.detail
+    : current && reqCount > 0 ? `Blocked · ${reqCount} requirement${reqCount === 1 ? "" : "s"} missing`
+    : fromJob && !pausedHere ? now.label : outcome.heading;
+  const rawSentence = counted ? "" : reqCount > 0 ? "" : named(fromJob ? now.reason : outcome.detail);
   const sentence = sanitize(rawSentence);
   const historicalNote = blocked && outcome.detail && !sameState(outcome.heading, title) ? sanitize(outcome.detail) : "";
   const told = `${sentence}\n${outcome.technical}`.toLowerCase();
   const more = current && !fromJob && !blocked && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? sanitize(now.reason) : "";
-  const next = blocked && !reqs.length ? named(now.steps?.[0] || "") : "";
+  const next = blocked && !reqCount ? named(now.steps?.[0] || "") : "";
   const kept = r.result?.partial || ["ai_modified_files", "ai_untracked_files", "completed_task_indices"].some((k) => job[k]?.length) || Object.keys(job.task_commits || {}).length;
   return {
     title, sentence, next, more, historicalNote,
     saved: kept && current && !/\b(?:saved|kept|preserved)\b/i.test(`${sentence} ${next} ${more}`) ? "Your changes are saved." : "",
     now: current ? "" : jobNow(outcome, title),
-    ...(blocked && { tone: "attention" }),  // something to set up, not work that went wrong
+    ...((blocked || reqCount > 0) && { tone: "attention" }),  // something to set up, not work that went wrong
   };
 }
 
@@ -20788,7 +20827,35 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   } else if (r.result?.partial) {
     what = { heading: "Run interrupted", detail: "The run stopped before the job finished. The work done so far is saved.", pill: "Interrupted", tone: "attention" };
   } else {
-    what = { heading: "Run completed", detail: headline || "The run finished without errors.", pill: "Completed", tone: "done" };
+    const prereqs = Array.isArray(jobData?.prerequisites) ? jobData.prerequisites : [];
+    const openReqs = (jobData?.required_resources || []).filter((x) => x.state === "missing" || x.state === "not_found");
+    if (recovery.kind === "unknown" && r.action === "new_job" && r.result_job && !r.job) {
+      what = { heading: "Job created", detail: headline || "", pill: "Job created", tone: "done" };
+    } else if (recovery.kind === "unknown") {
+      what = { heading: "Checking job status", detail: "Verifying the job's current state and requirements.", pill: "Checking", tone: "" };
+    } else if (["next", "none"].includes(recovery.kind) && (prereqs.length || openReqs.length || state.blocker_kind)) {
+      const n = prereqs.length || openReqs.length;
+      what = {
+        heading: n ? `Blocked · ${n} requirement${n === 1 ? "" : "s"} missing` : (state.label || "Blocked"),
+        detail: state.reason || "",
+        pill: "Blocked",
+        tone: "attention",
+      };
+    } else if (["next", "none"].includes(recovery.kind) && state.label === "Paused by you" && state.paused_by_user) {
+      what = { heading: "Paused by you", detail: state.reason || "", pill: "Paused by you", tone: "attention" };
+    } else if (["next", "none"].includes(recovery.kind) && state.group === "needs_you") {
+      if (/verif|check|test/i.test(state.label || "")) {
+        what = { heading: state.label || "Verification incomplete", detail: state.reason || "", pill: "Verification incomplete", tone: "attention" };
+      } else if (decision || /review|plan|design|approv|decision/i.test(state.label || "")) {
+        what = { heading: state.label || "Awaiting approval", detail: headline || state.reason || "", pill: "Awaiting approval", tone: "attention" };
+      } else {
+        what = { heading: state.label || "Needs attention", detail: state.reason || "", pill: "Needs attention", tone: "attention" };
+      }
+    } else if (recovery.kind === "standalone" || recovery.kind === "completed" || state.group === "done" || jobData?.job?.status === "completed") {
+      what = { heading: "Run completed", detail: headline || "The run finished without errors.", pill: "Completed", tone: "done" };
+    } else {
+      what = { heading: state.label || "Run finished", detail: headline || state.reason || "Check job status for next steps.", pill: state.label || "Finished", tone: "" };
+    }
   }
   const ended = what.tone !== "done";
   const job = {

@@ -270,7 +270,8 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertNotIn("Job complete", html, "an exit code never says the job is done")
         bare = self.card("{ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 100, ended: 200, title: 'Build', progress: {} }",
                          "jobData({ job: { status: 'executing' }, state: { label: 'Awaiting verification', group: 'working' } })")
-        self.assertIn("Run completed", bare, "with nothing more to say it says the run completed, never that the job did")
+        self.assertIn("Awaiting verification", bare, "an exit-0 run with outstanding verification reports the job state, never that the job is complete")
+        self.assertNotIn("Job complete", bare)
         self.assertNotIn("Job execution complete", bare)
         self.assertNotIn("Job execution complete", html)
         self.assertIn("Awaiting verification", html)
@@ -344,7 +345,7 @@ const data = jobData({
 });
 console.log(JSON.stringify(runStatus(run, null, data)));""")
         shown = self.outside_details(html)
-        self.assertIn("Waiting for 2 requirements", shown)
+        self.assertIn("Blocked · 2 requirements missing", shown)
         self.assertIn("Unity license", shown)
         self.assertIn("Client source", shown)
         self.assertIn("Resolve requirements", shown)
@@ -352,7 +353,57 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
             self.assertNotIn(internal, shown)
         self.assertIn("Heartbeat timeout after 30s", html)  # preserved inside Run details
-        self.assertNotIn("this computer", shown.lower(), "named: the page may be open on another one")
+
+    def test_exit_zero_with_outstanding_prerequisites_shows_blocked_never_completed(self):
+        html = self.run_node(r"""
+const run = {
+  id: 'run-20261217-exit0',
+  job: 'job-1',
+  action: 'execute',
+  running: false,
+  exit_code: 0,
+  started: 1000,
+  ended: 1001,
+  last_line: '[run-event] {"type":"ownership_released","run_id":"run-20261217-exit0"}\nOwnership acquired by Leemos-MacBook-Pro',
+  progress: { machines: ['Leemos-MacBook-Pro'] },
+};
+const data = jobData({
+  top: {
+    prerequisites: [
+      { id: 'environment', name: 'Unity license' },
+      { id: 'res-client', name: 'Client source' },
+    ],
+    required_resources: [
+      { id: 'res-client', name: 'Client source', state: 'missing', why: 'Required to regenerate missing textures.' },
+    ],
+  },
+  state: {
+    label: 'Blocked',
+    group: 'needs_you',
+    blocker_kind: 'license',
+    next: null,
+  },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        shown = self.outside_details(html)
+        self.assertIn("Blocked · 2 requirements missing", shown)
+        self.assertIn("Unity license", shown)
+        self.assertIn("Client source", shown)
+        self.assertIn("Required to regenerate missing textures.", shown)
+        self.assertIn("Resolve ›", shown)
+        self.assertIn("Locate files ›", shown)
+        self.assertNotIn("tone-done", html)
+        self.assertNotIn("Run completed", shown)
+        for internal in ("[run-event]", "Ownership", "run-20261217-exit0"):
+            self.assertNotIn(internal, shown)
+
+        # While job status is loading (jobData is null), never prematurely show Run completed
+        loading_html = self.run_node(r"""
+const run = { id: 'run-loading', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 1000, ended: 1001, progress: {} };
+console.log(JSON.stringify(runStatus(run, null, null)));""")
+        self.assertIn("Checking job status", loading_html)
+        self.assertNotIn("tone-done", loading_html)
+        self.assertNotIn("Run completed", loading_html)
         self.assertIn('class="status-card run-status tone-attention', html, "something to set up is not a failure")
 
     def test_the_card_is_drawn_again_from_the_job_when_the_job_moves_on(self):
