@@ -1532,10 +1532,10 @@ def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
 
 
 def find_linked_jobs(root: Path, provider: str, ref: str) -> list[dict[str, str]]:
-    """Return open jobs in `root` already linked to `(provider, ref)` to help prevent duplicate jobs."""
+    """Return open jobs in `root` already linked to `(provider, ref)` using canonical reference identity."""
     pid = str(provider or "").strip().lower()
-    target_ref = str(ref or "").strip()
-    if not pid or not target_ref or not jobs_dir(root).is_dir():
+    target_canon = integrations.canonical_ref(pid, str(ref or "").strip()).lower()
+    if not pid or not target_canon or not jobs_dir(root).is_dir():
         return []
     matches: list[dict[str, str]] = []
     for p in sorted(jobs_dir(root).glob("*.json")):
@@ -1546,8 +1546,10 @@ def find_linked_jobs(root: Path, provider: str, ref: str) -> list[dict[str, str]
         if any(
             isinstance(l, dict)
             and str(l.get("provider") or "").lower() == pid
-            and (str(l.get("ref") or "").strip().lower() == target_ref.lower()
-                 or target_ref.lower() in str(l.get("url") or "").lower())
+            and (
+                integrations.canonical_ref(pid, str(l.get("ref") or "")).lower() == target_canon
+                or (l.get("url") and integrations.canonical_ref(pid, str(l.get("url") or "")).lower() == target_canon)
+            )
             for l in links
         ):
             matches.append({"id": p.stem, "title": str(j.get("title") or p.stem), "status": str(j.get("status") or "planned")})
@@ -12805,16 +12807,24 @@ class UIHandler(BaseHTTPRequestHandler):
             try:
                 contexts = integrations.build_context([{"provider": pid, "ref": ref}], saved)
                 ctx = contexts[0]
+                import base64
+                image_data_url = (
+                    f"data:image/png;base64,{base64.b64encode(ctx.image).decode('ascii')}"
+                    if getattr(ctx, "image", None) else ""
+                )
+                canon = integrations.canonical_ref(pid, ref)
                 self._json({
                     "ok": True,
                     "provider": pid,
-                    "ref": ctx.item.ref,
+                    "ref": ref,  # preserve original retrievable ref/URL (e.g. Figma URL)
+                    "canonical_ref": canon,
                     "status": "ready",
                     "title": ctx.item.title,
                     "detail": ctx.item.detail,
-                    "url": ctx.item.url,
+                    "url": ctx.item.url or (ref if ref.startswith("http") else ""),
                     "markdown": ctx.markdown[:2000],
-                    "existing_jobs": find_linked_jobs(root, pid, ctx.item.ref),
+                    "image_data_url": image_data_url,
+                    "existing_jobs": find_linked_jobs(root, pid, canon),
                 })
             except integrations.RejectedCredentials as exc:
                 self._json({"ok": False, "provider": pid, "ref": ref, "status": "access_needed", "error": str(exc)})

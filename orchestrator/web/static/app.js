@@ -2984,7 +2984,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
       const machine = machines.find((m) => m.id === button.dataset.id);
       if (machine) enterMachine(machine);
     } else if (action === "remove") {
-      if (!await formDialog(`Remove ${button.dataset.name}?`, `<p>It leaves your account. To reconnect, choose Connect this Mac in Orchestrator on that computer. Command-line users can run <code>orchestrator connect</code>.</p>`, "Remove", { danger: true })) return;
+      if (!await formDialog(`Remove ${button.dataset.name}?`, `<p>It leaves your account. To reconnect, choose Connect this Mac in Orchestrator on that computer. Command-line users can run <button type="button" class="cmd-copy mono" data-copy-cmd="orchestrator connect" title="Copy command"><span>orchestrator connect</span><svg class="icon icon-xs" aria-hidden="true"><use href="#i-copy"/></svg></button>.</p>`, "Remove", { danger: true })) return;
       button.disabled = true;
       try {
         await cpApi("machines/remove", { method: "POST", body: { machine_id: button.dataset.id } });
@@ -10512,7 +10512,7 @@ pages.new = async (_, query) => {
       const seq = ++suggestSeq;
       const text = $("#nj-request-box")?.value || "";
       let out = null;
-      if (text.trim().length >= 8) {
+      if (text.trim().length >= 8 || /\b[A-Z]{2,10}-\d+\b|https?:\/\//.test(text)) {
         try { out = await api("new-job/suggest", { method: "POST", body: { text, shortcut: st.type, shown: shown(), product_defined: !undefinedProduct } }); }
         catch { return; }  // an older server: no suggestions
       }
@@ -10793,20 +10793,31 @@ pages.new = async (_, query) => {
         const refs = Array.isArray(st.suggest?.recognized_refs) ? st.suggest.recognized_refs : [];
         if (!refs.length) { box.innerHTML = ""; return; }
         box.innerHTML = refs.map((r, idx) => {
-          const dupHtml = r.existing_jobs?.length
-            ? `<div class="muted t-secondary">Already linked to: ${r.existing_jobs.map((j) => `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`).join(", ")}</div>`
+          const prev = r._preview;
+          const dupList = prev?.existing_jobs || r.existing_jobs || [];
+          const dupHtml = dupList.length
+            ? `<div class="muted t-secondary">Already linked to: ${dupList.map((j) => `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`).join(", ")}</div>`
             : "";
           const noteHtml = r.note ? `<div class="muted t-secondary">${esc(r.note)}</div>` : "";
           const canImport = r.connected && r.health !== "reconnect" && r.provider !== "new_relic";
+          const alreadyAttached = st.attachments.some((u) => u.source === "app" && u.link?.provider === r.provider && ((u.link?.canonical_ref || u.link?.ref) === (r.canonical_ref || r.ref)));
           const actionBtn = canImport
-            ? `<button type="button" class="btn small primary" data-rec-preview="${idx}">Preview &amp; attach</button>`
-            : `<a class="btn small primary" href="#/connections">${r.health === "reconnect" ? `Reconnect ${esc(r.provider_name)}` : `Connect ${esc(r.provider_name)}`}</a>`;
+            ? (prev
+                ? `<button type="button" class="btn small primary" data-rec-attach="${idx}"${alreadyAttached ? " disabled" : ""}>${alreadyAttached ? "Attached" : "Attach"}</button>`
+                : `<button type="button" class="btn small primary" data-rec-preview="${idx}">Preview</button>`)
+            : `<button type="button" class="btn small primary" data-rec-connect="${esc(r.provider)}">${r.health === "reconnect" ? `Reconnect ${esc(r.provider_name)}` : `Connect ${esc(r.provider_name)}`}</button>`;
+          const openLink = prev?.url ? `<a class="btn small ghost" href="${esc(prev.url)}" target="_blank" rel="noopener">Open in ${esc(r.provider_name)} ↗</a>` : "";
           const bugBtn = r.recommended_type === "bug" && st.type !== "bug"
             ? `<button type="button" class="btn small" data-rec-bug>Use Bug fix</button>`
             : "";
+          const previewHtml = prev ? `<div class="stack mt-8">
+              <div><strong>${esc(prev.title || r.ref)}</strong>${prev.detail ? ` <span class="muted">· ${esc(prev.detail)}</span>` : ""}</div>
+              ${prev.image_data_url ? `<img src="${esc(prev.image_data_url)}" alt="${esc(prev.title || "Design preview")}" class="nj-ref-thumb">` : ""}
+              ${prev.markdown ? `<details class="fold"><summary>Preview requirements</summary><pre class="hero-error-pre">${esc(prev.markdown)}</pre></details>` : ""}
+            </div>` : "";
           return `<div class="notice nj-recognized-ref mb-8">
-            <div><strong>${esc(r.kind_label)} detected: ${esc(r.ref)}</strong>${dupHtml}${noteHtml}</div>
-            <div class="row gap-8 wrap mt-8">${actionBtn}${bugBtn}</div>
+            <div><strong>${esc(r.kind_label)} detected: ${esc(r.canonical_ref || r.ref)}</strong>${dupHtml}${noteHtml}${previewHtml}</div>
+            <div class="row gap-8 wrap mt-8">${actionBtn}${openLink}${bugBtn}</div>
           </div>`;
         }).join("");
         box.querySelectorAll("[data-rec-preview]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -10816,12 +10827,27 @@ pages.new = async (_, query) => {
           try {
             const res = await api("integrations/preview", { method: "POST", body: { provider: r.provider, ref: r.ref } });
             if (!res.ok) { toast(res.error || "Could not preview reference.", "warning"); btn.disabled = false; return; }
-            if (!st.uploads.some((u) => u.source === "app" && u.link?.provider === r.provider && u.link?.ref === res.ref)) {
-              st.uploads.push({ source: "app", name: `${r.provider_name}: ${res.title || res.ref}`, link: { provider: r.provider, ref: res.ref } });
-              renderChips();
-            }
-            toast(`Attached ${res.title || res.ref}`);
+            r._preview = res;
+            renderRecognizedRefs();
           } catch (err) { toast(err.message, true); btn.disabled = false; }
+        }));
+        box.querySelectorAll("[data-rec-attach]").forEach((btn) => btn.addEventListener("click", () => {
+          const r = refs[Number(btn.dataset.recAttach)];
+          if (!r) return;
+          const prev = r._preview;
+          const canon = prev?.canonical_ref || r.canonical_ref || r.ref;
+          const retrievableRef = prev?.ref || r.ref;
+          if (!st.attachments.some((u) => u.source === "app" && u.link?.provider === r.provider && ((u.link?.canonical_ref || u.link?.ref) === canon))) {
+            st.attachments.push({ source: "app", name: `${r.provider_name}: ${prev?.title || canon}`, link: { provider: r.provider, ref: retrievableRef, canonical_ref: canon } });
+            chips();
+            saveDraft();
+          }
+          renderRecognizedRefs();
+        }));
+        box.querySelectorAll("[data-rec-connect]").forEach((btn) => btn.addEventListener("click", () => {
+          capture();
+          saveDraft();
+          location.hash = `#/connections?provider=${encodeURIComponent(btn.dataset.recConnect)}&return_to=new`;
         }));
         box.querySelector("[data-rec-bug]")?.addEventListener("click", () => {
           st.type = "bug";
@@ -10901,7 +10927,7 @@ pages.new = async (_, query) => {
         const destProj = knownProjects.find((p) => p.root === destRoot) || { root: destRoot, name: "" };
         // Drop project-specific references/logs when transferring draft to another project.
         st.logs.clear();
-        st.uploads = (st.uploads || []).filter((u) => !["project", "reference"].includes(u.source));
+        st.attachments = (st.attachments || []).filter((u) => !["project", "reference"].includes(u.source));
         saveDraft({ root: destRoot, name: destProj.name || "" });
         try {
           await switchProject(destRoot);
@@ -18147,6 +18173,7 @@ pages.connections = async (_, query) => {
         </div></section>`;
   return {
     title: "Integrations",
+    actions: query?.get("return_to") === "new" ? `<a class="btn small" href="#/new?resume_draft=1">Back to Create</a>` : "",
     html: `<div class="connections-sections stack">
       <section class="connections-section" id="connections-plugins" aria-label="Plugins">
         ${pluginGroups.map((group) => {
@@ -18927,6 +18954,19 @@ async function changeReference(row, what) {
 }
 
 document.addEventListener("click", (e) => {
+  const copyCmdBtn = e.target.closest("[data-copy-cmd]");
+  if (copyCmdBtn) {
+    e.preventDefault();
+    const cmd = copyCmdBtn.dataset.copyCmd || copyCmdBtn.textContent || "";
+    if (cmd && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(cmd).then(() => {
+        copyCmdBtn.classList.add("is-copied");
+        setTimeout(() => copyCmdBtn.classList.remove("is-copied"), 1200);
+        toast("Copied");
+      }).catch(() => toast("Select the command and copy it.", "warning"));
+    }
+    return;
+  }
   const add = e.target.closest("[data-ref-add]"), act = e.target.closest("[data-ref-do]");
   if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources(), add.dataset.refResource || undefined);
   const needed = e.target.closest("[data-resource]");

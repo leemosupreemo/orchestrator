@@ -44,7 +44,7 @@ def test_recognize_reference_url_covers_all_supported_providers() -> None:
         "https://www.figma.com/design/FileKey456/App?node-id=1-2, "
         "https://acme.sentry.io/issues/987654/, "
         "https://app.datadoghq.com/monitors/555, "
-        "https://cloud.unity.com/orgs/o/projects/p/buildtargets/t/builds/42"
+        "https://cloud.unity.com/orgs/o/projects/p/buildtargets/ios-production/builds/42"
     )
     found = integrations.recognize_reference_url(text)
     by_prov = [(r["provider"], r["ref"]) for r in found]
@@ -52,16 +52,46 @@ def test_recognize_reference_url_covers_all_supported_providers() -> None:
     assert ("trello", "abc123") in by_prov
     assert ("sentry", "987654") in by_prov
     assert ("datadog", "555") in by_prov
-    assert ("unity", "42") in by_prov
+    assert ("unity", "ios-production/42") in by_prov
+
+    # Short Jira key (< 8 chars) is recognized
+    short_found = integrations.recognize_reference_url("ABC-12")
+    assert len(short_found) == 1
+    assert (short_found[0]["provider"], short_found[0]["ref"]) == ("jira", "ABC-12")
 
     figma_items = [r for r in found if r["provider"] == "figma"]
     assert len(figma_items) == 2
     assert figma_items[0]["has_frame"] is False
     assert "Whole Figma file" in figma_items[0]["note"]
     assert figma_items[1]["has_frame"] is True
+    assert figma_items[1]["canonical_ref"] == "FileKey456#1:2"
+    assert "figma.com/design/FileKey456" in figma_items[1]["ref"]
 
     sentry_item = next(r for r in found if r["provider"] == "sentry")
     assert sentry_item["recommended_type"] == "bug"
+
+
+def test_find_linked_jobs_matches_canonical_figma_and_unity_refs(tmp_path: Path) -> None:
+    jobs_dir = tmp_path / ".orchestrator" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    (jobs_dir / "j-figma.json").write_text(json.dumps({
+        "job_id": "j-figma",
+        "title": "Design screen",
+        "status": "planned",
+        "external_links": [{"provider": "figma", "ref": "FileKey456#1:2"}],
+    }), encoding="utf-8")
+    matches = ui.find_linked_jobs(tmp_path, "figma", "https://www.figma.com/design/FileKey456/App?node-id=1-2")
+    assert len(matches) == 1 and matches[0]["id"] == "j-figma"
+
+
+def test_app_js_uses_st_attachments_and_chips_with_inline_preview() -> None:
+    app = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    new_fn = app[app.index("pages.new = async"):app.index('pages["new-project"] = async')]
+    assert "st.uploads" not in new_fn
+    assert "renderChips" not in new_fn
+    assert "st.attachments.push(" in new_fn
+    assert "Preview requirements" in new_fn
+    assert "/\\b[A-Z]{2,10}-\\d+\\b|https?:\\/\\//.test(text)" in new_fn
 
 
 def test_find_linked_jobs_detects_open_duplicates_only(tmp_path: Path) -> None:

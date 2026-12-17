@@ -1123,11 +1123,43 @@ _RECOGNIZERS: list[tuple[str, re.Pattern[str], str]] = [
     ("jira", re.compile(r"https?://[^\s/]+/browse/([A-Z][A-Z0-9]+-\d+)\b", re.I), "Jira issue"),
     ("jira", re.compile(r"\b([A-Z]{2,10}-\d+)\b"), "Jira issue"),
     ("trello", re.compile(r"https?://trello\.com/c/([A-Za-z0-9]+)(?:/[^\s]*)?", re.I), "Trello card"),
-    ("figma", re.compile(r"https?://(?:www\.)?figma\.com/(?:design|file|proto|board)/([A-Za-z0-9]+)(/[^\s]*)?", re.I), "Figma design"),
+    ("figma", re.compile(r"https?://(?:www\.)?figma\.com/(?:design|file|proto|board)/([A-Za-z0-9]+)(/[^\s,)>]*)?", re.I), "Figma design"),
     ("sentry", re.compile(r"https?://(?:[A-Za-z0-9-]+\.)?sentry\.io/(?:organizations/[^/]+/)?issues/(\d+)", re.I), "Sentry issue"),
     ("datadog", re.compile(r"https?://app\.[A-Za-z0-9.-]+/monitors/(\d+)", re.I), "Datadog monitor"),
-    ("unity", re.compile(r"https?://cloud\.unity\.com/[^\s]*?/builds/(\d+)", re.I), "Unity build"),
+    ("unity", UnityBuild.BUILD, "Unity build"),
 ]
+
+
+def canonical_ref(provider: str, ref: str) -> str:
+    """Canonical reference identity for deduplicating links, previews, and existing jobs across URLs and short keys."""
+    pid = str(provider or "").strip().lower()
+    raw = str(ref or "").strip()
+    if not pid or not raw:
+        return raw
+    try:
+        if pid == "jira":
+            m = Jira.KEY.search(raw)
+            return m.group(1).upper() if m else raw.upper()
+        if pid == "trello":
+            m = Trello.CARD.search(raw)
+            return m.group(1) if m else raw
+        if pid == "figma":
+            if "#" in raw and "figma.com" not in raw.lower():
+                return raw
+            key, node = Figma.parse(raw)
+            return f"{key}#{node}" if node else key
+        if pid == "sentry":
+            m = Sentry.ISSUE.search(raw)
+            return m.group(1) if m else raw
+        if pid == "datadog":
+            m = re.search(r"/monitors/(\d+)", raw)
+            return m.group(1) if m else raw
+        if pid == "unity":
+            m = UnityBuild.BUILD.search(raw) or UnityBuild.REF.match(raw)
+            return f"{m.group(1)}/{m.group(2)}" if m else raw
+    except Exception:
+        pass
+    return raw
 
 
 def recognize_reference_url(text: str) -> list[dict[str, Any]]:
@@ -1139,17 +1171,19 @@ def recognize_reference_url(text: str) -> list[dict[str, Any]]:
     seen: set[tuple[str, str]] = set()
     for pid, pattern, kind_label in _RECOGNIZERS:
         for match in pattern.finditer(raw):
-            ref = match.group(1)
             full = match.group(0)
-            key = (pid, ref.upper() if pid == "jira" else ref)
+            canon = canonical_ref(pid, full)
+            key = (pid, canon)
             if key in seen:
                 continue
             seen.add(key)
+            retrievable_ref = full if pid == "figma" else canon
             entry: dict[str, Any] = {
                 "provider": pid,
                 "provider_name": PROVIDERS[pid].name,
                 "kind_label": kind_label,
-                "ref": full if pid == "figma" else key[1],
+                "ref": retrievable_ref,
+                "canonical_ref": canon,
                 "matched_text": full,
             }
             if pid == "figma":

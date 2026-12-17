@@ -372,17 +372,22 @@
     return escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
   }
 
+  function cmdCopy(cmd) {
+    const safe = escapeHtml(cmd);
+    return `<button type="button" class="cmd-copy mono" data-copy-cmd="${safe}" title="Copy command"><span>${safe}</span><svg class="icon icon-xs" aria-hidden="true"><use href="#i-copy"/></svg></button>`;
+  }
+
   function addSteps(pendingCodeValue = "", installCommand = INSTALL_COMMAND) {
     return `<ol class="account-steps">
         <li>Install Orchestrator on the computer with your projects:<pre class="mono" data-cli-install>${escapeHtml(installCommand)}</pre></li>
-        <li>On that computer, run <code>orchestrator connect</code>. It shows a code.</li>
+        <li>On that computer, run ${cmdCopy("orchestrator connect")}. It shows a code.</li>
         <li>Enter the code here:
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"
                    placeholder="ABCD-2345" aria-label="Code from orchestrator connect" value="${escapeHtml(pendingCodeValue ? formatCode(pendingCodeValue) : "")}" class="mono">
             <button type="submit" class="btn primary">Add computer</button>
           </form></li>
-        <li>Then start it with <code>orchestrator ui --tunnel</code>. It appears here as online.</li>
+        <li>Then start it with ${cmdCopy("orchestrator ui --tunnel")}. It appears here as online.</li>
       </ol>`;
   }
 
@@ -414,7 +419,7 @@
         </div>`;
     const choices = `<section class="account-method">
           <h2>Connect ${a} Mac that has Orchestrator</h2>
-          <p class="muted">On that Mac, run <code class="mono">orchestrator connect</code>.</p>
+          <p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")}.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
             <button type="submit" class="btn">Connect Mac</button>
