@@ -7195,21 +7195,21 @@ def handle_configuration_menu(session_allowed_machines: list[str], session_allow
                     pass
 
             # Same groups and names as the web app's Configuration menu (configuration.js); the letters stay as they were.
-            print("  \033[1;96m--- This project ---\033[0m")
+            print("  \033[1;96m--- Project ---\033[0m")
             print_wrapped_option(f"[\033[93mG\033[0m] Base branch (\033[97m{global_base}\033[0m)")
             print_wrapped_option("[\033[93mC\033[0m] Projects (switch project)")
             print_wrapped_option("[\033[93mA\033[0m] Archived jobs")
             print_wrapped_option("[\033[93mD\033[0m] Tester build setup")
             print_wrapped_option("[\033[93mX\033[0m] Xcode Cloud")
 
-            print("\n  \033[1;96m--- AI ---\033[0m")
+            print("\n  \033[1;96m--- AI & automation ---\033[0m")
             print_wrapped_option("[\033[93mM\033[0m] Models")
             print_wrapped_option("[\033[93mK\033[0m] API keys")
-            print_wrapped_option("[\033[93mI\033[0m] Instructions for AI helpers")
+            print_wrapped_option("[\033[93mI\033[0m] Project instructions")
 
-            print("\n  \033[1;96m--- Computers & access ---\033[0m")
-            print_wrapped_option("[\033[93mF\033[0m] Machines")
-            print_wrapped_option("[\033[93mU\033[0m] Updates")
+            print("\n  \033[1;96m--- System ---\033[0m")
+            print_wrapped_option("[\033[93mF\033[0m] Computers")
+            print_wrapped_option("[\033[93mU\033[0m] Software updates")
 
             print("\n  \033[1;96m--- Alerts ---\033[0m")
             print_wrapped_option("[\033[93mE\033[0m] Email alerts")

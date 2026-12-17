@@ -8,17 +8,17 @@ import unittest
 
 @unittest.skipUnless(shutil.which("node"), "node is required")
 class OnboardingUITests(unittest.TestCase):
-    def render(self, setup=None, integrations=None, preflight=None):
+    def render(self, setup=None, integrations=None, preflight=None, machines=None):
         script = r'''
 const fs = require('fs'), source = fs.readFileSync(process.argv[1], 'utf8');
-const input = JSON.parse(process.argv[2]), pages = {}, state = {you: {role: 'owner'}}, esc = s => String(s ?? '');
-const ConfigurationPages = {canRunAction: () => true}, act = () => '', codeSpans = s => esc(s), $ = () => null;
+const input = JSON.parse(process.argv[2]), pages = {}, state = {you: {role: 'owner'}, project: {computer: {name: 'LocalMac'}}}, esc = s => String(s ?? '');
+const ConfigurationPages = {canRunAction: () => true}, act = () => '', codeSpans = s => esc(s), $ = () => null, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 let setupState;
 const itemStart = source.indexOf('function setupItem(');
 eval(source.slice(itemStart, source.indexOf('function setupListHtml', itemStart)));
 async function api(path) {
   if(path === 'health') return {name:'App',stage:'Building',ok:0,total:1,next:'prd',items:[{id:'prd',title:'Product requirements',status:'todo',detail:'Missing',route:'#/product',label:'Add'}, {id:'release',title:'Releases',status:'todo',hint:'git tag v0.1.0 && git push --tags'}]};
-  const data = {setup: input.setup, integrations: input.integrations, preflight: input.preflight};
+  const data = {setup: input.setup, integrations: input.integrations, preflight: input.preflight, config: input.machines ? {machines: input.machines} : null};
   if(data[path]) return data[path];
   throw new Error('Unavailable');
 }
@@ -29,7 +29,7 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
 '''
         result = subprocess.run(["node", "-e", script,
                                  str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"),
-                                 json.dumps({"setup": setup, "integrations": integrations, "preflight": preflight})],
+                                 json.dumps({"setup": setup, "integrations": integrations, "preflight": preflight, "machines": machines})],
                                 capture_output=True, text=True, check=True)
         return json.loads(result.stdout)["html"]
 
@@ -108,6 +108,31 @@ createReleaseTag().then(() => {
         self.assertNotIn("Required setup is complete", html)
         self.assertIn("Computer readiness", html)
         self.assertIn("Readiness unverified", html)
+
+    def test_use_another_computer_checks_real_machine_eligibility_fields(self):
+        html_only_local = self.render(
+            self.setup(),
+            {"integrations": []},
+            {"items": [{"id": "unity-license", "title": "Unity license", "status": "fail", "detail": "No active license detected"}]},
+            machines=[
+                {"name": "LocalMac", "enabled": True, "takes_jobs": True, "models": 2},
+                {"name": "DisabledMac", "enabled": False, "takes_jobs": True, "models": 2},
+                {"name": "NoJobsMac", "enabled": True, "takes_jobs": False, "models": 2},
+                {"name": "NoModelsMac", "enabled": True, "takes_jobs": True, "models": 0},
+            ],
+        )
+        self.assertNotIn("Use another computer", html_only_local)
+
+        html_with_eligible = self.render(
+            self.setup(),
+            {"integrations": []},
+            {"items": [{"id": "unity-license", "title": "Unity license", "status": "fail", "detail": "No active license detected"}]},
+            machines=[
+                {"name": "LocalMac", "enabled": True, "takes_jobs": True, "models": 2},
+                {"name": "BuildMac", "enabled": True, "takes_jobs": True, "models": 1},
+            ],
+        )
+        self.assertIn("Use another computer", html_with_eligible)
 
     def test_unselected_firebase_does_not_become_a_required_next_step(self):
         setup = self.setup()

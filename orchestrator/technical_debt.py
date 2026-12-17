@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+import time
 from typing import Any
 
 from orchestrator import cruft_check, quality_gate
@@ -102,8 +103,8 @@ def _snapshot(root: Path, commit: str) -> dict[str, Any]:
         "size": sum(1 for h in hotspots if h["oversized"]),
         "dependencies": sum(1 for h in hotspots if h["cycle"]),
     }
-    return {"commit": commit, "status": "partial" if partial else "checked", "coverage": coverage,
-            "thresholds": thresholds, "counts": counts,
+    return {"commit": commit, "scanned_at": int(time.time()), "status": "partial" if partial else "checked",
+            "coverage": coverage, "thresholds": thresholds, "counts": counts,
             "hotspots": hotspots, "hotspot_count": len(hotspots), "config_problems": problems}
 
 
@@ -128,6 +129,9 @@ def scan(root: Path, branch: str, *, offset: int = 0, limit: int | None = MAX_HO
         return {"status": "unavailable", "branch": branch, "hotspots": [], "hotspot_count": 0,
                 "counts": {"all": 0, "complexity": 0, "size": 0, "dependencies": 0},
                 "reason": "The configured base branch has no local Git history."}
+    local_head = repo.resolve(f"refs/heads/{branch}")
+    remote_head = repo.resolve(f"refs/remotes/origin/{branch}")
+    base_synced = (local_head == remote_head) if (local_head and remote_head) else None
     try:
         snap = _snapshot(root.resolve(), commit)
         filtered = _filter_hotspots(snap["hotspots"], category)
@@ -135,6 +139,7 @@ def scan(root: Path, branch: str, *, offset: int = 0, limit: int | None = MAX_HO
         end = start + max(1, int(limit)) if limit is not None else None
         return {
             "branch": branch,
+            "base_synced": base_synced,
             **snap,
             "hotspots": filtered[start:end],
             "filtered_count": len(filtered),

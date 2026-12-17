@@ -2241,6 +2241,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "state": job_state(job, job_root, archived=is_archived, find=find),
         "feature": job.get("feature") or None,
         "feature_name": (feature_names or {}).get(job.get("feature") or "") if job.get("feature") else None,
+        "remediation_target": job.get("remediation_target") if isinstance(job.get("remediation_target"), dict) else None,
         "epic": job.get("epic") or None,
         "jira": next(({"key": l.get("ref"), "url": l.get("url") or ""} for l in job.get("external_links") or []
                       if isinstance(l, dict) and l.get("provider") == "jira" and l.get("ref")), None),
@@ -6890,6 +6891,20 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         fields["intake_measures"] = measures
     if workflow:
         fields["workflow"] = workflows.used(workflow)
+    if isinstance(params.get("remediation_target"), dict) and params["remediation_target"].get("path"):
+        rt = params["remediation_target"]
+        cat = str(rt.get("category") or "")
+        if cat in {"complexity", "size", "dependencies"}:
+            fields["remediation_target"] = {
+                "path": str(rt["path"])[:300],
+                "category": cat,
+                "baseline_commit": str(rt.get("baseline_commit") or "")[:64],
+                "scope": [str(p)[:300] for p in (rt.get("scope") or [rt["path"]])[:20]],
+                "symbol": str(rt.get("symbol") or "")[:120],
+                "baseline_value": rt.get("baseline_value"),
+                "target_value": rt.get("target_value"),
+                "cycle": [str(m)[:120] for m in (rt.get("cycle") or [])[:20]],
+            }
     if fields:
         params["_fields"] = fields
     return argv
@@ -11378,7 +11393,7 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["health"]:
             self._json({**project_health.evaluate(project_facts(root)), "name": project_display_name(root)})
         elif method == "GET" and parts == ["code-quality"]:
-            base = read_json_file(runtime_dir(root) / "project.json").get("base_branch") or "main"
+            base = base_branch(root, read_settings(root))
             try:
                 offset = max(0, int((query.get("offset") or ["0"])[0]))
             except ValueError:
@@ -11391,7 +11406,23 @@ class UIHandler(BaseHTTPRequestHandler):
             if category not in {"all", "complexity", "size", "dependencies"}:
                 category = "all"
             refresh = (query.get("refresh") or [""])[0] in {"1", "true", "yes"}
-            self._json(technical_debt.scan(root, base, offset=offset, limit=limit, category=category, refresh=refresh))
+            report = technical_debt.scan(root, base, offset=offset, limit=limit, category=category, refresh=refresh)
+            active_by_path: dict[str, dict[str, Any]] = {}
+            for j in list_jobs(root):
+                rem = j.get("remediation_target") if isinstance(j.get("remediation_target"), dict) else None
+                if rem and rem.get("path") and j.get("status") != "discarded" and j.get("state", {}).get("group") != "done":
+                    active_by_path.setdefault(rem["path"], {
+                        "id": j["id"],
+                        "title": j.get("title") or j["id"],
+                        "status": j.get("status"),
+                        "state_label": j.get("state", {}).get("label") or j.get("status"),
+                    })
+            if active_by_path and report.get("hotspots"):
+                report["hotspots"] = [
+                    {**h, "job": active_by_path[h["path"]]} if h["path"] in active_by_path else h
+                    for h in report["hotspots"]
+                ]
+            self._json(report)
         elif method == "GET" and parts == ["recent-logs"]:
             self._json({"logs": recent_logs(root)})
         elif method == "POST" and parts == ["uploads"]:

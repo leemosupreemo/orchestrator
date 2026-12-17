@@ -903,6 +903,65 @@ def pin(root: Path, job: dict, base_branch: str, config: Any, *, resume: bool = 
     job["quality_analyzers_managed"] = True
 
 
+def remediation_findings(repo: Repo, head: str, target: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Verify a remediation job's resulting commit meets its structured target."""
+    if not isinstance(target, dict) or not target.get("path"):
+        return []
+    path = str(target["path"])
+    category = str(target.get("category") or "")
+    if category == "complexity":
+        symbol = str(target.get("symbol") or "")
+        max_c = int(target.get("target_value") or cfg["complexity_max"])
+        text = repo.blobs(head, [path]).get(path)
+        funcs = python_functions(text) if text is not None else None
+        if text is None or funcs is None or symbol not in funcs:
+            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, symbol or path, 1,
+                                  "Refactor target could not be verified",
+                                  f"Could not measure {symbol or path} at {head[:8]}.",
+                                  {"category": category, "target": max_c},
+                                  "Ensure the target function is present and parseable.")]
+        actual = funcs[symbol]["complexity"]
+        if actual > max_c:
+            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, symbol,
+                                  funcs[symbol]["line"], "Refactor complexity target not met",
+                                  f"{symbol} has {actual} decision points (target <= {max_c}).",
+                                  {"category": category, "actual": actual, "target": max_c},
+                                  f"Reduce {symbol} to {max_c} decision points or fewer.")]
+    elif category == "size":
+        max_l = int(target.get("target_value") or cfg["oversized_file_lines"])
+        text = repo.blobs(head, [path]).get(path)
+        if text is None:
+            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, path, 1,
+                                  "Refactor target could not be verified",
+                                  f"Could not read {path} at {head[:8]}.",
+                                  {"category": category, "target": max_l},
+                                  "Ensure the target file is present in the resulting commit.")]
+        actual = len(text.splitlines())
+        if actual >= max_l:
+            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, path, 1,
+                                  "Refactor file size target not met",
+                                  f"{path} has {actual} lines (target < {max_l}).",
+                                  {"category": category, "actual": actual, "target": max_l},
+                                  f"Reduce {path} below {max_l} lines.")]
+    elif category == "dependencies":
+        exclusions = sorted(set(cfg["exclude"]))
+        g = _Python(repo, head, head, exclusions, cfg["max_python_files"]).graphs()
+        mod = module_name(path)
+        if g is None:
+            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, mod, 1,
+                                  "Circular dependency check could not be verified",
+                                  f"Python import graph exceeded {cfg['max_python_files']} files at {head[:8]}.",
+                                  {"category": category, "module": mod},
+                                  "Reduce Python file scope or verify import cycles manually.")]
+        if any(mod in group for group in cycles(g["new"])):
+            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, mod, 1,
+                                  "Circular dependency remains",
+                                  f"{mod} is still part of an import cycle.",
+                                  {"category": category, "module": mod},
+                                  "Break the circular dependency between the participating modules.")]
+    return []
+
+
 def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, final: bool = True) -> dict:
     repo = Repo(root)
     head = repo.resolve("HEAD")
@@ -928,6 +987,12 @@ def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, fina
     except (ValueError, TypeError, OSError, AttributeError):
         fingerprint = digest = "unreadable"
     record = evaluate(root, base, head, analyzers=tools, accepted=accepted, runtime_policy_digest=digest)
+    if isinstance(job.get("remediation_target"), dict):
+        cfg, _ = load_settings(repo.blobs(base, [CONFIG_FILE]).get(CONFIG_FILE))
+        rem = remediation_findings(repo, head, job["remediation_target"], cfg)
+        if rem:
+            all_findings = list(record.get("findings") or []) + rem
+            record.update(_verdict(all_findings, accepted))
     record.update(runtime_policy_fingerprint=fingerprint, accepted_ids=accepted)
     return _record_verdict(root, job, record) if final else record
 
@@ -954,7 +1019,7 @@ def hold_reason(root: Path, job: dict) -> str:
     state = _state(root, job)
     verdict = state.get("verdict")
     if not verdict:
-        return "The engineering quality check hasn't run on this work yet." if "base" in state or job.get("quality_hold") else ""
+        return "The engineering quality check hasn't run on this work yet." if ("base" in state or job.get("quality_hold") or job.get("remediation_target")) else ""
     approval = state.get("approval", {})
     if verdict["blocking"]:
         record = job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else {}
@@ -1016,7 +1081,9 @@ def accept(job: dict[str, Any], reason: str, when: str, ids: list[str] | None = 
     else:
         gate = job.get("quality_gate") if isinstance(job.get("quality_gate"), dict) else {}
         available = set(gate.get("blocking") or []) | {finding["id"] for finding in gate.get("findings", [])}
-    chosen = sorted(({str(i) for i in ids} & available) if ids else set(gate.get("blocking") or []))
+    non_waivable = {f["id"] for f in (job.get("quality_gate") or {}).get("findings") or [] if f.get("dimension") == "remediation"}
+    available -= non_waivable
+    chosen = sorted(({str(i) for i in ids} & available) if ids else (set(gate.get("blocking") or []) - non_waivable))
     if not chosen or not reason.strip():
         return []
     if root is not None:

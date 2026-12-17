@@ -10236,7 +10236,7 @@ pages.new = async (_, query) => {
   // it picks how the job is planned and shows the context that kind of work usually needs; "Add context" adds any other
   // context to any job. The request, attachments and links are drawn once, so changing the shortcut never loses them.
   const st = { type: JOB_TYPE_INFO.some(([v]) => v === wanted) ? wanted : "freestyle", attachments: [], uploading: 0, logs: new Set(), recent: null, testCases: null,
-    added: new Set(), suggest: null, dismissed: new Set(), refine: null,
+    added: new Set(), suggest: null, dismissed: new Set(), refine: null, remediationTarget: (() => { try { return JSON.parse(query.get("remediation") || "null"); } catch { return null; } })(),
     v: { summary: query.get("summary") || query.get("area") || "", details: query.get("spec") || "", audience: "", outcome: "", acceptance: "", constraints: "", repro: "", expected: "", vibe: "existing", customVibe: "", subsystems: "", test_cases: query.get("test_cases") || "", url: "" } };
 
   // "Add tests" on an untested file (Tests page): prefill the job from the file itself (orchestrator/gap_brief.py).
@@ -10983,6 +10983,7 @@ pages.new = async (_, query) => {
             return;
           }
         }
+        if (st.remediationTarget) params.remediation_target = st.remediationTarget;
         try {
           await runAction("new_job", params, { onSuccess: dropDraft });
         } finally {
@@ -13107,24 +13108,43 @@ const READINESS_CHECKS = [["check", "Tools and logins", "Command-line tools, sig
   ["check_config", "Project config", "Validate .orchestrator/project.json"], ["worker_check", "Worker machines", "Remote build machines respond"],
   ["test", "Orchestrator health check", "Orchestrator's own self-tests, to confirm it works on this computer"]];
 
+function buildRefactorTarget(item, thresholds = {}, commit = "") {
+  const maxC = thresholds.complexity_max || 15;
+  const maxL = thresholds.oversized_file_lines || 1500;
+  if (item.complexity) {
+    return { path: item.path, category: "complexity", baseline_commit: commit, scope: [item.path], symbol: item.complexity.symbol, baseline_value: item.complexity.decisions, target_value: maxC };
+  }
+  if (item.oversized) {
+    return { path: item.path, category: "size", baseline_commit: commit, scope: [item.path], baseline_value: item.lines, target_value: maxL };
+  }
+  if (item.cycle?.length) {
+    return { path: item.path, category: "dependencies", baseline_commit: commit, scope: [item.path], cycle: item.cycle };
+  }
+  return null;
+}
+
 function buildRefactorJobSummary(item, thresholds = {}) {
   const maxC = thresholds.complexity_max || 15;
   const maxL = thresholds.oversized_file_lines || 1500;
   const goals = [];
+  const scopes = [];
   if (item.complexity) {
     goals.push(`reduce ${item.complexity.symbol} from ${item.complexity.decisions} decision points to <= ${maxC}`);
+    scopes.push(`target function ${item.complexity.symbol} in ${item.path} and necessary helpers`);
   }
   if (item.oversized) {
     goals.push(`split or trim ${item.path} from ${item.lines.toLocaleString()} lines to < ${maxL} lines`);
+    scopes.push(`${item.path} and directly extracted responsibilities`);
   }
   if (item.cycle?.length) {
     goals.push(`break the circular dependency (${item.cycle.join(" -> ")})`);
+    scopes.push(`the participating modules (${item.cycle.join(", ")}) and necessary interfaces`);
   }
   const location = item.complexity?.line ? `${item.path}:${item.complexity.line}` : item.path;
   return [
     `Refactor ${location} to ${goals.join(" and ")}.`,
-    `Scope: limit changes to ${item.path} and directly extracted helpers; do not refactor unrelated files.`,
-    `Acceptance criteria: preserve existing behavior, pass all existing tests, and verify before-and-after quality metrics meet thresholds.`,
+    `Scope: limit changes to ${scopes.join("; ")}; do not refactor unrelated files.`,
+    `Acceptance criteria: preserve existing behavior, pass relevant regression tests (respecting known-failure handling) and existing quality gates, and verify before-and-after quality metrics meet thresholds.`,
   ].join(" ");
 }
 
@@ -13158,19 +13178,23 @@ function technicalDebtCard(report) {
     }
     const churn = coverage.history_available ? plural(item.recent_commits || 0, "recent change") : "";
     const summary = buildRefactorJobSummary(item, thresholds);
+    const target = buildRefactorTarget(item, thresholds, report.commit || "");
+    const actionHtml = item.job
+      ? `<div class="row gap-8 align-center"><span class="pill working">Refactor job in progress</span><a class="btn small" href="#/jobs/${encodeURIComponent(item.job.id)}">View job</a></div>`
+      : `<a class="btn small primary" href="#/new?type=feature&summary=${encodeURIComponent(summary)}${target ? `&remediation=${encodeURIComponent(JSON.stringify(target))}` : ""}" aria-label="Create refactor job for ${esc(item.path)}">Create refactor job</a>`;
     return `<details class="fold cq-finding">
       <summary class="cq-finding-row">
         <div class="cq-finding-main">
           <div class="title" title="${esc(item.path)}">${esc(base)}</div>
           <div class="meta">${esc(signals[0] || "")}${churn ? ` · ${esc(churn)}` : ""}</div>
         </div>
-        <span class="muted t-secondary">Review</span>
+        <span class="muted t-secondary">${item.job ? "In progress" : "Review"}</span>
       </summary>
       <div class="cq-finding-body stack gap-8">
         <div class="meta"><code>${esc(item.path)}</code></div>
         <div class="meta">${esc(details.join(" · "))}</div>
-        <div class="muted t-secondary">Target: meet configured quality thresholds while preserving existing behavior and passing regression tests.</div>
-        <div><a class="btn small primary" href="#/new?type=feature&summary=${encodeURIComponent(summary)}" aria-label="Create refactor job for ${esc(item.path)}">Create refactor job</a></div>
+        <div class="muted t-secondary">Target: meet configured quality thresholds while preserving existing behavior and passing relevant regression tests.</div>
+        <div>${actionHtml}</div>
       </div>
     </details>`;
   }).join("");
@@ -13204,15 +13228,19 @@ pages["code-quality"] = async (_args, query) => {
     <span class="muted t-secondary">Showing ${offset + 1}–${Math.min(offset + (report.hotspots?.length || 0), totalFiltered)} of ${totalFiltered}</span>
     ${offset + (report.hotspots?.length || 0) < totalFiltered ? `<a class="btn small" href="${pageHref(offset + limit)}">Next</a>` : ""}
   </div>` : "";
+  const syncNote = report.base_synced === true ? "Base branch in sync with origin"
+    : report.base_synced === false ? "Local base branch differs from origin"
+    : "Local base branch only";
+  const freshness = [report.scanned_at ? `Scanned ${ago(report.scanned_at)}` : "", syncNote].filter(Boolean).join(" · ");
   return {
     title: "Code quality",
     sub: report.commit ? `${esc(report.branch || "main")} · ${esc(report.commit.slice(0, 8))}` : esc(report.branch || "main"),
-    actions: `<button type="button" class="btn small" id="cq-scan-btn">↻ Scan</button>`,
+    actions: `<button type="button" class="btn small" id="cq-scan-btn">↻ Rescan</button>`,
     html: `
       <section class="card mb-16">
         <div class="card-h"><h2>Overview</h2><span class="count">${plural(counts.all ?? 0, "file")} flagged</span></div>
         <div class="card-b stack gap-8">
-          <div class="muted t-secondary">Python complexity and dependencies · File size across supported languages</div>
+          <div class="muted t-secondary">Python complexity and dependencies · File size across supported languages${freshness ? ` · ${esc(freshness)}` : ""}</div>
           <div class="filters">${filterTabs}</div>
         </div>
       </section>
@@ -13331,7 +13359,8 @@ pages.checkup = async () => {
   };
   const READINESS_RANK = { fail: 0, todo: 0, warn: 1, unknown: 1, checking: 2, ok: 3, not_required: 4 };
   const sortedEnvChecks = [...environmentChecks].sort((a, b) => (READINESS_RANK[a.status] ?? 2) - (READINESS_RANK[b.status] ?? 2));
-  const otherReadyComputer = (config?.machines || []).find((m) => m.enabled !== false && m.online !== false && !m.is_local);
+  const currentComputer = state.project?.computer?.name || "";
+  const otherReadyComputer = (config?.machines || []).find((m) => m.enabled !== false && m.takes_jobs !== false && m.models > 0 && (!currentComputer || m.name !== currentComputer));
   const readinessSummaryHtml = (items, available = Boolean(preflight)) => {
     if (!available) return `<div class="card-b"><div class="title">Readiness unverified</div><p class="muted m-0">Environment checks are unavailable. Recheck to verify this computer.</p></div>`;
     const failing = items.filter((i) => i.status === "fail" || i.status === "todo");
@@ -13359,7 +13388,7 @@ pages.checkup = async () => {
   const environmentHtml = (items, available = Boolean(preflight)) => items.length ? items.map(environmentRow).join("") : `<div class="empty">${available ? "No build or machine checks are needed for this project." : "Environment checks are unavailable. Try again."}</div>`;
   const next = required.find((i) => i.status !== "ok") || workflows.find((i) => i.status !== "ok") || environmentChecks.find((i) => i.status !== "ok" && i.route);
   return {
-    title: "Onboarding checklist",
+    title: "Project setup",
     sub: `${esc(d.name)} · ${esc(d.stage)}`,
     html: `
       ${next ? `<section class="card mb-16 card-next"><div class="card-h"><h2>Next: ${esc(next.title)}</h2></div><div class="card-b stack">${next.setup ? action(next, true) : `<p>${esc(next.detail)}</p><div>${action(next, true)}</div>`}</div></section>` : ""}
@@ -13425,8 +13454,8 @@ pages.help = async (_args, query) => {
       </ol></div></section>
     <section class="card mb-16"><div class="card-h"><h2>Where things are</h2></div><div class="list">
       ${[["Home", "#/", "What's waiting on you (across projects), then all jobs."], ["Product", "#/product", "The one-page requirements every job reads, and the epics it breaks down into. Edit it, import a PRD, see its history, link epics to Jira."],
-         ["Tests", "#/tests", "Test cases by area, suites, coverage."], ["Packages", "#/packages", "The libraries and plugins the project uses; an AI review suggests more, and adding one starts a job."], ["App delivery", "#/delivery", "What's live, what testers have, what's ready, pipeline."], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log."],
-         ["Onboarding checklist", "#/checkup", "What the project needs, plus local tools, environment checks, and workflows."], ["Projects", "#/projects", "Switch, add or start a project."], ["Activity", "#/activity", "Commands and runs, with live output."],
+         ["Tests", "#/tests", "Test cases by area, suites, coverage."], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles."], ["Packages", "#/packages", "The libraries and plugins the project uses; an AI review suggests more, and adding one starts a job."], ["App delivery", "#/delivery", "What's live, what testers have, what's ready, pipeline."], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log."],
+         ["Project setup", "#/checkup", "Readiness overview and prerequisites."], ["Projects", "#/projects", "Switch, add or start a project."], ["Activity", "#/activity", "Commands and runs, with live output."],
          ["Configuration", "#/config", "Models, keys, machines, alerts, Firebase."]].map(([name, href, what]) => `<a class="item" href="${href}"><div class="main-col"><div class="title">${esc(name)}</div><div class="meta">${esc(what)}</div></div></a>`).join("")}
     </div></section>
     <section class="card mb-16"><div class="card-h"><h2>Words we use</h2></div><div class="card-b"><dl class="help-terms">
@@ -17861,7 +17890,7 @@ pages.connections = async (_, query) => {
           </div>
         </div></section>`;
   return {
-    title: "Connections",
+    title: "Integrations",
     html: `<div class="connections-sections stack">
       <section class="connections-section" id="connections-plugins" aria-label="Plugins">
         ${pluginGroups.map((group) => {
@@ -22313,11 +22342,11 @@ function resolveRoute() {
   if (parts[0] === "jobs") return { page: "home", args: [], nav: "home", query }; // Jobs list lives on Home
   if (parts[0] === "config") {
     const section = ConfigurationPages.resolve(parts[1]);
-    return { page: "config", args: section ? [section.id] : [], nav: section?.id === "xcode-cloud" ? "xcode-cloud" : "config", query };
+    return { page: "config", args: section ? [section.id] : [], nav: section?.id || "config", query };
   }
   if (parts[0] === "connect" || parts[0] === "computers") return { page: parts[0], args: [], nav: null, query };
-  if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "config", query };
-  if (["connections", "projects", "git"].includes(parts[0])) return { page: parts[0], args: [], nav: "config", query }; // under Settings
+  if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "projects", query };
+  if (["connections", "projects", "git"].includes(parts[0])) return { page: parts[0], args: [], nav: parts[0], query };
   if (parts[0] === "product") return { page: "product", args: [], nav: "product", query };
   if (parts[0] === "architecture") return { page: "product", args: [], nav: "product", query: new URLSearchParams("section=architecture") }; // lives on Product
   if (parts[0] === "docs") return { page: "docs", args: parts.slice(1), nav: "docs", query };
@@ -22645,12 +22674,12 @@ const navigationDrawer = NavigationDrawer.mount({document, window});
 
 // ---------------------------------------------------------------- command palette
 const PALETTE_PAGES = [["Home", "#/", "What needs you, and all jobs"], ["Product", "#/product", "Pitch, who it's for, features, look and feel, what not to build"], ["Epics", "#/product?section=epics", "Break the product down into epics, approve them, and link them to Jira"],
-  ["Projects", "#/projects", "Switch, add or start a project"], ["Activity", "#/activity", "Runs and live output"], ["Device logs", "#/devlogs", "Logs from test devices"], ["Tests", "#/tests", "Test cases, suites, coverage"],
+  ["Projects", "#/projects", "Switch, add or start a project"], ["Activity", "#/activity", "Runs and live output"], ["Device logs", "#/devlogs", "Logs from test devices"], ["Tests", "#/tests", "Test cases, suites, coverage"], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles"],
   ["Packages", "#/packages", "Libraries and plugins this project uses, and ones worth adding"],
   ["Architecture", "#/product?section=architecture", "The language, frameworks and structure this project is built with, and why"],
   ["Test cases", "#/tests/cases", "Manage test cases library, coverage and definitions"],
-  ["Git setup", "#/git", "Branches and changes"], ["App delivery", "#/delivery", "What's live, with testers, pipeline"], ["Delivery setup", "#/delivery/setup", "Prerequisites, signing, build target, and tester setup"], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log"], ["Documentation", "#/project-docs", "Project docs, feature specs, job records, and AI gap-filling"], ["Onboarding checklist", "#/checkup", "Project requirements, tools, environment checks, and selected workflows"], ["UX review", "#/ux-review", "Check screens against usability and design principles"],
-  ["Connections", "#/connections", "Jira, Trello, Sentry, Figma, Slack alerts"], ["Configuration", "#/config", "Models, keys, machines, alerts"], ["Help", "#/help", "How it works, glossary"], ["New job", "#/new", "Describe work to be done"],
+  ["Git & repository", "#/git", "Repository remote, branch settings, and GitHub connection"], ["App delivery", "#/delivery", "What's live, with testers, pipeline"], ["Delivery setup", "#/delivery/setup", "Prerequisites, signing, build target, and tester setup"], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log"], ["Documentation", "#/project-docs", "Project docs, feature specs, job records, and AI gap-filling"], ["Project setup", "#/checkup", "Readiness overview and prerequisites"], ["UX review", "#/ux-review", "Check screens against usability and design principles"],
+  ["Integrations", "#/connections", "Jira, Trello, Sentry, Figma, Datadog, MCP servers"], ["Settings", "#/config", "Project, AI & automation, and system settings"], ["AI providers & models", "#/config/ai", "Connected AI tools and model assignments"], ["Project instructions", "#/config/ai-instructions", "Instructions shared with AI agents working on this project"], ["Computers", "#/config/fleet", "Manage connected computers and execution eligibility"], ["Access & permissions", "#/config/access", "Who can sign in to this computer"], ["Notifications", "#/config/alerts", "Slack, email, and device notifications"], ["Software updates", "#/config/updates", "Update Orchestrator on this and your other computers"], ["Help", "#/help", "How it works, glossary"], ["New job", "#/new", "Describe work to be done"],
   ["Start a new project", "#/new-project", "Describe an idea and set it up"]];
 const palette = { open: false, entries: [], shown: [], active: 0, opener: null };
 

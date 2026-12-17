@@ -76,3 +76,72 @@ class TechnicalDebtTests(unittest.TestCase):
         self.assertEqual([h["path"] for h in report["hotspots"]], ["app/high.py"])
         page2 = technical_debt.scan(self.repo.root, "main", offset=1, limit=1, category="complexity")
         self.assertEqual([h["path"] for h in page2["hotspots"]], ["app/low.py"])
+
+    def test_remediation_target_blocks_completion_until_target_met_and_cannot_be_waived(self):
+        from types import SimpleNamespace
+        from orchestrator import quality_gate
+
+        self.repo.commit({
+            ".quality-gate.json": '{"complexity_max": 15}',
+            "app/calc.py": branchy("compute", 20),
+        })
+        self.repo.git("checkout", "-qb", "ai/remediate-calc")
+        self.repo.commit({"app/calc.py": branchy("compute", 17)})  # improved from 21 -> 18, still > 15
+        job = {
+            "job_id": "job-rem-1",
+            "branch": "ai/remediate-calc",
+            "remediation_target": {
+                "path": "app/calc.py",
+                "category": "complexity",
+                "symbol": "compute",
+                "baseline_value": 21,
+                "target_value": 15,
+            },
+        }
+        cfg = SimpleNamespace(runtime_dir=self.repo.root / ".orchestrator")
+        quality_gate.pin(self.repo.root, job, "main", cfg)
+        record = quality_gate.runtime_result(self.repo.root, job, "main", cfg, final=True)
+        job["quality_gate"] = record
+        self.assertTrue(record["blocking"])
+        self.assertTrue(quality_gate.completion_blocked(self.repo.root, job))
+        # Cannot be waived via accept
+        self.assertEqual(quality_gate.accept(job, "looks good enough", "2026-12-17T09:00:00", root=self.repo.root), [])
+        self.assertTrue(quality_gate.completion_blocked(self.repo.root, job))
+
+        # Now actually meet the target (<= 15)
+        self.repo.commit({"app/calc.py": branchy("compute", 10)})
+        passed = quality_gate.runtime_result(self.repo.root, job, "main", cfg, final=True)
+        job["quality_gate"] = passed
+        self.assertFalse(passed["blocking"])
+        self.assertFalse(quality_gate.completion_blocked(self.repo.root, job))
+
+    def test_size_and_dependency_remediation_targets_are_enforced(self):
+        from types import SimpleNamespace
+        from orchestrator import quality_gate
+
+        self.repo.commit({
+            ".quality-gate.json": '{"oversized_file_lines": 10}',
+            "app/big.py": "\n".join(f"X_{i} = {i}" for i in range(12)) + "\n",
+            "app/a.py": "import app.b\n",
+            "app/b.py": "import app.a\n",
+        })
+        cfg = SimpleNamespace(runtime_dir=self.repo.root / ".orchestrator")
+
+        # Size remediation: still 10 lines (>= 10) -> blocked; 8 lines (< 10) -> passes
+        self.repo.git("checkout", "-qb", "ai/rem-size")
+        self.repo.commit({"app/big.py": "\n".join(f"X_{i} = {i}" for i in range(10)) + "\n"})
+        size_job = {"job_id": "j-size", "branch": "ai/rem-size",
+                    "remediation_target": {"path": "app/big.py", "category": "size", "baseline_value": 12, "target_value": 10}}
+        quality_gate.pin(self.repo.root, size_job, "main", cfg)
+        self.assertTrue(quality_gate.runtime_result(self.repo.root, size_job, "main", cfg, final=True)["blocking"])
+        self.repo.commit({"app/big.py": "\n".join(f"X_{i} = {i}" for i in range(8)) + "\n"})
+        self.assertFalse(quality_gate.runtime_result(self.repo.root, size_job, "main", cfg, final=True)["blocking"])
+
+        # Dependency remediation: cycle still present -> blocked; cycle broken -> passes
+        self.repo.git("checkout", "-qb", "ai/rem-dep", "main")
+        dep_job = {"job_id": "j-dep", "branch": "ai/rem-dep",
+                   "remediation_target": {"path": "app/a.py", "category": "dependencies", "cycle": ["app.a", "app.b"]}}
+        quality_gate.pin(self.repo.root, dep_job, "main", cfg)
+        self.assertTrue(quality_gate.runtime_result(self.repo.root, dep_job, "main", cfg, final=True)["blocking"])
+        self.repo.commit({"app/b.py": "VALUE = 1\n"})
+        self.assertFalse(quality_gate.runtime_result(self.repo.root, dep_job, "main", cfg, final=True)["blocking"])

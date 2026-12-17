@@ -7,49 +7,36 @@
   // Entries with `listed: false` are left out of menus; their routes still work.
   const registry = [
     {
-      // Pages of their own, listed here so every setting is reached from one place (Settings in the sidebar).
-      id: "setup",
-      label: "Set up",
-      entries: [
-        {id: "checkup", label: "Onboarding checklist", description: "Project requirements, tools, environment checks, and selected workflows.", route: "#/checkup", enabled: true, status: null},
-        {id: "connections", label: "Connections", description: "Jira, Trello, Sentry, Figma and Unity builds for jobs, and Slack alerts.", route: "#/connections", enabled: true, status: null},
-        {id: "projects", label: "Projects", description: "Add, remove, or switch the active project.", route: "#/projects", enabled: true, status: null},
-      ],
-    },
-    {
       id: "project",
-      label: "This project",
+      label: "Project",
       entries: [
-        {id: "git", label: "Git setup", description: "Repository remote, branch settings, and GitHub connection.", route: "#/git", enabled: true, status: null},
-        {id: "firebase", label: "Tester build setup", description: "Configure Firebase App Distribution, signing, and tester groups. Send and track builds in App delivery.", route: "#/config/firebase", enabled: true, ownerOnly: true, status: null},
+        {id: "checkup", label: "Project setup", description: "Readiness overview and required prerequisites.", route: "#/checkup", enabled: true, status: null},
+        {id: "git", label: "Git & repository", description: "Repository remote, branch settings, and GitHub connection.", route: "#/git", enabled: true, status: null},
+        {id: "connections", label: "Integrations", description: "External services: Jira, Trello, Figma, Sentry, Datadog, and MCP servers.", route: "#/connections", enabled: true, status: null},
+        {id: "projects", label: "Projects", description: "Add, remove, or switch the active project.", route: "#/projects", enabled: true, listed: false, status: null},
+        {id: "firebase", label: "Tester build setup", description: "Configure Firebase App Distribution, signing, and tester groups.", route: "#/config/firebase", enabled: true, ownerOnly: true, listed: false, status: null},
         {id: "xcode-cloud", label: "Xcode Cloud", description: "Cloud builds and CI workflows.", route: "#/config/xcode-cloud", enabled: true, listed: false, status: null},
       ],
     },
     {
       id: "ai",
-      label: "AI",
+      label: "AI & automation",
       entries: [
-        {id: "ai", label: "AI & models", description: "Add AI tools and choose which model each role uses.", route: "#/config/ai", enabled: true, status: null},
-        {id: "models", label: "Models", description: "Which AI model each role (architect, planner, builder, reviewer) uses.", route: "#/config/models", enabled: true, listed: false, status: null},
-        {id: "ai-instructions", label: "Instructions for AI helpers", description: "What AI helpers should know about this project, and how each role behaves.", route: "#/config/ai-instructions", enabled: true, ownerOnly: true, status: null},
+        {id: "ai", label: "AI providers & models", description: "Connected AI tools and model assignments.", route: "#/config/ai", enabled: true, status: null},
+        {id: "models", label: "Models", description: "Which AI model each role uses.", route: "#/config/models", enabled: true, listed: false, status: null},
+        {id: "ai-instructions", label: "Project instructions", description: "Instructions shared with AI agents working on this project.", route: "#/config/ai-instructions", enabled: true, ownerOnly: true, status: null},
       ],
     },
     {
-      id: "computers",
-      label: "Computers & access",
+      id: "system",
+      label: "System",
       entries: [
-        {id: "fleet", label: "Machines", description: "Manage the build fleet or switch between your computers.", route: "#/config/fleet", enabled: true, status: null},
+        {id: "fleet", label: "Computers", description: "Manage connected computers and execution eligibility.", route: "#/config/fleet", enabled: true, status: null},
         {id: "computers", label: "Your computers", description: "Switch to another of your computers, or add one.", route: "#/computers", enabled: true, listed: false, hostedOnly: true},
-        {id: "access", label: "Who can sign in", description: "Choose which emails can sign in to this computer, with Google, Apple, GitHub or email.", route: "#/config/access", enabled: true, ownerOnly: true, status: null},
-        {id: "updates", label: "Updates", description: "Update Orchestrator on this and your other machines.", route: "#/config/updates", enabled: true, ownerOnly: true, status: null},
-      ],
-    },
-    {
-      id: "alerts",
-      label: "Alerts",
-      entries: [
-        {id: "alerts", label: "Alerts", description: "This device, Slack, email and your Mac: where updates reach you.", route: "#/config/alerts", enabled: true, ownerOnly: true, status: null},
+        {id: "access", label: "Access & permissions", description: "Who can sign in to this computer.", route: "#/config/access", enabled: true, ownerOnly: true, status: null},
+        {id: "alerts", label: "Notifications", description: "Slack, email, and device notifications.", route: "#/config/alerts", enabled: true, ownerOnly: true, status: null},
         {id: "email", label: "Email alerts", description: "Who gets emails, and the account that sends them.", route: "#/config/email", enabled: true, listed: false, ownerOnly: true, status: null},
+        {id: "updates", label: "Software updates", description: "Update Orchestrator on this and your other computers.", route: "#/config/updates", enabled: true, ownerOnly: true, status: null},
       ],
     },
   ];
@@ -171,21 +158,44 @@
     return "Not set";
   }
 
+  function chooserStatus(entry, state) {
+    if (!state || typeof state !== "object") return "";
+    if (entry.id === "git" && state.base_branch) return state.base_branch;
+    if (entry.id === "ai" && Array.isArray(state.ai?.providers)) {
+      const n = state.ai.providers.filter((p) => p.ready || p.installed).length;
+      return n ? `${n} connected` : "";
+    }
+    if (entry.id === "fleet" && Array.isArray(state.machines)) {
+      const enabled = state.machines.filter((m) => m.enabled !== false).length;
+      return state.machines.length ? `${enabled} of ${state.machines.length} enabled` : "";
+    }
+    if (entry.id === "alerts") {
+      const channels = [];
+      if (state.webhook?.set) channels.push("Slack");
+      if (state.email?.recipients?.length) channels.push("Email");
+      return channels.join(", ");
+    }
+    return "";
+  }
+
   function renderChooser(state = {}) {
+    const projectName = root.state?.project?.name || "";
     const html = groups(state.viewer?.role || "owner").map((group) => `
       <section class="configuration-chooser-group" aria-labelledby="configuration-chooser-${escapeHtml(group.id)}">
-        <h2 id="configuration-chooser-${escapeHtml(group.id)}">${escapeHtml(group.label)}</h2>
+        <h2 id="configuration-chooser-${escapeHtml(group.id)}">${escapeHtml(group.id === "project" && projectName ? `${group.label} · ${projectName}` : group.label)}</h2>
         <div class="configuration-chooser-list">
-          ${group.entries.map((entry) => entry.enabled
-            ? `<a class="configuration-choice" href="${escapeHtml(entry.route)}"><strong>${escapeHtml(entry.label)}</strong><span>${escapeHtml(entry.description)}</span></a>`
-            : `<button type="button" class="configuration-choice" data-why="${escapeHtml(entry.status)}" disabled><strong>${escapeHtml(entry.label)}</strong><span>${escapeHtml(entry.description)}</span><small>${escapeHtml(entry.status)}</small></button>`
-          ).join("")}
+          ${group.entries.map((entry) => {
+            const note = chooserStatus(entry, state);
+            return entry.enabled
+              ? `<a class="configuration-choice" href="${escapeHtml(entry.route)}"><strong>${escapeHtml(entry.label)}</strong>${note ? `<span>${escapeHtml(note)}</span>` : ""}</a>`
+              : `<button type="button" class="configuration-choice" data-why="${escapeHtml(entry.status)}" disabled><strong>${escapeHtml(entry.label)}</strong>${note ? `<span>${escapeHtml(note)}</span>` : ""}<small>${escapeHtml(entry.status)}</small></button>`;
+          }).join("")}
         </div>
       </section>
     `).join("");
     return {
-      title: "Configuration",
-      sub: "Choose one area to view or change.",
+      title: "Settings",
+      sub: "",
       html: `<div class="configuration-chooser">${html}</div>`,
     };
   }
@@ -472,7 +482,7 @@
     const secondary = (state.machines || []).filter((m) => m.enabled !== false && m.mode === "ssh");
     const plugins = (ai.plugins || []).map((p) => `<li><strong>${escapeHtml(p.name)}</strong>: ${escapeHtml(p.why)}</li>`).join("");
     return {
-      title: "Manage AI tools",
+      title: "AI providers & models",
       sub: ai.any_ready ? "" : "Install and connect an AI tool to plan, build, and review jobs.",
       html: `<div class="configuration-page">
         ${problemCard}
@@ -619,7 +629,7 @@
   // Every way Orchestrator reaches you, in one place.
   function renderAlerts(state) {
     return {
-      title: "Alerts",
+      title: "Notifications",
       sub: "",
       html: `<div class="configuration-page">
         ${deviceCard()}
@@ -698,8 +708,8 @@
       <span>${eventText(entry)}<span class="muted">${entry.ip ? `${escapeHtml(entry.ip)} · ` : ""}${escapeHtml(shortDate(entry.at))}</span></span>
     </div>`).join("");
     return {
-      title: "Who can sign in",
-      sub: "People with these emails can sign in with Google, Apple, GitHub or email and use this computer from anywhere. Each sign-in lasts 30 days.",
+      title: "Access & permissions",
+      sub: root.state?.project?.computer?.name ? `${root.state.project.computer.name} · Who can sign in to this computer` : "People with these emails can sign in with Google, Apple, GitHub or email and use this computer from anywhere. Each sign-in lasts 30 days.",
       html: `<div class="configuration-page">
         <section class="card configuration-card">
           <div class="card-h"><h2>Allowed emails</h2><button type="button" class="btn small go" data-config-action="access-add">Add email</button></div>
@@ -742,8 +752,8 @@
       </div>
     `).join("");
     return {
-      title: "Instructions for AI helpers",
-      sub: "Customize system prompts and behavioral guidelines for each specialized agent role.",
+      title: "Project instructions",
+      sub: root.state?.project?.name ? `${root.state.project.name} · Instructions shared with AI agents working on this project` : "Customize system prompts and behavioral guidelines for each specialized agent role.",
       html: `<div class="configuration-page">
         <section class="card configuration-card">
           <div class="card-h"><h2>Specialized Agent Roles</h2><span class="count">${rolePrompts.length}</span></div>
@@ -816,8 +826,8 @@
     `).join("");
     const hasRemote = machines.some((m) => m.mode !== "local");
     return {
-      title: "Machines",
-      sub: "",
+      title: "Computers",
+      sub: "Account & project · Manage connected computers and execution eligibility",
       html: `<div class="configuration-page">
         ${placementCard(state.placement, machines)}
         <section class="card configuration-card">
@@ -890,8 +900,8 @@
 
   function renderUpdates(state) {
     return {
-      title: "Updates",
-      sub: "",
+      title: "Software updates",
+      sub: root.state?.project?.computer?.name || "",
       html: `<div class="configuration-page">
         <section class="card configuration-card">
           <div class="card-h"><h2>Orchestrator Software Updates</h2></div>

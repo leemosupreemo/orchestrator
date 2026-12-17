@@ -2089,7 +2089,7 @@ const member = P.render("ai", {ai});  // members' config carries no keys
 process.stdout.write(JSON.stringify({title: page.title, sub: page.sub, html: page.html, member: member.html, entry: P.resolve("ai", "member")?.route || null}));
 """)
         html = result["html"]
-        self.assertEqual(result["title"], "Manage AI tools")
+        self.assertEqual(result["title"], "AI providers & models")
         self.assertIn("Install and connect an AI tool", result["sub"])
         self.assertIn('data-free-ai', html)
         self.assertNotIn('data-ai-install="opencode"', html)
@@ -2179,7 +2179,7 @@ const page = globalThis.ConfigurationPages.render('ai', {
 process.stdout.write(JSON.stringify({title: page.title, html: page.html}));
 """)
         html = result["html"]
-        self.assertEqual(result["title"], "Manage AI tools")
+        self.assertEqual(result["title"], "AI providers & models")
         self.assertIn("Ready to use on this computer", html)
         self.assertIn("Needs sign-in", html)
         self.assertIn("Not installed", html)
@@ -2521,7 +2521,7 @@ process.stdout.write(JSON.stringify({ids, menu: pages.renderMenu('member'), acce
             self.assertNotIn(entry_id, result["ids"])
         for entry_id in ("ai", "git"):
             self.assertIn(entry_id, result["ids"])
-        self.assertNotIn("Who can sign in", result["menu"])
+        self.assertNotIn("Access &amp; permissions", result["menu"])
         self.assertNotIn("models", result["ids"])  # models are part of the shared AI destination
         self.assertIsNone(result["access"])
         self.assertEqual(result["models"]["route"], "#/config/models")  # existing links remain usable
@@ -2538,10 +2538,10 @@ process.stdout.write(JSON.stringify(entries.filter((entry) => entry.id === 'flee
 const page = globalThis.ConfigurationPages.render(undefined, {viewer: {role: 'member'}});
 process.stdout.write(JSON.stringify(page.html));
 """)
-        self.assertNotIn("Instructions for AI helpers", html)
-        self.assertNotIn("Who can sign in", html)
+        self.assertNotIn("Project instructions", html)
+        self.assertNotIn("Access &amp; permissions", html)
         self.assertNotIn("Base branch", html)
-        self.assertIn("AI &amp; models", html)
+        self.assertIn("AI providers &amp; models", html)
         self.assertNotIn("#/config/fleet", html)  # local members cannot manage the build fleet
 
     def test_role_ui_hides_owner_controls_and_can_restore_them(self):
@@ -2694,16 +2694,16 @@ process.stdout.write(JSON.stringify({
 const page = globalThis.ConfigurationPages.render(undefined, {});
 process.stdout.write(JSON.stringify(page));
 """)
-        self.assertEqual(result["title"], "Configuration")
-        for group in ("This project", ">AI<", "Computers &amp; access", "Alerts"):
+        self.assertEqual(result["title"], "Settings")
+        for group in ("Project", "AI &amp; automation", "System"):
             self.assertIn(group, result["html"])
         self.assertNotIn("Troubleshooting", result["html"])  # its checks are on Readiness now
-        for route in ("#/config/ai", "#/config/alerts", "#/config/ai-instructions",
-                      "#/config/fleet", "#/config/firebase"):
+        for route in ("#/checkup", "#/git", "#/connections", "#/config/ai", "#/config/alerts",
+                      "#/config/ai-instructions", "#/config/fleet"):
             self.assertIn(route, result["html"])
-        self.assertNotIn("#/config/models", result["html"])  # models share the AI page
-        self.assertNotIn("#/config/email", result["html"])  # email is one card on the Alerts page
-        for route in ("#/checkup", "#/connections", "#/projects"):  # pages of their own, reached from Settings
+        for hidden in ("#/config/models", "#/config/email", "#/projects", "#/config/firebase"):
+            self.assertNotIn(hidden, result["html"])
+        for route in ("#/checkup", "#/connections"):  # pages of their own, reached from Settings
             self.assertIn(route, result["html"])
         for route in ("#/config/documentation", "#/config/setup-wizard", "#/config/audit", "#/ux-review"):
             self.assertNotIn(route, result["html"])  # reachable elsewhere, not repeated
@@ -2724,7 +2724,7 @@ const page = globalThis.ConfigurationPages.render('ai', {
 });
 process.stdout.write(JSON.stringify(page));
 """)
-        self.assertEqual(result["title"], "Manage AI tools")
+        self.assertEqual(result["title"], "AI providers & models")
         self.assertIn('id="api-keys"', result["html"])  # the keys card, on the page for adding an AI
         for label in ("Anthropic", "OpenAI", "Ollama", "Saved", "From environment", "Not set"):
             self.assertIn(label, result["html"])
@@ -5127,6 +5127,44 @@ class HealthEndpointTests(ServerTestCase):
         self.assertEqual([row["path"] for row in data["technical_debt"]["hotspots"]], ["calculator.py"])
         self.assertNotIn(str(self.root), json.dumps(data["technical_debt"]))
 
+    def test_code_quality_endpoint_uses_base_branch_resolver_and_links_active_jobs(self):
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                                  cwd=self.root, capture_output=True, text=True, check=True).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        (self.root / ".quality-gate.json").write_text('{"oversized_file_lines": 4}')
+        (self.root / "calc.py").write_text("\n".join(f"V_{i} = {i}" for i in range(6)) + "\n")
+        git("add", "--", ".quality-gate.json", "calc.py")
+        git("commit", "-qm", "Main hotspot")
+        git("checkout", "-qb", "develop")
+        (self.root / "develop_big.py").write_text("\n".join(f"D_{i} = {i}" for i in range(8)) + "\n")
+        git("add", "--", "develop_big.py")
+        git("commit", "-qm", "Develop hotspot")
+        dev_head = git("rev-parse", "HEAD")
+
+        # Override base branch via global_base_branch in settings (project.json remains main)
+        settings_path = ui.settings_path(self.root)
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+        settings["global_base_branch"] = "develop"
+        settings_path.write_text(json.dumps(settings))
+
+        # Active remediation job for develop_big.py
+        job_path = self.root / ".orchestrator" / "jobs" / "20260922-rem-1.json"
+        job = json.loads((self.root / ".orchestrator" / "jobs" / "20260922-bug-1.json").read_text())
+        job.update(id="20260922-rem-1", job_id="20260922-rem-1", title="Refactor develop_big.py",
+                   remediation_target={"path": "develop_big.py", "category": "size", "baseline_value": 8, "target_value": 4})
+        job_path.write_text(json.dumps(job))
+
+        res, data = self.request("GET", "/api/code-quality")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(data["branch"], "develop")
+        self.assertEqual(data["commit"], dev_head)
+        by_path = {h["path"]: h for h in data["hotspots"]}
+        self.assertIn("develop_big.py", by_path)
+        self.assertEqual(by_path["develop_big.py"]["job"]["id"], "20260922-rem-1")
+
     def test_prd_platforms_features_and_tests_are_read_from_the_project(self):
         (self.root / "docs" / "product").mkdir(parents=True)
         text = prd_mod.replace_section(prd_mod.template("X"), "pitch", "A thing.\n\nBuilt for: iOS app, Backend / API")
@@ -5165,7 +5203,7 @@ class TechnicalDebtCardTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
     def test_renders_measured_evidence_and_encodes_the_refactor_draft(self):
         source = (PACKAGE_ROOT / "orchestrator/web/static/app.js").read_text()
-        begin = source.index("function buildRefactorJobSummary(")
+        begin = source.index("function buildRefactorTarget(")
         end = source.index('pages["code-quality"] =', begin)
         script = """
 const assert = require("node:assert/strict");
@@ -5189,6 +5227,18 @@ assert.ok(!decodeURIComponent(encoded).includes("recent change"));
 const unavailable = technicalDebtCard({status: "unavailable", reason: "No Git history.", hotspots: []});
 assert.ok(unavailable.includes("No Git history."));
 assert.ok(!unavailable.includes("Draft refactor"));
+const inProgress = technicalDebtCard({
+  status: "checked", branch: "main", commit: "b".repeat(40), hotspot_count: 1,
+  coverage: {source_files: 1, history_available: true},
+  hotspots: [{path: "app/a.py", oversized: false, cycle: ["app.a", "app.b"], recent_commits: 1,
+              job: {id: "job-42", title: "Break cycle", status: "planned"}}],
+});
+assert.ok(inProgress.includes("Refactor job in progress"));
+assert.ok(inProgress.includes("#/jobs/job-42"));
+assert.ok(!inProgress.includes("Create refactor job"));
+const depSummary = buildRefactorJobSummary({path: "app/a.py", cycle: ["app.a", "app.b"]}, {complexity_max: 15, oversized_file_lines: 1500});
+assert.ok(depSummary.includes("app.a, app.b"));
+assert.ok(depSummary.includes("relevant regression tests"));
 """
         subprocess.run(["node", "--require", HTML_JS, "-e", script], check=True)
 
@@ -5532,9 +5582,11 @@ class AccessibilityStaticTests(unittest.TestCase):
                      "#/measure", "#/help"):
             self.assertIn(href, sidebar.links)
         self.assertNotIn("#/docs", sidebar.links)  # no Docs item: the guides are on Help
-        for href in ("#/connections", "#/projects", "#/checkup", "#/git"):  # set once: under Settings (Configuration), not the sidebar
-            self.assertNotIn(href, sidebar.links)
-        for control in ("project-select", "search-btn", "configuration-menu-trigger", "notify-btn", "signout-btn"):
+        for href in ("#/connections", "#/checkup", "#/git", "#/config/ai", "#/config/fleet", "#/config/alerts"):
+            self.assertIn(href, sidebar.links)
+        for relocated in ("#/projects", "#/config/firebase"):
+            self.assertNotIn(relocated, sidebar.links)
+        for control in ("project-select", "search-btn", "notify-btn", "signout-btn"):
             self.assertIn(control, sidebar.controls)
 
     def test_copy_stays_plain_and_consistent(self):
@@ -5678,8 +5730,9 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('aria-activedescendant', self.js)
 
     def test_sidebar_tools_are_grouped_by_purpose(self):
-        for label in ("Build &amp; ship", "Review", "Settings"):
+        for label in ("Build &amp; ship", "Review", "Project", "AI &amp; automation", "System"):
             self.assertIn(f'<span class="label">{label}</span>', self.html)
+        self.assertNotIn('<span class="label">Settings</span>', self.html)
 
     def test_configuration_uses_plain_names_and_keeps_the_old_term_in_the_description(self):
         config = (self.STATIC / "configuration.js").read_text()
@@ -10230,7 +10283,7 @@ class SidebarLayoutTests(unittest.TestCase):
                               "process.stdout.write(JSON.stringify(globalThis.ConfigurationPages.groups('owner')[0]))",
                               str(self.STATIC / "configuration.js")], capture_output=True, text=True)
         first = json.loads(out.stdout)
-        self.assertEqual((first["label"], [e["route"] for e in first["entries"]]), ("Set up", ["#/checkup", "#/connections", "#/projects"]))
+        self.assertEqual((first["label"], [e["route"] for e in first["entries"]]), ("Project", ["#/checkup", "#/git", "#/connections"]))
 
 
 class ConnectionsAndModalLayoutConsistencyTests(unittest.TestCase):
