@@ -903,63 +903,66 @@ def pin(root: Path, job: dict, base_branch: str, config: Any, *, resume: bool = 
     job["quality_analyzers_managed"] = True
 
 
-def remediation_findings(repo: Repo, head: str, target: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Verify a remediation job's resulting commit meets its structured target."""
-    if not isinstance(target, dict) or not target.get("path"):
-        return []
-    path = str(target["path"])
-    category = str(target.get("category") or "")
-    if category == "complexity":
-        symbol = str(target.get("symbol") or "")
-        max_c = int(target.get("target_value") or cfg["complexity_max"])
-        text = repo.blobs(head, [path]).get(path)
-        funcs = python_functions(text) if text is not None else None
-        if text is None or funcs is None or symbol not in funcs:
-            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, symbol or path, 1,
-                                  "Refactor target could not be verified",
-                                  f"Could not measure {symbol or path} at {head[:8]}.",
-                                  {"category": category, "target": max_c},
-                                  "Ensure the target function is present and parseable.")]
-        actual = funcs[symbol]["complexity"]
-        if actual > max_c:
-            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, symbol,
-                                  funcs[symbol]["line"], "Refactor complexity target not met",
-                                  f"{symbol} has {actual} decision points (target <= {max_c}).",
-                                  {"category": category, "actual": actual, "target": max_c},
-                                  f"Reduce {symbol} to {max_c} decision points or fewer.")]
-    elif category == "size":
-        max_l = int(target.get("target_value") or cfg["oversized_file_lines"])
-        text = repo.blobs(head, [path]).get(path)
-        if text is None:
-            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, path, 1,
-                                  "Refactor target could not be verified",
-                                  f"Could not read {path} at {head[:8]}.",
-                                  {"category": category, "target": max_l},
-                                  "Ensure the target file is present in the resulting commit.")]
-        actual = len(text.splitlines())
-        if actual >= max_l:
-            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, path, 1,
-                                  "Refactor file size target not met",
-                                  f"{path} has {actual} lines (target < {max_l}).",
-                                  {"category": category, "actual": actual, "target": max_l},
-                                  f"Reduce {path} below {max_l} lines.")]
-    elif category == "dependencies":
-        exclusions = sorted(set(cfg["exclude"]))
-        g = _Python(repo, head, head, exclusions, cfg["max_python_files"]).graphs()
-        mod = module_name(path)
-        if g is None:
-            return [_gate_finding("remediation", "remediation_unverified", "high", "new", path, mod, 1,
-                                  "Circular dependency check could not be verified",
-                                  f"Python import graph exceeded {cfg['max_python_files']} files at {head[:8]}.",
-                                  {"category": category, "module": mod},
-                                  "Reduce Python file scope or verify import cycles manually.")]
-        if any(mod in group for group in cycles(g["new"])):
-            return [_gate_finding("remediation", "remediation_unmet", "high", "new", path, mod, 1,
-                                  "Circular dependency remains",
-                                  f"{mod} is still part of an import cycle.",
-                                  {"category": category, "module": mod},
-                                  "Break the circular dependency between the participating modules.")]
-    return []
+def remediation_findings(repo: Repo, head: str, target: dict[str, Any] | list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Verify a remediation job's resulting commit meets all structured targets."""
+    targets = target if isinstance(target, list) else [target]
+    findings: list[dict[str, Any]] = []
+    for item in targets:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        path = str(item["path"])
+        category = str(item.get("category") or "")
+        if category == "complexity":
+            symbol = str(item.get("symbol") or "")
+            max_c = int(item.get("target_value") or cfg["complexity_max"])
+            text = repo.blobs(head, [path]).get(path)
+            funcs = python_functions(text) if text is not None else None
+            if text is None or funcs is None or symbol not in funcs:
+                findings.append(_gate_finding("remediation", "remediation_unverified", "high", "new", path, symbol or path, 1,
+                                              "Refactor target could not be verified",
+                                              f"Could not measure {symbol or path} at {head[:8]}.",
+                                              {"category": category, "target": max_c},
+                                              "Ensure the target function is present and parseable."))
+            elif funcs[symbol]["complexity"] > max_c:
+                actual = funcs[symbol]["complexity"]
+                findings.append(_gate_finding("remediation", "remediation_unmet", "high", "new", path, symbol,
+                                              funcs[symbol]["line"], "Refactor complexity target not met",
+                                              f"{symbol} has {actual} decision points (target <= {max_c}).",
+                                              {"category": category, "actual": actual, "target": max_c},
+                                              f"Reduce {symbol} to {max_c} decision points or fewer."))
+        elif category == "size":
+            max_l = int(item.get("target_value") or cfg["oversized_file_lines"])
+            text = repo.blobs(head, [path]).get(path)
+            if text is None:
+                findings.append(_gate_finding("remediation", "remediation_unverified", "high", "new", path, path, 1,
+                                              "Refactor target could not be verified",
+                                              f"Could not read {path} at {head[:8]}.",
+                                              {"category": category, "target": max_l},
+                                              "Ensure the target file is present in the resulting commit."))
+            elif len(text.splitlines()) >= max_l:
+                actual = len(text.splitlines())
+                findings.append(_gate_finding("remediation", "remediation_unmet", "high", "new", path, path, 1,
+                                              "Refactor file size target not met",
+                                              f"{path} has {actual} lines (target < {max_l}).",
+                                              {"category": category, "actual": actual, "target": max_l},
+                                              f"Reduce {path} below {max_l} lines."))
+        elif category == "dependencies":
+            exclusions = sorted(set(cfg["exclude"]))
+            g = _Python(repo, head, head, exclusions, cfg["max_python_files"]).graphs()
+            mod = module_name(path)
+            if g is None:
+                findings.append(_gate_finding("remediation", "remediation_unverified", "high", "new", path, mod, 1,
+                                              "Circular dependency check could not be verified",
+                                              f"Python import graph exceeded {cfg['max_python_files']} files at {head[:8]}.",
+                                              {"category": category, "module": mod},
+                                              "Reduce Python file scope or verify import cycles manually."))
+            elif any(mod in group for group in cycles(g["new"])):
+                findings.append(_gate_finding("remediation", "remediation_unmet", "high", "new", path, mod, 1,
+                                              "Circular dependency remains",
+                                              f"{mod} is still part of an import cycle.",
+                                              {"category": category, "module": mod},
+                                              "Break the circular dependency between the participating modules."))
+    return findings
 
 
 def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, final: bool = True) -> dict:
@@ -987,7 +990,7 @@ def runtime_result(root: Path, job: dict, base_branch: str, config: Any, *, fina
     except (ValueError, TypeError, OSError, AttributeError):
         fingerprint = digest = "unreadable"
     record = evaluate(root, base, head, analyzers=tools, accepted=accepted, runtime_policy_digest=digest)
-    if isinstance(job.get("remediation_target"), dict):
+    if isinstance(job.get("remediation_target"), (dict, list)):
         cfg, _ = load_settings(repo.blobs(base, [CONFIG_FILE]).get(CONFIG_FILE))
         rem = remediation_findings(repo, head, job["remediation_target"], cfg)
         if rem:

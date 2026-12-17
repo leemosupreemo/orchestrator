@@ -60,17 +60,14 @@ pages.connections(undefined, new URLSearchParams()).then(page => console.log(JSO
             ] for p in public_providers()},
         }
 
-    def test_connections_sections_follow_requested_order(self):
+    def test_connections_is_narrowed_to_external_integrations_and_contextual_links(self):
         html = self.render(self.data())
-        sections = ["connections-plugins", "connections-alerts", "connections-git",
-                    "connections-analytics", "connections-mobile", "connections-mcp"]
-        positions = []
-        for section in sections:
+        for section in ("connections-plugins", "connections-mobile", "connections-mcp"):
             self.assertIn(f'id="{section}"', html)
-            positions.append(html.index(f'id="{section}"'))
-        self.assertEqual(positions, sorted(positions))
-        self.assertIn('href="#/git"', html)
-        self.assertIn('href="#/config/alerts"', html)
+        for removed in ("connections-alerts", "connections-git", "connections-analytics"):
+            self.assertNotIn(f'id="{removed}"', html)
+        for link in ("#/config/alerts", "#/git", "#/measure", "#/delivery", "#/config/ai"):
+            self.assertIn(f'href="{link}"', html)
         self.assertIn('data-rec-tool="shellfish"', html)
         self.assertIn('data-rec-mcp="context7"', html)
         self.assertNotIn('id="connections-plugins-title"', html)
@@ -90,42 +87,8 @@ pages.connections(undefined, new URLSearchParams()).then(page => console.log(JSO
             for provider in providers:
                 self.assertIn(f'data-conn="{provider}"', body)
                 self.assertEqual(html.count(f'data-conn="{provider}"'), 1)
-        analytics = html.split('id="connections-analytics"', 1)[1]
-        self.assertIn('data-analytics-p="mixpanel"', analytics)
-
-    def test_each_provider_has_its_own_status_tree_and_settings_link(self):
-        html = self.render(self.data())
-        for provider in public_providers():
-            with self.subTest(provider=provider["id"]):
-                self.assertIn(f'data-analytics-p="{provider["id"]}"', html)
-                card = html.split(f'data-analytics-p="{provider["id"]}"', 1)[1].split("</section>", 1)[0]
-                self.assertIn(f'{provider["name"]} MCP by LLM organization', card)
-                self.assertIn("1 / 2 installed", card)
-                self.assertIn("OpenAI (Codex)", card)
-                self.assertIn("Anthropic (Claude Code)", card)
-                self.assertIn(f'data-setup-copy="configure {provider["id"]}"', card)
-                self.assertIn(f'href="#/measure?provider={provider["id"]}"', card)
-                self.assertIn("Not connected", card)
-                self.assertNotIn("Open project", card)
-
-    def test_only_connected_provider_has_a_dashboard_link(self):
-        for provider in public_providers():
-            with self.subTest(provider=provider["id"]):
-                html = self.render(self.data(provider["id"], True), role="member")
-                self.assertEqual(html.count("Connected (EU)"), 1)
-                self.assertIn(f'href="{provider["dashboards"]["eu"]}"', html)
-                for other in public_providers():
-                    if other["id"] != provider["id"]:
-                        self.assertNotIn(f'href="{other["dashboards"]["eu"]}"', html)
-
-    def test_missing_key_is_not_shown_as_connected(self):
-        html = self.render(self.data("mixpanel"))
-        self.assertIn("Key missing", html)
-        self.assertNotIn('href="https://eu.mixpanel.com/project"', html)
 
     def test_analytics_failure_keeps_connections_usable(self):
         html = self.render(None)
-        self.assertIn("Analytics connection status is unavailable", html)
+        self.assertIn('id="connections-plugins"', html)
         self.assertIn('href="#/measure"', html)
-        analytics_section = html.split('id="connections-analytics"', 1)[1].split('id="recommended-installs"', 1)[0]
-        self.assertNotIn("Not configured", analytics_section)

@@ -5407,7 +5407,7 @@ function renderSetupPanel() {
     : "";
   panel.innerHTML = `<div class="setup-panel-h"><strong>Setup</strong><span class="muted">${s.required_done}/${s.required_total} required</span>
     <button class="btn small ghost" data-setup-close aria-label="Close">✕</button></div><div class="setup-panel-b">${setupListHtml(s)}${masterLine}${masterActions}
-    <a class="btn small ghost setup-panel-more" href="#/checkup" data-setup-close>Open onboarding checklist</a></div>`;
+    <a class="btn small ghost setup-panel-more" href="#/checkup" data-setup-close>Open project setup</a></div>`;
 }
 
 async function openSetupPanel() {
@@ -9413,7 +9413,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${changeSummaryFull ? (typeof jobChangeSummaryHtml === "function" ? jobChangeSummaryHtml(changeSummaryFull) : `<div class="card-b card-b-split t-secondary"><strong>What changed:</strong> ${esc(changeSummaryFull)}</div>`) : ""}
           <div class="card-b delta-summary-line">
             ${deltaUnsaved ? `<div class="delta-line unsaved">${esc(deltaUnsaved)}</div>` : ""}
-            ${state.project?.dirty_files ? `<div class="row wrap gap-8 muted t-secondary"><span>${plural(state.project.dirty_files, "uncommitted file")} in workspace.</span><a href="#/git?show=changes">Open Git setup</a></div>` : ""}
+            ${state.project?.dirty_files ? `<div class="row wrap gap-8 muted t-secondary"><span>${plural(state.project.dirty_files, "uncommitted file")} in workspace.</span><a href="#/git?show=changes">Open Git &amp; repository</a></div>` : ""}
             <div class="diff-files">${allFiles.slice(0, 12).map((f) => `<details class="diff-file" data-no-animate data-diff-path="${esc(f)}"><summary class="mono">${esc(f)}</summary><pre class="diff" aria-live="polite">Loading…</pre></details>`).join("") || `<span class="muted">No modified files</span>`}${allFiles.length > 12 ? `<div class="muted">+${allFiles.length - 12} more: download the full diff (the download button above) for every file</div>` : ""}</div>
           </div>
           ${builderSummaryDoc ? `<details class="raw diffstat-details"><summary>View builder summary</summary><div class="card-b md">${Markdown.render(builderSummaryDoc.text)}</div></details>` : ""}
@@ -13108,20 +13108,23 @@ const READINESS_CHECKS = [["check", "Tools and logins", "Command-line tools, sig
   ["check_config", "Project config", "Validate .orchestrator/project.json"], ["worker_check", "Worker machines", "Remote build machines respond"],
   ["test", "Orchestrator health check", "Orchestrator's own self-tests, to confirm it works on this computer"]];
 
-function buildRefactorTarget(item, thresholds = {}, commit = "") {
+function buildRefactorTargets(item, thresholds = {}, commit = "") {
   const maxC = thresholds.complexity_max || 15;
   const maxL = thresholds.oversized_file_lines || 1500;
+  const targets = [];
   if (item.complexity) {
-    return { path: item.path, category: "complexity", baseline_commit: commit, scope: [item.path], symbol: item.complexity.symbol, baseline_value: item.complexity.decisions, target_value: maxC };
+    targets.push({ path: item.path, category: "complexity", baseline_commit: commit, scope: [item.path], symbol: item.complexity.symbol, baseline_value: item.complexity.decisions, target_value: maxC });
   }
   if (item.oversized) {
-    return { path: item.path, category: "size", baseline_commit: commit, scope: [item.path], baseline_value: item.lines, target_value: maxL };
+    targets.push({ path: item.path, category: "size", baseline_commit: commit, scope: [item.path], baseline_value: item.lines, target_value: maxL });
   }
   if (item.cycle?.length) {
-    return { path: item.path, category: "dependencies", baseline_commit: commit, scope: [item.path], cycle: item.cycle };
+    targets.push({ path: item.path, category: "dependencies", baseline_commit: commit, scope: [item.path], cycle: item.cycle });
   }
-  return null;
+  return targets.length === 1 ? targets[0] : targets.length ? targets : null;
 }
+
+const buildRefactorTarget = buildRefactorTargets;
 
 function buildRefactorJobSummary(item, thresholds = {}) {
   const maxC = thresholds.complexity_max || 15;
@@ -13279,8 +13282,8 @@ pages["code-quality"] = async (_args, query) => {
 
 pages.checkup = async () => {
   const owner = state.you?.role !== "member";
-  const responses = await Promise.allSettled([api("health"), api("setup"), api("preflight"), api("integrations"), api("analytics"), owner ? api("config") : Promise.resolve(null)]);
-  const [health, setup, preflight, plugins, analytics, config] = responses.map((r) => r.status === "fulfilled" ? r.value : null);
+  const responses = await Promise.allSettled([api("health"), api("setup"), api("preflight"), api("integrations"), api("analytics"), owner ? api("config") : Promise.resolve(null), owner ? api("ai/machines").catch(() => null) : Promise.resolve(null)]);
+  const [health, setup, preflight, plugins, analytics, config, aiMachines] = responses.map((r) => r.status === "fulfilled" ? r.value : null);
   if (setup) setupState = setup; // existing setup buttons use the current checklist
   const d = health || {name: state.project?.name || "Project", stage: "Product status unavailable", items: []};
   const product = d.items.map((i) => i.id === "prd" && i.status === "todo" ? {...i,
@@ -13360,7 +13363,12 @@ pages.checkup = async () => {
   const READINESS_RANK = { fail: 0, todo: 0, warn: 1, unknown: 1, checking: 2, ok: 3, not_required: 4 };
   const sortedEnvChecks = [...environmentChecks].sort((a, b) => (READINESS_RANK[a.status] ?? 2) - (READINESS_RANK[b.status] ?? 2));
   const currentComputer = state.project?.computer?.name || "";
-  const otherReadyComputer = (config?.machines || []).find((m) => m.enabled !== false && m.takes_jobs !== false && m.models > 0 && (!currentComputer || m.name !== currentComputer));
+  const reachableMap = new Map((aiMachines?.machines || []).map((m) => [m.name, Boolean(m.reachable)]));
+  const needsXcode = (environmentChecks || []).some((c) => ["xcode", "simulator", "xcode-machine"].includes(c.id) && c.status !== "ok");
+  const otherReadyComputer = (config?.machines || []).find((m) => m.enabled !== false && m.takes_jobs !== false && m.models > 0
+    && (!currentComputer || m.name !== currentComputer)
+    && reachableMap.get(m.name) === true
+    && (!needsXcode || m.xcode));
   const readinessSummaryHtml = (items, available = Boolean(preflight)) => {
     if (!available) return `<div class="card-b"><div class="title">Readiness unverified</div><p class="muted m-0">Environment checks are unavailable. Recheck to verify this computer.</p></div>`;
     const failing = items.filter((i) => i.status === "fail" || i.status === "todo");
@@ -13391,7 +13399,6 @@ pages.checkup = async () => {
     title: "Project setup",
     sub: `${esc(d.name)} · ${esc(d.stage)}`,
     html: `
-      ${next ? `<section class="card mb-16 card-next"><div class="card-h"><h2>Next: ${esc(next.title)}</h2></div><div class="card-b stack">${next.setup ? action(next, true) : `<p>${esc(next.detail)}</p><div>${action(next, true)}</div>`}</div></section>` : ""}
       ${group("Required to run jobs", required)}
       ${group("Required for selected workflows", workflows)}
       <section class="card mb-16" id="computer-readiness">
@@ -13403,9 +13410,7 @@ pages.checkup = async () => {
           <div class="list mt-8">${READINESS_CHECKS.filter(([a]) => ConfigurationPages.canRunAction(a, state)).map(([a, title, hint]) =>
             `<div class="item"><div class="main-col"><div class="title">${esc(title)}</div><div class="meta">${esc(hint)}</div></div><div class="side"><button type="button" class="btn small" ${act(a)}>Run</button></div></div>`).join("")}</div>
         </details>
-      </section>
-      ${group("Optional", optional)}
-      <section class="card mt-16"><div class="card-h"><h2>UX and design</h2><a class="btn small" href="#/ux-review">Open UX review</a></div><div class="card-b muted" id="ux-checkup">Checking…</div></section>`,
+      </section>`,
     after: () => {
       const paintPreflight = async (refresh) => {
         const box = $("#preflight-list");
@@ -13428,10 +13433,6 @@ pages.checkup = async () => {
         }
       };
       $("#preflight-refresh")?.addEventListener("click", () => paintPreflight(true));
-      api("ux-pass").then(({passes, settings}) => {
-        const last = passes[0];
-        $("#ux-checkup").textContent = last ? `Last pass ${ago(Date.parse(last.at) / 1000)}: ${plural(last.counts.findings, "finding")}, ${last.counts.major} major or worse.` : settings && (settings.url || settings.simulator || settings.android || settings.macos) ? "No pass yet. Run one from UX review." : "No pass yet, and no screens set up. UX review shows how.";
-      }).catch(() => { $("#ux-checkup").textContent = "Couldn't read the UX review."; });
     },
   };
 };
@@ -16220,7 +16221,7 @@ pages.git = async (_, query) => {
   </section>` : "";
   const gitControls = g.is_repo ? `${branchCard}${changesCard}` : "";
   return {
-    title: "Git setup",
+    title: "Git & repository",
     sub: !g.is_repo || !g.has_commits ? esc(branchLabel) : "", // the Source control dropdown says what's in use; only a repo that isn't ready needs a line here
     html: `<div class="git-page">${problemCard}${gitControls}${sourceControlCard}${connectionCard}${integrationCard}</div>`,
     after: () => {
@@ -17902,51 +17903,17 @@ pages.connections = async (_, query) => {
         }).join("") || `<p class="muted">No plugins are available for this Orchestrator.</p>`}
         <p class="muted mt-12" data-owner-only>Credentials are verified, saved on your computer, and never shown again.</p>
       </section>
-      <section class="connections-section" id="connections-alerts" aria-labelledby="connections-alerts-title">
-        <h2 class="connections-section-title" id="connections-alerts-title">Alerts / notifications</h2>
-        <div class="conn-grid">
-          <section class="card conn-card"><div class="card-b stack">
-            <div class="row"><strong class="conn-name">${providerIcon("slack")}Slack &amp; chat webhooks</strong><span class="badge ${hook?.set ? (hook.paused ? "" : "good") : ""}">${hook?.set ? (hook.paused ? "Paused" : "Connected") : "Not connected"}</span></div>
-            <p class="muted">Send job updates and completion alerts to a Slack or chat webhook.</p>
-            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
-          </div></section>
-          <section class="card conn-card"><div class="card-b stack">
-            <div class="row"><strong class="conn-name">Email alerts</strong><span class="badge ${config?.email?.recipients?.length ? "good" : ""}">${config?.email?.recipients?.length ? `${plural(config.email.recipients.length, "recipient", "recipients")}` : "Not configured"}</span></div>
-            <p class="muted">Deliver status updates and summaries to email recipients.</p>
-            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
-          </div></section>
-          <section class="card conn-card"><div class="card-b stack">
-            <div class="row"><strong class="conn-name">Browser &amp; phone push</strong></div>
-            <p class="muted">Get push notifications on this browser or phone when jobs need you or finish.</p>
-            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
-          </div></section>
-          <section class="card conn-card"><div class="card-b stack">
-            <div class="row"><strong class="conn-name">Desktop notifications</strong><span class="badge ${config?.desktop_notifications !== false ? "good" : ""}">${config?.desktop_notifications !== false ? "On" : "Off"}</span></div>
-            <p class="muted">Show a desktop banner on the computer running Orchestrator when a job finishes.</p>
-            <div><a class="btn small primary" href="#/config/alerts">Configure</a></div>
-          </div></section>
-        </div>
-      </section>
-      <section class="connections-section" id="connections-git" aria-labelledby="connections-git-title">
-        <h2 class="connections-section-title" id="connections-git-title">Git</h2>
-        <div class="conn-grid"><section class="card conn-card"><div class="card-b stack">
-          <div class="row"><strong class="conn-name">Repository &amp; branches</strong>${gitPill}</div>
-          <p class="muted">Switch branches, sync commits, and review uncommitted changes.</p>
-          ${state.project?.branch ? `<div class="mono conn-summary">Current branch: ${esc(state.project.branch)}</div>` : ""}
-          <div><a class="btn small primary" href="#/git">Configure</a></div>
-        </div></section></div>
-      </section>
-      <section class="connections-section" id="connections-analytics" aria-labelledby="connections-analytics-title">
-        <h2 class="connections-section-title" id="connections-analytics-title">Analytics</h2>
-        <div class="conn-grid">${analyticsData ? analyticsConnectionCards(analyticsData, true) : `<section class="card conn-card">
-        <div class="card-b stack">
-          <strong class="conn-name">${providerIcon("analytics")}Product Analytics &amp; KPIs</strong>
-          <div class="notice">Analytics connection status is unavailable. Try again from Analytics.</div>
-          <a href="#/measure" class="btn small">Manage analytics &amp; KPIs ↗</a>
-        </div>
-      </section>`}</div>
-      </section>
       ${renderRecommendedInstalls(mcpData, owner)}
+      <section class="card">
+        <div class="card-b row wrap gap-12 muted t-secondary">
+          <span>Looking for other settings?</span>
+          <a href="#/config/alerts">Notifications</a>
+          <a href="#/git">Git &amp; repository</a>
+          <a href="#/measure">Analytics</a>
+          <a href="#/delivery">App delivery</a>
+          <a href="#/config/ai">AI providers &amp; models</a>
+        </div>
+      </section>
     </div>`,
     after: () => {
       ConfigurationPages.applyRole(state.you?.role || "owner", view);
@@ -18857,7 +18824,7 @@ pages["new-project"] = async (_, query) => {
           : `<span class="muted">You have described the product, its audience and the core user needs. Review the brief on the Product page before planning.</span>`}
         ${created ? `<a class="btn small" href="#/product">Review product requirements</a>` : ""}</section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
-        <span class="muted">GitHub publishing isn't done yet. Finish it here, or use a local Git workflow from Git setup.</span>${ghPanel()}
+        <span class="muted">GitHub publishing isn't done yet. Finish it here, or use a local Git workflow from Git &amp; repository.</span>${ghPanel()}
         <div class="row"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create the GitHub repository</button></div></div>` : ""}
       ${created ? `<section class="card mt-16" id="np-architecture"><div class="card-b stack"><strong>Next: choose the architecture</strong>
         <span class="muted">${result?.recommend_platform ? "You asked for a platform recommendation. " : ""}A model reads your product requirements${result?.recommend_platform ? "" : ", the platforms you picked"} and the build tools on this Mac, then proposes the language, frameworks, structure and packages that fit this product, with the alternatives it weighed. You approve it before the first feature is planned, so the first job builds on a deliberate choice.</span>
@@ -22342,11 +22309,11 @@ function resolveRoute() {
   if (parts[0] === "jobs") return { page: "home", args: [], nav: "home", query }; // Jobs list lives on Home
   if (parts[0] === "config") {
     const section = ConfigurationPages.resolve(parts[1]);
-    return { page: "config", args: section ? [section.id] : [], nav: section?.id || "config", query };
+    return { page: "config", args: section ? [section.id] : [], nav: section?.id === "xcode-cloud" ? "xcode-cloud" : "config", query };
   }
   if (parts[0] === "connect" || parts[0] === "computers") return { page: parts[0], args: [], nav: null, query };
-  if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "projects", query };
-  if (["connections", "projects", "git"].includes(parts[0])) return { page: parts[0], args: [], nav: parts[0], query };
+  if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "config", query };
+  if (["connections", "projects", "git", "checkup"].includes(parts[0])) return { page: parts[0], args: [], nav: "config", query };
   if (parts[0] === "product") return { page: "product", args: [], nav: "product", query };
   if (parts[0] === "architecture") return { page: "product", args: [], nav: "product", query: new URLSearchParams("section=architecture") }; // lives on Product
   if (parts[0] === "docs") return { page: "docs", args: parts.slice(1), nav: "docs", query };

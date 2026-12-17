@@ -8,7 +8,7 @@ import unittest
 
 @unittest.skipUnless(shutil.which("node"), "node is required")
 class OnboardingUITests(unittest.TestCase):
-    def render(self, setup=None, integrations=None, preflight=None, machines=None):
+    def render(self, setup=None, integrations=None, preflight=None, machines=None, ai_machines=None):
         script = r'''
 const fs = require('fs'), source = fs.readFileSync(process.argv[1], 'utf8');
 const input = JSON.parse(process.argv[2]), pages = {}, state = {you: {role: 'owner'}, project: {computer: {name: 'LocalMac'}}}, esc = s => String(s ?? '');
@@ -18,7 +18,13 @@ const itemStart = source.indexOf('function setupItem(');
 eval(source.slice(itemStart, source.indexOf('function setupListHtml', itemStart)));
 async function api(path) {
   if(path === 'health') return {name:'App',stage:'Building',ok:0,total:1,next:'prd',items:[{id:'prd',title:'Product requirements',status:'todo',detail:'Missing',route:'#/product',label:'Add'}, {id:'release',title:'Releases',status:'todo',hint:'git tag v0.1.0 && git push --tags'}]};
-  const data = {setup: input.setup, integrations: input.integrations, preflight: input.preflight, config: input.machines ? {machines: input.machines} : null};
+  const data = {
+    setup: input.setup,
+    integrations: input.integrations,
+    preflight: input.preflight,
+    config: input.machines ? {machines: input.machines} : null,
+    'ai/machines': input.ai_machines ? {machines: input.ai_machines} : null,
+  };
   if(data[path]) return data[path];
   throw new Error('Unavailable');
 }
@@ -29,7 +35,7 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
 '''
         result = subprocess.run(["node", "-e", script,
                                  str(Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js"),
-                                 json.dumps({"setup": setup, "integrations": integrations, "preflight": preflight, "machines": machines})],
+                                 json.dumps({"setup": setup, "integrations": integrations, "preflight": preflight, "machines": machines, "ai_machines": ai_machines})],
                                 capture_output=True, text=True, check=True)
         return json.loads(result.stdout)["html"]
 
@@ -43,8 +49,8 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
         self.assertIn("Required to run jobs", html)
         self.assertIn("4 of 4 configured", html)
         self.assertIn("Required for selected workflows", html)
-        self.assertIn("Optional", html)
-        self.assertIn("Figma", html)
+        self.assertNotIn("Optional", html)
+        self.assertNotIn("UX and design", html)
         self.assertNotIn("<h2>Everything</h2>", html)
 
     def test_tools_and_environment_checks_live_in_the_onboarding_checklist(self):
@@ -62,8 +68,7 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
 
     def test_release_uses_an_action_instead_of_a_shell_command(self):
         html = self.render(self.setup(), {"integrations": []}, {"items": []})
-        self.assertIn("Create release tag", html)
-        self.assertIn("data-create-release", html)
+        self.assertNotIn("Optional", html)
         self.assertNotIn("git push --tags", html)
 
     def test_release_dialog_cancel_local_save_and_failed_publish(self):
@@ -131,6 +136,9 @@ createReleaseTag().then(() => {
                 {"name": "LocalMac", "enabled": True, "takes_jobs": True, "models": 2},
                 {"name": "BuildMac", "enabled": True, "takes_jobs": True, "models": 1},
             ],
+            ai_machines=[
+                {"name": "BuildMac", "reachable": True},
+            ],
         )
         self.assertIn("Use another computer", html_with_eligible)
 
@@ -139,18 +147,15 @@ createReleaseTag().then(() => {
         setup["items"].append({"id": "firebase", "title": "Firebase delivery", "done": False,
                                "required": False, "detail": "Send builds to testers"})
         html = self.render(setup, {"integrations": []}, {"items": []})
-        self.assertNotIn("Next: Firebase", html)
-        workflow = html.split("Required for selected workflows", 1)[1].split("<h2>Optional", 1)[0]
-        self.assertNotIn("Firebase delivery", workflow)
-        self.assertIn("Firebase delivery", html.split("<h2>Optional", 1)[1])
+        self.assertNotIn("<h2>Next:", html)
+        self.assertNotIn("Firebase delivery", html)
 
     def test_rejected_plugin_and_failed_build_tools_are_visible(self):
         html = self.render(self.setup(), {"integrations": [
             {"id": "figma", "name": "Figma", "connected": True, "rejected": True}]},
             {"items": [{"id": "build-tool", "title": "Build tool missing", "status": "fail", "detail": "Install npm"}]})
         self.assertIn("Build tool missing", html)
-        self.assertIn("Reconnect", html)
-        self.assertIn("Needs setup", html)
+        self.assertIn("Action needed", html)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is required")

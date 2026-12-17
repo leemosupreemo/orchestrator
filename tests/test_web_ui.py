@@ -5203,7 +5203,7 @@ class TechnicalDebtCardTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
     def test_renders_measured_evidence_and_encodes_the_refactor_draft(self):
         source = (PACKAGE_ROOT / "orchestrator/web/static/app.js").read_text()
-        begin = source.index("function buildRefactorTarget(")
+        begin = source.index("function buildRefactorTargets(")
         end = source.index('pages["code-quality"] =', begin)
         script = """
 const assert = require("node:assert/strict");
@@ -5239,6 +5239,11 @@ assert.ok(!inProgress.includes("Create refactor job"));
 const depSummary = buildRefactorJobSummary({path: "app/a.py", cycle: ["app.a", "app.b"]}, {complexity_max: 15, oversized_file_lines: 1500});
 assert.ok(depSummary.includes("app.a, app.b"));
 assert.ok(depSummary.includes("relevant regression tests"));
+const multiTargets = buildRefactorTargets({
+  path: "app/huge.py", oversized: true, lines: 1800, cycle: ["app.huge", "app.other"],
+  complexity: {symbol: "run", decisions: 30},
+}, {complexity_max: 15, oversized_file_lines: 1500}, "abc123");
+assert.equal(multiTargets.length, 3);
 """
         subprocess.run(["node", "--require", HTML_JS, "-e", script], check=True)
 
@@ -5582,9 +5587,8 @@ class AccessibilityStaticTests(unittest.TestCase):
                      "#/measure", "#/help"):
             self.assertIn(href, sidebar.links)
         self.assertNotIn("#/docs", sidebar.links)  # no Docs item: the guides are on Help
-        for href in ("#/connections", "#/checkup", "#/git", "#/config/ai", "#/config/fleet", "#/config/alerts"):
-            self.assertIn(href, sidebar.links)
-        for relocated in ("#/projects", "#/config/firebase"):
+        self.assertIn("#/config", sidebar.links)
+        for relocated in ("#/connections", "#/checkup", "#/git", "#/config/ai", "#/config/fleet", "#/config/alerts", "#/projects", "#/config/firebase"):
             self.assertNotIn(relocated, sidebar.links)
         for control in ("project-select", "search-btn", "notify-btn", "signout-btn"):
             self.assertIn(control, sidebar.controls)
@@ -5730,9 +5734,10 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('aria-activedescendant', self.js)
 
     def test_sidebar_tools_are_grouped_by_purpose(self):
-        for label in ("Build &amp; ship", "Review", "Project", "AI &amp; automation", "System"):
+        for label in ("Build &amp; ship", "Review"):
             self.assertIn(f'<span class="label">{label}</span>', self.html)
-        self.assertNotIn('<span class="label">Settings</span>', self.html)
+        for hidden in ("Settings", "Project", "AI &amp; automation", "System"):
+            self.assertNotIn(f'<span class="label">{hidden}</span>', self.html)
 
     def test_configuration_uses_plain_names_and_keeps_the_old_term_in_the_description(self):
         config = (self.STATIC / "configuration.js").read_text()

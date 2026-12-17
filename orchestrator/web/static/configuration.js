@@ -162,8 +162,10 @@
     if (!state || typeof state !== "object") return "";
     if (entry.id === "git" && state.base_branch) return state.base_branch;
     if (entry.id === "ai" && Array.isArray(state.ai?.providers)) {
-      const n = state.ai.providers.filter((p) => p.ready || p.installed).length;
-      return n ? `${n} connected` : "";
+      const ready = state.ai.providers.filter((p) => p.ready).length;
+      const unauth = state.ai.providers.filter((p) => p.installed && !p.ready).length;
+      if (ready) return unauth ? `${ready} ready · ${unauth} needs auth` : `${ready} ready`;
+      return unauth ? `${unauth} installed (unauthenticated)` : "";
     }
     if (entry.id === "fleet" && Array.isArray(state.machines)) {
       const enabled = state.machines.filter((m) => m.enabled !== false).length;

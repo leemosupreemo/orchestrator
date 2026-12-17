@@ -73,6 +73,7 @@
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
     <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   </svg>
   <div class="app">
     <header class="mobile-header">
@@ -116,21 +117,10 @@
         <a href="#/ux-review" data-route="ux-review"><span>UX review</span></a>
         <a href="#/measure" data-route="measure"><span>Analytics</span></a>
         <a href="#/project-docs" data-route="project-docs"><span>Documentation</span></a>
-        <span class="label">Project</span>
-        <a href="#/checkup" data-route="checkup"><span>Project setup</span></a>
-        <a href="#/git" data-route="git"><span>Git &amp; repository</span></a>
-        <a href="#/connections" data-route="connections"><span>Integrations</span></a>
-        <span class="label">AI &amp; automation</span>
-        <a href="#/config/ai" data-route="ai"><span>AI providers &amp; models</span></a>
-        <a href="#/config/ai-instructions" data-route="ai-instructions" data-owner-only><span>Project instructions</span></a>
-        <span class="label">System</span>
-        <a href="#/config/fleet" data-route="fleet" data-owner-only><span>Computers</span></a>
-        <a href="#/config/access" data-route="access" data-owner-only><span>Access &amp; permissions</span></a>
-        <a href="#/config/alerts" data-route="alerts" data-owner-only><span>Notifications</span></a>
-        <a href="#/config/updates" data-route="updates" data-owner-only><span>Software updates</span></a>
       </nav>
       <!-- Occasional actions: quiet rows at the foot, not buttons competing with the navigation. -->
       <div class="sidebar-footer">
+        <a class="btn ghost settings-btn" href="#/config" data-route="config"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
         <a class="btn ghost help-btn" href="#/help" data-route="help">Help</a>
         <button type="button" class="btn ghost feedback-btn" id="feedback-btn" aria-label="Feedback"><svg class="icon" aria-hidden="true"><use href="#i-feedback"/></svg><span>Feedback</span></button>
         <button class="btn ghost console-btn" data-action="console" data-owner-only><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>Open full console</button>
