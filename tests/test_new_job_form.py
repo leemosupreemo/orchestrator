@@ -149,7 +149,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertLess(self.combined.index('id="nj-mode-toggles"'), self.combined.index('name="yolo"'))
         self.assertIn('nj-toggle-yolo', self.combined)
         self.assertIn('nj-toggle-free', self.combined)
-        self.assertIn('orchestrator_nj_toggle_seen:', self.page)
+        self.assertNotIn('orchestrator_nj_toggle_seen:', self.page)  # switching gives no message
         self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
 
     def test_mode_toggles_share_the_bottom_row_with_submit(self):

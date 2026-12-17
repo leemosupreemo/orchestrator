@@ -3612,7 +3612,7 @@ class ActionTests(unittest.TestCase):
         sp.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=self.root, check=True)
         sp.run(["git", "config", "branch.main.remote", "origin"], cwd=self.root, check=True)
         sp.run(["git", "config", "branch.main.merge", "refs/heads/main"], cwd=self.root, check=True)
-        params = {"job": "20260922-bug-1", "summary": "s", "feedback": "f", "answer": "a", "change": "c",
+        params = {"job": "20260922-bug-1", "summary": "s", "feedback": "f", "answer": "a", "change": "c", "request": "r",
                   "provider": "claude", "name": "Suite", "branch": "main", "menu": "keys", "feature": "word-score", "epic": "ep-test", "framework": "xcbeautify",
                   "id": "srv-default", "file": "AuthKey_ABC123DEFG.p8", "issuer": "6b2330c7-0203-4e58-9924-ba5c1f42e1a8",
                   "platform": "ios", "from": "The Air", "to": "local", "acknowledged": True, "ability": "codex-review", "tool": "dotnet"}

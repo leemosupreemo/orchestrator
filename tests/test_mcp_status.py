@@ -1098,7 +1098,7 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
     def test_job_hero_keeps_problem_succinct_with_single_primary_action(self):
         app = APP.read_text(encoding="utf-8")
         self.assertIn("Details (${problem.lines.length})", app)
-        self.assertIn('const nextBtnClass = signInAction || clearLockAction ? "btn small" : "btn small primary";', app)
+        self.assertIn('const nextBtnClass = blockedBySetup || signInAction || clearLockAction ? "btn small" : "btn small primary";', app)
 
     def test_analytics_page_includes_performance_metrics_subsection(self):
         app = APP.read_text(encoding="utf-8")

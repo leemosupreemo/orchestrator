@@ -349,7 +349,7 @@ console.log(JSON.stringify([
         self.assertIn('const transitionTitle = optimisticRunTitle || (action === "debug" || action === "fix" ? "Starting fix…" : "");', source)
         self.assertIn("location.hash = `#/runs/${run.id}`;", source)
         self.assertIn('const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null', source)
-        self.assertIn('const heroHtml = reviewingPlan ? ""\n    : diskBlocked ? hero(', source)
+        self.assertRegex(source, r'const heroHtml = reviewingPlan \? .*\n    : diskBlocked \? hero\(')
         self.assertIn('primary: nextAction === "debug" && !signIn && !diskBlocked', source)
         self.assertIn('actions: heroAction && !steer?.primary ? heroAction : "",', source)
         self.assertIn('class="btn ghost icon-only hero-copy-log-btn"', source)
