@@ -1103,9 +1103,11 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
 
 def look_for_dependencies(job: dict) -> str:
     """Before any AI is asked: add what the project already has of what this job lacks. Returns why the attempt can't help, or ""."""
-    from orchestrator import dependencies
+    from orchestrator import dependencies, resource_recovery
     if got := dependencies.supply(job, ROOT, OUTPUT_DIR.parent):
-        print(f"      - Already in this project, so added to the job: {', '.join(got)}.", flush=True)
+        print(f"      - Already here, so this job can use it: {', '.join(got)}.", flush=True)
+        if (move := resource_recovery.next_move(job, ROOT)) and move["action"] == "revise":
+            return move["reason"]  # the plan was made around its absence, so building it isn't what was asked for
     return dependencies.stopped(job, ROOT)
 
 

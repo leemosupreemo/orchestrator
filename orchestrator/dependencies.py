@@ -2,7 +2,8 @@
 
 required_resources is the one list of what a job needs. This decides what Orchestrator does about it by itself:
 
-- `supply`: look in what the project's earlier jobs already found before asking the person. It adds that reference to the job.
+- `supply`: look on this computer (missing_files) and in what the project's earlier jobs already found before asking the person. It
+  adds that reference to the job.
 - `remember`: once something is found to be there, keep the reference for the whole project, with what it has, where in it, and on which
   computer (`has`, on the project's reference).
 - `stopped`: what the last attempt stopped on, while it is still missing. Trying again would only find the same thing out again.
@@ -43,9 +44,11 @@ def _file(ref: dict[str, Any], root: Path, runtime: Path) -> Path | None:
 def supply(job: dict[str, Any], root: Path, runtime: Path) -> list[str]:
     """Add the project's references that were found to have what this job still lacks. Returns the names of what they have. One whose
     file is gone isn't added. Where it can be seen here it is looked for again, not taken on trust."""
+    from orchestrator import missing_files
+    here = missing_files.look(job, root)
     lacking = [n for n in required_resources.still_open(job, root) if n["kind"] in ADDABLE and not required_resources.suppliers(job, n)]
     known = references.of_project(runtime) if lacking else []
-    got = []
+    got = [*here]
     for entry in lacking:
         for saved in known:
             held = next((h for h in _has(saved) if _same_thing(h["name"], entry["name"])), None)

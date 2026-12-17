@@ -1409,6 +1409,9 @@ Each job page is focused on getting the feature realized and reviewed, with plum
   and the job resumes if so. If it isn't, or the AI can't tell, the job says so and waits for you. A job you paused stays paused.
   **Found once, kept for the project.** A file or folder found to have what a job needed becomes a project reference, with what it has and
   which computer it's on. Later jobs that need the same thing get it without asking. Remove it on the Product page to stop that.
+  **Missing on one computer isn't missing on all.** When a job changes computers, what it lacked is looked for again. A project file its
+  plan called absent that is here counts as found, and the job offers **Update plan** rather than building a plan made without it. A folder outside the
+  project that the project's docs name is shown with **Use it**: nothing reads it until you agree, and only an owner can.
 - **References.** Everything the AI was given to work from: files, project documents, links, connected-app items and logs. **Add reference**
   works at any point in the job, with an optional note on what it's for. Nothing is re-planned, and nothing runs unless the job stopped for it (see **Needed first**): one added during a run
   is read at the next step, one added to a plan waiting for you is read if you revise it, and a finished job stays finished.

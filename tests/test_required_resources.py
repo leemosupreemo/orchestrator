@@ -447,6 +447,7 @@ const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const act = (name, params) => `data-action="${name}" data-params="${esc(JSON.stringify(params))}"`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, formatBytes = String;
+const state = {};
 const installToolButtonHtml = (tool) => tool ? `<button data-install-tool="${tool.id}">Install ${tool.name}…</button>` : '';
 eval(cut('const REF_ICON', '// The project\'s own: saved once') + cut('// What a reference has, of what', '// The one Add reference dialog') + cut('const resourcesNeededHtml', 'function recoveryPolicyHtml') + `
 const client = { id: 'N-1', name: 'DAoC <client>', why: 'Rebuilds textures.', kind: 'folder', state: 'missing', addable: true, tasks: [2], references: [], finding: '', note: '', reassessed: null };
@@ -462,6 +463,12 @@ assert((html.match(/data-resource=/g) || []).length === 2, 'what is missing or w
 const row = jobReferencesHtml('j', [ref], false, 0, all);
 assert(row.includes('Spawns · ') && row.includes('>Found<') && row.includes('Maps · ') && row.includes('Not found here'), 'a reference says everything it is said to have, each with its own answer');
 assert((html.match(/data-resource-use/g) || []).length === 1, 'only what could still be in something attached offers to use it');
+const found = { ...client, here: { path: '/Users/me/<x>', folder: true, allow: '/Users/me/<x>' } };
+html = neededFirstHtml('j', [], [found]);
+assert(html.includes('/Users/me/&lt;x&gt;') && html.includes('data-resource-here=') && html.includes('data-resource-add'), 'offered where it is, beside adding another');
+state.you = { role: 'member' };
+assert(!neededFirstHtml('j', [], [found]).includes('data-resource-here=') && neededFirstHtml('j', [], [{ ...found, here: { ...found.here, allow: '' } }]).includes('data-resource-here='), 'only an owner allows a folder');
+state.you = null;
 html = neededFirstHtml('j', [], [client], true);
 assert(html.includes('Missing') && !html.includes('<button'), 'a copy of another computer\\'s job only says so');
 html = neededFirstHtml('j', [], [{ ...client, kind: 'access', addable: false, finding: 'P-1', reassessed: { possible: false, how: 'It signs the build' } }]);

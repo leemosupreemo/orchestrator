@@ -159,6 +159,12 @@ def _can_go_on(job: dict[str, Any], root: Path | None, missing: list[dict[str, A
     return not missing and not dependencies.stopped(job, root)
 
 
+def _at(known: dict[str, Any]) -> str:
+    """Where in the project it was found, for the planner."""
+    said = known.get("checked") if isinstance(known.get("checked"), dict) else {}
+    return f" at `{said['path']}`" if said.get("path") and not said.get("references") else ""
+
+
 def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] | None:
     """The way on that something added since the job stopped opens: {label, reason, action, button, params?, remaining}, or None."""
     from orchestrator import blockers, task_states
@@ -168,11 +174,11 @@ def next_move(job: dict[str, Any], root: Path | None = None) -> dict[str, Any] |
                *({**n, "plan_lacked": f"{n['name']} isn't available"} for n in required_resources.recorded(job)
                  if n.get("plan_lacked") and n["id"] not in still and (suppliers(job, n) or (required_resources.verdict(job, n) or {}).get("state") == required_resources.FOUND))]:
         names = _named([f"“{r.get('name')}”" for r in new])
-        return {"label": "Plan can use what you added", "action": "revise", "button": "Update plan", "remaining": [],
+        return {"label": "Plan can use what you added" if any(suppliers(job, n) or "url" in n or "path" in n or "locations" in n for n in new) else "Plan can use what was found", "action": "revise", "button": "Update plan", "remaining": [],
                 "reason": f"This plan was made without {names}. Update plan works out what can be done now. "
                           "Finished work and your requirements are kept, and nothing is built until the new plan is ready.",
                 "params": {"corrective": True, "change": "These are available now, and this plan assumed they weren't: "
-                           + " ".join(f"{r.get('name')} (the plan assumed: {r['plan_lacked']})" for r in new)
+                           + " ".join(f"{r.get('name')}{_at(r)} (the plan assumed: {r['plan_lacked']})" for r in new)
                            + " Plan the work they make possible. Keep the original requirements and the work that is finished. What is "
                              "still missing stays missing: don't claim it."}}
     if other := [n for n in opened if (n.get("reassessed") or {}).get("possible")]:

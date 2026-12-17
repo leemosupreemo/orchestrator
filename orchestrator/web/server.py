@@ -73,7 +73,7 @@ from orchestrator import epics as epic_store
 from orchestrator import milestones as milestone_store
 from orchestrator import decisions as decision_store
 from orchestrator import experience_loop
-from orchestrator import job_files, living_spec, local_references, plan_notes, references, required_resources, resource_recovery
+from orchestrator import job_files, living_spec, local_references, missing_files, plan_notes, references, required_resources, resource_recovery
 from orchestrator import project_chat
 from orchestrator import controller_lease
 from orchestrator import machine_fit
@@ -1614,6 +1614,8 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
                     "steps": first_p.get("steps") or [],
                     "work_remaining": [p["summary"] for p in prereqs],
                 }
+            if (move := resource_recovery.next_move(job, root)) and move["action"] == "revise":  # carrying on would build a plan that is out of date
+                return {**state("needs_you", "attention", move["label"], move["reason"], "revise", move["button"], params=move["params"]), "whole_reason": True}
             return state("needs_you", "attention", "Blocker cleared",
                          f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.",
                          resume_action, "Resume run", params=resume_params)
@@ -4542,7 +4544,8 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         "outputs": outputs,
         "project_reference_count": len(references.of_project(runtime_dir(root))),
         "references": (attached := [{**r, "available": None} if remote else r for r in job_references(root, job, path.stem)]),  # its files are on that computer
-        "required_resources": required_resources.for_page(job, attached, root),
+        "required_resources": [{**r, "here": missing_files.elsewhere_here(r, root)} if r["state"] in ("missing", "not_found") and not remote else r
+                               for r in required_resources.for_page(job, attached, root)],
         "logs": [resolve_linked_log(root, ref) for ref in linked_logs(job)],
         "docs": docs,
         "changes": job_changes(root, job),
@@ -9739,7 +9742,8 @@ class UIServer(LocalHTTPServer):
             if job_id in running or job.get("moved_to") or machine_fit.moving(job) or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
-                    or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
+                    or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)) \
+                    or (resource_recovery.next_move(job, root) or {}).get("action") == "revise":  # its plan is out of date
                 continue
             claimed = False
 
@@ -9833,6 +9837,7 @@ class UIServer(LocalHTTPServer):
 
             def settle(current: dict[str, Any]) -> None:
                 machine_fit.taken_over(current)
+                missing_files.look(current, root)  # what the other computer lacked may be here
                 if left:
                     current["last_error"] = left
                 elif backup:
@@ -9841,7 +9846,7 @@ class UIServer(LocalHTTPServer):
             job = update_job_file(path, settle)
             source = job["handovers"][-1].get("from")
             self.audit.record("job_taken_over", "Orchestrator", ip="server", job=job_id, source=source)
-            if not left:
+            if not left and (resource_recovery.next_move(job, root) or {}).get("action") != "revise":
                 _start_unattended(self, root, job_id, path, job)
                 started.append(job_id)
                 print(f"  Continuing {job_id}, which {source} couldn't run", flush=True)
@@ -9856,6 +9861,14 @@ class UIServer(LocalHTTPServer):
         folder = jobs_dir(root)
         for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
             job, job_id = read_json_file(path), path.stem
+            if job.get("status") == "human-needed" and job_id not in running and not job.get("moved_to") and not controller_lease.blocking_holder(job) \
+                    and missing_files.look(json.loads(json.dumps(job, default=str)), root):  # whatever it stopped for, also a job brought here by hand
+                try:
+                    job = update_job_file(path, lambda current: None if current.get("moved_to") else missing_files.look(current, root) and None)
+                except UIError as exc:
+                    if exc.status != HTTPStatus.NOT_FOUND:
+                        raise
+                    continue
             if job.get("status") != "human-needed" or not (job.get("stopped_for_resource") or job.get("stopped_for_reference")) \
                     or job_id in running or job.get("moved_to") or job.get("paused_by_user") or job.get("blocker") or (str(root), job_id) in self._publishing_jobs \
                     or (job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job)) \

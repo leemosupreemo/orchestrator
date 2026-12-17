@@ -18135,7 +18135,8 @@ function missingResourceHtml(jobId, r, readOnly, usable) {
       ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
       ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : look}</div>`}</div>
+      ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(r.here))}">Use it</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : look}</div>`}</div>
     ${readOnly ? "" : `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${esc(r.name)}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary><div class="more-menu">${menu}</div></details>`}</div>`;
 }
 
@@ -18344,6 +18345,15 @@ async function useExistingReference(jobId, resource, card) {
   if (ok && use.length) await postReferences(jobId, { resources: [resource.id], use });
 }
 
+// What a job lacks is on this computer, outside the project: its folder is allowed only once the person says so.
+async function useWhatIsHere(jobId, resource, here) {
+  if (here.allow && !(await formDialog("Use it for this job?", `<p>Jobs will be able to read this folder: <span class="mono">${esc(here.allow)}</span></p>
+    <small class="hint-text">Read-only. It stays on this computer and nothing is uploaded, but the AI tools you use can read it and send what they read to their provider.</small>`, "Use it"))) return;
+  try { if (here.allow) await api("local-files/allow", { method: "POST", body: { path: here.allow } }); }
+  catch (err) { toast(err.message, true); return; }
+  await postReferences(jobId, { resources: [resource], local: [{ path: here.path, folder: here.folder }] });
+}
+
 const wantedResources = () => JSON.parse($("#references")?.dataset.resources || "[]");
 
 async function changeReference(row, what) {
@@ -18381,6 +18391,8 @@ document.addEventListener("click", (e) => {
   if (add) void addReferencesToJob(add.dataset.refAdd, wantedResources());
   const needed = e.target.closest("[data-resource]");
   if (needed && e.target.closest("[data-resource-add]")) void addReferencesToJob(needed.dataset.resourceJob, wantedResources(), needed.dataset.resource);
+  const here = needed && e.target.closest("[data-resource-here]");
+  if (here) void useWhatIsHere(needed.dataset.resourceJob, needed.dataset.resource, JSON.parse(here.dataset.resourceHere));
   if (needed && e.target.closest("[data-resource-use]")) {
     const resource = wantedResources().find((r) => r.id === needed.dataset.resource);
     if (resource) void useExistingReference(needed.dataset.resourceJob, resource, $("#references"));

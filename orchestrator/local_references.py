@@ -68,9 +68,8 @@ def _resolved(path: str) -> Path:
         os.close(fd)
 
 
-def allow(path: str) -> str:
-    """Let references use this folder. Refuses a whole disk or home folder, and folders that hold keys or settings."""
-    from orchestrator import private_files
+def allowable(path: str) -> Path:
+    """The real folder at `path`, when it may be allowed: not a whole disk or home folder, or one that holds keys or settings."""
     target, home = _resolved(path), Path.home().resolve()
     if not target.is_dir():
         raise LocalReferenceError("Choose a folder.")
@@ -81,6 +80,13 @@ def allow(path: str) -> str:
     private = [home / name for name in _PRIVATE] + [_file().parent]
     if _hidden(target) or any(_overlap(p, target) for q in private for p in (q, q.resolve())):
         raise LocalReferenceError("That folder can hold keys or private settings, so it can't be used.")
+    return target
+
+
+def allow(path: str) -> str:
+    """Let references use this folder."""
+    from orchestrator import private_files
+    target = allowable(path)
     _file().parent.mkdir(parents=True, exist_ok=True)
     private_files.update_json(_file(), lambda now: {**now, "folders": list(dict.fromkeys([*(now.get("folders") or []), str(target)]))})
     return str(target)

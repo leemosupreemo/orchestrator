@@ -155,6 +155,11 @@ needs no person: it looks before asking, keeps what was found for the project, a
 - **The way on**: **Add required reference** when nothing can go on without it, **Resume** when something can. Once it is added
   (`next_move`): **Update plan** when the plan was made around its absence; **Resume work** when nothing else is missing, or when some tasks don't need what is;
   **Check again** when everything is built. What is still missing is named.
+- **"Absent" is about one computer** (`missing_files.py`, no AI). `look` runs before work, when a job is taken over and in the service's
+  regular round: a path the plan itself says is absent, that is here and that git doesn't have, is found, once per computer. Something found only
+  in the folder of the computer the job came from goes back among the missing. A plan made without what is here is never resumed by itself:
+  **Update plan** is offered, and a run stops once to say so. `elsewhere_here` reads the project's Markdown files for a path outside the project that fits
+  what is missing and exists here. It is only shown; **Use it** allows the folder (`local_references.allow`, with its refusals) and adds it.
 - **A program or license only another computer has** moves the job there by itself: see **Which computer** below.
 - **Another computer** (`elsewhere`): when the next work needs a file or folder only another computer has, the button that would have
   started it here is **Continue on** that computer, which hands the job over as it is now.
