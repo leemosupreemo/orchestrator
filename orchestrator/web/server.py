@@ -47,6 +47,7 @@ import sys
 import termios
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
@@ -166,6 +167,9 @@ IDLE_PROMPT_SECONDS = 20
 # doesn't stop them, and one waited 54 minutes for a code nobody was going to paste. Work runs (builds, model calls, servers) are
 # not here: silence is normal for them, and model calls have their own limits.
 ABANDON_IDLE_SECONDS = {"ai_connect": 15 * 60}
+DRAIN_SECONDS = 3  # how long output is still read once a run's own process has ended
+SETTLE_SECONDS = 2  # how long a reader waits for what a run that just ended found
+READER_GRACE_SECONDS = 10  # a process gone this long with its run not ended: its reader is stuck
 OUTPUT_MAX_WAIT_SECONDS = 20  # a long-poll answers within this, well inside the 100 s proxies such as Cloudflare allow
 JOB_TYPES = ["bug", "feature", "design", "coverage", "quick", "freestyle"]
 BRANCH_MODES = ["new", "current", "manual"]
@@ -361,7 +365,9 @@ class PtySession:
             )
         finally:
             os.close(slave)
-        threading.Thread(target=self._pump, name=f"pty-{sid}", daemon=True).start()
+        self._settled = threading.Event()
+        self._thread = threading.Thread(target=self._pump, name=f"pty-{sid}", daemon=True)
+        self._thread.start()
 
     # -- lifecycle
 
@@ -369,8 +375,79 @@ class PtySession:
     def running(self) -> bool:
         return self.exit_code is None
 
+    _settled: threading.Event | None = None  # class defaults: tests build sessions without __init__
+    _result: dict[str, Any] | None = None
+    _gone_at: float | None = None
+
+    @property
+    def result(self) -> dict[str, Any] | None:
+        """What the run found, read from its output once it ends. A run that has just ended gets a moment for that to be worked out, so
+        what follows a run sees both at once. Only a moment: what reads the result can never make the run look like it is still going."""
+        if self._settled is not None and self.ended is not None and threading.current_thread() is not self._thread:
+            self._settled.wait(max(0.0, self.ended + SETTLE_SECONDS - time.time()))
+        return self._result
+
+    @result.setter
+    def result(self, value: dict[str, Any] | None) -> None:
+        self._result = value
+
+    def _publish_exit(self, code: int) -> None:
+        """The run is over, and everyone can see it: before its cleanup, its summary and what the job is told, which can fail or take long."""
+        with self._cond:
+            if self.exit_code is not None:
+                return
+            self.ended = self._gone_at or time.time()
+            if self.stopping or self.stopped:
+                self.stopped, self.stopping = True, False
+                self.stop_reason = self.stop_reason or "user"
+            self.exit_code = code
+            try:
+                self._timeline.finish(code)
+            except Exception:
+                traceback.print_exc()
+            self._cond.notify_all()
+
+    def reconcile(self) -> None:
+        """Ends a run whose process is gone but whose reader never got to say so (stuck writing its log, say)."""
+        if not self.running or getattr(self, "_proc", None) is None or (code := self._proc.poll()) is None:
+            return
+        self._gone_at = self._gone_at or time.time()
+        if time.time() - self._gone_at > READER_GRACE_SECONDS:
+            self._publish_exit(code)
+
     def _pump(self) -> None:
+        try:
+            self._read_output()
+        except Exception:  # whatever went wrong with reading it, the process still ends and is seen to
+            traceback.print_exc()
+        code = self._proc.wait()
+        status = "exited" if code == 0 else f"exited with code {code}"
+        self._append(f"\r\n\x1b[90m[{status}]\x1b[0m\r\n".encode())
+        try:
+            self._close_transcript()  # first, since a log that couldn't be saved is said in the output; stuck on it, `reconcile` ends the run
+        except Exception:
+            traceback.print_exc()
+        self._publish_exit(code)
+        try:
+            for step in (lambda: os.close(self._fd), self._on_exit, lambda: self._summarize(code)):
+                try:
+                    if step:
+                        step()
+                except OSError:
+                    pass
+                except Exception:
+                    traceback.print_exc()
+        finally:
+            self._settled.set()
+        self._after_exit(code)
+
+    def _read_output(self) -> None:
         while True:
+            # What the run started can outlive it and keep printing: its output is read for a moment more, not for as long as it likes.
+            if self._proc.poll() is not None:
+                self._gone_at = self._gone_at or time.time()
+                if time.time() - self._gone_at > DRAIN_SECONDS:
+                    break
             try:
                 ready, _, _ = select.select([self._fd], [], [], 1.0)
             except InterruptedError:
@@ -398,13 +475,8 @@ class PtySession:
             if self._answer_queries:
                 self._reply_terminal_queries(chunk)
             self._append(chunk)
-        code = self._proc.wait()
-        try:
-            os.close(self._fd)
-        except OSError:
-            pass
-        status = "exited" if code == 0 else f"exited with code {code}"
-        self._append(f"\r\n\x1b[90m[{status}]\x1b[0m\r\n".encode())
+
+    def _close_transcript(self) -> None:
         if self._transcript:
             transcript, self._transcript = self._transcript, None
             if self._transcript_filter_state.get("pending"):
@@ -419,8 +491,8 @@ class PtySession:
                 transcript.close()
             except OSError as exc:
                 self._append(f"\r\n[Run log could not be saved: {exc}]\r\n".encode())
-        if self._on_exit:
-            self._on_exit()
+
+    def _summarize(self, code: int) -> None:
         with self._cond:
             tail = bytes(self._buffer[-60000:])
         job_title = ""
@@ -435,22 +507,14 @@ class PtySession:
                 job_record = read_json_file(jobs_dir(self.cwd) / f"{self.job_id or self.result_job}.json")
             except Exception:
                 pass
-        was_stopped = bool(self.stopping or self.stopped)
+        if self.stopped:
+            self.result = {"partial": True, "tone": "attention"}  # true whatever its output says
         summarized = run_result.summarize(self.action, tail.decode("utf-8", "replace"), code, job_title, job_record, self.cwd)
-        if was_stopped:
-            self.result = {**(summarized or {}), "partial": True, "tone": "attention"}
-        else:
-            self.result = summarized
-        with self._cond:
-            self.exit_code = code
-            self.ended = time.time()
-            if was_stopped:
-                self.stopped = True
-                self.stopping = False
-                if not self.stop_reason:
-                    self.stop_reason = "user"
-            self._timeline.finish(code)
-            self._cond.notify_all()
+        self.result = {**(summarized or {}), "partial": True, "tone": "attention"} if self.stopped else summarized
+
+    def _after_exit(self, code: int) -> None:
+        """What the job and the saved history are told once a run is over."""
+        was_stopped = self.stopped
         if self.action in LOOKING_ACTIONS:
             pass  # stopping or failing a look leaves the job's own state as it was
         elif was_stopped and self.stop_reason == "user" and (self.job_id or self.result_job):
@@ -528,8 +592,11 @@ class PtySession:
         with self._cond:
             self.last_output = time.time()
             self._buffer.extend(chunk)
-            self._progress.feed(chunk)
-            self._timeline.feed(chunk)
+            for reader in (self._progress, self._timeline):
+                try:
+                    reader.feed(chunk)
+                except Exception:  # a line it can't make sense of costs a step on the page, not the run
+                    traceback.print_exc()
             overflow = len(self._buffer) - MAX_BUFFER_BYTES
             if overflow > 0:
                 del self._buffer[:overflow]
@@ -870,6 +937,8 @@ class SessionManager:
     def list(self, job_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             sessions = list(self._sessions.values())
+        for session in sessions:
+            session.reconcile()
         if job_id:
             sessions = [s for s in sessions if job_id in (s.job_id, s.result_job)]
         return [s.summary() for s in sorted(sessions, key=lambda s: s.started, reverse=True)]
@@ -877,7 +946,10 @@ class SessionManager:
     def running_job_ids(self) -> set[str]:
         """Jobs with work going on. A side errand such as exporting a job's bundle doesn't make the job busy."""
         with self._lock:
-            return {s.job_id for s in self._sessions.values() if s.running and s.job_id and s.action not in SIDE_ACTIONS}
+            sessions = list(self._sessions.values())
+        for session in sessions:
+            session.reconcile()
+        return {s.job_id for s in sessions if s.running and s.job_id and s.action not in SIDE_ACTIONS}
 
     def stop_all(self) -> None:
         with self._lock:

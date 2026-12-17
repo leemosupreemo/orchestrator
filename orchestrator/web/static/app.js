@@ -21359,14 +21359,17 @@ function runStepEvent(e) {
 
 function runStepHtml(step, open, lines, { entering = false, extending = false, activity = "" } = {}) {
   const running = step.status === "running";
-  const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : step.status === "failed" ? "failed" : "";
+  const stepActivity = running ? activity : step.status === "done" || step.status === "completed" ? "complete" : ["failed", "blocked"].includes(step.status) ? step.status : "";
+  const outcome = !running && (stepActivity || step.status === "skipped")
+    ? activityView.renderStatus(stepActivity, esc, { label: [step.status === "skipped" ? "Skipped" : activityView.labelFor(stepActivity), step.reason].filter(Boolean).join(" · ") })
+    : stepActivity ? activityView.renderStatus(stepActivity, esc) : "";
   const icon = RUN_STEP_ICONS[step.kind] || "i-terminal";
   return `<li class="run-step is-${esc(step.status)}${open ? " is-open" : ""}${entering ? " is-entering" : ""}${extending ? " is-extending" : ""}" data-step="${step.id}"${running ? ' aria-current="step"' : ""}>
     <span class="run-step-icon" aria-hidden="true"><svg class="icon"><use href="#${icon}"/></svg></span>
     <div class="run-step-main">
       <button type="button" class="run-step-head" data-step-toggle="${step.id}" aria-expanded="${open}" data-why="No output for this step."${step.lines ? "" : " disabled"}>
         <span class="run-step-title">${esc(step.title)}${step.of ? ` <span class="run-step-of">${esc(step.of)}</span>` : ""}${step.lines ? `<svg class="icon run-step-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>` : ""}</span>
-        <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${stepActivity ? activityView.renderStatus(stepActivity, esc) : ""}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
+        <span class="run-step-meta">${step.errors ? `<span class="run-step-errors">${plural(step.errors, "error")}</span>` : ""}${outcome}${step.seconds != null ? `<span>${secondsText(step.seconds)}</span>` : ""}</span>
       </button>
       ${step.events.map(runStepEvent).join("")}
       ${running && !open ? (step.recent?.length > 1
@@ -21441,8 +21444,8 @@ function wireRunTimeline(id, { saved = false } = {}) {
     if (!autoOpened && !data.running) { // a failed run opens the step it failed in and any step that logged errors
       autoOpened = true;
       const steps = data.steps || [];
-      const failed = steps.find((s) => s.status === "failed");
-      const toOpen = failed ? steps.filter((s) => (s.status === "failed" || s.errors > 0) && s.lines) : [];
+      const endedBadly = (s) => s.status === "failed" || s.status === "blocked";
+      const toOpen = steps.some(endedBadly) ? steps.filter((s) => (endedBadly(s) || s.errors > 0) && s.lines) : [];
       await Promise.all(toOpen.map((s) => { open.add(s.id); return loadLines(s.id); }));
     }
     const live = (data.steps || []).filter((s) => open.has(s.id) && (s.status === "running" || !outputs.has(s.id)));

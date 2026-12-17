@@ -342,6 +342,7 @@ class RunProgress:
             self._recompute_stage_fraction()
         elif event == "fail" and stage_id:
             self._ensure_stage(stage_id, "failed", label=label, detail=detail, attempt=attempt)
+            self.retrying, self.retry = False, None
         elif event == "retry":
             self.retrying = True
             prev_attempt = int((self.retry or {}).get("attempt") or 0) + 1
@@ -392,6 +393,8 @@ class RunProgress:
                         if milestone > self.step_fraction:
                             self.step_fraction = milestone
                     if phase in self.LABELS:
+                        if phase != "AI THINKING" and not self.active:  # on to something else, so nothing is being retried
+                            self.retrying, self.retry = False, None
                         self.label = self.LABELS[phase]
                         self.activity = ""
                         self._advance_planning(self.label)
@@ -543,6 +546,8 @@ class RunProgress:
                         self.calls.pop(0)
                 self.stall = 0
                 self.activity = ""
+                if not self.active:  # the next model answered: that retry is over
+                    self.retrying, self.retry = False, None
                 if self.label.startswith("Waiting for "):
                     self.label = "Reading the model's answer"
             elif outcome := MODEL_QUOTA.match(line) or failure:

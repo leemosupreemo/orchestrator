@@ -629,7 +629,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 blocker = blockers.detect(full_output)
                 if blocker and blocker["kind"] in blockers.ONLY_A_PERSON:  # the computer, not the code: there is nothing to analyze
                     print(f"      - {blocker['title']}. {blocker['detail']}")
-                    emit_progress("fail", stage="build", reason=blocker["title"])
+                    emit_progress("fail", stage="build", reason=blocker["title"], blocked=True)
                     write_text(out_dir / "build.log", full_output)
                     if not is_standalone_test:
                         return False, False

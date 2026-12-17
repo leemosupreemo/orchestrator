@@ -4009,6 +4009,7 @@ class PtySessionTests(unittest.TestCase):
                 self.assertIsNotNone(session.ended)
                 self.assertIn(b"work completed", out)
                 self.assertEqual(errors, [])
+                session._settled.wait(5)  # the gate is released right after the run is seen to be over
                 self.assertEqual(released, [True])
                 self.assertIn(b"Run log could not be saved", out)
 

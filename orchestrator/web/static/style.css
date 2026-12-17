@@ -5817,6 +5817,8 @@ body[data-page="ask-ai"] #view { min-height: 0; overflow: auto; }
 .run-step-title { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-1-5); font-size: var(--type-body); line-height: 1.4; overflow-wrap: anywhere; }
 .run-step.is-done .run-step-title { color: var(--text); }
 .run-step.is-failed .run-step-title { color: var(--bad); }
+.run-step.is-blocked .run-step-icon { color: var(--warn); border-color: var(--warn); }
+.run-step.is-blocked .run-step-title { color: var(--warn); }
 .run-step-of { color: var(--muted); font-size: var(--type-secondary); white-space: nowrap; }
 .run-step-meta { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; color: var(--muted); font-size: var(--type-secondary); font-variant-numeric: tabular-nums; }
 .run-step-chevron { width: 14px; height: 14px; color: var(--muted); flex: none; transform: rotate(90deg); transition: transform var(--motion-fast) ease; }

@@ -56,6 +56,10 @@ KINDS = [
     ("model", r"\bwaiting for|working with ai|thinking|agent"),
     ("code", r"\bimplement|writ|chang|fix|task|step|refin|refactor|consolidat"),
 ]
+# What the worker says became of a stage (`[progress]`), as a step's status. Moving on to the next step only means this one ended.
+OUTCOMES = {"complete": "done", "fail": "failed", "skip": "skipped"}
+STAGE_KINDS = {"implement": "code", "verify": "test"}  # a stage whose step has another kind's name
+_SAYS_NOTHING = re.compile(r"(?:the )?(?:build|tests?|checks?) failed\.?", re.I)
 FAILURE = re.compile(r"^(?:❌|✗|✘|Error:|ERROR\b|FAILED\b|Traceback \(most recent call last\))|\bfatal:", re.I)
 
 
@@ -130,13 +134,13 @@ class RunTimeline:
         now = self._clock() if timed else None
         if self.steps:
             last = self.steps[-1]
-            if last["status"] == "running":  # the run moved on, so this step finished; error lines in it show as a count
-                last["status"] = "done"
+            if last["status"] == "running":  # the run moved on: it ended as the worker said, else it is taken as done
+                last["status"] = last["outcome"] or "done"
                 last["ended"] = now
             if last["title"] == "Starting" and not self._lines.get(last["id"]):
                 self.steps.pop()  # nothing happened before the first real step
         step = {"id": self._next_id, "title": title, "of": of, "kind": kind_of(title), "status": "running",
-                "started": now, "ended": None, "events": [], "errors": 0, "lines": 0, "last": "", "recent": []}
+                "started": now, "ended": None, "events": [], "errors": 0, "lines": 0, "last": "", "recent": [], "stage": "", "outcome": "", "reason": ""}
         self._next_id += 1
         self.steps.append(step)
         self._lines[step["id"]] = deque(maxlen=MAX_LINES_PER_STEP)
@@ -144,6 +148,27 @@ class RunTimeline:
             gone = self.steps.pop(0)
             self._lines.pop(gone["id"], None)
         return step
+
+    def _stage_event(self, meta: dict[str, Any]) -> None:
+        """What the worker says about a stage, on the step it is about: the one it started in, unless that one's outcome was said and the run
+        has moved on, or else the step going on now. A stage that is skipped never started."""
+        event, stage = str(meta.get("event") or ""), str(meta.get("stage") or "")
+        if event == "start" and stage:
+            self.current.update(stage=stage, outcome="", reason="")  # tried again in the same step: only the last try counts
+            return
+        outcome = "blocked" if event == "fail" and meta.get("blocked") is True else OUTCOMES.get(event)
+        if not outcome:
+            return
+        step = None if event == "skip" and not self.current["stage"] else next(
+            (s for s in reversed(self.steps) if s["stage"] == stage and (s is self.current or not s["outcome"])), None)
+        if step is None and not self.current["stage"] and self.current["kind"] == STAGE_KINDS.get(stage, stage):
+            step = self.current
+        if step is None:
+            return
+        reason = " ".join(str(meta.get("reason") or "").split())[:120]
+        step.update(outcome=outcome, reason="" if outcome == "done" or _SAYS_NOTHING.fullmatch(reason) else redact(reason))
+        if step["status"] != "running":
+            step["status"] = outcome
 
     @property
     def current(self) -> dict[str, Any]:
@@ -178,6 +203,14 @@ class RunTimeline:
         header = re.fullmatch(r"=+\s*(.*?)\s*=+", line)
         if header:
             self._header(re.sub(r"^[^\w]+", "", header[1]).strip(), timed)
+            return
+        if said := re.fullmatch(r"\[progress\]\s*(\{.*\})", line):
+            try:
+                meta = json.loads(said[1])
+            except ValueError:
+                meta = None
+            if isinstance(meta, dict):
+                self._stage_event(meta)
             return
         spec_line = re.fullmatch(r"\[spec\]\s*(\{.*\})", line)
         if spec_line:
@@ -222,7 +255,7 @@ class RunTimeline:
             title = plain_title(numbered[3])
             step = self.current
             if title and title != step["title"]:
-                if not step["lines"] and not step["events"]:
+                if not step["lines"] and not step["events"] and not step["stage"] and not step["outcome"]:
                     step.update(title=title, kind=kind_of(title), of=f"{n} of {total}")  # the header just before said it less exactly
                 else:
                     self._open(title, timed, of=f"{n} of {total}")
@@ -337,14 +370,15 @@ class RunTimeline:
             self._record_event("llm_error", timed=timed, duration=dur, model=model, outcome=status, error=reason)
 
     def finish(self, exit_code: int | None, timed: bool = True) -> None:
-        """The run ended: the last step is done, or failed when the run did."""
+        """The run ended: the last step ended as the worker said, or failed when the run did."""
         if not self.steps:
             return
         step = self.current
         if step["status"] == "running":
-            step["status"] = "failed" if exit_code not in (0, None) else "done"
+            said = step["outcome"]
+            step["status"] = said if said in ("failed", "blocked") else "failed" if exit_code not in (0, None) else said or "done"
             step["ended"] = self._clock() if timed else None
-        elif exit_code not in (0, None) and not any(s["status"] == "failed" for s in self.steps):
+        elif exit_code not in (0, None) and not any(s["status"] in ("failed", "blocked") for s in self.steps):
             step["status"] = "failed"  # it said it was done, then the run failed after all
         if len(self.steps) == 1 and step["title"] == "Starting" and step["lines"] > 0:
             step["title"] = "Failed" if exit_code not in (0, None) else "Done"
@@ -368,6 +402,7 @@ class RunTimeline:
                       for e in s["events"]]
             steps.append({"id": s["id"], "title": s["title"], "of": s["of"], "kind": s["kind"], "status": s["status"],
                           "seconds": seconds, "events": events, "lines": s["lines"], "errors": s["errors"], "last": s["last"],
+                          "reason": s["reason"] if s["status"] != "running" else "",
                           "recent": list(s["recent"])})
         return {"steps": steps, "running": running}
 
