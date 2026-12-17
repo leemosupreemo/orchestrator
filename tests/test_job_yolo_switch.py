@@ -92,7 +92,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(APP.count("data-job-free="), 1, "one place draws the switch")
         self.assertEqual(APP.count("data-job-yolo=\""), 1)
         self.assertIn("jobSettingsHtml({ ...s, yolo: jobYoloOn }", APP)  # the job page
-        self.assertIn("return jobSettingsHtml(job, { why, freeWhy, titled: false });", APP)  # the run card
+        self.assertIn("jobSettingsHtml(job, { why, freeWhy, titled: false });", APP)  # the run card
 
     def test_a_run_the_job_has_moved_past_offers_no_settings(self):
         import json
@@ -115,6 +115,8 @@ console.log(JSON.stringify({
         for name in ("current", "none", "going"):
             self.assertIn("Job settings", got[name], name)
         self.assertIn('disabled data-why="Available when this run finishes"', got["going"])
+        self.assertIn("All job settings…", got["current"])  # the same dialog as the job's menu, when they can be changed
+        self.assertNotIn("All job settings…", got["going"])
         for name in ("superseded", "active", "moved", "completed", "unknown", "noRecovery", "done"):
             self.assertEqual(got[name], "", f"{name}: the switches change the job, so a record of an earlier attempt doesn't offer them")
 

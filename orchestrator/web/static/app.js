@@ -10205,7 +10205,7 @@ pages.new = async (_, query) => {
     (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.clearPendingDraft?.();
   };
   if (st.v.details) st.added.add("details");  // a prefilled brief shows where it can be read and changed
-  if (query.get("related")) {  // started from a job's page: New related job…
+  if (query.get("related")) {  // started from a job's page: Create related job…
     try { st.related = await api(`jobs/${encodeURIComponent(query.get("related"))}/relate`); }
     catch (err) { toast(`Couldn't find the job this was started from: ${err.message}`, "warning"); }
   }
@@ -20611,7 +20611,6 @@ function jobSettingsHtml(job, { why = "", freeWhy = "", titled = true } = {}) {
     ${titled ? '<span class="job-settings-label">Job settings</span>' : ""}
     <label class="yolo-switch" title="On: this job builds on without stopping for review or confirmations. Off: it stops for your review and decisions. A change applies from its next step."><input type="checkbox" role="switch" data-job-yolo="${esc(job.id)}"${job.yolo || job.is_yolo ? " checked" : ""}${attrs(why)}><span>YOLO</span></label>
     <label class="yolo-switch" title="On: this job only uses free models and never falls back to a paid one. A change applies from its next step."><input type="checkbox" role="switch" data-job-free="${esc(job.id)}"${job.free_only || projectFree ? " checked" : ""}${attrs(freeWhy || why)}><span>Free AI only</span></label>
-    ${titled || why ? "" : `<button type="button" class="btn small" ${act("job_settings", { job: job.id })}>All job settings…</button>`}
   </div>`;
 }
 
@@ -20623,7 +20622,8 @@ function runJobSwitches(r, job, recovery = null) {
   if (!r.running && !["next", "none"].includes(recovery?.kind)) return "";
   const why = r.running ? "Available when this run finishes" : state?.you?.role === "member" ? "Only an owner can change this" : "";
   const freeWhy = why || (state?.free_only === true ? "This project uses free AI only (Configuration › AI)" : "");
-  return jobSettingsHtml(job, { why, freeWhy, titled: false });  // folded under that name
+  const switches = jobSettingsHtml(job, { why, freeWhy, titled: false });  // folded under that name
+  return why ? switches : `${switches}<div class="mt-8"><button type="button" class="btn small" ${act("job_settings", { job: job.id })}>All job settings…</button></div>`;
 }
 
 function wireKeychainUnlock(container) {

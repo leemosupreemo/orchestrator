@@ -68,7 +68,7 @@ CASES = {
     "fix passed, unproven": job("debugging", debug_attempts_log=[{"result": {"build_ok": True, "tests_ok": True}}]),
     "fix paused": job("debugging", debug_phase="paused"), "build failing": job("debugging", test_status="build-failed"),
     "tests fail": job("debugging", test_status="failed"), "needs a fix": job("debugging", test_status=None),
-    "backlog": job("backlog", done=[]), "scheduled": job("scheduled", done=[]), "decomposed": job("decomposed"),
+    "backlog": job("backlog", done=[]), "scheduled": job("scheduled", done=[]), "decomposed": job("decomposed"), "abandoned": job("archived", done=OPEN, restore_status="human-needed"),
     "building": job("executing", done=OPEN), "interrupted": job("executing", done=OPEN, worker_pid=999999), "failed": job("failed", done=OPEN),
 }
 

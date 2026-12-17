@@ -259,6 +259,6 @@ class NewJobQuestionTests(unittest.TestCase):
 
     def test_the_pages_offer_it(self):
         js = APP.read_text()
-        self.assertIn('["New related job…", `data-related-job="${esc(s.id)}"`', js)
+        self.assertIn('["Create related job…", `data-related-job="${esc(s.id)}"`', js)
         self.assertIn("${njRelatedHtml(st.related)}", js)
         self.assertIn("&related=${encodeURIComponent(job.job_id)}", js)       # Left for later: Make a separate job
