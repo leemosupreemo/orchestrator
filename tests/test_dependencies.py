@@ -1,6 +1,7 @@
 """Getting what a job needs comes before its work (orchestrator/dependencies.py): what the project or this computer has is used without
 asking, a known missing thing isn't found out again by another attempt, and the work carries on by itself once it's there."""
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -93,6 +94,7 @@ class ComputerTests(Project):
                 self.assertEqual(needs.for_page(record, [])[0]["install"]["id"], "ffmpeg")
             state = ui.job_state(record, self.project)
             self.assertIsNone(state["next"])  # trying again can't help
+            self.assertIn("carries on by itself", state["reason"])
             self.assertIsNone(dependencies.waiting(record, self.project))
         with on_path("ffmpeg"):
             self.assertEqual(needs.still_open(record), [])
@@ -146,6 +148,20 @@ class NoRepeatTests(Project):
         self.assertEqual((saved["status"], saved["iteration"], saved["stopped_for_resource"]), ("human-needed", 1, True))
 
 
+class InstructionTests(unittest.TestCase):
+    """What the AIs are told matches what is read from them."""
+
+    def test_planners_and_builders_are_offered_every_kind_and_the_checks(self):
+        prompts = Path(__file__).resolve().parents[1] / "orchestrator" / "prompts"
+        for name in ("planner_feature", "planner_spec", "planner_bug", "builder_bug", "builder_infra", "builder_feature_task"):
+            text = (prompts / f"{name}.md").read_text(encoding="utf-8")
+            offered = next(set(m.split("|")) for m in re.findall(r'"kind": "([a-z|]+)"', text) if "folder" in m)
+            self.assertEqual(offered, set(needs.KINDS), name)
+            self.assertIn('"check": "command:', text, name)
+        for name in ("planner_feature", "planner_spec", "planner_bug"):
+            self.assertIn(needs.UNITY_LICENSE, (prompts / f"{name}.md").read_text(encoding="utf-8"), name)
+
+
 class CarryOnTests(Project):
     def setUp(self):
         super().setUp()
@@ -186,6 +202,14 @@ class CarryOnTests(Project):
                      {"status": "planned"}, {"blocker": {"kind": "tool", "key": "x"}}):
             self.save({**self.found(), **more})
             self.assertEqual(self.look(), [], more)
+
+    def test_the_person_is_told_whether_adding_it_starts_anything(self):
+        for stopped in (True, False):
+            record = job(CLIENT, stopped_for_resource=stopped)
+            self.save(record)
+            rid = needs.recorded(record)[0]["id"]
+            message = ui.change_references(self.project, "j1", {"urls": ["https://x.test/client"], "resources": [rid]})["message"]
+            (self.assertIn if stopped else self.assertNotIn)("carries on by itself", message)
 
     def test_another_jobs_find_carries_this_one_on(self):
         self.save(job(CLIENT, stopped_for_resource=True))

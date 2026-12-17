@@ -136,7 +136,7 @@ python3 -m unittest tests.test_experience_loop_lessons tests.test_model_stats te
 For references (what a person adds to a new or existing job: uploads, project documents, links, text), run:
 
 ```bash
-python3 -m unittest tests.test_references tests.test_local_references tests.test_resource_recovery tests.test_handoff tests.test_job_context_files tests.test_new_job_form tests.test_reference_previews tests.test_integrations
+python3 -m unittest tests.test_references tests.test_local_references tests.test_required_resources tests.test_dependencies tests.test_resource_recovery tests.test_handoff tests.test_job_context_files tests.test_new_job_form tests.test_reference_previews tests.test_integrations
 ```
 
 For context prioritization and budgeting, including fallback and correction paths, run:

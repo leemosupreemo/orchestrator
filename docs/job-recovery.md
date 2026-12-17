@@ -128,7 +128,6 @@ needs no person: it looks before asking, keeps what was found for the project, a
   once for each thing added, then resumed when it was found, at most once an hour. Not found or unclear waits for the person, and so does a job that was paused, has a
   question, or whose plan has to change (**Update plan**).
 - **Where to get it** (`source`) is an https address the planner gives. It is shown, never fetched. Installing a program takes a press.
-
 - **What is missing** is one list on the job, `required_resources` (`required_resources.py`). Planning names each thing, a builder that
   stopped says what it lacked (`missing_resources`), and a review's `external_prerequisite` findings join it. An entry has a lasting id and
   outlives new plans, failed runs and later reviews, until it is supplied, waived with everything it was for, proven without, or done

@@ -32,7 +32,8 @@ directory) or a review. Behaviour switches come from $FAKE_LLM_BEHAVIOUR, a comm
   first_model_gone  the first model asked is no longer offered, so another has to do the work
   first_model_no_tools  the first model asked to build is refused by its service: it doesn't support tools. Another has to build
   no_model_has_tools    ...and so is every model asked to build
-  needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it
+  needs_reference   the plan names a folder only the person can provide, and its one task can't be done without it. Asked to look for it, the model
+                 opens the folders it is told of and says it's there only when one really holds licensed-words.txt
   hold_git_lock  the builder leaves a process holding the project's .git/index.lock (as a killed git command's lock
                  would be, but held), so the job's commit is blocked; its pid is written to lock-holder.pid beside the state
 """
@@ -373,6 +374,20 @@ def build(prompt: str = "") -> dict:
     return {"test_command": command, "summary": "Added the long-word bonus and three tests; all tests pass.", "files_changed": ["wordgame/scoring.py", "tests/test_scoring.py"]}
 
 
+def look_for(prompt: str) -> dict:
+    """The answer to "is it there?": from really opening the references the prompt names."""
+    wanted = prompt.split("## Look for\n", 1)[1].split("\n\n## ", 1)[0]
+    have = prompt.split("## The job's references\n", 1)[1]
+    found = None
+    for line in have.splitlines():
+        folder = next((p for p in re.findall(r"`([^`]+)`", line) if Path(p).is_dir()), None)
+        if folder and (Path(folder) / "licensed-words.txt").is_file():
+            rid = re.search(r"\br-[0-9a-f]+\b", line)
+            found = {"reference": rid and rid[0], "path": str(Path(folder) / "licensed-words.txt")}
+    return {"results": [{"id": i, "found": bool(found), **(found or {}), "note": "The licensed list" if found else "No word list in the folder"}
+                        for i in re.findall(r"^- (\S+): ", wanted, re.M)]}
+
+
 def prd_reply(prompt: str) -> str:
     """The answer to "does this finished job change the product requirements?"."""
     current = prompt.split("Current document:\n", 1)[1].split("\n\nWhat the job showed:", 1)[0]
@@ -473,6 +488,8 @@ def main() -> int:
         print("```json\n" + json.dumps({"evidence": "README.md says nine or more letters", "hypothesis": "The README and the code disagree about the bonus",
                                         "confidence": 0.8, "action": "patch", "files_changed": ["README.md"], "implementation_plan": "Reword the README.",
                                         "expected_signal": "tests/test_docs.py passes", "stop_condition": "It still fails", "summary": "Reworded the README."}) + "\n```")
+    elif role == "other" and "## Look for\n" in prompt:
+        print(json.dumps(look_for(prompt)))
     elif role == "prd":
         print(prd_reply(prompt))
     elif role == "reviewer":

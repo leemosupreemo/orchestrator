@@ -750,6 +750,98 @@ class BlockedJobRecoveryTests(unittest.TestCase):
             self.project.git("checkout", "-q", "main")
 
 
+class MissingResourceTests(unittest.TestCase):
+    """A job that can't be built without a folder only the person has. Nothing is built and no AI is asked while it is missing; the service
+    looks at what is added by itself and carries the job on only when the folder really has it; and the next job that needs it isn't
+    held up at all. The planner, the look, the builder and the checks are the real scripts."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os
+        import subprocess
+        from types import SimpleNamespace
+        from unittest import mock
+        from orchestrator import local_references, references, required_resources
+        from orchestrator.web import server as ui
+        cls.project = p = DummyProject([FREE]).create().fake_models("needs_reference")
+        here = mock.patch.dict(os.environ, p.env())
+        here.start()
+        cls.addClassCleanup(p.cleanup)
+        cls.addClassCleanup(here.stop)
+        cls.output = []
+        looks = []
+
+        def start(key, title, argv, root, env, logs, **kw):
+            looks.append(key)
+            run = subprocess.run(argv, cwd=root, env={**p.env(), **(env or {}), "ORCHESTRATOR_NONINTERACTIVE": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+            cls.output.append(run)
+            return SimpleNamespace()
+
+        server = SimpleNamespace(sessions=SimpleNamespace(running_job_ids=lambda: set(), start=start), _publishing_jobs=set(),
+                                 child_env=lambda: {}, audit=SimpleNamespace(record=lambda *a, **k: None))
+
+        def service(times=3):
+            looks.clear()
+            for _ in range(times):
+                ui.UIServer.continue_supplied_jobs(server, p.root)
+            return {"did": list(looks), "job": p.job(), "asked": [c["role"] for c in p.llm_calls()], "state": ui.job_state(p.job(), p.root)}
+
+        def add(name, *files):
+            folder = p.base / name
+            folder.mkdir()
+            for f in files:
+                (folder / f).write_text("abcdefg\n")
+            local_references.allow(str(folder))
+            path, record = p.jobs()[-1], p.job()
+            rid = required_resources.recorded(record)[0]["id"]
+            where = {"computer": local_references.this_computer(), "path": str(folder), "folder": True}
+            references.add(record, [{**local_references.record(where, p.root), "supplies": [rid]}])
+            path.write_text(json.dumps(record), encoding="utf-8")
+
+        cls.output += [plan_job(p), action(p, "approve")]
+        cls.missing = service()
+        add("holiday-photos", "beach.txt")
+        cls.wrong = service()
+        add("word-lists", "licensed-words.txt")
+        cls.right = service()
+        cls.kept = references.of_project(p.root / ".orchestrator")
+        cls.before_second = len(p.llm_calls())
+        cls.output += [plan_job(p)]
+        cls.second_plan = p.job()
+        cls.output += [action(p, "approve")]
+        cls.second = p.job()
+        cls.second_calls = [c["role"] for c in p.llm_calls()[cls.before_second:]]
+
+    def explain(self):
+        return "\n-----\n".join(re.sub(chr(27) + r"\[[0-9;?]*[a-zA-Z]", "", r.stdout)[-1800:] + r.stderr[-800:] for r in self.output)
+
+    def test_while_it_is_missing_nothing_is_built_and_no_ai_is_asked(self):
+        self.assertEqual(self.missing["job"]["status"], "human-needed", self.explain())
+        self.assertNotIn("builder", self.missing["asked"], self.explain())
+        self.assertEqual(self.missing["did"], [])
+        self.assertEqual(self.missing["state"]["next"]["action"], "add_reference")
+
+    def test_a_folder_without_it_is_looked_at_once_and_starts_nothing(self):
+        self.assertEqual(self.wrong["did"], ["check_resource"], self.explain())
+        self.assertNotIn("builder", self.wrong["asked"])
+        self.assertEqual(self.wrong["job"]["status"], "human-needed")
+
+    def test_the_folder_that_has_it_carries_the_job_to_review_by_itself(self):
+        self.assertEqual(self.right["did"], ["check_resource", "resume"], self.explain())
+        self.assertEqual(self.right["job"]["status"], "review-needed", self.explain())
+        self.assertIn("builder", self.right["asked"])
+        branch = self.right["job"]["branch"]
+        self.assertIn("wordgame/scoring.py", self.project.git("diff", "--name-only", f"main...{branch}").split())
+
+    def test_the_project_keeps_only_the_folder_that_had_it(self):
+        self.assertEqual([[h["name"] for h in r.get("has") or []] for r in self.kept], [["Licensed word list folder"]], self.explain())
+
+    def test_the_next_job_gets_it_without_asking_or_looking_again(self):
+        self.assertEqual(self.second_plan["required_resources"][0]["checked"]["state"], "found", self.explain())
+        self.assertNotIn("other", self.second_calls)
+        self.assertEqual(self.second["status"], "review-needed", self.explain())
+
+
 class ParallelJobTests(unittest.TestCase):
     """Jobs at once: with another job holding the project folder and the project allowing two jobs at once, a job builds
     alongside it in its own checkout (parallel_jobs.py) instead of waiting. The project folder is never touched, the job's
