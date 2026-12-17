@@ -497,6 +497,46 @@ def run_extra_test_commands(
     return False
 
 
+def _run_test_command(command: str, limit: int, automated_cases: bool) -> subprocess.CompletedProcess:
+    """Run a test command, its acceptance checks as a step of their own (`test_stages`). The result is that of the whole command, with
+    `stage` (the step it ended in), `counts` and `tests_note` (what the tests reported) and `failed_check` (the check that failed)."""
+    from orchestrator import builder_check, test_commands, test_stages
+    split = test_stages.split(command)
+    if not split:
+        result = run_shell(command, cwd=ROOT, check=False, capture=True, timeout=limit)
+        output = f"{result.stdout}\n{result.stderr}"
+        result.stage, result.failed_check, result.counts = "test", "", test_stages.counts([output])
+        result.tests_note = "" if "&&" in command else test_stages.passed_note([output])  # only the last of several is counted
+        return result
+    ends, done = time.monotonic() + limit, []
+
+    def run_parts(parts: list[str]) -> subprocess.CompletedProcess:
+        for part in parts:
+            done.append(run_shell(part, cwd=ROOT, check=False, capture=True, timeout=max(1, int(ends - time.monotonic()))))
+            if done[-1].returncode != 0:
+                break
+        return done[-1]
+
+    last = run_parts(split.tests)
+    outputs = [f"{r.stdout}\n{r.stderr}" for r in done]
+    counts, note, stage, failed = test_stages.counts(outputs), test_stages.passed_note(outputs), "test", ""
+    if last.returncode == 0 and not builder_check.no_tests_ran("\n".join(outputs)) and not test_commands.main_suite_problem(counts, automated_cases):
+        emit_progress("complete", stage="test", reason=note or None)
+        print_phase("acceptance_checks")
+        emit_progress("start", stage="acceptance")
+        stage, before = "acceptance", len(done)
+        last = run_parts(split.checks)
+        failed = split.checks[len(done) - before - 1] if last.returncode != 0 else ""
+    elif last.returncode != 0:
+        print(f"      - Not run, because the tests before {'it' if len(split.checks) == 1 else 'them'} failed: {' && '.join(split.checks)}")
+    result = subprocess.CompletedProcess(command, last.returncode, "\n".join(r.stdout or "" for r in done), "\n".join(r.stderr or "" for r in done))
+    result.timed_out = getattr(last, "timed_out", False)
+    result.stage, result.failed_check, result.counts, result.tests_note = stage, failed, counts, note
+    if failed:
+        result.check_output = f"{last.stdout}\n{last.stderr}"
+    return result
+
+
 def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]:
     from orchestrator import step_timings
     out_dir = OUTPUT_DIR / job["job_id"]
@@ -584,6 +624,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 write_text(out_dir / "build.log", report)
                 write_text(out_dir / f"build_analysis_{ts}.md", report)
                 print(f"      - Build STOPPED: {timeout_note(build_limit)}")
+                emit_progress("fail", stage="build", reason="ran out of time")
                 return False, False
 
             if build_result.returncode != 0:
@@ -660,6 +701,11 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
     own_test_cmd = resolve_command(raw_test_cmd)
     full_suite = " ".join(final_test_cmd.split()) == " ".join(own_test_cmd.split())
     owner = evidence_owner(job)
+    from orchestrator import test_commands, test_stages
+    from test_cases import is_manual
+    plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
+    cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
+    automated_cases = any(isinstance(case, dict) and not is_manual(case) for case in cases)
     if before := _passed_tests(owner, job).get(final_test_cmd):
         print(f"      - These tests already passed on exactly this code, so they aren't run again: {final_test_cmd}")
         write_text(out_dir / "test.log", before["output"])
@@ -670,16 +716,20 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
         print(f"      - Running tests: {final_test_cmd} (Attempt {attempt + 1})")
         test_limit = command_timeout("test")
         test_started = time.monotonic()
-        test_result = run_shell(final_test_cmd, cwd=ROOT, check=False, capture=True, timeout=test_limit)
+        test_result = _run_test_command(final_test_cmd, test_limit, automated_cases)
+        stage, failed_check, counts, tests_note = test_result.stage, test_result.failed_check, test_result.counts, test_result.tests_note
         step_timings.record(OUTPUT_DIR.parent, job, "test", time.monotonic() - test_started,
                             ok=test_result.returncode == 0 and not getattr(test_result, "timed_out", False), full_suite=full_suite)
         full_test_output = test_result.stdout + "\n\nSTDERR:\n" + test_result.stderr
+        header = test_stages.failure_header(failed_check, test_result.check_output, tests_note) + "\n\n" if failed_check else ""
+        full_test_output = header + full_test_output
         if getattr(test_result, "timed_out", False):
-            report = timeout_report("test", final_test_cmd, test_limit, test_result.stdout)
+            report = timeout_report("test", failed_check or final_test_cmd, test_limit, test_result.stdout)
             write_text(out_dir / f"test_{ts}.log", full_test_output)
-            write_text(out_dir / "test.log", report + "\n\n" + full_test_output)
+            write_text(out_dir / "test.log", header + report + "\n\n" + full_test_output)
             write_text(out_dir / f"test_analysis_{ts}.md", report)
-            print(f"      - Tests STOPPED: {timeout_note(test_limit)}")
+            print(f"      - {'Acceptance checks' if failed_check else 'Tests'} STOPPED: {timeout_note(test_limit)}")
+            emit_progress("fail", stage=stage, reason="ran out of time")
             return build_ok, False
         
         # If destination mismatch, attempt automated fallback retry
@@ -692,7 +742,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 retry_res = run_shell(retry_cmd, cwd=ROOT, check=False, capture=True, timeout=test_limit)
                 full_test_output = retry_res.stdout + "\n\nSTDERR:\n" + retry_res.stderr
                 if retry_res.returncode == 0:
-                    test_result = retry_res
+                    test_result, counts = retry_res, test_stages.counts([full_test_output])
                     final_test_cmd = retry_cmd
                     break
 
@@ -716,13 +766,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
             continue
 
         if test_result.returncode == 0:
-            from orchestrator import test_results
-            from test_cases import is_manual
-            plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
-            cases = plan.get("test_cases") if isinstance(plan.get("test_cases"), list) else []
-            counts = test_results.parse_dotnet_output(full_test_output) or test_results.parse_python_output(full_test_output)
-            from orchestrator import test_commands
-            if message := test_commands.main_suite_problem(counts, any(isinstance(case, dict) and not is_manual(case) for case in cases)):
+            if message := test_commands.main_suite_problem(counts, automated_cases):
                 write_text(out_dir / "test.log", message + "\n\n" + full_test_output)
                 print(f"      - {message}")
                 emit_progress("fail", stage="test", reason="project tests reported failures or skips")
@@ -739,7 +783,7 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                                       "fell_back": fell_back, **({"skipped_count": counts["skipped_count"]} if counts and counts["skipped_count"] else {})}
             print("      - Tests passed." + (f" ({counts['skipped_count']} skipped, not tied to any planned case.)" if counts and counts["skipped_count"] else ""))
             _record_passed_tests(owner, job, final_test_cmd, full_test_output, job["_test_execution"])
-            emit_progress("complete", stage="test")
+            emit_progress("complete", stage=stage, reason=tests_note or None if stage == "test" else None)
             return build_ok, True
 
         if test_result.returncode != 0:
@@ -749,9 +793,9 @@ def run_main_build_and_tests(job: dict, summary_file: Path) -> tuple[bool, bool]
                 raise EnvironmentValidationError(environment_issue)
 
             print("\n\033[1;91m" + "!"*60)
-            print("  ❌  TESTS FAILED. Analyzing failures...  ❌")
+            print(f"  ❌  {'ACCEPTANCE CHECK' if failed_check else 'TESTS'} FAILED. Analyzing failures...  ❌")
             print("!"*60 + "\033[0m\n")
-            emit_progress("fail", stage="test", reason="tests failed")
+            emit_progress("fail", stage=stage, reason=test_stages.failure_reason(failed_check, test_result.check_output) if failed_check else "tests failed")
             
             # ... (rest of the failure analysis)
         

@@ -187,7 +187,7 @@ class RunProgress:
         "Validating plan gate": 0.8,
     }
     TASK_MILESTONES = {
-        "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "VERIFICATION": 0.9,
+        "BUILDING": 0.5, "SKIPPING IOS BUILD": 0.5, "TESTING": 0.75, "SKIPPING TESTS": 0.75, "ACCEPTANCE CHECKS": 0.85, "VERIFICATION": 0.9,
     }
     # The headers that say which part of a plan task is running.
     TASK_STAGES = {
@@ -197,6 +197,7 @@ class RunProgress:
         "SKIPPING IOS BUILD": "build",
         "TESTING": "test",
         "SKIPPING TESTS": "test",
+        "ACCEPTANCE CHECKS": "acceptance",
         "VERIFICATION": "verify",
         "REVIEW": "review",
         "COVERAGE": "coverage",
@@ -207,6 +208,7 @@ class RunProgress:
         "implement": "Implement",
         "build": "Build",
         "test": "Test",
+        "acceptance": "Acceptance checks",
         "verify": "Verify",
         "review": "Review",
         "coverage": "Coverage",

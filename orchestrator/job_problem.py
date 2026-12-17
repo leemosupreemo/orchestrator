@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from orchestrator import builder_check, run_result
+from orchestrator import builder_check, run_result, test_stages
 
 MAX_LINE = 1200
 _AUTH = re.compile(r"oauth|\b401\b|authenticate|unauthori[sz]ed|sign[- ]?in|session expired|token (?:has )?expired|api key|credentials", re.I)
@@ -63,12 +63,12 @@ def _tool(text: str) -> tuple[str, str] | None:
     return next(((i, n) for i, n, pattern in _TOOLS if pattern.search(text)), None)
 
 
-def _read(path: Path, limit: int = 120_000) -> str:
+def _read(path: Path, limit: int = 120_000, *, from_start: bool = False) -> str:
     try:
         data = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    return data[-limit:]
+    return data[:limit] if from_start else data[-limit:]
 
 
 def _latest(folder: Path, pattern: str) -> Path | None:
@@ -98,6 +98,8 @@ def _test_problem(job: dict[str, Any], out_dir: Path) -> str:
         top = _top_blocker(_read(_latest(out_dir, "build_analysis_*.md") or out_dir / "-"))
         return "The project doesn't build." + (f" {top}" if top else " The build log in the job's output has the details.")
     log = _read(out_dir / "test.log")
+    if check := test_stages.failed_check(_read(out_dir / "test.log", from_start=True)):
+        return f"An acceptance check failed ({check}). The tests before it passed."
     if builder_check.no_tests_ran(log):
         return "No tests ran: the test command found nothing to run. That is a test setup problem, not a code failure."
     failed = run_result.failed_tests(run_result.clean_lines(log), 3)

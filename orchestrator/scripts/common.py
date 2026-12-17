@@ -1940,7 +1940,6 @@ def run_shell(cmd: str, cwd: Path | None = None, check: bool = True, capture: bo
         print("   Tip: Use a shorter temporary directory for builds.")
         print("!"*60 + "\n")
     
-    if capture: _print_completed_process(res)
     if check and res.returncode != 0: raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
     return res
 

@@ -58,7 +58,7 @@ KINDS = [
 ]
 # What the worker says became of a stage (`[progress]`), as a step's status. Moving on to the next step only means this one ended.
 OUTCOMES = {"complete": "done", "fail": "failed", "skip": "skipped"}
-STAGE_KINDS = {"implement": "code", "verify": "test"}  # a stage whose step has another kind's name
+STAGE_KINDS = {"implement": "code", "verify": "test", "acceptance": "test"}  # a stage whose step has another kind's name
 _SAYS_NOTHING = re.compile(r"(?:the )?(?:build|tests?|checks?) failed\.?", re.I)
 FAILURE = re.compile(r"^(?:❌|✗|✘|Error:|ERROR\b|FAILED\b|Traceback \(most recent call last\))|\bfatal:", re.I)
 
@@ -166,7 +166,7 @@ class RunTimeline:
         if step is None:
             return
         reason = " ".join(str(meta.get("reason") or "").split())[:120]
-        step.update(outcome=outcome, reason="" if outcome == "done" or _SAYS_NOTHING.fullmatch(reason) else redact(reason))
+        step.update(outcome=outcome, reason="" if _SAYS_NOTHING.fullmatch(reason) else redact(reason))
         if step["status"] != "running":
             step["status"] = outcome
 

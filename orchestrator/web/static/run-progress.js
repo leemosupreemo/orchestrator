@@ -22,7 +22,7 @@
     blocked: ["Blocked", "attention", "i-alert"],
     offline: ["Connection unavailable", "attention", "i-alert"],
   };
-  const verifying = new Set(["test", "verify", "review", "coverage", "visual_check", "test_suite", "test_plan", "test_command", "retry_verification", "final_check"]);
+  const verifying = new Set(["test", "acceptance", "verify", "review", "coverage", "visual_check", "test_suite", "test_plan", "test_command", "retry_verification", "final_check"]);
   const planning = new Set(["planning", "plan", "design", "new_job", "plan_epic", "revise", "splinter"]);
   const interrupted = new Set([-15, -9, 143, 130]);
   const animated = (key) => Boolean(states[key] && !states[key][2]);
