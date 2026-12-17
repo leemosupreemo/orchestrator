@@ -20363,15 +20363,23 @@ function runStatus(r, vc = null, jobData = null) {
       if (label === "Run again") restartNote = "This step restarts from the beginning.";
       resumeBtn = `<button type="button" class="btn small primary" ${act(r.action, named)}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg> ${esc(label)}</button>`;
     }
-    const actions = resumeBtn || (target ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">View job</a>` : "");
+    const st = effectiveJobData?.state || effectiveJobData?.summary?.state || {};
+    const actionLabel = st.blocker_kind || /wait|block|requir/i.test(st.label || "") ? "Resolve requirements"
+      : st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
+      : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
+    const actions = resumeBtn || (target ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(target)}">${esc(actionLabel)}</a>` : "");
     const stoppedAt = r.ended || r.stop_requested_at;
     const when = stoppedAt ? `Stopped at ${new Date(Number(stoppedAt) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
     const outcome = runOutcome(r, recovery, null, effectiveJobData);
     const said = runSays(r, outcome, recovery, effectiveJobData);
+    const rawReqs = st.missing_requirements || st.requirements || st.blockers || effectiveJobData?.job?.missing_requirements || [];
+    const reqs = Array.isArray(rawReqs) ? rawReqs.map((x) => (typeof x === "string" ? x : x?.label || x?.title || x?.name || "")).filter(Boolean) : [];
+    const reqBody = reqs.length ? `<ul class="run-missing-reqs">${reqs.map((req) => `<li>${esc(req)}</li>`).join("")}</ul>` : "";
+    const histNote = said.historicalNote ? `<p class="muted t-secondary">${esc(said.historicalNote)}</p>` : "";
     return runCardHtml({
-      tone: isHistoricalStaleRun || outcome.historical ? "" : "attention", icon: progressView?.renderHero("paused") || "",
-      ...said, more: said.more || restartNote, actions, meta: [...runMeta(r), when],
-      details: [...runFacts(r), technicalHtml(outcome.technical)], settings: runJobSwitches(r, runCardJob(r, effectiveJobData), recovery),
+      tone: isHistoricalStaleRun || outcome.historical ? "" : (said.tone || "attention"), icon: progressView?.renderHero("paused") || "",
+      ...said, body: reqBody, more: said.more || restartNote, actions, meta: [...runMeta(r), when],
+      details: [...runFacts(r), histNote, technicalHtml(outcome.technical)], settings: runJobSwitches(r, runCardJob(r, effectiveJobData), recovery),
     });
   }
   const p = r.progress || {};
@@ -20679,23 +20687,30 @@ function jobNow(outcome, title) {
 // What a run that didn't finish its work says, each thing once. Its own diagnosis leads; with none, or when the job names what blocks
 // it, the job's state does. A run the job has moved on from says what happened to it, and apart from that where the job is now.
 function runSays(r, outcome, recovery, jobData) {
+  const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
+    .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
+    .join(" ").trim();
   const now = jobData?.state || jobData?.summary?.state || {}, job = jobData?.job || {};
   const current = ["next", "none"].includes(recovery.kind);
   const pausedHere = outcome.heading === "Stopped by you" && /^paused by you/i.test(now.label || "");
   const generic = ["Run failed", "Run interrupted", "Run completed"].includes(outcome.heading);
-  const fromJob = current && now.label && now.reason && (now.blocker_kind || generic || pausedHere || sameState(now.label, outcome.heading));
-  const blocked = Boolean(fromJob && now.blocker_kind);
+  const fromJob = current && now.label && (now.blocker_kind || now.reason) && (now.blocker_kind || generic || pausedHere || sameState(now.label, outcome.heading));
+  const blocked = Boolean(fromJob && (now.blocker_kind || /wait|block|requir/i.test(now.label || "")));
   const machines = r.progress?.machines || [];
   const named = (text) => (blocked && machines.length === 1 ? String(text).replace(/\bthis computer\b/gi, () => machines[0]) : text);  // the page may be open on another one
+  const rawReqs = current ? (now.missing_requirements || now.requirements || now.blockers || job.missing_requirements || []) : [];
+  const reqs = Array.isArray(rawReqs) ? rawReqs.map((x) => (typeof x === "string" ? x : x?.label || x?.title || x?.name || "")).filter(Boolean) : [];
   const counted = !fromJob && /\btests? failed$/i.test(outcome.detail);  // "2 tests failed" says all that "Tests failed" does
   const title = counted ? outcome.detail : fromJob && !pausedHere ? now.label : outcome.heading;
-  const sentence = counted ? "" : named(fromJob ? now.reason : outcome.detail);
+  const rawSentence = counted ? "" : reqs.length ? "" : named(fromJob ? now.reason : outcome.detail);
+  const sentence = sanitize(rawSentence);
+  const historicalNote = blocked && outcome.detail && !sameState(outcome.heading, title) ? sanitize(outcome.detail) : "";
   const told = `${sentence}\n${outcome.technical}`.toLowerCase();
-  const more = current && !fromJob && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? now.reason : "";
-  const next = blocked ? named(now.steps?.[0] || "") : "";
+  const more = current && !fromJob && !blocked && now.reason && !told.includes(now.reason.trim().toLowerCase()) ? sanitize(now.reason) : "";
+  const next = blocked && !reqs.length ? named(now.steps?.[0] || "") : "";
   const kept = r.result?.partial || ["ai_modified_files", "ai_untracked_files", "completed_task_indices"].some((k) => job[k]?.length) || Object.keys(job.task_commits || {}).length;
   return {
-    title, sentence, next, more,
+    title, sentence, next, more, historicalNote,
     saved: kept && current && !/\b(?:saved|kept|preserved)\b/i.test(`${sentence} ${next} ${more}`) ? "Your changes are saved." : "",
     now: current ? "" : jobNow(outcome, title),
     ...(blocked && { tone: "attention" }),  // something to set up, not work that went wrong
@@ -20729,10 +20744,13 @@ function technicalHtml(text) {
 // and a reason nobody recorded is said to be unrecorded rather than guessed.
 function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   const state = jobData?.state || jobData?.summary?.state || {};
+  const sanitize = (text) => String(text || "").split("\n").map((l) => l.trim())
+    .filter((l) => l && !/\[run-event\]|^\s*\{.*\}\s*$|ownership\s+(?:acquired|released)|heartbeat|traceback|\b(?:run|job)-[a-z0-9_-]{4,}\b|\[exited(?:\s+with\s+code\s+-?\d+)?\]/i.test(l))
+    .join(" ").trim();
   const raw = String(r.error_summary || r.last_line || "").trim();
   const err = /^\[exited(?: with code \d+)?\]$/i.test(raw) ? "" : raw;
   const resultDetails = Array.isArray(r.result?.details) ? r.result.details.map(String) : [];
-  const headline = String(r.result?.headline || "");
+  const headline = sanitize(String(r.result?.headline || ""));
   const stoppedExit = [-15, -9, 143, 130].includes(r.exit_code);
   const pausedHere = (state.paused_by_user?.run_id || jobData?.job?.paused_by_user?.run_id || "") === r.id;
   const technical = [
@@ -20745,7 +20763,7 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   if (r.stopped || stoppedExit) {
     what = r.stop_reason === "user" || pausedHere
       ? { heading: "Stopped by you", detail: "You stopped this run.", pill: "Stopped by you", tone: "attention" }
-      : { heading: "Run interrupted", detail: "The run ended before it finished. Why it ended isn't recorded.", pill: "Interrupted", tone: "attention" };
+      : { heading: "Run interrupted", detail: "Review run details for more information.", pill: "Interrupted", tone: "attention" };
   } else if (!r.running && r.exit_code !== 0) {
     const text = `${guidance?.title || ""} ${err}`;
     if (guidance?.recoveryAction === "quota") {
@@ -20809,7 +20827,7 @@ function runRecovery(r, jobData) {
 
 // The one control a finished run's page offers for its job: the job's own next step (started as a recovery of this run), or the
 // way to the job when that step is no longer this run's to take.
-function runRecoveryHtml(recovery, r) {
+function runRecoveryHtml(recovery, r, jobData = null) {
   const job = `#/jobs/${encodeURIComponent(recovery.target)}`;
   if (recovery.kind === "next") {
     return `<button type="button" class="btn small primary" ${act(recovery.action, { job: recovery.target, ...recovery.params, recovery_of: r.id })}>${esc(recovery.label)}</button>`;
@@ -20817,7 +20835,11 @@ function runRecoveryHtml(recovery, r) {
   if (recovery.kind === "active") return `<a class="btn small primary" href="#/runs/${encodeURIComponent(recovery.runId)}">View active run</a><a class="btn small" href="${job}">View job</a>`;
   if (recovery.kind === "moved") return `<a class="btn small primary" href="${job}">Open job on that computer</a>`;
   if (recovery.kind === "unknown") return "";
-  return `<a class="btn small primary" href="${job}">View job</a>`;
+  const st = jobData?.state || jobData?.summary?.state || {};
+  const label = st.blocker_kind || /wait|block|requir/i.test(st.label || "") ? "Resolve requirements"
+    : st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
+    : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";
+  return `<a class="btn small primary" href="${job}">${esc(label)}</a>`;
 }
 
 // A failure keeps its diagnosis (what went wrong, in words) but not its own recovery controls: what to do about the job is read from

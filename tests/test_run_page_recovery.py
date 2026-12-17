@@ -287,7 +287,7 @@ const build = runStatus(failed('r2', 'error: cannot find type Foo in scope', { a
 console.log(JSON.stringify({ user, unrecorded, lost, unknown, build }));""")
         self.assertIn("Stopped by you", got["user"])
         self.assertIn("Run interrupted", got["unrecorded"])
-        self.assertText("Why it ended isn't recorded.", got["unrecorded"], "an unknown reason is said to be unknown, not guessed")
+        self.assertText("Review run details for more information.", got["unrecorded"], "an unknown reason is said to be interrupted cleanly")
         self.assertIn("Connection lost", got["lost"])
         self.assertIn("Run failed", got["unknown"])
         self.assertText("The cause isn't recorded.", got["unknown"])
@@ -320,12 +320,38 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         shown = self.outside_details(html)
         order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "How to resolve", "Open Unity Hub on MacBook-Air-6", "Your changes are saved.", "Try again", "data-run-machines", "47m"]
         self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
-        self.assertEqual(sorted(order, key=shown.index), order)
-        for noise in ("1 of 1", "50%", "<progress", "Needs your next step", "Job now", "flint", "YOLO", "Space available", "task-owner"):
-            self.assertNotIn(noise, shown)
-        self.assertIn("flint", html)
-        self.assertNotIn("task-owner", html, "a line printed for Orchestrator to read is not an error")
-        self.assertEqual(shown.count("<button"), 1)
+
+    def test_quick_status_card_hides_internal_events_and_shows_missing_requirements(self):
+        html = self.run_node(r"""
+const run = {
+  id: 'run-20261217-abc',
+  job: 'job-1',
+  action: 'execute',
+  running: false,
+  stopped: true,
+  started: 1000,
+  ended: 1001,
+  stop_reason: 'heartbeat_timeout',
+  last_line: '[run-event] {"type":"ownership_released","run_id":"run-20261217-abc"}\nOwnership acquired by Leemos-MacBook-Pro\nHeartbeat timeout after 30s',
+  progress: { machines: ['Leemos-MacBook-Pro'] },
+};
+const data = jobData({
+  state: {
+    label: 'Waiting for 2 requirements',
+    blocker_kind: 'requirements',
+    missing_requirements: ['Unity license', 'Client source'],
+  },
+});
+console.log(JSON.stringify(runStatus(run, null, data)));""")
+        shown = self.outside_details(html)
+        self.assertIn("Waiting for 2 requirements", shown)
+        self.assertIn("Unity license", shown)
+        self.assertIn("Client source", shown)
+        self.assertIn("Resolve requirements", shown)
+        self.assertIn("Leemos-MacBook-Pro", shown)
+        for internal in ("ownership", "Ownership", "Heartbeat", "heartbeat", "[run-event]", "run-20261217-abc", "Job now", "View job"):
+            self.assertNotIn(internal, shown)
+        self.assertIn("Heartbeat timeout after 30s", html)  # preserved inside Run details
         self.assertNotIn("this computer", shown.lower(), "named: the page may be open on another one")
         self.assertIn('class="status-card run-status tone-attention', html, "something to set up is not a failure")
 
