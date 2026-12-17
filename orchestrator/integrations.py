@@ -574,7 +574,7 @@ class Sentry(Provider):
 
 class Datadog(Provider):
     id, name = "datadog", "Datadog"
-    blurb = "Connect Datadog for APM latency, error tracking, and performance monitors."
+    blurb = "Search Datadog monitors and import monitor status and alert queries."
     fields = [
         ("site", "Datadog site", False, "datadoghq.com", "e.g. datadoghq.com, us5.datadoghq.com, datadoghq.eu"),
         ("api_key", "API key", True, "", "Datadog API key (DD-API-KEY)."),
@@ -633,7 +633,7 @@ class Datadog(Provider):
 
 class NewRelic(Provider):
     id, name = "new_relic", "New Relic"
-    blurb = "Connect New Relic for APM throughput, latency metrics, and error traces."
+    blurb = "Verify New Relic credentials. Entity search and context import are not yet supported (Limited)."
     fields = [
         ("region", "Region", False, "us", "Use 'us' (api.newrelic.com) or 'eu' (api.eu.newrelic.com)."),
         ("account_id", "Account ID", False, "1234567", "Numeric New Relic account ID."),
@@ -964,6 +964,27 @@ def expiry_view(expires: str, today: date | None = None) -> dict[str, Any] | Non
     return {"on": when.isoformat(), "days_left": left, "expired": left < 0, "soon": 0 <= left <= EXPIRY_WARN_DAYS}
 
 
+_PROVIDER_CATEGORIES = {
+    "figma": "plan_design",
+    "jira": "plan_design",
+    "trello": "plan_design",
+    "sentry": "monitor_fix",
+    "datadog": "monitor_fix",
+    "new_relic": "monitor_fix",
+    "unity": "builds",
+}
+
+
+def _provider_health(pid: str, connected: bool, rejected: bool, expiry: dict[str, Any] | None) -> tuple[str, str]:
+    if not connected:
+        return "not_connected", "Not connected"
+    if rejected or (isinstance(expiry, dict) and expiry.get("expired")):
+        return "reconnect", "Authorization expired"
+    if pid == "new_relic":
+        return "limited_access", "Limited"
+    return "connected", "Connected"
+
+
 def public_catalog(saved: dict[str, dict[str, str]], options: dict[str, dict[str, Any]] | None = None,
                    *, status: dict[str, dict[str, Any]] | None = None, settings: dict[str, Any] | None = None,
                    suggest: dict[str, dict[str, str]] | None = None) -> list[dict[str, Any]]:
@@ -976,16 +997,28 @@ def public_catalog(saved: dict[str, dict[str, str]], options: dict[str, dict[str
             summary = cls(creds).describe() if connected else ""
         except IntegrationError:
             summary = ""
+        expiry = expiry_view(creds.get("expires", "")) if connected else None
+        rejected = bool(connected and (status or {}).get(pid, {}).get("rejected_at"))
+        health, health_label = _provider_health(pid, connected, rejected, expiry)
+        searchable = pid not in ("figma", "new_relic")
+        importable = pid != "new_relic"
         out.append({
             "id": pid, "name": cls.name, "blurb": cls.blurb, "connected": connected, "summary": summary,
-            "searchable": pid != "figma",
+            "category": _PROVIDER_CATEGORIES.get(pid, "plan_design"),
+            "health": health, "health_label": health_label,
+            "searchable": searchable, "importable": importable,
+            "capabilities": {
+                "search": searchable,
+                "import_context": importable,
+                "writeback": bool(cls.can_write),
+            },
             "can_write": cls.can_write, "move_label": cls.move_label, "move_default": cls.move_default,
             "options": writeback_options((options or {}).get(pid)),
             "fields": [{"key": k, "label": label, "secret": secret, "placeholder": ph, "help": hlp, "required": field_required(k, label)}
                        for k, label, secret, ph, hlp in cls.fields],
             "token_url": cls.token_url, "token_max_days": cls.token_max_days,
-            "expiry": expiry_view(creds.get("expires", "")) if connected else None,
-            "rejected": bool(connected and (status or {}).get(pid, {}).get("rejected_at")),
+            "expiry": expiry,
+            "rejected": rejected,
             "suggest": (suggest or {}).get(pid) or {},
             **({"authorize_key": trello_app_key(settings)} if pid == "trello" and trello_app_key(settings) else {}),
             **({"authorize_key": figma_client_id(settings)} if pid == "figma" and figma_client_id(settings) else {}),
@@ -1084,6 +1117,50 @@ def build_context(links: list[dict[str, str]], saved: dict[str, dict[str, str]],
             err.provider = pid
             raise err from None
     return contexts
+
+
+_RECOGNIZERS: list[tuple[str, re.Pattern[str], str]] = [
+    ("jira", re.compile(r"https?://[^\s/]+/browse/([A-Z][A-Z0-9]+-\d+)\b", re.I), "Jira issue"),
+    ("jira", re.compile(r"\b([A-Z]{2,10}-\d+)\b"), "Jira issue"),
+    ("trello", re.compile(r"https?://trello\.com/c/([A-Za-z0-9]+)(?:/[^\s]*)?", re.I), "Trello card"),
+    ("figma", re.compile(r"https?://(?:www\.)?figma\.com/(?:design|file|proto|board)/([A-Za-z0-9]+)(/[^\s]*)?", re.I), "Figma design"),
+    ("sentry", re.compile(r"https?://(?:[A-Za-z0-9-]+\.)?sentry\.io/(?:organizations/[^/]+/)?issues/(\d+)", re.I), "Sentry issue"),
+    ("datadog", re.compile(r"https?://app\.[A-Za-z0-9.-]+/monitors/(\d+)", re.I), "Datadog monitor"),
+    ("unity", re.compile(r"https?://cloud\.unity\.com/[^\s]*?/builds/(\d+)", re.I), "Unity build"),
+]
+
+
+def recognize_reference_url(text: str) -> list[dict[str, Any]]:
+    """Recognize supported external integration URLs/keys in arbitrary user text."""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    found: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for pid, pattern, kind_label in _RECOGNIZERS:
+        for match in pattern.finditer(raw):
+            ref = match.group(1)
+            full = match.group(0)
+            key = (pid, ref.upper() if pid == "jira" else ref)
+            if key in seen:
+                continue
+            seen.add(key)
+            entry: dict[str, Any] = {
+                "provider": pid,
+                "provider_name": PROVIDERS[pid].name,
+                "kind_label": kind_label,
+                "ref": full if pid == "figma" else key[1],
+                "matched_text": full,
+            }
+            if pid == "figma":
+                entry["has_frame"] = "node-id=" in full.lower()
+                if not entry["has_frame"]:
+                    entry["note"] = "Whole Figma file linked; add a frame URL (?node-id=...) for a specific screen preview."
+            if pid in ("sentry", "unity"):
+                entry["recommended_type"] = "bug"
+            found.append(entry)
+    return found
+
 
 
 def spec_block(contexts: list[Context]) -> str:

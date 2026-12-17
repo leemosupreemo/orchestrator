@@ -1531,6 +1531,49 @@ def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
     return dependencies.blocker_identities(blocker)
 
 
+def find_linked_jobs(root: Path, provider: str, ref: str) -> list[dict[str, str]]:
+    """Return open jobs in `root` already linked to `(provider, ref)` to help prevent duplicate jobs."""
+    pid = str(provider or "").strip().lower()
+    target_ref = str(ref or "").strip()
+    if not pid or not target_ref or not jobs_dir(root).is_dir():
+        return []
+    matches: list[dict[str, str]] = []
+    for p in sorted(jobs_dir(root).glob("*.json")):
+        j = read_json_file(p)
+        if not isinstance(j, dict) or j.get("status") in ("completed", "archived"):
+            continue
+        links = j.get("external_links") if isinstance(j.get("external_links"), list) else []
+        if any(
+            isinstance(l, dict)
+            and str(l.get("provider") or "").lower() == pid
+            and (str(l.get("ref") or "").strip().lower() == target_ref.lower()
+                 or target_ref.lower() in str(l.get("url") or "").lower())
+            for l in links
+        ):
+            matches.append({"id": p.stem, "title": str(j.get("title") or p.stem), "status": str(j.get("status") or "planned")})
+    return matches[:5]
+
+
+def _recognized_refs_for_text(root: Path, text: str) -> list[dict[str, Any]]:
+    recognized = integrations.recognize_reference_url(text)
+    if not recognized:
+        return []
+    settings = read_settings(root)
+    saved = saved_integrations(root)
+    catalog = {
+        c["id"]: c for c in integrations.public_catalog(
+            saved, settings.get("integration_options"), status=settings.get("integration_status"), settings=settings,
+        )
+    }
+    for item in recognized:
+        info = catalog.get(item["provider"], {})
+        item["connected"] = bool(info.get("connected"))
+        item["health"] = info.get("health", "not_connected")
+        item["health_label"] = info.get("health_label", "Not connected")
+        item["existing_jobs"] = find_linked_jobs(root, item["provider"], item["ref"])
+    return recognized
+
+
 def _job_dependency_assessment(root: Path | None, job: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     """Authoritative dependency assessment shared by job_summary (Home) and job_detail (Job page)."""
     from orchestrator import dependencies, product_sync
@@ -9622,6 +9665,14 @@ class UIServer(LocalHTTPServer):
                             print(f"  Moved to another computer: {', '.join(marked)}", flush=True)
                     except Exception:
                         pass
+                # Keep authorized secondary accounts' computer availability current without sharing primary private data.
+                running_count = sum(1 for run in self.sessions.list() if run.get("running"))
+                for sec in account.load_authorized_accounts():
+                    if sec.get("machine_id") and sec.get("machine_secret"):
+                        try:
+                            account.heartbeat(sec, endpoint(), running=running_count, **connection)
+                        except Exception:
+                            pass
                 self._back_up_unfinished_work()
                 if isinstance(reply, dict) and reply.get("job_archives"):
                     try:  # archived or restored on another of the owner's computers: the same here
@@ -11339,6 +11390,8 @@ class UIHandler(BaseHTTPRequestHandler):
                                  shown=shown, product_defined=body.get("product_defined") is not False)
             if mismatch := intake.assess_project_mismatch(root, text):
                 res["mismatch"] = mismatch
+            if recognized := _recognized_refs_for_text(root, text):
+                res["recognized_refs"] = recognized
             self._json(res)
         elif method == "POST" and parts == ["new-job", "interpret"]:
             # Continue on New job (intake slice 3): one bounded model reading of the request, in the background. Free-only
@@ -12739,6 +12792,34 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif method == "GET" and len(parts) == 3 and parts[0] == "integrations" and parts[2] == "search":
             self._json({"items": search_integration(root, parts[1], (query.get("q") or [""])[0])})
+        elif method == "POST" and parts == ["integrations", "preview"]:
+            body = self._body()
+            pid = _text(body, "provider", required=True, limit=40)
+            ref = _text(body, "ref", required=True, limit=500)
+            saved = saved_integrations(root)
+            if pid not in integrations.PROVIDERS:
+                raise UIError("Unknown connection.")
+            if pid not in saved:
+                self._json({"ok": False, "provider": pid, "ref": ref, "status": "access_needed", "error": f"{integrations.PROVIDERS[pid].name} isn't connected."})
+                return
+            try:
+                contexts = integrations.build_context([{"provider": pid, "ref": ref}], saved)
+                ctx = contexts[0]
+                self._json({
+                    "ok": True,
+                    "provider": pid,
+                    "ref": ctx.item.ref,
+                    "status": "ready",
+                    "title": ctx.item.title,
+                    "detail": ctx.item.detail,
+                    "url": ctx.item.url,
+                    "markdown": ctx.markdown[:2000],
+                    "existing_jobs": find_linked_jobs(root, pid, ctx.item.ref),
+                })
+            except integrations.RejectedCredentials as exc:
+                self._json({"ok": False, "provider": pid, "ref": ref, "status": "access_needed", "error": str(exc)})
+            except integrations.IntegrationError as exc:
+                self._json({"ok": False, "provider": pid, "ref": ref, "status": "unavailable", "error": str(exc)})
         elif method == "POST" and len(parts) == 5 and parts[0] == "jobs" and parts[2] == "defects" and parts[4] == "report":
             self._body()
             job_path = resolve_job_path(root, parts[1])

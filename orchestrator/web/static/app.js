@@ -10369,6 +10369,7 @@ pages.new = async (_, query) => {
   st.mismatchConfirmed = false;
   // Forward declaration so askSuggestions (outer scope) can update the mismatch banner immediately.
   let renderMismatchBanner = () => {};
+  let renderRecognizedRefs = () => {};
   const saveDraft = (overrideTarget = null) => {
     const targetRoot = overrideTarget?.root ?? (state.project?.root || "");
     const targetName = overrideTarget?.name ?? (state.project?.name || "");
@@ -10518,6 +10519,7 @@ pages.new = async (_, query) => {
       if (seq !== suggestSeq) return;
       st.suggest = out; showSuggestions(); renderNudge();
       renderMismatchBanner();
+      if (typeof renderRecognizedRefs === "function") renderRecognizedRefs();
     }, 400);
   };
 
@@ -10705,6 +10707,7 @@ pages.new = async (_, query) => {
     </details>${Workflows.menuHtml(workflows)}`;
   const afterEntryHtml = `<div id="nj-override-chips-wrap">${cc?.renderOverrideChips ? cc.renderOverrideChips(computeOverrideChips()) : ""}</div>
       <div id="nj-mismatch" aria-live="polite"></div>
+      <div id="nj-recognized-refs" aria-live="polite"></div>
       <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
       ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
@@ -10783,6 +10786,49 @@ pages.new = async (_, query) => {
       const syncOverrideChips = () => {
         const wrap = $("#nj-override-chips-wrap");
         if (wrap && cc?.renderOverrideChips) wrap.innerHTML = cc.renderOverrideChips(computeOverrideChips());
+      };
+      renderRecognizedRefs = () => {
+        const box = $("#nj-recognized-refs");
+        if (!box) return;
+        const refs = Array.isArray(st.suggest?.recognized_refs) ? st.suggest.recognized_refs : [];
+        if (!refs.length) { box.innerHTML = ""; return; }
+        box.innerHTML = refs.map((r, idx) => {
+          const dupHtml = r.existing_jobs?.length
+            ? `<div class="muted t-secondary">Already linked to: ${r.existing_jobs.map((j) => `<a href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`).join(", ")}</div>`
+            : "";
+          const noteHtml = r.note ? `<div class="muted t-secondary">${esc(r.note)}</div>` : "";
+          const canImport = r.connected && r.health !== "reconnect" && r.provider !== "new_relic";
+          const actionBtn = canImport
+            ? `<button type="button" class="btn small primary" data-rec-preview="${idx}">Preview &amp; attach</button>`
+            : `<a class="btn small primary" href="#/connections">${r.health === "reconnect" ? `Reconnect ${esc(r.provider_name)}` : `Connect ${esc(r.provider_name)}`}</a>`;
+          const bugBtn = r.recommended_type === "bug" && st.type !== "bug"
+            ? `<button type="button" class="btn small" data-rec-bug>Use Bug fix</button>`
+            : "";
+          return `<div class="notice nj-recognized-ref mb-8">
+            <div><strong>${esc(r.kind_label)} detected: ${esc(r.ref)}</strong>${dupHtml}${noteHtml}</div>
+            <div class="row gap-8 wrap mt-8">${actionBtn}${bugBtn}</div>
+          </div>`;
+        }).join("");
+        box.querySelectorAll("[data-rec-preview]").forEach((btn) => btn.addEventListener("click", async () => {
+          const r = refs[Number(btn.dataset.recPreview)];
+          if (!r || btn.disabled) return;
+          btn.disabled = true;
+          try {
+            const res = await api("integrations/preview", { method: "POST", body: { provider: r.provider, ref: r.ref } });
+            if (!res.ok) { toast(res.error || "Could not preview reference.", "warning"); btn.disabled = false; return; }
+            if (!st.uploads.some((u) => u.source === "app" && u.link?.provider === r.provider && u.link?.ref === res.ref)) {
+              st.uploads.push({ source: "app", name: `${r.provider_name}: ${res.title || res.ref}`, link: { provider: r.provider, ref: res.ref } });
+              renderChips();
+            }
+            toast(`Attached ${res.title || res.ref}`);
+          } catch (err) { toast(err.message, true); btn.disabled = false; }
+        }));
+        box.querySelector("[data-rec-bug]")?.addEventListener("click", () => {
+          st.type = "bug";
+          form().querySelectorAll("input[name=type]").forEach((rad) => { rad.checked = rad.value === "bug"; });
+          syncOverrideChips(); saveDraft();
+          renderRecognizedRefs();
+        });
       };
       renderMismatchBanner = () => {
         const box = $("#nj-mismatch");
@@ -17860,9 +17906,9 @@ async function loadAbilities(owner) {
 }
 
 function connectionStatus(p) {
-  if (!p.connected) return pill("", "Not connected");
-  if (p.rejected) return pill("failed", "Reconnect");
-  if (p.expiry?.expired) return pill("failed", "Expired");
+  if (p.health === "not_connected" || !p.connected) return pill("", "Not connected");
+  if (p.health === "reconnect" || p.rejected || p.expiry?.expired) return pill("failed", p.health_label || "Reconnect");
+  if (p.health === "limited_access") return pill("attention", p.health_label || "Limited");
   if (p.expiry?.soon) return pill("attention", p.expiry.days_left === 0 ? "Expires today" : `Expires in ${plural(p.expiry.days_left, "day")}`);
   return pill("done", "Connected");
 }
@@ -18070,10 +18116,9 @@ pages.connections = async (_, query) => {
   const analyticsData = await api("analytics").catch(() => null);
   const mcpData = await api("mcp/status").catch(() => null);
   const pluginGroups = [
-    { id: "design", name: "Design", providers: ["figma"] },
-    { id: "planning", name: "Planning / tracking", providers: ["jira", "trello"] },
-    { id: "diagnostics", name: "Errors / diagnostics", providers: ["sentry", "datadog", "new_relic"] },
-    { id: "builds", name: "Builds", providers: ["unity"] },
+    { id: "plan_design", name: "Plan & design", providers: ["figma", "jira", "trello"] },
+    { id: "monitor_fix", name: "Monitor & fix", providers: ["sentry", "datadog", "new_relic"] },
+    { id: "builds", name: "Builds", providers: ["unity_cloud_build", "unity"] },
   ];
   const knownPlugins = new Set(pluginGroups.flatMap((group) => group.providers));
   pluginGroups.push({ id: "other", name: "Other plugins", providers: list.filter((p) => !knownPlugins.has(p.id)).map((p) => p.id) });
@@ -18416,7 +18461,7 @@ function wireReferenceSubmit() {
 
 async function linkPickerHtml({ prefer = [], label = "Link from your apps", emptyHint = null } = {}) {
   let providers = [];
-  try { providers = (await api("integrations")).integrations.filter((p) => p.connected); } catch { /* older server */ }
+  try { providers = (await api("integrations")).integrations.filter((p) => p.connected && p.importable !== false && p.health !== "reconnect"); } catch { /* older server */ }
   if (!providers.length) {
     return { html: emptyHint ?? `<div class="muted link-picker-empty">Link a Jira ticket, Trello card, Sentry issue or Figma design: <a href="#/connections">connect an app</a>.</div>`, wire: () => {}, connected: false };
   }
