@@ -969,7 +969,7 @@ class SignInPrivacyTests(unittest.TestCase):
         self.assertIn('id="session-computer"', box)  # the chip lives in the same labelled group
         self.assertLess(html.index('id="machine-switch"'), html.index('id="search-btn"'))
         css = (static / "style.css").read_text()
-        self.assertIn(".machine-switch { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-2) var(--space-4); margin-bottom: var(--space-1); border-bottom: 1px solid var(--border); }", css)
+        self.assertIn(".machine-switch { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-2) var(--space-4); margin-bottom: var(--space-1); border-bottom: 1px solid var(--divider); }", css)
         self.assertLess(html.index('id="project-select"'), html.index('id="computer-select"'))
         fn = js[js.index("function renderComputerSelect"):][:3000]
         for text in ("Account.active()", 'cpApi("machines")', "Manage computers...", "openAccount({ list: true })", "enterMachine(machine)", "🟢", "🔴"):
@@ -10268,7 +10268,7 @@ class ConnectionsAndModalLayoutConsistencyTests(unittest.TestCase):
             css,
         )
         self.assertIn(".job-steer { display: flex; flex-direction: column; gap: var(--container-sub-gap); }", css)
-        self.assertIn("padding-top: var(--container-section-gap); border-top: 1px solid var(--border);", css)
+        self.assertIn("padding-top: var(--container-section-gap); border-top: 1px solid var(--divider);", css)
         self.assertIn("--dialog-padding: var(--container-pad-y) var(--container-pad-x);", css)
         self.assertIn("--dialog-gap: var(--container-title-gap);", css)
         # Connections cards explicitly enforce container padding consistency

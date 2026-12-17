@@ -82,5 +82,12 @@ class OnePatternOneRenderingTests(unittest.TestCase):
         self.assertIn("360, 430 and 1440", section)
 
 
+class DividerTests(unittest.TestCase):
+    def test_lines_between_things_use_the_divider_colour_in_both_themes(self):
+        css = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
+        self.assertNotRegex(css, r"border-(?:top|bottom|left|right): 1px solid var\(--border\)")
+        self.assertEqual(css.count("--divider: #"), css.count("--border: #"))  # every theme that sets one sets both
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15159,7 +15159,7 @@ function platformCoverageHtml(data) {
   if (!platforms.length) return "";
   const tone = (pct) => (pct >= 70 ? "ok" : pct >= 30 ? "warn" : "bad");
   const rows = platforms.map((p) => `<div class="plat" data-platform="${esc(p.name)}">
-      <div class="row gap-8 align-center wrap"><strong>${esc(p.name)}</strong><span class="pill">${esc(p.label)}</span><span class="muted mono t-secondary">${esc(p.paths.join(", "))}</span></div>
+      <strong title="${esc(p.paths.join(", "))}">${esc(p.name)}</strong>
       <div class="plat-meter" role="img" aria-label="${p.percent}% of ${esc(p.name)} has a test"><span class="plat-bar ${tone(p.percent)}" style="width:${Math.max(p.percent, 1)}%"></span></div>
       <div class="row gap-8 align-center wrap"><strong class="plat-pct ${tone(p.percent)}">${p.percent}%</strong><span class="muted">of the code has a test pointing at it</span></div>
       <p class="muted t-secondary m-0">${plural(p.lines, "line")} in ${plural(p.files, "file")} (${esc(p.languages.map((l) => l.name).slice(0, 2).join(", "))}) · ${plural(p.tests, "test")} · ${plural(p.tested_files, "file")} with tests, ${p.untested_files} without</p>

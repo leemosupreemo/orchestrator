@@ -240,6 +240,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
     2. **Below title to first content**: `--container-title-gap` (`12px` desktop / `10px` mobile) — consistent whether a container uses a separate header row (`.dialog-header`, `.project-card-header`) or an inline heading (`.card-b > h3`); a status card groups its title and sentence more tightly (see **Status card**).
     3. **Between related sub-content items**: `--container-sub-gap` (`8px`).
     4. **Larger divides between distinct sections**: `--container-section-gap` (`16px` desktop / `12px` mobile) — used between sibling sections (`.view`, `.stack`, `.card-b.stack`, `#dialog-body.stack`) and around full-width section dividers (`.job-steer`, `.job-review-summary`, `.job-decide-routes`, `.run-status-details`, `.project-card-actions`, `.dialog-actions`, `.setup-group`, `.arch-change`).
+  - **Divider lines**: a line between two things (rows, parts, sections) is `1px solid var(--divider)`, which is stronger than `var(--border)`. `--border` only outlines a card, field or button.
   - Rendered Markdown uses the same spacing tokens for headings and text blocks. List items have a small gap, and the first and last blocks sit flush with the content inset.
 - **Job lifecycle stepper & next step clarity**:
   - Every job detail page presents a 5-phase cyclical oval lifecycle stepper (`.job-stepper` / `.job-oval`): top arc `Plan → Build → Verify`, right curved connector down to bottom arc `Document → Decide`, a dashed left curved return arrow closing the loop back to `Plan`, and a clean, muted `Iteration #` hub (`.job-oval-center`, grey on every iteration) in the center (with step and cycle details in tooltips rather than sub-text or step icons).
@@ -256,7 +257,7 @@ Callout and hero containers (`.status-card`, `.banner`, `.notice`) frame actiona
   - Plan shows a short bullet summary, with **Full brief** for viewing or downloading the Markdown and **Edit brief** for changing it.
 - **Modals & dialogs**:
   - All modal titles (`dialog h2` and `.feedback-title`) share one consistent heading style: `var(--type-page)`, `var(--weight-semibold)`, `line-height: 1.3`, `letter-spacing: -0.01em`, `color: var(--text)`.
-  - Connector modals place a primary blue `Login ↗` button in `.conn-login-top` (bottom padding/margin `--space-4` + `1px solid var(--border)` divider) above the form fields, and an inline `Get token ↗` link next to every secret token field label.
+  - Connector modals place a primary blue `Login ↗` button in `.conn-login-top` (bottom padding/margin `--space-4` + `1px solid var(--divider)` divider) above the form fields, and an inline `Get token ↗` link next to every secret token field label.
 
 ## Home
 
