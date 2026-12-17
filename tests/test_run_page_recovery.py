@@ -12,7 +12,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 for (const name of ['planMade', 'splitJobTitle', 'runHeader', 'runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml',
-                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+                    'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -251,7 +251,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertIn("A later attempt is in progress.", html)
         self.assertIn('href="#/runs/r9"', html)
         self.assertNotIn("data-action", html, "nothing here starts anything")
-        self.assertNotRegex(html, r'class="banner[^"]*(failed|attention)', "history is not an alarm")
+        self.assertNotRegex(html, r'class="status-card[^"]*tone-(failed|attention)', "history is not an alarm")
 
     def test_scenario_5_a_failure_the_job_has_since_got_past_is_history_not_a_blocker(self):
         html = self.card("failed('r1', 'AssertionError: expected 3 got 4', { result: { headline: '3 tests failed', tone: 'bad', details: ['a', 'b', 'c'] } })",
@@ -261,7 +261,7 @@ class RunMessagingTests(RunPageRecoveryTests.__bases__[0]):
         self.assertIn("It finished after this run.", html)
         self.assertIn('href="#/jobs/job-1"', html)
         self.assertNotIn("data-action", html)
-        self.assertNotRegex(html, r'class="banner[^"]*(failed|attention)')
+        self.assertNotRegex(html, r'class="status-card[^"]*tone-(failed|attention)')
 
     def test_scenario_6_a_run_that_completed_does_not_say_the_job_did(self):
         html = self.card("{ id: 'r2', job: 'job-1', action: 'execute', running: false, exit_code: 0, started: 100, ended: 200, title: 'Build', progress: {}, result: { headline: 'Implementation finished', tone: 'ok' } }",
@@ -314,11 +314,11 @@ console.log(JSON.stringify({ saved: runStatus({ ...base, result: { partial: true
 const run = failed('r2', '[task-owner] {"job": "job-1", "machine": "x"}\nNo valid Unity Editor license found',
   { started: 100, ended: 2920, progress: { step: 1, total: 1, pct: 50, machines: ['MacBook-Air-6'], models: ['flint'] } });
 const data = jobData({ job: { ai_modified_files: ['A.cs'] }, state: { label: 'Unity license required', blocker_kind: 'license',
-  reason: "This computer needs a valid Unity Editor license to run the project's build.", steps: ['Open Unity Hub on this computer and add a license.', 'second'],
+  reason: "This computer needs a valid Unity Editor license to build this project.", steps: ['Open Unity Hub on this computer and add a license.', 'second'],
   next: { action: 'retry_blocked', label: 'Try again', params: {} } } });
 console.log(JSON.stringify(runStatus(run, null, data)));""")
         shown = self.outside_details(html)
-        order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "Your changes are saved.", "Open Unity Hub on MacBook-Air-6", "Try again", "data-run-machines", "47m"]
+        order = ["Unity license required", "MacBook-Air-6 needs a valid Unity Editor license", "How to resolve", "Open Unity Hub on MacBook-Air-6", "Your changes are saved.", "Try again", "data-run-machines", "47m"]
         self.assertEqual([shown.count(text) for text in order], [1] * len(order), shown)
         self.assertEqual(sorted(order, key=shown.index), order)
         for noise in ("1 of 1", "50%", "<progress", "Needs your next step", "Job now", "flint", "YOLO", "Space available", "task-owner"):
@@ -327,7 +327,7 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertNotIn("task-owner", html, "a line printed for Orchestrator to read is not an error")
         self.assertEqual(shown.count("<button"), 1)
         self.assertNotIn("this computer", shown.lower(), "named: the page may be open on another one")
-        self.assertIn('class="banner attention', html, "something to set up is not a failure")
+        self.assertIn('class="status-card run-status tone-attention', html, "something to set up is not a failure")
 
     def test_the_card_is_drawn_again_from_the_job_when_the_job_moves_on(self):
         got = self.run_node(r"""
@@ -361,12 +361,35 @@ const container = {}, r = { id: 'r1' };
         self.assertEqual(got["cached"], "executing")
 
 
+class StatusCardTests(unittest.TestCase):
+    """Html.statusCard: one order for every state, and nothing left behind by a part that isn't there."""
+
+    def card(self, parts):
+        script = f"require({json.dumps(str(STATIC / 'html.js'))}); process.stdout.write(Html.statusCard({json.dumps(parts)}));"
+        return subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+
+    def test_every_part_has_its_place(self):
+        html = self.card({"foot": "FOOT", "actions": "ACT", "fix": "FIX", "note": "NOTE", "why": ["WHY", ""], "title": "TITLE", "meta": "META", "body": "BODY", "extra": "EXTRA", "tone": "failed"})
+        order = ["TITLE", "WHY", "BODY", "How to resolve", "FIX", "NOTE", "ACT", "META", "EXTRA", "FOOT"]
+        self.assertEqual(sorted(order, key=html.index), order)
+
+    def test_what_is_empty_or_blank_is_not_drawn(self):
+        html = self.card({"title": "T", "why": ["", " "], "body": "\n   \n", "note": "", "foot": " "})
+        for part in ("status-body", "status-fix", "status-next", "status-foot", "<p"):
+            self.assertNotIn(part, html)
+
+    def test_no_page_draws_its_own(self):
+        for script in STATIC.glob("*.js"):
+            if script.name != "html.js":
+                self.assertNotRegex(script.read_text(encoding="utf-8"), r'class="[^"]*\b(status-card|job-hero|run-status)\b[ "]', script.name)
+
+
 class RunCardLayoutTests(unittest.TestCase):
     """The card's regions: the run's facts, the job's settings, the one action. The action is contextual; the settings are persistent."""
 
     def test_the_action_row_is_full_width_on_a_phone(self):
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.run-status-actions \{ flex-direction: column; align-items: stretch; \}\s*\.run-status-actions \.btn \{ width: 100%;")
+        self.assertRegex(css, r"@media \(max-width: 760px\) \{\s*\.status-actions \{ flex-direction: column; align-items: stretch; \}\s*\.status-actions \.btn \{ width: 100%;")
 
     def test_the_fix_action_is_called_fix_issues_everywhere(self):
         root = STATIC.parents[1]
@@ -379,7 +402,7 @@ class RunCardLayoutTests(unittest.TestCase):
         component = app[app.index("function jobSettingsHtml("):app.index("// The run card's settings:")]
         self.assertNotIn("btn", component, "the group holds switches only: persistent settings, no actions")
         card = app[app.index("function runCardHtml("):app.index("function sameState(")]
-        self.assertLess(card.index('class="run-status-actions"'), card.index('"Job settings"'), "the action comes first; the settings are folded below it")
+        self.assertIn('fold("settings", "Job settings", settings)', card[card.index("foot:"):], "folded below the action")
 
 
 if __name__ == "__main__":

@@ -349,9 +349,9 @@ console.log(JSON.stringify([
         self.assertIn('const transitionTitle = optimisticRunTitle || (action === "debug" || action === "fix" ? "Starting fix…" : "");', source)
         self.assertIn("location.hash = `#/runs/${run.id}`;", source)
         self.assertIn('const steer = activeRun || s.question || reviewingPlan || signIn || diskBlocked || s.state.blocker || autoStopped ? null', source)
-        self.assertIn('${reviewingPlan ? "" : diskBlocked ? `<section id="job-hero" tabindex="-1" class="job-hero tone-${esc(heroTone)}">', source)
+        self.assertIn('const heroHtml = reviewingPlan ? ""\n    : diskBlocked ? hero(', source)
         self.assertIn('primary: nextAction === "debug" && !signIn && !diskBlocked', source)
-        self.assertIn('${heroAction && !steer?.primary ? `<div class="job-hero-action">${heroAction}</div>` : ""}', source)
+        self.assertIn('actions: heroAction && !steer?.primary ? heroAction : "",', source)
         self.assertIn('class="btn ghost icon-only hero-copy-log-btn"', source)
         disk_fn = source[source.index("async function openDiskSpace"):source.index("document.addEventListener(\"click\"", source.index("async function openDiskSpace"))]
         self.assertIn("skeleton skeleton-line", disk_fn)
@@ -436,7 +436,7 @@ console.log(JSON.stringify({{
 
         # Verify diskBlockedReason wording and More-menu hiding when diskBlocked is true.
         reason_start = source.index("const diskBlockedReason = ")
-        reason_end = source.index("return {", reason_start)
+        reason_end = source.index("const hero = (parts)", reason_start)
         reason_snippet = source[reason_start:reason_end]
         header_fn = source[source.index("function jobHeaderActions("):source.index("\ndocument.addEventListener", source.index("function jobHeaderActions("))]
         script2 = f"""

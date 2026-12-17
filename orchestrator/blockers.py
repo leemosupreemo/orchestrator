@@ -49,7 +49,7 @@ def detect(text: str) -> dict[str, Any] | None:
                      "A git command that didn't finish left .git/index.lock behind, so every git step fails.")
     if _UNITY_LICENSE.search(text):
         return _make("license", "machine", "unity", "Unity license required",
-                     "This computer needs a valid Unity Editor license to run the project's build.")
+                     "This computer needs a valid Unity Editor license to build this project.")
     if _SIGN_IN.search(text):
         tool = job_problem._tool(text) or ("ai", "the AI tool")
         return _make("sign_in", "machine", tool[0], f"{tool[1]} sign-in expired", f"Jobs can't use {tool[1]} until you sign in again.",
@@ -318,7 +318,7 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
     if kind == "sign_in":
         return [f"Sign in to {blocker.get('name') or 'the AI tool'}; waiting jobs then resume."]
     if kind == "license":
-        return ["Open Unity Hub on this computer, sign in, and add a license under Settings, Licenses.",
+        return ["Open Unity Hub on this computer, sign in, and activate a license under Settings → Licenses.",
                 "Or continue the job on a computer that has one. Waiting jobs resume once the license is there."]
     if kind == "tool":
         from orchestrator import build_tools

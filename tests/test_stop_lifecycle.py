@@ -266,8 +266,9 @@ const vm = require('vm');
 const appSrc = fs.readFileSync(process.argv[1], 'utf8');
 const rpvSrc = fs.readFileSync(process.argv[2], 'utf8');
 
+const Html = (require(require('path').join(require('path').dirname(process.argv[1]), 'html.js')), globalThis.Html);
 const ctx = {
-  window: {}, globalThis: {},
+  Html, window: {}, globalThis: {},
   esc: (s) => String(s ?? ''),
   act: (a, p) => `data-action="${a}" data-params='${JSON.stringify(p || {})}'`,
   stoppingRuns: new Set(),
@@ -311,7 +312,7 @@ console.log(html);
         self.assertNotIn("<progress", html)  # nothing is progressing
         self.assertIn("1 of 2 tasks completed", html)
         self.assertIn("#i-pause", html)
-        self.assertNotIn("banner failed", html)
+        self.assertNotIn("tone-failed", html)
 
     def test_run_status_reads_api_summary_state_and_update_run_status_excludes_stopped_from_run_failed(self) -> None:
         script = r"""
@@ -320,8 +321,9 @@ const vm = require('vm');
 const appSrc = fs.readFileSync(process.argv[1], 'utf8');
 const rpvSrc = fs.readFileSync(process.argv[2], 'utf8');
 
+const Html = (require(require('path').join(require('path').dirname(process.argv[1]), 'html.js')), globalThis.Html);
 const ctx = {
-  window: {}, globalThis: {},
+  Html, window: {}, globalThis: {},
   esc: (s) => String(s ?? ''),
   act: (a, p) => `data-action="${a}" data-params='${JSON.stringify(p || {})}'`,
   stoppingRuns: new Set(),

@@ -111,8 +111,8 @@ if (!steerSnippet.includes('Additional guidance:')) {
   throw new Error('Expected steer submit handler to merge Additional guidance with baseChange');
 }
 
-const idxFreeAi = src.indexOf('((s.state?.free_ai_exhausted || s.state?.no_eligible_ai');
-const idxNormalHero = src.indexOf('const heroTitleHtml =');
+const idxFreeAi = src.indexOf('const interruptedHero =');
+const idxNormalHero = src.indexOf('const heroTitle =');
 const freeAiHeroTemplate = src.slice(idxFreeAi, idxFreeAi + 2400);
 if (!freeAiHeroTemplate.includes('next.label')) {
   throw new Error('Expected free_ai_exhausted hero to render next.label recovery button when next exists');

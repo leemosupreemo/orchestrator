@@ -118,7 +118,9 @@ const classes = new Set();
 const view = { innerHTML: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
 const headers = [], toasts = [], routes = [];
 let pendingApi;
+const Html = (require(require('path').join(require('path').dirname(process.argv[1]), 'html.js')), globalThis.Html);
 const context = {
+  Html,
   document: {
     body: { dataset: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), has: (c) => classes.has(c) } },
   },
@@ -150,7 +152,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   const immediate = {
     page: context.document.body.dataset.page,
     loadingClass: classes.has('route-loading'),
-    starting: view.innerHTML.includes('<strong>Starting</strong>'),
+    starting: view.innerHTML.includes('Starting</h2>'),
     header: headers[headers.length - 1]?.title,
     transitioning: vm.runInContext('runTransitioning', context),
   };
@@ -169,7 +171,7 @@ vm.runInContext(source.slice(skelStart, skelEnd), context);
   await new Promise(setImmediate);
   const debugImmediate = {
     page: context.document.body.dataset.page,
-    starting: view.innerHTML.includes('<strong>Starting</strong>'),
+    starting: view.innerHTML.includes('Starting</h2>'),
     header: headers[headers.length - 1]?.title,
   };
   await new Promise(setImmediate);

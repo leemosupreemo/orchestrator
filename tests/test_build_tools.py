@@ -409,9 +409,9 @@ console.log(JSON.stringify({{ startupHtml, homeHtml }}));
         self.assertEqual(summary["headline"], "Docker is installed and running")
         self.assertEqual(summary["details"], [])
 
-        # 2. CSS stretches .banner.run-status full width rather than centering flex-column items
+        # 2. The status card is a column, so its parts are full width
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        self.assertIn(".banner.run-status { align-items: stretch; flex-wrap: nowrap; }", css)
+        self.assertIn(".status-card {\n  display: flex;\n  flex-direction: column;", css)
         self.assertIn("width: 100%;", css[css.index(".run-status-details {"):css.index(".run-status-details {") + 260])
 
         # 3. Frontend runStatus cleans legacy saved headlines and handles missing/ISO timestamps cleanly
@@ -453,7 +453,7 @@ const htmlNoTs = runStatus({{
 console.log(JSON.stringify({{ html, htmlNoTs }}));
 """
         out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
-        self.assertIn('<strong class="run-status-stage">Docker is installed and running</strong>', out["html"])
+        self.assertIn('<h2 class="status-title">Docker is installed and running</h2>', out["html"])
         self.assertNotIn("Docker is running. Docker", out["html"])
         self.assertIn("<span data-run-elapsed>18s</span>", out["html"])
         self.assertIn("<span data-run-elapsed>—</span>", out["htmlNoTs"])

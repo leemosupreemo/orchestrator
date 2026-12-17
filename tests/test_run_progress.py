@@ -561,7 +561,7 @@ assert.deepEqual(container.details.map((d) => d.open), [false, true]);
 const fs = require('fs'), path = require('path'), assert = require('node:assert/strict');
 const dir = process.argv[1];
 const source = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n}', start) + 2;
   eval(source.slice(start, end).replace(`function ${name}`, `globalThis.${name} = function`));
@@ -593,8 +593,8 @@ const job = (over = {}) => ({job: {status: 'human-needed'}, summary: {id: 'job-1
 const done1 = {...run, running: false, exit_code: 1};  // no diagnosis: the full card (a diagnosed failure uses the compact notice)
 html = runStatus(done1, null, job());
 assert.doesNotMatch(html.match(/<input[^>]*data-job-yolo="job-1"[^>]*>/)?.[0] || '', /disabled/);
-assert.ok(html.indexOf('run-status-actions') < html.indexOf('data-fold="settings"'), 'the action comes first, apart from the switches');
-assert.match(html, /run-status-actions">[^]*Fix issues/);
+assert.ok(html.indexOf('status-actions') < html.indexOf('data-fold="settings"'), 'the action comes first, apart from the switches');
+assert.match(html, /status-actions">[^]*Fix issues/);
 state.free_only = true;
 const fixed = runStatus(done1, null, job()).match(/<input[^>]*data-job-free="job-1"[^>]*>/)[0];
 assert.match(fixed, /checked/); assert.match(fixed, /disabled data-why="This project uses free AI only/);
@@ -614,7 +614,7 @@ assert.doesNotMatch(runStatus({...run, running: false, exit_code: 0}, null, job(
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'elapsed', 'liveRunCard']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -635,14 +635,14 @@ Date.now = () => 1000000;
 const progress = {step_kind: 'task', step: 1, total: 2, stage: 'build', task: 'Add <login>', label: 'Building project'};
 const run = {id: 'r1', job: 'job-1', running: true, started: 875, action: 'debug', title: 'Run fix', progress};
 const banner = runStatus(run);
-assert.match(banner, /<strong class="run-status-step">Task 1 of 2<\/strong>/);
-assert.match(banner, /run-status-stage">Add &lt;login&gt;</);
+assert.match(banner, /<span class="status-step">Task 1 of 2<\/span>/);
+assert.match(banner, /<\/span>Add &lt;login&gt;</);
 assert.match(banner, /class="pill working">Building</);
 assert.doesNotMatch(banner, /\d%<|tasks done|Implement</);  // the bar and the status say it
 assert.match(runStatus({...run, progress: {...progress, step_through: 2, total: 3}}), /Tasks 1–2 of 3/);
 globalThis.runHeader = Object.assign(() => ({}), {families: new Map([['r1', {job_runs: [{id: 'r1', label: 'Fix attempt 6'}]}]])});
 assert.match(runStatus(run), /Fix attempt 6 · Task 1 of 2/);
-assert.match(runStatus({...run, progress: {}}), /<strong class="run-status-step">Fix attempt 6<\/strong>/);
+assert.match(runStatus({...run, progress: {}}), /<span class="status-step">Fix attempt 6<\/span>/);
 assert.match(runStatus({...run, progress: {step: 2, total: 5}}), /Fix attempt 6 · Step 2 of 5/);
 const card = liveRunCard(run);
 for (const part of ['Task 1 of 2', 'Building', 'is-indeterminate']) assert(card.includes(part), part);
@@ -656,7 +656,7 @@ assert.match(liveRunCard({...run, progress: {step: 2, total: 5}}), /Step 2 of 5/
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus', 'updateRunStatus', 'setRunStatusHtml', 'runJobSignature', 'nextStep', 'suiteGroupsHtml', 'splitJobTitle', 'planMade', 'runHeader']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -700,7 +700,7 @@ for (const part of ['Improve test coverage toward 80%', 'mac-mini (active)', '2 
 assert.match(runStatus(run), /Assigning a machine/);
 html = runStatus(run);
 for (const part of ['Step 2 of 10', 'Implementing changes', 'provider/model-a', '(working)', '2m 5s', 'value="10"']) assert(html.includes(part), part);
-assert.match(html, /<strong class="run-status-step">Step 2 of 10<\/strong>/);
+assert.match(html, /<span class="status-step">Step 2 of 10<\/span>/);
 assert.doesNotMatch(html, /Add &lt;login&gt;|run-status-task/);
 const first = runStatus({...run, progress: {step: 1, total: 3, step_fraction: 0.4}});
 assert.match(first, /Step 1 of 3/);
@@ -730,8 +730,8 @@ assert.match(runStatus({...run, stopping: true}), /Stopping/);
 const planning = runStatus({...run, progress: {label: 'Planning implementation', agents: 0, models: [], active_models: []}});
 assert.match(planning, /Planning implementation/);
 assert.doesNotMatch(planning, /Step .* of|undefined|NaN/);
-assert.match(runStatus({...run, running: false, exit_code: 1}), /banner failed/);
-assert.match(runStatus({...run, running: false, exit_code: 0}), /banner done/);
+assert.match(runStatus({...run, running: false, exit_code: 1}), /tone-failed/);
+assert.match(runStatus({...run, running: false, exit_code: 0}), /tone-done/);
 const stoppedJobRun = runStatus({...run, job: 'job-1', action: 'execute', running: false, stopped: true});
 assert.match(stoppedJobRun, /Run interrupted/);  // a stop nobody recorded as the person's is an interruption (runOutcome)
 assert.match(stoppedJobRun, /Checking where the job stands/);  // the run says what happened; what to do next is the job's, shown once it loads (runRecovery)
@@ -748,7 +748,7 @@ assert.match(runStatus({...run, progress: {label: 'Building', assigned_models: [
 
 // Failure guidance and action buttons
 const failedCov = runStatus({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
-assert.match(failedCov, /banner failed/);
+assert.match(failedCov, /tone-attention/);
 assert.match(failedCov, /No source files or tests yet/);
 assert.doesNotMatch(failedCov, /Next steps to fix/);
 assert.doesNotMatch(failedCov, /Elapsed/);
@@ -804,7 +804,7 @@ assert.match(failedThinking, /data-auto-recover/);
 assert.match(failedThinking, /data-cancel-autorecover/);
 
 const nextFailed = nextStep({...run, action: 'coverage', running: false, exit_code: 1, error_summary: "No Swift source files or Package.swift manifest found yet"});
-assert.match(nextFailed, /banner failed/);
+assert.match(nextFailed, /tone-failed/);
 assert.match(nextFailed, /No source files or tests yet/);
 assert.match(nextFailed, /Add tests/);
 
@@ -831,7 +831,7 @@ updateRunStatus({...run, waiting: true});
 assert.equal(replacements, 2);
 assert.match(panel.html, /Waiting for you/);
 updateRunStatus({...run, running: false, exit_code: 1});
-assert.match(panel.html, /banner failed/);
+assert.match(panel.html, /tone-failed/);
 // a model call getting older updates its own text, not the card: a redraw would lose a click on a fold
 const callsText = {innerHTML: ''}, calling = (age, model = 'm') => ({...run, progress: {...run.progress, calls: [{model, age, timeout: 600}]}});
 panel.querySelector = selector => selector === '[data-run-calls]' ? callsText : clock;
@@ -919,7 +919,7 @@ for (const phaseLabel of [
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
+for (const name of ['runFailureGuidance', 'runDuration', 'runJobSwitches', 'runCardJob', 'jobSettingsHtml', 'runRecovery', 'runRecoveryHtml', 'runRecoveryGuidance', 'runOutcome', 'runSays', 'sameState', 'jobNow', 'runMeta', 'modelList', 'runCallsText', 'runFacts', 'technicalHtml', 'runNoticeHtml', 'runCardHtml', 'renderStructuredIssues', 'diskAtLimit', 'runDiskSpaceHtml', 'runStatus']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -955,7 +955,7 @@ const serverDone = runStatus({
     tone: 'ok',
   },
 });
-assert(serverDone.includes('<strong class="run-status-stage">OpenDAoC-Core is running</strong>'), 'Server title should strip redundant Done: prefix');
+assert(serverDone.includes('<h2 class="status-title">OpenDAoC-Core is running</h2>'), 'Server title should strip redundant Done: prefix');
 assert(!serverDone.includes('class="pill'), 'The title says how it ended');
 assert(serverDone.includes('<li>opendaoc-server — started</li>'), 'Container subpoints should be cleanly formatted');
 assert(serverDone.includes('<li>opendaoc-db — started</li>'));

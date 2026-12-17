@@ -162,13 +162,12 @@
 
   function downloadMarkup(op) {
     const {failed, stage, detail} = downloadStatus(op);
-    return `<section class="banner run-status ${failed ? 'failed' : 'working'}" data-project-download
-        role="${failed ? 'alert' : 'status'}" aria-busy="${!failed}">
-      <strong data-project-download-stage>${escapeHtml(stage)}</strong>
-      <p class="t-secondary" data-project-download-detail>${escapeHtml(detail || '')}</p>
-      ${failed ? '<button type="button" class="btn primary" data-retry-project-download>Try again</button>'
-        : `<progress class="run-status-progress" aria-label="Loading ${escapeHtml(op.name)}"></progress>`}
-    </section>`;
+    return Html.statusCard({ kind: 'run-status', tone: failed ? 'failed' : 'working',
+      attrs: `data-project-download role="${failed ? 'alert' : 'status'}" aria-busy="${!failed}"`,
+      title: `<span data-project-download-stage>${escapeHtml(stage)}</span>`,
+      why: [`<span data-project-download-detail>${escapeHtml(detail || '')}</span>`],
+      body: failed ? '' : `<progress class="run-status-progress" aria-label="Loading ${escapeHtml(op.name)}"></progress>`,
+      actions: failed ? '<button type="button" class="btn small primary" data-retry-project-download>Try again</button>' : '' });
   }
 
   root.ProjectPicker = { addRequest, availableProjects, renderRows, createAddQueue, createDownloads, downloadStatus, downloadMarkup };

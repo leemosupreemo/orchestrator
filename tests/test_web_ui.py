@@ -5771,7 +5771,6 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn(".view > .mb-16 { margin-bottom: 0; }", css)  # so a margin doesn't stack on that gap
         for page in (".configuration-page {", ".git-page {"):
             self.assertIn("gap: var(--space-4)", css[css.index(page):css.index(page) + 120], page)
-        self.assertIn(".banner.run-status p, .run-status-notice-body p { flex: 0 1 auto; }", css)  # the 200px basis was a height in a column
         self.assertIn("min-height: calc(var(--control-sm) + 2 * var(--space-3)); }", css[css.index(".fold > summary.card-h"):][:300])  # collapsible headers as tall as plain ones
         self.assertIn("flex-wrap: wrap", css[css.index(".card-h {"):css.index(".card-h {") + 120])  # title and actions wrap instead of squeezing
         self.assertIn(".btn.small:not(.filters .btn) { min-height: var(--control-lg); }", css)  # touch targets on phones
@@ -6262,7 +6261,6 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
             self.assertIn(f'<symbol id="{sym}"', index_html)
         css = (self.STATIC / "style.css").read_text()
         self.assertIn("text-align: center;", css[css.index(".btn, .btn.secondary {"):css.index(".btn, .btn.secondary {") + 600])
-        self.assertIn("justify-content: flex-start;", css[css.index(".run-status-notice-actions {"):css.index(".run-status-notice-actions {") + 200])  # left, like every other banner
         # visual_check has dedicated failure guidance
         js = self.js
         guidance = js[js.index("function runFailureGuidance(r"):js.index("function runStatus(")]
@@ -6460,9 +6458,8 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertIn(":focus-visible { outline: 2px solid var(--accent)", self.css)
 
     def test_job_hero_and_containers_use_design_tokens(self):
-        self.assertIn(".job-hero-title { margin: 0; font-size: var(--type-page); font-weight: var(--weight-bold);", self.css)
-        self.assertIn(".job-hero-main { display: flex; flex-direction: column; align-items: flex-start; gap: var(--container-sub-gap);", self.css)
-        self.assertIn(".job-hero.tone-attention { border-color: var(--warn); background: var(--warn-soft); }", self.css)
+        self.assertIn(".status-title { margin: 0; min-width: 0; font-size: var(--type-page); font-weight: var(--weight-bold);", self.css)
+        self.assertIn(".status-card.tone-attention { border-color: var(--warn); background: var(--warn-soft); }", self.css)
         self.assertIn(".banner { display: flex; align-items: center; gap: var(--container-title-gap) var(--container-pad-x); padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--border);", self.css)
         self.assertIn(".notice { padding: var(--container-pad-y) var(--container-pad-x); border-radius: var(--radius); border: 1px solid var(--warn);", self.css)
 
@@ -6472,7 +6469,7 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertIn("Create GitHub repository", self.js)
 
     def test_console_stopped_message_in_js(self):
-        self.assertIn("Console connection was stopped.", self.js)
+        self.assertIn("Console connection was stopped", self.js)
         fn = self.js[self.js.index("function nextStep(r)"):self.js.index("pages.run =")]
         self.assertIn('r.action === "console"', fn)
 
@@ -9190,8 +9187,7 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         self.assertNotIn("(debug)", self.source)
 
     def test_job_hero_proportions_and_standardized_button(self):
-        self.assertIn('<h2 class="job-hero-title">', self.job_page)
-        self.assertNotIn('job-hero-main">\n          <span class="pill', self.job_page)
+        self.assertIn('Html.statusCard({ id: "job-hero"', self.job_page)
         self.assertNotIn('btn primary big', self.job_page)
         self.assertIn('btn primary', self.job_page)
 
@@ -10264,12 +10260,10 @@ class ConnectionsAndModalLayoutConsistencyTests(unittest.TestCase):
         self.assertIn("padding: var(--space-3) var(--container-pad-x);", css)
         # Hero, banners, run status, notices, project/account cards, dialogs, and stats use the standard
         self.assertIn(
-            ".job-hero {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: var(--container-title-gap) var(--container-pad-x);\n  flex-wrap: wrap;\n  padding: var(--container-pad-y) var(--container-pad-x);",
+            ".status-card {\n  display: flex;\n  flex-direction: column;\n  gap: var(--container-section-gap);\n  min-width: 0;\n  padding: var(--container-pad-y) var(--container-pad-x);",
             css,
         )
-        self.assertIn(".job-hero-main > .job-hero-title:not(:last-child) { margin-bottom: var(--space-1); }", css)
-        self.assertIn(".job-steer { flex: 1 1 100%; display: flex; flex-direction: column; gap: var(--container-sub-gap); margin-top: var(--space-1); padding-top: var(--container-section-gap); border-top: 1px solid var(--border); }", css)
-        self.assertIn(".run-status { display: flex; flex-direction: column; gap: var(--container-title-gap); padding: var(--container-pad-y) var(--container-pad-x); }", css)
+        self.assertIn(".job-steer { display: flex; flex-direction: column; gap: var(--container-sub-gap); }", css)
         self.assertIn("padding-top: var(--container-section-gap); border-top: 1px solid var(--border);", css)
         self.assertIn("--dialog-padding: var(--container-pad-y) var(--container-pad-x);", css)
         self.assertIn("--dialog-gap: var(--container-title-gap);", css)
@@ -10361,7 +10355,6 @@ class KeychainUnlockTests(ServerTestCase):
         self.assertIn("security set-key-partition-list", js)
         self.assertIn(".term-wrap.term-empty", css)
         self.assertIn(".term-wrap.run-failed .term", css)
-        self.assertIn(".run-status.run-status-keychain", css)
 
     def test_run_failure_guidance_evaluates_keychain_and_job_preservation(self):
         script = """

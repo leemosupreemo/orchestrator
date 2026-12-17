@@ -700,6 +700,7 @@ const start = code.indexOf('// The computer that has the latest copy of a job');
 const end = code.indexOf('pages.job = async');
 const pages = {};
 require(process.argv[2]);
+const Html = (require(require('path').join(require('path').dirname(process.argv[1]), 'html.js')), globalThis.Html);
 const RemoteJob = globalThis.RemoteJob;
 const ago = () => '2h ago';
 const recentHandoffs = { has: () => false, add: () => {} };  // nothing was just handed off here
