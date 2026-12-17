@@ -5734,7 +5734,23 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-status-job { display: block; font-weight: var(--weight-semibold); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .home-status-job:hover { text-decoration: underline; }
 .home-status-reason { font-size: var(--type-secondary); color: var(--muted); margin-top: 2px; }
+.home-status-reqs { font-size: var(--type-secondary); color: var(--text); margin-top: 2px; }
 .home-status-action { flex: none; }
+.home-status-cat { border-top: 1px solid var(--divider); }
+.home-status-cat:first-of-type { border-top: 0; }
+.home-status-cat-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; cursor: pointer; list-style: none; font-weight: var(--weight-semibold); color: var(--text); }
+.home-status-cat-summary::-webkit-details-marker { display: none; }
+.home-status-cat-left, .home-status-cat-right { display: inline-flex; align-items: center; gap: var(--space-2); }
+.home-status-cat-icon { color: var(--muted); }
+.home-status-chev { color: var(--muted); transition: transform var(--motion-fast) ease; }
+.home-status-cat[open] > .home-status-cat-summary .home-status-chev { transform: rotate(90deg); }
+.home-status-cat-body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 0 var(--space-2) var(--space-4); }
+.home-status-preview { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); text-decoration: none; color: inherit; padding: var(--space-1) 0; }
+.home-status-preview:hover .home-status-job { text-decoration: underline; }
+.home-status-preview-main { display: flex; flex-direction: column; min-width: 0; }
+.home-status-view-all { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--accent); text-decoration: none; padding-top: var(--space-1); }
+.home-status-view-all:hover { text-decoration: underline; }
+.home-status-shared { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
 .run-prereq-list { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) 0; }
 .run-prereq-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); }
 .run-prereq-main { min-width: 0; flex: 1 1 auto; }

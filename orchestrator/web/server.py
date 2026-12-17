@@ -2227,16 +2227,24 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
     is_auto_improve = bool(job.get("is_orchestrator_improvement") or tag == "improve_orchestrator" or "improve_orchestrator" in (job.get("tags") or []) or job.get("target") == "orchestrator")
     approach = job.get("approach") or job.get("execution_strategy") or "Standard workflow"
 
+    from orchestrator import dependencies as _deps
     is_archived = path.parent.name == "archive"
     job_root = (
         path.parents[3] if is_archived and len(path.parents) > 3
         else (path.parents[2] if path.parent.name == "jobs" and len(path.parents) > 2 else None)
+    )
+    job_deps = (
+        _deps.collect_dependencies(job, job_root)
+        if job_root is not None and not is_archived and job.get("status") not in ("completed", "archived")
+        else []
     )
     summary = {
         "id": path.stem,
         "job_id": job_id,
         "display_id": display_id,
         "title": job.get("title") or job.get("summary") or path.stem,
+        "short_title": job.get("short_title") or None,
+        "dependencies": job_deps,
         "type": kind,
         "kind": "Freestyle" if job.get("freestyle") else KIND_LABELS.get(str(kind), str(kind or "Job").replace("-", " ").capitalize()),
         "status": ("completed" if job.get("status") == "completed" else "archived") if is_archived else (job.get("status") or "unknown"),

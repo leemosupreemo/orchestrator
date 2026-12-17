@@ -323,13 +323,85 @@ vm.runInContext(source.slice(start,end),context);
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
         self.assertIn('2 jobs need attention', html)
-        self.assertIn('1 · Blocked', html)
-        self.assertIn('1 · Failed', html)
-        self.assertIn('1 · Paused', html)
-        self.assertIn('Resolve blockers', html)
-        self.assertIn('Fix issues', html)
+        self.assertIn('data-status-group="blocked"', html)
+        self.assertIn('<span>Blocked</span>', html)
+        self.assertIn('data-status-group="failed"', html)
+        self.assertIn('<span>Failed</span>', html)
+        self.assertIn('data-status-group="paused"', html)
+        self.assertIn('<span>Paused</span>', html)
+        self.assertIn('Blocked job', html)
+        self.assertIn('Failed job', html)
         status_card = html[html.index('id="home-project-status"'):html.index('</section>', html.index('id="home-project-status"'))]
         self.assertNotIn('Paused by you', status_card)
+
+    def test_adaptive_project_status_one_job_multi_job_collapsed_and_shared_dependency(self):
+        one_html = self.render({
+            'attention': 1,
+            'pausedCount': 0,
+            'groups': [{
+                'key': 'blocked',
+                'label': 'Blocked',
+                'filter': 'needs_you',
+                'items': [{
+                    'id': 'j1',
+                    'title': 'CamelotHills textures and NPCs',
+                    'href': '#/jobs/j1',
+                    'reason': '3 requirements missing',
+                    'requirements': ['Unity license', 'Spawn dump', 'Client source'],
+                    'action': {'label': 'Resolve requirements', 'href': '#/jobs/j1', 'primary': True},
+                }],
+            }],
+        })
+        self.assertIn('1 job needs attention', one_html)
+        self.assertIn('3 requirements missing', one_html)
+        self.assertIn('Unity license · Spawn dump · Client source', one_html)
+        self.assertIn('Resolve requirements', one_html)
+        self.assertNotIn('<details', one_html)
+
+        multi_html = self.render({
+            'attention': 5,
+            'pausedCount': 1,
+            'groups': [
+                {
+                    'key': 'blocked',
+                    'label': 'Blocked',
+                    'filter': 'needs_you',
+                    'items': [
+                        {'id': 'j1', 'title': 'Job 1', 'href': '#/jobs/j1', 'reason': 'Unity license required'},
+                        {'id': 'j2', 'title': 'Job 2', 'href': '#/jobs/j2', 'reason': 'Unity license required'},
+                        {'id': 'j3', 'title': 'Job 3', 'href': '#/jobs/j3', 'reason': 'Unity license required'},
+                        {'id': 'j4', 'title': 'Job 4', 'href': '#/jobs/j4', 'reason': 'Unity license required'},
+                    ],
+                },
+                {
+                    'key': 'failed',
+                    'label': 'Failed',
+                    'filter': 'needs_you',
+                    'items': [{'id': 'j5', 'title': 'Job 5', 'href': '#/jobs/j5', 'reason': 'Tests failed'}],
+                },
+                {
+                    'key': 'paused',
+                    'label': 'Paused',
+                    'filter': 'working',
+                    'items': [{'id': 'j6', 'title': 'Job 6', 'href': '#/jobs/j6', 'reason': 'Paused by you'}],
+                },
+            ],
+            'sharedDependency': {
+                'id': 'license:unity',
+                'name': 'Unity license',
+                'count': 4,
+                'action': {'label': 'Resolve', 'href': '#/jobs/j1'},
+            },
+        })
+        self.assertIn('5 jobs need attention', multi_html)
+        self.assertIn('<details class="home-status-cat" data-status-group="blocked">', multi_html)
+        self.assertNotIn('<details class="home-status-cat" data-status-group="blocked" open', multi_html)
+        self.assertIn('Job 3', multi_html)
+        self.assertNotIn('Job 4', multi_html)
+        self.assertIn('View all 4 ›', multi_html)
+        self.assertIn('Blocking 4 jobs', multi_html)
+        self.assertIn('data-shared-dep="license:unity"', multi_html)
+        self.assertIn('data-status-group="paused"', multi_html)
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')

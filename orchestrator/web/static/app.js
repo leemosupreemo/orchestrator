@@ -6308,33 +6308,63 @@ pages.home = async (_, query) => {
     : `#/jobs/${encodeURIComponent(j.id)}`;
   const needsYouJobs = listed(HOME_FILTERS.needs_you[1]);
   const pausedJobs = listed((j) => Boolean(j.state?.paused_by_user) || j.state?.label === "Paused" || j.state?.label === "Paused by you");
+  const conciseStatusTitle = (j) => {
+    const raw = String(j.short_title || j.title || j.id || "").trim();
+    return raw.length > 56 ? `${raw.slice(0, 55).trimEnd()}…` : raw;
+  };
+  const conciseStatusReason = (j, st) => {
+    const deps = Array.isArray(j.dependencies) ? j.dependencies.filter((d) => d && d.status !== "ready") : [];
+    if (deps.length > 1) return { reason: `${deps.length} requirements missing`, requirements: deps.map((d) => d.name).filter(Boolean) };
+    if (deps.length === 1) return { reason: `${deps[0].name} required`, requirements: [] };
+    const raw = String(st.reason || st.label || "").replace(/^It can['’]t go on without:\s*/i, "").replace(/^Nothing more is done until it['’]s there\.?$/i, "").trim();
+    return { reason: raw || st.label || "", requirements: [] };
+  };
   const statusBuckets = {
     blocked: { key: "blocked", label: "Blocked", filter: "needs_you", items: [] },
     failed: { key: "failed", label: "Failed", filter: "needs_you", items: [] },
     approval: { key: "approval", label: "Awaiting approval", filter: "needs_you", items: [] },
     paused: { key: "paused", label: "Paused", filter: "working", items: [] },
   };
+  const sharedDepCounts = new Map();
   for (const j of needsYouJobs) {
     const st = j.state || {};
     const href = jobHref(j);
-    const reason = st.reason || st.label || "";
+    const title = conciseStatusTitle(j);
+    const { reason, requirements } = conciseStatusReason(j, st);
+    for (const d of (Array.isArray(j.dependencies) ? j.dependencies : [])) {
+      if (!d || d.status === "ready") continue;
+      const key = `${d.id}|${d.scope}|${d.scope_id || ""}`;
+      const existing = sharedDepCounts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        sharedDepCounts.set(key, {
+          id: d.id,
+          name: d.name,
+          count: 1,
+          action: { label: d.action_label || "Resolve", href, primary: false },
+        });
+      }
+    }
     if (st.blocker_kind || j.status === "blocked" || /block|license|missing|required/i.test(st.label || "")) {
-      statusBuckets.blocked.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Resolve blockers", href, primary: true } });
+      const actionLabel = requirements.length > 1 ? "Resolve requirements" : "Resolve blockers";
+      statusBuckets.blocked.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: actionLabel, href, primary: true } });
     } else if (st.tone === "failed" || j.status === "failed" || st.next?.action === "debug" || ["Failed", "Stopped", "Needs a fix"].includes(st.label)) {
-      statusBuckets.failed.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
+      statusBuckets.failed.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
     } else {
-      statusBuckets.approval.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action: { label: "Review", href, primary: true } });
+      statusBuckets.approval.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Review", href, primary: true } });
     }
   }
   for (const j of pausedJobs) {
     const st = j.state || {};
     const href = jobHref(j);
+    const title = conciseStatusTitle(j);
     const userPaused = Boolean(st.paused_by_user);
     const reason = userPaused ? "Paused by you" : (st.reason || (st.label === "Paused by you" ? "Paused" : st.label) || "Paused");
     const action = !j.remote_machine && st.next?.action
       ? { label: "Resume job", command: st.next.action, params: { job: j.id, ...(st.next.params || {}) }, primary: true }
       : { label: "Resume", href, primary: true };
-    statusBuckets.paused.items.push({ id: j.id, title: j.title, href, reason, stateLabel: st.label, action });
+    statusBuckets.paused.items.push({ id: j.id, title, href, reason, stateLabel: st.label, action });
   }
   const statusGroups = Object.values(statusBuckets)
     .filter((g) => g.items.length > 0)
@@ -6342,10 +6372,15 @@ pages.home = async (_, query) => {
       const labels = [...new Set(g.items.map((i) => i.stateLabel).filter(Boolean))];
       return { key: g.key, label: g.label, filter: g.filter, stateLabel: labels.length === 1 ? labels[0] : "", items: g.items };
     });
+  const sharedDependency = [...sharedDepCounts.values()]
+    .filter((d) => d.count >= 2)
+    .sort((a, b) => b.count - a.count)[0] || null;
+  const attentionTotal = statusBuckets.blocked.items.length + statusBuckets.failed.items.length + statusBuckets.approval.items.length;
   const statusCounts = {
-    attention: countOf(HOME_FILTERS.needs_you[1]),
+    attention: attentionTotal,
     pausedCount: pausedJobs.length,
     groups: statusGroups,
+    sharedDependency,
     running: runningRuns.length,
   };
   const inActiveGroup = new Set(homeGroups(activeJobs, groupPool).flatMap((g) => [g.root.id, ...g.members.map((m) => m.job.id)]));
