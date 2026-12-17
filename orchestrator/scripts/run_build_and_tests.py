@@ -357,6 +357,9 @@ def run_build_and_tests(
     )
     if build_ok and test_ok and complete and owner:
         record_verified(owner, ROOT, job, generation=generation)
+    if build_ok and test_ok:
+        from orchestrator import machine_fit
+        machine_fit.build_passed(OUTPUT_DIR.parent.parent)
     return build_ok, test_ok
 
 

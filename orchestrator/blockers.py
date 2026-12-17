@@ -48,8 +48,7 @@ def detect(text: str) -> dict[str, Any] | None:
         return _make("git_lock", "project", "git", "Git is locked in this project",
                      "A git command that didn't finish left .git/index.lock behind, so every git step fails.")
     if _UNITY_LICENSE.search(text):
-        return _make("license", "machine", "unity", "Unity license required",
-                     "This computer needs a valid Unity Editor license to build this project.")
+        return unity_license()
     if _SIGN_IN.search(text):
         tool = job_problem._tool(text) or ("ai", "the AI tool")
         return _make("sign_in", "machine", tool[0], f"{tool[1]} sign-in expired", f"Jobs can't use {tool[1]} until you sign in again.",
@@ -78,6 +77,12 @@ def detect(text: str) -> dict[str, Any] | None:
 
 def _make(kind: str, scope: str, key: str, title: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"kind": kind, "scope": scope, "key": key, "title": title, "detail": detail, **extra}
+
+
+def unity_license() -> dict[str, Any]:
+    from orchestrator import product_sync  # named, since the job can be looked at from another computer
+    return _make("license", "machine", "unity", "Unity license required",
+                 f"{product_sync.computer_name()} needs a valid Unity Editor license to build this project.")
 
 
 FINISHED = ("completed", "archived")
@@ -187,14 +192,6 @@ def missing_tool_blocker(missing: list[dict[str, Any]]) -> dict[str, Any] | None
     detail = f"This project's {role_text} command needs {names}, which isn't installed on this computer."
     return _make("tool", "machine", str(first.get("binary") or first.get("id") or ""), title, detail,
                  tool=first, missing_tools=missing)
-
-
-def still_unlicensed(job: dict[str, Any], root: Path) -> dict[str, Any] | None:
-    """The license a build here already stopped for, while this computer still has none: stop again before any AI is asked."""
-    before = job.get("last_blocker") if isinstance(job.get("last_blocker"), dict) else {}
-    if before.get("kind") != "license" or is_cleared(before, root) is not False:
-        return None
-    return {k: v for k, v in before.items() if k not in ("detected_at", "auto_resumed_at")}
 
 
 def is_cleared(blocker: dict[str, Any], root: Path, job: dict[str, Any] | None = None) -> bool | None:
@@ -318,8 +315,9 @@ def steps(blocker: dict[str, Any], root: Path) -> list[str]:
     if kind == "sign_in":
         return [f"Sign in to {blocker.get('name') or 'the AI tool'}; waiting jobs then resume."]
     if kind == "license":
-        return ["Open Unity Hub on this computer, sign in, and activate a license under Settings → Licenses.",
-                "Or continue the job on a computer that has one. Waiting jobs resume once the license is there."]
+        from orchestrator import product_sync
+        return [f"Open Unity Hub on {product_sync.computer_name()}, sign in, and activate a license under Settings → Licenses. "
+                "The job carries on by itself once one of your computers has a license."]
     if kind == "tool":
         from orchestrator import build_tools
         info = blocker.get("tool") if isinstance(blocker.get("tool"), dict) else build_tools.describe_tool(str(blocker.get("key") or ""))

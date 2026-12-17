@@ -2791,6 +2791,9 @@ dialog h2 {
 .status-steps { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-1); line-height: 1.45; overflow-wrap: anywhere; }
 .status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .status-meta { margin: 0; font-size: var(--type-secondary); color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.status-computers { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--type-secondary); }
+.status-computers li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.status-computers .muted { display: block; overflow-wrap: anywhere; }
 .status-foot { display: flex; flex-direction: column; gap: var(--space-1); }
 .status-card > :is(.status-foot, .job-steer, .job-review-summary, .job-decide-routes) { padding-top: var(--container-title-gap); border-top: 1px solid var(--border); }
 .status-card .fold > summary:not(.card-h) { width: fit-content; min-height: var(--control-xs); font-size: var(--type-secondary); font-weight: var(--weight-medium); color: var(--muted); }

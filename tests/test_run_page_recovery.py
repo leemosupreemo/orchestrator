@@ -361,6 +361,22 @@ const container = {}, r = { id: 'r1' };
         self.assertEqual(got["cached"], "executing")
 
 
+class JobComputersTests(unittest.TestCase):
+    def test_the_job_page_says_which_computers_can_run_it_and_why_it_moved(self):
+        src = (STATIC / "app.js").read_text(encoding="utf-8")
+        start, end = src.index("function computersHtml("), src.index("// What a hand-off may start there:")
+        script = """
+globalThis.esc = (v) => String(v ?? "").replace(/</g, "&lt;");
+eval(process.argv[1] + ";globalThis.computersHtml = computersHtml; globalThis.movedHereHtml = movedHereHtml;");
+const air = {name: "Air <1>", here: true, online: true, can: false, ready: false, why: "Doesn't have a Unity license", has: "Unity license not found"};
+const pro = {name: "Pro", online: true, can: true, ready: true, why: "", has: "Unity license found"};
+console.log(JSON.stringify([computersHtml([air, pro, {...pro, name: "Off", online: false, ready: false, why: "Offline"}]), computersHtml([pro]), computersHtml([]),
+  movedHereHtml({handovers: [{from: "Air", why: "Air doesn't have a Unity license."}]}), movedHereHtml({})]));"""
+        out = json.loads(subprocess.run(["node", "-e", script, src[start:end]], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([w in out[0] for w in ("Air &lt;1>", "(this one)", "Can't run this", "Can run this", ">Offline<", "Unity license not found")], [True] * 6)
+        self.assertEqual(out[1:], ["", "", "Moved here: Air doesn't have a Unity license.", ""])
+
+
 class StatusCardTests(unittest.TestCase):
     """Html.statusCard: one order for every state, and nothing left behind by a part that isn't there."""
 

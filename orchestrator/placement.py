@@ -31,6 +31,15 @@ BUSY_BUILD_SECONDS = 300
 REFERENCE_CORES = 8
 
 
+def no_room(name: str, inv: dict[str, Any]) -> str:
+    """Why a computer has no room for more work now, or ""."""
+    if inv.get("memory_pressure") == "critical":
+        return f"Memory is nearly full on {name}."
+    if inv.get("disk_free_gb") is not None and inv["disk_free_gb"] < 15:
+        return f"{name} has less than 15 GB of disk free."
+    return ""
+
+
 def exclusion(candidate: dict[str, Any], profile: dict[str, Any], now: float) -> str:
     """Why `candidate` can't take the task, or "" when it can."""
     inv = candidate.get("inventory") or {}
@@ -50,11 +59,7 @@ def exclusion(candidate: dict[str, Any], profile: dict[str, Any], now: float) ->
             return f"{name}'s copy of the project isn't ready (a tool it needs is missing)."
         if not any(t.get("signed_in") and t.get("kind") != "local" for t in inv.get("tools") or []):
             return f"{name} has no AI coding tool signed in."
-    if inv.get("memory_pressure") == "critical":
-        return f"Memory is nearly full on {name}."
-    if inv.get("disk_free_gb") is not None and inv["disk_free_gb"] < 15:
-        return f"{name} has less than 15 GB of disk free."
-    return ""
+    return no_room(name, inv)
 
 
 def _samples(history: list[dict[str, Any]], computer: str, profile: dict[str, Any]) -> list[float]:

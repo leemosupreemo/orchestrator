@@ -1077,11 +1077,11 @@ def missing_build_tool_blocker(job: dict) -> Optional[dict]:
     if not cfg_path.is_file():
         return None
     try:
-        from orchestrator import build_tools, manifest_deps
+        from orchestrator import build_tools, machine_fit, manifest_deps
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         if not isinstance(cfg, dict):
             return None
-        if unlicensed := blockers.still_unlicensed(job, ROOT):
+        if unlicensed := machine_fit.blocker_here(job, OUTPUT_DIR.parent.parent):
             return unlicensed
         missing = build_tools.missing_project_tools(cfg)
         if missing:
@@ -1109,9 +1109,34 @@ def look_for_dependencies(job: dict) -> str:
     return dependencies.stopped(job, ROOT)
 
 
+def switch_computers(job: dict, blocker: dict) -> Optional[dict]:
+    """Offer the job to another of the person's computers when this one lacks what it needs (machine_fit.hand_over)."""
+    from orchestrator import machine_fit
+    if not machine_fit.movable(blocker):
+        return None
+    try:
+        move = machine_fit.hand_over(job, OUTPUT_DIR.parent.parent, ROOT)
+    except Exception as exc:  # moving it is an offer: the job still pauses here, saying what it needs
+        print(f"      - Couldn't look for another computer to carry on at: {exc}", flush=True)
+        return None
+    if move:
+        print(f"\n🔁 Switching computers. {move['why']} Continuing on {move['to']} instead; completed work is kept.", flush=True)
+    return move
+
+
+def can_run_elsewhere(job: dict, blocker: dict) -> bool:
+    from orchestrator import machine_fit
+    try:
+        return machine_fit.movable(blocker) and machine_fit.elsewhere(job, OUTPUT_DIR.parent.parent) is not None
+    except Exception:
+        return False
+
+
 def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Optional[int]) -> None:
-    print(f"\n⚠️ {blocker['title']}. {blocker['detail']} This isn't a code problem, so no fix attempt is started; "
-          "the job resumes once it's cleared.")
+    moving = switch_computers(job, blocker)
+    if not moving:
+        print(f"\n⚠️ {blocker['title']}. {blocker['detail']} This isn't a code problem, so no fix attempt is started; "
+              "the job resumes once it's cleared.")
     blockers.record(job, blocker)
     from common import record_correction_iteration
     record_correction_iteration(job, kind="implementation", resource_interrupted=True)
@@ -1120,6 +1145,8 @@ def pause_on_blocker(job_path: Path, job: dict, blocker: dict, issue_number: Opt
     job["worker_pid"] = None
     job["updated_at"] = now_iso()
     write_json(job_path, job)
+    if moving:
+        return  # nothing for the person to do
     update_issue_status(issue_number, "status:human-needed", ["status:executing"])
     send_notifications(job, f"Job Paused: {blocker['title']}", f"{blocker['detail']}\nTitle: {job['title']}")
 
@@ -1477,6 +1504,7 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
     note_automatic_models(job)
     if isinstance(job.get("blocker"), dict):  # running again: what it waited on is cleared (or the person chose to try)
         job["last_blocker"] = job.pop("blocker")  # kept so a blocker that comes straight back isn't auto-resumed again
+        job.pop("handover", None)  # it runs here after all
         write_json(job_path, job)
 
     if resume and job.get("worker_pid"):
@@ -2317,12 +2345,15 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
             return
         if not build_ok or not test_ok:
             blocker = blocker_in_logs(job)
+            if blocker and blocker["kind"] == "license":
+                from orchestrator import machine_fit
+                machine_fit.learn(machine_fit.LICENSE, False)  # the files are here and it was refused: the next job isn't sent here
             if blocker:  # the machine, not the code: normal jobs pause; YOLO tries one fix attempt first, unless only a person can clear it
                 yolo_fix_attempts = int(job.get("yolo_blocker_fix_attempts") or 0)
                 ran = (task_output or {}).get("_test_execution") or job.get("_test_execution") or {}
                 if not build_ok and ran and not ran.get("empty_tests"):
                     blocker["detail"] += " The tests chosen for this work passed; the build still has to run."
-                if blocker["kind"] not in blockers.ONLY_A_PERSON and (job.get("yolo") or job.get("is_yolo")) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
+                if blocker["kind"] not in blockers.ONLY_A_PERSON and not can_run_elsewhere(job, blocker) and (job.get("yolo") or job.get("is_yolo")) and yolo_fix_attempts < 1 and os.environ.get("AI_DEBUG_CHILD") != "1":
                     job["yolo_blocker_fix_attempts"] = yolo_fix_attempts + 1
                     job["debug_feedback"] = f"Blocker reached during build/tests: {blocker.get('title', 'Blocker')} — {blocker.get('detail', '')}".strip()
                     print(f"\n🤖 YOLO MODE: Blocker detected ({blocker.get('title', blocker.get('kind'))}); attempting an automated fix before pausing...")
@@ -2975,7 +3006,7 @@ def update_product_requirements(job_path: Path) -> None:
         print(f"      - Note: couldn't check the product requirements: {exc}")
 
 
-PROTECTED_BRANCHES = {"main", "master", "develop", "trunk"}
+from orchestrator.wip_backup import SHARED_BRANCHES as PROTECTED_BRANCHES  # noqa: E402
 
 
 def backup_push(job: dict) -> bool:

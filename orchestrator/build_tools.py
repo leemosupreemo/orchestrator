@@ -390,6 +390,31 @@ def is_valid_install_id(tool_id: str) -> bool:
     )
 
 
+def known_tools() -> dict[str, str]:
+    """{id: program} of the build tools Orchestrator can name."""
+    return {**{tool: recipe["binary"] for tool, recipe in _BREW_RECIPES.items()}, **{tool: tool for tool in _MANUAL_TOOLS}, "docker": "docker"}
+
+
+def unity_editors(editors_root: Path = Path("/Applications/Unity/Hub/Editor")) -> list[str]:
+    return sorted(f.parents[3].name for f in editors_root.glob("*/Unity.app/Contents/MacOS/Unity"))
+
+
+def project_tools(config: Mapping[str, Any], *, env: Mapping[str, str] | None = None, include_delivery: bool = False) -> list[dict[str, str]]:
+    """The programs the project's commands start: {role, path (here), id}. The id is the same on every computer, wherever one keeps it."""
+    from orchestrator import preflight
+    env_map = os.environ if env is None else env
+    fields = [("build", config.get("build_command")), ("test", config.get("test_command"))]
+    if include_delivery:
+        fields.append(("delivery", config.get("delivery_build_command")))
+    out = []
+    for role, command in fields:
+        for raw in preflight.command_tools(command) if isinstance(command, str) else []:
+            path = preflight._resolve_tool(raw, env_map)
+            if path and not path.startswith(("./", "../")):
+                out.append({"role": role, "path": path, "id": canonical_tool_id(preflight._resolve_tool(raw, {}) or path)})
+    return out
+
+
 def missing_project_tools(
     config: Mapping[str, Any],
     *,
@@ -398,28 +423,15 @@ def missing_project_tools(
     include_delivery: bool = False,
 ) -> list[dict[str, Any]]:
     """Return deduplicated missing build/test tools referenced by `project.json` commands."""
-    from orchestrator import preflight
-
     probe = which or default_which
-    env_map = os.environ if env is None else env
-    fields = [("build", config.get("build_command")), ("test", config.get("test_command"))]
-    if include_delivery:
-        fields.append(("delivery", config.get("delivery_build_command")))
-
     by_id: dict[str, dict[str, Any]] = {}
-    for role, command in fields:
-        if not command or not isinstance(command, str):
+    for tool in project_tools(config, env=env, include_delivery=include_delivery):
+        if probe(tool["path"]):
             continue
-        for raw in preflight.command_tools(command):
-            resolved = preflight._resolve_tool(raw, env_map)
-            if not resolved or resolved.startswith(("./", "../")):
-                continue
-            if probe(resolved):
-                continue
-            info = describe_tool(resolved)
-            entry = by_id.setdefault(info["id"], {**info, "needed_by": []})
-            if role not in entry["needed_by"]:
-                entry["needed_by"].append(role)
+        info = describe_tool(tool["path"])
+        entry = by_id.setdefault(info["id"], {**info, "needed_by": []})
+        if tool["role"] not in entry["needed_by"]:
+            entry["needed_by"].append(tool["role"])
     return list(by_id.values())
 
 
@@ -665,7 +677,8 @@ def unity_license_files(home: Path | None = None) -> list[Path]:
     places = [((home or Path.home()) / "Library/Unity/licenses", "*.xml"), ((home or Path.home()) / "Library/Application Support/Unity", "*.ulf"),
               ((home or Path.home()) / ".local/share/unity3d/Unity", "*.ulf"), ((home or Path.home()) / ".config/unity3d/Unity/licenses", "*.xml")]
     if home is None or home == Path.home():
-        places.append((Path("/Library/Application Support/Unity"), "*.ulf"))
+        places += [(Path("/Library/Application Support/Unity"), "*.ulf"),
+                   (Path("/Library/Application Support/Unity/config"), "services-config.json")]  # a license server's address
     return [f for folder, pattern in places if folder.is_dir() for f in sorted(folder.glob(pattern))]
 
 

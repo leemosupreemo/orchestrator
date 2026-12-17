@@ -1341,6 +1341,14 @@ before that computer goes away.
 - **One owner per job.** Each job has an ownership number; picking a job up on another computer raises it. The computer holding the
   highest number owns the job, and any other copy steps aside (**Last worked on <computer>**), even if its computer was offline during
   the move and syncs late. Copies brought over by an old project download never win.
+- **A job runs where it can.** Each computer tells the others, through the project's repository, what it has for the project: build tools,
+  Unity versions, a Unity license. A job whose build needs something this computer lacks isn't started here, with no AI asked. If
+  another of your computers has it, the job moves there by itself within a minute or two (**Switching computers**), with its finished and
+  unfinished work, in YOLO or not. If that computer is off, the job says **Waiting for computer** and moves when it's back. You are only asked to
+  install or activate something when none of your computers has it. **Computers for this job** on the job page lists each one, what it has
+  and why it can or can't run the job, and a moved job says why it moved. A job stays where it is while it can run there, and one
+  limited to certain computers never leaves them. It needs jobs shared between your computers for this project, and Orchestrator running
+  on both; without that, set the computer up or use **Continue on**. If its work can't be uploaded, it stays and says so.
 - **Machine-agnostic switching.** Opening an online, idle job from another computer automatically brings it to the machine
   you're using (latest record, branch and unfinished work) and opens it locally.
   A job on another computer is the same job page, read-only until it is brought here: its state, plan, tasks, runs and

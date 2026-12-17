@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator import account, experience_loop, job_files, job_runs, model_outcomes, project_instructions, state_ref, sync_health, workflows
+from orchestrator import account, experience_loop, job_files, job_runs, machine_fit, model_outcomes, project_instructions, state_ref, sync_health, workflows
 
 CHECK_SECONDS = 60
 JOBS_DIR = "jobs/"
@@ -387,6 +387,7 @@ def sync_project(root: Path, *, name: str, running: set[str] | None = None) -> d
             job_files.bring(root, mine[job_id]["authoritative_job"], head)
         for pic_key, pic_bytes in _pictures_to_push(root, head, list(mine)).items():
             changes[pic_key] = pic_bytes
+        changes.update(machine_fit.to_share(root, head))  # what this computer has for the project, for placing its jobs
         if events != remote_events:
             changes[EVENTS] = json.dumps(events, sort_keys=True).encode("utf-8")
         if moves:

@@ -293,10 +293,10 @@ def run_debug_iteration(
         try:
             cfg_path = ROOT / ".orchestrator" / "project.json"
             if cfg_path.is_file():
-                from orchestrator import blockers as _blockers, build_tools as _build_tools, manifest_deps as _manifest_deps
+                from orchestrator import blockers as _blockers, build_tools as _build_tools, machine_fit as _machine_fit, manifest_deps as _manifest_deps
                 cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
                 if isinstance(cfg, dict):
-                    missing_tool = _blockers.still_unlicensed(job, ROOT) or _blockers.missing_tool_blocker(_build_tools.missing_project_tools(cfg))
+                    missing_tool = _machine_fit.blocker_here(job, OUTPUT_DIR.parent.parent) or _blockers.missing_tool_blocker(_build_tools.missing_project_tools(cfg))
                     if not missing_tool:
                         unhydrated = _manifest_deps.unhydrated_manifests(ROOT, cfg)
                         if unhydrated:
@@ -309,7 +309,9 @@ def run_debug_iteration(
                                 "detail": f"Found lockfiles without local packages installed ({names}). Click Set up environment to install them.",
                             }
                     if missing_tool:
-                        print(f"\n⚠️ {missing_tool['title']}. {missing_tool['detail']} Stopping before calling the AI so you can set it up or run on another computer.")
+                        from worker_run import switch_computers
+                        if not switch_computers(job, missing_tool):
+                            print(f"\n⚠️ {missing_tool['title']}. {missing_tool['detail']} Stopping before calling the AI so you can set it up.")
                         _blockers.record(job, missing_tool)
                         job["status"] = "human-needed"
                         job["last_error"] = f"{missing_tool['title']}. {missing_tool['detail']}"

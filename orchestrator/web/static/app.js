@@ -647,6 +647,23 @@ const recentHandoffs = (() => {
     has: (id) => Date.now() - (read()[id] || 0) < WINDOW,
   };
 })();
+// Which of the person's computers can do this job, and why not the others (machine_fit.computers). Nothing to choose between with one that can.
+function computersHtml(computers) {
+  if (!computers?.length || (computers.length === 1 && computers[0].can)) return "";
+  const says = (c) => (c.ready ? ["done", "Can run this"] : c.can && !c.online ? ["idle", "Offline"] : c.can ? ["idle", "Busy"] : ["failed", "Can't run this"]);
+  return `<details class="fold" data-computers><summary>Computers for this job</summary><ul class="status-computers">${computers.map((c) => {
+    const [tone, word] = says(c);
+    const why = c.has || c.why;
+    return `<li><span><strong>${esc(c.name)}</strong>${c.here ? " (this one)" : ""}${why ? `<span class="muted">${esc(why)}${c.has && c.why && c.why !== "Offline" && !c.why.startsWith("Doesn't have") ? `. ${esc(c.why)}` : ""}</span>` : ""}</span><span class="pill ${tone}">${word}</span></li>`;
+  }).join("")}</ul></details>`;
+}
+
+// Why this computer has the job, when another couldn't run it.
+function movedHereHtml(job) {
+  const last = (job?.handovers || []).at(-1);
+  return last?.why ? `Moved here: ${esc(last.why)}` : "";
+}
+
 // What a hand-off may start there: only a next step that is itself a run. A job waiting on the person (a question, an
 // approval) is moved and opened there, never started past that decision.
 const HANDOFF_RUNS = new Set(["resume", "execute", "schedule", "debug"]);
@@ -8529,7 +8546,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     auto_steps: missingTools.filter((t) => t.installable).map((t) => ({ kind: "tool", id: t.id, name: t.name, summary: t.summary, size_hint: t.size_hint })),
     manual_items: missingTools.filter((t) => !t.installable).map((t) => ({ id: t.id, name: t.name, detail: t.summary, hint: t.manual_hint })),
   } : null);
-  const toolBlocked = !diskBlocked && !activeRun && !job.moved_to && !data.remote_machine && !["completed", "archived"].includes(s.status) && Boolean(effectiveEnvSetup);
+  const toolBlocked = !diskBlocked && !activeRun && !s.state?.elsewhere && !job.moved_to && !data.remote_machine && !["completed", "archived"].includes(s.status) && Boolean(effectiveEnvSetup);
   const toolBlockedTitle = effectiveEnvSetup?.title || "Dependencies needed on this computer";
   const toolBlockedReason = effectiveEnvSetup?.detail || "";
   const toolBlockedActions = (() => {
@@ -9288,9 +9305,9 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           ${!autoStopped && uxWarning ? `<p class="status-text"><button type="button" class="linklike" data-scroll-to="#ux-section">UX and design check: ${plural(uxWarning, "major finding")}. Look before you ${s.state.next?.action === "merge" ? "merge" : "finish"}.</button></p>` : ""}`,
       fix: stepsHtml(s.state.steps),
       actions: heroAction && !steer?.primary ? heroAction : "",
-      meta: machineDiskLineHtml,
+      meta: [movedHereHtml(job), machineDiskLineHtml].filter(Boolean).join(" · "),
       extra: `${decideRoutesHtml}${reviewContextHtml}${steerHtml}`,
-      foot: s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : "",
+      foot: `${computersHtml(data.computers)}${s.state.blocker ? `<details class="fold"><summary>What the AI said</summary><p class="muted">${esc(s.state.blocker)}</p></details>` : ""}`,
     });
 
   return {
@@ -20567,7 +20584,8 @@ function runOutcome(r, recovery, guidance, jobData, { decision = false } = {}) {
   }[recovery.kind] || { label: state.label || "", detail: state.reason || "" };
   const historical = ["superseded", "completed", "active", "moved"].includes(recovery.kind);
   // A failure that no longer blocks anything is history, not an alarm: it loses the warning colours.
-  return { ...what, job, technical, historical, tone: historical ? "" : what.tone };
+  // Nor is one whose job another computer takes up: the job's own colour says how that stands.
+  return { ...what, job, technical, historical, tone: historical ? "" : ended && state.elsewhere ? state.tone : what.tone };
 }
 
 // What a finished run of a job may offer. A run's page is a record of one attempt; what to do about the job now is the job's own

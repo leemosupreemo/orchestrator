@@ -21,6 +21,7 @@ REF_PREFIX = "refs/orchestrator/wip/"
 RETRY_SECONDS = 600  # a failed push (offline, no rights) is tried again after this, not on every heartbeat
 DONE = {"completed", "archived", "discarded", "done"}
 _ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+SHARED_BRANCHES = {"main", "master", "develop", "trunk"}  # never pushed to by itself
 TOOL_DIRS = (".orchestrator/", ".claude/", ".claude-flow/", ".worktrees/")  # tools' own state, never the project's work
 
 
@@ -114,6 +115,28 @@ def backup_job(repo: Path, job_id: str, job: dict[str, Any], machine: str = "", 
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
         return {"digest": stamp, "files": dirty, "failed_at": now, "error": str(exc)[:300], "machine": machine}
     return {"commit": sha, "ref": ref_for(job_id), "base": base, "files": dirty, "digest": stamp, "at": now, "machine": machine}
+
+
+def keep_safe(repo: Path, job_id: str, job: dict[str, Any], machine: str = "") -> tuple[dict[str, Any] | None, str]:
+    """Put all a job's work where another computer can get it, before it moves there: (its new wip_backup record or None, why it can't
+    be, or ""). Its branch is pushed only when it is the job's own; on the project's base branch, commits not pushed yet hold the job."""
+    branch = str(job.get("branch") or "")
+    if not branch or _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
+        return None, ""  # nothing was started here
+    files = sorted(set(job.get("ai_modified_files") or []) | set(job.get("ai_untracked_files") or []))
+    saved = backup_job(repo, job_id, job, machine)
+    latest = saved or (job.get("wip_backup") if isinstance(job.get("wip_backup"), dict) else {})
+    if _git(repo, "branch", "--show-current").stdout.strip() == branch and (dirty := dirty_files(repo, files)) \
+            and not (latest.get("commit") and latest.get("digest") == digest(repo, dirty)):
+        return None, "Its unfinished files couldn't be backed up yet, so they would be left behind."
+    _git(repo, "fetch", "origin", "--", branch, timeout=120)
+    on_origin = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}").returncode == 0
+    ahead = _git(repo, "rev-list", "--count", f"origin/{branch}..{branch}").stdout.strip() if on_origin else "all"
+    if ahead != "0":
+        own = branch != str(job.get("base_branch") or "main") and branch not in SHARED_BRANCHES and not branch.startswith("-")
+        if not own or _git(repo, "push", "-u", "origin", "--", branch, timeout=120).returncode != 0:
+            return None, f"Its commits on {branch} aren't on the project's remote yet, so they would be left behind."
+    return saved, ""
 
 
 class WipConflictError(RuntimeError):

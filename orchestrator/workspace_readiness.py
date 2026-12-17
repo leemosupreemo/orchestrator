@@ -231,6 +231,9 @@ def readiness(root: Path, run: Runner = subprocess.run, home: Path | None = None
     state = {"version": VERSION, "path": str(root), "computer": computer(), "level": level, "reason": reason,
              "head": _git(run, root, "rev-parse", "HEAD"), "dirty": bool(_git(run, root, "status", "--porcelain")),
              "repository": repository, "ecosystems": rows, "fingerprint": fingerprint}
+    if kept:
+        from orchestrator import machine_fit
+        state["facts"] = machine_fit.facts_here(root)  # for placing a whole job over SSH (schedule_job)
     if kept and repository:
         # A check on this computer runs in a kept copy (workspaces.py) when one is free: how warm that copy is matters most.
         from orchestrator import workspaces

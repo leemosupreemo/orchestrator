@@ -305,6 +305,8 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
     # Restrict to allowed machines if specified in job
     allowed_names = job.get("allowed_machines")
     
+    from orchestrator import machine_fit, workspace_readiness
+    wanted = machine_fit.requirements(job, ROOT)
     out_of_space = {str(i.get("machine")): i for i in job.get("machine_issues") or [] if isinstance(i, dict)}
     for machine in machines:
         if allowed_names and machine["name"] not in allowed_names:
@@ -317,6 +319,11 @@ def choose_machine_and_model(job: dict[str, Any], group: dict[str, Any], machine
         if lacks := local_references.start_block(job, "" if here else computer_name(job, machine), local_references.helper_names(machines) if here else ()):
             ineligible.append((machine, lacks))
             continue
+        if wanted:
+            facts = machine_fit.facts_here(ROOT) if here else workspace_readiness.remote(machine).get("facts") or {}
+            if lacks := machine_fit.lacking(facts, wanted):  # nothing that speaks for a computer outweighs this
+                ineligible.append((machine, f"Requirements not met: doesn't have {', '.join(machine_fit.name_of(n) for n in lacks)}"))
+                continue
         if machine["name"] in out_of_space:
             ineligible.append((machine, "Ran out of disk space earlier on this job"))
             continue
@@ -629,6 +636,23 @@ def skip_full_machine(job_path: Path, job: dict[str, Any], machine_name: str) ->
     return job
 
 
+def pause_for_machine(job_path: Path, job: dict[str, Any]) -> bool:
+    """No computer set up here has what the job needs: offer it to the person's others, or say what is missing. False when that isn't why."""
+    from orchestrator import blockers, build_tools, machine_fit
+    blocker = machine_fit.blocker_here(job, ROOT) or blockers.missing_tool_blocker(build_tools.missing_project_tools(machine_fit._config(ROOT)))
+    if not blocker:
+        return False
+    from worker_run import pause_on_blocker
+    pause_on_blocker(job_path, job, blocker, job.get("issue_number"))
+    return True
+
+
+def blocked_by_machine(job: dict[str, Any]) -> bool:
+    """The job stopped for something the computer it was on lacks, and isn't on its way to another of the person's computers."""
+    from orchestrator import machine_fit
+    return job.get("status") == "human-needed" and machine_fit.movable(job.get("blocker")) and not job.get("handover")
+
+
 def main() -> None:
     """Assign the job to a computer and start it. It changes the job, so it takes the job's controlling-run lease first
     (the worker it starts works under the same one) and starts nothing while another run controls the job."""
@@ -654,11 +678,14 @@ def _schedule(args: argparse.Namespace) -> None:
         print(f"\n⛔ Not scheduled: {why}", flush=True)
         sys.exit(2)
     machines = load_machines()
+    tried: set[str] = set()
 
     while True:
         try:
             group, machine, _probe, _model, assignment = schedule_ready_group(job, machines)
         except RuntimeError as exc:
+            if not args.dry_run and pause_for_machine(job_path, job):
+                return
             if job.get("machine_issues"):  # every machine is full or unavailable: say so on the job, not just in the log
                 job["last_error"] = f"{exc}\nMachines that ran out of disk space: {', '.join(i['machine'] for i in job['machine_issues'])}."
                 write_json(job_path, job)
@@ -682,6 +709,10 @@ def _schedule(args: argparse.Namespace) -> None:
         if args.dry_run:
             return
         job = normalize_job(load_job(job_path))
+        if blocked_by_machine(job) and len(machines) > 1 and machine["name"] not in tried:
+            tried.add(machine["name"])  # it has learned what it lacks, so it isn't chosen again
+            print(f"\n\033[1;93m⚠️  {machine['name']} can't run this job: {job['blocker'].get('title')}. Trying another machine...\033[0m")
+            continue
         if not ran_out_of_disk(job):
             return
         print(f"\n\033[1;93m⚠️  {machine['name']} ran out of disk space. Trying another machine...\033[0m")

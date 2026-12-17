@@ -201,14 +201,11 @@ class WiringTests(unittest.TestCase):
             home, stopped = Path(tmp) / "home", {**found, "detected_at": 1000.0}
             with mock.patch.object(build_tools, "unity_license_files", side_effect=lambda h=None: sorted((home / "Library/Unity/licenses").glob("*.xml"))):
                 self.assertIs(blockers.is_cleared(stopped, Path(tmp)), False)
-                self.assertEqual(blockers.still_unlicensed({"last_blocker": stopped}, Path(tmp))["kind"], "license")
-                self.assertIsNone(blockers.still_unlicensed({}, Path(tmp)))
                 license_file = home / "Library/Unity/licenses/UnityEntitlementLicense.xml"
                 license_file.parent.mkdir(parents=True)
                 license_file.write_text("x")
                 os.utime(license_file, (500, 500))            # there before it was refused: it can't be told, so the person may try
                 self.assertIsNone(blockers.is_cleared(stopped, Path(tmp)))
-                self.assertIsNone(blockers.still_unlicensed({"last_blocker": stopped}, Path(tmp)))
                 os.utime(license_file, (2000, 2000))
                 self.assertIs(blockers.is_cleared(stopped, Path(tmp)), True)
 

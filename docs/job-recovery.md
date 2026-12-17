@@ -99,7 +99,7 @@ Home's **Blocked** card shows it once with every job it holds up.
   worktrees (`parallel_jobs.DEFAULT_AT_ONCE = 2`) behind the scenes unless `max_concurrent_jobs` is set explicitly.
 - **Planned tasks.** A task builds in its own output folder, so `blocker_in_logs` reads the latest logs of the job and of its unfinished tasks.
 - **A Unity license** (`kind: license`). The build stops without asking an AI to analyze it. Tests that don't need the build still run, and
-  the job says if they passed. It clears when a license file appears on the computer; Unity Hub alone isn't one. Until then, starting the
+  the job says if they passed. Another computer that has one takes the job (**Which computer** below). Otherwise it clears when a license file appears on the computer; Unity Hub alone isn't one. Until then, starting the
   job again there stops before any AI is asked.
 - **Cleared or not.** `is_cleared` checks the blocker now rather than trusting when it was recorded: the lock file is
   gone, the person signed in since (`job_problem.signed_in_at`), the tool is on `PATH`, the build's disk floor is met, the folder is
@@ -154,10 +154,36 @@ needs no person: it looks before asking, keeps what was found for the project, a
 - **The way on**: **Add required reference** when nothing can go on without it, **Resume** when something can. Once it is added
   (`next_move`): **Update plan** when the plan was made around its absence; **Resume work** when nothing else is missing, or when some tasks don't need what is;
   **Check again** when everything is built. What is still missing is named.
+- **A program or license only another computer has** moves the job there by itself: see **Which computer** below.
 - **Another computer** (`elsewhere`): when the next work needs a file or folder only another computer has, the button that would have
   started it here is **Continue on** that computer, which hands the job over as it is now.
 - **Uploads** go with the job (`job_files.py`). `worker_run.run_local` fetches what is missing, and doesn't start without it.
 - **Added during a run**, a reference waits beside the record and is put on it when the worker stops, or starts again after being killed.
+
+### Which computer
+
+`orchestrator/machine_fit.py` is the one rule for whether a computer can do a job. The scheduler, the worker, the fix loop, the sync and the
+job page all ask it.
+
+- **Needs** (`requirements`): the programs the build and test commands start, a Unity license when one of them is Unity, the job's own
+  `command:` and `license:unity` resources, and a license a build was already refused for. Design jobs need none.
+- **Facts** (`facts_here`): `works` (a build used it and passed), `installed`, `refused` (there, and a build was turned away: `learn`, kept in
+  `~/.orchestrator/capabilities.json` until the license file changes or a build passes), `missing`. Each computer shares its own with the jobs
+  (`computers/<key>.json`). Nothing said is **not checked**: such a computer is never chosen by itself.
+- **Choice** (`computers`): one that lacks something, isn't allowed for the job, lacks a local reference or an AI tool that can build, or takes no
+  work from others can't do it, whatever it scores. Offline, no disk or memory, or not answering an offer is only **not now**. Proven tools
+  come first, then the least busy.
+- **Before work** `blocker_here` stops a job whose license is missing here, before any AI. `schedule_job` leaves such computers out, and tries
+  another one when a computer turns out to lack something.
+- **Moving** (`hand_over`): the job's branch and unfinished files are uploaded first (`wip_backup.keep_safe`; a shared branch is never pushed, so
+  unpushed commits there hold the job, and `handover_held` says why). Then `handover` names the new computer. Its server
+  (`UIServer.place_jobs`, after each sync) checks that it can do it and that no run is going, takes the job with a higher ownership number, brings the
+  files back and resumes. Only the computer named takes it, and the old copy steps aside, so it never runs twice. An offer not taken in 10
+  minutes lapses and that computer is passed over for an hour. A job moves at most 6 times.
+- **States** (`standing`): **Switching computers**, **Waiting for computer**, **Needs another computer** (it could, but can't be moved by itself),
+  or the blocker with its steps when no computer has it.
+- **Limits.** One computer does the whole job; its tasks aren't split by need. Planning can happen on a computer that can't build. Only
+  programs and Unity licenses move a job: not a sign-in, a full disk or a simulator problem.
 
 ### Git locks
 

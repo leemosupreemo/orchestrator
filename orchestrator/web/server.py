@@ -76,6 +76,7 @@ from orchestrator import experience_loop
 from orchestrator import job_files, living_spec, local_references, plan_notes, references, required_resources, resource_recovery
 from orchestrator import project_chat
 from orchestrator import controller_lease
+from orchestrator import machine_fit
 from orchestrator import verification_status
 from orchestrator import folder_lock
 from orchestrator import job_overlap
@@ -1319,6 +1320,7 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
     authoritative_preserve = (
         res.get("group") in ("working", "done")
         or bool(res.get("stopping"))
+        or bool(res.get("elsewhere"))  # another computer has what stopped it: that isn't a failure to list
         or res.get("label") in ("Paused by you", "Blocker cleared", "Stopping…", "Ready to continue")
     )
     if authoritative_preserve:
@@ -1414,7 +1416,7 @@ def _with_resources(state: dict[str, Any], job: dict[str, Any], root: Path | Non
     """`state` with what the job still lacks (`resources`), said apart from why its last run stopped. A job that only adding it can move
     asks for it; one with independent work left offers that. A finished one says the original request isn't fully met."""
     status = str(job.get("status") or "")
-    if state.get("group") == "working" or state.get("stopping") or status not in ("human-needed", "planned", "review-needed", "completed"):
+    if state.get("group") == "working" or state.get("stopping") or state.get("elsewhere") or status not in ("human-needed", "planned", "review-needed", "completed"):
         return state
     lacks = resource_recovery.standing(job, root)
     if not lacks:
@@ -1615,6 +1617,13 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             return state("needs_you", "attention", "Blocker cleared",
                          f"{blocker.get('title')} has been addressed. Resume carries on from where it stopped.",
                          resume_action, "Resume run", params=resume_params)
+        if root is not None and machine_fit.movable(blocker) and (place := machine_fit.standing(job, root)):
+            # Another of the person's computers has what it needs, so it isn't theirs to set up here.
+            if place.get("working"):
+                return {**state("working", "working", place["label"], place["reason"]), "whole_reason": True, "elsewhere": True}
+            then = resume_action if resume_action == "debug" or resume_action in STARTS_HERE else "resume"
+            go = ("continue_on", f"Continue on {place['computer']}", {"computer": place["computer"], "then": then}) if place.get("computer") else ()
+            return {**state("needs_you", "attention", place["label"], place["reason"], *go), "whole_reason": True, "elsewhere": True}
         blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""),
                         resume_action, "Try again", params=resume_params)
         sign_in = {"provider": blocker.get("provider"), "name": blocker.get("name")} if blocker.get("kind") == "sign_in" and blocker.get("provider") != "ai" else None
@@ -4559,6 +4568,8 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         # the verification card: what is verified and what is uncertain, or what will be checked while nothing can be judged yet
         "verification_status": verification or verification_status.upcoming(job, checking=run_progress.checking((live_run or {}).get("progress"))),
         "recovery_policy": _recovery_policy_for(root, job),
+        # which of the person's computers can do it and why not the others (not for one whose commands need nothing in particular)
+        "computers": [] if remote or job.get("status") in ("completed", "archived") else machine_fit.computers(job, root),
         "related": related_work(root, job),
         "oversight": oversight_view(root, job),
         "inherits": part_inherits(root, job),
@@ -9412,6 +9423,11 @@ class UIServer(LocalHTTPServer):
                     before = state_ref.local_heads(roots)
                     wait = product_sync.run_round(self.root)
                     job_sync.run_round(self.root, running=set(self.sessions.running_job_ids()))  # each asked for separately
+                    for project in roots:
+                        try:
+                            self.place_jobs(project)
+                        except Exception as exc:  # one project's trouble leaves the others their turn
+                            print(f"  Moving jobs between computers ({project.name}): {exc}", flush=True)
                     self._last_state_sync_at = time.time()
                     if time.time() - round_start > 300.0:
                         sync_health.clear_failures()  # machine slept mid-round (e.g. during git fetch): retry fresh
@@ -9720,7 +9736,7 @@ class UIServer(LocalHTTPServer):
             needs_human = bool((job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job))
                                or _verification_requires_human(verification))
             has_prereq = bool(blockers.unresolved_external_prerequisites(job, root))
-            if job_id in running or job.get("moved_to") or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
+            if job_id in running or job.get("moved_to") or machine_fit.moving(job) or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
                     or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)):
@@ -9746,6 +9762,90 @@ class UIServer(LocalHTTPServer):
             self.audit.record("blocked_job_resumed", "Orchestrator", ip="server", job=job_id, blocker=blocker.get("kind"))
             resumed.append(job_id)
         return resumed
+
+    def place_jobs(self, root: Path) -> list[str]:
+        """Moves jobs to a computer that can do them (machine_fit), from both ends: a job stopped here by something this computer
+        lacks is offered to one that has it, also once that one is back online, and a job offered to this computer is taken over and
+        carried on. Runs after each round of sharing, since the offer and the job travel with it. Returns the jobs started here."""
+        if not state_ref.sharing(root, "jobs"):
+            return []
+        running = self.sessions.running_job_ids()
+        for job_id, path, job in blocked_jobs(root):
+            if not machine_fit.movable(job["blocker"]) or job_id in running or job.get("moved_to") or job.get("paused_by_user") \
+                    or controller_lease.blocking_holder(job) or machine_fit.for_this_computer(job):
+                continue
+            before = dict(job)
+            repo = Path(job["worktree"]) if job.get("worktree") and Path(job["worktree"]).is_dir() else root
+            move = machine_fit.hand_over(job, root, repo)
+            changed = {k: job.get(k) for k in ("handover", "handover_held", "handover_declined", "wip_backup") if job.get(k) != before.get(k)}
+            if not changed:
+                continue
+            offered = False
+
+            def offer(current: dict[str, Any]) -> None:
+                nonlocal offered
+                if current.get("moved_to") or current.get("blocker") != before["blocker"] or current.get("updated_at") != before.get("updated_at"):
+                    return  # it changed meanwhile: looked at again next round
+                for key, value in changed.items():
+                    if value is None:
+                        current.pop(key, None)
+                    else:
+                        current[key] = value
+                if "handover" in changed:
+                    current["updated_at"] = datetime.now().isoformat(timespec="seconds")  # the newer copy is the one shared
+                    offered = bool(move)
+
+            update_job_file(path, offer)
+            if offered:
+                self.audit.record("job_offered", "Orchestrator", ip="server", job=job_id, to=move["to"])
+                print(f"  Switching computers: {job_id} continues on {move['to']}. {move['why']}", flush=True)
+                self._state_sync_wake.set()
+        for entry in job_sync.shared_jobs(root, product_sync.computer_name())["jobs"]:
+            theirs = entry.get("authoritative_job") if isinstance(entry.get("authoritative_job"), dict) else {}
+            path = jobs_dir(root) / f"{entry.get('job_id')}.json"
+            if not machine_fit.for_this_computer(theirs) or entry.get("archived") or entry.get("moved_to") or controller_lease.takeover_conflict(entry) \
+                    or (path.is_file() and account.job_epoch(read_json_file(path)) > account.job_epoch(entry)):  # still worked on there, or taken already
+                continue
+            if machine_fit.lacking(machine_fit.facts_here(root), machine_fit.requirements(theirs, root)):
+                continue  # what this computer lacks is shared too, so the one that offered the job looks for another
+            try:
+                import_remote_job(root, {"job": entry, "source_machine_name": entry.get("machine")})
+            except UIError as exc:
+                print(f"  Taking over {entry.get('job_id')}: {exc}", flush=True)
+        return self._start_taken_over(root, running)
+
+    def _start_taken_over(self, root: Path, running: set[str]) -> list[str]:
+        """The jobs an offer brought here that haven't been started: their unfinished files come back, then they carry on. Apart from
+        bringing them, so one interrupted between the two is started at the next round."""
+        started = []
+        for path in sorted(jobs_dir(root).glob("*.json")) if jobs_dir(root).is_dir() else []:
+            job, job_id = read_json_file(path), path.stem
+            if not machine_fit.for_this_computer(job) or job.get("moved_to") or job_id in running or controller_lease.blocking_holder(job):
+                continue
+            left, backup = "", (job.get("wip_backup") or {}).get("commit")
+            if backup and running:
+                continue  # bringing them back switches the folder's branch: not under another job
+            if backup:
+                try:
+                    wip_backup.restore(root, job_id, job)
+                except RuntimeError as exc:
+                    left = f"Its unfinished files couldn't be brought here: {exc}"
+
+            def settle(current: dict[str, Any]) -> None:
+                machine_fit.taken_over(current)
+                if left:
+                    current["last_error"] = left
+                elif backup:
+                    current["wip_restored"] = {"commit": backup, "at": time.time()}
+
+            job = update_job_file(path, settle)
+            source = job["handovers"][-1].get("from")
+            self.audit.record("job_taken_over", "Orchestrator", ip="server", job=job_id, source=source)
+            if not left:
+                _start_unattended(self, root, job_id, path, job)
+                started.append(job_id)
+                print(f"  Continuing {job_id}, which {source} couldn't run", flush=True)
+        return started
 
     def continue_supplied_jobs(self, root: Path) -> list[str]:
         """Carries on the jobs that stopped for something missing once it is there (dependencies.py): what the project has is added, what
