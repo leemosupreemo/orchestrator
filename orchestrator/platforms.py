@@ -7,7 +7,7 @@ repository cloned inside is its own platform. `platforms` in .orchestrator/proje
     "platforms": [{"name": "Game client", "kind": "client", "paths": ["DaocUnity"]},
                   {"name": "Game server", "kind": "server", "paths": ["OpenDAoC-Core"]}]
 
-For each platform this answers: how much code is there, how much of it does a test refer to, how many tests point at it,
+For each platform this answers: how much code is there, how many of its files does a test refer to, how many tests point at it,
 and which files are the biggest ones nothing tests. "Has a test" means a test file mentions one of the file's types (or
 its name) — it is not line coverage, which needs the language's coverage tool and isn't available for every language.
 Nothing is run: this only reads files.
@@ -269,7 +269,7 @@ def analyze(root: Path, config: dict[str, Any], suites: list[dict[str, Any]] | N
             if ext == ".py" and len(Path(name).stem) >= 2:
                 keep.add(Path(name).stem)  # a Python module is imported by its file name
             sources.append({"path": rel, "ext": ext, "lines": _lines(text), "names": keep})
-    rows = [{**p, "files": 0, "lines": 0, "tested_files": 0, "tested_lines": 0, "tests": 0, "gaps": [], "languages": {}} for p in platforms]
+    rows = [{**p, "files": 0, "lines": 0, "tested_files": 0, "tests": 0, "gaps": [], "languages": {}} for p in platforms]
     by_name: dict[str, list[int]] = {}
     for i, source in enumerate(sources):
         for n in source["names"]:
@@ -305,7 +305,6 @@ def analyze(root: Path, config: dict[str, Any], suites: list[dict[str, Any]] | N
         row["languages"][language] = row["languages"].get(language, 0) + source["lines"]
         if i in referenced:
             row["tested_files"] += 1
-            row["tested_lines"] += source["lines"]
         else:
             row["gaps"].append({"path": source["path"], "lines": source["lines"]})
     out = []
@@ -317,7 +316,6 @@ def analyze(root: Path, config: dict[str, Any], suites: list[dict[str, Any]] | N
         row["untested_files"] = len(row["gaps"])
         row["gap_paths"] = [g["path"] for g in row["gaps"]][:MAX_GAP_PATHS]  # every untested file, for "Add tests for all"
         row["gaps"] = row["gaps"][:GAP_FILES]
-        row["percent"] = round(100 * row["tested_lines"] / row["lines"]) if row["lines"] else 0
         row["languages"] = [{"name": k, "lines": v} for k, v in sorted(row["languages"].items(), key=lambda kv: -kv[1])]
         row["label"] = KIND_LABEL.get(row["kind"], "Other")
         out.append(row)

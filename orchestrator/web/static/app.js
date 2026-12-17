@@ -439,6 +439,14 @@ function ago(ts) {
 
 // A small "i" that explains a term: the text shows on hover, and on tap or keyboard focus (phones have no hover).
 const infoTip = (text) => `<button type="button" class="info-tip" aria-label="${esc(text)}" data-tip="${esc(text)}">i</button>`;
+// The same "i" for an explanation too long for a tip: opens on click or tap, closes on Escape or a click elsewhere (the browser's own popover).
+const infoPopover = (id, label, html) => `<button type="button" class="info-tip" popovertarget="${id}" aria-label="${esc(label)}">i</button><div class="info-popover" id="${id}" popover role="note">${html}</div>`;
+document.addEventListener("toggle", (e) => {  // beside its button, and on the screen
+  if (e.newState !== "open" || !e.target.matches?.(".info-popover")) return;
+  const from = document.querySelector(`[popovertarget="${e.target.id}"]`).getBoundingClientRect(), box = e.target.getBoundingClientRect();
+  e.target.style.left = `${Math.max(16, Math.min(from.left - 8, innerWidth - box.width - 16))}px`;
+  e.target.style.top = `${Math.max(16, Math.min(from.bottom + 8, innerHeight - box.height - 16))}px`;
+}, true);
 // What kind of project this is, shown wherever a project is named: web, desktop or mobile.
 const KIND_LABELS = { web: "web app", desktop: "desktop app", mobile: "mobile app" };
 const kindPill = (kind) => KIND_LABELS[kind] ? `<span class="kind-pill kind-${esc(kind)}" title="A ${esc(KIND_LABELS[kind].toLowerCase())}">${esc(KIND_LABELS[kind])}</span>` : "";
@@ -15088,14 +15096,13 @@ function suiteLastRun(r) {
   return `Ran ${esc(ago(r.at))}${r.all ? " (all tests)" : ""}, ${how}`;
 }
 
-// Which parts of the project have tests, by platform (client, server, shared code, tooling), and the biggest gaps in each.
-// Name the project's platforms yourself: what each part is called, what kind it is, and which folders belong to it.
+// Name the project's component groups yourself (`platforms` in project.json): what each is called, what kind it is, and which folders belong to it.
 const PLATFORM_KINDS = { client: "Client", server: "Server", shared: "Shared code", tooling: "Tooling", separate: "Another repository", other: "Other" };
 
 function platformRowHtml(i, p = { name: "", kind: "other", paths: [] }) {
   return `<div class="plat-edit-row" data-row="${i}">
-    <input type="text" name="name_${i}" value="${esc(p.name)}" placeholder="Name, like Game server" aria-label="Platform name" maxlength="60">
-    <select name="kind_${i}" aria-label="Kind of platform">${Object.entries(PLATFORM_KINDS).map(([k, v]) => `<option value="${k}"${k === p.kind ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
+    <input type="text" name="name_${i}" value="${esc(p.name)}" placeholder="Name, like Game server" aria-label="Component name" maxlength="60">
+    <select name="kind_${i}" aria-label="Kind of component">${Object.entries(PLATFORM_KINDS).map(([k, v]) => `<option value="${k}"${k === p.kind ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
     <input type="text" name="paths_${i}" class="mono" value="${esc((p.paths || []).join(", "))}" placeholder="Folders, like src/server, shared/api" aria-label="Folders">
   </div>`;
 }
@@ -15110,14 +15117,13 @@ async function editPlatforms(current) {
     box.lastElementChild.querySelector("input")?.focus();
   };
   dlg.addEventListener("click", onAdd);
-  const values = await formDialog("Change how your project is split", `
-    <p>Orchestrator split your project into parts, called platforms (the app people use, the server behind it, shared code, tooling), and counts the tests for each part separately.</p>
-    <p class="muted">Change this only if a part looks wrong: a server counted as part of the app, a cloned repository labelled the wrong kind, or two things lumped into one. It only changes how the test numbers are grouped. It doesn't touch your code or how tests run.</p>
+  const values = await formDialog("Manage component groups", `
+    <p>Choose which folders are reported together. Grouping only changes how test numbers are shown, not your code or how tests run.</p>
     <div class="plat-edit-head" aria-hidden="true"><span>Name</span><span>What it is</span><span>Folders it covers, separated by commas</span></div>
     <div id="platform-rows" class="stack gap-8">${rows}</div>
-    <div><button type="button" class="btn small ghost" id="platform-add-row">Add another part</button></div>
-    <p class="muted t-secondary">To remove a part, clear its name.</p>
-    <label class="yolo-switch"><input type="checkbox" role="switch" name="reset"><span>Go back to finding the parts automatically from your folders</span></label>
+    <div><button type="button" class="btn small ghost" id="platform-add-row">Add a group</button></div>
+    <p class="muted t-secondary">To remove a group, clear its name.</p>
+    <label class="yolo-switch"><input type="checkbox" role="switch" name="reset"><span>Go back to automatic groups, found from your folders</span></label>
   `, "Save");
   dlg.removeEventListener("click", onAdd);
   return values;
@@ -15133,49 +15139,39 @@ function collectPlatforms(values) {
   return out;
 }
 
-// Line coverage that a coverage tool measured, or why there isn't any.
-function measuredLine(p, measuredAt) {
+// How tested a component is. Lines a coverage tool saw running are a measurement, with a bar and a colour; without one, all that's known is
+// which files a test mentions, so that is a plain count and never a percentage.
+function componentMetric(p, measuredAt) {
   const m = p.measured;
-  if (m) {
-    return `<div class="row gap-8 align-center wrap"><strong class="plat-pct ${m.percent >= 70 ? "ok" : m.percent >= 30 ? "warn" : "bad"}">${m.percent}%</strong>
-      <span class="muted">of lines run when the tests run <span class="t-secondary">(measured: ${m.covered.toLocaleString()} of ${m.lines.toLocaleString()} lines in the ${plural(m.files, "file")} the tests load, out of ${p.files} in this platform${measuredAt ? `, ${esc(ago(measuredAt))}` : ""})</span></span></div>`;
-  }
-  if (!measuredAt) return ""; // not measured yet: the Coverage card above already offers Calculate
-  return `<p class="muted t-secondary m-0">Line coverage: none of this platform's files were loaded by the tests that could be measured (.NET and Python tests are measured; other languages aren't yet).</p>`;
+  if (!m) return `<div class="row gap-8 align-center wrap"><strong>${p.tested_files}/${plural(p.files, "file")}</strong><span class="muted">referenced by tests</span></div>`;
+  const tone = m.percent >= 70 ? "ok" : m.percent >= 30 ? "warn" : "bad";
+  return `<div class="plat-meter" role="img" aria-label="${m.percent}% of lines run by tests"><span class="plat-bar ${tone}" style="width:${Math.max(m.percent, 1)}%"></span></div>
+    <div class="row gap-8 align-center wrap"><strong class="plat-pct ${tone}">${m.percent}%</strong><span class="muted">of lines run by tests, in ${m.files} of ${plural(p.files, "file")}${measuredAt ? ` · measured ${esc(ago(measuredAt))}` : ""}</span></div>`;
 }
 
 function gapList(p) {
-  const measured = p.measured?.gaps?.length;
-  const rows = measured ? p.measured.gaps : p.gaps;
-  if (!rows.length) return "";
-  const title = measured ? `Biggest gaps: lines no test runs` : `Biggest gaps: files with no test (${p.untested_files})`;
-  return `<details class="fw-tests"><summary class="muted t-secondary">${title}</summary>
-    <div class="list">${rows.map((g) => `<div class="item"><div class="main-col"><div class="title mono">${esc(g.path)}</div><div class="meta">${measured ? `${g.uncovered.toLocaleString()} of ${plural(g.lines, "line")} never run` : plural(g.lines, "line")}</div></div>
-      <div class="side"><a class="btn small" href="#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}${measured ? `&uncovered=${g.uncovered}` : ""}" title="Opens a test job prefilled for this file">Add tests</a></div></div>`).join("")}</div></details>`;
+  const list = (title, rows, meta, extra) => rows?.length ? `<details class="fw-tests"><summary class="muted t-secondary">${title}</summary>
+    <div class="list">${rows.map((g) => `<div class="item"><div class="main-col"><div class="title mono">${esc(g.path)}</div><div class="meta">${meta(g)}</div></div>
+      <div class="side"><a class="btn small" href="#/new?type=coverage&gap=${encodeURIComponent(g.path)}&platform=${encodeURIComponent(p.name)}${extra(g)}" title="Opens a test job prefilled for this file">Add tests</a></div></div>`).join("")}</div>
+    ${rows === p.gaps && p.untested_files > rows.length ? `<p class="muted t-secondary m-0">The ${rows.length} largest are shown.</p>` : ""}</details>` : "";
+  return list("Files with the most lines no test runs", p.measured?.gaps, (g) => `${g.uncovered.toLocaleString()} of ${plural(g.lines, "line")} never run`, (g) => `&uncovered=${g.uncovered}`)
+    + list(`Files missing test references (${p.untested_files})`, p.gaps, (g) => plural(g.lines, "line"), () => "");
 }
 
-function platformCoverageHtml(data) {
-  const platforms = data?.platforms?.platforms || [];
-  if (!platforms.length) return "";
-  const tone = (pct) => (pct >= 70 ? "ok" : pct >= 30 ? "warn" : "bad");
-  const rows = platforms.map((p) => `<div class="plat" data-platform="${esc(p.name)}">
-      <strong title="${esc(p.paths.join(", "))}">${esc(p.name)}</strong>
-      <div class="plat-meter" role="img" aria-label="${p.percent}% of ${esc(p.name)} has a test"><span class="plat-bar ${tone(p.percent)}" style="width:${Math.max(p.percent, 1)}%"></span></div>
-      <div class="row gap-8 align-center wrap"><strong class="plat-pct ${tone(p.percent)}">${p.percent}%</strong><span class="muted">of the code has a test pointing at it</span></div>
-      <p class="muted t-secondary m-0">${plural(p.lines, "line")} in ${plural(p.files, "file")} (${esc(p.languages.map((l) => l.name).slice(0, 2).join(", "))}) · ${plural(p.tests, "test")} · ${plural(p.tested_files, "file")} with tests, ${p.untested_files} without</p>
-      ${measuredLine(p, data.platforms.measured_at)}
+function componentCoverageHtml(data) {
+  const components = data?.platforms?.platforms || [];
+  if (!components.length) return "";
+  const rows = components.map((p) => `<div class="plat" data-platform="${esc(p.name)}">
+      <div><strong title="${esc(p.paths.join(", "))}">${esc(p.name)}</strong>
+        <div class="muted t-secondary">${plural(p.lines, "line")} · ${esc(p.languages.map((l) => l.name).slice(0, 2).join(", "))}</div></div>
+      ${componentMetric(p, data.platforms.measured_at)}
       ${gapList(p)}
     </div>`).join("");
-  const owner = state.you?.role !== "member";
-  const custom = platforms.some((p) => p.detected === false);
-  return `<section class="card mb-16" id="platform-coverage"><div class="card-h"><h2>Test coverage by platform <span class="pill" title="${custom ? "You named these platforms yourself." : "Worked out from your folders."}">${custom ? "Custom" : "Automatic"}</span></h2>
-    </div>
-    <div class="card-b stack gap-12">
-      <div class="stack gap-16">${rows}</div>
-      <p class="muted t-secondary m-0" id="platform-split-note">${custom ? "You set these parts yourself." : "Found automatically from your folders."}${owner ? ` Does a part look wrong? <button type="button" class="linklike" id="edit-platforms" title="Rename the parts, change what each one is, or choose which folders belong to it.">Change how it's split</button>` : ""}</p>
-      <details class="setup-legend"><summary>How is this worked out?</summary>
-        <p class="muted">Each part of your project is a platform: the client app, the server, shared code, tooling. They are found from your folders, and you can name them yourself with <code>platforms</code> in <code>.orchestrator/project.json</code>. A file counts as having a test when a test mentions it by name. That shows where tests exist and where none do, but it isn't line coverage. <strong>Calculate</strong> in the Coverage card above runs your tests under a coverage tool (.NET and Python) and shows the lines that really ran here, which is the number to trust where it exists. Names that many files share are ignored, so a vague match doesn't count.</p></details>
-    </div></section>`;
+  return `<section class="card mb-16" id="component-coverage"><div class="card-h"><div class="row align-center"><h2>Test coverage by component</h2>${infoPopover("component-coverage-info", "About these numbers", `
+      <p><strong>% of lines run by tests</strong> is measured: your tests ran under a coverage tool. Choose <strong>Calculate</strong> in the Coverage card to measure .NET and Python tests.</p>
+      <p><strong>Files referenced by tests</strong> is an estimate, shown where nothing is measured: a test mentions the file or a type in it. It doesn't mean the file is fully tested.</p>`)}</div>
+      ${state.you?.role !== "member" ? `<button type="button" class="btn small" id="edit-components">Edit groups</button>` : ""}</div>
+    <div class="card-b stack gap-16">${rows}</div></section>`;
 }
 
 // What Orchestrator found for testing that isn't set up yet, explained for someone who doesn't write tests.
@@ -15403,7 +15399,7 @@ pages.tests = async (_, query) => {
   const platformTotals = measuredPlatforms.reduce((a, p) => ({ covered: a.covered + p.measured.covered, lines: a.lines + p.measured.lines }), { covered: 0, lines: 0 });
   const fromPlatforms = platformTotals.lines ? {
     overall_coverage_pct: Math.round((100 * platformTotals.covered) / platformTotals.lines), total_lines: platformTotals.lines, covered_lines: platformTotals.covered,
-    metric: "lines", tool: "your tests' coverage tools, by platform", total_tests: total, total_suites: withTests.length,
+    metric: "lines", tool: "your tests' coverage tools, by component", total_tests: total, total_suites: withTests.length,
     timestamp: data.platforms?.measured_at ? new Date(data.platforms.measured_at * 1000).toISOString() : undefined,
   } : null;
   const effectiveCov = (cov && cov.overall_coverage_pct != null && !cov.estimated)
@@ -15469,7 +15465,7 @@ pages.tests = async (_, query) => {
         return `<div class="item"><div class="main-col"><div class="title">${esc(name)}</div>${count}${last}</div>
           <div class="side"><button type="button" class="btn small ghost icon-only" ${act("test_plan", { name })} aria-label="Run ${esc(name)}" title="Run ${esc(name)}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-play"/></svg></button></div></div>`;
       }).join("")}</div></section>` : ""}
-      ${platformCoverageHtml(data)}
+      ${componentCoverageHtml(data)}
       ${testSetupHtml(testSetup)}
       ${extraCommandsHtml(data.commands || [])}
       <section class="card" id="test-suites"><div class="card-h"><h2>Suites <span class="count">${plural(withTests.length, "suite")} · ${plural(total, "test")}</span></h2>
@@ -15592,14 +15588,14 @@ pages.tests = async (_, query) => {
         }
         catch (err) { toast(err.message, true); target.disabled = false; }
       });
-      $("#edit-platforms")?.addEventListener("click", async () => {
+      $("#edit-components")?.addEventListener("click", async () => {
         const current = (data.platforms?.platforms || []).map((p) => ({ name: p.name, kind: p.kind, paths: p.paths }));
         const values = await editPlatforms(current.concat([{ name: "", kind: "other", paths: [] }]));
         if (!values) return;
         try {
           const body = values.reset ? { reset: true } : { platforms: collectPlatforms(values) };
           await api("platforms", { method: "POST", body });
-          toast(values.reset ? "Finding platforms automatically again" : "Saved your platforms");
+          toast(values.reset ? "Using automatic groups again" : "Saved your component groups");
           route();
         } catch (err) { toast(err.message, true); }
       });

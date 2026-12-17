@@ -131,12 +131,12 @@ class AnalyzeTests(unittest.TestCase):
     def test_shared_code_counts_the_files_a_test_mentions_and_its_tests_via_the_test_projects_reference(self):
         shared = self.by["Shared code"]
         self.assertEqual((shared["files"], shared["tested_files"], shared["tests"]), (2, 1, 12))
-        self.assertEqual(shared["percent"], round(100 * 51 / 82))  # PacketReader's lines out of both files' lines
+        self.assertNotIn("percent", shared)  # a mention is not a share of the code: only measured coverage has a percentage
         self.assertEqual([g["path"] for g in shared["gaps"]], ["Game.Protocol/Account.cs"])
 
     def test_the_client_has_no_tests_and_its_biggest_gaps_come_first_without_third_party_code(self):
         client = self.by["Client"]
-        self.assertEqual((client["files"], client["tested_files"], client["tests"], client["percent"]), (2, 0, 0, 0))
+        self.assertEqual((client["files"], client["tested_files"], client["tests"]), (2, 0, 0))
         self.assertEqual([g["path"] for g in client["gaps"]], ["GameUnity/Assets/Scripts/GameClient.cs", "GameUnity/Assets/Scripts/TouchHud.cs"])
         self.assertEqual(client["lines"], 302 + 102)  # the vendored plugin's 900 lines aren't counted
 
