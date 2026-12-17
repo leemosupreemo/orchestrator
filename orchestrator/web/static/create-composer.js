@@ -57,6 +57,7 @@
       intent,
       v,
       type: typeof raw.type === "string" ? raw.type : "freestyle",
+      overrides: raw.overrides && typeof raw.overrides === "object" ? { ...raw.overrides } : {},
       added: Array.isArray(raw.added) ? raw.added.filter((x) => typeof x === "string") : [],
       yolo: Boolean(raw.yolo),
       free: Boolean(raw.free),
@@ -278,6 +279,34 @@
     };
   }
 
+  function renderCreateMenu({ projectName = "", hasProject = false } = {}) {
+    if (!hasProject) {
+      return `<details class="more create-menu" id="create-menu">
+        <summary class="btn primary home-new-job-btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></summary>
+        <div class="more-menu create-menu-pop" role="menu">
+          <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new</small></a>
+          <a class="create-menu-item" role="menuitem" href="#/new-project?mode=import"><strong>Import existing code</strong><small>Connect an existing repository or folder</small></a>
+        </div>
+      </details>`;
+    }
+    return `<details class="more create-menu" id="create-menu">
+      <summary class="btn primary home-new-job-btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></summary>
+      <div class="more-menu create-menu-pop" role="menu">
+        <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong><small>Work on ${esc(projectName || "active project")}</small></a>
+        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new or import existing code</small></a>
+      </div>
+    </details>`;
+  }
+
+  function renderOverrideChips(chips = []) {
+    if (!Array.isArray(chips) || !chips.length) return "";
+    return `<div class="nj-override-chips row gap-8 wrap" id="nj-override-chips" aria-live="polite">${chips.map((c) => `
+      <span class="chip nj-override-chip" data-override-key="${esc(c.key)}">
+        <button type="button" class="linklike nj-override-open" data-open-override="${esc(c.key)}">${esc(c.label)}</button>
+        <button type="button" class="nj-override-remove" data-clear-override="${esc(c.key)}" aria-label="Reset ${esc(c.label)}">×</button>
+      </span>`).join("")}</div>`;
+  }
+
   root.CreateComposer = {
     CREATE_DRAFT_KEY,
     LEGACY_IDEA_KEY,
@@ -292,6 +321,8 @@
     defaultTarget,
     capabilities,
     deriveProjectName,
+    renderCreateMenu,
+    renderOverrideChips,
     renderHeroShell,
     startTypewriterPlaceholder,
   };

@@ -435,3 +435,45 @@ def measures(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         "readings_retried": sum(1 for r in readings if r.get("attempts", 1) > 1),
         "readings_free": sum(1 for r in readings if r.get("free_only")),
     }
+
+
+_STANDALONE_APP_RE = re.compile(
+    r"\b(?:snake\s+game|tetris|pong|tic[- ]tac[- ]toe|flappy\s+bird|browser\s+game|standalone\s+(?:web|app|game)|"
+    r"chrome\s+extension|personal\s+finance\s+app(?:lication)?|todo\s+app|calculator\s+app|landing\s+page)\b",
+    re.I,
+)
+
+
+def assess_project_mismatch(root: Path | None, text: str) -> dict[str, Any] | None:
+    """Fast, zero-LLM check for whether `text` looks like a separate product unrelated to `root`."""
+    raw = str(text or "").strip()
+    if root is None or len(raw) < 8 or not _STANDALONE_APP_RE.search(raw):
+        return None
+    import json
+    from pathlib import Path
+    cfg: dict[str, Any] = {}
+    prod: dict[str, Any] = {}
+    try:
+        cfg = json.loads((Path(root) / ".orchestrator" / "project.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    try:
+        prod = json.loads((Path(root) / ".orchestrator" / "product.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    project_name = str(cfg.get("name") or Path(root).name).strip()
+    domain_text = " ".join([
+        project_name,
+        str(cfg.get("build_command") or ""),
+        str(prod.get("summary") or prod.get("pitch") or ""),
+    ])
+    domain_words = {w for w in re.findall(r"[a-z0-9]{3,}", domain_text.lower())
+                    if w not in {"the", "and", "for", "with", "app", "web", "game", "project", "mobile", "core"}}
+    req_words = set(re.findall(r"[a-z0-9]{3,}", raw.lower()))
+    if domain_words & req_words:
+        return None
+    return {
+        "mismatch": True,
+        "project_name": project_name,
+        "reason": f"This looks like a standalone app or game unrelated to {project_name}.",
+    }

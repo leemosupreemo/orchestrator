@@ -6465,7 +6465,7 @@ pages.home = async (_, query) => {
     titleHtml: homeProjectTitle(p), // the name is also a project switcher, like the sidebar's
     sub: statusLine(p, Boolean(homePreview?.preview)),
     // Setup health is a round icon button at the top right, beside New job (on phones, in the header bar itself).
-    actions: `<div class="home-topbar-tools">${homeHealthIndicator(setupState)}<a class="btn primary home-new-job-btn" href="#/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New job</a></div>`,
+    actions: `<div class="home-topbar-tools">${homeHealthIndicator(setupState)}${typeof CreateComposer !== "undefined" && CreateComposer.renderCreateMenu ? CreateComposer.renderCreateMenu({ projectName: p.name, hasProject: Boolean(p?.root) }) : `<a class="btn primary home-new-job-btn" href="#/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New job</a>`}</div>`,
     status: homeHealthIndicator(setupState),
     html: `
       ${syncHealthBanner(syncHealth)}
@@ -10358,20 +10358,24 @@ pages.new = async (_, query) => {
   if (draft) {
     Object.assign(st.v, draft.v);
     if (!wanted && JOB_TYPE_INFO.some(([v]) => v === draft.type)) st.type = draft.type;
+    if (draft.overrides && typeof draft.overrides === "object") st.overrides = { ...draft.overrides };
     (draft.added || []).forEach((c) => st.added.add(c));
   }
+  st.overrides = st.overrides || { deliverable: "auto", designDirection: "match", branch: "", workflow: "" };
+  st.mismatchConfirmed = false;
   const saveDraft = () => {
-    try { localStorage.setItem(draftKey, JSON.stringify({ v: st.v, type: st.type, added: [...st.added], at: Date.now() })); } catch { /* storage full or off */ }
-    if (pendingCreateDraft) {
-      (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.savePendingDraft?.({
-        ...pendingCreateDraft,
-        v: st.v,
-        type: st.type,
-        added: [...st.added],
-        yolo: Boolean(form()?.elements.yolo?.checked),
-        free: Boolean(form()?.elements.free?.checked),
-      });
-    }
+    const payload = { v: st.v, type: st.type, overrides: st.overrides, added: [...st.added], at: Date.now() };
+    try { localStorage.setItem(draftKey, JSON.stringify(payload)); } catch { /* storage full or off */ }
+    cc?.savePendingDraft?.({
+      ...(pendingCreateDraft || {}),
+      intent: { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "", originalRequest: st.v.summary || "" },
+      v: st.v,
+      type: st.type,
+      overrides: st.overrides,
+      added: [...st.added],
+      yolo: Boolean(form()?.elements.yolo?.checked),
+      free: Boolean(form()?.elements.free?.checked),
+    });
   };
   const dropDraft = () => {
     try { localStorage.removeItem(draftKey); } catch { /* nothing kept */ }
@@ -10504,6 +10508,7 @@ pages.new = async (_, query) => {
       }
       if (seq !== suggestSeq) return;
       st.suggest = out; showSuggestions(); renderNudge();
+      if (typeof renderMismatchBanner === "function") renderMismatchBanner();
     }, 400);
   };
 
@@ -10663,29 +10668,23 @@ pages.new = async (_, query) => {
     || { canPickLogs: true, canPickFeatures: features.length > 0 };
   const targetDefault = cc?.defaultTarget?.({ connected: true, project: state.project, projects: state.projects || [] })
     || { mode: "active", targetProjectRoot: state.project?.root || "", targetProjectName: state.project?.name || "" };
-  const knownProjects = Array.isArray(state.projects) && state.projects.length ? state.projects : (state.project ? [state.project] : []);
-  const targetSelectHtml = `<div class="field"><span>Project</span>
-    <select name="target_choice" id="nj-target-choice" aria-label="Target project">
-      ${knownProjects.map((p) => `<option value="project:${esc(p.root)}"${p.root === targetDefault.targetProjectRoot ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}
-      <option value="create">+ New project…</option>
-      <option value="import">Import existing codebase…</option>
-    </select>
-    <div id="nj-target-create-opts" class="stack gap-8" hidden>
-      <input type="text" name="target_project_name" maxlength="80" autocomplete="off" placeholder="Project name (optional)">
-      <div class="row gap-8 wrap">
-        <select name="target_platform" class="flex-1" aria-label="Platform">
-          <option value="">Auto-pick platform</option>
-          <option value="Web app">Web app</option>
-          <option value="iOS / macOS app">iOS / macOS app</option>
-          <option value="CLI / Python / Backend">CLI / Python / Backend</option>
-        </select>
-        <select name="target_visibility" class="flex-1" aria-label="Visibility">
-          <option value="private">Private</option>
-          <option value="public">Public</option>
-        </select>
-      </div>
-    </div>
-  </div>`;
+  const projectBarHtml = knownProjects.length > 1
+    ? `<div class="nj-project-bar"><select id="nj-project-switch" class="nj-project-select" aria-label="Project">${knownProjects.map((p) => `<option value="${esc(p.root)}"${p.root === (state.project?.root || targetDefault.targetProjectRoot) ? " selected" : ""}>${esc(p.name || p.root)}</option>`).join("")}</select></div>`
+    : `<div class="nj-project-bar"><span class="nj-project-pill">${esc(state.project?.name || "Project")}</span></div>`;
+  const branches = Array.isArray(state.project?.branches) ? state.project.branches : [];
+  const computeOverrideChips = () => {
+    const chips = [];
+    const typeInfo = JOB_TYPE_INFO.find(([v]) => v === st.type);
+    if (st.type && st.type !== "freestyle" && typeInfo) chips.push({ key: "type", label: typeInfo[1] });
+    if (st.overrides?.deliverable && st.overrides.deliverable !== "auto") {
+      const labels = { plan_only: "Plan only", prototype: "Prototype", production: "Production-ready" };
+      chips.push({ key: "deliverable", label: labels[st.overrides.deliverable] || st.overrides.deliverable });
+    }
+    if (st.overrides?.designDirection === "custom") chips.push({ key: "designDirection", label: "Custom design" });
+    if (st.overrides?.workflow) chips.push({ key: "workflow", label: st.overrides.workflow });
+    if (st.overrides?.branch) chips.push({ key: "branch", label: `Branch: ${st.overrides.branch}` });
+    return chips;
+  };
   const contextMenuHtml = `<details class="more left" id="nj-context-menu"><summary class="btn small"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</summary>
       <div class="more-menu">
         <button class="btn small" type="button" data-nj-menu="reference">Add reference</button>
@@ -10695,21 +10694,39 @@ pages.new = async (_, query) => {
         <div id="nj-add-context"></div>
       </div>
     </details>${Workflows.menuHtml(workflows)}`;
-  const afterEntryHtml = `<div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
+  const afterEntryHtml = `<div id="nj-override-chips-wrap">${cc?.renderOverrideChips ? cc.renderOverrideChips(computeOverrideChips()) : ""}</div>
+      <div id="nj-mismatch" aria-live="polite"></div>
+      <div class="upload-chips row" id="nj-chips" aria-live="polite"></div>
       ${njRelatedHtml(st.related)}
       <div id="nj-suggest" aria-live="polite"></div>
       <div id="nj-discovery"></div>
       <div class="stack" id="nj-fields"></div>
-      <details class="advanced"><summary>Advanced</summary>
+      <details class="advanced" id="nj-advanced"><summary>Advanced</summary>
         <div class="stack">
-          ${targetSelectHtml}
-          <div class="field"><span>Connections</span><a href="#/connections">Manage connected apps</a></div>
-          <div class="field"><span>Shortcuts${opt("optional")}</span>
-            <div class="segmented" role="radiogroup" aria-label="Kind of work">${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
-              `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}</div>
+          <div class="field"><span>Work type</span>
+            <div class="segmented" role="radiogroup" aria-label="Work type">
+              <label class="job-type-card" data-type="freestyle"><input type="radio" name="type" value="freestyle" ${st.type === "freestyle" ? "checked" : ""}>Auto-detect<small>Choose from your request</small></label>
+              ${JOB_TYPE_INFO.filter(([v]) => v !== "freestyle").map(([v, t, d]) =>
+                `<label class="job-type-card job-type-${v}" data-type="${v}"><input type="radio" name="type" value="${v}" ${st.type === v ? "checked" : ""}>${t}<small>${d}</small></label>`).join("")}
+            </div>
           </div>
+          <div class="field"><span>Deliverable</span>
+            <select name="deliverable" id="nj-deliverable">
+              <option value="auto"${(st.overrides?.deliverable || "auto") === "auto" ? " selected" : ""}>Auto-detect</option>
+              <option value="plan_only"${st.overrides?.deliverable === "plan_only" ? " selected" : ""}>Plan only</option>
+              <option value="prototype"${st.overrides?.deliverable === "prototype" ? " selected" : ""}>Prototype</option>
+              <option value="production"${st.overrides?.deliverable === "production" ? " selected" : ""}>Production-ready</option>
+            </select>
+          </div>
+          <div class="field"><span>Design direction</span>
+            <select name="design_direction" id="nj-design-direction">
+              <option value="match"${(st.overrides?.designDirection || "match") === "match" ? " selected" : ""}>Match existing</option>
+              <option value="custom"${st.overrides?.designDirection === "custom" ? " selected" : ""}>Custom</option>
+            </select>
+          </div>
+          ${branches.length > 1 ? `<div class="field"><span>Git branch</span><select name="branch" id="nj-branch"><option value="">Project default</option>${branches.map((b) => `<option value="${esc(b)}"${st.overrides?.branch === b ? " selected" : ""}>${esc(b)}</option>`).join("")}</select></div>` : ""}
           ${caps.canPickFeatures ? featureSelect() : ""}
-          <label class="check"><input type="checkbox" name="no_dispatch"><span>Plan only<small>Stop after planning so you can review the plan first.</small></span></label>
+          <label class="check" hidden><input type="checkbox" name="no_dispatch"${st.overrides?.deliverable === "plan_only" ? " checked" : ""}><span>Plan only</span></label>
           <small class="hint-text" id="nj-mode-note" hidden>With both on, planning runs without stopping, then the job waits for you. Once you start it, it builds in YOLO.</small>
         </div>
       </details>
@@ -10717,15 +10734,16 @@ pages.new = async (_, query) => {
       <div class="row gap-8"><span class="spacer"></span>
         <button class="btn big" type="submit" id="nj-create" hidden>Create job</button></div>`;
   const noticeHtml = draft ? `<div class="notice row gap-8 align-center" id="nj-draft">Your unsent draft from ${esc(ago(draft.at / 1000))} is back.<span class="spacer"></span><button type="button" class="btn small ghost" id="nj-draft-clear">Start empty</button></div>` : "";
-  const requestFieldHtml = field("What do you want to build or do?", `<textarea name="summary" id="nj-request-box" required rows="2" maxlength="20000" placeholder="${esc(PROMPTS[st.type] || PROMPTS.freestyle)}">${esc(st.v.summary)}</textarea>`);
+  const requestFieldHtml = field("What would you like to do?", `<textarea name="summary" id="nj-request-box" required rows="2" maxlength="20000" placeholder="Describe a feature, problem or idea…">${esc(st.v.summary)}</textarea>`);
   return {
     title: pageTitle(),
     sub: "",
     html: cc?.renderHeroShell
       ? cc.renderHeroShell({
           heroHeading,
+          targetHtml: projectBarHtml,
           summary: st.v.summary,
-          placeholder: PROMPTS[st.type] || PROMPTS.freestyle,
+          placeholder: "Describe a feature, problem or idea…",
           yolo: Boolean(pendingCreateDraft?.yolo),
           free: Boolean(pendingCreateDraft?.free),
           projectFreeOnly,
@@ -10735,7 +10753,7 @@ pages.new = async (_, query) => {
           requestFieldHtml,
           afterEntryHtml,
         })
-      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}</h2></div><div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
+      : `<div class="nj-hero"><form class="nj-hero-form stack" id="new-job"><div id="nj-disk-warning" hidden></div>${noticeHtml}<div class="nj-hero-head"><h2 class="nj-hero-title">${esc(heroHeading)}</h2></div>${projectBarHtml}<div class="nj-entry">${requestFieldHtml}</div>${afterEntryHtml}</form></div>`,
     after: async () => {
       const diskWarning = view.querySelector("#nj-disk-warning");
       void api("recovery/disk-space").then(report => renderNewJobDiskNotice(diskWarning, report)).catch(() => {});
@@ -10753,6 +10771,83 @@ pages.new = async (_, query) => {
         await render();
         askSuggestions();
       }));
+      const syncOverrideChips = () => {
+        const wrap = $("#nj-override-chips-wrap");
+        if (wrap && cc?.renderOverrideChips) wrap.innerHTML = cc.renderOverrideChips(computeOverrideChips());
+      };
+      const renderMismatchBanner = () => {
+        const box = $("#nj-mismatch");
+        if (!box) return;
+        const m = st.suggest?.mismatch;
+        if (!m || st.mismatchConfirmed) { box.innerHTML = ""; return; }
+        box.innerHTML = `<div class="notice warn nj-mismatch">
+          <div><strong>Start a new project?</strong><div class="muted">${esc(m.reason || `This looks unrelated to ${state.project?.name || "this project"}.`)}</div></div>
+          <div class="row gap-8 wrap mt-8">
+            <button type="button" class="btn small primary" id="nj-mismatch-new">Create new project</button>
+            <button type="button" class="btn small" id="nj-mismatch-keep">Keep in ${esc(state.project?.name || "project")}</button>
+          </div>
+        </div>`;
+        $("#nj-mismatch-new")?.addEventListener("click", () => {
+          capture();
+          cc?.savePendingDraft?.({
+            intent: { mode: "create", targetProjectName: cc.deriveProjectName(st.v.summary || ""), originalRequest: st.v.summary || "" },
+            v: st.v,
+            type: st.type,
+            overrides: st.overrides,
+            added: [...st.added],
+            yolo: Boolean(form()?.elements.yolo?.checked),
+            free: Boolean(form()?.elements.free?.checked),
+          });
+          location.hash = "#/new-project?resume_draft=1";
+        });
+        $("#nj-mismatch-keep")?.addEventListener("click", () => {
+          st.mismatchConfirmed = true;
+          renderMismatchBanner();
+        });
+      };
+      $("#nj-override-chips-wrap")?.addEventListener("click", async (e) => {
+        const removeBtn = e.target.closest("[data-clear-override]");
+        if (removeBtn) {
+          const k = removeBtn.dataset.clearOverride;
+          if (k === "type") { st.type = "freestyle"; form().querySelectorAll("input[name=type]").forEach((r) => { r.checked = r.value === "freestyle"; }); }
+          else if (k === "deliverable") { st.overrides.deliverable = "auto"; if ($("#nj-deliverable")) $("#nj-deliverable").value = "auto"; if (form()?.elements.no_dispatch) form().elements.no_dispatch.checked = false; }
+          else if (k === "designDirection") { st.overrides.designDirection = "match"; if ($("#nj-design-direction")) $("#nj-design-direction").value = "match"; }
+          else if (k === "branch") { st.overrides.branch = ""; if ($("#nj-branch")) $("#nj-branch").value = ""; }
+          else if (k === "workflow") { st.overrides.workflow = ""; }
+          syncOverrideChips(); saveDraft();
+          return;
+        }
+        const openBtn = e.target.closest("[data-open-override]");
+        if (openBtn) {
+          const adv = $("#nj-advanced");
+          if (adv) adv.open = true;
+          const k = openBtn.dataset.openOverride;
+          if (k === "deliverable") $("#nj-deliverable")?.focus();
+          else if (k === "designDirection") $("#nj-design-direction")?.focus();
+          else if (k === "branch") $("#nj-branch")?.focus();
+        }
+      });
+      $("#nj-deliverable")?.addEventListener("change", (e) => {
+        st.overrides.deliverable = e.target.value;
+        if (form()?.elements.no_dispatch) form().elements.no_dispatch.checked = e.target.value === "plan_only";
+        syncOverrideChips(); saveDraft();
+      });
+      $("#nj-design-direction")?.addEventListener("change", (e) => {
+        st.overrides.designDirection = e.target.value;
+        syncOverrideChips(); saveDraft();
+      });
+      $("#nj-branch")?.addEventListener("change", (e) => {
+        st.overrides.branch = e.target.value;
+        syncOverrideChips(); saveDraft();
+      });
+      $("#nj-project-switch")?.addEventListener("change", async (e) => {
+        capture();
+        saveDraft();
+        try {
+          await switchProject(e.target.value);
+          route();
+        } catch (err) { toast(err.message, true); }
+      });
       const requestBox = $("#nj-request-box");
       const autoGrow = () => {
         if (!requestBox) return;
@@ -10761,6 +10856,7 @@ pages.new = async (_, query) => {
       };
       autoGrow();
       requestBox?.addEventListener("input", autoGrow);
+      requestBox?.addEventListener("input", () => { renderMismatchBanner(); });
       requestBox?.addEventListener("input", askSuggestions);
       requestBox?.addEventListener("input", updateButtons);
       $("#nj-continue")?.addEventListener("click", () => {
@@ -18867,34 +18963,62 @@ pages["new-project"] = async (_, query) => {
   };
 
   if (step === "describe") {
-    // What's needed to start comes first; everything optional waits behind one fold (NN/g: progressive disclosure).
-    // The product requirements fields are asked as the Product page names them (same title and hint, same order).
+    const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
     const projectQs = data.questions.filter((q) => q.section === "project");
     const prdQs = data.questions.filter((q) => q.section !== "project");
-    const sectionsHtml = `<fieldset class="np-section-card stack"><legend class="np-section-legend">Project</legend>
-        ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}</fieldset>
-      <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(all optional)</span></legend>
-        <p class="muted">Answer what you know now. Everything here can be written or changed later on the Product page, and a detailed document can be imported there.</p>
-        ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "") + (q.key === "look" ? npDesignPicker() : "")).join("")}</fieldset>`;
+    const pitchVal = draft.answers.pitch || "";
+    const advancedHtml = `<details class="advanced" id="np-advanced"><summary>Advanced</summary>
+        <div class="stack">
+          ${projectQs.filter((q) => q.key !== "pitch").map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}
+          <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
+            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "") + (q.key === "look" ? npDesignPicker() : "")).join("")}</fieldset>
+        </div>
+      </details>
+      <div class="row gap-8 wrap align-center">
+        <a class="linklike" href="#/add">Import existing code</a>
+        ${discard}
+      </div>`;
+    const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe your app, game or idea…">${esc(pitchVal)}</textarea></label>`;
 
     return {
       title: "Start a new project", sub: npStepper("describe"),
-      html: `${resume}<form class="card card-b stack np-form" id="np-describe">
-        <p class="muted">Short answers are fine. They become your product description, which you can change any time.</p>
-        ${sectionsHtml}
-        <div class="row">${discard}<span class="spacer"></span><button class="btn primary" type="submit">Next: where it lives</button></div></form>`,
+      html: cc?.renderHeroShell
+        ? `${resume}${cc.renderHeroShell({
+            heroHeading: "Start a new project",
+            summary: pitchVal,
+            placeholder: "Describe your app, game or idea…",
+            canAddContext: true,
+            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</button>`,
+            requestFieldHtml: reqField,
+            afterEntryHtml: advancedHtml,
+            formId: "np-describe",
+            requestBoxId: "np-pitch-box",
+            submitId: "np-continue",
+          })}`
+        : `${resume}<form class="card card-b stack np-form" id="np-describe"><p class="muted">Short answers are fine.</p>${reqField}${advancedHtml}<div class="row"><span class="spacer"></span><button class="btn primary" type="submit">Continue →</button></div></form>`,
       after: () => {
         wireIdeaChoice();
+        const box = $("#np-pitch-box"), go = $("#np-continue");
+        const syncGo = () => {
+          const hasText = String(box?.value || "").trim().length > 0;
+          if (!go) return;
+          go.hidden = !hasText; go.disabled = !hasText; go.setAttribute("aria-hidden", hasText ? "false" : "true");
+        };
+        syncGo();
+        box?.addEventListener("input", syncGo);
+        $("#np-add-context")?.addEventListener("click", () => { const adv = $("#np-advanced"); if (adv) adv.open = true; });
+        go?.addEventListener("click", () => $("#np-describe")?.requestSubmit());
         // "Not sure" and a platform contradict each other: picking one clears the other.
         $("#np-describe").addEventListener("change", (e) => {
           if (e.target.name !== "platform" || !e.target.checked) return;
           const notSure = e.target.value.startsWith("Not sure");
-          e.currentTarget.querySelectorAll('input[name="platform"]').forEach((box) => { if (box !== e.target && box.value.startsWith("Not sure") !== notSure) box.checked = false; });
+          e.currentTarget.querySelectorAll('input[name="platform"]').forEach((boxEl) => { if (boxEl !== e.target && boxEl.value.startsWith("Not sure") !== notSure) boxEl.checked = false; });
         });
         $("#np-describe").addEventListener("submit", async (e) => {
           e.preventDefault();
           const picked = answersFrom(e.target);
-          if (!picked.platform) { toast("Pick at least one platform, or choose “Not sure”.", "warning"); return; }
+          if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
+          if (!picked.platform) picked.platform = "Not sure";
           try { await npSave({ ...draft, answers: picked, step: "where" }); location.hash = "#/new-project?step=where"; route(); } catch (err) { toast(err.message, true); }
         });
         $("#np-discard")?.addEventListener("click", async () => { await api("new-project/discard", { method: "POST", body: {} }); route(); });

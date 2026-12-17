@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from orchestrator import intake
+
+STATIC = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
+
+
+def _run_node(script: str, *args: str) -> str:
+    res = subprocess.run(["node", "-e", script, *args], capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    return res.stdout
+
+
+def test_create_menu_with_and_without_project() -> None:
+    if not shutil.which("node"):
+        return
+    script = r"""
+require(process.argv[1]);
+require(process.argv[2]);
+const withProj = CreateComposer.renderCreateMenu({ projectName: 'DAoC Mobile', hasProject: true });
+const noProj = CreateComposer.renderCreateMenu({ hasProject: false });
+console.log(JSON.stringify({ withProj, noProj }));
+"""
+    out = json.loads(_run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js")))
+    assert "New job" in out["withProj"]
+    assert "Work on DAoC Mobile" in out["withProj"]
+    assert "New project" in out["withProj"]
+    assert "#/new" in out["withProj"]
+    assert "#/new-project" in out["withProj"]
+
+    assert "New project" in out["noProj"]
+    assert "Import existing code" in out["noProj"]
+    assert "New job" not in out["noProj"]
+
+
+def test_override_chips_and_draft_persistence() -> None:
+    if not shutil.which("node"):
+        return
+    script = r"""
+require(process.argv[1]);
+require(process.argv[2]);
+const chipsHtml = CreateComposer.renderOverrideChips([
+  { key: 'type', label: 'Design' },
+  { key: 'deliverable', label: 'Prototype' },
+]);
+const cleaned = CreateComposer.cleanDraft({
+  draftId: 'd1',
+  idempotencyKey: 'idem-1',
+  intent: { mode: 'active', targetProjectRoot: '/p/daoc', originalRequest: 'Build character screen' },
+  v: { summary: 'Build character screen' },
+  type: 'design',
+  overrides: { deliverable: 'prototype', designDirection: 'custom' },
+  added: ['details'],
+  yolo: true,
+  free: false,
+});
+console.log(JSON.stringify({ chipsHtml, cleaned }));
+"""
+    out = json.loads(_run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js")))
+    assert 'data-open-override="type"' in out["chipsHtml"]
+    assert 'data-clear-override="deliverable"' in out["chipsHtml"]
+    assert "Design" in out["chipsHtml"]
+    assert "Prototype" in out["chipsHtml"]
+    assert out["cleaned"]["idempotencyKey"] == "idem-1"
+    assert out["cleaned"]["overrides"]["deliverable"] == "prototype"
+    assert out["cleaned"]["overrides"]["designDirection"] == "custom"
+
+
+def test_project_mismatch_detection_flags_unrelated_snake_and_allows_related_work(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / ".orchestrator"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "project.json").write_text(json.dumps({
+        "name": "DAoC Mobile",
+        "build_command": "unity -batchmode -quit",
+    }), encoding="utf-8")
+
+    mismatch = intake.assess_project_mismatch(tmp_path, "Build a standalone browser Snake game")
+    assert mismatch is not None
+    assert mismatch["mismatch"] is True
+    assert "DAoC Mobile" in mismatch["reason"]
+
+    assert intake.assess_project_mismatch(tmp_path, "Fix DAoC Mobile login screen") is None
+    assert intake.assess_project_mismatch(tmp_path, "Update CamelotHills texture shader in Unity") is None

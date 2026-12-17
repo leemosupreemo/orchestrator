@@ -11313,8 +11313,12 @@ class UIHandler(BaseHTTPRequestHandler):
             from orchestrator import intake
             body = self._body()
             shown = [str(c) for c in (body.get("shown") or []) if isinstance(c, str)][:20]
-            self._json(intake.suggest(str(body.get("text") or "")[:20_000], shortcut=str(body.get("shortcut") or "freestyle"),
-                                      shown=shown, product_defined=body.get("product_defined") is not False))
+            text = str(body.get("text") or "")[:20_000]
+            res = intake.suggest(text, shortcut=str(body.get("shortcut") or "freestyle"),
+                                 shown=shown, product_defined=body.get("product_defined") is not False)
+            if mismatch := intake.assess_project_mismatch(root, text):
+                res["mismatch"] = mismatch
+            self._json(res)
         elif method == "POST" and parts == ["new-job", "interpret"]:
             # Continue on New job (intake slice 3): one bounded model reading of the request, in the background. Free-only
             # is kept: with no free model set up, the page is told so and creates the job as typed.
