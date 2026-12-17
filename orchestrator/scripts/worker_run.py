@@ -1506,11 +1506,13 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
     note_automatic_models(job)
     from orchestrator import dependencies
     if isinstance(job.get("blocker"), dict):
-        # Recheck before auto-resuming so a dependency that is still missing or unverified never loops.
-        if job["blocker"].get("auto_resumed_at") and blockers.is_cleared(job["blocker"], ROOT, job=job) is False:
-            print(f"\n⏸ {job['blocker'].get('title') or 'Blocker'} is still unresolved; skipping auto-resume.", flush=True)
-            return
-        if held := dependencies.held(job, ROOT, by_person=not job["blocker"].get("auto_resumed_at")):  # it needs more than what stopped it
+        # Recheck via the unified dependency guard before auto-resuming so missing or exhausted-unverified blockers never loop.
+        if job["blocker"].get("auto_resumed_at"):
+            can_resume, why_not = dependencies.can_auto_resume(job, ROOT, force=True)
+            if not can_resume:
+                print(f"\n⏸ {why_not or 'Dependency unresolved'}; skipping auto-resume.", flush=True)
+                return
+        elif held := dependencies.held(job, ROOT, by_person=True):  # it needs more than what stopped it
             print(f"\n⏸ {held}", flush=True)
             return
         # running again: what it waited on is cleared (or the person chose to try)

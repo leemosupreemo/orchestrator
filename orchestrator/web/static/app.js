@@ -18326,11 +18326,11 @@ function blockerRowHtml(b) {
       ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
 }
 
-// What still has to be there before the job can go on: the server's list (job_prerequisites), each with a row. A computer on an older version
-// doesn't send one; then it is what the page has rows for.
+// What still has to be there before the job can go on: prefer the authoritative unified dependency assessment (`data.dependencies`)
+// when present, falling back to `data.prerequisites` or local setup rows on older servers.
 function prerequisitesLeft(data, setupRows) {
-  if (data.prerequisites) return data.prerequisites;
   if (Array.isArray(data.dependencies)) return data.dependencies.filter((d) => d.status !== "ready").map((d) => ({ id: d.id, name: d.name }));
+  if (data.prerequisites) return data.prerequisites;
   return [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title })),
     ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, name: r.name }))];
 }

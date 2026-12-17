@@ -271,10 +271,21 @@ def _cannot(job: dict[str, Any], computer: dict[str, Any], wanted: list[str]) ->
     return capability_checks.computer_lacks(job, name, computer["inventory"].get("tools"), task_profile.job_needs(job))
 
 
+def dependency_assessment(job: dict[str, Any], project: Path, *, computer_name: str = "") -> list[dict[str, Any]]:
+    """Return the unified dependency assessment for `job` on `computer_name` (or this computer)."""
+    from orchestrator import dependencies, product_sync
+    return dependencies.collect_dependencies(
+        job,
+        project,
+        computer_name=computer_name or product_sync.computer_name(),
+        include_ready=True,
+    )
+
+
 def computers(job: dict[str, Any], project: Path) -> list[dict[str, Any]]:
     """Every computer of the person's and whether it can do this job: {key, name, here, online, can, ready, why, has}. `can` is about
     what it has; `ready` adds that it is on and has room now. This computer first, then the best of the others."""
-    from orchestrator import placement, product_sync
+    from orchestrator import dependencies, placement, product_sync
     wanted = requirements(job, project)
     if not wanted:
         return []
@@ -291,8 +302,11 @@ def computers(job: dict[str, Any], project: Path) -> list[dict[str, Any]]:
                   int((other["inventory"].get("busy") or {}).get("builds") or 0), other["name"])
         out.append(({"key": other["key"], "name": other["name"], "here": False, "online": other["online"], "can": not why, "ready": not why and not now,
                      "why": why or now, "has": _words(theirs, wanted) if other["said"] else ""}, (bool(why), bool(now), *proven)))
-    here = {"key": this_key(), "name": product_sync.computer_name(), "here": True, "online": True, "can": not lacks, "ready": not lacks,
-            "why": f"Doesn't have {_and([name_of(n) for n in lacks])}" if lacks else "", "has": _words(facts, wanted)}
+    local_name = product_sync.computer_name()
+    local_deps = dependencies.collect_dependencies(job, project, computer_name=local_name)
+    here = {"key": this_key(), "name": local_name, "here": True, "online": True, "can": not lacks, "ready": not lacks,
+            "why": f"Doesn't have {_and([name_of(n) for n in lacks])}" if lacks else "", "has": _words(facts, wanted),
+            "dependencies": local_deps}
     return [here, *(c for c, _ in sorted(out, key=lambda pair: pair[1]))]
 
 

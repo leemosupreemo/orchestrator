@@ -86,7 +86,9 @@ def _slug(text: str) -> str:
 
 
 def env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
-    """Canonical `(kind, key)` identity for an environment, preflight, or tool item."""
+    """Canonical `(kind, key)` identity for an environment, preflight, or tool item.
+    Keeps tool installation (`tool:gh`), authentication (`auth:github`), and repository access (`permission:github`) distinct.
+    """
     item_id = str(item.get("id") or "").strip()
     if item.get("kind"):
         kind = _CANONICAL_KIND.get(str(item["kind"]).strip().lower(), str(item["kind"]).strip().lower())
@@ -94,8 +96,10 @@ def env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
         return (kind, key)
     if item_id.endswith("-license"):
         return ("license", item_id.removesuffix("-license"))
-    if item_id in {"gh", "github", "git-auth", "gh-auth"} or item.get("binary") == "gh":
+    if item_id in {"gh-auth", "git-auth", "github-auth"}:
         return ("auth", "github")
+    if item_id in {"gh-access", "github-access", "repo-access"}:
+        return ("permission", "github")
     return ("tool", str(item.get("binary") or item_id or "unknown").strip())
 
 
@@ -128,12 +132,25 @@ def resource_identity(entry: dict[str, Any]) -> tuple[str, str]:
     return (kind, key or "unknown")
 
 
+def _default_scope_id(scope: str, *, computer_name: str = "", root: Path | None = None, task_id: str = "", account: str = "") -> str:
+    if scope == SCOPE_COMPUTER:
+        return str(computer_name or "local").strip() or "local"
+    if scope == SCOPE_PROJECT:
+        return Path(root).name if root is not None else "project"
+    if scope == SCOPE_TASK:
+        return str(task_id or "task").strip() or "task"
+    if scope == SCOPE_ACCOUNT:
+        return str(account or "account").strip() or "account"
+    return "default"
+
+
 def _record(
     *,
     kind: str,
     key: str,
     name: str,
     scope: str,
+    scope_id: str = "",
     status: str,
     detected_by: list[str],
     reason: str = "",
@@ -151,13 +168,16 @@ def _record(
 ) -> dict[str, Any]:
     norm_kind = _CANONICAL_KIND.get(str(kind or "external").strip().lower(), str(kind or "external").strip().lower())
     norm_key = str(key or "unknown").strip() or "unknown"
+    norm_scope = normalize_scope(scope, norm_kind)
+    norm_scope_id = str(scope_id or "").strip() or _default_scope_id(norm_scope)
     norm_status = status if status in _STATE_PRECEDENCE else MISSING
     return {
         "id": canonical_id(norm_kind, norm_key),
         "kind": norm_kind,
         "key": norm_key,
         "name": str(name or norm_key).strip(),
-        "scope": normalize_scope(scope, norm_kind),
+        "scope": norm_scope,
+        "scope_id": norm_scope_id,
         "status": norm_status,
         "detected_by": list(dict.fromkeys(str(s) for s in detected_by if s)),
         "reason": str(reason or "").strip(),
@@ -369,6 +389,7 @@ def collect_dependencies(
     *,
     environment: dict[str, Any] | None = None,
     tools: list[dict[str, Any]] | None = None,
+    computer_name: str = "",
     include_ready: bool = False,
 ) -> list[dict[str, Any]]:
     """Aggregate, normalize, and deduplicate dependencies from blockers, required_resources, verification, and preflight."""
@@ -376,19 +397,34 @@ def collect_dependencies(
 
     records: list[dict[str, Any]] = []
     if isinstance(job.get("blocker"), dict):
-        records.extend(from_blocker(job["blocker"], root=root, job=job))
+        for rec in from_blocker(job["blocker"], root=root, job=job):
+            if computer_name and rec["scope"] == SCOPE_COMPUTER and rec["scope_id"] == "local":
+                rec["scope_id"] = computer_name
+            records.append(rec)
     for entry in required_resources.recorded(job):
-        records.append(from_required_resource(entry, job, root=root))
+        rec = from_required_resource(entry, job, root=root)
+        if computer_name and rec["scope"] == SCOPE_COMPUTER and rec["scope_id"] == "local":
+            rec["scope_id"] = computer_name
+        elif root is not None and rec["scope"] == SCOPE_PROJECT and rec["scope_id"] == "project":
+            rec["scope_id"] = Path(root).name
+        records.append(rec)
     for finding in blockers.unresolved_external_prerequisites(job, root):
-        records.append(from_external_finding(finding, root=root, job=job))
+        rec = from_external_finding(finding, root=root, job=job)
+        if root is not None and rec["scope"] == SCOPE_PROJECT and rec["scope_id"] == "project":
+            rec["scope_id"] = Path(root).name
+        records.append(rec)
     env = environment or {}
     env_items = [t for t in [*(tools or []), *(env.get("auto_steps") or []), *(env.get("manual_items") or [])] if isinstance(t, dict)]
     for item in env_items:
-        records.append(from_env_item(item))
+        rec = from_env_item(item)
+        item_computer = str(item.get("computer") or item.get("scope_id") or computer_name or "").strip()
+        if item_computer and rec["scope"] == SCOPE_COMPUTER:
+            rec["scope_id"] = item_computer
+        records.append(rec)
 
-    deduped: dict[tuple[str, str], dict[str, Any]] = {}
+    deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
     for rec in records:
-        dedup_key = (rec["id"], rec["scope"])
+        dedup_key = (rec["id"], rec["scope"], rec["scope_id"])
         if dedup_key in deduped:
             deduped[dedup_key] = _merge_record(deduped[dedup_key], rec)
         else:
@@ -398,6 +434,115 @@ def collect_dependencies(
     if not include_ready:
         result = [r for r in result if r["status"] != READY]
     return result
+
+
+def to_legacy_prerequisites(
+    deps: list[dict[str, Any]],
+    *,
+    job: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None,
+    environment: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Project authoritative dependency records into the legacy `[{id, name}]` prerequisite shape."""
+    st = state or {}
+    j = job or {}
+    listed = list(st.get("prerequisites") or [])
+    if (j.get("status") in ("completed", "archived") or j.get("moved_to") or st.get("elsewhere")
+            or st.get("blocker_kind") == "disk_full"):
+        return listed
+
+    blocker_ids = blocker_identities(j.get("blocker"))
+    env_names: list[str] = []
+    resource_items: list[dict[str, str]] = []
+    superseded_resource_ids: set[str] = set()
+    blocker_matched = False
+
+    for dep in deps:
+        if dep.get("status") == READY:
+            if dep.get("resource_id"):
+                superseded_resource_ids.add(dep["resource_id"])
+            continue
+        dep_tuple = (dep.get("kind"), dep.get("key"))
+        detected = set(dep.get("detected_by") or [])
+        if dep_tuple in blocker_ids or ("execution" in detected and dep.get("blocker_kind")):
+            blocker_matched = True
+            continue
+        if "preflight" in detected:
+            env_names.append(dep["name"])
+            if dep.get("resource_id"):
+                superseded_resource_ids.add(dep["resource_id"])
+            continue
+        if dep.get("resource_id"):
+            resource_items.append({"id": dep["resource_id"], "name": dep["name"]})
+        else:
+            resource_items.append({"id": dep["finding_id"] or dep["id"], "name": dep["name"]})
+
+    out: list[dict[str, str]] = []
+    env_overlaps_blocker = any(
+        (dep.get("kind"), dep.get("key")) in blocker_ids and "preflight" in (dep.get("detected_by") or [])
+        for dep in deps
+    )
+    if env_names:
+        env_title = ((environment or {}).get("title") if not blocker_ids or not env_overlaps_blocker else "") or ", ".join(dict.fromkeys(env_names))
+        out.append({"id": "environment", "name": env_title or "Dependencies on this computer"})
+
+    if listed:
+        for item in listed:
+            if item.get("id") not in superseded_resource_ids:
+                if item.get("id") == "blocker" and st.get("blocker_kind") == "tool" and env_overlaps_blocker and (environment or {}).get("title"):
+                    out.append({**item, "name": str(environment["title"])})
+                else:
+                    out.append(item)
+        listed_ids = {item.get("id") for item in listed}
+        for item in resource_items:
+            if item["id"] not in listed_ids and item["id"] not in superseded_resource_ids:
+                out.append(item)
+    else:
+        out.extend(resource_items)
+        if blocker_matched:
+            for dep in deps:
+                if (dep.get("kind"), dep.get("key")) in blocker_ids:
+                    out.append({"id": "blocker", "name": dep["name"]})
+                    break
+    return out
+
+
+def can_auto_resume(job: dict[str, Any], root: Path, *, force: bool = False) -> tuple[bool, str]:
+    """Strict automatic-resume eligibility using the unified dependency registry.
+
+    Prevents auto-resume when:
+    - Any mandatory dependency is `missing`.
+    - The job's blocker is `unverified` (`is_cleared(...) is None`) and has already exhausted its
+      single bounded verification attempt (or is a known-absent Unity license).
+    - `dependencies.held(job, root, by_person=False)` reports unresolved/unconfirmed requirements.
+    """
+    from orchestrator import blockers, build_tools
+    blocker = job.get("blocker")
+    if not isinstance(blocker, dict):
+        return False, "No active blocker"
+    if not force and not blockers.due_for_auto_resume(blocker):
+        return False, "Auto-resume cooldown active"
+
+    cleared = blockers.is_cleared(blocker, root, job=job)
+    if cleared is False:
+        return False, "Blocker is still active"
+    if cleared is None:
+        if blocker.get("kind") == "license" and build_tools.unity_license_here() is False:
+            return False, "Unity license is confirmed absent"
+        if int(blocker.get("unverified_resume_attempts") or 0) >= 1:
+            return False, "Unverified blocker already used its bounded verification attempt"
+
+    if reason := held(job, root, by_person=False):
+        return False, reason
+
+    blocker_ids = blocker_identities(blocker)
+    for dep in collect_dependencies(job, root):
+        if (dep["kind"], dep["key"]) in blocker_ids:
+            continue
+        if dep["status"] == MISSING:
+            return False, f"Missing dependency: {dep['name']}"
+    return True, ""
+
 
 
 

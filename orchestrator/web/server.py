@@ -1530,29 +1530,14 @@ def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
 
 
 def job_prerequisites(job: dict[str, Any], root: Path, state: dict[str, Any], environment: dict[str, Any], tools: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """Everything that has to be there before a blocked job can go on, each once: {id, name}. The one list the job's card counts and draws
-    (prerequisitesLeft in app.js). Deduplicates environment/tool/license/auth items against the job's execution blocker and listed
-    resources by canonical dependency identity so the same underlying requirement is never counted or displayed twice."""
-    from orchestrator import blockers, dependencies
+    """Derive legacy `[{id, name}]` prerequisites from the authoritative unified dependency registry."""
+    from orchestrator import dependencies
     listed = list(state.get("prerequisites") or [])
     if (job.get("status") in ("completed", "archived") or job.get("moved_to") or state.get("elsewhere") or state.get("blocker_kind") == "disk_full"
             or not (environment.get("ready") is False or tools)):
         return listed
-    listed = listed or [{"id": n["id"], "name": n["name"].rstrip(". ")} for n in resource_recovery.holding(job, root)]  # nothing had stopped it yet
-    env_items = [t for t in [*tools, *(environment.get("auto_steps") or []), *(environment.get("manual_items") or [])] if isinstance(t, dict)]
-    blocker_ids = dependencies.blocker_identities(job.get("blocker"))
-    other_env = [t for t in env_items if dependencies.env_item_identity(t) not in blocker_ids]
-    lacking = _missing_programs(environment, tools)
-    same = {n["id"] for n in required_resources.everything(job) if blockers.is_same(lacking, n)}
-    if state.get("blocker_kind") == "tool" and other_env:
-        same.add("blocker")
-    if blocker_ids and not other_env and any(p["id"] == "blocker" for p in listed):
-        # All missing environment items represent the same underlying blocker; keep the richer blocker entry alone.
-        return [p for p in listed if p["id"] not in same]
-    names = [str(t.get("name")) for t in (other_env if blocker_ids else env_items) if t.get("name")]
-    env_title = (environment.get("title") if not blocker_ids or other_env == env_items else "") or ", ".join(dict.fromkeys(names)) or "Dependencies on this computer"
-    return [{"id": "environment", "name": env_title},
-            *(p for p in listed if p["id"] not in same)]
+    deps = dependencies.collect_dependencies(job, root, environment=environment, tools=tools)
+    return dependencies.to_legacy_prerequisites(deps, job=job, state=state, environment=environment)
 
 
 def _missing_programs(environment: dict[str, Any], tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -4762,8 +4747,12 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         else {"ready": True, "auto_steps": [], "manual_items": []}
     )
     tools = missing_tools_for_job(root, job)
-    needed = job_prerequisites(job, root, summary["state"], environment, tools)
     unified_deps = dependencies.collect_dependencies(job, root, environment=environment, tools=tools)
+    if (job.get("status") in ("completed", "archived") or job.get("moved_to") or summary["state"].get("elsewhere")
+            or summary["state"].get("blocker_kind") == "disk_full" or not (environment.get("ready") is False or tools)):
+        needed = list(summary["state"].get("prerequisites") or [])
+    else:
+        needed = dependencies.to_legacy_prerequisites(unified_deps, job=job, state=summary["state"], environment=environment)
     programs = _missing_programs(environment, tools) if any(p["id"] == "environment" for p in needed) else None
     stopped_it = {n["id"] for n in required_resources.everything(job)
                   if (summary["state"].get("requirements") and blockers.is_same(job.get("blocker"), n)) or (programs and blockers.is_same(programs, n))}
@@ -9995,20 +9984,24 @@ class UIServer(LocalHTTPServer):
             from orchestrator import architect_recovery
             needs_human = bool((job.get("human_clarification_question") and not architect_recovery.review_feedback_only(job))
                                or _verification_requires_human(verification))
-            has_prereq = bool(blockers.unresolved_external_prerequisites(job, root) or dependencies.held(job, root))
-            if job_id in running or job.get("moved_to") or machine_fit.moving(job) or manual_pause_after_blocker or needs_human or has_prereq or (str(root), job_id) in self._publishing_jobs \
+            can_resume, _ = dependencies.can_auto_resume(job, root, force=force)
+            if job_id in running or job.get("moved_to") or machine_fit.moving(job) or manual_pause_after_blocker or needs_human or (str(root), job_id) in self._publishing_jobs \
                     or not model_router.local_machine_permitted(root, job) \
                     or (blocker.get("kind") == "disk_full" and assigned_ssh_machine(root, job)) \
-                    or not blockers.is_cleared(blocker, root, job=job) or not (force or blockers.due_for_auto_resume(blocker)) \
+                    or not can_resume \
                     or (resource_recovery.next_move(job, root) or {}).get("action") == "revise":  # its plan is out of date
                 continue
+            was_unverified = blockers.is_cleared(blocker, root, job=job) is None
             claimed = False
 
             def claim_resume(current: dict[str, Any]) -> None:
                 nonlocal claimed
                 if current.get("moved_to") or current.get("blocker") != blocker:
                     return
-                current["blocker"] = {**blocker, "auto_resumed_at": time.time()}
+                updated_blocker = {**blocker, "auto_resumed_at": time.time()}
+                if was_unverified:
+                    updated_blocker["unverified_resume_attempts"] = int(blocker.get("unverified_resume_attempts") or 0) + 1
+                current["blocker"] = updated_blocker
                 claimed = True
 
             try:
