@@ -152,7 +152,7 @@ needs no person: it looks before asking, keeps what was found for the project, a
 - **Find alternative** (`ask: need`, also part of the search by itself) asks whether another approach meets every requirement the entry is for. The answer settles
   nothing. If there is a way, **Update plan** offers it (`resource_recovery.other_way`), and the entry goes only when the new plan leaves it out and its tasks still name those requirements.
 - **Everything in the way counts alike.** What stopped a job (`blocker`) and what else the whole job needs (`resource_recovery.holding`) are one count on one card
-  (`_with_requirements`). `dependencies.held` is the one rule for whether a job may carry on once its blocker is cleared: the automatic resume, a job
+  (`_with_requirements`), and `job_prerequisites` is the one list of what is missing that the card counts and draws, each thing once. `dependencies.held` is the one rule for whether a job may carry on once its blocker is cleared: the automatic resume, a job
   taken over by another computer, the worker and the fix run all ask it. An entry named by some tasks, or by a requirement those tasks are for, holds only them.
 - **What it answers** is otherwise marked when the reference is added, or its note or source changed (`note`), by distinctive words of its name and
   note. A review finding of kind `external_prerequisite` gets `supplied_by`, and stops holding the job up while that reference stays on it

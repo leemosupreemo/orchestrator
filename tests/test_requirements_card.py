@@ -1,6 +1,8 @@
 """A blocked job has one status card with everything in its way, and doesn't carry on while any of it is missing: what stopped it
 (its blocker) and what else the whole job needs (resource_recovery.holding) count alike."""
 import json
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -52,8 +54,8 @@ class StateTests(Blocked):
     def test_what_stopped_it_and_what_else_it_needs_count_alike(self):
         record = self.blocked({**CLIENT, "requirement_ids": []}, LICENSE)
         shown = ui.job_state(record, self.project)
-        self.assertEqual((shown["label"], shown["tone"], shown["requirements"], shown["next"]), ("2 requirements needed", "attention", 2, None))
-        self.assertEqual(shown["reason"], "Resolve 2 requirements to continue.")
+        self.assertEqual((shown["label"], shown["tone"], shown["requirements"], shown["next"]), ("Prerequisites needed", "attention", 2, None))
+        self.assertEqual(shown["reason"], "It can't go on without: Unity license, DAoC client folder.")
         self.assertEqual((shown["blocker_title"], shown["blocker_cleared"], len(shown["holding"])), ("Unity license required", False, 1))  # the license once
         self.assertNotIn("issues", shown)
 
@@ -81,6 +83,61 @@ class StateTests(Blocked):
         record["blocker"] = {"kind": "usage_limit", "title": "Out of usage", "detail": "x", "detected_at": time.time(), "until": time.time() + 999}
         with mock.patch.object(blockers, "is_cleared", return_value=False):
             self.assertNotIn("requirements", ui.job_state(record, self.project))
+
+
+class OneListTests(Blocked):
+    """What the card counts is what it lists, from one list made here."""
+    READY = {"ready": True}
+
+    def names(self, record, environment=None, tools=()):
+        state = ui.job_state(record, self.project)
+        return [p["name"] for p in ui.job_prerequisites(record, self.project, state, environment or self.READY, list(tools))]
+
+    def test_the_license_and_both_references_are_three(self):
+        other = {"id": "N-3", "name": "Spawn dump.", "kind": "file", "why": "x"}
+        record = self.blocked({**CLIENT, "requirement_ids": []}, other, LICENSE)
+        self.assertEqual(self.names(record), ["Unity license", "DAoC client folder", "Spawn dump"])
+        self.assertEqual(len(ui.job_state(record, self.project)["prerequisites"]), 3)
+
+    def test_a_missing_program_is_counted_once_however_many_things_name_it(self):
+        dotnet = {"id": "dotnet", "binary": "dotnet", "name": ".NET SDK"}
+        setup = {"ready": False, "title": ".NET SDK isn't installed", "auto_steps": [dotnet], "manual_items": []}
+        listed = {"id": "N-5", "name": ".NET SDK", "kind": "tool", "check": "command:dotnet"}
+        record = self.blocked({**CLIENT, "requirement_ids": []}, listed)
+        self.assertEqual(self.names(record, setup, [dotnet]), [".NET SDK isn't installed", "Unity license", "DAoC client folder"])
+        record["blocker"] = {"kind": "tool", "scope": "machine", "key": "dotnet", "title": ".NET SDK required", "detail": "x", "missing_tools": [dotnet], "detected_at": time.time()}
+        with mock.patch.object(blockers, "is_cleared", return_value=False):
+            self.assertEqual(self.names(record, setup, [dotnet]), [".NET SDK isn't installed", "DAoC client folder"])
+        del record["blocker"]
+        self.assertEqual(self.names({**record, "status": "completed"}, setup, [dotnet]), [])
+
+
+CARD = r"""
+const fs = require('fs'), assert = require('assert');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+const esc = String, act = () => '', installToolButtonHtml = () => '', state = {};
+eval((cut('const RESOURCE_OPEN = ', 'function missingResourceHtml(') + cut('function missingResourceHtml(', '// Beside the job on wide screens')).replace(/^const /gm, 'var '));
+const row = (id, name, more = {}) => ({ id, name, state: 'missing', references: [], addable: true, why: '', ...more });
+const data = { prerequisites: [{ id: 'blocker', name: 'Unity license' }, { id: 'N-1', name: 'Spawn dump' }, { id: 'N-2', name: 'Client source' }],
+  required_resources: [row('N-1', 'Spawn dump'), row('N-2', 'Client source', { state: 'unclear', references: [{ id: 'R-1' }] }), row('N-3', 'Only task 2')] };
+const rows = { environment: null, blocker: { title: 'Unity license required' } };
+const left = prerequisitesLeft(data, rows);
+const html = requirementsHtml('j', [], data.required_resources.slice(0, 2), { waiting: left, blocked: [rows.blocker] });
+assert.equal(left.length, 3);
+assert.equal((html.match(/data-requirement|data-resource="/g) || []).length, left.length, 'a row for each one counted, whatever is known of it');
+for (const p of left) assert(html.includes(p.name), p.name);
+delete data.prerequisites;  // a computer on an older version
+assert.deepEqual(prerequisitesLeft(data, rows).map((p) => p.id), ['blocker', 'N-1', 'N-3'], 'then what the page has rows for');
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js required")
+class CardTests(unittest.TestCase):
+    def test_every_prerequisite_counted_has_a_row(self):
+        app = Path(ui.__file__).parent / "static" / "app.js"
+        result = subprocess.run(["node", "-e", CARD, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class CarryOnTests(Blocked):

@@ -253,6 +253,9 @@ python3 scripts/republish.py --verify isBackgroundRun   # ...then confirms the l
 
 The script deploys to the default project declared in this checkout’s `.firebaserc`. The target is passed explicitly, and `firebase.json` pins `hosting.site` to the same project so even a bare `firebase deploy` cannot target another project's site.
 
+Each deploy also sends a new `version.txt`. A page that is already open compares it with the one it was loaded with (`page-version.js`) and
+loads itself again when it has been left alone and nothing is typed or open in it. The local service answers the same address with the commit it started with.
+
 It refuses to deploy when:
 
 - `.firebaserc` has no valid default project, or `firebase.json` is missing/mismatched `hosting.site`.

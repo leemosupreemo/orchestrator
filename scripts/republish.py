@@ -112,7 +112,13 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
             return 2
     command = [*gate.DEPLOY_COMMAND, "--project", project]
     out(f"Deploying: {' '.join(command)}")
-    deployed = run(command, cwd=str(root), check=False)
+    version = root / gate.STATIC_DIR / gate.VERSION_FILE  # open pages compare it with the one they were loaded with (page-version.js)
+    version.parent.mkdir(parents=True, exist_ok=True)
+    version.write_text(f"{time.time_ns()}\n", encoding="utf-8")
+    try:
+        deployed = run(command, cwd=str(root), check=False)
+    finally:
+        version.unlink(missing_ok=True)
     if deployed.returncode != 0:
         out(f"The deploy failed (exit {deployed.returncode}); see its output above.")
         return 2

@@ -12,6 +12,9 @@ dist/
 .coverage
 .coverage.*
 
+# Written for a deploy of the web app (scripts/republish.py)
+orchestrator/web/static/version.txt
+
 # Logs and temporary test projects
 logs/
 temp_proj/

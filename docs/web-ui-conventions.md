@@ -73,7 +73,7 @@ the checks that can be automated live in `tests/test_web_ui.py`.
   (**Not checked yet**, **Found**, **Not found here**). An action says what it does (**Find alternative**), never only that the person says so. The
   status card says why the last run stopped, then what is missing, as two things. Proof from a run or a device isn't a file to add:
   Verification names it. What is missing, and what else blocks the job, are rows of its
-  one status card (`requirementsHtml`), each with its reason and its own way to get it, in no order of importance: no row's button is primary. Amber until it is there, green once it is, never red.
+  one status card (`requirementsHtml`), each with its reason and its own way to get it, in no order of importance: no row's button is primary. The server makes the one list (`job_prerequisites`); the card counts it and draws a visible row for each entry, so never count or add a blocker in the page. Say "prerequisites" for what blocks a job; "requirements" are the product's. Amber until it is there, green once it is, never red.
   No other card on the page repeats a blocker, and References lists only what is attached. Available is never shown as verified. The project's own (`projectReferencesHtml`, Product page) use the same rows and dialog. Removing one never deletes the original, and says so.
 
 - **Workflows** (`workflows.js`): a menu beside **Add context**, never a step of its own. The chosen one is a chip with the attachments, and the job page

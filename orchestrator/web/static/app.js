@@ -9175,24 +9175,32 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
   const needAiPrimary = !s.state?.machine_restricted && (s.state?.primary_cta === "connect_ai" || s.state?.free_ai_exhausted || s.state?.no_eligible_ai);
   const stepsHtml = (steps) => (steps?.length > 1 ? `<ol class="status-steps">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : steps?.length ? `<p class="status-text">${esc(steps[0])}</p>` : "");
   const plainButtons = (html) => html.replaceAll("btn small primary", "btn small"); // no requirement comes before another
-  const blockedRows = [
-    ...(toolBlocked ? [{ title: toolBlockedTitle, why: toolBlockedReason, how: toolBlockedSteps, actions: plainButtons(toolBlockedActions) }] : []),
-    ...(blockedBySetup && s.state.blocker_title && !(toolBlocked && s.state.blocker_kind === "tool") ? [{
+  const requirements = () => requirementsHtml(s.id, data.references, data.required_resources, { readOnly: Boolean(data.remote || s.archived), otherWay: data.other_way });
+  // What each prerequisite's row says and offers, by its id in data.prerequisites; the others are things the job needs (required_resources).
+  const setupRows = {
+    environment: toolBlocked ? { title: toolBlockedTitle, why: toolBlockedReason, how: toolBlockedSteps, actions: plainButtons(toolBlockedActions) } : null,
+    blocker: blockedBySetup && s.state.blocker_title ? {
       title: s.state.blocker_title, why: s.state.blocker_reason, how: s.state.blocker_steps, met: s.state.blocker_cleared,
       actions: data.remote ? "" : plainButtons(signInAction || clearLockAction
-        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">${s.state.blocker_kind === "license" ? "Check license" : "Check again"}</button>`) }] : []),
-  ];
-  const requirements = (blocked = []) => requirementsHtml(s.id, data.references, data.required_resources, { readOnly: Boolean(data.remote || s.archived), blocked, otherWay: data.other_way });
-  const leftToResolve = blockedRows.filter((b) => !b.met).length + (s.state.holding || []).length;
-  // One card for everything in the job's way. Something to set up isn't a failure, so it is never red.
-  const blockedHero = () => hero({
-    tone: "attention", icon: activityView.renderHero("blocked"), title: "Job blocked",
-    why: [`Resolve ${leftToResolve === 1 ? "this" : `${leftToResolve} requirements`} to continue.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
-    body: `${requirements(blockedRows)}${renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
-    actions: toolBlocked ? "" : heroAction,
-    meta: movedHereHtml(job),
-    foot: computersHtml(data.computers, { title: "Computers and technical details", more: [job.last_error, s.state.blocker].filter(Boolean).map((t) => `<p class="muted">${esc(t)}</p>`).join("") }),
-  });
+        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">${s.state.blocker_kind === "license" ? "Check license" : "Check again"}</button>`) } : null,
+  };
+  // One card for everything in the job's way. Something to set up isn't a failure, so it is never red. The count is of the rows drawn.
+  const blockedHero = () => {
+    const left = prerequisitesLeft(data, setupRows);
+    const later = (data.required_resources || []).filter((r) => openResource(r) && !left.some((p) => p.id === r.id));
+    const list = (required, more) => requirementsHtml(s.id, data.references, required, { readOnly: Boolean(data.remote || s.archived), otherWay: data.other_way, ...more });
+    const needed = (data.required_resources || []).filter((r) => !later.includes(r));
+    return hero({
+      tone: "attention", icon: activityView.renderHero("blocked"), title: "Job blocked",
+      why: [`${plural(left.length, "prerequisite")} remaining.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
+      body: `${list(needed, { waiting: left, blocked: [...left.filter((p) => !needed.some((r) => r.id === p.id)).map((p) => setupRows[p.id] || { title: p.name }), ...Object.values(setupRows).filter((row) => row?.met)] })}${
+        renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
+      actions: toolBlocked ? "" : heroAction,
+      meta: movedHereHtml(job),
+      foot: `${later.length ? `<details class="fold"><summary>Needed by some tasks only (${later.length})</summary>${list(later, { id: "" })}</details>` : ""}${
+        computersHtml(data.computers, { title: "Computers and technical details", more: [job.last_error, s.state.blocker].filter(Boolean).map((t) => `<p class="muted">${esc(t)}</p>`).join("") })}`,
+    });
+  };
   const needsTitle = s.state?.resources?.title && ["review-needed", "completed"].includes(s.status) ? `<p class="status-text">${esc(s.state.resources.title)}</p>` : "";
   const interruptedHero = () => {
     const nextButton = (kind, label) => `<button type="button" class="btn small${kind}" ${act(next.action, { job: id, ...(next.params || {}) })}>${esc(next.label || label)}</button>`;
@@ -18086,14 +18094,21 @@ function blockerRowHtml(b) {
       ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
 }
 
+// What still has to be there before the job can go on: the server's list (job_prerequisites), each with a row. A computer on an older version
+// doesn't send one; then it is what the page has rows for.
+function prerequisitesLeft(data, setupRows) {
+  return data.prerequisites || [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title })),
+    ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, name: r.name }))];
+}
+
 // Everything the job needs that isn't there, in its status card: one row each with its own way to get it, in no order of importance.
-// `blocked`: what stopped it (blockerRowHtml). `required` is required_resources.for_page. Those that are there show only while others aren't.
-function requirementsHtml(jobId, refs, required, { readOnly = false, blocked = [], otherWay = null } = {}) {
-  const open = (required || []).filter(openResource);
+// `blocked`: what stopped it (blockerRowHtml). `waiting`: what is counted as missing, so it has a row whatever is known of it. `required` is required_resources.for_page. Those that are there show only while others aren't.
+function requirementsHtml(jobId, refs, required, { readOnly = false, blocked = [], otherWay = null, waiting = [], id = "needed" } = {}) {
+  const open = (required || []).filter((r) => openResource(r) || (waiting.some((p) => p.id === r.id) && r.state !== "added"));
   if (!open.length && !blocked.length) return "";
   const usable = (r) => (refs || []).some((ref) => ref.kind !== "log" && !r.references.some((x) => x.id === ref.id));
   const done = (icon, r, word) => `<div class="item reference-item" data-requirement>${requirementIcon(icon)}<div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta">${word}</div></div></div>`;
-  return `<div class="list requirements" id="needed" tabindex="-1">${blocked.map(blockerRowHtml).join("")}${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r), otherWay)).join("")}${
+  return `<div class="list requirements"${id ? ` id="${id}"` : ""} tabindex="-1">${blocked.map(blockerRowHtml).join("")}${open.map((r) => missingResourceHtml(jobId, r, readOnly, usable(r), otherWay)).join("")}${
     (required || []).filter((r) => r.state === "added").map((r) => done("added", r, "Added, not checked yet")).join("")}${
     (required || []).filter((r) => RESOURCE_MET[r.state]).map((r) => done("met", r, `${RESOURCE_MET[r.state]}${r.state === "ready" && !r.confirmed ? " (not confirmed yet)" : ""}`)).join("")}</div>`;
 }
@@ -22369,10 +22384,22 @@ async function tick() {
   } catch { /* keep showing the last good render */ }
 }
 
-window.addEventListener("hashchange", route);
+const pageVersion = PageVersion.create({
+  fetchVersion: async () => { const res = await fetch("version.txt", { cache: "no-store" }); return res.ok ? (await res.text()).trim() : ""; },
+  busy: () => PageVersion.unsaved(document) || [...steerDrafts.values()].some((note) => note.trim()),
+  reload: () => location.reload(),
+  last: { get: () => { try { return Number(sessionStorage.getItem("orchestrator_reloaded_at")) || 0; } catch { return Date.now(); } },
+    set: (at) => { try { sessionStorage.setItem("orchestrator_reloaded_at", String(at)); } catch { /* get() then never allows one */ } } },
+});
+for (const kind of ["pointerdown", "keydown", "scroll"]) document.addEventListener(kind, pageVersion.touched, { capture: true, passive: true });
+const checkPageVersion = () => void pageVersion.check({ hidden: document.hidden });
+checkPageVersion();
+setInterval(checkPageVersion, 60e3);
+window.addEventListener("hashchange", () => { if (!pageVersion.leaving()) route(); });
 trackFirstUseAndSession();
 document.addEventListener("visibilitychange", () => {
   document.documentElement.toggleAttribute("data-activity-hidden", document.hidden);
+  checkPageVersion();
   if (document.hidden) return;
   setupFetched = 0;
   tick().catch(() => {}); // retry on the next poll if the connection is unavailable

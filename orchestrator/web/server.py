@@ -1499,8 +1499,10 @@ def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | 
         return {**state, "next": None, "holding": [n["id"] for n in held]} if held else state
     if cleared and not held:
         return state
-    count = len(held) + (0 if cleared else 1)
-    state = {**state, "tone": "attention", "requirements": count, "holding": [n["id"] for n in held], "saved": _has_saved_progress(job)}
+    stopped = str((job.get("blocker") or {}).get("title") or "Blocked").removesuffix(" required")
+    missing = ([] if cleared else [{"id": "blocker", "name": stopped}]) + [{"id": n["id"], "name": n["name"].rstrip(". ")} for n in held]
+    count = len(missing)
+    state = {**state, "tone": "attention", "prerequisites": missing, "requirements": count, "holding": [n["id"] for n in held], "saved": _has_saved_progress(job)}
     if kind == "license":
         others = machine_fit.computers(job, root)
         from orchestrator import build_tools
@@ -1510,9 +1512,34 @@ def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | 
             state["next"] = None
     state.update(blocker_title=(job.get("blocker") or {}).get("title"), blocker_reason=state["reason"], blocker_steps=state.get("steps") or [], blocker_cleared=cleared)
     if held:  # more than what stopped it: said and solved one by one on the job's page
-        state.update(next=None, resources=None, steps=[], whole_reason=True, label=f"{count} requirements needed" if count > 1 else f"{held[0]['name'].rstrip('. ')} needed",
-                     reason=f"Resolve {count} requirements to continue." if count > 1 else "Nothing more is done until it's there.")
+        state.update(next=None, resources=None, steps=[], whole_reason=True, label="Prerequisites needed" if count > 1 else f"{missing[0]['name']} needed",  # how many: the job's page, where each is listed
+                     reason=f"It can't go on without: {', '.join(m['name'] for m in missing)}." if count > 1 else "Nothing more is done until it's there.")
     return state
+
+
+def job_prerequisites(job: dict[str, Any], root: Path, state: dict[str, Any], environment: dict[str, Any], tools: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Everything that has to be there before a blocked job can go on, each once: {id, name}. The one list the job's card counts and draws
+    (prerequisitesLeft in app.js). Beside the state's own (what stopped it, what the job needs) it has the programs this computer lacks,
+    as one "environment" entry, which then speaks for a blocker or a listed resource that is one of them."""
+    from orchestrator import blockers
+    listed = list(state.get("prerequisites") or [])
+    if (job.get("status") in ("completed", "archived") or job.get("moved_to") or state.get("elsewhere") or state.get("blocker_kind") == "disk_full"
+            or not (environment.get("ready") is False or tools)):
+        return listed
+    listed = listed or [{"id": n["id"], "name": n["name"].rstrip(". ")} for n in resource_recovery.holding(job, root)]  # nothing had stopped it yet
+    lacking = _missing_programs(environment, tools)
+    same = {n["id"] for n in required_resources.everything(job) if blockers.is_same(lacking, n)}
+    if state.get("blocker_kind") == "tool":
+        same.add("blocker")
+    names = [str(t.get("name")) for t in [*tools, *(environment.get("auto_steps") or []), *(environment.get("manual_items") or [])] if t.get("name")]
+    return [{"id": "environment", "name": environment.get("title") or ", ".join(dict.fromkeys(names)) or "Dependencies on this computer"},
+            *(p for p in listed if p["id"] not in same)]
+
+
+def _missing_programs(environment: dict[str, Any], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    """The programs this computer lacks, in the form blockers.is_same compares a listed resource with."""
+    found = [*tools, *(environment.get("auto_steps") or []), *(environment.get("manual_items") or [])]
+    return {"kind": "tool", "missing_tools": [{"binary": name} for t in found for name in {t.get("binary"), t.get("id")} if name]}
 
 
 # A stop that says nothing about what to do next beyond carrying on, so what is missing decides whether that can help.
@@ -4707,9 +4734,21 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
     summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
     from orchestrator import blockers
     # what stopped the job has its own row on its status card, so it isn't listed a second time
-    stopped_it = {n["id"] for n in required_resources.everything(job) if summary["state"].get("requirements") and blockers.is_same(job.get("blocker"), n)}
+    environment = (
+        environment_setup_for(root)
+        if str(job.get("status") or "") not in {"completed", "archived"}
+        and not assigned_ssh_machine(root, job)
+        and job.get("type") not in {"design", "feature-design", "bug-investigate"}
+        else {"ready": True, "auto_steps": [], "manual_items": []}
+    )
+    tools = missing_tools_for_job(root, job)
+    needed = job_prerequisites(job, root, summary["state"], environment, tools)
+    programs = _missing_programs(environment, tools) if any(p["id"] == "environment" for p in needed) else None
+    stopped_it = {n["id"] for n in required_resources.everything(job)
+                  if (summary["state"].get("requirements") and blockers.is_same(job.get("blocker"), n)) or (programs and blockers.is_same(programs, n))}
     return {
         "summary": summary,
+        "prerequisites": needed,
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,
@@ -4751,14 +4790,8 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
         "parts_scope": living_spec.scope_message(job.get("spec")) if not job.get("parent_job_id") or job.get("status") != "backlog" else "",
         "pipeline": pipeline,
         "blockers": job_blockers(root, job),
-        "missing_tools": missing_tools_for_job(root, job),
-        "environment_setup": (
-            environment_setup_for(root)
-            if str(job.get("status") or "") not in {"completed", "archived"}
-            and not assigned_ssh_machine(root, job)
-            and job.get("type") not in {"design", "feature-design", "bug-investigate"}
-            else {"ready": True, "auto_steps": [], "manual_items": []}
-        ),
+        "missing_tools": tools,
+        "environment_setup": environment,
         "remote_machine": assigned_ssh_machine(root, job) or "",
         "startup_recheck": True,
         "overlaps": job_overlap.file_overlaps(path.stem, job, all_jobs) + elsewhere_overlaps(root, path.stem, job),
@@ -10846,6 +10879,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 "Location": "/",
                 "Set-Cookie": f"{COOKIE_NAME}={self.server.token}; HttpOnly; SameSite=Strict; Path=/",
             })
+            return
+        if path == "/version.txt":  # an open page loads itself again when this changes (page-version.js): the version this server started with
+            self._send(HTTPStatus.OK, str(getattr(self.server, "_boot_commit", "") or "").encode(), "text/plain; charset=utf-8")
             return
         rel = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
         target = safe_resolve(STATIC_DIR / rel)

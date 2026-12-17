@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Callable
 
 STATIC_DIR = "orchestrator/web/static"
+VERSION_FILE = "version.txt"
 BASELINE_FILE = "tests/known_failures.txt"
 DEPLOY_COMMAND = ["firebase", "deploy", "--only", "hosting", "--non-interactive"]
 CORE_MODULES = [

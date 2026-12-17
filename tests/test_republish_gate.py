@@ -118,7 +118,7 @@ class Throwaway:
         self.bin.mkdir()
         self.calls = Path(self.dir.name) / "firebase.calls"
         firebase = self.bin / "firebase"
-        firebase.write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\nexit ${{FAKE_FIREBASE_EXIT:-0}}\n')
+        firebase.write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\ncat "{self.root / gate.STATIC_DIR / gate.VERSION_FILE}" >> "{self.calls}.version"\nexit ${{FAKE_FIREBASE_EXIT:-0}}\n')
         firebase.chmod(0o755)
 
     def run(self, *argv, fetch=None, env=None):
@@ -232,6 +232,8 @@ class RepublishScriptTests(unittest.TestCase):
             self.assertEqual(repo.deployed, ["deploy --only hosting --non-interactive --project demo-project"])
             self.assertIn("Deployed to https://demo-project.web.app", text)
             self.assertTrue(list((repo.root / ".orchestrator/output/republish").glob("*.log")))  # the full output is kept
+            self.assertTrue(Path(f"{repo.calls}.version").read_text().strip())  # sent with the files, so open pages know they are out of date
+            self.assertFalse((repo.root / gate.STATIC_DIR / gate.VERSION_FILE).exists())
 
     def test_missing_or_invalid_project_never_falls_back_to_the_active_project(self):
         with Throwaway() as repo:
