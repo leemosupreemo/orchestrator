@@ -249,6 +249,41 @@ class WiringTests(unittest.TestCase):
         with mock.patch.object(blockers.disk_space, "status", return_value=report):
             self.assertEqual(blockers.steps({"kind": "disk_full"}, Path(".")), ["15 GB space needed. 13.3 GB space available."])
 
+    def test_job_prerequisites_deduplicates_license_and_preserves_unrelated_env_deps(self):
+        from orchestrator.web import server as ui
+        job = {"job_id": "j1", "status": "human-needed", "blocker": {"kind": "license", "key": "unity", "title": "Unity license required"}}
+        state = {"prerequisites": [{"id": "blocker", "name": "Unity license"}]}
+
+        # 1. Duplicate license in environment -> merged into one entry ("blocker")
+        env_only_lic = {"ready": False, "title": "Unity license", "manual_items": [{"id": "unity-license", "name": "Unity license"}], "auto_steps": []}
+        merged = ui.job_prerequisites(job, Path("/tmp"), state, env_only_lic, [])
+        self.assertEqual([p["id"] for p in merged], ["blocker"])
+
+        # 2. Unrelated missing environment dependency (cmake) alongside license -> both preserved without duplicating license
+        env_with_cmake = {"ready": False, "title": "Unity license, cmake",
+                          "manual_items": [{"id": "unity-license", "name": "Unity license"}],
+                          "auto_steps": [{"id": "cmake", "name": "cmake", "binary": "cmake"}]}
+        both = ui.job_prerequisites(job, Path("/tmp"), state, env_with_cmake, [])
+        self.assertEqual([(p["id"], p["name"]) for p in both], [("environment", "cmake"), ("blocker", "Unity license")])
+
+    def test_license_reason_only_claims_no_computer_has_license_when_all_failed_for_license(self):
+        from orchestrator.web import server as ui
+        from orchestrator import machine_fit, build_tools
+        job = {"job_id": "j1", "status": "human-needed", "blocker": {"kind": "license", "key": "unity", "title": "Unity license required"}}
+        with mock.patch.object(machine_fit, "computers", return_value=[
+            {"name": "Local", "can": False, "why": "Doesn't have a Unity license"},
+            {"name": "Mini", "can": False, "why": "Offline"},
+        ]), mock.patch.object(build_tools, "unity_license_here", return_value=False):
+            st = ui.job_state(job, Path("/tmp"))
+            self.assertNotIn("No eligible computer has a valid license", st["reason"])
+
+        with mock.patch.object(machine_fit, "computers", return_value=[
+            {"name": "Local", "can": False, "why": "Doesn't have a Unity license"},
+            {"name": "Mini", "can": False, "why": "Doesn't have a Unity license"},
+        ]), mock.patch.object(build_tools, "unity_license_here", return_value=False):
+            st = ui.job_state(job, Path("/tmp"))
+            self.assertEqual(st["reason"], "No eligible computer has a valid license.")
+
 
 if __name__ == "__main__":
     unittest.main()

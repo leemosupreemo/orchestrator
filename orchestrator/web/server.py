@@ -1506,7 +1506,7 @@ def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | 
     if kind == "license":
         others = machine_fit.computers(job, root)
         from orchestrator import build_tools
-        if len(others) > 1 and not any(c["can"] for c in others):
+        if len(others) > 1 and not any(c["can"] for c in others) and all("license" in str(c.get("why") or "").lower() for c in others):
             state["reason"] = "No eligible computer has a valid license."
         if build_tools.unity_license_here() is False:  # a build would only be refused again
             state["next"] = None
@@ -1517,22 +1517,41 @@ def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | 
     return state
 
 
+def _env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
+    """Delegate to the authoritative dependency identity helper."""
+    from orchestrator import dependencies
+    return dependencies.env_item_identity(item)
+
+
+def _blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
+    """Delegate to the authoritative blocker identity helper."""
+    from orchestrator import dependencies
+    return dependencies.blocker_identities(blocker)
+
+
 def job_prerequisites(job: dict[str, Any], root: Path, state: dict[str, Any], environment: dict[str, Any], tools: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Everything that has to be there before a blocked job can go on, each once: {id, name}. The one list the job's card counts and draws
-    (prerequisitesLeft in app.js). Beside the state's own (what stopped it, what the job needs) it has the programs this computer lacks,
-    as one "environment" entry, which then speaks for a blocker or a listed resource that is one of them."""
-    from orchestrator import blockers
+    (prerequisitesLeft in app.js). Deduplicates environment/tool/license/auth items against the job's execution blocker and listed
+    resources by canonical dependency identity so the same underlying requirement is never counted or displayed twice."""
+    from orchestrator import blockers, dependencies
     listed = list(state.get("prerequisites") or [])
     if (job.get("status") in ("completed", "archived") or job.get("moved_to") or state.get("elsewhere") or state.get("blocker_kind") == "disk_full"
             or not (environment.get("ready") is False or tools)):
         return listed
     listed = listed or [{"id": n["id"], "name": n["name"].rstrip(". ")} for n in resource_recovery.holding(job, root)]  # nothing had stopped it yet
+    env_items = [t for t in [*tools, *(environment.get("auto_steps") or []), *(environment.get("manual_items") or [])] if isinstance(t, dict)]
+    blocker_ids = dependencies.blocker_identities(job.get("blocker"))
+    other_env = [t for t in env_items if dependencies.env_item_identity(t) not in blocker_ids]
     lacking = _missing_programs(environment, tools)
     same = {n["id"] for n in required_resources.everything(job) if blockers.is_same(lacking, n)}
-    if state.get("blocker_kind") == "tool":
+    if state.get("blocker_kind") == "tool" and other_env:
         same.add("blocker")
-    names = [str(t.get("name")) for t in [*tools, *(environment.get("auto_steps") or []), *(environment.get("manual_items") or [])] if t.get("name")]
-    return [{"id": "environment", "name": environment.get("title") or ", ".join(dict.fromkeys(names)) or "Dependencies on this computer"},
+    if blocker_ids and not other_env and any(p["id"] == "blocker" for p in listed):
+        # All missing environment items represent the same underlying blocker; keep the richer blocker entry alone.
+        return [p for p in listed if p["id"] not in same]
+    names = [str(t.get("name")) for t in (other_env if blocker_ids else env_items) if t.get("name")]
+    env_title = (environment.get("title") if not blocker_ids or other_env == env_items else "") or ", ".join(dict.fromkeys(names)) or "Dependencies on this computer"
+    return [{"id": "environment", "name": env_title},
             *(p for p in listed if p["id"] not in same)]
 
 
@@ -4733,7 +4752,7 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
     all_jobs = [(p.stem, read_json_file(p)) for p in sorted(jobs_dir(root).glob("*.json"))] if jobs_dir(root).is_dir() else []
     summary = job_summary(path, job, _feature_names(root))
     summary["state"] = _proven_state(summary["state"], job, root, verification=verification)
-    from orchestrator import blockers
+    from orchestrator import blockers, dependencies
     # what stopped the job has its own row on its status card, so it isn't listed a second time
     environment = (
         environment_setup_for(root)
@@ -4744,12 +4763,14 @@ def job_detail(root: Path, job_id: str, *, live_run: dict[str, Any] | None = Non
     )
     tools = missing_tools_for_job(root, job)
     needed = job_prerequisites(job, root, summary["state"], environment, tools)
+    unified_deps = dependencies.collect_dependencies(job, root, environment=environment, tools=tools)
     programs = _missing_programs(environment, tools) if any(p["id"] == "environment" for p in needed) else None
     stopped_it = {n["id"] for n in required_resources.everything(job)
                   if (summary["state"].get("requirements") and blockers.is_same(job.get("blocker"), n)) or (programs and blockers.is_same(programs, n))}
     return {
         "summary": summary,
         "prerequisites": needed,
+        "dependencies": unified_deps,
         "job": job,
         "remote": remote,  # set when this job lives on another computer and this is its last shared copy
         "outputs": outputs,

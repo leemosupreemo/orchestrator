@@ -13,6 +13,7 @@ Nothing here installs, downloads or signs in to anything, or changes a requireme
 from __future__ import annotations
 
 import copy
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,382 @@ from orchestrator.required_resources import ADDABLE, FOUND, words
 
 _SOURCE = ("path", "url", "locations", "type", "name", "description", "note")  # what makes a reference; the rest is one job's own
 CONTINUE_EVERY = 3600  # seconds: a job is carried on by itself at most once an hour
+
+# Canonical dependency states (ordered by precedence when merging evidence)
+MISSING = "missing"
+UNVERIFIED = "unverified"
+RESOLVING = "resolving"
+READY = "ready"
+STATES = (MISSING, UNVERIFIED, RESOLVING, READY)
+_STATE_PRECEDENCE = {MISSING: 0, UNVERIFIED: 1, RESOLVING: 2, READY: 3}
+
+# Canonical dependency scopes
+SCOPE_COMPUTER = "computer"
+SCOPE_PROJECT = "project"
+SCOPE_TASK = "task"
+SCOPE_ACCOUNT = "account"
+SCOPES = (SCOPE_COMPUTER, SCOPE_PROJECT, SCOPE_TASK, SCOPE_ACCOUNT)
+
+_CANONICAL_KIND = {
+    "sign_in": "auth",
+    "oauth": "auth",
+    "credential": "auth",
+    "machine": "computer",
+    "external_prerequisite": "external",
+}
+
+_COMPUTER_KINDS = frozenset({"tool", "license", "disk_full", "simulator", "hardware", "service"})
+_ACCOUNT_KINDS = frozenset({"auth", "usage_limit", "capability"})
+_PROJECT_KINDS = frozenset({"file", "folder", "git_lock", "write_access", "job_work", "access", "evidence", "external"})
+
+
+def canonical_id(kind: str, key: str) -> str:
+    """Return canonical `<kind>:<key>` dependency identity."""
+    k = _CANONICAL_KIND.get(str(kind or "").strip().lower(), str(kind or "external").strip().lower() or "external")
+    v = str(key or "").strip() or "unknown"
+    return f"{k}:{v}"
+
+
+def normalize_scope(scope: str | None, kind: str = "") -> str:
+    """Normalize scope names (`machine` -> `computer`, etc.) with sensible kind-based defaults."""
+    raw = str(scope or "").strip().lower()
+    if raw in ("machine", "computer", "local"):
+        return SCOPE_COMPUTER
+    if raw in ("project", "repo", "repository", "job"):
+        return SCOPE_PROJECT
+    if raw == "task":
+        return SCOPE_TASK
+    if raw in ("account", "user", "provider"):
+        return SCOPE_ACCOUNT
+    norm_kind = _CANONICAL_KIND.get(str(kind or "").strip().lower(), str(kind or "").strip().lower())
+    if norm_kind in _COMPUTER_KINDS:
+        return SCOPE_COMPUTER
+    if norm_kind in _ACCOUNT_KINDS:
+        return SCOPE_ACCOUNT
+    if norm_kind in _PROJECT_KINDS:
+        return SCOPE_PROJECT
+    return SCOPE_PROJECT
+
+
+def _slug(text: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", "-", str(text or "").strip().lower()).strip("-")
+    return cleaned[:48] or "unknown"
+
+
+def env_item_identity(item: dict[str, Any]) -> tuple[str, str]:
+    """Canonical `(kind, key)` identity for an environment, preflight, or tool item."""
+    item_id = str(item.get("id") or "").strip()
+    if item.get("kind"):
+        kind = _CANONICAL_KIND.get(str(item["kind"]).strip().lower(), str(item["kind"]).strip().lower())
+        key = str(item.get("key") or item.get("binary") or item_id or "unknown").strip()
+        return (kind, key)
+    if item_id.endswith("-license"):
+        return ("license", item_id.removesuffix("-license"))
+    if item_id in {"gh", "github", "git-auth", "gh-auth"} or item.get("binary") == "gh":
+        return ("auth", "github")
+    return ("tool", str(item.get("binary") or item_id or "unknown").strip())
+
+
+def blocker_identities(blocker: dict[str, Any] | None) -> set[tuple[str, str]]:
+    """Return canonical `(kind, key)` identities represented by a `job['blocker']` dict."""
+    if not isinstance(blocker, dict) or not blocker.get("kind"):
+        return set()
+    raw_kind = str(blocker["kind"]).strip().lower()
+    kind = _CANONICAL_KIND.get(raw_kind, raw_kind)
+    if kind == "tool":
+        tools = {("tool", str(t["binary"]).strip())
+                 for t in [*(blocker.get("missing_tools") or []), {"binary": blocker.get("key")}]
+                 if isinstance(t, dict) and t.get("binary")}
+        if tools:
+            return tools
+    key = str(blocker.get("key") or blocker.get("provider") or blocker.get("name") or "").strip()
+    return {(kind, key or "unknown")}
+
+
+def resource_identity(entry: dict[str, Any]) -> tuple[str, str]:
+    """Canonical `(kind, key)` identity for a `required_resources` entry."""
+    check = str(entry.get("check") or "").strip()
+    if check == required_resources.UNITY_LICENSE:
+        return ("license", "unity")
+    if check.startswith("command:"):
+        return ("tool", check.split(":", 1)[1].strip() or "unknown")
+    kind = _CANONICAL_KIND.get(str(entry.get("kind") or "external").strip().lower(),
+                               str(entry.get("kind") or "external").strip().lower())
+    key = str(entry.get("key") or entry.get("id") or _slug(str(entry.get("name") or ""))).strip()
+    return (kind, key or "unknown")
+
+
+def _record(
+    *,
+    kind: str,
+    key: str,
+    name: str,
+    scope: str,
+    status: str,
+    detected_by: list[str],
+    reason: str = "",
+    action: str = "",
+    action_label: str = "",
+    params: dict[str, Any] | None = None,
+    automatic_resolution: bool = False,
+    recheck: str = "",
+    steps: list[str] | None = None,
+    blocker_kind: str = "",
+    resource_id: str = "",
+    finding_id: str = "",
+    requirement_ids: list[str] | None = None,
+    affected_tasks: list[str] | None = None,
+) -> dict[str, Any]:
+    norm_kind = _CANONICAL_KIND.get(str(kind or "external").strip().lower(), str(kind or "external").strip().lower())
+    norm_key = str(key or "unknown").strip() or "unknown"
+    norm_status = status if status in _STATE_PRECEDENCE else MISSING
+    return {
+        "id": canonical_id(norm_kind, norm_key),
+        "kind": norm_kind,
+        "key": norm_key,
+        "name": str(name or norm_key).strip(),
+        "scope": normalize_scope(scope, norm_kind),
+        "status": norm_status,
+        "detected_by": list(dict.fromkeys(str(s) for s in detected_by if s)),
+        "reason": str(reason or "").strip(),
+        "action": str(action or "").strip(),
+        "action_label": str(action_label or "").strip(),
+        "params": dict(params or {}),
+        "automatic_resolution": bool(automatic_resolution),
+        "recheck": str(recheck or "").strip(),
+        "steps": [str(s) for s in (steps or []) if str(s).strip()],
+        "blocker_kind": str(blocker_kind or "").strip(),
+        "resource_id": str(resource_id or "").strip(),
+        "finding_id": str(finding_id or "").strip(),
+        "requirement_ids": list(dict.fromkeys(str(r) for r in (requirement_ids or []) if str(r).strip())),
+        "affected_tasks": list(dict.fromkeys(str(t) for t in (affected_tasks or []) if str(t).strip())),
+    }
+
+
+def from_blocker(blocker: dict[str, Any], root: Path | None = None, job: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Normalize a `job['blocker']` dict into one or more canonical dependency records."""
+    if not isinstance(blocker, dict) or not blocker.get("kind"):
+        return []
+    from orchestrator import blockers
+    raw_kind = str(blocker["kind"]).strip().lower()
+    scope = normalize_scope(blocker.get("scope"), raw_kind)
+    cleared = blockers.is_cleared(blocker, root, job=job) if root is not None else None
+    if cleared is True:
+        status = READY
+    elif cleared is False:
+        status = MISSING
+    elif blocker.get("auto_resumed_at"):
+        status = RESOLVING
+    elif raw_kind == "license":
+        status = UNVERIFIED
+    else:
+        status = MISSING
+
+    title = str(blocker.get("title") or raw_kind).strip()
+    detail = str(blocker.get("detail") or "").strip()
+    step_list = blockers.steps(blocker, root) if root is not None else []
+
+    if raw_kind == "tool":
+        listed = [t for t in (blocker.get("missing_tools") or []) if isinstance(t, dict) and (t.get("binary") or t.get("id"))]
+        if listed:
+            records = []
+            for t in listed:
+                binary = str(t.get("binary") or t.get("id") or "").strip()
+                t_name = str(t.get("name") or binary).strip()
+                records.append(_record(
+                    kind="tool",
+                    key=binary,
+                    name=t_name,
+                    scope=scope,
+                    status=status,
+                    detected_by=["execution"],
+                    reason=detail or f"{t_name} isn't installed on this computer.",
+                    action="install_tool" if t.get("installable") else "check_again",
+                    action_label=f"Install {t_name}" if t.get("installable") else "Check again",
+                    params={"binary": binary},
+                    automatic_resolution=bool(t.get("installable")),
+                    recheck=f"tool:{binary}",
+                    steps=step_list,
+                    blocker_kind=raw_kind,
+                ))
+            return records
+
+    norm_kind = _CANONICAL_KIND.get(raw_kind, raw_kind)
+    key = str(blocker.get("key") or blocker.get("provider") or _slug(title)).strip()
+    recheck = f"{norm_kind}:{key}" if norm_kind in ("license", "tool", "auth", "git_lock", "disk_full", "write_access") else ""
+    action = "check_license" if norm_kind == "license" else ("clear_lock" if norm_kind == "git_lock" else "check_again")
+    action_label = "Check license" if norm_kind == "license" else ("Clear lock" if norm_kind == "git_lock" else "Try again")
+    return [_record(
+        kind=norm_kind,
+        key=key,
+        name=title,
+        scope=scope,
+        status=status,
+        detected_by=["execution"],
+        reason=detail,
+        action=action,
+        action_label=action_label,
+        automatic_resolution=norm_kind in ("usage_limit",),
+        recheck=recheck,
+        steps=step_list,
+        blocker_kind=raw_kind,
+    )]
+
+
+def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
+    """Normalize a `required_resources` entry into a canonical dependency record."""
+    kind, key = resource_identity(entry)
+    verdict = required_resources.verdict(job, entry) or {}
+    here = required_resources.here_now(entry)
+    if entry.get("settled") or verdict.get("state") == FOUND or here == FOUND:
+        status = READY
+    elif required_resources.suppliers(job, entry) and not verdict:
+        status = RESOLVING
+    elif verdict.get("state") == required_resources.UNCLEAR or here == required_resources.UNCLEAR:
+        status = UNVERIFIED
+    else:
+        status = MISSING
+
+    found_by = entry.get("found_by")
+    detected_by = [str(x) for x in (found_by if isinstance(found_by, list) else [found_by]) if x] or ["plan"]
+    if entry.get("stopped_work") and "execution" not in detected_by:
+        detected_by.append("execution")
+
+    can_add = kind in ADDABLE
+    action = "locate_files" if can_add else ("check_license" if kind == "license" else "check_again")
+    action_label = "Locate files" if can_add else ("Check license" if kind == "license" else "Check again")
+    return _record(
+        kind=kind,
+        key=key,
+        name=str(entry.get("name") or key).rstrip(". "),
+        scope=normalize_scope(entry.get("scope"), kind),
+        status=status,
+        detected_by=detected_by,
+        reason=str(entry.get("why") or "").strip(),
+        action=action,
+        action_label=action_label,
+        params={"resource_id": str(entry.get("id") or "")},
+        recheck=str(entry.get("check") or ""),
+        resource_id=str(entry.get("id") or ""),
+        requirement_ids=list(entry.get("requirement_ids") or []),
+    )
+
+
+def from_env_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a preflight / environment item into a canonical dependency record."""
+    kind, key = env_item_identity(item)
+    raw_status = str(item.get("status") or "fail").strip().lower()
+    if raw_status == "ok":
+        status = READY
+    elif raw_status in ("warn", "unknown", "unverified"):
+        status = UNVERIFIED
+    elif raw_status == "checking":
+        status = RESOLVING
+    else:
+        status = MISSING
+    name = str(item.get("name") or item.get("title") or key).strip()
+    return _record(
+        kind=kind,
+        key=key,
+        name=name,
+        scope=SCOPE_COMPUTER,
+        status=status,
+        detected_by=["preflight"],
+        reason=str(item.get("detail") or "").strip(),
+        action="install_tool" if item.get("installable") else ("check_license" if kind == "license" else "check_again"),
+        action_label=f"Install {name}" if item.get("installable") else ("Check license" if kind == "license" else "Check again"),
+        params={"id": str(item.get("id") or ""), "binary": str(item.get("binary") or "")},
+        automatic_resolution=bool(item.get("installable")),
+        recheck=f"{kind}:{key}",
+        steps=[str(item["fix"])] if item.get("fix") else [],
+    )
+
+
+def from_external_finding(finding: dict[str, Any], root: Path | None = None, job: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Normalize an `unresolved_external_prerequisites` finding, falling back to `external:<key>` when unknown."""
+    auto_blocker = finding.get("auto_blocker")
+    if isinstance(auto_blocker, dict):
+        records = from_blocker(auto_blocker, root=root, job=job)
+        if records:
+            rec = records[0]
+            rec["detected_by"] = list(dict.fromkeys([*rec["detected_by"], "verification"]))
+            rec["finding_id"] = str(finding.get("id") or "")
+            rec["requirement_ids"] = list(dict.fromkeys([*rec["requirement_ids"], *(finding.get("requirement_ids") or [])]))
+            return rec
+    fid = str(finding.get("id") or "").strip()
+    summary = str(finding.get("summary") or "External prerequisite").strip()
+    key = _slug(fid or summary)
+    return _record(
+        kind="external",
+        key=key,
+        name=summary,
+        scope=SCOPE_PROJECT,
+        status=UNVERIFIED if finding.get("needs_confirmation") else MISSING,
+        detected_by=["verification"],
+        reason=summary,
+        action="confirm_prerequisite",
+        action_label="Confirm prerequisite" if finding.get("needs_confirmation") else "Check again",
+        params={"id": fid or key},
+        steps=list(finding.get("steps") or []),
+        finding_id=fid or key,
+        requirement_ids=list(finding.get("requirement_ids") or []),
+    )
+
+
+def _merge_record(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Merge two dependency records sharing `(id, scope)`."""
+    merged = dict(existing)
+    if _STATE_PRECEDENCE.get(incoming["status"], 99) < _STATE_PRECEDENCE.get(existing["status"], 99):
+        merged["status"] = incoming["status"]
+    merged["detected_by"] = list(dict.fromkeys([*existing["detected_by"], *incoming["detected_by"]]))
+    merged["requirement_ids"] = list(dict.fromkeys([*existing["requirement_ids"], *incoming["requirement_ids"]]))
+    merged["affected_tasks"] = list(dict.fromkeys([*existing["affected_tasks"], *incoming["affected_tasks"]]))
+    merged["steps"] = list(dict.fromkeys([*existing["steps"], *incoming["steps"]]))
+    for field in ("reason", "action", "action_label", "recheck", "blocker_kind", "resource_id", "finding_id"):
+        if not merged.get(field) and incoming.get(field):
+            merged[field] = incoming[field]
+    if not merged.get("params") and incoming.get("params"):
+        merged["params"] = dict(incoming["params"])
+    merged["automatic_resolution"] = bool(existing.get("automatic_resolution") or incoming.get("automatic_resolution"))
+    return merged
+
+
+def collect_dependencies(
+    job: dict[str, Any],
+    root: Path | None = None,
+    *,
+    environment: dict[str, Any] | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    include_ready: bool = False,
+) -> list[dict[str, Any]]:
+    """Aggregate, normalize, and deduplicate dependencies from blockers, required_resources, verification, and preflight."""
+    from orchestrator import blockers
+
+    records: list[dict[str, Any]] = []
+    if isinstance(job.get("blocker"), dict):
+        records.extend(from_blocker(job["blocker"], root=root, job=job))
+    for entry in required_resources.recorded(job):
+        records.append(from_required_resource(entry, job, root=root))
+    for finding in blockers.unresolved_external_prerequisites(job, root):
+        records.append(from_external_finding(finding, root=root, job=job))
+    env = environment or {}
+    env_items = [t for t in [*(tools or []), *(env.get("auto_steps") or []), *(env.get("manual_items") or [])] if isinstance(t, dict)]
+    for item in env_items:
+        records.append(from_env_item(item))
+
+    deduped: dict[tuple[str, str], dict[str, Any]] = {}
+    for rec in records:
+        dedup_key = (rec["id"], rec["scope"])
+        if dedup_key in deduped:
+            deduped[dedup_key] = _merge_record(deduped[dedup_key], rec)
+        else:
+            deduped[dedup_key] = rec
+
+    result = list(deduped.values())
+    if not include_ready:
+        result = [r for r in result if r["status"] != READY]
+    return result
+
 
 
 def _same_thing(a: str, b: str) -> bool:

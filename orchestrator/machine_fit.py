@@ -371,9 +371,11 @@ def taken_over(job: dict[str, Any]) -> None:
         if isinstance(group, dict):
             group.pop("assigned_machine", None)
     if isinstance(job.get("blocker"), dict):
-        job["last_blocker"] = job.pop("blocker")
-    if (job.get("last_blocker") or {}).get("kind") in MOVABLE:
-        job.pop("last_blocker")
+        if movable(job["blocker"]):
+            job.pop("blocker")
+            job.pop("last_blocker", None)
+        else:
+            job["last_blocker"] = dict(job["blocker"])
 
 
 def standing(job: dict[str, Any], project: Path) -> dict[str, Any] | None:
