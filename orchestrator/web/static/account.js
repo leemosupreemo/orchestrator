@@ -199,12 +199,16 @@
 
   function renderLocalMac(local) {
     const approving = local.pairing === "approving";
+    const otherAccount = Boolean(local.machine_id);
     return `<section class="account-local">
         <h2>${escapeHtml(local.name)}</h2>
-        <p class="muted">Orchestrator installed · ${local.machine_id ? "Connected to another account" : "Not connected"}</p>
+        <p class="muted">Orchestrator installed · ${otherAccount ? "Connected to another account" : "Not connected"}</p>
         ${["declined", "failed"].includes(local.pairing) && local.error ? `<p class="account-message" role="alert">${escapeHtml(local.error)}</p>` : ""}
-        <button type="button" class="btn primary" data-account-action="connect-local" data-why="Waiting for an answer on your Mac"${approving ? " disabled" : ""}>${approving
-          ? "Answer the question on your Mac" : local.machine_id ? "Connect to this account" : "Connect this Mac"}</button>
+        <div class="row gap-8 wrap">
+          <button type="button" class="btn primary" data-account-action="connect-local" data-why="Waiting for an answer on your Mac"${approving ? " disabled" : ""}>${approving
+            ? "Answer the question on your Mac" : otherAccount ? "Request access" : "Connect this Mac"}</button>
+          ${otherAccount ? `<button type="button" class="btn ghost" data-account-action="use-different-computer">Use a different computer</button>` : ""}
+        </div>
       </section>`;
   }
 
@@ -648,11 +652,12 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, localSearching = false, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
     const rows = list.map((m) => machineCard(m, {troubleshoot, now})).join("");
     const here = failedLoad ? null : otherLocal(local, list); // without the list, we can't say whose it is
+    const searchingNotice = !failedLoad && localSearching && !here ? `<p class="muted account-searching" role="status">Looking for Orchestrator…</p>` : "";
     const unmatchedTrouble = troubleshoot && !list.some((m) => troubleshoot.machine?.id === m.id);
     return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
@@ -667,8 +672,8 @@
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
-        : list.length ? `${here ? renderLocalMac(here) : ""}<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
-        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : renderMacSetup(release, {remote: macAppReleased, local: here})}
+        : list.length ? `${searchingNotice}${here ? renderLocalMac(here) : ""}<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
+        <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : `${searchingNotice}${renderMacSetup(release, {remote: macAppReleased, local: here})}`}
     </div></div>`;
   }
 

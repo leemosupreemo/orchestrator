@@ -83,14 +83,20 @@ class LocalPairing:
 
         def approve(email: str) -> bool:
             self._state = "approving"
-            losing = f"\n\n{previous.get('owner_email')} will lose this Mac." if previous else ""
-            return self._ask(f"Connect this Mac to {email}?\n\nThat account can open this Mac's projects, jobs and "
-                             f"logs, and run work on it.{losing}")
+            if previous:
+                return self._ask(
+                    f"Allow access to this computer?\n\n{email} would like to access this Mac's projects, "
+                    f"view jobs and run work on it.\n\n{previous.get('owner_email')} remains connected."
+                )
+            return self._ask(
+                f"Connect this Mac to {email}?\n\nThat account can open this Mac's projects, jobs and "
+                f"logs, and run work on it."
+            )
 
         options: dict[str, Any] = {"out": lambda _: None, "on_code": waiting, "approve": approve, "poll_every": self._poll_every}
         try:
             if previous:
-                account.switch_account(previous, **options)
+                account.authorize_secondary_account(previous, **options)
             else:
                 account.connect(**options)
             self._state = "connected"

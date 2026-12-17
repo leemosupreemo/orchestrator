@@ -144,19 +144,21 @@ def poll_pairing(pairing: dict) -> dict:
     return call("pair/poll", {"code": pairing["code"], "poll_secret": pairing["poll_secret"]})
 
 
-def finish_pairing(pairing: dict, claimed: dict) -> dict:
+def finish_pairing(pairing: dict, claimed: dict, *, save: bool = True) -> dict:
     if claimed.get("status") != "claimed":
         raise AccountError("Pairing hasn't completed.")
     machine = {"machine_id": claimed["machine_id"], "machine_secret": claimed["machine_secret"],
                "owner_email": str(claimed.get("owner_email") or "").lower(), "name": pairing["name"],
                "control_url": control_url(), "paired_at": time.time()}
-    save_machine(machine)
+    if save:
+        save_machine(machine)
     return machine
 
 
 def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep,
             poll_every: float = 3.0, open_url: Callable[[str], Any] | None = None,
-            on_code: Callable[[str], Any] | None = None, approve: Callable[[str], bool] | None = None) -> dict[str, Any]:
+            on_code: Callable[[str], Any] | None = None, approve: Callable[[str], bool] | None = None,
+            save: bool = True) -> dict[str, Any]:
     """Pair this computer with an account: show a code, wait for someone signed in to confirm it, keep the secret.
     `open_url` opens the confirmation page; the printed link and code work without it. `approve`, given the email of
     the account that confirmed, can still refuse it, and then nothing here changes."""
@@ -193,8 +195,95 @@ def connect(name: str | None = None, out: Callable[[str], None] = print, sleep: 
                 except AccountError:
                     pass  # it holds an entry that can't be reached; its owner can remove it
                 raise ConnectionDeclined("The connection wasn't approved on this Mac.")
-            return finish_pairing(started, result)
+            return finish_pairing(started, result, save=save)
     raise AccountError("The pairing code expired. Run `orchestrator connect` again.", 410)
+
+
+def authorized_accounts_path() -> Path:
+    from orchestrator.project_config import user_state_dir
+    return user_state_dir() / "authorized_accounts.json"
+
+
+def load_authorized_accounts() -> list[dict[str, Any]]:
+    path = authorized_accounts_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entries = data.get("accounts") if isinstance(data, dict) else []
+        return [e for e in (entries or []) if isinstance(e, dict) and e.get("email")]
+    except (OSError, ValueError):
+        return []
+
+
+def grant_authorized_account(
+    email: str,
+    *,
+    role: str = "operator",
+    granted_by: str = "",
+    machine: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Record owner-approved secondary account access without disconnecting the primary owner."""
+    from orchestrator import private_files
+    norm = str(email or "").strip().lower()
+    if not norm:
+        raise ValueError("Email is required.")
+    entry: dict[str, Any] = {
+        "email": norm,
+        "role": role if role in ("operator", "viewer") else "operator",
+        "granted_at": time.time(),
+        "granted_by": str(granted_by or "").strip().lower(),
+    }
+    if isinstance(machine, dict) and machine.get("machine_id") and machine.get("machine_secret"):
+        entry["machine_id"] = str(machine["machine_id"])
+        entry["machine_secret"] = str(machine["machine_secret"])
+
+    def _update(current: Any) -> dict[str, Any]:
+        existing = [e for e in ((current or {}).get("accounts") or []) if isinstance(e, dict) and str(e.get("email") or "").lower() != norm]
+        existing.append(entry)
+        return {"accounts": existing}
+
+    private_files.update_json(authorized_accounts_path(), _update)
+    return entry
+
+
+def revoke_authorized_account(email: str) -> bool:
+    """Independently revoke secondary account access and drop its secondary pairing if present."""
+    from orchestrator import private_files
+    norm = str(email or "").strip().lower()
+    removed: list[dict[str, Any]] = []
+
+    def _update(current: Any) -> dict[str, Any]:
+        kept = []
+        for e in ((current or {}).get("accounts") or []):
+            if not isinstance(e, dict):
+                continue
+            if str(e.get("email") or "").lower() == norm:
+                removed.append(e)
+            else:
+                kept.append(e)
+        return {"accounts": kept}
+
+    if not authorized_accounts_path().exists():
+        return False
+    private_files.update_json(authorized_accounts_path(), _update)
+    for item in removed:
+        if item.get("machine_id") and item.get("machine_secret"):
+            try:
+                call("machine/leave", machine=item)
+            except AccountError:
+                pass
+    return bool(removed)
+
+
+def authorize_secondary_account(previous: dict[str, Any], name: str | None = None, **options: Any) -> dict[str, Any]:
+    """Approve and store secondary account access without disconnecting `previous` owner account."""
+    secondary = connect(name or previous.get("name"), save=False, **options)
+    email = str(secondary.get("owner_email") or "").lower()
+    return grant_authorized_account(
+        email,
+        role="operator",
+        granted_by=str(previous.get("owner_email") or ""),
+        machine=secondary,
+    )
 
 
 def switch_account(previous: dict[str, Any], name: str | None = None, **options: Any) -> tuple[dict[str, Any], bool]:

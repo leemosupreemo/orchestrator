@@ -1083,6 +1083,8 @@ def allowed_auth_sources(root: Path) -> dict[str, str]:
         add(e, "project")
     for e in read_settings(root).get("allowed_emails", []):
         add(e, "settings")
+    for entry in account.load_authorized_accounts():
+        add(entry.get("email"), "authorized_operator")
     return found
 
 
@@ -8248,8 +8250,11 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
         if op == "add":
             emails.append(address)
         elif address not in {str(e).lower() for e in settings.get("allowed_emails", [])}:
-            raise UIError("Only emails added here can be removed here. Others come from git, the environment or project.json.")
+            if not account.revoke_authorized_account(address):
+                raise UIError("Only emails added here can be removed here. Others come from git, the environment or project.json.")
         settings["allowed_emails"] = emails
+        if op == "remove":
+            account.revoke_authorized_account(address)
     elif part == "setup-seen":
         settings["setup_seen"] = True
     elif part == "archived-restore":
@@ -10753,10 +10758,16 @@ class UIHandler(BaseHTTPRequestHandler):
             machine = account.load_machine()
             if machine is None:
                 raise UIError("This computer isn't connected to an account. Run `orchestrator connect` on it.", HTTPStatus.CONFLICT)
-            try:
-                claims = account.verify_ticket(ticket, machine)
-            except account.AccountError as exc:
-                raise UIError(str(exc), HTTPStatus.UNAUTHORIZED)
+            claims = None
+            last_exc: Exception | None = None
+            for candidate in [machine, *[a for a in account.load_authorized_accounts() if a.get("machine_id") and a.get("machine_secret")]]:
+                try:
+                    claims = account.verify_ticket(ticket, candidate)
+                    break
+                except account.AccountError as exc:
+                    last_exc = exc
+            if claims is None:
+                raise UIError(str(last_exc or "Invalid sign-in ticket."), HTTPStatus.UNAUTHORIZED)
             email = str(claims["email"]).lower()
             self._attempted = email
             if not self.server.use_ticket_nonce(claims["nonce"], float(claims["exp"])):
@@ -12939,8 +12950,9 @@ class UIHandler(BaseHTTPRequestHandler):
             result = config_update(root, "allowed-email", body)
             self.server.forget_allowed_emails()
             if body.get("op") == "remove":
+                account.revoke_authorized_account(str(body.get("email") or ""))
                 self.server.sign_ins.revoke_email(str(body.get("email") or ""))
-            self._audit("email_allowed" if body.get("op") == "add" else "email_removed", email=str(body.get("email") or "").lower())
+            self._audit("access_granted" if body.get("op") == "add" else "access_revoked", email=str(body.get("email") or "").lower())
             self._json(result)
         elif method == "GET" and parts == ["config", "doc"]:
             wanted = (query.get("id") or [""])[0]

@@ -1,4 +1,31 @@
+@font-face {
+  font-family: "Mona Sans";
+  src: url("fonts/mona-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Hubot Sans";
+  src: url("fonts/hubot-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("fonts/geist-mono-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
+  --sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --brand-font: "Hubot Sans", var(--sans);
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --bg: #f6f7f9;
   --bg-glow-1: rgba(255, 0, 127, 0.04);
   --bg-glow-2: rgba(0, 180, 220, 0.04);
@@ -42,18 +69,23 @@
   --space-7: 32px;
   --space-8: 40px;
   /* Type roles: every piece of text uses one of these sizes and weights (docs/web-ui-conventions.md). */
-  --type-display: 24px;   /* sign-in and empty-state heroes */
-  --type-page: 18px;      /* the page title */
-  --type-title: calc(var(--type-page) * 1.1);   /* the title in the top bar: 10% over --type-page (the line under it is not) */
-  --type-home: calc(var(--type-title) * 1.1);   /* Home's title, the project's name: 10% over the other top bar titles */
-  --type-section: 16px;   /* card titles */
-  --type-body: 14px;      /* running text, field labels (medium), subsection titles (bold) */
-  --type-secondary: 12px; /* page subtitle, row meta, hints, explanations, timestamps */
+  --type-display: 26px;   /* sign-in and empty-state heroes */
+  --type-page: 26px;      /* the page title */
+  --type-title: 26px;     /* the title in the top bar */
+  --type-home: 26px;      /* Home's title */
+  --type-section: 18px;   /* section headings */
+  --type-card: 16px;      /* card titles */
+  --type-body: 14px;      /* running text, field labels */
+  --type-secondary: 13px; /* page subtitle, row meta, hints, explanations, timestamps */
+  --type-code: 13px;      /* logs, code and run IDs */
   --type-tag: 11px;       /* small upper-case labels */
   --weight-regular: 400;
+  --weight-meta: 450;
+  --weight-nav: 500;
   --weight-medium: 550;
   --weight-semibold: 600;
   --weight-bold: 650;
+  --weight-brand: 700;
   --leading-tight: 1.2;
   --leading-body: 1.45;
   --r-xs: 4px;
@@ -190,14 +222,22 @@ body {
     radial-gradient(at 50% 50%, var(--bg-glow-3) 0px, transparent 100%);
   background-attachment: fixed;
   color: var(--text);
-  font: var(--type-body)/var(--leading-body) -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  font: var(--type-body)/var(--leading-body) var(--sans);
   -webkit-text-size-adjust: 100%;
 }
 a { color: var(--accent); text-decoration: none; }
 h1, h2, h3 { margin: 0; line-height: var(--leading-tight); font-weight: var(--weight-bold); }
+h1 { font-size: var(--type-page); letter-spacing: -0.03em; }
+h2 { font-size: var(--type-section); letter-spacing: -0.02em; }
+.card-h h2 { font-size: var(--type-card); letter-spacing: -0.015em; font-weight: var(--weight-semibold); }
+.label { font-size: var(--type-tag); letter-spacing: 0.04em; }
+.nav a { font-weight: var(--weight-nav); }
+.meta, .muted { font-weight: var(--weight-meta); }
+.brand-wordmark { font-family: var(--brand-font); font-weight: var(--weight-brand); }
+.count, .stat-num, time, .ago { font-variant-numeric: tabular-nums; }
 strong, b { font-weight: var(--weight-bold); }
 p { margin: 0; }
-code, pre, .mono { font-family: var(--mono); font-size: var(--type-secondary); }
+code, pre, .mono { font-family: var(--mono); font-size: var(--type-code); }
 .icon { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .app { position: relative; z-index: var(--z-raised); display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
@@ -393,7 +433,34 @@ body.signin-gate .mobile-header { display: none !important; }
 .expandable::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 72px; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--panel)); opacity: 0; transition: opacity var(--motion-medium) ease; }
 .expandable.is-clamped::after { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { :root { --motion-fast: 0s; --motion-medium: 0s; --motion-slow: 0s; } }
+@media (prefers-reduced-motion: reduce) { @font-face {
+  font-family: "Mona Sans";
+  src: url("fonts/mona-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Hubot Sans";
+  src: url("fonts/hubot-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("fonts/geist-mono-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --brand-font: "Hubot Sans", var(--sans);
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --motion-fast: 0s; --motion-medium: 0s; --motion-slow: 0s; } }
 @media (prefers-reduced-motion: reduce) { .expandable.is-sliding, .expandable::after { transition: none; } }
 .expandable-bar { display: flex; justify-content: center; padding: var(--container-sub-gap) var(--container-pad-x) var(--container-pad-y); }
 .card-h .count { color: var(--muted); font-weight: var(--weight-medium); }
@@ -1157,7 +1224,34 @@ dialog h2 {
 
 /* phones */
 @media (max-width: 760px) {
-  :root {
+  @font-face {
+  font-family: "Mona Sans";
+  src: url("fonts/mona-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Hubot Sans";
+  src: url("fonts/hubot-sans-var.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("fonts/geist-mono-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --brand-font: "Hubot Sans", var(--sans);
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --container-pad-x: var(--space-4);
     --container-pad-y: var(--space-3);
     --container-header-y: var(--space-3);
@@ -5513,7 +5607,7 @@ body[data-page="tests"] .topbar:has(#page-sub[hidden]):has(#topbar-actions:empty
 .info-tip:hover, .info-tip:focus-visible { color: var(--text); border-color: var(--muted); }
 .info-tip::after { content: attr(data-tip); position: absolute; z-index: var(--z-menu); top: calc(100% + var(--space-2)); left: calc(-1 * var(--space-2));
   width: max-content; max-width: min(280px, calc(100vw - 2 * var(--space-4))); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--r-md);
-  background: var(--panel); color: var(--text); box-shadow: var(--shadow-2); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-style: normal; font-weight: var(--weight-regular); font-size: var(--type-secondary); line-height: 1.4; text-align: left; white-space: normal;
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow-2); font-family: var(--sans); font-style: normal; font-weight: var(--weight-regular); font-size: var(--type-secondary); line-height: 1.4; text-align: left; white-space: normal;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--motion-fast); }
 .info-tip[popovertarget] { cursor: pointer; } .info-tip[popovertarget]::after { content: none; }
 .info-popover { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(340px, calc(100vw - 2 * var(--space-4))); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--r-md);

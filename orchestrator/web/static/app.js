@@ -2766,12 +2766,13 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     if (el.dataset?.accountAction) return `action:${el.dataset.accountAction}:${el.dataset.id || ""}`;
     return "";
   };
+  let localSearching = Account.mightBeThisMac();
   const render = (list, msg, tb, errState = false) => {
     if (view.contains(document.activeElement) && document.activeElement.matches("input")) return; // not while typing a code
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
     const focused = accountFocusKey(document.activeElement);
     view.innerHTML = panel ? Account.renderSettings(panel, { email, displayName })
-      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, back: chosen && connected ? backName : "", loadError: errState });
+      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, localSearching, back: chosen && connected ? backName : "", loadError: errState });
     const nearby = view.querySelector("[data-nearby-computers]");
     if (nearby && connected) nearby.hidden = false;
     const themeSelect = view.querySelector("[data-account-theme]");
@@ -2792,9 +2793,9 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
   // Is Orchestrator on this Mac? Asked once the screen is up, and again while the answer is yes.
   const findThisMac = async () => {
     const found = await Account.findLocal();
+    localSearching = false;
     // The answer can arrive after a computer was opened: never draw over that.
     if (generation !== accountScreenGeneration || !document.querySelector(".account-card")) return;
-    if (JSON.stringify(found) === JSON.stringify(localMac)) return;
     localMac = found;
     render(machines, message, troubleshoot, loadError);
   };
@@ -3030,6 +3031,9 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     } else if (action === "copy-enroll") {
       const command = view.querySelector("[data-enroll-command]")?.textContent || "";
       try { await navigator.clipboard.writeText(command); toast("Copied"); } catch { toast("Select the command and copy it.", "warning"); }
+    } else if (action === "use-different-computer") {
+      const addDetails = view.querySelector("details[data-account-expansion='add']");
+      if (addDetails) { addDetails.open = true; addDetails.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
     } else if (action === "connect-local") {
       button.disabled = true;
       try {

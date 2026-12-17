@@ -837,6 +837,7 @@
             <h2>Connected computers</h2>
             <div class="row">
               ${root.Account?.active?.() ? `<a class="btn small" href="#/computers">Your computers</a>` : ""}
+              <a class="btn small" href="#/config/access">Manage access</a>
               <button type="button" class="btn small go" data-config-action="fleet-add">Add computer</button>
               <button type="button" class="btn small" data-config-action="fleet-check">Check health</button>
               ${hasRemote ? `<button type="button" class="btn small" data-config-action="fleet-sync">Sync code</button>` : ""}
