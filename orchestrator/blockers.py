@@ -120,9 +120,9 @@ def other_jobs_work(root: Path, job_id: str, jobs: list[tuple[str, dict[str, Any
         mine = sorted(dirty & claimed_files(other))
         if mine:
             title = str(other.get("title") or other_id)
-            return _make("job_work", "project", other_id, f"“{title}” has uncommitted work here",
-                         f"{len(mine)} of its changed files aren't committed yet ({', '.join(mine[:3])}{', …' if len(mine) > 3 else ''}). "
-                         "Starting now would take that work into this job, or throw it away.",
+            return _make("job_work", "project", other_id, "Waiting on another job",
+                         f"“{title}” has {len(mine)} uncommitted file{'s' if len(mine) != 1 else ''} on this branch ({', '.join(mine[:3])}{', …' if len(mine) > 3 else ''}). "
+                         "Save those changes before continuing.",
                          job=other_id, job_title=title, files=mine[:50])
     return None
 

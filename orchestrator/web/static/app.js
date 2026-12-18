@@ -8382,7 +8382,8 @@ function architectLineHtml(o) {
 // It reports: the one next step is the hero's. Nothing is called failed or incomplete before there was something to check.
 const REQUIREMENT_STATUS = {
   failed: ["Failed", "failed"], blocked: ["Blocked", "attention"], not_implemented: ["Pending", "neutral"],
-  unverified: ["Not checked yet", "neutral"], waived: ["Waived", "neutral"], verified: ["Passed", "done"],
+  unverified: ["Pending", "neutral"], checking: ["Checking", "working"], needs_review: ["Needs review", "attention"],
+  waived: ["Waived", "neutral"], verified: ["Passed", "done"],
 };
 function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
   const pill = (status) => { const [label, tone] = REQUIREMENT_STATUS[status] || [status, "neutral"]; return `<span class="pill ${tone}">${esc(label)}</span>`; };
@@ -8393,8 +8394,9 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
     // A heading that is the opening of its own wording opens into the rest of it; below it is only what that doesn't say.
     const heading = o.text && o.text !== o.label ? `<span class="when-closed">${esc(o.label)}</span><span class="when-open">${esc(o.text)}</span>` : esc(o.label);
     const why = reason ? `<span class="requirement-reason muted t-secondary">${esc(reason)}</span>` : "";
+    const normCmp = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
     const items = conditions.map((c) => {
-      const said = !!o.text && c.text === o.text;
+      const said = (!!o.text && normCmp(c.text) === normCmp(o.text)) || normCmp(c.text) === normCmp(o.label);
       const rest = `${
         c.why && c.why !== reason ? `<div class="muted t-secondary">${esc(c.why)}</div>` : ""}${
         c.evidence ? `<div class="muted t-secondary">Evidence: ${esc(c.evidence)}</div>` : ""}${!jobId || !c.id ? ""
@@ -8403,11 +8405,12 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
       if (said && (conditions.length === 1 || (!rest && c.status === o.status))) return rest && `<li>${rest}</li>`;
       return `<li>${conditions.length > 1 ? `${pill(c.status)} ` : ""}${said ? "As a whole" : esc(c.text)}${rest}</li>`;
     }).join("");
+    const blockerLink = o.status === "blocked" ? `<div class="mt-4"><a class="btn small" href="#needed">View requirements</a></div>` : "";
     const attrs = `data-requirement-status="${esc(o.status)}"`;
-    if (!items && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
+    if (!items && !blockerLink && heading === esc(o.label)) return `<div class="requirement-group requirement-plain" ${attrs}>${state} <span>${heading}${why}</span></div>`;
     return `<details class="fold requirement-group" ${attrs}${openBlocked && o.status === "blocked" ? " open" : ""}>
       <summary>${state} <span>${heading}${why}</span></summary>${items ? `
-      <ul class="assumptions">${items}</ul>` : ""}</details>`;
+      <ul class="assumptions">${items}</ul>` : ""}${blockerLink}</details>`;
   }).join("");
 }
 
@@ -9377,7 +9380,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
     blocker: blockedBySetup && s.state.blocker_title ? {
       title: s.state.blocker_title, why: s.state.blocker_reason, how: s.state.blocker_steps, met: s.state.blocker_cleared,
       actions: data.remote ? "" : plainButtons((signInAction || clearLockAction
-        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">${s.state.blocker_kind === "license" ? "Check license" : "Check again"}</button>`) + altComputerBtn) } : null,
+        || `<button type="button" class="btn small" data-check-requirement="${esc(id)}">Check again</button>`) + altComputerBtn) } : null,
   };
   // One card for everything in the job's way. Something to set up isn't a failure, so it is never red. The count is of the rows drawn.
   const blockedHero = () => {
@@ -9389,7 +9392,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       otherWay: data.other_way,
     });
     return hero({
-      tone: "attention", icon: activityView.renderHero("blocked"), title: "Job blocked",
+      tone: "attention", title: "Job blocked",
       why: [`${plural(unified.count, "requirement")} need attention.${s.state.saved || filesChanged ? " Your changes are saved." : ""}`],
       body: `${unified.html}${renderStructuredIssues(s.state?.issues, s.state?.label, rawHeroReason)}`,
       actions: toolBlocked ? "" : heroAction,
@@ -11794,7 +11797,7 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
           ${images.length ? `<div class="muted t-secondary">Running from ${images.map((i) => `<code class="mono">${esc(i)}</code>`).join(", ")} (Docker images).</div>` : ""}
           <div class="muted t-secondary">${sv.file ? `Set up in ${esc(sv.dir === "." ? "" : sv.dir + "/")}${esc(sv.file)}. ` : `Set up in ${esc(sv.dir)}. `}Starting, restarting or stopping it only starts or stops its containers; nothing is deleted.</div>
           ${view.rule ? `<div class="muted t-secondary">Project rule (${esc(view.rule.file)}): “${esc(view.rule.sentence)}”</div>` : ""}
-          ${machines.length > 1 ? `<label class="row gap-8 align-center muted t-secondary">Host machine <select id="server-machine" class="inline-select" aria-label="Host machine">${machines.map((m) => `<option value="${esc(m.name)}"${m.name === view.machine ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select></label>` : ""}
+          ${machines.length > 1 ? `<div class="field server-machine-field"><label class="label" for="server-machine">Host machine</label><select id="server-machine" aria-label="Host machine">${machines.map((m) => `<option value="${esc(m.name)}"${m.name === view.machine ? " selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div>` : ""}
           ${owner && canSend ? `<label class="server-app"><input type="checkbox" data-server-app${onSend ? " checked" : ""}> <span class="muted t-secondary">Also start it when I send a build</span></label>` : ""}
           ${hasContainers ? `<div class="row gap-8 align-center flex-wrap">
             <button type="button" class="btn small ghost" data-server-logs>View logs</button>
@@ -13712,7 +13715,7 @@ pages["code-quality"] = async (_args, query) => {
   return {
     title: "Code quality",
     sub: report.commit ? `${esc(report.branch || "main")} · ${esc(report.commit.slice(0, 8))}` : esc(report.branch || "main"),
-    actions: `<button type="button" class="btn small" id="cq-scan-btn">↻ Rescan</button>`,
+    actions: `<button type="button" class="btn small" id="cq-scan-btn">↻ Scan</button>`,
     html: `
       <section class="card mb-16">
         <div class="card-h"><h2>Overview</h2><span class="count">${plural(counts.all ?? 0, "file")} flagged</span></div>
@@ -18786,7 +18789,7 @@ function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
       ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
       ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
       ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(r.here))}">Use it</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
     </div>`;
 }
 
@@ -18830,9 +18833,11 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     return null;
   };
   const usable = (r) => refs.some((ref) => ref.kind !== "log" && !(r.references || []).some((x) => x.id === ref.id));
+  const allBlockJob = openDeps.every((d) => (d.impact || "job") === "job");
   const impactBadge = (d) => {
+    if (allBlockJob) return "";
     const imp = d.impact || "job";
-    const label = imp === "job" ? "Blocker" : (d.impact_label || (imp === "tasks" ? "Blocks tasks" : "Blocks verification"));
+    const label = imp === "job" ? "Blocks job" : (d.impact_label || (imp === "tasks" ? "Blocks tasks" : "Blocks verification"));
     const icon = imp === "verification" ? "i-check" : "i-alert";
     return `<span class="dep-impact is-${esc(imp)}"><svg class="icon icon-xs" aria-hidden="true"><use href="#${icon}"/></svg><span>${esc(label)}</span></span>`;
   };
@@ -18840,14 +18845,14 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     if (readOnly) return "";
     if (res) {
       if (res.here && (!res.here.allow || state.you?.role !== "member")) {
-        return `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(res.here))}">Use it</button>`;
+        return `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(res.here))}">Use this folder</button>`;
       }
-      if (res.addable) return `<button type="button" class="btn small" data-resource-add>${esc(d.action_label || "Locate files")}</button>`;
+      if (res.addable) return `<button type="button" class="btn small primary" data-resource-add>${esc(d.action_label || "Locate folder")}</button>`;
     }
     if (setup?.actions) return setup.actions;
-    if (d.action === "locate_files") return `<button type="button" class="btn small" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Locate files")}</button>`;
-    if (d.action === "confirm_prerequisite") return `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
-    return `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || (d.kind === "license" ? "Check license" : "Check again"))}</button>`;
+    if (d.action === "locate_files") return `<button type="button" class="btn small primary" data-dep-locate="${esc(d.resource_id || d.id)}">${esc(d.action_label || "Locate folder")}</button>`;
+    if (d.action === "confirm_prerequisite") return `<button type="button" class="btn small primary" ${act("confirm_prerequisite", { job: jobId, id: d.finding_id || d.id })}>${esc(d.action_label || "Confirm prerequisite")}</button>`;
+    return `<button type="button" class="btn small" data-check-requirement="${esc(jobId)}">${esc(d.action_label || "Check again")}</button>`;
   };
   const computerSectionHtml = (d) => {
     if (!computers.length || (d.scope !== "computer" && !["license", "tool"].includes(d.kind))) return "";
@@ -18875,18 +18880,20 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
   const rowsHtml = openDeps.map((d, idx) => {
     const res = matchResource(d);
     const setup = matchSetup(d);
-    const statusWord = DEPENDENCY_STATE_LABELS[d.status || "missing"] || "Missing";
+    const statusWord = d.status && d.status !== "missing" ? (DEPENDENCY_STATE_LABELS[d.status] || "") : "";
     const reason = d.reason || res?.why || setup?.why || "Required to proceed.";
     const steps = (d.steps && d.steps.length ? d.steps : (setup?.how || []));
     const isOpen = Boolean(hashDep && (d.id === hashDep || d.resource_id === hashDep));
     const primaryBtn = defaultActionHtml(d, res, setup);
-    const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.here && (!res.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small" data-resource-here="${esc(JSON.stringify(res.here))}">Use it</button>` : ""}${res.addable ? `<button type="button" class="btn small" data-resource-add>Add reference</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
+    const candidateName = res?.here ? (res.here.path.split("/").filter(Boolean).pop() || res.here.path) : "";
+    const resControls = res && !readOnly ? `<div class="row gap-8 wrap mt-8" data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}">${res.addable ? `<button type="button" class="btn small" data-resource-add>${res.here ? "Choose another" : "Locate folder"}</button>${usable(res) ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}</div>` : "";
     return `<details class="dep-row" id="dep-${esc(d.id || idx)}" data-dep-id="${esc(d.id || "")}"${res ? ` data-resource="${esc(res.id)}" data-resource-job="${esc(jobId)}"` : ""}${isOpen ? " open" : ""}>
       <summary class="dep-row-summary">
         <div class="dep-row-main">
           <div class="dep-row-name">${esc(d.name || "Requirement")}</div>
-          <div class="dep-row-impact-row">${impactBadge(d)}</div>
-          <div class="dep-row-sub"><span class="dep-status">${esc(statusWord)}</span> · ${esc(reason)}</div>
+          ${impactBadge(d) ? `<div class="dep-row-impact-row">${impactBadge(d)}</div>` : ""}
+          <div class="dep-row-sub">${statusWord ? `<span class="dep-status">${esc(statusWord)}</span> · ` : ""}${esc(reason)}</div>
+          ${candidateName ? `<div class="dep-row-sub muted">📁 ${esc(candidateName)}</div>` : ""}
         </div>
         <div class="dep-row-actions">
           ${primaryBtn}
@@ -18902,9 +18909,7 @@ function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobS
     </details>`;
   }).join("");
 
-  const resolved = Array.isArray(data.resolved_dependencies) ? data.resolved_dependencies : [];
-  const resolvedHtml = resolved.length ? `<details class="fold mt-12"><summary>Resolved (${resolved.length})</summary><div class="list mt-8">${resolved.map((r) => `<div class="item reference-item">${requirementIcon("met")}<div class="main-col"><div class="title">${esc(r.name)}</div><div class="meta">Ready</div></div></div>`).join("")}</div></details>` : "";
-  return { count: openDeps.length, html: `<div class="dep-list" id="needed" tabindex="-1">${rowsHtml}</div>${resolvedHtml}` };
+  return { count: openDeps.length, html: `<div class="dep-list" id="needed" tabindex="-1">${rowsHtml}</div>` };
 }
 
 // Everything the job needs that isn't there, in its status card: one row each with its own way to get it, in no order of importance.
@@ -19115,8 +19120,8 @@ async function useExistingReference(jobId, resource, card) {
 
 // What a job lacks is on this computer, outside the project: its folder is allowed only once the person says so.
 async function useWhatIsHere(jobId, resource, here) {
-  if (here.allow && !(await formDialog("Use it for this job?", `<p>Jobs will be able to read this folder: <span class="mono">${esc(here.allow)}</span></p>
-    <small class="hint-text">Read-only. It stays on this computer and nothing is uploaded, but the AI tools you use can read it and send what they read to their provider.</small>`, "Use it"))) return;
+  if (here.allow && !(await formDialog("Use this folder for this job?", `<p>Jobs will be able to read this folder: <span class="mono">${esc(here.allow)}</span></p>
+    <small class="hint-text">Read-only. It stays on this computer and nothing is uploaded, but the AI tools you use can read it and send what they read to their provider.</small>`, "Use this folder"))) return;
   try { if (here.allow) await api("local-files/allow", { method: "POST", body: { path: here.allow } }); }
   catch (err) { toast(err.message, true); return; }
   await postReferences(jobId, { resources: [resource], local: [{ path: here.path, folder: here.folder }] });

@@ -257,7 +257,7 @@ def from_blocker(blocker: dict[str, Any], root: Path | None = None, job: dict[st
     key = str(blocker.get("key") or blocker.get("provider") or _slug(title)).strip()
     recheck = f"{norm_kind}:{key}" if norm_kind in ("license", "tool", "auth", "git_lock", "disk_full", "write_access") else ""
     action = "check_license" if norm_kind == "license" else ("clear_lock" if norm_kind == "git_lock" else "check_again")
-    action_label = "Check license" if norm_kind == "license" else ("Clear lock" if norm_kind == "git_lock" else "Try again")
+    action_label = "Check again" if norm_kind == "license" else ("Clear lock" if norm_kind == "git_lock" else "Try again")
     return [_record(
         kind=norm_kind,
         key=key,
@@ -296,7 +296,7 @@ def from_required_resource(entry: dict[str, Any], job: dict[str, Any], root: Pat
 
     can_add = kind in ADDABLE
     action = "locate_files" if can_add else ("check_license" if kind == "license" else "check_again")
-    action_label = "Locate files" if can_add else ("Check license" if kind == "license" else "Check again")
+    action_label = "Locate folder" if can_add else "Check again"
 
     # Compute impact from remaining plan tasks referencing this resource.
     rid = str(entry.get("id") or "")
@@ -363,7 +363,7 @@ def from_env_item(item: dict[str, Any]) -> dict[str, Any]:
         detected_by=["preflight"],
         reason=str(item.get("detail") or "").strip(),
         action="install_tool" if item.get("installable") else ("check_license" if kind == "license" else "check_again"),
-        action_label=f"Install {name}" if item.get("installable") else ("Check license" if kind == "license" else "Check again"),
+        action_label=f"Install {name}" if item.get("installable") else "Check again",
         params={"id": str(item.get("id") or ""), "binary": str(item.get("binary") or "")},
         automatic_resolution=bool(item.get("installable")),
         recheck=f"{kind}:{key}",

@@ -304,7 +304,7 @@ code, pre, .mono { font-family: var(--mono); font-size: var(--type-code); }
 .sidebar > .brand { display: none; }
 .brand-mark { width: 24px; height: 24px; border-radius: var(--r-sm); background: url("icon-192.png") center / contain no-repeat; flex-shrink: 0; display: inline-block; }
 .project-switch { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-2); }
-.project-switch-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-sm); }
+.project-switch-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .label { font-size: var(--type-tag); color: var(--muted); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: .04em; }
 .nav { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .nav a {
@@ -1244,6 +1244,8 @@ dialog h2 {
     padding-top: calc(var(--space-3) + env(safe-area-inset-top)); }
   .topbar { flex-direction: column; gap: var(--space-3); }
   .topbar-actions { justify-content: flex-start; width: 100%; }
+  body[data-page="code-quality"] .topbar { flex-direction: row; align-items: center; }
+  body[data-page="code-quality"] .topbar-actions { width: auto; justify-content: flex-end; }
   .topbar-actions > .btn.primary { flex: 1; min-height: var(--control-lg); }
   body[data-page="tests"] .topbar-actions { flex-wrap: wrap; }
   body[data-page="tests"] .topbar-actions > .test-distribute-link { flex: 1 1 100%; min-height: var(--control-lg); justify-content: center; } /* its own row under the two buttons */
@@ -1258,8 +1260,8 @@ dialog h2 {
   .tabbar {
     display: grid; grid-template-columns: repeat(5, 1fr); align-items: stretch;
     position: fixed; z-index: var(--z-sticky);
-    inset: auto max(var(--space-3), env(safe-area-inset-right)) calc(var(--space-2) + env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
-    max-width: 480px; margin-inline: auto; padding: var(--space-1) var(--space-2);
+    inset: auto max(var(--space-3), env(safe-area-inset-right)) calc(var(--space-3) + env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+    max-width: 480px; margin-inline: auto; padding: var(--space-2) var(--space-2);
     border: 1px solid var(--border); border-radius: var(--r-pill); box-shadow: var(--shadow-2);
     background: var(--panel); background: color-mix(in srgb, var(--panel) 92%, transparent);
     -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
@@ -3601,6 +3603,15 @@ textarea.code-editor.tall { min-height: 220px; }
 }
 :is(.fold, .task-detail, .hero-error-details)[open] > summary::before { transform: rotate(45deg); }
 @media (prefers-reduced-motion: reduce) { :is(.fold, .task-detail, .hero-error-details) > summary::before { transition: none; } }
+
+:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::before { display: none; }
+:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
+  transition: transform var(--motion-fast) ease;
+}
+:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details)[open] > summary:not(.card-h)::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { :is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::after { transition: none; } }
 
 @media (min-width: 761px) and (max-height: 860px) {
   .sidebar { gap: var(--space-2); padding: var(--space-3) var(--space-4); }

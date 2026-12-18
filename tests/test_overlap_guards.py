@@ -113,7 +113,8 @@ class OtherJobsWorkTests(unittest.TestCase):
         (self.root / "Grass.cs").write_text("the other job's finished work")
         blocker = blockers.other_jobs_work(self.root, "quick-15", [self.other], "feature/trees")
         self.assertEqual((blocker["kind"], blocker["key"], blocker["files"]), ("job_work", "quick-16", ["Grass.cs"]))
-        self.assertIn("uncommitted work here", blocker["title"])
+        self.assertEqual("Waiting on another job", blocker["title"])
+        self.assertIn("uncommitted", blocker["detail"])
         self.assertFalse(blockers.is_cleared(blocker, self.root))
         self.assertIn("Commit the work", blockers.steps(blocker, self.root)[0])
         git(self.root, "commit", "-qam", "the other job commits its work")
@@ -142,6 +143,41 @@ class OtherJobsWorkTests(unittest.TestCase):
             self.assertIsNone(worker_run.other_job_in_folder(jobs / "quick-15.json"))  # nothing uncommitted yet
             (self.root / "Grass.cs").write_text("the other job's finished work")
             self.assertEqual(worker_run.other_job_in_folder(jobs / "quick-15.json")["key"], "quick-16")
+
+    def test_concise_status_labels_never_embed_job_titles_and_worker_isolates_independent_jobs(self):
+        from orchestrator.web import server as ui
+        (self.root / "Grass.cs").write_text("the other job's finished work")
+        blocker = blockers.other_jobs_work(self.root, "snake-1", [("camelot-1", {
+            "title": "[World] CamelotHills source-level texture asset and NPC spawn gate",
+            "status": "executing",
+            "branch": "feature/trees",
+            "passed_uncommitted": {"files": ["Grass.cs"]},
+        })], "feature/trees")
+        assert blocker is not None
+        assert blocker["title"] == "Waiting on another job"
+        assert "CamelotHills" not in blocker["title"]
+        assert "CamelotHills" in blocker["detail"]
+
+        job = {"job_id": "snake-1", "title": "Nokia-style Snake game", "status": "human-needed", "blocker": blocker}
+        st = ui.job_state(job, self.root)
+        assert st["label"] == "Waiting on another job"
+        assert "CamelotHills" not in st["label"]
+        assert st["blocking_job"] == "camelot-1"
+        assert "CamelotHills" in st["reason"]
+
+        for kind, expected in (
+            ("license", "Missing requirements"),
+            ("tool", "Missing requirements"),
+            ("usage_limit", "Usage limit reached"),
+            ("machine_offline", "Computer offline"),
+            ("build_failed", "Build failed"),
+            ("approval", "Approval needed"),
+            ("verification", "Verification incomplete"),
+        ):
+            assert ui.concise_blocker_label({"kind": kind, "title": "Long noisy title /path/to/file MacBook Air"}) == expected
+
+        source = (ROOT / "orchestrator" / "scripts" / "worker_run.py").read_text(encoding="utf-8")
+        assert "os.environ[parallel_jobs.ENV_MAIN] = cur_branch" in source
 
 
 if __name__ == "__main__":

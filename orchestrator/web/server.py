@@ -1489,6 +1489,38 @@ def job_state(job: dict[str, Any], root: Path | None = None, *, active_run: dict
 AI_BLOCKERS = ("usage_limit", "capability")  # an AI to wait for or connect: said with its own ways on (quota_recovery_state)
 
 
+BLOCKER_STATUS_LABELS: dict[str, str] = {
+    "job_work": "Waiting on another job",
+    "license": "Missing requirements",
+    "tool": "Missing requirements",
+    "missing_files": "Missing requirements",
+    "env": "Missing requirements",
+    "resource": "Missing requirements",
+    "usage_limit": "Usage limit reached",
+    "capability": "Missing requirements",
+    "machine_offline": "Computer offline",
+    "offline": "Computer offline",
+    "build_failed": "Build failed",
+    "approval": "Approval needed",
+    "verification": "Verification incomplete",
+    "disk_full": "Disk full",
+    "sign_in": "Sign-in required",
+}
+
+
+def concise_blocker_label(blocker: dict[str, Any] | None) -> str:
+    """Short, predefined 2-4 word status badge label without titles, filenames, or machine names."""
+    if not isinstance(blocker, dict):
+        return "Blocked"
+    kind = str(blocker.get("kind") or "").strip().lower()
+    if kind in BLOCKER_STATUS_LABELS:
+        return BLOCKER_STATUS_LABELS[kind]
+    raw = str(blocker.get("title") or "").strip()
+    if raw and len(raw.split()) <= 4 and "“" not in raw and "/" not in raw:
+        return raw
+    return "Blocked"
+
+
 def _with_requirements(state: dict[str, Any], job: dict[str, Any], root: Path | None) -> dict[str, Any]:
     """A job stopped by something to set up (its blocker), with everything else the whole job needs counted beside it: none is ranked
     above another, and it isn't offered to carry on while one is missing. `requirements`: how many are left; `holding`: the ids of the
@@ -1839,8 +1871,15 @@ def _job_state_core(job: dict[str, Any], root: Path | None = None, *, active_run
             then = resume_action if resume_action == "debug" or resume_action in STARTS_HERE else "resume"
             go = ("continue_on", f"Continue on {place['computer']}", {"computer": place["computer"], "then": then}) if place.get("computer") else ()
             return {**state("needs_you", "attention", place["label"], place["reason"], *go), "whole_reason": True, "elsewhere": True}
-        blocked = state("needs_you", "failed", str(blocker.get("title") or "Blocked"), str(blocker.get("detail") or ""),
+        b_kind = str(blocker.get("kind") or "").strip().lower()
+        b_label = concise_blocker_label(blocker)
+        b_tone = "attention" if b_kind in ("job_work", "license", "tool", "missing_files", "env", "resource", "sign_in", "approval", "verification") else "failed"
+        blocked = state("needs_you", b_tone, b_label, str(blocker.get("detail") or ""),
                         resume_action, "Try again", params=resume_params)
+        if b_kind == "job_work" and blocker.get("job"):
+            blocked["blocking_job"] = str(blocker["job"])
+            if blocker.get("job_title"):
+                blocked["blocking_job_title"] = str(blocker["job_title"])
         sign_in = {"provider": blocker.get("provider"), "name": blocker.get("name")} if blocker.get("kind") == "sign_in" and blocker.get("provider") != "ai" else None
         extra_blocker: dict[str, Any] = {}
         if blocker.get("kind") == "tool":

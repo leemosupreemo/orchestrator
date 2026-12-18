@@ -57,7 +57,6 @@
           <span class="home-status-job">${esc(item.title)}</span>
           ${item.reason ? `<span class="home-status-reason">${esc(item.reason)}</span>` : ""}
         </span>
-        <svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
       </a>`).join("");
     const viewAll = g.items.length > MAX_PREVIEW
       ? `<a class="home-status-view-all" data-status-link="category" href="${esc(filterHref)}">View all ${g.items.length} ›</a>`

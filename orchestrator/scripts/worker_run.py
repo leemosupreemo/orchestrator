@@ -1590,9 +1590,17 @@ def _execute_job(job_path: Path, resume: bool = False) -> None:
         print_phase("git_prep")
         status_bar.render()
         if other := other_job_in_folder(job_path):
-            # Another open job's work is uncommitted here: going on would commit it as this job's, or check it out of existence.
-            pause_on_blocker(job_path, job, other, issue_number)
-            return
+            from orchestrator import parallel_jobs
+            cur_branch = current_git_branch()
+            same_pinned_branch = bool(job.get("branch") and job.get("branch") == cur_branch)
+            needs_main_checkout = bool(resume and isinstance(job.get("passed_uncommitted"), dict)) or same_pinned_branch
+            if not needs_main_checkout and (ROOT / ".git").exists() and not os.environ.get(parallel_jobs.ENV_MAIN):
+                os.environ[parallel_jobs.ENV_MAIN] = cur_branch or "main"
+                print(f"      - Isolating job in its own git worktree (project folder has uncommitted work from {other.get('job_title') or other.get('job')}).", flush=True)
+            else:
+                # Another open job's work is uncommitted here: going on would commit it as this job's, or check it out of existence.
+                pause_on_blocker(job_path, job, other, issue_number)
+                return
         if resume and isinstance(job.get("passed_uncommitted"), dict):
             # Only the commit is left, and the finished work is uncommitted in this checkout: preparing the branch (a forced
             # checkout and pull) would throw it away. Stay where it is, on the job's branch.
