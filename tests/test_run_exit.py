@@ -80,14 +80,16 @@ class ExitTests(unittest.TestCase):
 
     def test_a_run_whose_reader_is_stuck_is_ended_from_its_process(self):
         hold = threading.Event()
-        self.addCleanup(hold.set)
         manager = ui.SessionManager()
-        with mock.patch.object(ui.PtySession, "_read_output", lambda self: hold.wait(30)), mock.patch.object(ui, "READER_GRACE_SECONDS", 0.2), \
-                mock.patch.object(ui, "SETTLE_SECONDS", 0.1):
-            session = manager.start("execute", "Build", [sys.executable, "-c", "raise SystemExit(5)"], self.root, dict(os.environ), None)
-            session.job_id = "job-1"
-            self.assertTrue(until(lambda: not manager.running_job_ids()))
-            self.assertEqual((session.exit_code, manager.list()[0]["running"]), (5, False))
+        try:
+            with mock.patch.object(ui.PtySession, "_read_output", lambda self: hold.wait(30)), mock.patch.object(ui, "READER_GRACE_SECONDS", 0.2), \
+                    mock.patch.object(ui, "SETTLE_SECONDS", 0.1):
+                session = manager.start("execute", "Build", [sys.executable, "-c", "raise SystemExit(5)"], self.root, dict(os.environ), None)
+                session.job_id = "job-1"
+                self.assertTrue(until(lambda: not manager.running_job_ids()))
+                self.assertEqual((session.exit_code, manager.list()[0]["running"]), (5, False))
+        finally:
+            hold.set()
 
     def test_a_run_still_going_is_left_alone(self):
         session = self.run_it("import time; time.sleep(20)")
