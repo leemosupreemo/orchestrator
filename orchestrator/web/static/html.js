@@ -13,16 +13,30 @@
   //   body: what belongs to the explanation (a progress bar, a list, a form); fix: what the person does to resolve it
   //   note, actions, meta: what is saved, the one primary action with any lesser ones, and small facts about it
   //   extra: further sections, each under its own rule; foot: secondary, folded things
-  function statusCard({id = "", kind = "", tone = "", label = "", attrs = "", icon = "", step = "", title = "", corner = "", why = [], body = "", fix = "",
-    note = "", actions = "", meta = "", extra = "", foot = ""}) {
+  function statusCard({id = "", kind = "", tone = "", variant = "expanded", running = false, label = "", attrs = "", icon = "", step = "", title = "", corner = "", overflowMenu = "", statusLabel = "", statusIcon = "", statusTone = "", description = "", why = [], body = "", progress = "", fix = "",
+    note = "", actions = "", primaryAction = "", secondaryAction = "", meta = "", extra = "", foot = ""}) {
     const has = (html) => String(html || "").trim();
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
-    return `<section${id ? ` id="${id}" tabindex="-1"` : ""} class="status-card${kind ? ` ${kind}` : ""}${tone ? ` tone-${tone}` : ""}"${label ? ` aria-label="${label}"` : ""}${attrs ? ` ${attrs}` : ""}>
-      <div class="status-head"><div class="status-title-row">${icon}<h2 class="status-title">${step ? `<span class="status-step">${step}</span>` : ""}${title}</h2>${corner}</div>${why.map(text).join("")}</div>
-      ${part("body", body)}
+    const topRight = has(corner) ? corner : overflowMenu;
+    const actionBar = has(actions) ? actions : [primaryAction, secondaryAction].filter(has).join("");
+    const statusRow = has(statusLabel)
+      ? `<div class="status-card-status${statusTone ? ` tone-${statusTone}` : ""}">${statusIcon}<span>${statusLabel}</span></div>`
+      : "";
+    const descRow = has(description) ? `<p class="status-card-description">${description}</p>` : "";
+    const progRow = has(progress) ? `<div class="status-card-progress">${progress}</div>` : "";
+    const classes = [
+      "status-card",
+      kind,
+      tone ? `tone-${tone}` : "",
+      variant === "compact" ? "variant-compact" : "",
+      running ? "is-running-card" : "",
+    ].filter(Boolean).join(" ");
+    return `<section${id ? ` id="${id}" tabindex="-1"` : ""} class="${classes}"${label ? ` aria-label="${label}"` : ""}${attrs ? ` ${attrs}` : ""}>
+      <div class="status-head"><div class="status-title-row">${icon}<h2 class="status-title">${step ? `<span class="status-step">${step}</span>` : ""}${title}</h2>${topRight}</div>${statusRow}${descRow}${why.map(text).join("")}</div>
+      ${part("body", `${body}${progRow}`)}
       ${has(fix) ? `<div class="status-fix"><h3 class="status-label">How to resolve</h3>${fix}</div>` : ""}
-      ${part("next", `${text(note)}${part("actions", actions)}${has(meta) ? `<p class="status-meta">${meta}</p>` : ""}`)}
+      ${part("next", `${text(note)}${part("actions", actionBar)}${has(meta) ? `<p class="status-meta">${meta}</p>` : ""}`)}
       ${has(extra)}
       ${part("foot", foot)}
     </section>`;

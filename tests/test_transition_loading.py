@@ -43,17 +43,28 @@ if(start>=0)vm.runInContext(source.slice(start,source.indexOf('// Shown from the
 
     def test_signing_in_immediately_renders_a_skeleton_with_its_status(self):
         out = self.run_js('''
+let returnedToLogin = 0;
+let clickHandler = null;
+context.signingInAttempt = 0;
+context.signingIn = true;
+context.endSigningIn = () => { context.signingIn = false; };
+context.showSignInGate = () => { returnedToLogin += 1; };
+context.cancelSigningIn = () => { context.signingInAttempt += 1; context.endSigningIn(false); context.showSignInGate(); };
+view.querySelector = (sel) => sel === '[data-cancel-connect]' ? { addEventListener: (_ev, fn) => { clickHandler = fn; } } : null;
 context.showSigningIn('Opening Google…');
-const withoutCancel = view.innerHTML;
+const immediateHtml = view.innerHTML;
+clickHandler({ preventDefault(){} });
 let cancelled = false;
-view.querySelector = (sel) => sel === '[data-cancel-connect]' ? { addEventListener: (_ev, fn) => fn({ preventDefault(){} }) } : null;
 context.showSigningIn('Opening MacBook…', { onCancel: () => { cancelled = true; } });
+clickHandler({ preventDefault(){} });
 console.log(JSON.stringify({
-  skeleton: withoutCancel.includes('skeleton-page'),
-  noCardBrand: !withoutCancel.includes('signing-in-brand') && !withoutCancel.includes('brand-mark'),
-  label: withoutCancel.includes('Opening Google…'),
-  noCloseWithoutCancel: !withoutCancel.includes('signing-in-close'),
-  hasTopRightClose: view.innerHTML.includes('class="dialog-close-btn signing-in-close"') && view.innerHTML.includes('aria-label="Cancel"'),
+  skeleton: immediateHtml.includes('skeleton-page'),
+  noCardBrand: !immediateHtml.includes('signing-in-brand') && !immediateHtml.includes('brand-mark'),
+  label: immediateHtml.includes('Opening Google…'),
+  immediateCloseBtn: immediateHtml.includes('class="dialog-close-btn signing-in-close"') && immediateHtml.includes('aria-label="Cancel"'),
+  returnedToLogin,
+  signingInAfterCancel: context.signingIn,
+  attemptAfterCancel: context.signingInAttempt,
   noBottomCancelText: !view.innerHTML.includes('>Cancel</button>'),
   cancelled,
 }));
@@ -62,8 +73,10 @@ console.log(JSON.stringify({
             "skeleton": True,
             "noCardBrand": True,
             "label": True,
-            "noCloseWithoutCancel": True,
-            "hasTopRightClose": True,
+            "immediateCloseBtn": True,
+            "returnedToLogin": 2,
+            "signingInAfterCancel": False,
+            "attemptAfterCancel": 2,
             "noBottomCancelText": True,
             "cancelled": True,
         })

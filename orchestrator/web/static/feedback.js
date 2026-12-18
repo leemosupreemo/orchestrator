@@ -369,15 +369,6 @@
       const doneBtn = dlg.querySelector("#feedback-modal-done");
       if (doneBtn) doneBtn.onclick = () => close();
 
-      const improveToggle = dlg.querySelector("#feedback-improve-toggle");
-      if (improveToggle) {
-        improveToggle.onchange = () => {
-          improve = improveToggle.checked;
-          render();
-          if (improve) loadJobs();
-        };
-      }
-
       dlg.querySelectorAll("[data-attach-job]").forEach((box) => {
         box.onchange = () => {
           if (box.checked) attached.add(box.dataset.attachJob);
@@ -387,7 +378,6 @@
 
       function updateButtonState() {
         const sendBtn = dlg.querySelector("#feedback-modal-send");
-        const emptyHint = dlg.querySelector("#feedback-empty-hint");
         const emailHint = dlg.querySelector("#feedback-email-hint");
         const has = text.trim().length > 0;
         const emailOk = !improve || (contactEmail.trim().length > 0 && contactEmail.includes("@"));
@@ -395,18 +385,7 @@
         if (sendBtn) {
           sendBtn.dataset.why = submitting ? "Sending…" : !has ? "Write your feedback first." : "Enter your email first.";
           sendBtn.disabled = !ready;
-          if (ready) {
-            sendBtn.removeAttribute("title");
-            sendBtn.removeAttribute("aria-describedby");
-          } else if (!has) {
-            sendBtn.setAttribute("title", "Write something in the field above before sending.");
-            sendBtn.setAttribute("aria-describedby", "feedback-empty-hint");
-          } else if (!emailOk) {
-            sendBtn.setAttribute("title", "Enter a valid contact email to be eligible for the prize.");
-            sendBtn.setAttribute("aria-describedby", "feedback-email-hint");
-          }
         }
-        if (emptyHint) emptyHint.hidden = has;
         if (emailHint) emailHint.hidden = !has || emailOk;
       }
 

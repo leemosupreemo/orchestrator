@@ -37,6 +37,7 @@
         {id: "alerts", label: "Notifications", description: "Slack, email, and device notifications.", route: "#/config/alerts", enabled: true, ownerOnly: true, status: null},
         {id: "email", label: "Email alerts", description: "Who gets emails, and the account that sends them.", route: "#/config/email", enabled: true, listed: false, ownerOnly: true, status: null},
         {id: "updates", label: "Software updates", description: "Update Orchestrator on this and your other computers.", route: "#/config/updates", enabled: true, ownerOnly: true, status: null},
+        {id: "console", label: "Developer console", description: "Interactive terminal session on this computer.", route: "#/console", enabled: true, ownerOnly: true, status: null},
       ],
     },
   ];

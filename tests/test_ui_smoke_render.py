@@ -27,7 +27,7 @@ const preScripts = [
   'home-screen.js', 'markdown.js', 'palette.js', 'errors.js', 'messages.js',
   'disclosure.js', 'account.js', 'reset-password.js', 'setup.js', 'feedback.js',
   'home-status.js', 'tool-connect.js', 'opencode-connect.js', 'create-composer.js',
-  'run-progress.js', 'remote-job.js', 'workflows.js', 'learning.js', 'page-version.js',
+  'run-progress.js', 'remote-job.js', 'workflows.js', 'learning.js', 'page-version.js', 'help-wiki.js',
 ];
 const appJs = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
 
@@ -245,6 +245,8 @@ sandbox.api = async (endpoint) => {
     ['measure-connected', async () => { apiMode = 'measure-connected'; try { return await pages.measure([], q); } finally { apiMode = 'minimal'; } }],
     ['project-docs-empty', () => pages['project-docs']([], q)],
     ['project-docs-gaps', async () => { apiMode = 'docs-gaps'; try { const r = await pages['project-docs']([], q); assert(r.html.includes('Documentation gaps') && r.html.includes('Set up ›') && r.html.includes('Resolve ▾') && r.html.includes('✦ Generate with AI') && r.html.includes('Resolve gaps with AI')); return r; } finally { apiMode = 'minimal'; } }],
+    ['help', () => pages.help([], q)],
+    ['help-article', () => pages.help([], new URLSearchParams('article=why-wont-job-start'))],
     ['git', () => pages.git([], q)],
     ['config-verification', () => pages.config(['verification'], q)],
   ];
@@ -265,6 +267,12 @@ sandbox.api = async (endpoint) => {
   assert.equal(measurePage.title, 'Success metrics');
   const devlogsPage = await pages.devlogs([], q);
   assert.equal(devlogsPage.title, 'App logs');
+  const helpPage = await pages.help([], q);
+  assert.equal(helpPage.title, 'Help Center');
+  const wikiArt = await pages.help([], new URLSearchParams('article=resolve-unity-license'));
+  assert(wikiArt.html.includes('wiki-layout') && wikiArt.html.includes('On this page') && wikiArt.html.includes('Was this helpful?'));
+  const searchRes = sandbox.HelpWiki.search('my job is stuck');
+  assert(searchRes.articles.some((a) => a.id === 'why-wont-job-start'));
   const topbar = { renderedActions: '', innerHTML: '', querySelector() { return null; } };
   const mobileEnd = { innerHTML: '', toggleAttribute() {} };
   const prevGetById = sandbox.document.getElementById;

@@ -119,7 +119,8 @@
       <!-- Occasional actions: quiet rows at the foot, not buttons competing with the navigation. -->
       <div class="sidebar-footer">
         <a class="btn ghost settings-btn" href="#/config" data-route="config"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
-        <a class="btn ghost help-btn" href="#/help" data-route="help">Help</a>
+        <button type="button" class="btn ghost help-btn" id="help-menu-trigger" aria-haspopup="menu" aria-expanded="false">Help</button>
+        <div class="help-context-menu" id="help-context-menu" role="menu" hidden></div>
         <button class="btn ghost" id="slack-alerts-btn" hidden></button>
         <button class="btn ghost signout-btn" id="signout-btn"><svg class="icon" aria-hidden="true"><use href="#i-signout"/></svg>Sign out</button>
       </div>
@@ -209,6 +210,7 @@
   <script src="workflows.js"></script>
   <script src="learning.js"></script>
   <script src="page-version.js"></script>
+  <script src="help-wiki.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

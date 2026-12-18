@@ -459,7 +459,7 @@ assert.equal(p.taskActivity({state:'waiting'},'executing'),'input');
         script = r"""
 const fs = require('fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
-for (const name of ['testsClass', 'awayNote', 'jobTableRow', 'liveRunCard', 'elapsed', 'runPill']) {
+for (const name of ['testsClass', 'awayNote', 'runningRunForJob', 'isActivelyExecutingRun', 'jobTableRow', 'liveRunCard', 'elapsed', 'runPill']) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, `Missing function ${name}`);
   const end = source.indexOf('\n}', start) + 2;
@@ -488,7 +488,14 @@ const job = {id: 'job-1', title: 'Sign-in', updated: 999, kind: 'Feature', activ
 const row = jobTableRow({...job, branch: 'feature/x', tasks_total: 4, tasks_done: 1, feature: 'f', feature_name: 'Accounts', part_of: {id: 'p', title: 'Parent'}});
 assert.doesNotMatch(row, /job-tests/);
 assert.doesNotMatch(row, /job-row-num|feature\/x|1\/4|Accounts|Parent/); // title, status and when: the rest is on the job page
-assert.match(row, /<div class="job-meta">just now<\/div>/);
+assert.match(row, /is-running-card/);
+assert.match(row, /Add &lt;login&gt; · 2m/);
+assert.match(row, /job-row-progress/);
+// Idle or waiting jobs do not get the running sheen or fabricated progress
+globalThis.state = {runs: []};
+const idleRow = jobTableRow({id: 'job-idle', title: 'Sign-in', updated: 999, kind: 'Feature'});
+assert.doesNotMatch(idleRow, /is-running-card|job-row-progress/);
+assert.match(idleRow, /<div class="job-meta">just now<\/div>/);
 assert.match(jobTableRow({...job, kind: 'Tests'}), /class="job-table-row job-summary-row job-tests"/);
 assert.match(jobTableRow({...job, title: 'Fix it (Task 2: wind)'}), /Fix it \(Task 2: wind\)/); // the actual title
 // its computer is named only when it can't be reached and the job isn't finished
@@ -504,6 +511,38 @@ for (const part of ['Step 2 of 10', '2m elapsed', 'Add &lt;login&gt;', 'live-run
 assert(!liveRunCard(run, {showDoing: false}).includes('Add &lt;login&gt;')); // Home's Running now leaves the activity line out
 assert(!liveRunCard({...run, progress: {}}).includes('Step '));
 assert.match(liveRunCard({...run, waiting: true}), /Waiting for you/);
+assert.match(liveRunCard({...run, waiting: true}), /Respond/);
+assert.doesNotMatch(liveRunCard({...run, waiting: true}), /is-running-card/);
+assert.match(liveRunCard(run), /is-running-card/);
+assert.match(liveRunCard(run), /View progress/);
+const customCompact = Html.statusCard({
+  variant: 'compact',
+  tone: 'attention',
+  title: 'Camelot Hills',
+  statusLabel: 'Needs you',
+  description: 'Add client files.',
+  primaryAction: '<button class="btn small primary">Resolve</button>',
+  overflowMenu: '<button class="btn small ghost">•••</button>',
+});
+assert.match(customCompact, /variant-compact/);
+assert.match(customCompact, /status-card-status/);
+assert.match(customCompact, /status-card-description/);
+assert.match(customCompact, /Resolve/);
+// Default jobStatusPriority order: Running < Needs you < Queued < Paused < Planned < Completed
+const { GROUP_ORDER, jobStatusPriority } = (() => {
+  const block = source.slice(source.indexOf('const GROUP_ORDER ='), source.indexOf('function sortJobs('));
+  const fn = new Function('state', 'stoppingRuns', 'runConnected', 'isBackgroundRun', `${block}; return { GROUP_ORDER, jobStatusPriority };`);
+  return fn({ runs: [{ id: 'r1', job: 'j-run', running: true }] }, new Set(), () => true, () => false);
+})();
+const order = [
+  jobStatusPriority({ id: 'j-run', state: { group: 'working', label: 'Running' } }),
+  jobStatusPriority({ id: 'j-needs', state: { group: 'needs_you', label: 'Needs you' } }),
+  jobStatusPriority({ id: 'j-queued', state: { group: 'working', label: 'Queued' } }),
+  jobStatusPriority({ id: 'j-paused', state: { group: 'working', label: 'Paused' } }),
+  jobStatusPriority({ id: 'j-planned', state: { group: 'backlog', label: 'Planned' } }),
+  jobStatusPriority({ id: 'j-done', state: { group: 'done', label: 'Completed' } }),
+];
+assert.deepEqual(order, [0, 1, 2, 3, 4, 5]);
 """
         result = subprocess.run(["node", "-e", script, str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

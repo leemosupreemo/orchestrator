@@ -87,9 +87,9 @@ class FeedbackFrontendFileTests(unittest.TestCase):
         self.assertIn("Auto-improve Orchestrator", app)  # the page is still there, reached from Help and the palette
         self.assertIn("Feedback.open", app)
         self.assertIn("Send feedback", app)
+        self.assertIn("#help-contact-support-btn", app)
         self.assertIn("#help-feature-btn", app)
-        self.assertIn("#help-create-improve-job-btn", app)
-        self.assertIn("#help-submit-improvement-btn", app)
+        self.assertIn("#/auto-improve", app)
         self.assertIn("Suggest missing feature", app)
         self.assertIn("Improve Orchestrator (Win a Prize!)", app)
 

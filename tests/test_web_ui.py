@@ -2822,7 +2822,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn(".btn.go, .btn.danger { --tone: var(--ok);", css)
         self.assertIn(".btn.danger { --tone: var(--bad); }", css)
         app = (static / "app.js").read_text()
-        self.assertIn('class="btn small go" id="git-repair-labels">Create missing', app)
+        self.assertIn('class="btn small primary" id="git-repair-labels">Create labels', app)
         for cancel in ('id="pkg-cancel"', 'id="prd-busy-cancel"', 'id="epic-break-cancel"', "data-cancel-autorecover"):
             self.assertIn(f'class="btn small danger" {cancel}', app)  # these stop work that's under way
         self.assertIn('class="btn small danger" data-plan-action="stop">Stop', (static / "feature-plan.js").read_text())
@@ -5584,15 +5584,16 @@ class AccessibilityStaticTests(unittest.TestCase):
         sidebar = SidebarParser()
         sidebar.feed(self.html)
         for href in ("#/", "#/activity", "#/product", "#/tests", "#/delivery", "#/ux-review",
-                     "#/measure", "#/help"):
+                     "#/measure"):
             self.assertIn(href, sidebar.links)
+        self.assertNotIn("#/help", sidebar.links)
         self.assertNotIn("#/config/xcode-cloud", sidebar.links)
         self.assertNotIn("#/devlogs", sidebar.links)
         self.assertNotIn("#/docs", sidebar.links)  # no Docs item: the guides are on Help
         self.assertIn("#/config", sidebar.links)
         for relocated in ("#/connections", "#/checkup", "#/git", "#/config/ai", "#/config/fleet", "#/config/alerts", "#/projects", "#/config/firebase"):
             self.assertNotIn(relocated, sidebar.links)
-        for control in ("project-select", "search-btn", "signout-btn"):
+        for control in ("project-select", "search-btn", "help-menu-trigger", "signout-btn"):
             self.assertIn(control, sidebar.controls)
         for folded in ("feedback-btn", "notify-btn"):
             self.assertNotIn(folded, sidebar.controls)
@@ -5713,13 +5714,16 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_help_covers_every_page_it_names_and_the_undo_window(self):
         start = self.js.index("pages.help = async")
         help_page = self.js[start:self.js.index("pages.devlogs = async")]
-        for route in ("#/tests", "#/delivery", "#/measure", "#/checkup", "#/projects", "#/activity", "#/config"):
-            self.assertIn(f'"{route}"', help_page, route)
+        wiki = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "help-wiki.js").read_text()
+        for route in ("#/delivery", "#/measure", "#/checkup", "#/config/ai", "#/config/fleet", "#/connections"):
+            self.assertIn(route, wiki, route)
+        self.assertIn("#/auto-improve", help_page)
         self.assertIn("Orchestrator guides", help_page)  # the guides moved here from Docs
         self.assertIn('g.section === "Orchestrator docs"', help_page)
         self.assertIn("config/doc?id=", help_page)  # read by opaque id: no path is ever sent or shown
         self.assertNotIn('href="#/docs"', help_page)
-        self.assertIn("10 seconds", help_page)
+        self.assertIn("Popular articles", help_page)
+        self.assertIn("Browse documentation", help_page)
         for page in ("features", "tests", "delivery", "measure", "checkup"):
             self.assertIn(f"pages.{page} = async", self.js)
 
@@ -5780,7 +5784,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("inline-spinner", body)  # a spinner and a label while the work runs, not just a greyed-out button
         self.assertIn('setAttribute("aria-busy", "true")', body)
         self.assertIn("button.innerHTML = idle", body)  # put back when it fails
-        self.assertIn('"Missing job labels created", "Creating labels…")', self.js)
+        self.assertIn('"Job labels created", "Creating labels…")', self.js)
 
     def test_add_tests_on_the_tests_page_starts_the_job_without_a_form(self):
         app = self.js
@@ -5880,6 +5884,20 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('{ key: "status", dir: "asc" }', self.js)  # needs-you jobs sort first by default
         self.assertNotIn("pages.jobs", self.js)  # one jobs list, on Home
         self.assertNotIn("moreActionsMenu", self.js)  # nothing hidden in a Home menu that a page already has
+        self.assertNotIn('id="home-running"', home)  # running jobs live inside the Jobs list, not a separate Running now section
+        self.assertIn("function jobStatusPriority(", self.js)
+        self.assertIn(".is-running-card::after", self.css)
+        self.assertIn("running-card-sheen", self.css)
+
+    def test_pages_new_defines_known_projects_and_tabbar_opens_create_menu(self):
+        new_fn = self.js[self.js.index("pages.new = async"):self.js.index("pages.new = async") + 4000]
+        self.assertIn("const knownProjects =", new_fn)
+        self.assertIn("tabbar-create-pop", self.js)
+        self.assertIn("CreateComposer.renderCreateMenuItems", self.js)
+        cc_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
+        self.assertIn("renderCreateMenuItems", cc_js)
+        err_block = self.js[self.js.index('setHeader({ title: missing ?'):self.js.index('setHeader({ title: missing ?') + 450]
+        self.assertIn('${missing ? `<a class="btn small" href="#/">Go to Home</a>` : `<button type="button" class="btn small" data-retry-route>Try again</button>`}', err_block)
 
     def test_job_page_names_test_files_that_were_added_but_not_validated(self):
         self.assertIn("test file\")} added, not yet validated", self.js)
@@ -5987,7 +6005,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertNotIn('href="#/readiness"', onboarding)
         self.assertIn('act("distribute")', self.js)  # Delivery
         self.assertIn('act("logs_pull")', self.js)  # Device logs
-        self.assertIn("Open full console", self.html + self.js)
+        self.assertIn("Developer console", self.html + self.js)
 
     def test_test_menu_actions_and_button_widths(self):
         tests_src = self.js[self.js.index("pages.tests = async"):self.js.index("pages.git = async")]
@@ -6534,9 +6552,23 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertIn("Create GitHub repository", self.js)
 
     def test_console_stopped_message_in_js(self):
-        self.assertIn("Console connection was stopped", self.js)
+        self.assertIn("function consoleSessionState(", self.js)
+        for label in ("Connected", "Reconnecting…", "Connection lost", "Session ended", "Couldn’t start console", "End session", "Open console"):
+            self.assertIn(label, self.js)
         fn = self.js[self.js.index("function nextStep(r)"):self.js.index("pages.run =")]
         self.assertIn('r.action === "console"', fn)
+
+    def test_console_ux_fullscreen_and_simplified_keys(self):
+        self.assertIn('id="term-fullscreen-btn"', self.js)
+        self.assertIn(".term-wrap.term-fullscreen", self.css)
+        self.assertIn('wireRunTabs(id, isConsole)', self.js)
+        for action in ('data-term-action="copy"', 'data-term-action="find"', 'data-term-action="download"', 'data-term-action="clear"', 'data-term-action="end"'):
+            self.assertIn(action, self.js)
+        keys_block = self.js[self.js.index("const KEYS = ["):self.js.index("];", self.js.index("const KEYS = [")) + 2]
+        for removed in ('["y",', '["n",', '["q",'):
+            self.assertNotIn(removed, keys_block)
+        cfg_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "configuration.js").read_text()
+        self.assertIn('id: "console", label: "Developer console"', cfg_js)
 
     def test_job_type_cards_have_thematic_dimmed_and_brightened_background_art(self):
         self.assertIn(".job-type-card {", self.css)

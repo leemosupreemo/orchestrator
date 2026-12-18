@@ -308,22 +308,21 @@
     };
   }
 
-  function renderCreateMenu({ projectName = "", hasProject = false } = {}) {
+  function renderCreateMenuItems({ projectName = "", hasProject = false } = {}) {
     if (!hasProject) {
-      return `<details class="more create-menu" id="create-menu">
-        <summary class="btn primary home-new-job-btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></summary>
-        <div class="more-menu create-menu-pop" role="menu">
-          <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new</small></a>
-          <a class="create-menu-item" role="menuitem" href="#/new-project?mode=import"><strong>Import existing code</strong><small>Connect an existing repository or folder</small></a>
-        </div>
-      </details>`;
+      return `
+        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new</small></a>
+        <a class="create-menu-item" role="menuitem" href="#/new-project?mode=import"><strong>Import existing code</strong><small>Connect an existing repository or folder</small></a>`;
     }
+    return `
+      <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong><small>Work on ${esc(projectName || "active project")}</small></a>
+      <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new or import existing code</small></a>`;
+  }
+
+  function renderCreateMenu({ projectName = "", hasProject = false } = {}) {
     return `<details class="more create-menu" id="create-menu">
       <summary class="btn primary home-new-job-btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create</span></summary>
-      <div class="more-menu create-menu-pop" role="menu">
-        <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong><small>Work on ${esc(projectName || "active project")}</small></a>
-        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new or import existing code</small></a>
-      </div>
+      <div class="more-menu create-menu-pop" role="menu">${renderCreateMenuItems({ projectName, hasProject })}</div>
     </details>`;
   }
 
@@ -351,6 +350,7 @@
     capabilities,
     deriveProjectName,
     renderCreateMenu,
+    renderCreateMenuItems,
     renderOverrideChips,
     renderHeroShell,
     startTypewriterPlaceholder,

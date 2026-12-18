@@ -61,6 +61,25 @@ pages.checkup().then(page => console.log(JSON.stringify(page)));
         self.assertIn("Recheck", html)
         self.assertIn("Not ready to build", html)
         self.assertIn("Action needed", html)
+
+    def test_remote_computers_never_claim_ready_without_verified_readiness(self):
+        html = self.render(
+            self.setup(),
+            {"integrations": []},
+            {"items": []},
+            machines=[
+                {"name": "RemoteUnknown", "enabled": True, "takes_jobs": True, "models": 1},
+                {"name": "RemoteReachable", "enabled": True, "takes_jobs": True, "models": 1},
+            ],
+            ai_machines=[
+                {"name": "RemoteReachable", "reachable": True},
+            ],
+        )
+        self.assertIn("RemoteUnknown", html)
+        self.assertIn("Unknown", html)
+        self.assertIn("Reachable · Unverified", html)
+        computers_section = html[html.index('id="health-computers"'):html.index('id="computer-readiness"')]
+        self.assertNotIn("Ready to build", computers_section)
         self.assertIn("Xcode command line tools", html)
         self.assertIn("Technical details", html)
         self.assertNotIn("Maybe", html)
@@ -156,6 +175,25 @@ createReleaseTag().then(() => {
             {"items": [{"id": "build-tool", "title": "Build tool missing", "status": "fail", "detail": "Install npm"}]})
         self.assertIn("Build tool missing", html)
         self.assertIn("Action needed", html)
+
+    def test_remote_computers_never_claim_ready_without_verified_readiness(self):
+        html = self.render(
+            self.setup(),
+            {"integrations": []},
+            {"items": []},
+            machines=[
+                {"name": "RemoteUnknown", "enabled": True, "takes_jobs": True, "models": 1},
+                {"name": "RemoteReachable", "enabled": True, "takes_jobs": True, "models": 1},
+            ],
+            ai_machines=[
+                {"name": "RemoteReachable", "reachable": True},
+            ],
+        )
+        self.assertIn("RemoteUnknown", html)
+        self.assertIn("Unknown", html)
+        self.assertIn("Reachable · Unverified", html)
+        computers_section = html[html.index('id="health-computers"'):html.index('id="computer-readiness"')]
+        self.assertNotIn("Ready to build", computers_section)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is required")

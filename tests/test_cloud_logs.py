@@ -236,7 +236,9 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", build="124"), "sess-match")
             self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", version="1.0"), "sess-match")
             self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", device="16 Pro"), "sess-match")
-            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", build="777"), "sess-other")
+            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h"), "sess-other")
+            with self.assertRaises(CloudLogsError):
+                cloud_logs.resolve_session(object(), "latest", "24h", build="777")
 
     def test_debug_job_redacts_sensitive_tokens_before_prompt_ingestion(self):
         import debug_job

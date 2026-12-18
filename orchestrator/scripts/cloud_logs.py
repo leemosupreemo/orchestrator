@@ -377,6 +377,10 @@ def resolve_session(client: SentryLogsClient, session: str | None, since: str, *
         match = next((s for s in sessions if d in str(s.device or "").strip().lower()), None)
         if match:
             return match.session
+    if b or v or d:
+        raise CloudLogsError(
+            f"No app sessions matched build={b or '-'} version={v or '-'} device={d or '-'} in the last {since}."
+        )
     return sessions[0].session
 
 

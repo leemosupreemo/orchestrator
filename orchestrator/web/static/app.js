@@ -86,6 +86,20 @@ function endSigningIn(resume = false) {
   if (resume) refreshState().then(route);
 }
 
+function signInAttempt() {
+  return globalThis.__signingInAttempt || 0;
+}
+
+function isStaleSignIn(attempt) {
+  return attempt !== (globalThis.__signingInAttempt || 0);
+}
+
+function cancelSigningIn() {
+  globalThis.__signingInAttempt = signInAttempt() + 1;
+  endSigningIn(false);
+  if (typeof showSignInGate === "function") showSignInGate();
+}
+
 // Loading the app always starts on Home, not on a stale address from a reload, bookmark, or reopened tab. Keep only
 // email sign-in links, computer-pairing links, and tapped push-notification links (?machine=…).
 function landOnHomeOnLoad() {
@@ -132,6 +146,7 @@ const attrJSON = (o) => esc(JSON.stringify(o));
 let state = { project: null, runs: [], actions: {} };
 let cleanup = [];
 let current = { page: null, args: [], query: null, rendered: "" };
+let lastNonConsoleHash = "#/";
 // Set from the moment you pick another project until its first page is ready. While it is set, nothing may paint the
 // previous project's page (route, live refresh); the page shows a skeleton and the new project's name instead.
 let previewRecovery = null;
@@ -2388,16 +2403,15 @@ function showSigningIn(label = "Signing you in…", { onCancel = null } = {}) {
   if (mobileTitle) mobileTitle.innerHTML = `<span class="mobile-brand"><span class="brand-mark" aria-hidden="true"></span><span>Orchestrator</span></span>`;
   document.querySelector(".app")?.classList.add("session-locked");
   view.innerHTML = `<div class="signin-wrap"><div class="signin-card signing-in" role="status" aria-live="polite">
-      ${onCancel ? `<button type="button" class="dialog-close-btn signing-in-close" data-cancel-connect="1" aria-label="Cancel" title="Cancel">✕</button>` : ""}
+      <button type="button" class="dialog-close-btn signing-in-close" data-cancel-connect="1" aria-label="Cancel" title="Cancel">✕</button>
       <h2>${esc(label)}</h2>
       ${loadingSkeleton("home")}
     </div></div>`;
-  if (onCancel) {
-    view.querySelector("[data-cancel-connect]")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      onCancel();
-    });
-  }
+  view.querySelector("[data-cancel-connect]")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (typeof onCancel === "function") onCancel();
+    if (typeof cancelSigningIn === "function") cancelSigningIn();
+  });
 }
 
 // ---------------------------------------------------------------- account (hosted app)
@@ -2590,6 +2604,7 @@ function getPreviewRecovery() {
 
 // After Google (or another provider): on the hosted app, find your computers; elsewhere, sign in to this server directly.
 async function afterProviderSignIn(user, name) {
+  const attempt = globalThis.__signingInAttempt || 0;
   const provider = (name || "").toLowerCase().includes("google") ? "google"
     : (name || "").toLowerCase().includes("apple") ? "apple"
     : (name || "").toLowerCase().includes("github") ? "github"
@@ -2610,8 +2625,10 @@ async function afterProviderSignIn(user, name) {
   try {
     res = await api("auth", { method: "POST", body: { id_token: await user.getIdToken() } });
   } catch (apiErr) {
+    if (attempt !== (globalThis.__signingInAttempt || 0)) return;
     throw new Error(`Signed in as ${user.email || name}, but couldn't reach ${backend || "Orchestrator"} (${apiErr.message}). Make sure Orchestrator is running on your computer.`);
   }
+  if (attempt !== (globalThis.__signingInAttempt || 0)) return;
   await unlockWith(res.token, `Signed in as ${user.email || name}`, { home: true });
 }
 
@@ -2671,6 +2688,7 @@ function stopAccountPoll() { clearInterval(accountPoll); accountPoll = null; sto
 
 // Your computers: open the one you used last (or the only one), otherwise list them. A code from a link is handled first.
 async function openAccount({ list = false, message = "", troubleshoot = null } = {}) {
+  const s = signInAttempt();
   stopAccountPoll();
   signingIn = true; // keep background refreshes off these screens
   const code = Account.pendingCode();
@@ -2679,9 +2697,11 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
   let machines, invitations = [];
   try {
     ({ machines, invitations = [] } = await cpApi("machines"));
+    if (isStaleSignIn(s)) return;
     accountMachines = machines || [];
     accountMachinesAt = Date.now();
   } catch (err) {
+    if (isStaleSignIn(s)) return;
     if (err.status === 401) { endSigningIn(); return showSignInGate("Your sign-in expired. Sign in again.", "warning"); }
     return showAccountScreen(null, err.message || "Could not load your computers.", troubleshoot, { chosen: list, loadError: true });
   }
@@ -2696,8 +2716,7 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
     return enterMachine(pick, { failover: rest, snapshotFallback });
   }
 
-  // If opening automatically and a remembered/registered computer isn't reachable yet (e.g. heartbeat or tunnel starting up),
-  // briefly poll a few times before giving up to the computers screen.
+  // Briefly poll a few times if a remembered/registered computer is still starting up.
   if (!list && !message && !troubleshoot && ((machines || []).length > 0 || remembered)) {
     for (let attempt = 0; attempt < 3; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -3314,6 +3333,8 @@ async function createProjectAndResumeComposer({ summary, name, platform, visibil
   const reqText = String(summary || draft?.intent?.originalRequest || draft?.v?.summary || "").trim();
   if (!reqText) throw new Error("Describe what you want to build or do first.");
   const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const knownProjects = cc?.knownProjects?.({ project: state.project, projects: state.projects || state.project?.recent || [] })
+    || [state.project, ...(state.project?.recent || [])].filter((p, i, arr) => p?.root && arr.findIndex((x) => x?.root === p.root) === i);
   const durableContext = String(draft?.intent?.durableContext || reqText).trim();
   const chosenPlatform = String(platform || draft?.intent?.platform || "Not sure — recommend one").trim();
   const chosenVisibility = (visibility || draft?.intent?.visibility) === "public" ? "public" : "private";
@@ -3452,23 +3473,25 @@ async function enterMachine(machine, { failover = [], snapshotFallback = null, h
     toast(machine.online ? `Browser connection to ${machine.name} is unavailable. Showing saved snapshot.` : `${machine.name} is offline. Showing its last snapshot.`, "info");
     return showSnapshotScreen(machine.id, machine);
   }
+  const attempt = globalThis.__signingInAttempt || 0;
   let cancelled = false;
   showSigningIn(`Opening ${machine.name}…`, {
     onCancel: () => {
       cancelled = true;
-      openAccount({ list: true });
     },
   });
   try {
     let res;
     try { res = await signInToMachine(machine); }
     catch (error) {
-      if (cancelled) return;
+      if (cancelled || attempt !== (globalThis.__signingInAttempt || 0)) return;
       res = await repairMachineConnection(machine, error);
     }
-    if (cancelled) return;
+    if (cancelled || attempt !== (globalThis.__signingInAttempt || 0)) return;
     // Resume any draft started before this computer was connected, only if it matches this computer.
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const knownProjects = cc?.knownProjects?.({ project: state.project, projects: state.projects || state.project?.recent || [] })
+    || [state.project, ...(state.project?.recent || [])].filter((p, i, arr) => p?.root && arr.findIndex((x) => x?.root === p.root) === i);
     const rawDraft = cc?.loadPendingDraft?.() || null;
     const draft = rawDraft && cc?.matchesTarget?.(rawDraft, { machineId: machine.id }) ? rawDraft : null;
     if (draft) {
@@ -4467,14 +4490,35 @@ function partsSectionHtml(parts, jobId = "") {
 }
 
 // Job list sorting (tap Status / Last modified; tap again to reverse).
-const GROUP_ORDER = { needs_you: 0, working: 1, backlog: 2, done: 3 };
+const GROUP_ORDER = { needs_you: 1, working: 2, backlog: 4, done: 5 };
 let jobSort = { key: "status", dir: "asc" };
 try { jobSort = JSON.parse(localStorage.getItem("orchestrator_job_sort")) || jobSort; } catch {}
+
+function runningRunForJob(j) {
+  if (!j?.id || !Array.isArray(state?.runs)) return null;
+  return state.runs.find((r) => r.running && !(typeof isBackgroundRun === "function" && isBackgroundRun(r)) && (r.job === j.id || r.result_job === j.id)) || null;
+}
+
+function isActivelyExecutingRun(r) {
+  if (!r || !r.running || r.waiting || r.stopping || stoppingRuns.has(r.id)) return false;
+  return typeof runConnected !== "function" || runConnected();
+}
+
+function jobStatusPriority(j) {
+  const activeRun = runningRunForJob(j);
+  if (isActivelyExecutingRun(activeRun) || j.active_run || j.state?.label === "Running") return 0;
+  if (j.state?.group === "needs_you") return 1;
+  if (j.state?.label === "Paused" || j.state?.label === "Paused by you") return 3;
+  if (j.state?.label === "Queued" || j.state?.group === "working") return 2;
+  if (j.state?.group === "backlog" || j.state?.label === "Planned") return 4;
+  if (j.state?.group === "done") return 5;
+  return GROUP_ORDER[j.state?.group] ?? 4;
+}
 
 function sortJobs(jobs) {
   const { key, dir } = jobSort;
   const val = (j) => key === "status"
-    ? [j.active_run ? 1 : (GROUP_ORDER[j.state?.group] ?? 4), j.state?.label || ""]
+    ? [jobStatusPriority(j), j.state?.label || ""]
     : key === "type"
       ? [j.kind || j.type || ""]
       : [j.updated || 0];
@@ -4505,20 +4549,38 @@ function awayNote(j) {
 
 // A job in a list (Home, Auto-improve): title, status, when it last changed. Everything else about it is on its page
 // (docs/web-ui-conventions.md, Information depth).
-function jobTableRow(j, { hidden = false, note = "" } = {}) {
+function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
   const typeTag = j.is_orchestrator_improvement || j.tag === "improve_orchestrator"
     ? `<span class="job-type-tag job-type-auto-improve" title="Orchestrator Improvement">🏆 Orchestrator</span>`
     : `<span class="job-type-tag${j.epic ? " job-type-epic" : ""}">${esc(jobKind(j))}</span>`;
   const rowHref = j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
     : `#/jobs/${encodeURIComponent(j.id)}`;
-  const meta = [j.updated ? ago(j.updated) : "", note, awayNote(j)].filter(Boolean).join(" · ");
+  const activeRun = runningRunForJob(j);
+  const isActivelyRunning = isActivelyExecutingRun(activeRun);
+  const p = activeRun?.progress || {};
+  const rawDoing = p.activity || p.task || p.label || "";
+  const cleanDoing = /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(rawDoing).trim()) ? "" : String(rawDoing).trim();
+  const measurablePct = Number.isInteger(p.step) && Number.isInteger(p.total) && p.step > 0 && p.step <= p.total
+    ? Math.round((p.step / p.total) * 100)
+    : Number.isFinite(p.percent)
+      ? Math.max(0, Math.min(100, Math.round(p.percent)))
+      : null;
+  const progressBar = isActivelyRunning && measurablePct !== null && typeof activityView !== "undefined"
+    ? `<div class="job-row-progress">${activityView.renderBar({ percent: measurablePct }, { className: "live-run-progress" })}</div>`
+    : "";
+  const meta = isActivelyRunning
+    ? [cleanDoing || "Running", activeRun?.started ? elapsed(activeRun.started) : "", note, awayNote(j)].filter(Boolean).join(" · ")
+    : [j.updated ? ago(j.updated) : "", note, awayNote(j)].filter(Boolean).join(" · ");
+  const runningClass = isActivelyRunning ? " is-running-card" : "";
+  const sheenStyle = isActivelyRunning ? ` style="--sheen-delay:${((index % 5) * -1.8).toFixed(1)}s"` : "";
   return `
-    <a class="job-table-row job-summary-row${testsClass(j)}"${hidden ? " hidden" : ""} href="${rowHref}">
+    <a class="job-table-row job-summary-row${testsClass(j)}${runningClass}"${sheenStyle}${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(j.title)}</div>
         <div class="job-mobile-info">${jobPill(j)}</div>
         ${meta ? `<div class="job-meta">${esc(meta)}</div>` : ""}
+        ${progressBar}
       </div></div>
       <div class="col-type">${typeTag}</div>
       <div class="col-status">${jobPill(j)}</div>
@@ -4553,18 +4615,50 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
   const isUpdatingIssue = (text) => /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(text || "").trim());
   const doing = isUpdatingIssue(rawDoing) ? "" : rawDoing;
   const progressHtml = activityView[onJobPage ? "renderDetails" : "renderCompact"](presentingRun(r), esc, { connected: runConnected() });
+  const runHref = `#/runs/${encodeURIComponent(r.id)}`;
+  const primaryAction = r.waiting
+    ? `<a class="btn small primary" href="${runHref}">Respond</a>`
+    : showDetails
+      ? `<a class="btn small primary" href="${runHref}">View progress</a>`
+      : "";
+  const secondaryAction = [
+    onJobPage || !target ? "" : `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Job</a>`,
+    `<button class="btn small ${r.waiting ? "ghost" : "danger"}" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button>`,
+  ].filter(Boolean).join("");
+  const description = r.waiting
+    ? "Needs a response to continue."
+    : doing && showDoing
+      ? esc(doing)
+      : "";
+  const tone = r.waiting ? "attention" : isStopping ? "" : "working";
+  const running = Boolean(r.running && !r.waiting && !isStopping && (typeof runConnected !== "function" || runConnected()));
+  if (typeof Html !== "undefined" && Html.statusCard) {
+    return Html.statusCard({
+      kind: `live-run${r.waiting ? " waiting" : ""}${isStopping ? " stopping" : ""}`,
+      variant: "compact",
+      tone,
+      running,
+      attrs: `data-run-id="${esc(r.id)}"${isStopping ? ' aria-busy="true"' : ""}`,
+      title: esc(r.title),
+      statusLabel: runPill(r),
+      description,
+      progress: progressHtml,
+      meta: facts.map(esc).join(" · "),
+      primaryAction,
+      secondaryAction,
+      extra: overlayHtml,
+    });
+  }
   return `<div class="live-run ${r.waiting ? "waiting" : ""} ${isStopping ? "stopping" : ""}" data-run-id="${esc(r.id)}" ${isStopping ? 'aria-busy="true"' : ""}>
     ${overlayHtml}
-    <a class="main-col" href="#/runs/${encodeURIComponent(r.id)}">
+    <a class="main-col" href="${runHref}">
       <div class="live-run-head"><span class="title">${esc(r.title)}</span>${runPill(r)}</div>
       <div class="meta">${facts.map(esc).join(" · ")}</div>
       ${progressHtml}
       ${doing && showDoing ? `<div class="live-run-doing">${esc(doing)}</div>` : ""}
     </a>
     <div class="row">
-      ${showDetails ? `<a class="btn small" href="#/runs/${encodeURIComponent(r.id)}">Details</a>` : ""}
-      ${onJobPage || !target ? "" : `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Job</a>`}
-      <button class="btn small danger" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button></div></div>`;
+      ${primaryAction}${secondaryAction}</div></div>`;
 }
 
 function runItem(r) {
@@ -5739,22 +5833,22 @@ function homeGroupOpen(group, filter, saved) {
 
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
-function jobSwipeRow(j, { hidden = false, note = "" } = {}) {
-  if (j.active_run) return jobTableRow(j, { hidden, note });
+function jobSwipeRow(j, { hidden = false, note = "", index = 0 } = {}) {
+  if (j.active_run || runningRunForJob(j)) return jobTableRow(j, { hidden, note, index });
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
     <button type="button" class="job-swipe-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" tabindex="-1">Archive</button>
-    ${jobTableRow(j, { note })}
+    ${jobTableRow(j, { note, index })}
     <button type="button" class="btn small ghost icon-only job-hover-archive" data-archive-jobs='${attrJSON([j.id])}'${remote} aria-label="Archive ${esc(j.title)}" title="Archive${esc(where)} (branch and files stay; Undo or restore from Archived)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-archive"/></svg></button>
   </div>`;
 }
 
 // One group on Home: the outcome's row with a toggle beside it (not inside its link), then its parts, indented by depth.
 // A standalone job is just its row. Archived parts show as plain rows; a stand-in root names a job not on this computer.
-function homeGroupHtml(group, { open = false, hidden = false } = {}) {
+function homeGroupHtml(group, { open = false, hidden = false, index = 0 } = {}) {
   const { root, members, attention } = group;
-  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden });
+  if (!members.length && !root.placeholder && !root.archived) return jobSwipeRow(root, { hidden, index });
   const key = `home-group-${String(root.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
   const note = attention && !homeNeedsYou(root) ? `${attention} need${attention === 1 ? "s" : ""} you` : "";  // its own status says so already when it needs you itself
   // An archived row (a completed part, or a finished job that still has open parts): no live state, so a plain row.
@@ -6158,8 +6252,7 @@ pages.home = async (_, query) => {
   }
   if (!sameProject()) return {stale: true};
   // 1) Default ordered by most recent
-  const runningRuns = state.runs.filter((r) => r.running && !isBackgroundRun(r)); // a live preview shows in the Preview card
-  const isRunningNow = (j) => runningRuns.some((r) => r.job === j.id || r.result_job === j.id); // shown in Running now, not again in the list
+  const runningRuns = state.runs.filter((r) => r.running && !isBackgroundRun(r)); // live runs attach to their parent job in Jobs list
   const continuedOn = new Map(); // local job id -> the computer that continued it (its copy says it came from here)
   const localImportedAt = new Map(jobs.map((j) => [j.id, j.imported_at])); // a job brought back here is newer than the copy it left
   const remoteJobs = await (async () => {
@@ -6315,14 +6408,14 @@ pages.home = async (_, query) => {
   const HOME_FILTERS = {
     all: ["All", (j) => !isFinished(j)],
     needs_you: ["Needs you", (j) => j.state.group === "needs_you" && !j.active_run],
-    working: ["In progress", (j) => j.state.group === "working" || j.active_run || j.state.label === "Paused"], // a paused job is mid-build
+    working: ["Running", (j) => Boolean(runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
     backlog: ["Backlog", (j) => j.state.group === "backlog"],
   };
   const requested = (query && query.get("filter")) || "all";
   const filter = HOME_FILTERS[requested] ? requested : "all";
   const jumpToFinished = requested === "done" || requested === "archived";
   const activeJobs = sortedJobs.filter((j) => !isFinished(j));
-  const listed = (fn) => sortedJobs.filter((j) => !isRunningNow(j) && fn(j));
+  const listed = (fn) => sortedJobs.filter(fn);
   const requestedState = (query && query.get("state")) || ""; // one status within the filter, from the Project status card
   const requestedCategory = (query && query.get("category")) || "";
   const homeStatusCategory = (j) => {
@@ -6449,11 +6542,6 @@ pages.home = async (_, query) => {
   // Local jobs only: the switch can't change a job that runs on another computer.
   const inProgress = sortedJobs.filter((j) => !j.remote_machine && HOME_FILTERS.working[1](j));
 
-  const runningBanner = runningRuns.length
-    ? `<section class="card mb-16" id="home-running"><div class="card-h"><h2>Running now</h2><span class="count">${runningRuns.length}</span></div>
-        <div class="list">${runningRuns.map((run) => liveRunCard(run, { showDetails: false, showDoing: false })).join("")}</div></section>`
-    : "";
-
   const productComplete = Boolean(product?.sections?.length && product.sections.every((x) => x.filled));
   const productCardHtml = product ? productStripHtml(product, jobs, { collapsed: productComplete }) : "";
 
@@ -6501,7 +6589,6 @@ pages.home = async (_, query) => {
       ${!productComplete ? productCardHtml : ""}
 
       ${unfinishedPlansHtml(unfinishedPlans?.requests)}
-      ${runningBanner}
 
       <section class="card" id="home-jobs">
         <div class="card-h card-h-wrap home-jobs-h">
@@ -6526,7 +6613,7 @@ pages.home = async (_, query) => {
               <button type="button" class="col-status sort-head" data-sort="status" aria-label="Sort by status">Status${sortArrow("status")}</button>
             </div>
             <div class="job-table-body" id="job-list">
-              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups) })).join("")}
+              ${filteredGroups.map((g, n) => homeGroupHtml(g, { hidden: n >= HOME_JOBS_SHOWN, open: homeGroupOpen(g, filter, savedGroups), index: n })).join("")}
             </div>
             ${filteredGroups.length > HOME_JOBS_SHOWN ? `<div class="card-b"><button type="button" class="btn small" data-show-all="job-list">Show all ${filteredGroups.length}</button></div>` : ""}
           </div>
@@ -10436,6 +10523,8 @@ pages.new = async (_, query) => {
   let draft = null;
   try { draft = njDraftRestore(JSON.parse(localStorage.getItem(draftKey) || "null"), query); } catch { /* no draft */ }
   const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const knownProjects = cc?.knownProjects?.({ project: state.project, projects: state.projects || state.project?.recent || [] })
+    || [state.project, ...(state.project?.recent || [])].filter((p, i, arr) => p?.root && arr.findIndex((x) => x?.root === p.root) === i);
   const rawPendingDraft = cc?.loadPendingDraft?.() || null;
   const pendingMatchesProject = Boolean(
     rawPendingDraft
@@ -13088,11 +13177,18 @@ pages.measure = async (_, query) => {
   const features = data.features || [];
   const connected = Boolean(data.provider && data.key_set);
   const allKpis = features.flatMap((f) => (f.kpis || []).map((k) => ({ ...k, _featureId: f.id, _featureName: f.name })));
-  const primary = allKpis.find((k) => k.role === "primary") || allKpis[0] || null;
-  const guardrails = allKpis.filter((k) => k !== primary).slice(0, 3);
+  const primary = allKpis.find((k) => k.role === "primary") || (allKpis.length === 1 ? allKpis[0] : null);
+  const guardrails = allKpis.filter((k) => k !== primary);
+  const visibleGuardrails = guardrails.slice(0, 3);
+  const extraGuardrails = guardrails.slice(3);
   const monitoring = (Array.isArray(data.monitoring) ? data.monitoring : []).filter((m) => m.connected);
+  const isMetricTracked = (k) => {
+    const src = String(k?.source || "").toLowerCase();
+    if (src && monitoring.some((m) => m.id === src)) return true;
+    return connected;
+  };
   const fmtTarget = (k) => k.target == null ? "" : `${k.direction === "up" ? "≥" : k.direction === "down" ? "≤" : ""}${esc(k.target)}${k.unit ? ` ${esc(k.unit)}` : ""}`;
-  const fmtValue = (k) => k.status?.latest ? `${esc(k.status.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}` : "Awaiting data";
+  const fmtValue = (k) => (isMetricTracked(k) && k.status?.latest) ? `${esc(k.status.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}` : "Awaiting data";
   const firstFeatureId = features[0]?.id || "";
 
   const guardrailRow = (k) => {
@@ -13112,7 +13208,7 @@ pages.measure = async (_, query) => {
   };
 
   let mainHtml = "";
-  if (!primary && !data.success_measures?.trim()) {
+  if (!allKpis.length && !data.success_measures?.trim()) {
     mainHtml = `<section class="card mb-16" id="success-metrics-empty">
       <div class="card-b stack gap-12">
         <h2 class="m-0">What does success look like?</h2>
@@ -13144,7 +13240,8 @@ pages.measure = async (_, query) => {
       </section>` : ""}
       ${guardrails.length ? `<section class="card mb-16" id="success-guardrails">
         <div class="card-h"><h2>Guardrails</h2>${firstFeatureId && guardrails.length < 3 ? `<button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button>` : ""}</div>
-        <div class="list">${guardrails.map(guardrailRow).join("")}</div>
+        <div class="list">${visibleGuardrails.map(guardrailRow).join("")}</div>
+        ${extraGuardrails.length ? `<details class="fold card-b"><summary class="muted">More metrics (${extraGuardrails.length})</summary><div class="list mt-8">${extraGuardrails.map(guardrailRow).join("")}</div></details>` : ""}
       </section>` : (firstFeatureId && primary ? `<section class="card mb-16" id="success-guardrails">
         <div class="card-h"><h2>Guardrails</h2><button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button></div>
         <div class="card-b"><p class="muted m-0">Protect reliability or latency alongside your primary metric (up to 3).</p></div>
@@ -14076,15 +14173,45 @@ pages.checkup = async () => {
   const environmentHtml = (items, available = Boolean(preflight)) => items.length ? items.map(environmentRow).join("") : `<div class="empty">${available ? "No build or machine checks are needed for this project." : "Environment checks are unavailable. Try again."}</div>`;
   const next = required.find((i) => i.status !== "ok") || workflows.find((i) => i.status !== "ok") || environmentChecks.find((i) => i.status !== "ok" && i.route);
   const enabledMachines = (config?.machines || []).filter((m) => m.enabled !== false && m.takes_jobs !== false);
+  const currentHasWarn = sortedEnvChecks.some((c) => c.status === "warn" || c.status === "unknown");
   const computersHtml = enabledMachines.length ? `<section class="card mb-16" id="health-computers">
       <div class="card-h"><h2>Computers</h2><span class="count">${enabledMachines.length}</span></div>
       <div class="list">${enabledMachines.map((m) => {
-        const reachable = reachableMap.size ? reachableMap.get(m.name) !== false : true;
+        const hasReachability = reachableMap.has(m.name);
+        const reachable = reachableMap.get(m.name) === true;
         const isCurrent = currentComputer && m.name === currentComputer;
         const hasFailingCheck = isCurrent && sortedEnvChecks.some((c) => c.status === "fail" || c.status === "todo");
-        const ok = reachable && (m.models > 0) && (!needsXcode || m.xcode || !isCurrent) && !hasFailingCheck;
-        const statusText = !reachable ? "Offline" : hasFailingCheck ? "Needs attention" : m.models <= 0 ? "No AI models" : ok ? "Ready to build" : "Needs attention";
-        return `<div class="item"><div class="main-col"><div class="title">${esc(m.name)}</div></div><span class="pill ${ok ? "done" : "attention"}">${esc(statusText)}</span></div>`;
+        let tone = "attention";
+        let statusText = "Unverified";
+        if (hasReachability && !reachable) {
+          tone = "failed";
+          statusText = "Offline";
+        } else if (hasFailingCheck) {
+          tone = "failed";
+          statusText = "Needs attention";
+        } else if (m.models <= 0) {
+          tone = "attention";
+          statusText = "No AI models";
+        } else if (needsXcode && !m.xcode) {
+          tone = "attention";
+          statusText = "Needs attention";
+        } else if (!hasReachability && !isCurrent) {
+          tone = "";
+          statusText = "Unknown";
+        } else if (isCurrent && !preflight) {
+          tone = "attention";
+          statusText = "Unverified";
+        } else if (isCurrent && currentHasWarn) {
+          tone = "attention";
+          statusText = "Unverified";
+        } else if (isCurrent) {
+          tone = "done";
+          statusText = "Ready to build";
+        } else {
+          tone = "attention";
+          statusText = "Reachable · Unverified";
+        }
+        return `<div class="item"><div class="main-col"><div class="title">${esc(m.name)}</div></div><span class="pill ${tone}">${esc(statusText)}</span></div>`;
       }).join("")}</div>
     </section>` : "";
   return {
@@ -14132,109 +14259,249 @@ pages.checkup = async () => {
   };
 };
 
+const helpMenuTrigger = $("#help-menu-trigger");
+const helpMenu = $("#help-context-menu");
+
+function helpSuggestionsForRoute() {
+  const page = current?.page || "home";
+  if (typeof HelpWiki !== "undefined") {
+    return HelpWiki.suggestionsFor(page).map((a) => [a.title, `#/help?article=${encodeURIComponent(a.id)}`]);
+  }
+  return [];
+}
+
+function renderHelpContextMenu() {
+  if (!helpMenu) return;
+  const suggestions = helpSuggestionsForRoute();
+  const row = (icon, label, attrs, chevron = false) =>
+    `<button type="button" role="menuitem" ${attrs}><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg><span>${esc(label)}</span>${chevron ? '<span class="help-menu-spacer" aria-hidden="true">›</span>' : ""}</button>`;
+  const linkRow = (icon, label, href, chevron = true) =>
+    `<a role="menuitem" href="${esc(href)}" data-help-close><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg><span>${esc(label)}</span>${chevron ? '<span class="help-menu-spacer" aria-hidden="true">›</span>' : ""}</a>`;
+  helpMenu.innerHTML = `
+    ${suggestions.length ? `<div class="help-menu-section"><div class="help-menu-heading">Suggested help</div>${suggestions.map(([label, href]) => linkRow("i-doc", label, href, true)).join("")}</div>` : ""}
+    <div class="help-menu-section">
+      ${row("i-search", "Search help…", 'data-help-op="search"')}
+      ${linkRow("i-doc", "Help Center", "#/help", true)}
+      ${linkRow("i-checklist", "Getting started", "#/help?article=what-is-orchestrator", true)}
+      ${linkRow("i-doc", "Keyboard shortcuts", "#/help?article=glossary-reference", true)}
+    </div>
+    <div class="help-menu-section">
+      <div class="help-menu-heading">Support</div>
+      ${row("i-mail", "Contact support", 'data-help-op="support"')}
+      ${row("i-feedback", "Send feedback", 'data-help-op="feedback"')}
+      ${row("i-plus", "Request a feature", 'data-help-op="feature"')}
+    </div>
+    <div class="help-menu-section">
+      <div class="help-menu-heading">Community</div>
+      ${linkRow("i-sparkle", "Improve Orchestrator", "#/auto-improve", true)}
+    </div>`;
+}
+
+function closeHelpMenu() {
+  if (!helpMenu) return;
+  helpMenu.hidden = true;
+  helpMenuTrigger?.setAttribute("aria-expanded", "false");
+}
+
+function openHelpMenu() {
+  if (!helpMenu) return;
+  renderHelpContextMenu();
+  helpMenu.hidden = false;
+  helpMenuTrigger?.setAttribute("aria-expanded", "true");
+}
+
+helpMenuTrigger?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (helpMenu?.hidden) openHelpMenu();
+  else closeHelpMenu();
+});
+
+helpMenu?.addEventListener("click", (e) => {
+  if (e.target.closest("[data-help-close]")) { closeHelpMenu(); return; }
+  const btn = e.target.closest("[data-help-op]");
+  if (!btn) return;
+  const op = btn.dataset.helpOp;
+  closeHelpMenu();
+  if (op === "search") {
+    location.hash = "#/help?focus=search";
+  } else if (op === "support") {
+    Feedback.open({ initialStep: "feedback", category: "support", userName: state.you?.email || "" });
+  } else if (op === "feedback") {
+    Feedback.open({ initialStep: "feedback", category: "general", userName: state.you?.email || "" });
+  } else if (op === "feature") {
+    Feedback.open({ initialStep: "feedback", category: "feature_request", userName: state.you?.email || "" });
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (helpMenu && !helpMenu.hidden && !e.target.closest("#help-context-menu, #help-menu-trigger")) {
+    closeHelpMenu();
+  }
+});
+
 pages.help = async (_args, query) => {
   const config = await api("config").catch(() => null);
-  const guides = (config?.docs || []).filter((g) => g.section === "Orchestrator docs"); // how Orchestrator itself works
-  return {
-  title: "Help",
-  sub: "How Orchestrator works, where things are, and what the words mean.",
-  html: `
-    <section class="card mb-16"><div class="card-h"><h2>How a piece of work flows</h2></div><div class="card-b">
-      <ol class="help-steps">
-        <li><strong>Describe it.</strong> <a href="#/new">New job</a>: pick the kind of work and answer only what that kind needs. A bug asks how to reproduce it and offers your latest logs; a design takes images or a Figma link; a quick change is one box. Leave out anything you don't care about and the AI picks sensible defaults, then lists what it assumed.</li>
-        <li><strong>It gets planned.</strong> You may be asked a question. Anything waiting on you is marked in the job list on <a href="#/">Home</a>, with its next step on the row.</li>
-        <li><strong>It gets built.</strong> A worker writes the code and the tests, on its own branch. Pause it any time; Resume picks up at the next task.</li>
-        <li><strong>You review it.</strong> The job page shows progress, test cases, changes and a scope check. Ask the AI about it, revise the plan, or run a fix.</li>
-        <li><strong>You ship it.</strong> Merge (or Mark complete), then send a build to testers from <a href="#/delivery">Delivery</a>.</li>
-        <li><strong>You learn from it.</strong> Give each feature KPIs on <a href="#/measure">Analytics</a> and log what you find.</li>
-      </ol></div></section>
-    <section class="card mb-16"><div class="card-h"><h2>Where things are</h2></div><div class="list">
-      ${[["Home", "#/", "What's waiting on you (across projects), then all jobs."], ["Product", "#/product", "The one-page requirements every job reads, and the epics it breaks down into. Edit it, import a PRD, see its history, link epics to Jira."],
-         ["Tests", "#/tests", "Test cases by area, suites, coverage."], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles."], ["Packages", "#/packages", "The libraries and plugins the project uses; an AI review suggests more, and adding one starts a job."], ["Delivery", "#/delivery", "What's live, what testers have, what's ready, pipeline."], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log."],
-         ["Project health", "#/checkup", "Operational readiness and computer diagnostics."], ["Projects", "#/projects", "Switch, add or start a project."], ["Activity", "#/activity", "Commands and runs, with live output."],
-         ["Configuration", "#/config", "Models, keys, machines, alerts, Firebase."]].map(([name, href, what]) => `<a class="item" href="${href}"><div class="main-col"><div class="title">${esc(name)}</div><div class="meta">${esc(what)}</div></div></a>`).join("")}
-    </div></section>
-    <section class="card mb-16"><div class="card-h"><h2>Words we use</h2></div><div class="card-b"><dl class="help-terms">
-      <dt>Job</dt><dd>One piece of work: a bug fix, feature, design, test addition or quick change. It has a plan, a branch and a status.</dd>
-      <dt>Run</dt><dd>One command Orchestrator executed, such as a build or a fix attempt. A job can have many runs.</dd>
-      <dt>Feature</dt><dd>Something a user would name, like “Lobby seats”. Jobs are grouped under features, and each feature can own parts of the code.</dd>
-      <dt>Test case</dt><dd>A planned check with steps and an expected result. It is “covered” when a test in the code carries its id or is assigned to it.</dd>
-      <dt>Scope check</dt><dd>Compares what a job changed with what it planned, and flags extras like new dependencies or unplanned files.</dd>
-      <dt>KPI</dt><dd>How you will judge a feature: an event that is tracked, with a target. You log results and decide to keep, iterate or drop.</dd>
-      <dt>Pause</dt><dd>Stops the worker. The job keeps its work; Resume continues from the next task.</dd>
-    </dl></div></section>
-    <section class="card mb-16" id="help-breakdown-techniques" tabindex="-1"><div class="card-h"><h2>Breakdown techniques</h2></div><div class="card-b"><dl class="help-terms">
-      <dt>Let Orchestrator choose</dt><dd>Automatically picks the technique that best fits your PRD — a story map for user-facing flows, a work breakdown for technical deliverables, or a short list when requirements are still brief.</dd>
-      <dt>Story map: the flows people follow</dt><dd>Organizes epics along the end-to-end user journey and groups them into release slices (<strong>MVP</strong>, <strong>Next</strong>, <strong>Later</strong>) so the smallest working version ships first.</dd>
-      <dt>Work breakdown: top-down deliverables</dt><dd>Splits the product into structural components and dependency layers (Layer 1, Layer 2, …) — best for technical platforms, engines, APIs, or multi-part systems.</dd>
-      <dt>Short list</dt><dd>Produces a concise, flat set of high-level epics without extra slicing — best for early ideas, small prototypes, or sparse PRDs.</dd>
-    </dl></div></section>
-    <section class="card"><div class="card-h"><h2>Common questions</h2></div><div class="card-b help-faq">
-      <details><summary>A job won't run</summary><p>Jobs need a Git repository, a machine, a model and a ready AI provider. GitHub workflows also need GitHub sign-in. The <a href="#/checkup">Onboarding checklist</a> shows what's missing and where to fix it.</p></details>
-      <details><summary>How do I get better plans?</summary><p>Fill in the <a href="#/product">product requirements</a>: what you're building, who it's for, the core features, how it should look and feel, and what it should not be. Every plan is written against it. All of it is optional, and “not sure yet” is a fine answer. Draft it from your project, or import a PRD you already have. It keeps itself up to date as jobs finish, and you can see and undo every change.</p></details>
-      <details><summary>I changed my mind about a job</summary><p>Use <strong>Revise plan</strong> in the job's More menu to re-plan, or <strong>Discard job</strong> to revert its changes and delete its branch. Discard can't be undone.</p></details>
-      <details><summary>I deleted something by mistake</summary><p>Deleting a feature or KPI shows an Undo for 10 seconds. A job you archived can be restored from <a href="#/?filter=archived">Archived</a>, the last section on Home.</p></details>
-      <details><summary>How do I get alerts when I'm away?</summary><p>Everything is under <a href="#/config/alerts">Configuration → Alerts</a>: this browser or phone (turned on in the hosted app, alerts arrive even with Orchestrator closed, and you're told if your computer goes offline mid-run; on iPhone, add it to your Home Screen first), Slack, email, and a notification on your Mac. The sidebar's <strong>Notify me when done</strong> is a shortcut for this device.</p></details>
-      <details><summary>Where are the full guides?</summary><p>In <strong>Orchestrator guides</strong> below. The terminal console has everything too: use <strong>Open full console</strong>.</p></details>
-    </div></section>
-    ${guides.length ? `<section class="card mb-16" id="help-guides"><div class="card-h"><h2>Orchestrator guides</h2><span class="count">${guides.length}</span></div>
-      <div class="list">${guides.map((g) => `<div class="item"><div class="main-col"><div class="title">${esc(g.name)}</div></div>
-        <div class="side"><button type="button" class="btn small" data-guide="${esc(g.id)}">Read</button></div></div>`).join("")}</div></section>` : ""}
-    <section class="card mb-16" id="help-tools-alerts"><div class="card-h"><h2>Tools &amp; alerts</h2></div><div class="card-b">
-      <div class="row gap-8 wrap">
-        <button type="button" class="btn small" data-action="console" data-owner-only><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg> Open full console</button>
-        <button type="button" class="btn small" id="help-notify-btn" hidden>Get alerts on this phone</button>
-      </div>
-    </div></section>
-    <section class="card"><div class="card-h"><h2>Missing a feature or have feedback?</h2></div><div class="card-b">
-      <p class="muted mb-12">Tell us what felt off, request a missing feature, or share ideas to make Orchestrator better. We read every message.</p>
-      <div class="row gap-8">
-        <button type="button" class="btn small primary" id="help-feature-btn">Request a feature or share feedback</button>
-        <button type="button" class="btn small" id="help-feedback-btn">Send feedback</button>
-      </div>
-    </div></section>
-    <section class="card prize-card"><div class="card-h"><h2>Contributor prize 🏆</h2></div><div class="card-b">
-      <div class="prize-card-badge mb-8"><span class="prize-badge">🏆 Prize Challenge</span></div>
-      <p class="mb-12">Build an improvement for Orchestrator. Selected contributions win a prize and core inclusion.</p>
-      <div class="row gap-8">
-        <button type="button" class="btn small primary" id="help-create-improve-job-btn">Improve Orchestrator</button>
-        <button type="button" class="btn small" id="help-submit-improvement-btn">Submit improvement 🏆</button>
-      </div>
-    </div></section>`,
-  after: () => {
-    if (query?.get("section") === "breakdown-techniques") {
-      const target = $("#help-breakdown-techniques");
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-        target.focus?.({ preventScroll: true });
-      }
-    }
-    view.querySelectorAll("[data-guide]").forEach((b) => b.addEventListener("click", async () => {
-      b.disabled = true;
-      try {
-        const g = await api(`config/doc?id=${encodeURIComponent(b.dataset.guide)}`);
-        const closed = formDialog(g.name, `<pre class="doc-text">${esc(g.text)}</pre>`, "Close");
-        $("#dialog-cancel").hidden = true;
-        await closed;
-      } catch (err) { toast(err.message, true); } finally { if (b.isConnected) b.disabled = false; }
-    }));
-    $("#help-feedback-btn")?.addEventListener("click", () => {
-      Feedback.open({ initialStep: "feedback", userName: state.you?.email || "" });
-    });
-    if (typeof renderNotifyBtn === "function") renderNotifyBtn();
-    $("#help-notify-btn")?.addEventListener("click", () => {
-      if (typeof toggleDeviceAlerts === "function") toggleDeviceAlerts();
-    });
-    $("#help-feature-btn")?.addEventListener("click", () => {
-      Feedback.open({ initialStep: "feedback", category: "feature_request", userName: state.you?.email || "" });
-    });
-    $("#help-create-improve-job-btn")?.addEventListener("click", () => {
-      location.hash = "#/auto-improve";
-    });
-    $("#help-submit-improvement-btn")?.addEventListener("click", () => {
-      Feedback.open({ initialStep: "improve_orchestrator", category: "improve_orchestrator", userName: state.you?.email || "" });
-    });
+  const guides = (config?.docs || []).filter((g) => g.section === "Orchestrator docs");
+  const wiki = typeof HelpWiki !== "undefined" ? HelpWiki : { CATEGORIES: [], ARTICLES: [], search: () => ({ articles: [], actions: [] }), extractOutline: () => [], categoryLabel: () => "Documentation", getArticle: () => null, articlesIn: () => [] };
+  const sectionParam = query?.get("section") || "";
+  const topicParam = query?.get("topic") || "";
+  const articleId = sectionParam === "breakdown-techniques" ? "breakdown-techniques"
+    : (query?.get("article") || (topicParam ? (wiki.articlesIn(topicParam)[0]?.id || "") : ""));
+  const article = articleId ? wiki.getArticle(articleId) : null;
+
+  if (article) {
+    const idx = wiki.ARTICLES.findIndex((a) => a.id === article.id);
+    const prev = idx > 0 ? wiki.ARTICLES[idx - 1] : null;
+    const next = idx >= 0 && idx < wiki.ARTICLES.length - 1 ? wiki.ARTICLES[idx + 1] : null;
+    const outline = wiki.extractOutline(article.body);
+    const related = (article.related || []).map((rid) => wiki.getArticle(rid)).filter(Boolean);
+    const renderedBody = typeof Markdown !== "undefined" && typeof Markdown.render === "function"
+      ? Markdown.render(article.body)
+      : `<pre class="doc-text">${esc(article.body)}</pre>`;
+    const navHtml = wiki.CATEGORIES.map((cat) => {
+      const items = wiki.articlesIn(cat.id);
+      if (!items.length) return "";
+      const isOpen = cat.id === article.category;
+      return `<details${isOpen ? " open" : ""}><summary>${esc(cat.label)}</summary>
+        <div class="wiki-nav-links">${items.map((item) => `<a href="#/help?article=${encodeURIComponent(item.id)}"${item.id === article.id ? ' class="active"' : ""}>${esc(item.title)}</a>`).join("")}</div>
+      </details>`;
+    }).join("");
+    let helpfulVote = "";
+    try { helpfulVote = localStorage.getItem(`orchestrator_help_vote_${article.id}`) || ""; } catch {}
+    return {
+      title: "Help Center",
+      sub: "",
+      actions: `<a class="btn small ghost" href="#/help">All topics</a>`,
+      html: `<div class="wiki-layout">
+        <aside class="wiki-nav" aria-label="Documentation topics">
+          <input type="search" id="help-search" placeholder="Search help…" aria-label="Search help">
+          <div id="help-search-results" class="wiki-search-results" hidden></div>
+          ${navHtml}
+        </aside>
+        <article class="wiki-article"${sectionParam === "breakdown-techniques" ? ' id="help-breakdown-techniques" tabindex="-1"' : ""}>
+          <div class="wiki-breadcrumb"><a href="#/help">Help Center</a> / ${esc(wiki.categoryLabel(article.category))}</div>
+          <h2 class="wiki-article-title">${esc(article.title)}</h2>
+          <p class="wiki-article-summary">${esc(article.summary)}</p>
+          <div class="wiki-article-body md">${renderedBody}</div>
+          ${(article.actions || []).length ? `<div class="wiki-article-actions">${article.actions.map((act) => `<a class="btn small primary" href="${esc(act.href)}">${esc(act.label)} ›</a>`).join("")}</div>` : ""}
+          <footer class="wiki-footer">
+            <div class="row gap-8 align-center wrap">
+              <span class="muted">Was this helpful?</span>
+              <button type="button" class="btn small${helpfulVote === "yes" ? " primary" : " ghost"}" data-help-vote="yes">Yes</button>
+              <button type="button" class="btn small${helpfulVote === "no" ? " primary" : " ghost"}" data-help-vote="no">No</button>
+              <span class="muted" id="help-vote-thanks"${helpfulVote ? "" : " hidden"}>Thanks for your feedback.</span>
+            </div>
+            ${related.length ? `<div><strong class="block mb-8">Related articles</strong><div class="list">${related.map((r) => `<a class="item" href="#/help?article=${encodeURIComponent(r.id)}"><div class="main-col"><div class="title">${esc(r.title)}</div></div><span class="help-menu-spacer" aria-hidden="true">›</span></a>`).join("")}</div></div>` : ""}
+            <div class="wiki-prev-next">
+              ${prev ? `<a class="btn small ghost" href="#/help?article=${encodeURIComponent(prev.id)}">← ${esc(prev.title)}</a>` : "<span></span>"}
+              ${next ? `<a class="btn small ghost" href="#/help?article=${encodeURIComponent(next.id)}">${esc(next.title)} →</a>` : "<span></span>"}
+            </div>
+          </footer>
+        </article>
+        ${outline.length ? `<aside class="wiki-outline" aria-label="On this page"><div class="wiki-outline-title">On this page</div>${outline.map((h) => `<a href="#/help?article=${encodeURIComponent(article.id)}">${esc(h.text)}</a>`).join("")}</aside>` : ""}
+      </div>`,
+      after: () => {
+        const searchEl = $("#help-search");
+        const resultsEl = $("#help-search-results");
+        if (searchEl && resultsEl) {
+          searchEl.addEventListener("input", () => {
+            const q = searchEl.value.trim();
+            if (!q) { resultsEl.hidden = true; resultsEl.innerHTML = ""; return; }
+            const { articles, actions } = wiki.search(q);
+            resultsEl.hidden = false;
+            resultsEl.innerHTML = articles.length || actions.length
+              ? `<div class="list">${articles.slice(0, 5).map((a) => `<a class="item" href="#/help?article=${encodeURIComponent(a.id)}"><div class="main-col"><div class="title">${esc(a.title)}</div><div class="meta">${esc(wiki.categoryLabel(a.category))}</div></div></a>`).join("")}${actions.map((a) => `<a class="item" href="${esc(a.href)}"><div class="main-col"><div class="title">${esc(a.label)} ↗</div></div></a>`).join("")}</div>`
+              : `<div class="empty">No matching articles.</div>`;
+          });
+        }
+        view.querySelectorAll("[data-help-vote]").forEach((btn) => btn.addEventListener("click", () => {
+          try { localStorage.setItem(`orchestrator_help_vote_${article.id}`, btn.dataset.helpVote); } catch {}
+          view.querySelectorAll("[data-help-vote]").forEach((b) => b.classList.toggle("primary", b === btn));
+          const thanks = $("#help-vote-thanks");
+          if (thanks) thanks.hidden = false;
+        }));
+      },
+    };
   }
+
+  const popular = wiki.ARTICLES.filter((a) => a.popular);
+  return {
+    title: "Help Center",
+    sub: "How can we help?",
+    html: `
+      <section class="wiki-search-box">
+        <label class="field m-0">
+          <span class="sr-only">Search guides, topics and troubleshooting</span>
+          <input type="search" id="help-search" placeholder="Search guides, topics and troubleshooting…">
+        </label>
+        <div id="help-search-results" class="wiki-search-results" hidden></div>
+      </section>
+      <section class="card mb-16" id="help-popular">
+        <div class="card-h"><h2>Popular articles</h2></div>
+        <div class="list">
+          ${popular.map((a) => `<a class="item" href="#/help?article=${encodeURIComponent(a.id)}"><div class="main-col"><div class="title">${esc(a.title)}</div><div class="meta">${esc(a.summary)}</div></div><span class="help-menu-spacer" aria-hidden="true">›</span></a>`).join("")}
+          <a class="item" href="#/help?article=product-requirements"><div class="main-col"><div class="title">How do I get better plans?</div><div class="meta">Keep Product requirements current so every plan matches your goals.</div></div><span class="help-menu-spacer" aria-hidden="true">›</span></a>
+        </div>
+      </section>
+      <section class="mb-16" id="help-topics">
+        <h2 class="mb-12">Browse documentation</h2>
+        <div class="wiki-categories">
+          ${wiki.CATEGORIES.map((c) => `<a class="card item" href="#/help?topic=${encodeURIComponent(c.id)}"><div class="main-col"><div class="title">${esc(c.label)}</div><div class="meta">${esc(c.desc)}</div></div><span class="help-menu-spacer" aria-hidden="true">›</span></a>`).join("")}
+        </div>
+      </section>
+      ${guides.length ? `<section class="card mb-16" id="help-guides"><div class="card-h"><h2>Orchestrator guides</h2><span class="count">${guides.length}</span></div>
+        <div class="list">${guides.map((g) => `<div class="item"><div class="main-col"><div class="title">${esc(g.name)}</div></div>
+          <div class="side"><button type="button" class="btn small" data-guide="${esc(g.id)}">Read</button></div></div>`).join("")}</div></section>` : ""}
+      <section class="card" id="help-support">
+        <div class="card-h"><h2>Still need help?</h2></div>
+        <div class="card-b row gap-8 wrap">
+          <button type="button" class="btn small" id="help-contact-support-btn">Contact support</button>
+          <button type="button" class="btn small" id="help-feedback-btn">Send feedback</button>
+          <button type="button" class="btn small" id="help-feature-btn">Request a feature</button>
+          <a class="btn small ghost" href="#/auto-improve">Improve Orchestrator ›</a>
+        </div>
+      </section>`,
+    after: () => {
+      const searchInput = $("#help-search");
+      const resultsEl = $("#help-search-results");
+      if (searchInput && resultsEl) {
+        if (query?.get("focus") === "search") searchInput.focus();
+        searchInput.addEventListener("input", () => {
+          const q = searchInput.value.trim();
+          if (!q) { resultsEl.hidden = true; resultsEl.innerHTML = ""; return; }
+          const { articles, actions } = wiki.search(q);
+          resultsEl.hidden = false;
+          resultsEl.innerHTML = articles.length || actions.length
+            ? `<section class="card"><div class="list">${articles.map((a) => `<a class="item" href="#/help?article=${encodeURIComponent(a.id)}"><div class="main-col"><div class="title">${esc(a.title)}</div><div class="meta">${esc(wiki.categoryLabel(a.category))} · ${esc(a.summary)}</div></div><span class="help-menu-spacer" aria-hidden="true">›</span></a>`).join("")}${actions.map((act) => `<a class="item" href="${esc(act.href)}"><div class="main-col"><div class="title">${esc(act.label)} ↗</div></div></a>`).join("")}</div></section>`
+            : `<section class="card"><div class="card-b"><p class="muted m-0">No matching articles found. Try different keywords or <button type="button" class="btn small ghost" id="help-search-support">Contact support</button>.</p></div></section>`;
+          $("#help-search-support")?.addEventListener("click", () => {
+            Feedback.open({ initialStep: "feedback", category: "support", userName: state.you?.email || "" });
+          });
+        });
+      }
+      view.querySelectorAll("[data-guide]").forEach((b) => b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          const g = await api(`config/doc?id=${encodeURIComponent(b.dataset.guide)}`);
+          const rendered = typeof Markdown !== "undefined" && typeof Markdown.render === "function"
+            ? `<div class="md">${Markdown.render(g.text || "")}</div>`
+            : `<pre class="doc-text">${esc(g.text)}</pre>`;
+          const closed = formDialog(g.name, rendered, "Close");
+          $("#dialog-cancel").hidden = true;
+          await closed;
+        } catch (err) { toast(err.message, true); } finally { if (b.isConnected) b.disabled = false; }
+      }));
+      $("#help-contact-support-btn")?.addEventListener("click", () => {
+        Feedback.open({ initialStep: "feedback", category: "support", userName: state.you?.email || "" });
+      });
+      $("#help-feedback-btn")?.addEventListener("click", () => {
+        Feedback.open({ initialStep: "feedback", category: "general", userName: state.you?.email || "" });
+      });
+      $("#help-feature-btn")?.addEventListener("click", () => {
+        Feedback.open({ initialStep: "feedback", category: "feature_request", userName: state.you?.email || "" });
+      });
+    },
   };
 };
 
@@ -16938,7 +17205,7 @@ pages.git = async (_, query) => {
   const labelsOnlyWarning = !problems.length && !publishing.problems.length && missingLabels.length > 0;
   const problemCard = problemCount ? `<section class="card git-problems-card${labelsOnlyWarning ? " is-warn" : ""}" id="git-problems-card"><div class="card-h"><h2>Needs attention <span class="count">${problemCount}</span></h2></div><dl class="git-settings-list">
     ${problems.map(check => { const [issue, remedy] = problemCopy(check); return row(esc(issue), `<span>${esc(remedy)}</span>`, check.id === "issues" && g.web_url ? external(`${g.web_url}/settings`, "Settings") : ""); }).join("")}
-    ${missingLabels.length ? row("Job labels", `<span class="pill attention">${missingLabels.length} missing</span><small>GitHub labels tag each job's issue and pull request with its type and current stage. They make it easy to filter and track Orchestrator work directly on GitHub.</small>`, owner ? '<button type="button" class="btn small go" id="git-repair-labels">Create missing</button>' : "") : ""}
+    ${missingLabels.length ? row("Job labels", `<span class="pill attention">${missingLabels.length} missing</span><small>Create ${missingLabels.length} missing labels for issues and pull requests.</small>`, owner ? '<button type="button" class="btn small primary" id="git-repair-labels">Create labels</button>' : "") : ""}
     ${publishing.problems.map(job => `<div class="git-job-row">${row(esc(job.title), `<span>${clamped(job.detail, 120)}</span>`, `<div class="card-actions"><a class="btn small ghost" href="#/jobs/${encodeURIComponent(job.id)}">Open job</a><button type="button" class="btn small ghost" data-git-publish="${esc(job.id)}" data-why="Connect a Git remote first." ${!g.origin ? "disabled" : ""}>Retry</button></div>`)}</div>`).join("")}
   </dl></section>` : "";
   const configuration = health.configuration || {};
@@ -17038,8 +17305,7 @@ pages.git = async (_, query) => {
       const gitLocal = (button) => mutate(button, "git/connection", {op: "workflow", mode: "git"}, "Local Git workflow selected", "Saving…");
       $("#git-local")?.addEventListener("click", (e) => gitLocal(e.currentTarget));
       $("#git-repair-labels")?.addEventListener("click", async e => {
-        const button = e.currentTarget;
-        if (await formDialog("Create missing job labels", "<p>Create only the missing labels Orchestrator uses. Existing labels, custom labels, colors and descriptions will be preserved.</p>", "Create missing labels")) await mutate(button, "git/labels/repair", {}, "Missing job labels created", "Creating labels…");
+        await mutate(e.currentTarget, "git/labels/repair", {}, "Job labels created", "Creating labels…");
       });
       view.querySelectorAll("[data-git-publish]").forEach(button => button.addEventListener("click", async () => {
         if (await formDialog("Retry job publishing", "<p>Publish this job’s branch for review. GitHub jobs open or reuse a draft pull request. This does not rerun the build, change the current branch or merge work.</p>", "Retry publishing")) await mutate(button, `jobs/${encodeURIComponent(button.dataset.gitPublish)}/publish`, {}, "Job published", "Publishing…");
@@ -17385,6 +17651,13 @@ function showConfigMutationDialog(title, bodyHtml, okLabel, buildRequest, succes
 
 pages.config = async (args = []) => {
   const section = args[0];
+  if (section === "console") {
+    if ((state.you?.role || "owner") === "member") {
+      return { title: "Developer console", sub: "", html: `<div class="notice">Only the owner of this computer can open the developer console.</div>` };
+    }
+    location.hash = "#/console";
+    return { title: "Developer console", sub: "", html: `<div class="empty">Opening developer console…</div>` };
+  }
   if (section === "alerts" || section === "email") {
     const connections = section === "alerts" ? [["slack", "webhook", "Slack"], ["email", "email", "Email"]]
       : [["email", "email", "Email"]];
@@ -19542,6 +19815,8 @@ pages["new-project"] = async (_, query) => {
 
   if (step === "describe") {
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const knownProjects = cc?.knownProjects?.({ project: state.project, projects: state.projects || state.project?.recent || [] })
+    || [state.project, ...(state.project?.recent || [])].filter((p, i, arr) => p?.root && arr.findIndex((x) => x?.root === p.root) === i);
     const projectQs = data.questions.filter((q) => q.section === "project");
     const prdQs = data.questions.filter((q) => q.section !== "project");
     const pitchVal = draft.answers.pitch || "";
@@ -20446,8 +20721,8 @@ pages["import-project"] = async (_, query) => {
 };
 
 const KEYS = [
-  ["Enter", "\r"], ["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"],
-  ["y", "y"], ["n", "n"], ["q", "q"], ["Ctrl-C", "\x03"], ["Ctrl-D", "\x04"],
+  ["Esc", "\x1b", "primary"], ["Tab", "\t", "primary"], ["↑", "\x1b[A", "primary"], ["↓", "\x1b[B", "primary"], ["Enter", "\r", "primary"],
+  ["←", "\x1b[D", "more"], ["→", "\x1b[C", "more"], ["Ctrl-C", "\x03", "more"], ["Ctrl-D", "\x04", "more"],
 ];
 
 // A terminal transcript as plain text: no colour codes or cursor moves.
@@ -21211,9 +21486,61 @@ function diskAtLimit() {
   return Number.isFinite(free) && Number.isFinite(required) && free <= required;
 }
 
+function consoleSessionState(r, { connected = true, connectionLost = false } = {}) {
+  const stopping = Boolean(r?.stopping || stoppingRuns.has(r?.id));
+  if (stopping) {
+    return { state: "stopping", label: "Ending session…", tone: "working", dot: "var(--muted)", action: "" };
+  }
+  if (r?.running && connectionLost) {
+    return {
+      state: "disconnected",
+      label: "Connection lost",
+      tone: "warn",
+      dot: "var(--warn)",
+      action: `<button type="button" class="btn small primary" data-console-reconnect>Reconnect</button>`,
+    };
+  }
+  if (r?.running && !connected) {
+    return {
+      state: "reconnecting",
+      label: "Reconnecting…",
+      tone: "working",
+      dot: "var(--warn)",
+      action: `<button type="button" class="btn small ghost" data-console-cancel>Cancel</button>`,
+    };
+  }
+  if (r?.running) {
+    return {
+      state: "connected",
+      label: "Connected",
+      tone: "working",
+      dot: "var(--ok)",
+      action: `<button type="button" class="btn small danger" ${act("stop", { id: r.id })}>End session</button>`,
+    };
+  }
+  const endedNormally = r?.stopped || r?.exit_code === 0 || r?.exit_code === -15 || r?.exit_code === -9 || r?.exit_code === 143 || r?.exit_code === 130 || r?.exit_code == null;
+  if (endedNormally) {
+    return {
+      state: "ended",
+      label: "Session ended",
+      tone: "done",
+      dot: "var(--muted)",
+      action: `<button type="button" class="btn small primary" ${act("console")}>Open console</button>`,
+    };
+  }
+  return {
+    state: "failed",
+    label: "Couldn’t start console",
+    tone: "bad",
+    dot: "var(--bad)",
+    action: `<button type="button" class="btn small primary" ${act("console")}>Try again</button>`,
+  };
+}
+
 function runStatus(r, vc = null, jobData = null) {
   if (r.action === "console") {
-    return Html.statusCard({ kind: "run-status", title: "Console connection was stopped" });
+    const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
+    return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
   if (!r.running && (r.action === "visual_check" || /visual check/i.test(r.title)) && vc?.screenshots?.length) {
     return nextStep(r, vc);
@@ -22377,8 +22704,18 @@ function updateRunStatus(r) {
       refreshRunJob(r, container, targetJob);  // every finished run of a job reads where the job stands now, not only a stopped one
       if ($("#keybar")) $("#keybar").hidden = true;
       if ($("#term-input")) $("#term-input").hidden = true;
+      if ($("#term-keyboard-toggle")) $("#term-keyboard-toggle").hidden = true;
+      if ($("#term-end-menu-item")) $("#term-end-menu-item").hidden = true;
     } else {
       refreshRunJob(r, container, targetJob, { every: 10000 });  // the job moves on without this run changing: its status and action are read again together
+    }
+    const termStatus = $("#term-header-status");
+    if (termStatus && r.action === "console") {
+      const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
+      const dot = termStatus.querySelector(".term-status-dot");
+      const text = termStatus.querySelector(".term-status-text");
+      if (dot) dot.style.background = cs.dot;
+      if (text) text.textContent = cs.label;
     }
     return;
   }
@@ -22418,7 +22755,8 @@ function appearanceBadgeHtml(img) {
 function nextStep(r) {
   const vc = arguments[1] || null;
   if (r.action === "console") {
-    return Html.statusCard({ kind: "run-status", title: "Console connection was stopped" });
+    const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
+    return Html.statusCard({ kind: "run-status", title: cs.label, actions: cs.action });
   }
   if (r.stopped || r.exit_code === -15 || r.exit_code === -9 || r.exit_code === 143 || r.exit_code === 130) {
     const target = r.result_job || r.job;
@@ -22647,15 +22985,22 @@ function wireRunTimeline(id, { saved = false } = {}) {
 }
 
 // Timeline or Terminal. A run that's asking something goes to the Terminal, where it can be answered.
-function wireRunTabs(id) {
+function wireRunTabs(id, isConsole = false) {
   const tabs = $("#run-tabs");
   if (!tabs) return;
   const show = (name) => {
     tabs.querySelectorAll("[data-run-tab]").forEach((b) => { const on = b.dataset.runTab === name; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
-    $("#run-timeline").hidden = name !== "timeline";
-    $("#term-wrap").hidden = name !== "terminal";
-    try { localStorage.setItem("orchestrator_run_tab", name); } catch { /* this visit only */ }
+    $("#run-timeline").hidden = isConsole || name !== "timeline";
+    $("#term-wrap").hidden = !isConsole && name !== "terminal";
+    if (!isConsole) {
+      try { localStorage.setItem("orchestrator_run_tab", name); } catch { /* this visit only */ }
+    }
   };
+  if (isConsole) {
+    tabs.hidden = true;
+    show("terminal");
+    return;
+  }
   tabs.addEventListener("click", (e) => { const b = e.target.closest("[data-run-tab]"); if (b) show(b.dataset.runTab); });
   let saved = "timeline";
   try { saved = localStorage.getItem("orchestrator_run_tab") || "timeline"; } catch { /* default */ }
@@ -22670,6 +23015,190 @@ function wireRunTabs(id) {
   cleanup.push(() => clearInterval(watch));
 }
 
+function wireConsoleHeaderControls(id, { machineName, onClose, onReconnect }) {
+  const statusEl = $("#term-header-status");
+  const reconnectBtn = $("#console-reconnect-btn");
+  const closeBtn = $("#console-close-btn");
+  const setStatus = (label, dot, { canReconnect = false } = {}) => {
+    if (statusEl) {
+      const d = statusEl.querySelector(".term-status-dot");
+      const t = statusEl.querySelector(".term-status-text");
+      if (d) d.style.background = dot;
+      if (t) t.textContent = label;
+    }
+    const subEl = $("#page-sub");
+    if (subEl) subEl.textContent = `${machineName} · ${label}`;
+    if (reconnectBtn) reconnectBtn.hidden = !canReconnect;
+  };
+  reconnectBtn?.addEventListener("click", () => onReconnect?.(setStatus));
+  closeBtn?.addEventListener("click", () => { void onClose?.(); });
+  return setStatus;
+}
+
+pages.console = async () => {
+  if ((state.you?.role || "owner") === "member") {
+    return { title: "Developer console", sub: "", html: `<div class="notice">Only the owner of this computer can open the developer console.</div>` };
+  }
+  const machineName = state.machine?.name || state.you?.machine_name || "This computer";
+  const prevHash = (typeof lastNonConsoleHash === "string" && lastNonConsoleHash && lastNonConsoleHash !== "#/console") ? lastNonConsoleHash : "#/";
+  let sessionId = "";
+  let closedExplicitly = false;
+  let startingPromise = null;
+
+  const closeSession = (keepalive = false) => {
+    if (!sessionId || closedExplicitly) return;
+    closedExplicitly = true;
+    const sid = sessionId;
+    sessionId = "";
+    const backend = getBackendUrl();
+    const token = getToken();
+    const url = `${backend || ""}/api/console/${encodeURIComponent(sid)}/close`;
+    const headers = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    try {
+      void fetch(url, { method: "POST", headers, body: "{}", keepalive });
+    } catch { /* best-effort cleanup */ }
+  };
+
+  const handleCloseClick = async () => {
+    if (sessionId) {
+      const info = await api(`console/${encodeURIComponent(sessionId)}`).catch(() => null);
+      if (info?.foreground_busy && !window.confirm("A command is still running in the console. Close it anyway? Independently submitted Orchestrator jobs will continue.")) {
+        return;
+      }
+    }
+    closeSession(true);
+    if (window.history.length > 1 && prevHash !== "#/console") location.hash = prevHash;
+    else location.hash = "#/";
+  };
+
+  return {
+    title: "Developer console",
+    sub: `${machineName} · Connecting…`,
+    html: `
+      <div class="run-stream is-console">
+        <div class="term-wrap" id="term-wrap">
+          ${renderTerminalBodyHtml({
+            run: { id: "console", running: true },
+            isConsole: true,
+            machineName,
+            consoleState: { dot: "var(--warn)", label: "Connecting…" },
+            standaloneConsole: true,
+          })}
+        </div>
+      </div>`,
+    after: async () => {
+      const startConsole = async (reuseId = "") => {
+        if (startingPromise) return startingPromise;
+        startingPromise = api("console/start", {
+          method: "POST",
+          body: { cols: 110, rows: 32, reuse: true, ...(reuseId ? { session_id: reuseId } : {}) },
+        }).finally(() => { startingPromise = null; });
+        return startingPromise;
+      };
+
+      const setStatus = wireConsoleHeaderControls("console", {
+        machineName,
+        onClose: handleCloseClick,
+        onReconnect: () => {
+          if (!sessionId) return;
+          setStatus("Reconnecting…", "var(--warn)", { canReconnect: false });
+          attachTerminal(sessionId, {
+            ephemeral: true,
+            onConnected: () => setStatus("Connected", "var(--ok)", { canReconnect: false }),
+            onDisconnected: () => setStatus("Connection lost", "var(--warn)", { canReconnect: true }),
+            onEnded: () => setStatus("Session ended", "var(--muted)", { canReconnect: false }),
+          });
+        },
+      });
+
+      const onPageHide = () => closeSession(true);
+      window.addEventListener("pagehide", onPageHide);
+      window.addEventListener("beforeunload", onPageHide);
+      cleanup.push(() => {
+        window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("beforeunload", onPageHide);
+        closeSession(true);
+      });
+
+      try {
+        const res = await startConsole();
+        if (closedExplicitly || current.page !== "console") {
+          if (res?.session?.id) {
+            sessionId = res.session.id;
+            closeSession(true);
+          }
+          return;
+        }
+        sessionId = res.session.id;
+        setStatus("Connected", "var(--ok)", { canReconnect: false });
+        attachTerminal(sessionId, {
+          ephemeral: true,
+          onConnected: () => setStatus("Connected", "var(--ok)", { canReconnect: false }),
+          onDisconnected: () => setStatus("Connection lost", "var(--warn)", { canReconnect: true }),
+          onEnded: () => setStatus("Session ended", "var(--muted)", { canReconnect: false }),
+        });
+        const hb = setInterval(() => {
+          if (sessionId && !closedExplicitly) {
+            void api(`console/${encodeURIComponent(sessionId)}/heartbeat`, { method: "POST", body: {} }).catch(() => {});
+          }
+        }, 20000);
+        cleanup.push(() => clearInterval(hb));
+      } catch (err) {
+        setStatus("Couldn’t start console", "var(--bad)", { canReconnect: false });
+        toast(err.message || "Couldn’t start developer console.", true);
+      }
+    },
+  };
+};
+
+function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, standaloneConsole = false }) {
+  const primaryKeys = KEYS.map((k, i) => [k, i]).filter(([k]) => k[2] !== "more");
+  const overflowKeys = KEYS.map((k, i) => [k, i]).filter(([k]) => k[2] === "more");
+  return `
+          <div class="term-header" id="term-header">
+            <div class="term-header-meta">
+              <span class="term-header-machine">${esc(machineName)}</span>
+              ${isConsole ? `<span class="term-header-status" id="term-header-status"><span class="term-status-dot" style="background:${consoleState.dot}"></span><span class="term-status-text">${esc(consoleState.label)}</span></span>` : ""}
+              ${standaloneConsole ? `<button type="button" class="btn small primary" id="console-reconnect-btn" hidden>Reconnect</button>` : ""}
+            </div>
+            <div class="term-header-actions">
+              <button type="button" class="btn small ghost icon-only" id="term-fullscreen-btn" aria-label="Expand terminal" title="Fullscreen (Ctrl+Shift+F)"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-expand"/></svg></button>
+              ${standaloneConsole ? `<button type="button" class="btn small ghost icon-only" id="console-close-btn" aria-label="Close console" title="Close console">✕</button>` : ""}
+              <div class="term-menu-wrap">
+                <button type="button" class="btn small ghost icon-only" id="term-more-btn" aria-label="Terminal options" aria-expanded="false" aria-haspopup="menu"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></button>
+                <div class="term-menu" id="term-menu" role="menu" hidden>
+                  <button type="button" class="term-menu-item" role="menuitem" data-term-action="copy"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-copy"/></svg>Copy output</button>
+                  <button type="button" class="term-menu-item" role="menuitem" data-term-action="find"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-search"/></svg>Find in output</button>
+                  <button type="button" class="term-menu-item" role="menuitem" data-term-action="download"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-download"/></svg>Download log</button>
+                  <button type="button" class="term-menu-item" role="menuitem" data-term-action="clear">Clear display</button>
+                  <button type="button" class="term-menu-item" role="menuitem" data-term-action="toggle-keys" id="term-keys-menu-item">Show keyboard controls</button>
+                  ${standaloneConsole ? "" : `<button type="button" class="term-menu-item danger" role="menuitem" data-term-action="end" id="term-end-menu-item" ${run.running ? "" : "hidden"}><svg class="icon icon-sm" aria-hidden="true"><use href="#i-stop"/></svg>End session</button>`}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="term-find-bar" id="term-find-bar" hidden>
+            <input type="search" id="term-find-input" placeholder="Find in output…" aria-label="Find in terminal output">
+            <span class="term-find-count" id="term-find-count"></span>
+            <button type="button" class="btn small ghost" id="term-find-close" aria-label="Close find">✕</button>
+          </div>
+          <div class="term" id="term"></div>
+          <div class="keybar" id="keybar" aria-label="Terminal keys" ${run.running ? "" : "hidden"}>
+            ${primaryKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+            <div class="keybar-more-wrap">
+              <button type="button" class="btn small ghost" id="keybar-more-btn" aria-expanded="false" aria-label="More keys">•••</button>
+              <div class="keybar-more-menu" id="keybar-more-menu" hidden>
+                ${overflowKeys.map(([k, i]) => `<button type="button" class="btn small" data-key="${i}">${esc(k[0])}</button>`).join("")}
+              </div>
+            </div>
+          </div>
+          <form class="term-input" id="term-input" ${run.running ? "" : "hidden"}>
+            <button type="button" class="btn small ghost" id="term-keyboard-toggle" aria-expanded="false" title="Toggle keyboard controls"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg>Keyboard</button>
+            <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type into the terminal" placeholder="Type, then Send">
+            <button class="btn">Send</button>
+          </form>`;
+}
+
 pages.run = async ([id]) => {
   let run = state.runs.find((r) => r.id === id);
   if (!run) { await refreshState(); run = state.runs.find((r) => r.id === id); } // opened before the list caught up
@@ -22678,6 +23207,7 @@ pages.run = async ([id]) => {
     return { title: "Run not found", html: `<div class="notice"><p>This run isn't running, and no saved log matches it.</p>
           <div class="row mt-8"><a class="btn small" href="#/activity">See earlier runs</a></div></div>` };
   }
+  const isConsole = run.action === "console";
   let vc = null;
   if (!run.running && (run.action === "visual_check" || /visual check/i.test(run.title))) {
     vc = await getVisualCheckForRun(run);
@@ -22691,32 +23221,30 @@ pages.run = async ([id]) => {
     : [null, null];
   if (family) (runHeader.families ||= new Map()).set(run.id, family);
   if (familyOf && jobData) (runStatus._jobCache ||= new Map()).set(familyOf, jobData);
+  const head = runHeader(run, family);
+  const machineName = state.machine?.name || state.you?.machine_name || "This computer";
+  const consoleState = isConsole ? consoleSessionState(run, { connected: typeof runConnected === "function" ? runConnected() : true }) : null;
   return {
-    ...runHeader(run, family),
+    ...head,
+    title: isConsole ? "Developer console" : head.title,
+    sub: isConsole ? `${machineName} · ${consoleState.label}` : head.sub,
     html: `
       <div id="run-activity-announcement" class="sr-only" role="status"></div>
       <div id="next-step">${runStatus(run, vc, jobData)}</div>
       <div id="run-plan-review"></div>
-      <div class="run-stream">
-        <div class="run-stream-head">
+      <div class="run-stream${isConsole ? " is-console" : ""}">
+        <div class="run-stream-head"${isConsole ? " hidden" : ""}>
           <div class="run-tabs" id="run-tabs" role="tablist" aria-label="How to show the run">
             <button type="button" class="on" role="tab" aria-selected="true" data-run-tab="timeline"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-checklist"/></svg>Timeline</button>
             <button type="button" role="tab" aria-selected="false" data-run-tab="terminal"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg>Terminal</button>
           </div>
         </div>
-        <section class="run-timeline" id="run-timeline" aria-label="Steps"></section>
-        <div class="term-wrap" id="term-wrap" hidden>
-          <div class="term" id="term"></div>
-          <div class="keybar" id="keybar" aria-label="Terminal keys" ${run.running ? "" : "hidden"}>${KEYS.map(([label], i) => `<button class="btn small" data-key="${i}">${esc(label)}</button>`).join("")}</div>
-          <form class="term-input" id="term-input" ${run.running ? "" : "hidden"}>
-            <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type into the terminal" placeholder="Type, then Send">
-            <button class="btn">Send</button>
-          </form>
-        </div>
+        <section class="run-timeline" id="run-timeline" aria-label="Steps"${isConsole ? " hidden" : ""}></section>
+        <div class="term-wrap" id="term-wrap" hidden>${renderTerminalBodyHtml({ run, isConsole, machineName, consoleState })}</div>
       </div>`,
     after: () => {
-      wireRunTabs(id);
-      wireRunTimeline(id, { saved: Boolean(run.is_saved) });
+      wireRunTabs(id, isConsole);
+      if (!isConsole) wireRunTimeline(id, { saved: Boolean(run.is_saved) });
       if (run.is_saved && (run.saved_log_text || run.remote_log)) {
         attachSavedOrRemoteRun(run);
         wireRunGuidance($("#next-step"));
@@ -23138,7 +23666,7 @@ function attachSavedTerminal(text, failed) {
   }
 }
 
-function attachTerminal(id) {
+function attachTerminal(id, { ephemeral = false, onConnected = null, onDisconnected = null, onEnded = null } = {}) {
   const send = (data) => api(`runs/${id}/input`, { method: "POST", body: { data } }).catch((e) => toast(e.message, true));
   const termEl = $("#term");
   const termWrap = $("#term-wrap");
@@ -23207,15 +23735,199 @@ function attachTerminal(id) {
 
   window.addEventListener("resize", fit);
   cleanup.push(() => window.removeEventListener("resize", fit));
-  $("#keybar").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-key]");
-    if (b) send(KEYS[Number(b.dataset.key)][1]);
+
+  const termWrapEl = $("#term-wrap");
+  const keybarEl = $("#keybar");
+  const keysToggleBtn = $("#term-keyboard-toggle");
+  const keysMenuItem = $("#term-keys-menu-item");
+  let keysVisible = window.innerWidth < 760;
+  const syncKeysVisible = () => {
+    const run = state.runs.find((r) => r.id === id);
+    const active = ephemeral || Boolean(run?.running);
+    if (keybarEl) keybarEl.hidden = !active || !keysVisible;
+    if (keysToggleBtn) keysToggleBtn.setAttribute("aria-expanded", String(keysVisible));
+    if (keysMenuItem) keysMenuItem.textContent = keysVisible ? "Hide keyboard controls" : "Show keyboard controls";
+  };
+  syncKeysVisible();
+  keysToggleBtn?.addEventListener("click", () => {
+    keysVisible = !keysVisible;
+    syncKeysVisible();
+    fit();
   });
-  $("#term-input").addEventListener("submit", (e) => {
+
+  const moreBtn = $("#keybar-more-btn");
+  const moreMenu = $("#keybar-more-menu");
+  moreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = moreMenu.hidden;
+    moreMenu.hidden = !open;
+    moreBtn.setAttribute("aria-expanded", String(open));
+  });
+
+  keybarEl?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-key]");
+    if (b) {
+      send(KEYS[Number(b.dataset.key)][1]);
+      if (moreMenu && !moreMenu.hidden) {
+        moreMenu.hidden = true;
+        moreBtn?.setAttribute("aria-expanded", "false");
+      }
+    }
+  });
+  $("#term-input")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const input = e.target.querySelector("input");
     send(input.value + "\r");
     input.value = "";
+  });
+
+  // Fullscreen toggle (Native Fullscreen API with CSS viewport-filling fallback)
+  let cssFullscreen = false;
+  const fsBtn = $("#term-fullscreen-btn");
+  const isFullscreen = () => document.fullscreenElement === termWrapEl || cssFullscreen;
+  const updateFsUi = () => {
+    const active = isFullscreen();
+    termWrapEl?.classList.toggle("term-fullscreen", active);
+    document.body.classList.toggle("term-fullscreen-active", active);
+    if (fsBtn) {
+      fsBtn.setAttribute("aria-label", active ? "Exit fullscreen" : "Expand terminal");
+      fsBtn.setAttribute("title", active ? "Exit fullscreen (Esc)" : "Fullscreen (Ctrl+Shift+F)");
+    }
+    requestAnimationFrame(() => fit());
+    setTimeout(() => fit(), 60);
+  };
+  const toggleFullscreen = async () => {
+    if (!termWrapEl) return;
+    if (isFullscreen()) {
+      if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+      cssFullscreen = false;
+      updateFsUi();
+      return;
+    }
+    if (termWrapEl.requestFullscreen) {
+      try {
+        await termWrapEl.requestFullscreen();
+        updateFsUi();
+        return;
+      } catch { /* fall back to CSS fullscreen */ }
+    }
+    cssFullscreen = true;
+    updateFsUi();
+  };
+  fsBtn?.addEventListener("click", () => { void toggleFullscreen(); });
+  const onFsChange = () => {
+    if (document.fullscreenElement !== termWrapEl && cssFullscreen === false) updateFsUi();
+    else if (document.fullscreenElement === termWrapEl) updateFsUi();
+  };
+  document.addEventListener("fullscreenchange", onFsChange);
+  const onFsShortcut = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
+      e.preventDefault();
+      void toggleFullscreen();
+    } else if (e.key === "Escape" && cssFullscreen) {
+      cssFullscreen = false;
+      updateFsUi();
+    }
+  };
+  document.addEventListener("keydown", onFsShortcut);
+  cleanup.push(() => {
+    document.removeEventListener("fullscreenchange", onFsChange);
+    document.removeEventListener("keydown", onFsShortcut);
+    document.body.classList.remove("term-fullscreen-active");
+    if (document.fullscreenElement === termWrapEl && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  });
+
+  // Terminal "..." overflow menu and find bar
+  const termMoreBtn = $("#term-more-btn");
+  const termMenu = $("#term-menu");
+  const closeTermMenu = () => {
+    if (termMenu && !termMenu.hidden) {
+      termMenu.hidden = true;
+      termMoreBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (moreMenu && !moreMenu.hidden) {
+      moreMenu.hidden = true;
+      moreBtn?.setAttribute("aria-expanded", "false");
+    }
+  };
+  termMoreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = termMenu.hidden;
+    termMenu.hidden = !open;
+    termMoreBtn.setAttribute("aria-expanded", String(open));
+  });
+  document.addEventListener("click", closeTermMenu);
+  cleanup.push(() => document.removeEventListener("click", closeTermMenu));
+
+  const findBar = $("#term-find-bar");
+  const findInput = $("#term-find-input");
+  const findCount = $("#term-find-count");
+  const getPlainOutput = () => {
+    if (term) {
+      const buf = term.buffer?.active;
+      if (buf) {
+        const lines = [];
+        for (let i = 0; i < buf.length; i++) {
+          const line = buf.getLine(i);
+          if (line) lines.push(line.translateToString(true));
+        }
+        return lines.join("\n").trimEnd();
+      }
+    }
+    return termEl?.textContent || "";
+  };
+  findInput?.addEventListener("input", () => {
+    const q = findInput.value;
+    if (!q) { findCount.textContent = ""; return; }
+    const text = getPlainOutput();
+    const matches = text.toLowerCase().split(q.toLowerCase()).length - 1;
+    findCount.textContent = matches === 1 ? "1 match" : `${matches} matches`;
+  });
+  $("#term-find-close")?.addEventListener("click", () => {
+    if (findBar) findBar.hidden = true;
+    fit();
+  });
+
+  termMenu?.addEventListener("click", async (e) => {
+    const item = e.target.closest("[data-term-action]");
+    if (!item) return;
+    const action = item.dataset.termAction;
+    closeTermMenu();
+    if (action === "copy") {
+      const text = getPlainOutput();
+      try { await navigator.clipboard.writeText(text); toast("Terminal output copied."); } catch { toast("Couldn't copy output.", true); }
+    } else if (action === "find") {
+      if (findBar) {
+        findBar.hidden = false;
+        findInput?.focus();
+        fit();
+      }
+    } else if (action === "download") {
+      const text = getPlainOutput();
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `orchestrator-${id}.log`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else if (action === "clear") {
+      if (term?.clear) term.clear();
+      else {
+        const pre = termEl?.querySelector(".term-fallback");
+        if (pre) pre.textContent = "";
+      }
+    } else if (action === "toggle-keys") {
+      keysVisible = !keysVisible;
+      syncKeysVisible();
+      fit();
+    } else if (action === "end") {
+      await runAction("stop", { id });
+    }
   });
 
   const backend = getBackendUrl();
@@ -23229,6 +23941,14 @@ function attachTerminal(id) {
   // On this computer an open event stream is the quickest. Through a tunnel it isn't: some (Cloudflare's free ones) hold
   // the stream back until it ends, so the terminal would stay blank. There each wait for output is a plain request.
   const follow = backend ? followByPolling(id, toBytes, write) : followByStream(id, token, toBytes, write);
+  if (ephemeral) {
+    onConnected?.();
+    follow.onEnd(() => {
+      onEnded?.();
+    });
+    cleanup.push(follow.stop);
+    return;
+  }
   follow.onEnd(async () => {
     await refreshState();
     // new_job/fix may take a moment to report the job they created.
@@ -23484,6 +24204,7 @@ async function route() {
   }
   if (projectDownloads.pending() && r.page !== "home") { location.hash = "#/"; return; }
   trackNavigation();
+  if (r.page !== "console" && r.page !== "config") lastNonConsoleHash = location.hash || "#/";
   current = { page: r.page, args: r.args, query: r.query, rendered: "", parent: routeParent(r) };
   document.body.dataset.page = r.page || "";
   document.querySelectorAll(".nav [data-route], .tabbar [data-route]").forEach((item) => {
@@ -23543,7 +24264,7 @@ async function route() {
     const missing = e.status === 404;
     setHeader({ title: missing ? "Couldn't find that" : "This page didn't load" });
     view.innerHTML = `<div class="notice bad"><p>${esc(Errors.explain(e.message))}</p>
-      <div class="row mt-8"><a class="btn small" href="#/">Go to Home</a>${missing ? "" : `<button type="button" class="btn small" data-retry-route>Try again</button>`}</div></div>`;
+      <div class="row mt-8">${missing ? `<a class="btn small" href="#/">Go to Home</a>` : `<button type="button" class="btn small" data-retry-route>Try again</button>`}</div></div>`;
     view.querySelector("[data-retry-route]")?.addEventListener("click", () => route());
   } finally {
     clearTimeout(slow);
@@ -23557,7 +24278,7 @@ async function route() {
 
 function homeDropdownInUse() {
   return Boolean(
-    document.querySelector(".home-health-inline[open], .machine-picker:not([hidden]) .machine-picker-menu:not([hidden]), #configuration-context-menu:not([hidden])")
+    document.querySelector(".home-health-inline[open], .machine-picker:not([hidden]) .machine-picker-menu:not([hidden]), #configuration-context-menu:not([hidden]), #help-context-menu:not([hidden])")
     || document.activeElement?.matches("select.home-project-select, select.mobile-project-select, #project-select, #computer-select")
   );
 }
@@ -23651,6 +24372,7 @@ function paletteBase() {
   const entries = PALETTE_PAGES.filter(([, hash]) => !(hash === "#/devlogs" && state.project?.mobile_app === false) && !(hash === "#/new-project" && state.you?.role === "member")).map(([label, hash, hint]) => ({ label, hint, group: "Pages", order: 1, run: go(hash) }));
   const act_ = (label, hint, fn) => entries.push({ label, hint, group: "Actions", order: 0, run: fn });
   act_("Run all tests", "Manual test run", () => runAction("test", {}));
+  if ((state.you?.role || "owner") !== "member") act_("Developer console", "Open interactive terminal session", () => { location.hash = "#/console"; });
   act_("Send feedback", "Tell us what could be better or share ideas", () => Feedback.open({ initialStep: "feedback", userName: state.you?.email || "" }));
   act_("Suggest missing feature", "Request a feature or capability you'd like in Orchestrator", () => Feedback.open({ initialStep: "feedback", category: "feature_request", userName: state.you?.email || "" }));
   act_("Improve Orchestrator (Win a Prize!)", "Submit an Orchestrator improvement for permanent inclusion and prize", () => Feedback.open({ initialStep: "improve_orchestrator", category: "improve_orchestrator", userName: state.you?.email || "" }));
@@ -23882,6 +24604,46 @@ if (signOutBtn) {
     localStorage.removeItem("orchestrator_token");
   } catch { /* storage blocked: the computer list is shown instead */ }
 })();
+if (typeof document !== "undefined") {
+  const closeTabbarCreateMenu = () => {
+    const pop = document.getElementById("tabbar-create-pop");
+    if (pop) pop.hidden = true;
+    document.querySelector(".tabbar-new")?.setAttribute("aria-expanded", "false");
+  };
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest(".tabbar-new");
+    if (trigger && typeof CreateComposer !== "undefined" && CreateComposer.renderCreateMenuItems) {
+      e.preventDefault();
+      e.stopPropagation();
+      let pop = document.getElementById("tabbar-create-pop");
+      if (!pop) {
+        pop = document.createElement("div");
+        pop.id = "tabbar-create-pop";
+        pop.className = "more-menu create-menu-pop tabbar-create-pop";
+        pop.setAttribute("role", "menu");
+        pop.hidden = true;
+        document.body.appendChild(pop);
+      }
+      const open = pop.hidden;
+      if (open) {
+        pop.innerHTML = CreateComposer.renderCreateMenuItems({
+          projectName: state.project?.name || "",
+          hasProject: Boolean(state.project?.root),
+        });
+      }
+      pop.hidden = !open;
+      trigger.setAttribute("aria-expanded", String(open));
+      return;
+    }
+    if (!e.target.closest("#tabbar-create-pop") || e.target.closest("#tabbar-create-pop a")) {
+      closeTabbarCreateMenu();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeTabbarCreateMenu();
+  });
+}
+
 if (signingIn) showSigningIn(); // coming back from a provider's redirect: no sign-in options flash while the session is set up
 setTimeout(() => { if (signingIn && !getToken()) endSigningIn(true); }, 20000); // a redirect that never reports back must not leave a spinner forever
 refreshState().then(() => { if (!signingIn) route(); });

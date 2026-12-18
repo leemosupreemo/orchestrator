@@ -313,6 +313,10 @@ class TaskProgress:
 # --------------------------------------------------------------------------- terminal sessions
 
 
+EPHEMERAL_ACTIONS = frozenset({"console"})
+CONSOLE_DISCONNECT_GRACE_SECONDS = 45.0
+
+
 class PtySession:
     """A command running in a pseudo-terminal, with its output buffered so any
     number of browser tabs can attach, detach and catch up from an offset."""
@@ -327,6 +331,7 @@ class PtySession:
         self._query_tail = b""
         self.id = sid
         self.action = action
+        self.ephemeral: bool = action in EPHEMERAL_ACTIONS
         self.title = title
         self.argv = argv
         self.cwd = cwd
@@ -338,6 +343,8 @@ class PtySession:
         self.replaced_job = None  # a waiting epic job this run's planning swapped for the planned one
         self.started = time.time()
         self.last_output = self.started
+        self.last_client_seen = self.started
+        self.client_disconnected_at: float | None = None
         self.ended: float | None = None
         self.exit_code: int | None = None
         self.stopping: bool = False
@@ -379,6 +386,27 @@ class PtySession:
     _settled: threading.Event | None = None  # class defaults: tests build sessions without __init__
     _result: dict[str, Any] | None = None
     _gone_at: float | None = None
+    ephemeral: bool = False
+    last_client_seen: float = 0.0
+    client_disconnected_at: float | None = None
+
+    def touch_client(self) -> None:
+        self.last_client_seen = time.time()
+        self.client_disconnected_at = None
+
+    def mark_client_disconnected(self) -> None:
+        if self.client_disconnected_at is None:
+            self.client_disconnected_at = time.time()
+
+    def foreground_busy(self) -> bool:
+        """True when a foreground child process (not just the idle shell) holds the console PTY."""
+        if not self.running or not hasattr(self, "_fd") or not hasattr(self, "_proc"):
+            return False
+        try:
+            fg_pgid = os.tcgetpgrp(self._fd)
+            return fg_pgid > 0 and fg_pgid != self._proc.pid
+        except OSError:
+            return False
 
     @property
     def result(self) -> dict[str, Any] | None:
@@ -515,6 +543,8 @@ class PtySession:
 
     def _after_exit(self, code: int) -> None:
         """What the job and the saved history are told once a run is over."""
+        if getattr(self, "ephemeral", False) or self.action in EPHEMERAL_ACTIONS:
+            return
         was_stopped = self.stopped
         if self.action in LOOKING_ACTIONS:
             pass  # stopping or failing a look leaves the job's own state as it was
@@ -807,6 +837,7 @@ class PtySession:
             summary_text = str(self.argv[at])[:300] if at < len(self.argv) else ""
         return {
             "id": self.id, "action": self.action, "title": self.title, "summary": summary_text,
+            "ephemeral": bool(getattr(self, "ephemeral", False) or self.action in EPHEMERAL_ACTIONS),
             "command": " ".join(_display_argv(self.argv)), "started": self.started,
             "ended": self.ended, "running": self.running, "exit_code": self.exit_code,
             "uses_ai": uses_ai,
@@ -904,16 +935,18 @@ class SessionManager:
 
     def start(self, action: str, title: str, argv: list[str], cwd: Path, env: dict[str, str],
               transcript_dir: Path | None, cols: int = 110, rows: int = 32) -> PtySession:
+        self.expire_abandoned_consoles()
+        is_ephemeral = action in EPHEMERAL_ACTIONS
         sid = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
         transcript = None
-        if transcript_dir:
+        if transcript_dir and not is_ephemeral:
             transcript_dir.mkdir(parents=True, exist_ok=True)
             transcript = transcript_dir / f"{sid}-{action}.log"
-        release = self.gate.hold()
+        release = (lambda: None) if is_ephemeral else self.gate.hold()
         run_env = {**env, "ORCHESTRATOR_RUN_ID": sid}
         try:
             session = PtySession(sid, action, title, argv, cwd, run_env, transcript, cols=cols, rows=rows,
-                                 on_exit=release, on_finish=self._on_job_finish)
+                                 on_exit=release, on_finish=None if is_ephemeral else self._on_job_finish)
         except BaseException:
             release()
             raise
@@ -923,6 +956,48 @@ class SessionManager:
             for old in sorted(finished, key=lambda s: s.started)[:max(0, len(self._sessions) - MAX_SESSIONS_KEPT)]:
                 self._sessions.pop(old.id, None)
         return session
+
+    def active_console(self) -> PtySession | None:
+        self.expire_abandoned_consoles()
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for session in sorted(sessions, key=lambda s: s.started, reverse=True):
+            session.reconcile()
+            if (getattr(session, "ephemeral", False) or session.action in EPHEMERAL_ACTIONS) and session.running:
+                return session
+        return None
+
+    def expire_abandoned_consoles(self, grace_seconds: float = CONSOLE_DISCONNECT_GRACE_SECONDS) -> int:
+        now = time.time()
+        expired = 0
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for session in sessions:
+            if not (getattr(session, "ephemeral", False) or session.action in EPHEMERAL_ACTIONS):
+                continue
+            session.reconcile()
+            if not session.running:
+                with self._lock:
+                    self._sessions.pop(session.id, None)
+                continue
+            disconnected_at = getattr(session, "client_disconnected_at", None)
+            last_seen = getattr(session, "last_client_seen", 0.0) or session.started
+            if (disconnected_at is not None and now - disconnected_at >= grace_seconds) or (now - last_seen >= grace_seconds * 4):
+                session.stop(reason="abandoned")
+                expired += 1
+        return expired
+
+    def close_session(self, sid: str, reason: str = "user") -> bool:
+        with self._lock:
+            session = self._sessions.get(sid)
+        if not session:
+            return False
+        if session.running:
+            session.stop(reason=reason)
+        if getattr(session, "ephemeral", False) or session.action in EPHEMERAL_ACTIONS:
+            with self._lock:
+                self._sessions.pop(sid, None)
+        return True
 
     def has(self, sid: str) -> bool:
         with self._lock:
@@ -935,11 +1010,14 @@ class SessionManager:
             raise UIError("Unknown run", HTTPStatus.NOT_FOUND)
         return session
 
-    def list(self, job_id: str | None = None) -> list[dict[str, Any]]:
+    def list(self, job_id: str | None = None, include_ephemeral: bool = False) -> list[dict[str, Any]]:
+        self.expire_abandoned_consoles()
         with self._lock:
             sessions = list(self._sessions.values())
         for session in sessions:
             session.reconcile()
+        if not include_ephemeral:
+            sessions = [s for s in sessions if not (getattr(s, "ephemeral", False) or s.action in EPHEMERAL_ACTIONS)]
         if job_id:
             sessions = [s for s in sessions if job_id in (s.job_id, s.result_job)]
         return [s.summary() for s in sorted(sessions, key=lambda s: s.started, reverse=True)]
@@ -3233,6 +3311,8 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
         if not match:
             continue
         stamp, token, action = match.groups()
+        if action in EPHEMERAL_ACTIONS:
+            continue
         rid = f"{stamp}-{token}"
         seen_ids.add(rid)
         known = jobs_of.get(rid) or {}
@@ -3251,6 +3331,8 @@ def run_history(root: Path, limit: int = 50) -> list[dict[str, Any]]:
         if rid in seen_ids:
             continue
         action = str(known.get("action") or "")
+        if action in EPHEMERAL_ACTIONS:
+            continue
         runs.append({
             "id": rid, "action": action, "job": known.get("job"), "exit_code": known.get("exit_code"),
             "stopped": bool(known.get("stopped")), "stop_reason": known.get("stop_reason"),
@@ -13589,6 +13671,29 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"runs": [r for r in run_history(root) if r["id"] not in live]})
         elif method == "POST" and parts == ["runs"]:
             self._start_run(self._body(), root)
+        elif method == "POST" and parts == ["console", "start"]:
+            self._console_start(self._body(), root)
+        elif method == "GET" and len(parts) == 2 and parts[0] == "console":
+            self._require_owner("access developer console")
+            session = self.server.sessions.get(parts[1])
+            session.reconcile()
+            session.touch_client()
+            self._json({"session": session.summary(), "foreground_busy": session.foreground_busy()})
+        elif method == "POST" and len(parts) == 3 and parts[0] == "console" and parts[2] in ("heartbeat", "disconnect", "close"):
+            self._require_owner("access developer console")
+            sid, op = parts[1], parts[2]
+            if op == "close":
+                self._body()
+                closed = self.server.sessions.close_session(sid, reason="user")
+                self._json({"ok": True, "closed": closed})
+            else:
+                session = self.server.sessions.get(sid)
+                self._body()
+                if op == "heartbeat":
+                    session.touch_client()
+                else:
+                    session.mark_client_disconnected()
+                self._json({"ok": True, "running": session.running})
         elif len(parts) == 3 and parts[0] == "runs":
             self._run_op(method, parts[1], parts[2], query, root)
         else:
@@ -14143,6 +14248,29 @@ class UIHandler(BaseHTTPRequestHandler):
         _record_created_job(job_path, lambda job: {**job, "external_links": linked})
 
 
+    def _console_start(self, body: dict[str, Any], root: Path) -> None:
+        self._require_owner("open developer console")
+        root = root or self.server.root
+        cols = max(20, min(400, int(body.get("cols") or 110)))
+        rows = max(8, min(120, int(body.get("rows") or 32)))
+        requested_id = str(body.get("session_id") or "").strip()
+        if requested_id and self.server.sessions.has(requested_id):
+            existing = self.server.sessions.get(requested_id)
+            existing.reconcile()
+            if existing.action == "console" and existing.running:
+                existing.touch_client()
+                self._json({"session": existing.summary(), "reused": True})
+                return
+        active = self.server.sessions.active_console()
+        if active and body.get("reuse", True):
+            active.touch_client()
+            self._json({"session": active.summary(), "reused": True})
+            return
+        env = self.server.child_env(terminal=True)
+        session = self.server.sessions.start("console", "Developer console", orchestrator_argv("console"), root, env, None, cols=cols, rows=rows)
+        session.touch_client()
+        self._json({"session": session.summary(), "reused": False})
+
     def _run_op(self, method: str, sid: str, op: str, query: dict[str, list[str]], root: Path | None = None) -> None:
         try:
             step = int((query.get("step") or [""])[0]) if (query.get("step") or [""])[0] else None
@@ -14177,8 +14305,10 @@ class UIHandler(BaseHTTPRequestHandler):
             view = (query.get("view") or ["activity"])[0]
             self._json(session.timeline(step, view=view))
         elif method == "GET" and op == "stream":
+            session.touch_client()
             self._stream(session, int((query.get("offset") or ["0"])[0] or 0))
         elif method == "GET" and op == "output":
+            session.touch_client()
             # The same output as the stream, as one ordinary request: it answers when there is something new (or the wait
             # is up), so it works through proxies and tunnels that hold back an open event stream.
             try:
@@ -14190,10 +14320,12 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"offset": end, "data": base64.b64encode(data).decode("ascii"), "finished": finished,
                         "exit_code": session.exit_code if finished else None})
         elif method == "POST" and op == "input":
+            session.touch_client()
             data = str(self._body().get("data") or "")
             session.write(data.encode("utf-8"))
             self._json({"ok": True})
         elif method == "POST" and op == "resize":
+            session.touch_client()
             body = self._body()
             session.resize(int(body.get("cols") or 100), int(body.get("rows") or 30))
             self._json({"ok": True})
