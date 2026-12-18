@@ -26,7 +26,7 @@ def until(said, seconds=8.0):
 
 class ExitTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         quiet = contextlib.redirect_stderr(io.StringIO())   # what went wrong afterwards is printed for the service's log
