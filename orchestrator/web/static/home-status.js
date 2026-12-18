@@ -25,9 +25,9 @@
     return "";
   }
 
-  function renderSingleJob(g, item, { attention, pausedCount, runningLink, open, head, href }) {
+  function renderSingleJob(g, item, { attention, pausedCount, runningLink, open, head }) {
     const headline = attention > 0
-      ? `<a class="home-status-count" data-status-link="attention" href="${esc(href(""))}">${attention} job needs attention</a>`
+      ? ""
       : `<a class="home-status-count" data-status-link="paused" href="#/?filter=working&amp;jump=jobs">${pausedCount} paused job${pausedCount === 1 ? "" : "s"}</a>`;
     const reqs = Array.isArray(item.requirements) && item.requirements.length
       ? `<div class="home-status-reqs">${esc(item.requirements.join(" · "))}</div>`
@@ -64,7 +64,7 @@
     return `<details class="home-status-cat" data-status-group="${esc(g.key)}"${openByDefault ? " open" : ""}>
       <summary class="home-status-cat-summary">
         <span class="home-status-cat-left">${renderIcon(g.key)}<span>${esc(g.label)}</span></span>
-        <span class="home-status-cat-right"><span class="count">${g.items.length}</span><svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg></span>
+        <span class="home-status-cat-right"><span class="count">${g.items.length} issue${g.items.length === 1 ? "" : "s"}</span><svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg></span>
       </summary>
       <div class="home-status-cat-body">${rows}${viewAll}</div>
     </details>`;
@@ -124,10 +124,10 @@
       }
 
       const headline = effectiveAttention > 0
-        ? `<a class="home-status-count" data-status-link="attention" href="${esc(href(""))}">${effectiveAttention} job${effectiveAttention === 1 ? " needs" : "s need"} attention</a>`
+        ? ""
         : pausedCount > 0
           ? `<a class="home-status-count" data-status-link="paused" href="#/?filter=working&amp;jump=jobs">${pausedCount} paused job${pausedCount === 1 ? "" : "s"}</a>`
-          : `<span class="home-status-count">${esc(groups[0].label)}</span>`;
+          : "";
 
       const catHtml = attentionGroups.map((g) => renderCategory(g, href)).join("");
       const sharedHtml = renderSharedDependency(sharedDependency);
@@ -142,7 +142,7 @@
       ? `<p class="home-status-why">${esc(states[0].label)}</p>`
       : `<ul class="home-status-why">${states.map((s) => `<li><a data-status-link="state" href="${esc(href(s.label))}">${s.count} · ${esc(s.label)}</a></li>`).join("")}</ul>`;
     return `${open(" has-attention")}${head(runningLink)}
-      <div class="card-b"><a class="home-status-count" data-status-link="attention" href="${esc(href(""))}">${attention} job${attention === 1 ? " needs" : "s need"} attention</a>${why}</div>
+      <div class="card-b">${why}</div>
     </section>`;
   }
 

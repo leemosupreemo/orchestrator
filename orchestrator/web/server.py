@@ -5507,6 +5507,7 @@ def git_state(root: Path) -> dict[str, Any]:
         "change_groups": git_change_groups(changes[:100]),
         **branch_choices(root),
         "elsewhere": branches_elsewhere(root),
+        "workspaces": workspaces_elsewhere(root),
         "web_url": repo_web_url(root),
         "origin": re.sub(r"(https?://)[^/@]+@", r"\1", origin),
         "provider": provider,
@@ -6503,6 +6504,7 @@ def project_state(root: Path) -> dict[str, Any]:
         "branch": git(root, "branch", "--show-current"),
         **branch_choices(root),
         "elsewhere": branches_elsewhere(root),
+        "workspaces": workspaces_elsewhere(root),
         "last_branch": last_branch(root),
         "dirty_files": len([l for l in status.splitlines() if l.strip()]),
         "scheme": config.get("scheme"),
@@ -7601,6 +7603,42 @@ def branches_elsewhere(root: Path) -> dict[str, str]:
             path = line[len("worktree "):]
         elif line.startswith("branch refs/heads/") and path and safe_resolve(Path(path)) != here:
             out[line[len("branch refs/heads/"):]] = path
+    return out
+
+
+def workspaces_elsewhere(root: Path, sessions: Any = None) -> dict[str, dict[str, Any]]:
+    """Workspace availability, active job ownership, and machine info for branches checked out in other worktrees."""
+    out: dict[str, dict[str, Any]] = {}
+    machine = product_sync.computer_name()
+    running_by_cwd: dict[Path, dict[str, str]] = {}
+    if sessions is not None:
+        try:
+            with sessions._lock:
+                active_sessions = list(sessions._sessions.values())
+            for sess in active_sessions:
+                if getattr(sess, "running", False) and getattr(sess, "job_id", None) and getattr(sess, "cwd", None):
+                    running_by_cwd[safe_resolve(Path(sess.cwd))] = {
+                        "id": str(sess.job_id),
+                        "title": str(getattr(sess, "job_title", "") or sess.job_id),
+                    }
+        except Exception:
+            pass
+    for branch, raw_path in branches_elsewhere(root).items():
+        ws_path = Path(raw_path)
+        resolved = safe_resolve(ws_path)
+        accessible = ws_path.is_dir() and is_path_accessible(ws_path)
+        active_job = running_by_cwd.get(resolved)
+        if not active_job and accessible:
+            holder = folder_lock.holder(ws_path)
+            if holder and holder.get("job"):
+                active_job = {"id": str(holder["job"]), "title": str(holder.get("title") or holder["job"])}
+        out[branch] = {
+            "branch": branch,
+            "path": raw_path,
+            "accessible": accessible,
+            "active_job": active_job,
+            "machine": machine,
+        }
     return out
 
 
@@ -13644,6 +13682,8 @@ class UIHandler(BaseHTTPRequestHandler):
             self._send_media_file(target, "video/mp4")
         elif method == "POST" and parts == ["project"]:
             self._switch_project(self._body())
+        elif method == "POST" and parts == ["workspace", "open"]:
+            self._open_workspace(self._body(), root)
         elif method == "POST" and parts == ["keychain", "unlock"]:
             self._unlock_keychain(root, self._body())
         elif method == "GET" and parts == ["recovery", "disk-space"]:
@@ -13775,6 +13815,28 @@ class UIHandler(BaseHTTPRequestHandler):
         s_type, s_label, g_repo = detect_project_source(candidate, p_cfg)
         remember_project(candidate, active=True, source_type=s_type, source_label=s_label, github_repo=g_repo)
         self._json({"project": project_state(candidate)})
+
+    def _open_workspace(self, body: dict[str, Any], root: Path | None = None) -> None:
+        root = root or self.server.root
+        branch = str(body.get("branch") or "").strip()
+        if not branch:
+            raise UIError("Branch name is required")
+        ws = workspaces_elsewhere(root, self.server.sessions).get(branch)
+        if not ws:
+            raise UIError(f"{branch} is not open in another workspace.", HTTPStatus.NOT_FOUND)
+        target = safe_resolve(Path(ws["path"]))
+        if not ws["accessible"] or not target.is_dir():
+            raise UIError(f"Workspace for {branch} is unavailable at {ws['path']}.", HTTPStatus.CONFLICT)
+        try:
+            root_common = safe_resolve(Path(git(root, "rev-parse", "--git-common-dir")))
+            target_common = safe_resolve(Path(git(target, "rev-parse", "--git-common-dir")))
+        except Exception:
+            raise UIError("Workspace could not be verified as part of this Git repository.", HTTPStatus.CONFLICT)
+        if root_common != target_common:
+            raise UIError("Workspace belongs to a different Git repository.", HTTPStatus.CONFLICT)
+        self.server.set_root(target)
+        remember_branch(target, branch)
+        self._json({"ok": True, "branch": branch, "workspace": ws, "project": project_state(target)})
 
     def _resume_cleared_jobs(self, root: Path, force: bool = False) -> list[str]:
         return self.server.resume_cleared_jobs(root, force=force)

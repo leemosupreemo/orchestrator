@@ -183,20 +183,51 @@ process.stdout.write(context.branchOptions(input.branches, input.current, input.
         parsed.feed(rendered)
         self.assertEqual(parsed.groups, ['Installed locally', 'Download'])
         self.assertEqual([attrs['value'] for _, attrs in parsed.options],
-                         ['main', 'local&branch', 'remote:origin/feature<new>', 'remote:fork/feature<new>'])
-        self.assertIn('selected', parsed.options[0][1])
-        self.assertIn('local&branch (latest) (in another folder)', parsed.text)
+                         ['local&branch', 'main', 'remote:origin/feature<new>', 'remote:fork/feature<new>'])
+        self.assertIn('selected', parsed.options[1][1])
+        self.assertIn('local&branch (Last used) (Existing workspace)', parsed.text)
         self.assertNotIn('<new>', rendered)
 
     def test_branch_with_most_recent_commit_has_subtle_highlight_and_subtext(self):
         rendered = self.render(['main', 'feature/recent'], 'main', [], recent='feature/recent')
         self.assertIn('class="branch-recent"', rendered)
-        self.assertIn('feature/recent (most recent commit)', rendered)
-        self.assertNotIn('main (most recent commit)', rendered)
+        self.assertIn('feature/recent (Last used)', rendered)
+        self.assertNotIn('main (Last used)', rendered)
 
     def test_download_branch_with_most_recent_commit_has_subtle_highlight_and_subtext(self):
         rendered = self.render(['main'], 'main', [
             {'name': 'feature/download', 'ref': 'origin/feature/download', 'remote': 'origin'},
         ], recent='remote:origin/feature/download')
         self.assertIn('class="branch-recent"', rendered)
-        self.assertIn('feature/download (origin) (most recent commit)', rendered)
+        self.assertIn('feature/download (origin) (Last used)', rendered)
+
+
+class WorkspaceBranchSwitchingTests(unittest.TestCase):
+    def test_workspaces_elsewhere_and_switch_branch_logic(self):
+        import tempfile
+        from orchestrator.web import server as ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True)
+            (root / "a.txt").write_text("hi")
+            subprocess.run(["git", "add", "a.txt"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True)
+            wt = Path(tmp) / "repo-wt"
+            subprocess.run(["git", "worktree", "add", "-b", "feature/wt", str(wt)], cwd=root, check=True, capture_output=True)
+
+            ws = ui.workspaces_elsewhere(root)
+            self.assertIn("feature/wt", ws)
+            self.assertTrue(ws["feature/wt"]["accessible"])
+            self.assertIsNone(ws["feature/wt"]["active_job"])
+            self.assertTrue(ws["feature/wt"]["machine"])
+
+        app = (Path(__file__).resolve().parents[1] / "orchestrator/web/static/app.js").read_text()
+        fn = app[app.index("async function switchBranch("):app.index("document.addEventListener(\"change\"", app.index("async function switchBranch("))]
+        self.assertIn('api("workspace/open"', fn)
+        self.assertIn("Job in progress", fn)
+        self.assertIn("Workspace unavailable", fn)
+        self.assertNotIn("is open in another folder", fn)

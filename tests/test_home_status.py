@@ -207,14 +207,15 @@ class HomeStatusRenderTests(unittest.TestCase):
 
     def test_one_job_is_said_once_with_its_status_and_links_to_the_filtered_list(self):
         html = self.render({'attention': 1, 'states': [{'label': 'Unity license required', 'count': 1}], 'running': 0})
-        self.assertIn('href="#/?filter=needs_you&amp;jump=jobs">1 job needs attention</a>', html)
+        self.assertNotIn('need attention', html)
+        self.assertNotIn('needs attention', html)
         self.assertEqual(html.count('Unity license required'), 1)
         for gone in ('Blocked', 'Last commit', 'Last job run', 'running'):
             self.assertNotIn(gone, html)
 
     def test_different_statuses_are_counted_and_each_links_to_its_own_jobs(self):
         html = self.render({'attention': 3, 'running': 2, 'states': [{'label': 'Needs review', 'count': 2}, {'label': 'Unity license required', 'count': 1}]})
-        self.assertIn('3 jobs need attention', html)
+        self.assertNotIn('jobs need attention', html)
         self.assertIn('href="#/?filter=needs_you&amp;state=Needs+review&amp;jump=jobs">2 · Needs review</a>', html)
         self.assertIn('state=Unity+license+required&amp;jump=jobs">1 · Unity license required</a>', html)
         self.assertIn('data-status-link="running" href="#/">2 running</a>', html)
@@ -259,7 +260,7 @@ class HomeStatusRenderTests(unittest.TestCase):
                 }],
             }],
         })
-        self.assertIn('1 job needs attention', blocked_html)
+        self.assertNotIn('job needs attention', blocked_html)
         self.assertIn('CamelotHills textures and NPCs', blocked_html)
         self.assertIn('Waiting for 2 required references', blocked_html)
         self.assertIn('Resolve blockers', blocked_html)
@@ -322,7 +323,8 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = result.stdout
-        self.assertIn('2 jobs need attention', html)
+        self.assertNotIn('jobs need attention', html)
+        self.assertIn('<span class="count">1 issue</span>', html)
         self.assertIn('data-status-group="blocked"', html)
         self.assertIn('<span>Blocked</span>', html)
         self.assertIn('data-status-group="failed"', html)
@@ -352,7 +354,7 @@ vm.runInContext(source.slice(start,end),context);
                 }],
             }],
         })
-        self.assertIn('1 job needs attention', one_html)
+        self.assertNotIn('job needs attention', one_html)
         self.assertIn('3 requirements missing', one_html)
         self.assertIn('Unity license · Spawn dump · Client source', one_html)
         self.assertIn('Resolve requirements', one_html)
@@ -393,7 +395,11 @@ vm.runInContext(source.slice(start,end),context);
                 'action': {'label': 'Resolve', 'href': '#/jobs/j1'},
             },
         })
-        self.assertIn('5 jobs need attention', multi_html)
+        self.assertNotIn('jobs need attention', multi_html)
+        self.assertIn('<span class="count">4 issues</span>', multi_html)
+        self.assertIn('<span class="count">1 issue</span>', multi_html)
+        css = (STATIC / 'style.css').read_text()
+        self.assertIn('.home-status-cat-icon.is-blocked { color: var(--bad); }', css)
         self.assertIn('<details class="home-status-cat" data-status-group="blocked">', multi_html)
         self.assertNotIn('<details class="home-status-cat" data-status-group="blocked" open', multi_html)
         self.assertIn('Job 3', multi_html)
@@ -582,7 +588,8 @@ vm.runInContext(source.slice(start,end),context);
         self.assertIn('Denser grass', html)
         self.assertIn('Old stopped experiment', html)
         self.assertIn('on Mac', html)
-        self.assertIn('1 job needs attention', html)
+        self.assertNotIn('job needs attention', html)
+        self.assertIn('id="home-project-status"', html)
         # A count on the card opens just those jobs, and says so; a status no job has any more shows the whole filter instead of nothing
         self.assertIn('aria-label="Stop showing only Needs review"', payload['one'])
         self.assertIn('data-id="local-stale"', payload['one'])

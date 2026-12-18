@@ -84,6 +84,10 @@ class HomeGroupTests(unittest.TestCase):
         self.assertIn("Part 4 · P4", html)                                        # an archived part: a plain row
         self.assertIn('<span class="pill done">Completed</span>', html)
         self.assertIn('style="--depth:2"', html)                                  # p2a, nested under p2
+        css = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static" / "style.css").read_text()
+        toggle_rule = css[css.index(".job-group-toggle {"):css.index(".job-group-toggle:hover")]
+        self.assertIn("right: var(--space-1);", toggle_rule)
+        self.assertNotIn("left: var(--space-1);", toggle_rule)
 
     def test_a_standalone_job_is_just_its_row(self):
         html = self.run_js("return homeGroupHtml(homeGroups([solo], all)[0]);")

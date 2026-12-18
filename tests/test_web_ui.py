@@ -5908,6 +5908,17 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("details.advanced > summary::after", self.css)
         self.assertIn(".np-more > summary::after", self.css)
         self.assertIn(".topbar-actions .home-health-inline { display: none; }", self.css)
+        self.assertIn("archived-item-head", self.js)
+        self.assertIn('<use href="#i-restore"/>', self.js)
+        self.assertIn('id="i-restore"', self.html)
+
+    def test_archived_jobs_render_restore_icon_in_title_row(self):
+        archived_block = self.js[self.js.index('id="home-archived-section"'):self.js.index('id="home-archived-section"') + 1600]
+        self.assertIn('<div class="archived-item-head">${titleHtml}${actionHtml}</div>', archived_block)
+        self.assertNotIn(">Restore</button>", archived_block)
+        self.assertNotIn(">Reopen</button>", archived_block)
+        self.assertIn('aria-label="${actionLabel} ${esc(j.title)}"', archived_block)
+        self.assertIn('title="${actionLabel}"', archived_block)
 
     def test_job_page_names_test_files_that_were_added_but_not_validated(self):
         self.assertIn("test file\")} added, not yet validated", self.js)

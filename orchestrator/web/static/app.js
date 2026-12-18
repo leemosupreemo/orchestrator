@@ -5280,18 +5280,22 @@ function statusLine(p, hasPreview = false) {
 }
 
 function branchOptions(branches, current, elsewhere = {}, downloads = [], recent = state.project?.recent_branch, last = state.project?.last_branch) {
+  const rank = (b) => (b === last ? 0 : b === recent ? 1 : 2);
+  const sortedBranches = [...branches].sort((a, b) => rank(a) - rank(b));
   return (!branches.includes(current) ? `<option value="" selected disabled>${esc(current || "no branch")}</option>` : "")
-    + (branches.length ? `<optgroup label="Installed locally">${branches.map(b => branchOption(b, current, elsewhere, last, recent)).join("")}</optgroup>` : "")
+    + (sortedBranches.length ? `<optgroup label="Installed locally">${sortedBranches.map(b => branchOption(b, current, elsewhere, last, recent)).join("")}</optgroup>` : "")
     + (downloads.length ? `<optgroup label="Download">${downloads.map(b => {
-        const isRecent = recent === ("remote:" + b.ref) || recent === b.name;
-        return `<option value="${esc("remote:" + b.ref)}"${isRecent ? ' class="branch-recent"' : ""}>${esc(b.name)} (${esc(b.remote)})${isRecent ? " (most recent commit)" : ""}</option>`;
+        const isLast = recent === ("remote:" + b.ref) || recent === b.name || last === b.name;
+        return `<option value="${esc("remote:" + b.ref)}"${isLast ? ' class="branch-recent"' : ""}>${esc(b.name)} (${esc(b.remote)})${isLast ? " (Last used)" : ""}</option>`;
       }).join("")}</optgroup>` : "");
 }
 
-// A branch checked out in another worktree folder is labelled: git won't switch to it here. So is the one last chosen here.
+// A branch checked out in another worktree is labelled Existing workspace so selecting it opens that workspace.
 function branchOption(b, current, elsewhere = {}, last = state.project?.last_branch, recent = state.project?.recent_branch) {
-  const isRecent = recent === b;
-  return `<option value="${esc(b)}" ${b === current ? "selected" : ""}${isRecent ? ' class="branch-recent"' : ""}>${esc(b)}${isRecent ? " (most recent commit)" : ""}${last === b ? " (latest)" : ""}${elsewhere?.[b] ? " (in another folder)" : ""}</option>`;
+  const isLast = last === b || recent === b;
+  const tag = isLast ? " (Last used)" : "";
+  const ws = elsewhere?.[b] ? " (Existing workspace)" : "";
+  return `<option value="${esc(b)}" ${b === current ? "selected" : ""}${isLast ? ' class="branch-recent"' : ""}>${esc(b)}${tag}${ws}</option>`;
 }
 
 // The branch you last chose for a project goes back on when you open the app, sign in, or come back after a while (a job
@@ -5322,12 +5326,30 @@ async function restoreLastBranch() {
 
 // git refuses to switch when uncommitted changes would be overwritten, so offer to set them aside.
 async function switchBranch(branch) {
-  const folder = state.project?.elsewhere?.[branch];
-  if (folder) {  // git keeps a branch in one place at a time: say where it is instead of failing
-    await formDialog(`${branch} is open in another folder`, `<p>It's checked out in <code>${esc(folder)}</code>, and git keeps a branch in one place at a time.
-      Work on it in that folder, or choose another branch here.</p>
-      <div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div>
-      <p class="muted">Looking for another project? Projects are listed under <a href="#/projects">Projects</a>; branches are versions of this one.</p>`, "OK");
+  const ws = state.project?.workspaces?.[branch];
+  const folder = ws?.path || state.project?.elsewhere?.[branch];
+  if (folder) {
+    if (ws && ws.accessible === false) {
+      await formDialog("Workspace unavailable", `<p>The workspace for <code class="mono">${esc(branch)}</code> isn’t accessible right now.</p>
+        <p class="muted">Check that the folder still exists on this computer or choose another branch.</p>
+        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "OK");
+      return;
+    }
+    if (ws?.active_job) {
+      const ok = await formDialog("Open branch", `<p><code class="mono">${esc(branch)}</code></p>
+        <p><strong>Job in progress</strong> · ${esc(ws.active_job.title || ws.active_job.id)}</p>
+        <p class="muted">You can view this branch while its job continues running.</p>`, "Open branch");
+      if (!ok) return;
+    }
+    try {
+      const res = await api("workspace/open", { method: "POST", body: { branch } });
+      if (res?.project) state.project = res.project;
+      await refreshState();
+      await route();
+      toast(`Switched to ${branch}`);
+    } catch (err) {
+      toast(err.message || `Couldn’t open ${branch}`, true);
+    }
     return;
   }
   const dirty = state.project?.dirty_files || 0;
@@ -6632,13 +6654,12 @@ pages.home = async (_, query) => {
               : esc(j.outcome || (j.status === "archived" ? "Shelved" : j.status));
             const titleHtml = j.corrupt ? `<div class="title">${esc(j.title)}</div>`
               : `<a class="title" href="#/jobs/${encodeURIComponent(j.id)}">${esc(j.title)}</a>`;
+            const actionLabel = isCompleted ? "Reopen" : "Restore";
             const actionHtml = j.corrupt || j.remote_machine_name ? ""
-              : isCompleted ? `<button type="button" class="btn small ghost" data-restore-job="${esc(j.id)}" data-reopen-job="1">Reopen</button>`
-              : `<button type="button" class="btn small" data-restore-job="${esc(j.id)}">Restore</button>`;
+              : `<button type="button" class="btn small ghost icon-only archived-restore-btn" data-restore-job="${esc(j.id)}"${isCompleted ? ' data-reopen-job="1"' : ""} aria-label="${actionLabel} ${esc(j.title)}" title="${actionLabel}"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-restore"/></svg></button>`;
             const remoteMeta = j.remote_machine_name ? ` · on ${esc(j.remote_machine_name)}` : "";
-            return `<div class="item"><div class="main-col">${titleHtml}
-              <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div>
-              <div class="side">${actionHtml}</div></div>`;
+            return `<div class="item"><div class="main-col"><div class="archived-item-head">${titleHtml}${actionHtml}</div>
+              <div class="meta">${statusHtml}${j.updated ? ` · ${esc(ago(j.updated))}` : ""}${remoteMeta}</div></div></div>`;
           }).join("")}</div></details>
       </section>` : ""}
       ${ollamaRecCardHtml}
@@ -11898,7 +11919,6 @@ function serverItemHtml(view, sv, canSend, { open = false, detailsOpen = false }
   const note = serverRowNote(sv, st, { dockerOff, dockerMissing, onSend, machine: view.machine || "local", machineCount: machines.length });
   return `<details class="fold server-item" data-server="${esc(sv.id)}"${open ? " open" : ""}>
     <summary class="server-row">
-      <svg class="icon icon-sm server-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
       <div class="server-row-main">
         <span class="server-row-name" title="${esc(name)}">${esc(name)}</span>
         ${note ? `<span class="server-row-note muted t-secondary">${esc(note)}</span>` : ""}
