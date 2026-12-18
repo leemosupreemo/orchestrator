@@ -6532,15 +6532,14 @@ pages.home = async (_, query) => {
     const href = jobHref(j);
     const title = conciseStatusTitle(j);
     const { reason, requirements } = conciseStatusReason(j, st);
-    for (const d of (Array.isArray(j.dependencies) ? j.dependencies : [])) {
-      if (!d || d.status === "ready") continue;
+    const blockingDeps = (Array.isArray(j.dependencies) ? j.dependencies : []).filter((d) => d && d.status !== "ready");
+    for (const d of blockingDeps) {
       const key = `${d.id}|${d.scope}|${d.scope_id || ""}`;
       const existing = sharedDepCounts.get(key);
       if (existing) {
         existing.count += 1;
         existing.jobIds.push(j.id);
       } else {
-        const directResolve = ["check_license", "clear_lock", "check_again", "install_tool"].includes(d.action);
         sharedDepCounts.set(key, {
           id: d.id,
           kind: d.kind,
@@ -6550,16 +6549,24 @@ pages.home = async (_, query) => {
           scope_id: d.scope_id || "",
           count: 1,
           jobIds: [j.id],
-          action: directResolve
-            ? { label: d.action_label || "Resolve", command: "resolve-dependency", params: { id: d.id, kind: d.kind, key: d.key, scope: d.scope, scope_id: d.scope_id || "", action: d.action } }
-            : { label: d.action_label || "Resolve", href: `${href}#needed` },
+          action: HomeStatus.depQuickAction(j.id, d, href),
         });
       }
     }
     const cat = homeStatusCategory(j);
     if (cat === "blocked") {
-      const actionLabel = requirements.length > 1 ? "Resolve requirements" : "Resolve blockers";
-      statusBuckets.blocked.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: actionLabel, href, primary: true } });
+      const blockers = blockingDeps.map((d) => ({
+        id: d.id,
+        name: d.name || "Requirement",
+        reason: d.kind === "license" ? (d.reason || (d.status === "unverified" ? "Verification required" : "Activation required"))
+          : (d.action === "locate_files" || d.kind === "reference" || d.resource_id) ? (d.reason || (d.here ? "Candidate folder detected" : "Missing reference"))
+          : (d.reason || "Required to proceed"),
+        action: HomeStatus.depQuickAction(j.id, d, href),
+      }));
+      const itemAction = (blockers.length >= 3 || (!blockers.length && requirements.length > 0))
+        ? { label: "Resolve requirements", command: "open-requirements-modal", params: { job: j.id }, primary: true }
+        : { label: "View job", href };
+      statusBuckets.blocked.items.push({ id: j.id, title, href, reason, requirements, blockers, stateLabel: st.label, action: itemAction });
     } else if (cat === "failed") {
       statusBuckets.failed.items.push({ id: j.id, title, href, reason, requirements, stateLabel: st.label, action: { label: "Fix issues", href, primary: true } });
     } else {
@@ -15073,7 +15080,7 @@ function productStripHtml(p, jobs = [], { collapsed = false } = {}) {
   const still = missing.length
     ? `${filled.length} of ${sections.length} sections filled in. Still to fill in: ${missing.slice(0, 3).map((x) => x.title).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}.` : "";
   if (collapsed) {
-    return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2>${prdStatusPill(sections)}<a class="btn small ghost icon-only product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-external"/></svg></a></summary>
+    return `<section class="card" id="product-strip"><details class="fold"><summary class="card-h"><h2>Product</h2><a class="product-open" href="#/product" aria-label="Open product" title="Open product"><svg class="icon icon-xs" aria-hidden="true"><use href="#i-external"/></svg></a>${prdStatusPill(sections)}</summary>
       <div class="card-b stack gap-8">
         <p class="product-pitch">${esc(prdSnippet(lead.body, Infinity))}</p>
         <div class="row gap-12 align-center wrap">${prdUpdatedLine(p.updated, jobs)}<span class="spacer"></span><a class="btn small" href="#/product">View PRD</a></div>
@@ -19409,6 +19416,167 @@ function prerequisitesLeft(data, setupRows) {
     ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, resource_id: r.id, name: r.name, reason: r.why || "", status: "missing", impact: "job", impact_label: "Blocks job" }))];
 }
 
+async function openLicenseSetupModal({ jobId = "", dep = {} } = {}) {
+  let jobData = null;
+  if (jobId) {
+    try { jobData = await api(`jobs/${encodeURIComponent(jobId)}`); } catch {}
+  }
+  const computers = Array.isArray(jobData?.computers) ? jobData.computers : [];
+  const affected = computers.filter((c) => c.here || (c.facts && (c.facts.license === "missing" || c.facts.license === "refused")));
+  const steps = (Array.isArray(dep.steps) && dep.steps.length ? dep.steps : [
+    "Open Unity Hub on the affected computer and sign in with your Unity account.",
+    "Activate a Personal, Plus, Pro, or Enterprise license in Unity Hub › Preferences › Licenses.",
+    "Click Check license below to verify and resume waiting jobs.",
+  ]);
+  const compHtml = affected.length
+    ? `<div class="stack gap-4"><strong>Affected computer${affected.length === 1 ? "" : "s"}</strong>${affected.map((c) => `<div class="muted">${esc(c.name)}</div>`).join("")}</div>`
+    : (dep.scope_id && dep.scope_id !== "local" ? `<p class="muted">Computer: <strong>${esc(dep.scope_id)}</strong></p>` : "");
+  const bodyHtml = `<p>${esc(dep.reason || "An active Unity license is required to build and test this project.")}</p>
+    ${compHtml}
+    <ol class="steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
+  const check = await formDialog(dep.name || "Unity license", bodyHtml, "Check license", { cancelLabel: "Close" });
+  if (!check) return;
+  try {
+    const res = await api("dependencies/resolve", {
+      method: "POST",
+      body: { id: dep.id || "unity-license", kind: dep.kind || "license", key: dep.key || "unity", scope: dep.scope || "computer", scope_id: dep.scope_id || "", action: dep.action || "check_license" },
+    });
+    const resumed = Array.isArray(res?.resumed) ? res.resumed.length : 0;
+    const total = Array.isArray(res?.reassessed) ? res.reassessed.length : 0;
+    if (resumed > 0) toast(`License verified. Resumed ${resumed} job${resumed === 1 ? "" : "s"}.`);
+    else if (total > 0) toast("License checked — some requirements still need attention.", "warning");
+    else toast("License checked.");
+    await route();
+  } catch (err) {
+    toast(err?.message || "Could not check license.", true);
+  }
+}
+
+async function openJobRequirementsModal(jobId) {
+  if (!jobId) return;
+  let data;
+  try {
+    data = await api(`jobs/${encodeURIComponent(jobId)}`);
+  } catch (err) {
+    toast(err?.message || "Could not load requirements.", true);
+    return;
+  }
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.id = "req-modal-backdrop";
+  const renderModal = (curData) => {
+    const st = curData?.summary?.state || {};
+    const unified = unifiedDependenciesHtml(curData, {}, {
+      jobId,
+      job: curData.job || {},
+      state: st,
+      readOnly: Boolean(curData.remote || curData.summary?.archived),
+    });
+    const body = unified.count > 0
+      ? unified.html
+      : `<div class="banner done"><p>All requirements are satisfied.</p></div>`;
+    backdrop.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="req-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="req-modal-title">Requirements</h2>
+          <p class="muted m-0">${esc(curData?.summary?.title || jobId)}</p>
+        </div>
+        <button type="button" class="btn small ghost" data-req-modal-close aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body stack gap-12">${body}</div>
+      <div class="modal-foot row align-center">
+        <a class="btn ghost" href="#/jobs/${encodeURIComponent(jobId)}" data-req-modal-close>View job</a>
+        <span class="spacer"></span>
+        <button type="button" class="btn primary" data-req-modal-close>Done</button>
+      </div>
+    </div>`;
+  };
+  renderModal(data);
+  document.body.appendChild(backdrop);
+  const close = async () => {
+    backdrop.remove();
+    await route().catch(() => {});
+  };
+  const refreshModal = async () => {
+    try {
+      const next = await api(`jobs/${encodeURIComponent(jobId)}`);
+      renderModal(next);
+    } catch {}
+  };
+  backdrop.addEventListener("click", async (ev) => {
+    if (ev.target === backdrop || ev.target.closest("[data-req-modal-close]")) {
+      await close();
+      return;
+    }
+    const addBtn = ev.target.closest("[data-resource-add]");
+    const locateBtn = ev.target.closest("[data-dep-locate]");
+    if (addBtn || locateBtn) {
+      ev.preventDefault();
+      const row = ev.target.closest("[data-resource]") || ev.target.closest(".dep-row");
+      const resId = locateBtn?.dataset.depLocate || row?.dataset.resource;
+      await addReferencesToJob(jobId, data?.required_resources || [], resId);
+      await refreshModal();
+      return;
+    }
+    const hereBtn = ev.target.closest("[data-resource-here]");
+    if (hereBtn) {
+      ev.preventDefault();
+      const row = hereBtn.closest("[data-resource]");
+      await useWhatIsHere(jobId, row?.dataset.resource, JSON.parse(hereBtn.dataset.resourceHere));
+      await refreshModal();
+      return;
+    }
+    const checkBtn = ev.target.closest("[data-check-requirement]");
+    if (checkBtn) {
+      ev.preventDefault();
+      checkBtn.disabled = true;
+      checkBtn.textContent = "Checking…";
+      try {
+        const res = await api(`jobs/${encodeURIComponent(jobId)}/check-requirement`, { method: "POST", body: {} });
+        toast(res.message, res.cleared ? "success" : "warning");
+        await refreshModal();
+      } catch (err) {
+        toast(err?.message || "Check failed", true);
+        checkBtn.disabled = false;
+        checkBtn.textContent = "Check again";
+      }
+    }
+  });
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    const cmd = btn.dataset.action;
+    if (!["setup-license-modal", "use-dep-folder", "locate-dep-folder", "confirm-dep-prereq", "open-requirements-modal"].includes(cmd)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let params = {};
+    try { params = JSON.parse(btn.dataset.params || "{}"); } catch {}
+    if (cmd === "setup-license-modal") return void openLicenseSetupModal({ jobId: params.job, dep: params.dep });
+    if (cmd === "open-requirements-modal") return void openJobRequirementsModal(params.job);
+    if (cmd === "use-dep-folder") {
+      await useWhatIsHere(params.job, params.resourceId, params.here);
+      await route().catch(() => {});
+      return;
+    }
+    if (cmd === "locate-dep-folder") {
+      try {
+        const jobData = await api(`jobs/${encodeURIComponent(params.job)}`);
+        await addReferencesToJob(params.job, jobData?.required_resources || [], params.resourceId);
+        await route().catch(() => {});
+      } catch (err) {
+        toast(err?.message || "Could not open reference picker.", true);
+      }
+      return;
+    }
+    if (cmd === "confirm-dep-prereq") {
+      await runAction("confirm_prerequisite", { job: params.job, id: params.id });
+    }
+  });
+}
+
 // Unified, prioritized, expandable dependency list for Job blocked cards.
 function unifiedDependenciesHtml(data, setupRows, { jobId, job = {}, state: jobState = {}, readOnly = false, otherWay = null } = {}) {
   const openDeps = prerequisitesLeft(data, setupRows);
@@ -22167,7 +22335,7 @@ function runRecoveryHtml(recovery, r, jobData = null) {
     || (jobData?.required_resources || []).some((x) => x.state === "missing" || x.state === "not_found")
     || (st.missing_requirements || st.requirements || st.blockers || jobData?.job?.missing_requirements || []).length);
   if (hasPrereqs || st.blocker_kind || /wait|block|requir/i.test(st.label || "")) {
-    return `<a class="btn small primary" href="${job}#needed">Resolve requirements</a>`;
+    return `<button type="button" class="btn small primary" data-action="open-requirements-modal" data-params="${esc(JSON.stringify({ job: recovery.target }))}">Resolve requirements</button>`;
   }
   const label = st.tone === "failed" || /fail/i.test(st.label || "") ? "Fix issues"
     : /review|plan|design|approv/i.test(st.label || "") ? "Review" : "View job";

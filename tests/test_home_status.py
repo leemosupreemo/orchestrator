@@ -620,3 +620,66 @@ vm.runInContext(source.slice(start,end),context);
         result = subprocess.run(['node','-e',script,str(STATIC)],capture_output=True,text=True,timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout), {'stale': True})
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js required')
+class HomeProjectStatusResolutionTests(unittest.TestCase):
+    def test_two_or_fewer_blockers_render_inline_actions_and_three_plus_open_modal(self):
+        script = r"""
+const fs = require('fs'), vm = require('vm'), dir = process.argv[1];
+require(dir + '/html.js');
+require(dir + '/home-status.js');
+const twoHtml = HomeStatus.render({
+  attention: 1,
+  groups: [{
+    key: 'blocked',
+    label: 'Blocked',
+    filter: 'needs_you',
+    items: [{
+      id: 'j1',
+      title: 'CamelotHills textures',
+      href: '#/jobs/j1',
+      reason: '2 requirements missing',
+      blockers: [
+        { id: 'unity', name: 'Unity license', reason: 'Activation required', action: { label: 'Set up license', command: 'setup-license-modal', params: { job: 'j1', dep: { id: 'unity', kind: 'license' } }, primary: true } },
+        { id: 'client', name: 'Client source', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', params: { job: 'j1', resourceId: 'client' }, primary: true } },
+      ],
+      action: { label: 'View job', href: '#/jobs/j1' },
+    }],
+  }],
+});
+const threeHtml = HomeStatus.render({
+  attention: 1,
+  groups: [{
+    key: 'blocked',
+    label: 'Blocked',
+    filter: 'needs_you',
+    items: [{
+      id: 'j1',
+      title: 'CamelotHills textures',
+      href: '#/jobs/j1',
+      reason: '3 requirements missing',
+      requirements: ['Unity license', 'Client source', 'Spawn dump'],
+      blockers: [
+        { id: 'unity', name: 'Unity license', reason: 'Activation required', action: { label: 'Set up license', command: 'setup-license-modal', primary: true } },
+        { id: 'client', name: 'Client source', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', primary: true } },
+        { id: 'spawn', name: 'Spawn dump', reason: 'Missing reference', action: { label: 'Locate folder', command: 'locate-dep-folder', primary: true } },
+      ],
+      action: { label: 'Resolve requirements', command: 'open-requirements-modal', params: { job: 'j1' }, primary: true },
+    }],
+  }],
+});
+console.log(JSON.stringify({ twoHtml, threeHtml }));
+"""
+        result = subprocess.run(['node', '-e', script, str(STATIC)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertIn('Set up license', data['twoHtml'])
+        self.assertIn('data-action="setup-license-modal"', data['twoHtml'])
+        self.assertIn('Locate folder', data['twoHtml'])
+        self.assertIn('data-action="locate-dep-folder"', data['twoHtml'])
+        self.assertNotIn('Resolve requirements', data['twoHtml'])
+
+        self.assertIn('Resolve requirements', data['threeHtml'])
+        self.assertIn('data-action="open-requirements-modal"', data['threeHtml'])
+        self.assertNotIn('home-status-blockers', data['threeHtml'])

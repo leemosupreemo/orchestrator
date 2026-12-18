@@ -29,9 +29,19 @@
     const headline = attention > 0
       ? ""
       : `<a class="home-status-count" data-status-link="paused" href="#/?filter=working&amp;jump=jobs">${pausedCount} paused job${pausedCount === 1 ? "" : "s"}</a>`;
-    const reqs = Array.isArray(item.requirements) && item.requirements.length
+    const blockers = Array.isArray(item.blockers) ? item.blockers : [];
+    const inlineBlockers = blockers.length > 0 && blockers.length <= 2;
+    const reqs = !inlineBlockers && Array.isArray(item.requirements) && item.requirements.length
       ? `<div class="home-status-reqs">${esc(item.requirements.join(" · "))}</div>`
       : "";
+    const blockerRows = inlineBlockers ? `<div class="home-status-blockers">${blockers.map((b) => `
+      <div class="home-status-blocker" data-blocker-id="${esc(b.id || "")}">
+        <div class="home-status-item-main">
+          <div class="home-status-blocker-name">${esc(b.name || "Requirement")}</div>
+          ${b.reason ? `<div class="home-status-reason">${esc(b.reason)}</div>` : ""}
+        </div>
+        ${b.action ? `<div class="home-status-action">${renderAction(b.action)}</div>` : ""}
+      </div>`).join("")}</div>` : "";
     return `${open(attention > 0 ? " has-attention" : "")}${head(runningLink)}
       <div class="card-b">
         ${headline}
@@ -41,8 +51,9 @@
             ${item.reason ? `<div class="home-status-reason">${esc(item.reason)}</div>` : ""}
             ${reqs}
           </div>
-          ${item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : ""}
+          ${!inlineBlockers && item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : ""}
         </div>
+        ${blockerRows}
       </div>
     </section>`;
   }
@@ -146,5 +157,30 @@
     </section>`;
   }
 
-  root.HomeStatus = { render };
+  function depQuickAction(jobId, d, fallbackHref = `#/jobs/${encodeURIComponent(jobId || "")}`) {
+    if (!d) return { label: "View job", href: fallbackHref };
+    if (d.kind === "license" && d.status !== "unverified") {
+      return { label: "Set up license", command: "setup-license-modal", params: { job: jobId, dep: d }, primary: true };
+    }
+    if (d.action === "locate_files" || d.kind === "reference" || d.resource_id) {
+      if (d.here) {
+        return { label: "Use this folder", command: "use-dep-folder", params: { job: jobId, resourceId: d.resource_id || d.id, here: d.here }, primary: true };
+      }
+      return { label: "Locate folder", command: "locate-dep-folder", params: { job: jobId, resourceId: d.resource_id || d.id }, primary: true };
+    }
+    if (d.action === "confirm_prerequisite") {
+      return { label: d.action_label || "Confirm prerequisite", command: "confirm-dep-prereq", params: { job: jobId, id: d.finding_id || d.id }, primary: true };
+    }
+    if (["check_license", "clear_lock", "check_again", "install_tool"].includes(d.action)) {
+      return {
+        label: d.action_label || (d.kind === "license" ? "Check license" : "Check again"),
+        command: "resolve-dependency",
+        params: { id: d.id, kind: d.kind, key: d.key, scope: d.scope, scope_id: d.scope_id || "", action: d.action },
+        primary: true,
+      };
+    }
+    return { label: "Resolve requirements", command: "open-requirements-modal", params: { job: jobId }, primary: true };
+  }
+
+  root.HomeStatus = { render, depQuickAction };
 })(typeof globalThis !== "undefined" ? globalThis : this);
