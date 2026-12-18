@@ -51,7 +51,9 @@
             ${item.reason ? `<div class="home-status-reason">${esc(item.reason)}</div>` : ""}
             ${reqs}
           </div>
-          ${!inlineBlockers && item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : ""}
+          ${inlineBlockers
+            ? `<a class="home-status-item-chev" href="${esc(item.href || "#/")}" aria-label="View job"><svg class="icon icon-sm home-status-chev" aria-hidden="true"><use href="#i-chevron"/></svg></a>`
+            : (item.action ? `<div class="home-status-action">${renderAction(item.action)}</div>` : "")}
         </div>
         ${blockerRows}
       </div>

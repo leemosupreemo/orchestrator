@@ -19951,10 +19951,10 @@ document.addEventListener("click", (e) => {
 // Single-page project creation: description + references, with Project settings (GitHub/local, name, folder, PRD)
 // collapsed by default under sensible defaults. Progress is saved server-side if GitHub sign-in interrupts.
 
-function npQuestion(q, value, { forceOptional = false } = {}) {
+function npQuestion(q, value, { forceOptional = false, compact = false } = {}) {
   const isRequired = !forceOptional && q.required;
-  const label = `<span>${esc(q.label)}${isRequired ? "" : ` <span class="muted">(optional)</span>`}</span>`;
-  const help = q.help ? `<small class="hint-text">${esc(q.help)}</small>` : "";
+  const label = `<span>${esc(q.label)}${(isRequired || compact) ? "" : ` <span class="muted">(optional)</span>`}</span>`;
+  const help = (!compact && q.help) ? `<small class="hint-text">${esc(q.help)}</small>` : "";
   if (q.kind === "area") return `<label class="field">${label}<textarea name="${q.key}" rows="3" ${isRequired ? "required" : ""}>${esc(value)}</textarea>${help}</label>`;
   if (q.kind === "multi") {
     const chosen = new Set(value.split(",").map((v) => v.trim()).filter(Boolean));
@@ -20031,49 +20031,87 @@ pages["new-project"] = async (_, query) => {
 
   if (step !== "create") {
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
-    const isDescField = (q) => q.key === "pitch" || q.key === "description" || q.key === "name";
+    const isDescField = (q) => q.key === "pitch" || q.key === "description" || q.key === "name" || q.key === "platform";
+    const platformQ = data.questions.find((q) => q.key === "platform");
     const projectQs = data.questions.filter((q) => q.section === "project" && !isDescField(q));
     const prdQs = data.questions.filter((q) => q.section !== "project" && !isDescField(q));
     const pitchVal = draft.answers.pitch || "";
     const host = draft.host || "github";
     const visibility = draft.visibility === "public" ? "public" : "private";
+    const shareChecked = typeof draft.share === "boolean" ? draft.share : visibility !== "public";
     const ready = host === "local" || !!gh.user;
     const settingsSummary = host === "local"
-      ? "On this computer"
+      ? "Local only"
       : `${visibility === "public" ? "Public" : "Private"} · GitHub`;
     const ghGateHtml = host === "github" && !gh.user
       ? `<div class="stack gap-8">${ghPanel()}
           <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
         </div>`
       : "";
+
+    const platformOptions = (platformQ?.options?.length ? platformQ.options : ["iOS app", "Android app", "Web app", "Backend / API", "Command-line tool or library", "Not sure: recommend for me"]);
+    const chosenPlatforms = String(draft.answers?.platform || "Not sure: recommend for me").split(",").map((v) => v.trim()).filter(Boolean);
+    const platformLabel = (o) => (o.startsWith("Not sure") ? "Let AI decide"
+      : o === "iOS app" ? "iOS"
+      : o === "Android app" ? "Android"
+      : o === "Web app" ? "Web"
+      : o === "Command-line tool or library" ? "CLI / Library" : o);
+    const hasCustomPlatform = chosenPlatforms.some((p) => !p.startsWith("Not sure"));
+    const platformsSummary = hasCustomPlatform
+      ? chosenPlatforms.filter((p) => !p.startsWith("Not sure")).map(platformLabel).join(", ")
+      : "AI recommended";
+    const targetPlatformsHtml = `<details class="advanced" id="np-platforms">
+      <summary>Target platforms <span class="muted" id="np-platforms-summary">${esc(platformsSummary)}</span></summary>
+      <div class="np-platform-chips" role="group" aria-label="Target platforms">
+        ${platformOptions.map((o) => {
+          const on = chosenPlatforms.includes(o) || (!hasCustomPlatform && o.startsWith("Not sure"));
+          return `<label class="np-platform-chip${on ? " on" : ""}"><input type="checkbox" class="sr-only" name="platform" value="${esc(o)}"${on ? " checked" : ""}><span>${esc(platformLabel(o))}</span></label>`;
+        }).join("")}
+      </div>
+    </details>`;
+
+    const productReqsHtml = prdQs.length ? `<details class="advanced" id="np-requirements">
+      <summary>Product requirements <span class="muted">Optional</span></summary>
+      <div class="stack">
+        ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true, compact: true })).join("")}
+      </div>
+    </details>` : "";
+
+    const isDefaultParent = !draft.parent || draft.parent === data.default_parent;
     const projectSettingsHtml = `<details class="advanced" id="np-settings">
       <summary>Project settings <span class="muted" id="np-settings-summary">${esc(settingsSummary)}</span></summary>
       <div class="stack">
-        <label class="field"><span>Project name <span class="muted">(optional)</span></span><input type="text" name="name" id="np-name-input" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="Auto-suggested from description"></label>
-        <div class="np-hosts">
-          <label class="np-host ${host === "github" ? "on" : ""}"><input type="radio" name="host" value="github" ${host === "github" ? "checked" : ""}>
-            <strong>GitHub <span class="pill done">Recommended</span></strong>
-            <small>Backs your work up, tracks every job as an issue and pull request, and merges approved work on GitHub.</small></label>
-          <label class="np-host ${host === "local" ? "on" : ""}"><input type="radio" name="host" value="local" ${host === "local" ? "checked" : ""}>
-            <strong>On this computer</strong>
-            <small>Jobs run using local records and branches. Connect a Git host later to publish your work.</small></label>
+        <label class="field"><span>Project name</span><input type="text" name="name" id="np-name-input" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="Automatically generated"></label>
+        <div class="field"><span>Repository</span>
+          <div class="np-repo-toggle" role="radiogroup" aria-label="Repository">
+            <label class="np-repo-opt${host === "github" ? " on" : ""}"><input type="radio" class="sr-only" name="host" value="github"${host === "github" ? " checked" : ""}><span>GitHub</span></label>
+            <label class="np-repo-opt${host === "local" ? " on" : ""}"><input type="radio" class="sr-only" name="host" value="local"${host === "local" ? " checked" : ""}><span>Local only</span></label>
+          </div>
         </div>
         <div id="np-gh-fields"${host === "github" ? "" : " hidden"} class="stack">
-          <label class="field"><span>Who can see the repository?</span><select name="visibility"><option value="private" ${visibility !== "public" ? "selected" : ""}>Only me (private)</option><option value="public" ${visibility === "public" ? "selected" : ""}>Anyone (public)</option></select></label>
-          <label class="check"><input type="checkbox" name="share" ${(typeof draft.share === "boolean" ? draft.share : visibility !== "public") ? "checked" : ""}>
-            <span>Share its requirements and jobs with my other computers through this repository, with files attached to jobs if it's private</span></label>
-          <small class="hint-text" id="np-share-hint">${visibility === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer." : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page."}</small>
+          <label class="field"><span>Repository visibility</span><select name="visibility"><option value="private"${visibility !== "public" ? " selected" : ""}>Private</option><option value="public"${visibility === "public" ? " selected" : ""}>Public</option></select></label>
+          <label class="check"><input type="checkbox" name="share"${shareChecked ? " checked" : ""}>
+            <span>Sync across computers · Share requirements, jobs and attachments through GitHub.</span></label>
+          <small class="hint-text warn" id="np-share-hint"${(visibility === "public" && shareChecked) ? "" : " hidden"}>Public repository: anyone who can read it can also read shared requirements and jobs.</small>
         </div>
-        <small class="hint-text" id="np-local-hint"${host === "local" ? "" : " hidden"}>Its requirements and jobs stay on this computer until it has a Git remote; then they are shared with your other computers by default.</small>
-        <label class="field"><span>Where on this computer?</span><input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
-          <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small></label>
-        ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
-        ${prdQs.length ? `<fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
-          ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}</fieldset>` : ""}
+        <div class="field"><span>Project location</span>
+          <div class="np-location-row row align-center gap-8" id="np-location-preview"${isDefaultParent ? "" : " hidden"}>
+            <span class="muted">${isDefaultParent ? "Default projects folder" : esc(draft.parent)}</span>
+            <button type="button" class="btn small ghost" id="np-change-parent">Change</button>
+          </div>
+          <div id="np-location-edit"${isDefaultParent ? " hidden" : ""}>
+            <input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
+            <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small>
+          </div>
+        </div>
+        ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true, compact: true })).join("")}
       </div>
     </details>`;
+
     const afterEntryHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
       <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
+      ${targetPlatformsHtml}
+      ${productReqsHtml}
       ${projectSettingsHtml}
       ${ghGateHtml}
       <div class="row align-center">
@@ -20123,6 +20161,11 @@ pages["new-project"] = async (_, query) => {
             ...extra,
           };
         };
+        const syncBoxHeight = () => {
+          if (!box) return;
+          box.style.height = "auto";
+          box.style.height = `${box.scrollHeight}px`;
+        };
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
           const isReady = currentHost === "local" || !!gh.user;
@@ -20133,12 +20176,25 @@ pages["new-project"] = async (_, query) => {
         const syncSummary = () => {
           const sumEl = $("#np-settings-summary");
           const vis = form?.visibility?.value || "private";
-          if (sumEl) sumEl.textContent = currentHost === "local" ? "On this computer" : `${vis === "public" ? "Public" : "Private"} · GitHub`;
+          if (sumEl) sumEl.textContent = currentHost === "local" ? "Local only" : `${vis === "public" ? "Public" : "Private"} · GitHub`;
           const hint = $("#np-folder-hint");
           if (hint) hint.textContent = `A folder named “${answersSlug(collect())}” is created inside this one.`;
+          const platSum = $("#np-platforms-summary");
+          if (platSum && form) {
+            const checked = [...form.querySelectorAll('input[name="platform"]:checked')].map((el) => el.value);
+            const custom = checked.filter((v) => !v.startsWith("Not sure"));
+            platSum.textContent = custom.length ? custom.map(platformLabel).join(", ") : "AI recommended";
+          }
+          const shareHint = $("#np-share-hint");
+          if (shareHint && form) {
+            shareHint.hidden = !(vis === "public" && Boolean(form.share?.checked));
+          }
         };
+        syncBoxHeight();
         syncGo();
+        syncSummary();
         box?.addEventListener("input", () => {
+          syncBoxHeight();
           if (!nameEdited && nameInput && cc?.deriveProjectName) {
             nameInput.value = cc.deriveProjectName(box.value || "");
           }
@@ -20155,6 +20211,12 @@ pages["new-project"] = async (_, query) => {
           if (panel) panel.hidden = false;
           $("#np-design-file")?.click();
         });
+        $("#np-change-parent")?.addEventListener("click", () => {
+          const prev = $("#np-location-preview"), edit = $("#np-location-edit");
+          if (prev) prev.hidden = true;
+          if (edit) edit.hidden = false;
+          form?.parent?.focus();
+        });
         form?.querySelectorAll('input[name="host"]').forEach((r) => r.addEventListener("change", async () => {
           currentHost = r.value;
           await npSave(collect({ step: "describe" }));
@@ -20162,22 +20224,26 @@ pages["new-project"] = async (_, query) => {
         }));
         form?.visibility?.addEventListener("change", () => {
           if (typeof draft.share !== "boolean" && form.share) form.share.checked = form.visibility.value !== "public";
-          const hint = $("#np-share-hint");
-          if (hint) hint.textContent = form.visibility.value === "public"
-            ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer."
-            : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page.";
           syncSummary();
         });
-        form?.share?.addEventListener("change", () => { draft.share = form.share.checked; });
+        form?.share?.addEventListener("change", () => { draft.share = form.share.checked; syncSummary(); });
         form?.parent?.addEventListener("input", syncSummary);
         $("#np-recheck")?.addEventListener("click", () => route());
         $("#np-local")?.addEventListener("click", async () => { await npSave(collect({ host: "local", waiting_on_github: false })); route(); });
         $("#np-signin")?.addEventListener("click", async () => { await npSave(collect({ waiting_on_github: true, step: "describe" })); signInToGitHub(); });
-        // "Not sure" and a platform contradict each other: picking one clears the other.
+        // "Let AI decide" and specific platforms are mutually exclusive; unchecking all restores "Let AI decide".
         form?.addEventListener("change", (e) => {
-          if (e.target.name !== "platform" || !e.target.checked) return;
-          const notSure = e.target.value.startsWith("Not sure");
-          e.currentTarget.querySelectorAll('input[name="platform"]').forEach((boxEl) => { if (boxEl !== e.target && boxEl.value.startsWith("Not sure") !== notSure) boxEl.checked = false; });
+          if (e.target.name !== "platform") return;
+          const allBoxes = [...e.currentTarget.querySelectorAll('input[name="platform"]')];
+          const notSureBox = allBoxes.find((el) => el.value.startsWith("Not sure"));
+          if (e.target.checked) {
+            const notSure = e.target.value.startsWith("Not sure");
+            allBoxes.forEach((boxEl) => { if (boxEl !== e.target && boxEl.value.startsWith("Not sure") !== notSure) boxEl.checked = false; });
+          } else if (notSureBox && !allBoxes.some((el) => el.checked)) {
+            notSureBox.checked = true;
+          }
+          allBoxes.forEach((boxEl) => boxEl.closest(".np-platform-chip")?.classList.toggle("on", boxEl.checked));
+          syncSummary();
         });
         form?.addEventListener("submit", async (e) => {
           e.preventDefault();
