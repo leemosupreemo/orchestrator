@@ -425,7 +425,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn('api("architecture/summary")', self.app)
         self.assertLess(self.app.index('id="sec-architecture"'), self.app.index("<h2>Keeping it up to date</h2>"))
         self.assertLess(self.app.index("<h2>Keeping it up to date</h2>"), self.app.index("<h2>History</h2>"))
-        self.assertIn('href="#/product?section=architecture">Choose the architecture</a>', self.app)
+        self.assertIn('href="#/product?section=architecture">Choose architecture</a>', self.app)
 
     def test_tweaks_and_overhauls_are_separate_actions(self):
         self.assertIn('mode: "tweak", feedback: note', self.app)
@@ -581,8 +581,7 @@ class SkipServerTests(ServerTests):
 class SkipPageTests(PageTests):
     def test_every_entry_point_can_be_skipped(self):
         self.assertEqual(self.app.count('id="arch-skip"'), 1)  # waiting proposal ("Decide later"); the Product card doesn't need Skip for now
-        self.assertIn('id="np-arch-skip"', self.app)
-        self.assertIn('api("architecture/skip"', self.app)
+        self.assertIn('href="#/home">Open project</a>', self.app)
         self.assertIn('post("architecture/skip"', self.app)
 
     def test_working_assumptions_are_labelled_and_can_be_approved_or_refreshed(self):

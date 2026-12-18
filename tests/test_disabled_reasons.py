@@ -134,7 +134,7 @@ class RequiredFieldTests(unittest.TestCase):
         app = (STATIC / "app.js").read_text(encoding="utf-8")
         for needle in ('name="root" placeholder="e.g. /Users/.../my-app or ~/Projects/my-app" required', 'name="name" value="${esc(projectName)}" placeholder="my-project" required',
                        'name="parent" value="${esc(draft.parent)}" required', 'id="ip-path" placeholder="e.g. /Users/.../my-app or ~/Projects/my-app" required',
-                       'id="ip-name" value="${esc(name)}" required', 'fieldset class="field np-multi${q.required ? " is-required" : ""}"'):
+                       'id="ip-name" value="${esc(name)}" required', 'fieldset class="field np-multi${isRequired ? " is-required" : ""}"'):
             self.assertIn(needle, app)
         self.assertIn('value="${esc(values.base_branch || "main")}" required', (STATIC / "setup.js").read_text(encoding="utf-8"))
 

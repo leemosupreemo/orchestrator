@@ -19890,7 +19890,7 @@ pages["new-project"] = async (_, query) => {
       <div class="row align-center">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
-        <button class="btn primary" type="submit" id="np-continue"${String(pitchVal).trim() ? "" : " disabled"}>Continue</button>
+        <button class="btn primary" type="submit" id="np-continue" data-why="${String(pitchVal).trim() ? "" : "Describe what you want first."}"${String(pitchVal).trim() ? "" : " disabled"}>Continue</button>
       </div>`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe your app, game or idea…">${esc(pitchVal)}</textarea></label>`;
 

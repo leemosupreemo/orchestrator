@@ -1264,7 +1264,7 @@ Request changes
             self.assertFalse(lock.exists())
             self.assertEqual((branch, base), ('codex/two-faction-foundation', 'main'))
 
-            # Unrecoverable checkout in 'current' mode falls back to active branch and tolerates local-only pull
+            # Unrecoverable checkout in 'current' mode raises an error instead of silently falling back to another branch
             job = {'title': 'Quick', 'job_id': 'id-2', 'branch': 'codex/two-faction-foundation', 'branch_mode': 'current'}
             def fail_checkout_and_pull(cmd, cwd=None, **kwargs):
                 if cmd[:3] == ['git', 'checkout', '-f'] and cmd[3] == 'codex/two-faction-foundation':
@@ -1277,9 +1277,9 @@ Request changes
                  patch.object(worker, 'current_git_branch', return_value='main'), \
                  patch.object(worker, 'run', side_effect=fail_checkout_and_pull), \
                  patch.object(worker.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
-                branch, base = worker.prepare_git_branch(job, None)
-            self.assertEqual((branch, base), ('main', 'main'))
-            self.assertEqual(job['branch'], 'main')
+                with self.assertRaisesRegex(RuntimeError, r"Could not check out branch 'codex/two-faction-foundation'"):
+                    worker.prepare_git_branch(job, None)
+            self.assertEqual(job['branch'], 'codex/two-faction-foundation')
 
             # Unrecoverable checkout in 'new' mode raises an actionable error with remediation steps
             def fail_checkout_only(cmd, cwd=None, **kwargs):
