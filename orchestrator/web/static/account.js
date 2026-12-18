@@ -419,11 +419,12 @@
         </div>`;
     const choices = `<section class="account-method">
           <h2>Connect ${a} Mac that has Orchestrator</h2>
-          <p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")}.</p>
+          <p class="muted">Enter the connection code shown on that Mac.</p>
           <form class="row gap-12 account-code-form" data-account-form="code">
             <input type="text" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Connection code" class="mono">
             <button type="submit" class="btn">Connect Mac</button>
           </form>
+          <details class="account-add" data-account-expansion="manual-connect"><summary>Manual setup (Terminal)</summary><p class="muted">On that Mac, run ${cmdCopy("orchestrator connect")} (or ${cmdCopy("orchestrator connect --switch")} to transfer ownership).</p></details>
       </section>
       <section class="account-method">
         <h2>Install Orchestrator on ${a} Mac</h2>
@@ -541,17 +542,30 @@
     const browserFailed = troubleshoot?.machine?.id === m.id;
     const state = machineState(m, {now, browserFailed});
     const policy = roleOf(m).label;
-    return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}" data-machine-state="${state.id}">
+    const shared = Boolean(m.shared || m.access_role === "member");
+    return `<article class="account-machine ${m.online ? "is-online" : "is-offline"}" data-machine-state="${state.id}"${shared ? ' data-shared="true"' : ""}>
       <div class="account-machine-heading">
         <div class="account-machine-title"><svg class="icon account-machine-icon" aria-hidden="true"><use href="#i-terminal"/></svg><strong>${escapeHtml(m.name)}</strong></div>
-        ${machineMenu(m, state)}
+        ${shared ? "" : machineMenu(m, state)}
       </div>
-      <p class="account-status ${state.tone}" role="status">${escapeHtml(state.label)}</p>
+      <p class="account-status ${state.tone}" role="status">${escapeHtml(state.label)}${shared ? " · Shared with you" : ""}</p>
       ${state.note ? `<p class="muted account-machine-meta account-machine-note">${code(state.note)}</p>` : ""}
       ${state.issue ? `<p class="account-machine-problems">${escapeHtml(state.issue)}</p>` : ""}
-      <p class="muted account-machine-meta account-machine-policy">Takes jobs from your other computers: <strong>${escapeHtml(policy)}</strong></p>
+      ${shared ? (m.shared_by ? `<p class="muted account-machine-meta">Shared by ${escapeHtml(m.shared_by)}</p>` : "") : `<p class="muted account-machine-meta account-machine-policy">Takes jobs from your other computers: <strong>${escapeHtml(policy)}</strong></p>`}
       ${state.primary ? `<div class="account-machine-actions">${primaryButton(m, state.primary)}</div>` : ""}
     </article>`;
+  }
+
+  function renderInvitations(invitations) {
+    if (!Array.isArray(invitations) || !invitations.length) return "";
+    const cards = invitations.map((inv) => `<article class="account-machine" data-invite-id="${escapeHtml(inv.machine_id)}">
+      <div class="account-machine-heading">
+        <div class="account-machine-title"><svg class="icon account-machine-icon" aria-hidden="true"><use href="#i-terminal"/></svg><strong>${escapeHtml(inv.name || "Computer")}</strong></div>
+      </div>
+      <p class="muted">You've been invited to use this computer${inv.owner_email ? ` by ${escapeHtml(inv.owner_email)}` : ""}.</p>
+      <div class="account-machine-actions"><button type="button" class="btn primary" data-account-action="accept-invite" data-id="${escapeHtml(inv.machine_id)}">Accept access</button></div>
+    </article>`).join("");
+    return `<section class="stack" aria-label="Computers available to you"><h2 class="t-section">Computers available to you</h2><div class="account-machines">${cards}</div></section>`;
   }
 
   // Computer settings (a dialog): the one setting there is, and what it does and doesn't govern.
@@ -657,18 +671,21 @@
   }
 
   // `back`: the computer this page was opened from (Manage computers...), shown as a way back to it.
-  function renderMachines(machines, {email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, localSearching = false, back = "", loadError = false} = {}) {
+  function renderMachines(machines, {invitations = [], email = "", displayName = "", message = "", troubleshoot = null, now = Date.now() / 1000, macAppReleased = MAC_APP_RELEASED, release = null, local = null, localSearching = false, back = "", loadError = false} = {}) {
     const failedLoad = loadError || !Array.isArray(machines);
     const list = Array.isArray(machines) ? machines : [];
+    const invites = Array.isArray(invitations) ? invitations : [];
     const rows = list.map((m) => machineCard(m, {troubleshoot, now})).join("");
+    const inviteSection = renderInvitations(invites);
     const here = failedLoad ? null : otherLocal(local, list); // without the list, we can't say whose it is
     const searchingNotice = !failedLoad && localSearching && !here ? `<p class="muted account-searching" role="status">Looking for Orchestrator…</p>` : "";
     const unmatchedTrouble = troubleshoot && !list.some((m) => troubleshoot.machine?.id === m.id);
+    const heading = failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : invites.length ? "Computers available to you" : "Connect a computer";
     return `${ACCOUNT_BAR}<div class="signin-wrap"><div class="signin-card account-card">
       <div>
         <div class="topbar-title-row account-title-row">
           ${back ? `<button type="button" class="back-link account-back" data-account-action="back-to-app" aria-label="Back to ${escapeHtml(back)}" title="Back to ${escapeHtml(back)}"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>` : ""}
-          <h1 class="account-title">${failedLoad ? "Couldn't load your computers" : list.length ? "Your computers" : "Connect a computer"}</h1>
+          <h1 class="account-title">${heading}</h1>
           ${renderProfileMenu({email, displayName})}
         </div>
         ${failedLoad || list.length ? `<p class="muted account-sub">${failedLoad
@@ -677,7 +694,7 @@
         ${unmatchedTrouble ? renderTroubleshoot(troubleshoot) : (message && !troubleshoot ? `<p class="account-message" role="alert">${code(message)}</p>` : "")}
       </div>
       ${failedLoad ? `<div class="row gap-12"><button type="button" class="btn primary" data-account-action="refresh">Try again</button></div>`
-        : list.length ? `${searchingNotice}${here ? renderLocalMac(here) : ""}<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}
+        : (list.length || invites.length) ? `${searchingNotice}${here ? renderLocalMac(here) : ""}${inviteSection}${list.length ? `<div class="account-machines">${rows}</div>${renderSubscriptions(list, now)}` : ""}
         <details class="fold account-add" data-account-expansion="add"><summary>Add computer</summary>${renderMacSetup(release, {remote: macAppReleased})}</details>` : `${searchingNotice}${renderMacSetup(release, {remote: macAppReleased, local: here})}`}
     </div></div>`;
   }

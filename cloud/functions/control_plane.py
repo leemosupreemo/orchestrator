@@ -1107,6 +1107,21 @@ class ControlPlane:
                 "role": machine.get("role") if machine.get("role") in ROLES else "personal",
                 "pool_groups": self._machine_groups(machine_id, machine["owner_uid"])}
 
+    def _accessible(self, user: dict[str, Any], machine_id: Any) -> tuple[str, dict[str, Any], bool]:
+        """Return (machine_id, machine, is_owner) if `user` owns the machine or has an accepted share."""
+        machine_id = str(machine_id or "")
+        machine = self.store.get("machines", machine_id) if machine_id else None
+        if machine is None:
+            raise ControlError("That computer isn't on your account.", 404)
+        if machine["owner_uid"] == user["uid"]:
+            return machine_id, machine, True
+        email = str(user.get("email") or "").strip().lower()
+        if email:
+            for _doc_id, share in self.store.where("machine_shares", "machine_id", machine_id):
+                if str(share.get("email") or "").lower() == email or (share.get("uid") and share.get("uid") == user["uid"]):
+                    return machine_id, machine, False
+        raise ControlError("That computer isn't on your account.", 404)
+
     def _owned(self, user: dict[str, Any], machine_id: Any) -> tuple[str, dict[str, Any]]:
         machine_id = str(machine_id or "")
         machine = self.store.get("machines", machine_id) if machine_id else None
@@ -1114,10 +1129,101 @@ class ControlPlane:
             raise ControlError("That computer isn't on your account.", 404)
         return machine_id, machine
 
+    def invite_email(self, auth_header: str, body: dict[str, Any]) -> dict[str, Any]:
+        machine_id, machine = self._machine_from_header(auth_header)
+        email = str(body.get("email") or "").strip().lower()
+        if not email or "@" not in email:
+            raise ControlError("Valid email is required.")
+        doc_id = f"{machine_id}:{email}"
+        invite = {
+            "machine_id": machine_id,
+            "machine_name": machine.get("name") or "Computer",
+            "os": machine.get("os", ""),
+            "version": machine.get("version", ""),
+            "owner_uid": machine.get("owner_uid", ""),
+            "owner_email": machine.get("owner_email", ""),
+            "invitee_email": email,
+            "role": "member",
+            "status": "pending",
+            "created_at": self.now(),
+        }
+        self.store.set("machine_invites", doc_id, invite)
+        return {"ok": True, "invite_id": doc_id}
+
+    def revoke_access(self, auth_header: str, body: dict[str, Any]) -> dict[str, Any]:
+        machine_id, _machine = self._machine_from_header(auth_header)
+        email = str(body.get("email") or "").strip().lower()
+        if not email:
+            raise ControlError("Email is required.")
+        doc_id = f"{machine_id}:{email}"
+        self.store.delete("machine_invites", doc_id)
+        self.store.delete("machine_shares", doc_id)
+        return {"ok": True}
+
+    def accept_invite(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        email = _require_email(user).strip().lower()
+        machine_id = str(body.get("machine_id") or "").strip()
+        if not machine_id:
+            raise ControlError("Which computer?")
+        doc_id = f"{machine_id}:{email}"
+        invite = self.store.get("machine_invites", doc_id)
+        if not invite or invite.get("status") != "pending":
+            raise ControlError("No pending invitation for this computer.", 404)
+        machine = self.store.get("machines", machine_id)
+        if machine is None:
+            raise ControlError("That computer is no longer connected.", 404)
+        self.store.set("machine_shares", doc_id, {
+            "machine_id": machine_id,
+            "email": email,
+            "uid": user["uid"],
+            "granted_by": invite.get("owner_email", ""),
+            "role": "member",
+            "accepted_at": self.now(),
+        })
+        self.store.update("machine_invites", doc_id, {"status": "accepted", "accepted_at": self.now()})
+        view = {**self._view(machine_id, machine), "shared": True, "shared_by": invite.get("owner_email", ""), "access_role": "member"}
+        return {"ok": True, "machine": view}
+
     def list_machines(self, user: dict[str, Any]) -> dict[str, Any]:
-        machines = [self._view(mid, m) for mid, m in self.store.where("machines", "owner_uid", user["uid"])]
+        machines = [{**self._view(mid, m), "shared": False, "access_role": "owner"}
+                    for mid, m in self.store.where("machines", "owner_uid", user["uid"])]
+        seen_ids = {m["id"] for m in machines}
+        email = str(user.get("email") or "").strip().lower()
+        invitations: list[dict[str, Any]] = []
+        if email and user.get("email_verified", True):
+            for _doc_id, share in self.store.where("machine_shares", "email", email):
+                mid = str(share.get("machine_id") or "")
+                if not mid or mid in seen_ids:
+                    continue
+                m = self.store.get("machines", mid)
+                if m is None:
+                    continue
+                seen_ids.add(mid)
+                machines.append({
+                    **self._view(mid, m),
+                    "shared": True,
+                    "shared_by": share.get("granted_by") or m.get("owner_email", ""),
+                    "access_role": "member",
+                })
+            for _doc_id, inv in self.store.where("machine_invites", "invitee_email", email):
+                if inv.get("status") != "pending":
+                    continue
+                mid = str(inv.get("machine_id") or "")
+                if not mid or mid in seen_ids:
+                    continue
+                m = self.store.get("machines", mid)
+                if m is None:
+                    continue
+                invitations.append({
+                    "machine_id": mid,
+                    "name": m.get("name") or inv.get("machine_name") or "Computer",
+                    "os": m.get("os") or inv.get("os", ""),
+                    "version": m.get("version") or inv.get("version", ""),
+                    "owner_email": inv.get("owner_email") or m.get("owner_email", ""),
+                    "created_at": inv.get("created_at") or 0,
+                })
         machines.sort(key=lambda m: (not m["reachable"], -m["last_seen"], m["name"]))
-        return {"machines": machines}
+        return {"machines": machines, "invitations": invitations}
 
     def set_role(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         """How much this computer helps the owner's other computers: dedicated, personal (default), background, disabled."""
@@ -1141,9 +1247,13 @@ class ControlPlane:
         self.store.delete("machine_updates", machine_id)
         for doc_id, _record in self.store.where("machine_setups", "machine_id", machine_id):
             self.store.delete("machine_setups", doc_id)
+        for doc_id, _record in self.store.where("machine_invites", "machine_id", machine_id):
+            self.store.delete("machine_invites", doc_id)
+        for doc_id, _record in self.store.where("machine_shares", "machine_id", machine_id):
+            self.store.delete("machine_shares", doc_id)
 
     def get_snapshot(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
-        machine_id, machine = self._owned(user, body.get("machine_id"))
+        machine_id, machine, _ = self._accessible(user, body.get("machine_id"))
         snapshot = self.store.get("machine_snapshots", machine_id)
         if snapshot is not None:  # every unfinished job it holds, not only the newest the snapshot carries
             listed = {j.get("job_id") for j in snapshot.get("recent_jobs") or [] if isinstance(j, dict)}
@@ -1153,7 +1263,7 @@ class ControlPlane:
 
     def issue_ticket(self, user: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         email = _require_email(user)
-        machine_id, machine = self._owned(user, body.get("machine_id"))
+        machine_id, machine, _ = self._accessible(user, body.get("machine_id"))
         view = self._view(machine_id, machine)
         if not view["online"]:
             raise ControlError(f"{machine['name']} is offline. Start Orchestrator on it (`orchestrator ui`).", 409)
@@ -1308,6 +1418,8 @@ class ControlPlane:
                 ("POST", "/machine/setup/master"): lambda: self.get_master_setup(headers.get("authorization", ""), body),
                 ("POST", "/machine/primary"): lambda: self.primary(headers.get("authorization", ""), body),
                 ("POST", "/machine/primary/claim"): lambda: self.claim_primary(headers.get("authorization", ""), body),
+                ("POST", "/machine/invite"): lambda: self.invite_email(headers.get("authorization", ""), body),
+                ("POST", "/machine/revoke-access"): lambda: self.revoke_access(headers.get("authorization", ""), body),
                 ("POST", "/enroll/redeem"): lambda: self.redeem_enrollment(body),
             }.get((method, route))
             if computer:
@@ -1316,6 +1428,7 @@ class ControlPlane:
                 ("POST", "/pair/preview"): self.preview_pairing,
                 ("POST", "/pair/claim"): self.claim_pairing,
                 ("GET", "/machines"): lambda user, _body: self.list_machines(user),
+                ("POST", "/machines/accept-invite"): self.accept_invite,
                 ("POST", "/machines/remove"): self.remove_machine,
                 ("POST", "/pools/link"): self.link_pool,
                 ("POST", "/machines/role"): self.set_role,

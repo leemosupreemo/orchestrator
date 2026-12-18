@@ -38,11 +38,12 @@ def test_secondary_account_access_keeps_original_owner_and_revokes_independently
         assert json.loads(machine_file.read_text(encoding="utf-8"))["owner_email"] == "owner@example.com"
         mock_call.assert_not_called()
 
-        # Revoking secondary account leaves primary owner intact and calls machine/leave only for secondary
+        # Revoking secondary account leaves primary owner intact and revokes both hosted share/invite and secondary pairing
         assert account.revoke_authorized_account("neemaa@example.com") is True
         assert account.load_authorized_accounts() == []
-        mock_call.assert_called_once()
-        assert mock_call.call_args[0][0] == "machine/leave"
+        called_paths = [c.args[0] for c in mock_call.call_args_list]
+        assert "machine/revoke-access" in called_paths
+        assert "machine/leave" in called_paths
         assert mock_call.call_args[1]["machine"]["machine_id"] == "m-secondary"
         assert json.loads(machine_file.read_text(encoding="utf-8"))["owner_email"] == "owner@example.com"
 
@@ -126,3 +127,102 @@ console.log(html);
 def test_style_css_has_single_font_face_declaration_per_font() -> None:
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert css.count("@font-face") == 3
+
+
+def test_control_plane_invite_accept_shared_discovery_isolation_and_revoke() -> None:
+    import sys
+    cf_dir = Path(__file__).resolve().parents[1] / "cloud" / "functions"
+    if str(cf_dir) not in sys.path:
+        sys.path.insert(0, str(cf_dir))
+    import control_plane as cp
+
+    store = cp.MemoryStore()
+    now = [1000.0]
+    plane = cp.ControlPlane(store, now=lambda: now[0])
+    owner = {"uid": "u-owner", "email": "owner@example.com", "email_verified": True}
+    invitee = {"uid": "u-guest", "email": "guest@example.com", "email_verified": True}
+    stranger = {"uid": "u-stranger", "email": "stranger@example.com", "email_verified": True}
+
+    mid = "m_0123456789abcdef"
+    mid, _machine, secret = plane._create_machine(owner["uid"], owner["email"], {"name": "Leemos MacBook Pro", "os": "macOS", "version": "1.0"}, mid)
+    store.update("machines", mid, {"last_seen": now[0], "endpoint": "https://mac.example.com"})
+    auth_hdr = f"Machine {mid}:{secret}"
+
+    # 1. Owner invites guest
+    res = plane.invite_email(auth_hdr, {"email": "guest@example.com"})
+    assert res["ok"] is True
+
+    # Stranger sees nothing
+    stranger_view = plane.list_machines(stranger)
+    assert stranger_view["machines"] == []
+    assert stranger_view["invitations"] == []
+
+    # Invitee sees pending invitation
+    inv_view = plane.list_machines(invitee)
+    assert inv_view["machines"] == []
+    assert len(inv_view["invitations"]) == 1
+    assert inv_view["invitations"][0]["machine_id"] == mid
+
+    # 2. Invitee accepts without Terminal
+    accepted = plane.accept_invite(invitee, {"machine_id": mid})
+    assert accepted["ok"] is True
+    assert accepted["machine"]["shared"] is True
+
+    # Invitee now discovers the shared computer automatically
+    shared_view = plane.list_machines(invitee)
+    assert shared_view["invitations"] == []
+    assert len(shared_view["machines"]) == 1
+    assert shared_view["machines"][0]["shared"] is True
+    assert shared_view["machines"][0]["access_role"] == "member"
+    assert shared_view["machines"][0]["shared_by"] == "owner@example.com"
+
+    # Invitee can open (issue_ticket) and read snapshot, but cannot remove owner's machine
+    ticket = plane.issue_ticket(invitee, {"machine_id": mid})
+    assert ticket["ticket"]
+    try:
+        plane.remove_machine(invitee, {"machine_id": mid})
+        raise AssertionError("Expected owner-only error")
+    except cp.ControlError as exc:
+        assert exc.status == 404
+
+    # 3. Owner revokes access -> computer disappears from invitee's account immediately
+    plane.revoke_access(auth_hdr, {"email": "guest@example.com"})
+    after_revoke = plane.list_machines(invitee)
+    assert after_revoke["machines"] == []
+    assert after_revoke["invitations"] == []
+
+
+def test_cli_connect_warns_before_switching_connected_mac(capsys) -> None:
+    from orchestrator import cli
+    with mock.patch.object(account, "load_machine", return_value={"name": "Mac", "owner_email": "owner@example.com"}):
+        rc = cli.connect_command(None, status_only=False, switch=False)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "already connected to owner@example.com" in out
+    assert "Settings -> Access & permissions" in out
+    assert "orchestrator connect --switch" in out
+
+
+def test_account_render_machines_shows_shared_and_invitations() -> None:
+    if not shutil.which("node"):
+        return
+    script = r"""
+require(process.argv[1]);
+require(process.argv[2]);
+const html = Account.renderMachines(
+  [{ id: 'm1', name: 'Leemos MacBook Pro', online: true, reachable: true, shared: true, shared_by: 'owner@example.com', access_role: 'member', connection: { state: 'ok' } }],
+  {
+    email: 'guest@example.com',
+    invitations: [{ machine_id: 'm2', name: 'MacBook Air', owner_email: 'owner@example.com' }],
+  }
+);
+console.log(html);
+"""
+    res = subprocess.run(["node", "-e", script, str(STATIC / "html.js"), str(STATIC / "account.js")], capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    assert "Shared with you" in res.stdout
+    assert "Shared by owner@example.com" in res.stdout
+    assert "Computers available to you" in res.stdout
+    assert "Accept access" in res.stdout
+    assert 'data-account-action="accept-invite" data-id="m2"' in res.stdout
+    assert "Manual setup (Terminal)" in res.stdout

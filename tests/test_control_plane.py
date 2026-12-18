@@ -969,9 +969,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("orchestrator connect --switch", text)
         code, moved, text = run(tty=True, answer="")
         self.assertEqual((code, moved), (0, False))
-        self.assertIn("projects, jobs and logs", text)  # what the new account will be able to see
+        self.assertIn("orchestrator connect --switch", text)
         self.assertIn("Nothing changed", text)
-        self.assertEqual(run(tty=True, answer="y")[:2], (0, True))
+        self.assertEqual(run(tty=True, answer="y", switch=True)[:2], (0, True))
         self.assertEqual(run(tty=False, switch=True)[:2], (0, True))
         code, _, text = run(tty=False, switch=True, result=account.AccountError("That code expired."))
         self.assertEqual(code, 1)

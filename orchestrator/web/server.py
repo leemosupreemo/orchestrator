@@ -8308,6 +8308,12 @@ def config_update(root: Path, part: str, body: dict[str, Any]) -> dict[str, Any]
         emails = [e for e in settings.get("allowed_emails", []) if str(e).lower() != address]
         if op == "add":
             emails.append(address)
+            owner = account.load_machine()
+            account.grant_authorized_account(
+                address,
+                role="member",
+                granted_by=str((owner or {}).get("owner_email") or ""),
+            )
         elif address not in {str(e).lower() for e in settings.get("allowed_emails", [])}:
             if not account.revoke_authorized_account(address):
                 raise UIError("Only emails added here can be removed here. Others come from git, the environment or project.json.")

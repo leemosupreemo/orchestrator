@@ -229,6 +229,7 @@ def grant_authorized_account(
     entry: dict[str, Any] = {
         "email": norm,
         "role": "member" if role not in ("owner", "member") else role,
+        "status": "active" if isinstance(machine, dict) and machine.get("machine_id") else "pending",
         "granted_at": time.time(),
         "granted_by": str(granted_by or "").strip().lower(),
     }
@@ -242,6 +243,13 @@ def grant_authorized_account(
         return {"accounts": existing}
 
     private_files.update_json(authorized_accounts_path(), _update)
+    if entry["status"] == "pending":
+        owner = load_machine()
+        if owner:
+            try:
+                call("machine/invite", {"email": norm, "role": entry["role"]}, machine=owner)
+            except AccountError:
+                pass
     return entry
 
 
@@ -263,8 +271,20 @@ def revoke_authorized_account(email: str) -> bool:
         return {"accounts": kept}
 
     if not authorized_accounts_path().exists():
+        owner = load_machine()
+        if owner:
+            try:
+                call("machine/revoke-access", {"email": norm}, machine=owner)
+            except AccountError:
+                pass
         return False
     private_files.update_json(authorized_accounts_path(), _update)
+    owner = load_machine()
+    if owner:
+        try:
+            call("machine/revoke-access", {"email": norm}, machine=owner)
+        except AccountError:
+            pass
     for item in removed:
         if item.get("machine_id") and item.get("machine_secret"):
             try:

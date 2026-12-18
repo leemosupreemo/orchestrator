@@ -2672,9 +2672,9 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
   const code = Account.pendingCode();
   if (code) return showPairScreen(code);
   showSigningIn("Finding your computers…");
-  let machines;
+  let machines, invitations = [];
   try {
-    ({ machines } = await cpApi("machines"));
+    ({ machines, invitations = [] } = await cpApi("machines"));
     accountMachines = machines || [];
     accountMachinesAt = Date.now();
   } catch (err) {
@@ -2717,12 +2717,12 @@ async function openAccount({ list = false, message = "", troubleshoot = null } =
     }
   }
 
-  showAccountScreen(machines, message, troubleshoot, { chosen: list });
+  showAccountScreen(machines, message, troubleshoot, { chosen: list, invitations });
 }
 
 // `chosen`: the list was asked for (Manage computers...), so it stays up; otherwise it's here because nothing could be
 // opened, and the first computer that becomes reachable opens on its own.
-function showAccountScreen(machines, message = "", troubleshoot = null, { chosen = false, loadError = false } = {}) {
+function showAccountScreen(machines, message = "", troubleshoot = null, { chosen = false, loadError = false, invitations = [] } = {}) {
   stopAccountPoll();
   const generation = ++accountScreenGeneration;
   signingIn = true;
@@ -2772,7 +2772,7 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     const expanded = new Set(Array.from(view.querySelectorAll("details[data-account-expansion][open]"), (el) => el.dataset.accountExpansion));
     const focused = accountFocusKey(document.activeElement);
     view.innerHTML = panel ? Account.renderSettings(panel, { email, displayName })
-      : Account.renderMachines(list, { email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, localSearching, back: chosen && connected ? backName : "", loadError: errState });
+      : Account.renderMachines(list, { invitations, email, displayName, message: msg, troubleshoot: tb, release: macRelease, local: localMac, localSearching, back: chosen && connected ? backName : "", loadError: errState });
     const nearby = view.querySelector("[data-nearby-computers]");
     if (nearby && connected) nearby.hidden = false;
     const themeSelect = view.querySelector("[data-account-theme]");
@@ -2886,6 +2886,18 @@ function showAccountScreen(machines, message = "", troubleshoot = null, { chosen
     if (!button || button.disabled) return;
     const action = button.dataset.accountAction;
     button.closest?.("details.account-profile")?.removeAttribute("open"); // before any redraw, which would keep it open
+    if (action === "accept-invite") {
+      button.disabled = true;
+      try {
+        await cpApi("machines/accept-invite", { method: "POST", body: { machine_id: button.dataset.id } });
+        toast("Access accepted");
+        return openAccount({ list: true });
+      } catch (err) {
+        toast(err.message, true);
+        button.disabled = false;
+      }
+      return;
+    }
     if (action === "open-settings" || action === "open-preferences" || action === "close-panel") {
       showPanel(action === "close-panel" ? "" : action.slice("open-".length));
     } else if (action === "support") {

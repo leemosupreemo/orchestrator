@@ -2726,6 +2726,11 @@ def connect_command(name: str | None, status_only: bool = False, switch: bool = 
 
     machine = account.load_machine()
     if machine and not status_only:
+        if not switch:
+            print(f"This computer is already connected to {machine.get('owner_email')} as \"{machine.get('name')}\".")
+            print("To share access with another email, grant access in Settings -> Access & permissions (without disconnecting the owner).")
+            print("Nothing changed. To transfer ownership to a different account, run `orchestrator connect --switch`.")
+            return 0
         return _switch_account(machine, name, switch)
     if status_only:
         if machine:
