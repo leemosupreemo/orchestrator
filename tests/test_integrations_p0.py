@@ -403,7 +403,7 @@ def test_p1_requirement_evidence_change_detection_writeback_and_multiframe() -> 
         "status": "Verified",
     }
     assert by_id["AC-FIGMA-FIDELITY"]["source"] == "Figma"
-    assert by_id["AC-FIGMA-FIDELITY"]["evidence"] == "Screenshot comparison"
+    assert by_id["AC-FIGMA-FIDELITY"]["evidence"] == "Awaiting visual verification"
     assert by_id["AC-FIGMA-FIDELITY"]["status"] == "Pending"
 
     diff = integrations.diff_external_requirements(
@@ -423,3 +423,130 @@ def test_p1_requirement_evidence_change_detection_writeback_and_multiframe() -> 
     app_js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
     assert "data-rec-attach-frames" in app_js
     assert "_selectedFrames" in app_js
+
+
+def test_requirement_identity_reorder_modify_insert_remove_and_visual_labels() -> None:
+    from orchestrator import acceptance
+    id_save = integrations.external_requirement_id("ABC-12", "Save profile")
+    id_export = integrations.external_requirement_id("ABC-12", "Export data")
+    id_delete = integrations.external_requirement_id("ABC-12", "Delete account")
+    assert id_save != id_delete
+
+    # 1. Reordered requirements preserve IDs and verified evidence
+    reordered_job = {
+        "external_requirements": [
+            {"id": id_export, "source": "jira", "ref": "ABC-12", "text": "Export data"},
+            {"id": id_save, "source": "jira", "ref": "ABC-12", "text": "Save profile"},
+        ],
+        "verification": {
+            "records": [{"id": id_save, "status": "passed", "evidence": "Profile save test", "requirement_text": "Save profile"}],
+        },
+    }
+    by_id = {r["id"]: r for r in acceptance.requirement_evidence(reordered_job)}
+    assert by_id[id_save]["status"] == "Verified"
+    assert by_id[id_save]["evidence"] == "Profile save test"
+    assert by_id[id_export]["status"] == "Pending"
+    assert by_id[id_export]["evidence"] == "Awaiting verification"
+
+    diff_reorder = integrations.diff_external_requirements(
+        [{"ref": "ABC-12", "text": "Save profile"}, {"ref": "ABC-12", "text": "Export data"}],
+        ["Export data", "Save profile"],
+        ref="ABC-12",
+    )
+    assert diff_reorder["changed"] is False
+    assert diff_reorder["reordered"] is True
+
+    # 2. Modified requirement sharing a legacy positional ID never inherits stale evidence
+    legacy_modified_job = {
+        "external_requirements": [
+            {"id": "ABC-12:AC-1", "source": "jira", "ref": "ABC-12", "text": "Delete account"},
+        ],
+        "verification": {
+            "records": [{"id": "ABC-12:AC-1", "status": "passed", "evidence": "Profile save test", "requirement_text": "Save profile"}],
+        },
+    }
+    rows_mod = acceptance.requirement_evidence(legacy_modified_job)
+    assert rows_mod[0]["status"] == "Pending"
+    assert rows_mod[0]["evidence"] == "Awaiting verification"
+
+    # 3. Inserted requirement is Pending while existing remains Verified
+    inserted_diff = integrations.diff_external_requirements(
+        [{"ref": "ABC-12", "text": "Save profile"}],
+        ["Save profile", "Show promo"],
+        ref="ABC-12",
+    )
+    assert inserted_diff["changed"] is True
+    assert inserted_diff["added"] == ["Show promo"]
+    assert inserted_diff["unchanged"] == ["Save profile"]
+
+    # 4. Removed requirement detected cleanly
+    removed_diff = integrations.diff_external_requirements(
+        [{"ref": "ABC-12", "text": "Save profile"}, {"ref": "ABC-12", "text": "Export data"}],
+        ["Export data"],
+        ref="ABC-12",
+    )
+    assert removed_diff["changed"] is True
+    assert removed_diff["removed"] == ["Save profile"]
+
+    # 5. Visual evidence labels distinguish awaiting vs screenshot vs differences vs verified
+    base_figma = {
+        "external_links": [{"provider": "figma", "ref": "https://www.figma.com/design/F1/App?node-id=1-2"}],
+        "design_direction": "custom",
+    }
+    assert acceptance.requirement_evidence(base_figma)[0]["evidence"] == "Awaiting visual verification"
+    with_shot = {**base_figma, "verification": {"records": [{"id": "AC-FIGMA-FIDELITY", "status": "pending", "screenshot": "shot.png"}]}}
+    assert acceptance.requirement_evidence(with_shot)[0]["evidence"] == "Screenshot available"
+    with_diff = {**base_figma, "verification": {"records": [{"id": "AC-FIGMA-FIDELITY", "status": "failed"}]}}
+    assert acceptance.requirement_evidence(with_diff)[0]["evidence"] == "Visual differences found"
+    with_pass = {**base_figma, "verification": {"records": [{"id": "AC-FIGMA-FIDELITY", "status": "passed"}]}}
+    assert acceptance.requirement_evidence(with_pass)[0]["evidence"] == "Visually verified"
+
+    # 6. UI wiring checks in app.js
+    app_js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "job-check-jira" in app_js
+    assert "data-apply-jira-changes" in app_js
+    assert "requirementEvidenceHtml" in app_js
+    assert "data-rec-frame-search" in app_js
+    assert "r._frames.slice(0, 12)" not in app_js
+
+
+def test_build_new_job_scopes_design_fidelity_and_persists_external_requirements(tmp_path: Path, monkeypatch) -> None:
+    # 1. Custom design_direction without Figma link must not mention Figma
+    no_figma_params = {
+        "type": "feature",
+        "summary": "Build settings screen",
+        "design_direction": "custom",
+    }
+    argv1 = ui.build_new_job(no_figma_params, tmp_path)
+    spec1 = Path(argv1[argv1.index("--spec-file") + 1]).read_text(encoding="utf-8")
+    assert "Use a custom visual design tailored to this feature" in spec1
+    assert "Figma" not in spec1
+
+    # 2. Custom design_direction with Jira + Figma links injects Figma fidelity + persists hashed external_requirements
+    ctx_jira = integrations.Context(
+        item=integrations.Item("jira", "PROJ-600", "Char screen", "https://acme.atlassian.net/browse/PROJ-600"),
+        markdown="## Jira PROJ-600: Char screen",
+        meta={"acceptance_criteria": ["Show 3 character slots"]},
+    )
+    ctx_figma = integrations.Context(
+        item=integrations.Item("figma", "Key600#1:2", "Char frame", "https://www.figma.com/design/Key600/App?node-id=1-2"),
+        markdown="## Figma: Char frame",
+    )
+    monkeypatch.setattr(ui, "saved_integrations", lambda root: {"jira": {"token": "t"}, "figma": {"token": "f"}})
+    monkeypatch.setattr(integrations, "build_context", lambda links, saved: [ctx_jira, ctx_figma])
+    with_figma_params = {
+        "type": "feature",
+        "summary": "Build char screen",
+        "design_direction": "custom",
+        "links": [
+            {"provider": "jira", "ref": "PROJ-600"},
+            {"provider": "figma", "ref": "https://www.figma.com/design/Key600/App?node-id=1-2"},
+        ],
+    }
+    argv2 = ui.build_new_job(with_figma_params, tmp_path)
+    spec2 = Path(argv2[argv2.index("--spec-file") + 1]).read_text(encoding="utf-8")
+    assert "Match the attached design closely: preserve the Figma layout" in spec2
+    ext_reqs = with_figma_params["_fields"]["external_requirements"]
+    assert len(ext_reqs) == 1
+    assert ext_reqs[0]["id"] == integrations.external_requirement_id("PROJ-600", "Show 3 character slots")
+    assert ext_reqs[0]["text_hash"] == integrations.requirement_text_hash("Show 3 character slots")

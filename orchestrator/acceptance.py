@@ -171,6 +171,25 @@ def block(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> str:
             "does not satisfy them:\n" + "\n".join(lines) + "\n")
 
 
+def _norm_text(text: Any) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
+def _record_matches_req(rec: dict[str, Any] | None, req: dict[str, Any]) -> bool:
+    if not isinstance(rec, dict) or rec.get("invalidated"):
+        return False
+    req_norm = _norm_text(req.get("text"))
+    rec_hash = str(rec.get("text_hash") or "").strip()
+    if rec_hash and req_norm:
+        import hashlib
+        if rec_hash != hashlib.sha1(req_norm.encode("utf-8")).hexdigest()[:12]:
+            return False
+    rec_req_text = _norm_text(rec.get("requirement_text") or rec.get("text"))
+    if rec_req_text and req_norm and rec_req_text != req_norm:
+        return False
+    return True
+
+
 def requirement_evidence(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Traceability table rows mapping job requirements (Jira/Figma/Spec) to verification evidence and status."""
     items = criteria(job, limit=None)
@@ -186,11 +205,16 @@ def requirement_evidence(job: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for c in items:
         cid = c["id"]
-        rec = lookup(c) or ver_by_id.get(cid)
+        rec = lookup(c)
+        if not rec:
+            cand = ver_by_id.get(cid)
+            if cand and _record_matches_req(cand, c):
+                rec = cand
         if not rec:
             for sid in c.get("source_ids") or []:
-                rec = ver_by_id.get(sid)
-                if rec:
+                cand = ver_by_id.get(sid)
+                if cand and _record_matches_req(cand, c):
+                    rec = cand
                     break
         ext = ext_by_id.get(cid)
         if not ext:
@@ -208,14 +232,20 @@ def requirement_evidence(job: dict[str, Any]) -> list[dict[str, Any]]:
             r_status = str(rec.get("status") or "").lower()
             if r_status in ("passed", "verified", "met") or rec.get("verified") is True or rec.get("met") is True:
                 status = "Verified"
+                default_ev = "Visually verified" if cid == "AC-FIGMA-FIDELITY" else "Verification passed"
             elif r_status in ("failed", "unmet") or rec.get("met") is False:
                 status = "Failed"
+                default_ev = "Visual differences found" if cid == "AC-FIGMA-FIDELITY" else "Verification failed"
+            elif cid == "AC-FIGMA-FIDELITY" and rec.get("screenshot"):
+                status = "Pending"
+                default_ev = "Visual comparison completed" if rec.get("comparison_completed") else "Screenshot available"
             else:
                 status = "Pending"
-            evidence = str(rec.get("evidence") or rec.get("kind") or rec.get("method") or ("Screenshot comparison" if cid == "AC-FIGMA-FIDELITY" else "Verification check"))
+                default_ev = "Awaiting visual verification" if cid == "AC-FIGMA-FIDELITY" else "Awaiting verification"
+            evidence = str(rec.get("evidence") or rec.get("kind") or rec.get("method") or default_ev)
         else:
             status = "Pending"
-            evidence = "Screenshot comparison" if cid == "AC-FIGMA-FIDELITY" else "Pending verification"
+            evidence = "Awaiting visual verification" if cid == "AC-FIGMA-FIDELITY" else "Awaiting verification"
         rows.append({
             "id": cid,
             "source_ids": c.get("source_ids") or [cid],
@@ -393,12 +423,12 @@ def _unmapped_requirements(job: dict[str, Any]) -> str | None:
 
 
 def verification_records(job: dict[str, Any]) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
-    """Looks up the review's record of a requirement, by its id, else its wording."""
+    """Looks up the review's record of a requirement, by its id, else its wording, ignoring invalidated/stale records."""
     by_id: dict[str, dict[str, Any]] = {}
     by_text: dict[str, dict[str, Any]] = {}
     ov = job.get("outcome_verification")
     for rec in ov if isinstance(ov, list) else []:
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or rec.get("invalidated"):
             continue
         rid = str(rec.get("id") or "").strip()
         rtxt = _text(rec.get("text"), max_chars=None).lower()
@@ -406,7 +436,15 @@ def verification_records(job: dict[str, Any]) -> Callable[[dict[str, Any]], dict
             by_id[rid] = rec
         if rtxt:
             by_text[rtxt] = rec
-    return lambda req: by_id.get(str(req.get("id") or "").strip()) or by_text.get(_text(req.get("text"), max_chars=None).lower())
+
+    def find(req: dict[str, Any]) -> dict[str, Any] | None:
+        rec = by_id.get(str(req.get("id") or "").strip())
+        if rec and _record_matches_req(rec, req):
+            return rec
+        rec = by_text.get(_text(req.get("text"), max_chars=None).lower())
+        return rec if rec and _record_matches_req(rec, req) else None
+
+    return find
 
 
 def _require_binding(job: dict[str, Any], mandatory: list[dict[str, Any]], head: str | None) -> bool:

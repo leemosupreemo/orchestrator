@@ -8399,6 +8399,20 @@ function outcomesHtml(outcomes, jobId = "", { openBlocked = false } = {}) {
   }).join("");
 }
 
+function requirementEvidenceHtml(s, asRemote = false) {
+  const rows = Array.isArray(s?.requirement_evidence) ? s.requirement_evidence : [];
+  const hasJira = Boolean(s?.jira?.key);
+  if (!rows.length && !hasJira) return "";
+  const body = rows.length ? `<table class="table mb-8"><thead><tr><th>Requirement</th><th>Source</th><th>Evidence</th><th>Status</th></tr></thead><tbody>${rows.map((r) => {
+    const tone = r.status === "Verified" ? "done" : r.status === "Failed" ? "failed" : "neutral";
+    return `<tr><td>${esc(r.text)}</td><td class="muted">${esc(r.source)}</td><td class="muted">${esc(r.evidence)}</td><td><span class="pill ${tone}">${esc(r.status)}</span></td></tr>`;
+  }).join("")}</tbody></table>` : "";
+  const jiraReview = hasJira && !asRemote
+    ? `<div class="row wrap gap-8 align-center"><button type="button" class="btn small" id="job-check-jira">Check Jira updates</button><span class="muted t-secondary">Compare ${esc(s.jira.key)} acceptance criteria against this job</span></div><div id="job-jira-diff"></div>`
+    : "";
+  return `<section class="card mb-16" id="requirement-evidence"><div class="card-h row wrap gap-8 align-center"><h3>Requirement evidence</h3></div><div class="card-b stack gap-8">${body}${jiraReview}</div></section>`;
+}
+
 function verificationStatusHtml(v, jobId = "") {
   if (!v || !v.state) return "";
   const tone = { verified: "done", checking: "working", failed: "failed", pending: "neutral", planned: "neutral" }[v.state] || "attention";
@@ -9451,6 +9465,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       ${heroHtml}
 
       ${verificationStatusHtml(blockedBySetup && data.verification_status?.state === "blocked" ? { ...data.verification_status, why: "Checks run once the job can continue." } : data.verification_status, asRemote ? "" : s.id)}
+      ${requirementEvidenceHtml(s, asRemote)}
       ${recoveryPolicyHtml(data.recovery_policy, asRemote ? "" : s.id, s.state.next)}
 
       ${outputPicturesCard(outputs)}
@@ -9618,6 +9633,34 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
           recheck.disabled = false;
           recheck.textContent = "Check again";
         }
+      });
+      const checkJira = view.querySelector("#job-check-jira");
+      checkJira?.addEventListener("click", async () => {
+        const diffBox = view.querySelector("#job-jira-diff");
+        checkJira.disabled = true; checkJira.textContent = "Checking…";
+        try {
+          const res = await api("integrations/check-job-changes", { method: "POST", body: { job_id: s.id, apply: false } });
+          if (!checkJira.isConnected || !diffBox) return;
+          if (!res.changed) {
+            diffBox.innerHTML = `<div class="notice mt-8">Jira requirements match this job.${res.tickets?.some((t) => t.reordered) ? " (Criteria order changed; existing verification preserved.)" : ""}</div>`;
+          } else {
+            const parts = (res.tickets || []).filter((t) => t.changed).map((t) => `
+              <div><strong>${esc(t.ref)} updated</strong></div>
+              ${t.added?.length ? `<div class="t-secondary">Added (${t.added.length}): ${t.added.map(esc).join(" · ")}</div>` : ""}
+              ${t.removed?.length ? `<div class="t-secondary">Removed (${t.removed.length}): ${t.removed.map(esc).join(" · ")}</div>` : ""}
+              ${t.unchanged?.length ? `<div class="muted t-secondary">Unchanged (${t.unchanged.length}): existing verification preserved</div>` : ""}`).join("");
+            diffBox.innerHTML = `<div class="notice warn stack gap-8 mt-8">${parts}<div><button type="button" class="btn small primary" data-apply-jira-changes>Apply updates</button></div></div>`;
+            diffBox.querySelector("[data-apply-jira-changes]")?.addEventListener("click", async (ev) => {
+              const btn = ev.currentTarget; btn.disabled = true; btn.textContent = "Applying…";
+              try {
+                await api("integrations/check-job-changes", { method: "POST", body: { job_id: s.id, apply: true } });
+                toast("Jira requirements updated. Completion checks recalculated.");
+                await route();
+              } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = "Apply updates"; }
+            });
+          }
+        } catch (err) { if (checkJira.isConnected) toast(err.message, true); }
+        finally { if (checkJira.isConnected) { checkJira.disabled = false; checkJira.textContent = "Check Jira updates"; } }
       });
       const steerForm = view.querySelector("#job-steer");
       view.querySelectorAll("[data-decide-route]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -10855,10 +10898,18 @@ pages.new = async (_, query) => {
                 <option value="custom"${st.overrides?.designDirection === "custom" ? " selected" : ""}>Match design closely</option>
                 <option value="match"${(st.overrides?.designDirection || "match") === "match" ? " selected" : ""}>Adapt to existing design system</option>
               </select></label><button type="button" class="btn small" data-rec-frames="${idx}">${r._frames ? "Hide frames" : "Choose frames"}</button></div>` : ""}
-              ${Array.isArray(r._frames) && r._frames.length ? `<div class="stack gap-4"><span class="muted t-secondary">Select one or more frames${r._selectedFrames?.length ? ` (${r._selectedFrames.length} selected)` : ""}:</span><div class="row gap-8 wrap">${r._frames.slice(0, 12).map((fr, fidx) => {
-                const picked = (r._selectedFrames || []).some((sf) => sf.id === fr.id);
-                return `<button type="button" class="btn small${picked ? " primary" : ""}" data-rec-pick-frame="${idx}:${fidx}" aria-pressed="${picked}">${picked ? "✓ " : ""}${esc(fr.name)}</button>`;
-              }).join("")}</div>${r._selectedFrames?.length ? `<div class="row gap-8"><button type="button" class="btn small primary" data-rec-attach-frames="${idx}">Attach ${r._selectedFrames.length} frame${r._selectedFrames.length === 1 ? "" : "s"}</button></div>` : ""}</div>` : ""}
+              ${Array.isArray(r._frames) && r._frames.length ? (() => {
+                const q = String(r._frameQuery || "").trim().toLowerCase();
+                const visible = r._frames.map((fr, fidx) => ({ fr, fidx })).filter(({ fr }) => !q || String(fr.name || "").toLowerCase().includes(q));
+                return `<div class="stack gap-4">
+                  <div class="row gap-8 align-center wrap"><span class="muted t-secondary">Select one or more frames (${r._frames.length} available${r._selectedFrames?.length ? `, ${r._selectedFrames.length} selected` : ""}):</span><input type="search" class="nj-frame-search" data-rec-frame-search="${idx}" value="${esc(r._frameQuery || "")}" placeholder="Search frames…" aria-label="Search Figma frames"></div>
+                  <div class="row gap-8 wrap">${visible.length ? visible.map(({ fr, fidx }) => {
+                    const picked = (r._selectedFrames || []).some((sf) => sf.id === fr.id);
+                    return `<button type="button" class="btn small${picked ? " primary" : ""}" data-rec-pick-frame="${idx}:${fidx}" aria-pressed="${picked}">${picked ? "✓ " : ""}${esc(fr.name)}</button>`;
+                  }).join("") : `<span class="muted t-secondary">No frames match “${esc(r._frameQuery)}”.</span>`}</div>
+                  ${r._selectedFrames?.length ? `<div class="row gap-8"><button type="button" class="btn small primary" data-rec-attach-frames="${idx}">Attach ${r._selectedFrames.length} frame${r._selectedFrames.length === 1 ? "" : "s"}</button></div>` : ""}
+                </div>`;
+              })() : ""}
               ${(prev.meta?.linked_designs || []).map((ld, lidx) => `<div class="row gap-8 align-center wrap">
                 <span class="t-secondary">Linked Figma design detected</span>
                 ${ld.connected && ld.health !== "reconnect"
@@ -10913,6 +10964,15 @@ pages.new = async (_, query) => {
             if (!r._frames.length) toast("No frames found in this Figma file.", "warning");
             renderRecognizedRefs();
           } catch (err) { toast(err.message, true); btn.disabled = false; }
+        }));
+        box.querySelectorAll("[data-rec-frame-search]").forEach((inp) => inp.addEventListener("input", () => {
+          const ri = Number(inp.dataset.recFrameSearch);
+          if (!refs[ri]) return;
+          refs[ri]._frameQuery = inp.value;
+          const pos = inp.selectionStart;
+          renderRecognizedRefs();
+          const next = box.querySelector(`[data-rec-frame-search="${ri}"]`);
+          if (next) { next.focus(); if (pos != null) next.setSelectionRange(pos, pos); }
         }));
         box.querySelectorAll("[data-rec-pick-frame]").forEach((btn) => btn.addEventListener("click", () => {
           const [ri, fi] = btn.dataset.recPickFrame.split(":").map(Number);

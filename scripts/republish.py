@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
     parser.add_argument("--allow-dirty", action="store_true", help=f"deploy uncommitted changes under {gate.STATIC_DIR}")
     parser.add_argument("--only", nargs="+", metavar="MODULE", help="run only these test modules, like tests.test_web_ui")
     parser.add_argument("--core", action="store_true", help="run the critical workflow suite (requires --dry-run)")
+    parser.add_argument("-j", "--jobs", type=int, default=None, help="parallel test workers (default: auto up to 8; 1 for sequential)")
     parser.add_argument("--verify", metavar="SYMBOL", help="after deploying, check the live app.js contains this text")
     args = parser.parse_args(argv)
     if args.core and (not args.dry_run or args.only or args.skip_tests):
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, run: Callable[...,
         log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
         selected = gate.CORE_MODULES if args.core else args.only
         out(f"Running the {'core' if args.core else 'selected' if selected else 'whole'} test suite (the full suite takes several minutes)...")
-        code, result = gate.run_suite(root, only=selected, log=log, run=run)
+        code, result = gate.run_suite(root, only=selected, log=log, run=run, jobs=args.jobs)
         failing, ran = result["failing"], result["ran"]
         verdict = gate.judge(failing, baseline, returncode=code, ran=ran)
         skipped = result["skipped"]

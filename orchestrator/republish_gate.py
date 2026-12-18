@@ -14,12 +14,14 @@ The pieces are pure or take their process runner as an argument, so the tests ne
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import subprocess
 import sys
 import tempfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -152,31 +154,105 @@ def dirty_static(root: Path, run: Callable[..., subprocess.CompletedProcess] = s
     return [line[3:] for line in res.stdout.splitlines() if line.strip()]
 
 
+def discover_modules(root: Path) -> list[str]:
+    """Return dotted test module names under `tests/` (matching `unittest discover -s tests`)."""
+    tests_dir = root / "tests"
+    if not tests_dir.is_dir():
+        return []
+    modules: list[str] = []
+    for path in sorted(tests_dir.rglob("test_*.py")):
+        rel = path.relative_to(tests_dir)
+        if any(not (tests_dir.joinpath(*rel.parts[:i]) / "__init__.py").is_file() for i in range(1, len(rel.parts))):
+            continue
+        modules.append("tests." + ".".join(rel.with_suffix("").parts))
+    return modules
+
+
 def run_suite(root: Path, *, only: list[str] | None = None, log: Path | None = None,
-              run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> tuple[int, dict]:
+              run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+              jobs: int | None = None) -> tuple[int, dict]:
     """Run the suite (all of it, or just the named modules) and say what happened: (exit code, {"ran": n, "failing": [ids]}).
-    The result is empty when the runner died before finishing; the output goes to `log` either way."""
+    Runs modules in parallel across CPU cores when `run` is `subprocess.run` and multiple modules are selected."""
+    workers = min(8, os.cpu_count() or 1) if jobs is None else max(1, int(jobs))
+    modules = list(only) if only else (discover_modules(root) if (run is subprocess.run and workers > 1) else [])
+    if run is not subprocess.run or workers <= 1 or len(modules) <= 1:
+        with tempfile.TemporaryDirectory() as scratch:
+            result_file = Path(scratch) / "result.json"
+            res = run(
+                [sys.executable, "-c", RUNNER, str(result_file), *(only or [])],
+                cwd=str(root),
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if log:
+                log.write_text(f"{res.stdout or ''}{res.stderr or ''}", encoding="utf-8")
+            try:
+                data = json.loads(result_file.read_text())
+            except (OSError, ValueError):
+                return res.returncode, {"ran": 0, "passed": 0, "failing": [], "skipped": [], "expected_failures": []}
+        return res.returncode, {"ran": int(data.get("ran") or 0), "passed": int(data.get("passed") or 0),
+                                "failing": [normalize_id(t) for t in data.get("failing") or []],
+                                "skipped": [(normalize_id(t), reason) for t, reason in data.get("skipped") or []],
+                                "expected_failures": [normalize_id(t) for t in data.get("expected_failures") or []]}
+
     with tempfile.TemporaryDirectory() as scratch:
-        result_file = Path(scratch) / "result.json"
-        res = run(
-            [sys.executable, "-c", RUNNER, str(result_file), *(only or [])],
-            cwd=str(root),
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        scratch_dir = Path(scratch)
+
+        def _run_one(idx: int, mod: str) -> tuple[int, str, dict]:
+            result_file = scratch_dir / f"result_{idx}.json"
+            res = run(
+                [sys.executable, "-c", RUNNER, str(result_file), mod],
+                cwd=str(root),
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            output = f"=== {mod} ===\n{res.stdout or ''}{res.stderr or ''}"
+            try:
+                data = json.loads(result_file.read_text())
+            except (OSError, ValueError):
+                data = {"ran": 0, "passed": 0, "failing": [mod] if res.returncode != 0 else [], "skipped": [], "expected_failures": []}
+            return res.returncode, output, data
+
+        outputs: list[str] = [""] * len(modules)
+        exit_code = 0
+        ran = 0
+        passed = 0
+        failing: list[str] = []
+        skipped: list[tuple[str, str]] = []
+        expected_failures: list[str] = []
+        with ThreadPoolExecutor(max_workers=min(workers, len(modules))) as pool:
+            futures = {pool.submit(_run_one, i, mod): i for i, mod in enumerate(modules)}
+            for fut in as_completed(futures):
+                i = futures[fut]
+                rc, output, data = fut.result()
+                outputs[i] = output
+                if rc != 0:
+                    exit_code = rc
+                ran += int(data.get("ran") or 0)
+                passed += int(data.get("passed") or 0)
+                for t in data.get("failing") or []:
+                    nid = normalize_id(t)
+                    if nid not in failing:
+                        failing.append(nid)
+                for t, reason in data.get("skipped") or []:
+                    skipped.append((normalize_id(t), reason))
+                for t in data.get("expected_failures") or []:
+                    expected_failures.append(normalize_id(t))
         if log:
-            log.write_text(f"{res.stdout or ''}{res.stderr or ''}", encoding="utf-8")
-        try:
-            data = json.loads(result_file.read_text())
-        except (OSError, ValueError):
-            return res.returncode, {"ran": 0, "passed": 0, "failing": [], "skipped": [], "expected_failures": []}
-    return res.returncode, {"ran": int(data.get("ran") or 0), "passed": int(data.get("passed") or 0),
-                            "failing": [normalize_id(t) for t in data.get("failing") or []],
-                            "skipped": [(normalize_id(t), reason) for t, reason in data.get("skipped") or []],
-                            "expected_failures": [normalize_id(t) for t in data.get("expected_failures") or []]}
+            log.write_text("\n".join(outputs), encoding="utf-8")
+        return exit_code, {
+            "ran": ran,
+            "passed": passed,
+            "failing": failing,
+            "skipped": skipped,
+            "expected_failures": expected_failures,
+        }
 
 
 def hosting_project(root: Path) -> str:

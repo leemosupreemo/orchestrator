@@ -8702,12 +8702,13 @@ def context_for_new_job(root: Path, links: list[dict[str, str]], *, requirements
         if rel:
             extra.append(f"Reference image for {ctx.item.title}: `{rel}`")
         if requirements_out is not None:
-            for idx, text in enumerate(((ctx.meta or {}).get("acceptance_criteria") or []), 1):
+            for text in ((ctx.meta or {}).get("acceptance_criteria") or []):
                 requirements_out.append({
-                    "id": f"{ctx.item.ref}:AC-{idx}",
+                    "id": integrations.external_requirement_id(ctx.item.ref, text),
                     "source": ctx.item.provider,
                     "ref": ctx.item.ref,
                     "text": text,
+                    "text_hash": integrations.requirement_text_hash(text),
                 })
     return integrations.spec_block(contexts) + ("\n" + "\n".join(extra) + "\n" if extra else ""), [c.item.as_dict() for c in contexts]
 
@@ -12854,11 +12855,51 @@ class UIHandler(BaseHTTPRequestHandler):
                 if diff["changed"]:
                     any_changed = True
                 tickets.append({"ref": ctx.item.ref, **diff})
-                for idx, text in enumerate(live_ac, 1):
-                    updated_reqs.append({"id": f"{ctx.item.ref}:AC-{idx}", "source": "jira", "ref": ctx.item.ref, "text": text})
+                for text in live_ac:
+                    updated_reqs.append({
+                        "id": integrations.external_requirement_id(ctx.item.ref, text),
+                        "source": "jira",
+                        "ref": ctx.item.ref,
+                        "text": text,
+                        "text_hash": integrations.requirement_text_hash(text),
+                    })
             if apply_sync and any_changed:
-                update_job_file(path, lambda j: {**j, "external_requirements": updated_reqs})
-            self._json({"ok": True, "changed": any_changed, "synced": bool(apply_sync and any_changed), "tickets": tickets})
+                active_ids = {r["id"] for r in updated_reqs}
+                active_hashes = {r.get("text_hash") for r in updated_reqs if r.get("text_hash")}
+                now_iso = datetime.now().isoformat(timespec="seconds")
+
+                def _apply_sync(j: dict[str, Any]) -> dict[str, Any]:
+                    old_reqs = [r for r in (j.get("external_requirements") or []) if isinstance(r, dict)]
+                    removed_reqs = [{**r, "removed_at": now_iso} for r in old_reqs if r.get("id") not in active_ids]
+                    history = list(j.get("external_requirements_history") or []) + removed_reqs
+
+                    def _mark_stale(recs: list[Any]) -> list[Any]:
+                        out_recs = []
+                        for rec in recs:
+                            if not isinstance(rec, dict):
+                                out_recs.append(rec)
+                                continue
+                            rid = str(rec.get("id") or "")
+                            rhash = str(rec.get("text_hash") or "")
+                            is_ext = any(rid == o.get("id") for o in old_reqs)
+                            still_valid = (rid in active_ids) and (not rhash or rhash in active_hashes)
+                            if (is_ext or rid.startswith(tuple(t["ref"] + ":" for t in tickets))) and not still_valid:
+                                out_recs.append({**rec, "invalidated": True, "invalidated_at": now_iso, "invalidated_reason": "Requirement changed or removed"})
+                            else:
+                                out_recs.append(rec)
+                        return out_recs
+
+                    ver = dict(j.get("verification") or {}) if isinstance(j.get("verification"), dict) else {}
+                    if isinstance(ver.get("records"), list):
+                        ver["records"] = _mark_stale(ver["records"])
+                    ov = _mark_stale(j["outcome_verification"]) if isinstance(j.get("outcome_verification"), list) else j.get("outcome_verification")
+                    return {**j, "external_requirements": updated_reqs, "external_requirements_history": history, "verification": ver, **({"outcome_verification": ov} if ov is not None else {})}
+
+                synced_job = update_job_file(path, _apply_sync)
+                missing = acceptance.missing_completion_evidence(synced_job)
+                self._json({"ok": True, "changed": True, "synced": True, "tickets": tickets, "completion_eligible": not bool(missing), "missing_evidence": missing, "requirement_evidence": acceptance.requirement_evidence(synced_job)})
+                return
+            self._json({"ok": True, "changed": any_changed, "synced": False, "tickets": tickets})
         elif method == "POST" and parts == ["integrations", "preview"]:
             body = self._body()
             pid = _text(body, "provider", required=True, limit=40)

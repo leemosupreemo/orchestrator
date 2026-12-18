@@ -12,6 +12,7 @@ callers; errors are scrubbed of them.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -1334,6 +1335,17 @@ def recognize_reference_url(text: str) -> list[dict[str, Any]]:
 
 
 
+def requirement_text_hash(text: str) -> str:
+    """Normalized content hash for a requirement so reordering preserves identity and edits invalidate stale evidence."""
+    norm = " ".join(str(text or "").split()).lower()
+    return hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
+
+
+def external_requirement_id(ref: str, text: str) -> str:
+    """Content-addressed stable identifier for an imported external requirement."""
+    return f"{ref}:AC-{requirement_text_hash(text)[:8]}"
+
+
 def diff_external_requirements(stored: list[dict[str, Any]], live_ac: list[str], *, ref: str = "") -> dict[str, Any]:
     """Compare stored job external_requirements against live acceptance criteria from Jira."""
     prev_texts = [
@@ -1341,13 +1353,22 @@ def diff_external_requirements(stored: list[dict[str, Any]], live_ac: list[str],
         for r in (stored or [])
         if isinstance(r, dict) and str(r.get("text") or "").strip() and (not ref or str(r.get("ref") or "") == ref)
     ]
-    prev_keys = {t.lower(): t for t in prev_texts}
+    prev_keys = { " ".join(t.split()).lower(): t for t in prev_texts }
     live_clean = [str(t or "").strip() for t in (live_ac or []) if str(t or "").strip()]
-    live_keys = {t.lower(): t for t in live_clean}
+    live_keys = { " ".join(t.split()).lower(): t for t in live_clean }
     added = [t for k, t in live_keys.items() if k not in prev_keys]
     removed = [t for k, t in prev_keys.items() if k not in live_keys]
     unchanged = [t for k, t in live_keys.items() if k in prev_keys]
-    return {"changed": bool(added or removed), "added": added, "removed": removed, "unchanged": unchanged}
+    prev_order = [k for k in prev_keys if k in live_keys]
+    live_order = [k for k in live_keys if k in prev_keys]
+    reordered = prev_order != live_order and len(unchanged) > 1
+    return {
+        "changed": bool(added or removed),
+        "reordered": reordered,
+        "added": added,
+        "removed": removed,
+        "unchanged": unchanged,
+    }
 
 
 def spec_block(contexts: list[Context]) -> str:
