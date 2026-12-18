@@ -128,7 +128,7 @@ def save_draft(raw: dict[str, Any]) -> dict[str, Any]:
     """Keep only known fields, so a draft can't smuggle anything else in."""
     prior = load_draft() or {}
     given = _fold_legacy(raw.get("answers") or {})
-    answers = {q["key"]: str(given.get(q["key"]) or "").strip()[:2000] for q in QUESTIONS}
+    answers = {q["key"]: str(given.get(q["key"]) or "").strip()[:(20000 if q["key"] == "pitch" else 2000)] for q in QUESTIONS}
     step = raw.get("step") if raw.get("step") in STEPS[:3] else prior.get("step", "describe")
     choice = raw.get("host") if raw.get("host") in ("github", "local") else prior.get("host")
     visibility = raw.get("visibility") if raw.get("visibility") in ("private", "public") else prior.get("visibility", "private")

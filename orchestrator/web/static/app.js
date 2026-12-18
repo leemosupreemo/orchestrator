@@ -19955,7 +19955,7 @@ function npQuestion(q, value, { forceOptional = false, compact = false } = {}) {
   const isRequired = !forceOptional && q.required;
   const label = `<span>${esc(q.label)}${(isRequired || compact) ? "" : ` <span class="muted">(optional)</span>`}</span>`;
   const help = (!compact && q.help) ? `<small class="hint-text">${esc(q.help)}</small>` : "";
-  if (q.kind === "area") return `<label class="field">${label}<textarea name="${q.key}" rows="3" ${isRequired ? "required" : ""}>${esc(value)}</textarea>${help}</label>`;
+  if (q.kind === "area") return `<label class="field">${label}<textarea name="${q.key}" rows="${compact ? 2 : 3}" maxlength="2000" ${isRequired ? "required" : ""}>${esc(value)}</textarea>${help}</label>`;
   if (q.kind === "multi") {
     const chosen = new Set(value.split(",").map((v) => v.trim()).filter(Boolean));
     return `<fieldset class="field np-multi${isRequired ? " is-required" : ""}"${isRequired ? ' aria-required="true"' : ""}><span>${esc(q.label)}</span>${q.options.map((o) => `<label class="check"><input type="checkbox" name="${q.key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}${help}</fieldset>`;
@@ -20043,11 +20043,9 @@ pages["new-project"] = async (_, query) => {
     const settingsSummary = host === "local"
       ? "Local only"
       : `${visibility === "public" ? "Public" : "Private"} · GitHub`;
-    const ghGateHtml = host === "github" && !gh.user
-      ? `<div class="stack gap-8">${ghPanel()}
-          <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
-        </div>`
-      : "";
+    const ghGateHtml = `<div id="np-gh-gate" class="stack gap-8"${(host === "github" && !gh.user) ? "" : " hidden"}>${ghPanel()}
+      <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
+    </div>`;
 
     const platformOptions = (platformQ?.options?.length ? platformQ.options : ["iOS app", "Android app", "Web app", "Backend / API", "Command-line tool or library", "Not sure: recommend for me"]);
     const chosenPlatforms = String(draft.answers?.platform || "Not sure: recommend for me").split(",").map((v) => v.trim()).filter(Boolean);
@@ -20059,7 +20057,7 @@ pages["new-project"] = async (_, query) => {
     const hasCustomPlatform = chosenPlatforms.some((p) => !p.startsWith("Not sure"));
     const platformsSummary = hasCustomPlatform
       ? chosenPlatforms.filter((p) => !p.startsWith("Not sure")).map(platformLabel).join(", ")
-      : "AI recommended";
+      : "Let AI decide";
     const targetPlatformsHtml = `<details class="advanced" id="np-platforms">
       <summary>Target platforms <span class="muted" id="np-platforms-summary">${esc(platformsSummary)}</span></summary>
       <div class="np-platform-chips" role="group" aria-label="Target platforms">
@@ -20146,6 +20144,7 @@ pages["new-project"] = async (_, query) => {
         const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue");
         if (form) form.noValidate = true;
         let nameEdited = Boolean(String(draft.answers?.name || "").trim());
+        let shareEditedInPrivate = typeof draft.share === "boolean" && visibility !== "public";
         let currentHost = host;
         const collect = (extra = {}) => {
           const picked = answersFrom(form);
@@ -20161,17 +20160,27 @@ pages["new-project"] = async (_, query) => {
             ...extra,
           };
         };
-        const syncBoxHeight = () => {
-          if (!box) return;
-          box.style.height = "auto";
-          box.style.height = `${box.scrollHeight}px`;
+        const autoGrow = (el) => {
+          if (!el) return;
+          el.style.height = "auto";
+          el.style.height = `${el.scrollHeight}px`;
         };
+        const syncBoxHeight = () => autoGrow(box);
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
           const isReady = currentHost === "local" || !!gh.user;
           if (!go) return;
           go.disabled = !hasText || !isReady;
           go.dataset.why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
+        };
+        const syncHostUi = () => {
+          const ghFields = $("#np-gh-fields"), ghGate = $("#np-gh-gate");
+          if (ghFields) ghFields.hidden = currentHost !== "github";
+          if (ghGate) ghGate.hidden = !(currentHost === "github" && !gh.user);
+          form?.querySelectorAll(".np-repo-opt").forEach((lbl) => {
+            const inputEl = lbl.querySelector('input[name="host"]');
+            lbl.classList.toggle("on", Boolean(inputEl?.checked));
+          });
         };
         const syncSummary = () => {
           const sumEl = $("#np-settings-summary");
@@ -20183,7 +20192,7 @@ pages["new-project"] = async (_, query) => {
           if (platSum && form) {
             const checked = [...form.querySelectorAll('input[name="platform"]:checked')].map((el) => el.value);
             const custom = checked.filter((v) => !v.startsWith("Not sure"));
-            platSum.textContent = custom.length ? custom.map(platformLabel).join(", ") : "AI recommended";
+            platSum.textContent = custom.length ? custom.map(platformLabel).join(", ") : "Let AI decide";
           }
           const shareHint = $("#np-share-hint");
           if (shareHint && form) {
@@ -20191,8 +20200,16 @@ pages["new-project"] = async (_, query) => {
           }
         };
         syncBoxHeight();
+        syncHostUi();
         syncGo();
         syncSummary();
+        $("#np-requirements")?.querySelectorAll("textarea").forEach((ta) => {
+          autoGrow(ta);
+          ta.addEventListener("input", () => autoGrow(ta));
+        });
+        $("#np-requirements")?.addEventListener("toggle", () => {
+          if ($("#np-requirements")?.open) $("#np-requirements").querySelectorAll("textarea").forEach(autoGrow);
+        });
         box?.addEventListener("input", () => {
           syncBoxHeight();
           if (!nameEdited && nameInput && cc?.deriveProjectName) {
@@ -20217,19 +20234,42 @@ pages["new-project"] = async (_, query) => {
           if (edit) edit.hidden = false;
           form?.parent?.focus();
         });
-        form?.querySelectorAll('input[name="host"]').forEach((r) => r.addEventListener("change", async () => {
+        form?.querySelectorAll('input[name="host"]').forEach((r) => r.addEventListener("change", () => {
           currentHost = r.value;
-          await npSave(collect({ step: "describe" }));
-          route();
+          syncHostUi();
+          syncGo();
+          syncSummary();
+          npSave(collect({ step: "describe" })).catch(() => {});
         }));
         form?.visibility?.addEventListener("change", () => {
-          if (typeof draft.share !== "boolean" && form.share) form.share.checked = form.visibility.value !== "public";
+          if (form.share) {
+            if (form.visibility.value === "public") {
+              // Require explicit opt-in when switching to a public repository; never carry over a prior sync default.
+              form.share.checked = false;
+              draft.share = false;
+            } else if (!shareEditedInPrivate) {
+              form.share.checked = true;
+              draft.share = true;
+            }
+          }
           syncSummary();
         });
-        form?.share?.addEventListener("change", () => { draft.share = form.share.checked; syncSummary(); });
+        form?.share?.addEventListener("change", () => {
+          draft.share = form.share.checked;
+          if ((form?.visibility?.value || "private") !== "public") shareEditedInPrivate = true;
+          syncSummary();
+        });
         form?.parent?.addEventListener("input", syncSummary);
         $("#np-recheck")?.addEventListener("click", () => route());
-        $("#np-local")?.addEventListener("click", async () => { await npSave(collect({ host: "local", waiting_on_github: false })); route(); });
+        $("#np-local")?.addEventListener("click", () => {
+          const localRadio = form?.querySelector('input[name="host"][value="local"]');
+          if (localRadio) localRadio.checked = true;
+          currentHost = "local";
+          syncHostUi();
+          syncGo();
+          syncSummary();
+          npSave(collect({ host: "local", waiting_on_github: false })).catch(() => {});
+        });
         $("#np-signin")?.addEventListener("click", async () => { await npSave(collect({ waiting_on_github: true, step: "describe" })); signInToGitHub(); });
         // "Let AI decide" and specific platforms are mutually exclusive; unchecking all restores "Let AI decide".
         form?.addEventListener("change", (e) => {
