@@ -10532,12 +10532,25 @@ pages.new = async (_, query) => {
       st.suggest = out; showSuggestions(); renderNudge();
       renderMismatchBanner();
       renderRecognizedRefs();
-      if (st.pendingPreviewRef && Array.isArray(out?.recognized_refs)) {
-        const idx = out.recognized_refs.findIndex((r) => r.provider === st.pendingPreviewRef.provider && (r.canonical_ref === st.pendingPreviewRef.canonical_ref || r.ref === st.pendingPreviewRef.ref));
-        if (idx >= 0 && out.recognized_refs[idx].connected && out.recognized_refs[idx].health !== "reconnect") {
+      if (st.pendingPreviewRef) {
+        const pending = st.pendingPreviewRef;
+        const recs = Array.isArray(out?.recognized_refs) ? out.recognized_refs : [];
+        const idx = recs.findIndex((r) => r.provider === pending.provider && (r.canonical_ref === pending.canonical_ref || r.ref === pending.ref));
+        if (idx >= 0 && recs[idx].connected && recs[idx].health !== "reconnect") {
           st.pendingPreviewRef = null;
           saveDraft();
           $("#nj-recognized-refs")?.querySelector(`[data-rec-preview="${idx}"]`)?.click();
+        } else if (idx < 0 && pending.provider === "figma" && pending.ref) {
+          try {
+            const res = await api("integrations/preview", { method: "POST", body: { provider: "figma", ref: pending.ref } });
+            if (res?.ok) {
+              st.pendingPreviewRef = null;
+              st.suggest = st.suggest || {};
+              st.suggest.recognized_refs = [...recs, { provider: "figma", provider_name: "Figma", kind_label: "Figma design", ref: res.ref, canonical_ref: res.canonical_ref, has_frame: String(res.ref || "").toLowerCase().includes("node-id="), connected: true, health: "connected", _preview: res }];
+              saveDraft();
+              renderRecognizedRefs();
+            }
+          } catch { /* user can retry from Jira preview */ }
         }
       }
     }, 400);
@@ -10847,7 +10860,7 @@ pages.new = async (_, query) => {
                 <span class="t-secondary">Linked Figma design detected</span>
                 ${ld.connected && ld.health !== "reconnect"
                   ? `<button type="button" class="btn small" data-rec-linked-figma="${idx}:${lidx}">Preview &amp; attach Figma</button>`
-                  : `<button type="button" class="btn small" data-rec-connect="figma">Connect Figma</button>`}
+                  : `<button type="button" class="btn small" data-rec-connect="figma" data-rec-connect-ref="${esc(ld.ref)}" data-rec-connect-canon="${esc(ld.canonical_ref || "")}">Connect Figma</button>`}
               </div>`).join("")}
               ${prev.markdown ? `<details class="fold"><summary>Preview requirements</summary><pre class="hero-error-pre">${esc(prev.markdown)}</pre></details>` : ""}
             </div>` : "";
@@ -10919,7 +10932,10 @@ pages.new = async (_, query) => {
         }));
         box.querySelectorAll("[data-rec-connect]").forEach((btn) => btn.addEventListener("click", () => {
           const provider = btn.dataset.recConnect;
-          const targetRef = refs.find((r) => r.provider === provider);
+          const explicitRef = btn.dataset.recConnectRef;
+          const targetRef = explicitRef
+            ? { provider, ref: explicitRef, canonical_ref: btn.dataset.recConnectCanon || undefined }
+            : refs.find((r) => r.provider === provider);
           st.pendingPreviewRef = targetRef ? { provider: targetRef.provider, ref: targetRef.ref, canonical_ref: targetRef.canonical_ref } : null;
           capture();
           saveDraft();
@@ -17961,8 +17977,9 @@ async function connectFigma(clientId) {
     challenge = "";
   }
   const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const returnTo = new URLSearchParams((location.hash.split("?")[1] || "")).get("return_to") || "";
   try {
-    sessionStorage.setItem("orchestrator_figma_pkce", JSON.stringify({ verifier, challenge, state, clientId }));
+    sessionStorage.setItem("orchestrator_figma_pkce", JSON.stringify({ verifier, challenge, state, clientId, returnTo }));
   } catch (e) { /* storage blocked */ }
 
   const q = new URLSearchParams({
@@ -18542,12 +18559,12 @@ pages.connections = async (_, query) => {
               }
             }
           })
-            .then((r) => { toast(`Figma connected${r.who ? ` as ${r.who}` : ""}`); route(); })
+            .then((r) => { toast(`Figma connected${r.who ? ` as ${r.who}` : ""}`); if (figmaPkce?.returnTo === "new" || query?.get("return_to") === "new") location.hash = "#/new?resume_draft=1"; else route(); })
             .catch((e) => toast(e.message, true));
         }
       }
-      // Arriving to connect one app (Device logs → Connect Sentry): open its form straight away.
-      const wanted = query?.get("connect");
+      // Arriving to connect one app (Device logs → Connect Sentry, or Create → Connect Figma): open its form straight away.
+      const wanted = query?.get("connect") || query?.get("provider");
       if (wanted) view.querySelector(`[data-conn-connect="${CSS.escape(wanted)}"]`)?.click();
       cleanup.push(() => { view.removeEventListener("click", onClick); view.removeEventListener("change", onChange); });
     },

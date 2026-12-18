@@ -139,24 +139,72 @@ def _adf_to_text(node: Any) -> str:
         return node
     if isinstance(node, list):
         return "".join(_adf_to_text(n) for n in node)
+    if not isinstance(node, dict):
+        return ""
     kind = node.get("type")
-    inner = _adf_to_text(node.get("content"))
+    attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
     if kind == "text":
-        return node.get("text", "")
+        text = str(node.get("text") or "")
+        for mark in node.get("marks") or []:
+            if isinstance(mark, dict) and mark.get("type") == "link":
+                href = str((mark.get("attrs") or {}).get("href") or "").strip()
+                if href and href not in text:
+                    return f"[{text}]({href})" if text else href
+        return text
+    if kind in ("inlineCard", "blockCard", "embedCard"):
+        url = str(attrs.get("url") or (attrs.get("data") or {}).get("url") or "").strip()
+        if not url:
+            return ""
+        return url if kind == "inlineCard" else f"{url}\n\n"
+    inner = _adf_to_text(node.get("content"))
     if kind in ("paragraph", "heading"):
-        prefix = "#" * int(node.get("attrs", {}).get("level", 2)) + " " if kind == "heading" else ""
+        prefix = "#" * int(attrs.get("level", 2)) + " " if kind == "heading" else ""
         return f"{prefix}{inner}\n\n"
     if kind == "hardBreak":
         return "\n"
     if kind == "listItem":
         return f"- {inner.strip()}\n"
-    if kind in ("bulletList", "orderedList"):
+    if kind == "taskItem":
+        mark = "x" if str(attrs.get("state") or "").upper() == "DONE" else " "
+        return f"- [{mark}] {inner.strip()}\n"
+    if kind in ("bulletList", "orderedList", "taskList"):
         return inner + "\n"
     if kind == "codeBlock":
         return f"```\n{inner}\n```\n\n"
     if kind == "mention":
-        return node.get("attrs", {}).get("text", "")
+        return str(attrs.get("text") or "")
     return inner
+
+
+def _extract_adf_urls(node: Any) -> list[str]:
+    """Collect structured URLs from ADF smart cards, link marks, and attrs."""
+    urls: list[str] = []
+
+    def walk(n: Any) -> None:
+        if isinstance(n, list):
+            for item in n:
+                walk(item)
+            return
+        if not isinstance(n, dict):
+            return
+        attrs = n.get("attrs") if isinstance(n.get("attrs"), dict) else {}
+        for key in ("url", "href"):
+            val = str(attrs.get(key) or "").strip()
+            if val.startswith(("http://", "https://")) and val not in urls:
+                urls.append(val)
+        data = attrs.get("data") if isinstance(attrs.get("data"), dict) else {}
+        durl = str(data.get("url") or "").strip()
+        if durl.startswith(("http://", "https://")) and durl not in urls:
+            urls.append(durl)
+        for mark in n.get("marks") or []:
+            if isinstance(mark, dict):
+                href = str((mark.get("attrs") or {}).get("href") or "").strip()
+                if href.startswith(("http://", "https://")) and href not in urls:
+                    urls.append(href)
+        walk(n.get("content"))
+
+    walk(node)
+    return urls
 
 
 @dataclass
@@ -189,10 +237,18 @@ def extract_acceptance_criteria(text: str) -> list[str]:
     in_ac = False
     for line in lines:
         stripped = line.strip()
-        if re.match(r"^(?:#+\s*)?(?:acceptance\s+criteria|ac|requirements)\s*:?$", stripped, re.I):
+        if not stripped:
+            continue
+        unwrapped = re.sub(r"^(?:\*\*|__)(.+?)(?:\*\*|__)(:?)$", r"\1\2", stripped).strip()
+        if re.match(r"^(?:#+\s*)?(?:acceptance\s+criteria|ac|requirements)\s*:?$", unwrapped, re.I):
             in_ac = True
             continue
-        if in_ac and re.match(r"^#+\s+\S", stripped):
+        if in_ac and (
+            re.match(r"^#+\s+\S", stripped)
+            or re.match(r"^[-*_]{3,}\s*$", stripped)
+            or re.match(r"^(?:\*\*|__)[^*_]+(?:\*\*|__):?\s*$", stripped)
+            or (not re.match(r"^(?:[-*•]\s|\d+[.)]\s)", stripped) and re.match(r"^[A-Z][A-Za-z0-9 &/_-]{1,40}:\s*$", unwrapped))
+        ):
             in_ac = False
             continue
         bullet = re.match(r"^(?:[-*•]\s*(?:\[[ xX]\]\s*)?|\d+[.)]\s+)(.+)$", stripped)
@@ -411,7 +467,8 @@ class Jira(Provider):
             lines += ["", "### Recent comments"]
             lines += [f"- **{(c.get('author') or {}).get('displayName', 'Someone')}**: {txt}" for c, txt in zip(comments, comment_texts)]
         ac = extract_acceptance_criteria(body)
-        linked_designs = [r for r in recognize_reference_url("\n".join([body, *comment_texts])) if r["provider"] == "figma"]
+        adf_urls = _extract_adf_urls(f.get("description")) + [u for c in comments for u in _extract_adf_urls(c.get("body"))]
+        linked_designs = [r for r in recognize_reference_url("\n".join([body, *comment_texts, *adf_urls])) if r["provider"] == "figma"]
         if linked_designs:
             lines += ["", "### Linked Designs"]
             lines += [f"- Figma: {d['ref']}" for d in linked_designs]
@@ -1271,4 +1328,12 @@ def recognize_reference_url(text: str) -> list[dict[str, Any]]:
 def spec_block(contexts: list[Context]) -> str:
     if not contexts:
         return ""
-    return "\n\n---\n# Context from connected apps\n\n" + "\n\n".join(c.markdown for c in contexts) + "\n"
+    blocks = [c.markdown for c in contexts]
+    req_lines: list[str] = []
+    for c in contexts:
+        ac = (c.meta or {}).get("acceptance_criteria") or []
+        if ac:
+            req_lines.append(f"From {c.item.provider.title()} {c.item.ref} (map each to acceptance_criteria and verification evidence):")
+            req_lines.extend(f"- {item}" for item in ac)
+    req_section = ("\n\n### Required Verification Criteria\n" + "\n".join(req_lines)) if req_lines else ""
+    return "\n\n---\n# Context from connected apps\n\n" + "\n\n".join(blocks) + req_section + "\n"

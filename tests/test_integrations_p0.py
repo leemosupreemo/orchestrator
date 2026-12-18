@@ -243,3 +243,65 @@ def test_figma_list_frames_and_describe_typography_padding(monkeypatch) -> None:
     joined = "\n".join(lines)
     assert "layout=vertical gap=12 pad=16" in joined
     assert "font=Mona Sans 24px/600" in joined
+
+
+def test_jira_lookup_extracts_smart_links_hyperlinks_and_ac_boundaries(monkeypatch) -> None:
+    issue = {
+        "key": "PROJ-200",
+        "fields": {
+            "summary": "Checkout redesign",
+            "status": {"name": "To Do"},
+            "issuetype": {"name": "Story"},
+            "priority": {"name": "Medium"},
+            "description": {
+                "type": "doc",
+                "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "**Acceptance Criteria:**"}]},
+                    {"type": "bulletList", "content": [
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Display order total"}]}]},
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Show promo input"}]}]},
+                    ]},
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Notes:"}]},
+                    {"type": "bulletList", "content": [
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Legacy API stays unchanged"}]}]},
+                    ]},
+                    {"type": "inlineCard", "attrs": {"url": "https://www.figma.com/design/SmartKey111/Checkout?node-id=1-2"}},
+                    {"type": "paragraph", "content": [
+                        {"type": "text", "text": "Mobile spec", "marks": [{"type": "link", "attrs": {"href": "https://www.figma.com/design/LinkKey222/Mobile?node-id=3-4"}}]},
+                    ]},
+                ],
+            },
+            "comment": {"comments": []},
+        },
+    }
+    monkeypatch.setattr(integrations, "http_json", lambda url, headers=None, secrets=None: issue)
+    ctx = integrations.Jira({"site": "acme.atlassian.net", "email": "a@acme.com", "token": "tok"}).lookup("PROJ-200")
+    assert ctx.meta["acceptance_criteria"] == ["Display order total", "Show promo input"]
+    canons = {d["canonical_ref"] for d in ctx.meta["linked_designs"]}
+    assert "SmartKey111#1:2" in canons
+    assert "LinkKey222#3:4" in canons
+    spec = integrations.spec_block([ctx])
+    assert "### Required Verification Criteria" in spec
+    assert "Display order total" in spec
+
+
+def test_acceptance_maps_external_requirements_and_design_fidelity() -> None:
+    from orchestrator import acceptance
+    job = {
+        "external_links": [{"provider": "figma", "ref": "https://www.figma.com/design/Key1/App?node-id=1-2"}],
+        "external_requirements": [{"id": "PROJ-200:AC-1", "source": "jira", "ref": "PROJ-200", "text": "Display order total"}],
+        "design_direction": "custom",
+    }
+    crit = acceptance.criteria(job)
+    by_id = {c["id"]: c for c in crit}
+    assert by_id["PROJ-200:AC-1"]["text"] == "Display order total"
+    assert by_id["PROJ-200:AC-1"]["person"] is True
+    assert "AC-FIGMA-FIDELITY" in by_id
+    assert "closely" in by_id["AC-FIGMA-FIDELITY"]["text"]
+
+
+def test_app_js_figma_oauth_recovery_and_provider_param() -> None:
+    app_js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "figmaPkce?.returnTo === \"new\"" in app_js
+    assert 'query?.get("connect") || query?.get("provider")' in app_js
+    assert "data-rec-connect-ref=" in app_js

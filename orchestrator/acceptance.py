@@ -119,6 +119,16 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
     for item in spec.get("functional_requirements") or []:
         if isinstance(item, dict) and item.get("source") == "user_experience_feedback":
             add(item.get("text"), True, item.get("id"))
+    for item in job.get("external_requirements") or []:
+        if isinstance(item, dict):
+            add(item.get("text"), True, item.get("id"))
+        elif isinstance(item, str):
+            add(item, True)
+    has_figma = any(isinstance(l, dict) and l.get("provider") == "figma" for l in (job.get("external_links") or []))
+    if has_figma and job.get("design_direction") == "custom":
+        add("Match the attached Figma design's layout, spacing, typography, and colors closely", True, "AC-FIGMA-FIDELITY")
+    elif has_figma and job.get("design_direction") == "match":
+        add("Adapt the attached Figma design to the project's existing design system while preserving layout structure", True, "AC-FIGMA-FIDELITY")
     plan = job.get("plan") if isinstance(job.get("plan"), dict) else {}
     for item in plan.get("acceptance_criteria") or []:
         if isinstance(item, dict):

@@ -6867,9 +6867,16 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
         summary, spec = new_job_form.compose(job_type, fields)
     except new_job_form.FormError as exc:
         raise UIError(str(exc))
-    block, linked = context_for_new_job(root, _clean_links(params.get("links")))
+    ext_reqs: list[dict[str, str]] = []
+    block, linked = context_for_new_job(root, _clean_links(params.get("links")), requirements_out=ext_reqs)
     params["_linked"] = linked  # picked up by _start_run to record the links on the created job
     spec += block
+    design_dir = _choice(params, "design_direction", {"match", "custom"})
+    has_figma = any(isinstance(l, dict) and l.get("provider") == "figma" for l in linked)
+    if design_dir == "custom":
+        spec += "\n\n## Design Fidelity\nMatch the attached design closely: preserve the Figma layout, spacing, typography, and colors rather than adapting to existing styles.\n"
+    elif design_dir == "match" and has_figma:
+        spec += "\n\n## Design Fidelity\nAdapt the attached design to the project's existing design system, tokens, and component patterns while preserving layout structure.\n"
     if workflow:
         spec += workflows.request_block(workflow)
     # The reading and answers go in the spec, and to new_job.py so the answers count as already-asked questions and the
@@ -6976,9 +6983,12 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     if deliverable := _choice(params, "deliverable", {"auto", "plan_only", "prototype", "production"}):
         if deliverable != "auto":
             fields["deliverable"] = deliverable
-    if design_dir := _choice(params, "design_direction", {"match", "custom"}):
-        if design_dir != "match":
-            fields["design_direction"] = design_dir
+    if design_dir == "custom":
+        fields["design_direction"] = "custom"
+    elif design_dir == "match" and has_figma:
+        fields["design_direction"] = "match"
+    if ext_reqs:
+        fields["external_requirements"] = ext_reqs
     if raw_branch := str(params.get("branch") or "").strip():
         if re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", raw_branch) and ".." not in raw_branch:
             fields["base_branch"] = raw_branch
@@ -8673,7 +8683,7 @@ def _save_image(root: Path, subdir: Path, ctx: "integrations.Context") -> str | 
         return str(target)
 
 
-def context_for_new_job(root: Path, links: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+def context_for_new_job(root: Path, links: list[dict[str, str]], *, requirements_out: list[dict[str, str]] | None = None) -> tuple[str, list[dict[str, str]]]:
     """Markdown to append to a new job's spec, plus the items to record on the job afterwards."""
     if not links:
         return "", []
@@ -8687,6 +8697,14 @@ def context_for_new_job(root: Path, links: list[dict[str, str]]) -> tuple[str, l
         rel = _save_image(root, runtime_dir(root) / "ui" / "context" / stamp, ctx)
         if rel:
             extra.append(f"Reference image for {ctx.item.title}: `{rel}`")
+        if requirements_out is not None:
+            for idx, text in enumerate(((ctx.meta or {}).get("acceptance_criteria") or []), 1):
+                requirements_out.append({
+                    "id": f"{ctx.item.ref}:AC-{idx}",
+                    "source": ctx.item.provider,
+                    "ref": ctx.item.ref,
+                    "text": text,
+                })
     return integrations.spec_block(contexts) + ("\n" + "\n".join(extra) + "\n" if extra else ""), [c.item.as_dict() for c in contexts]
 
 
