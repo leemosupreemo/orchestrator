@@ -3792,7 +3792,7 @@ class WorktreeBranchTests(unittest.TestCase):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertIn('const isLast = last === b;', js)
         self.assertIn(' (Last used)', js)
-        self.assertIn('class="kind-pill kind-latest"', js)
+        self.assertNotIn('kind-latest', js)
         restore = js[js.index("async function restoreLastBranch"):][:2500]
         for guard in ("p.dirty_files", "p.elsewhere", "r.running", "(p.branches || []).includes(last)", "RESTORED_BRANCH.has(p.root)"):
             self.assertIn(guard, restore)

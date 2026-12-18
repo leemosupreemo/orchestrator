@@ -333,6 +333,18 @@ async function api(path, { method = "GET", body, signal } = {}) {
       skipped.status = 409;
       throw skipped;
     }
+    if (res.status === 409 && data.code === "workspace_unavailable") {
+      const retry = await formDialog("Branch unavailable", `<p>The selected workspace is no longer accessible.</p>
+        <p class="muted">No changes were made.</p>`, "Retry", "Choose another branch");
+      if (retry) return api(path, { method, body, signal });
+      setWorkspaceRoot(state.project?.root, "");
+      await refreshState().catch(() => {});
+      await route().catch(() => {});
+      const aborted = new Error(data.error || "Branch unavailable");
+      aborted.name = "AbortError";
+      aborted.status = 409;
+      throw aborted;
+    }
     const err = new Error(data.error || `${res.status} ${res.statusText}`);
     err.status = res.status;
     err.data = data;
@@ -5288,8 +5300,7 @@ function statusLine(p, hasPreview = false) {
     p.machine_count === 0 ? `<a class="warn-link" href="#/config/fleet">No machine set up: jobs can't run yet</a>`
       : p.machine_count && p.model_count === 0 ? `<a class="warn-link" href="#/config/models">No model selected: jobs can't run yet</a>` : "",
   ].filter(Boolean);
-  const latestPill = p.branch && p.last_branch === p.branch ? `<span class="kind-pill kind-latest" title="The branch you last used">latest</span>` : "";
-  return `<div class="status-line status-stack home-status-line"><div class="status-main-row"><span class="status-branch"><span class="label">Branch</span>${branchPicker}${latestPill}</span>
+  return `<div class="status-line status-stack home-status-line"><div class="status-main-row"><span class="status-branch"><span class="label">Branch</span>${branchPicker}</span>
     <div class="row gap-8 align-center">${hasPreview ? `<a class="btn" href="#/preview">Preview</a>` : ""}<button type="button" class="ask-ai-btn" data-ask-ai aria-label="Ask AI about this project" title="Ask AI about this project"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></button></div></div>
     ${stats.length ? `<span class="status-stats">${stats.join(`<span class="sep">·</span>`)}</span>` : ""}</div>`;
 }
@@ -5330,7 +5341,7 @@ document.addEventListener("visibilitychange", () => {
 });
 async function restoreLastBranch() {
   const p = state.project;
-  if (!p?.root || RESTORED_BRANCH.has(p.root)) return;
+  if (!p?.root || RESTORED_BRANCH.has(p.root) || getWorkspaceRoot(p.root)) return;
   RESTORED_BRANCH.add(p.root);
   const last = p.last_branch;
   if (!last || last === p.branch || !(p.branches || []).includes(last) || p.elsewhere?.[last]) return;
@@ -5348,9 +5359,9 @@ async function switchBranch(branch) {
   const folder = ws?.path || state.project?.elsewhere?.[branch];
   if (folder) {
     if (ws && ws.accessible === false) {
-      const retry = await formDialog("Workspace unavailable", `<p>The workspace for <code class="mono">${esc(branch)}</code> isn’t accessible right now.</p>
-        <p class="muted">Check that the folder still exists on this computer or choose another branch.</p>
-        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry");
+      const retry = await formDialog("Branch unavailable", `<p>The selected workspace for <code class="mono">${esc(branch)}</code> is no longer accessible.</p>
+        <p class="muted">No changes were made.</p>
+        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry", "Choose another branch");
       if (retry) {
         await refreshState();
         return switchBranch(branch);

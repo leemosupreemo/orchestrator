@@ -229,7 +229,7 @@ class WorkspaceBranchSwitchingTests(unittest.TestCase):
         fn = app[app.index("async function switchBranch("):app.index("document.addEventListener(\"change\"", app.index("async function switchBranch("))]
         self.assertIn('api("workspace/open"', fn)
         self.assertIn("Job in progress", fn)
-        self.assertIn("Workspace unavailable", fn)
+        self.assertIn("Branch unavailable", fn)
         self.assertIn('"Retry"', fn)
         self.assertNotIn("is open in another folder", fn)
 
@@ -361,3 +361,95 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.assertEqual(self.server.root.resolve(), self.root.resolve())
         _, st = self._req("state")
         self.assertEqual(st["project"]["branch"], "main")
+
+    def test_push_and_tracking_target_selected_workspace_branch(self):
+        remote = Path(self.tmp.name) / "origin.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+        subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "push", "-u", "origin", "main"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "push", "-u", "origin", "feature/wt"], cwd=self.wt, check=True, capture_output=True)
+        # Add a commit on feature/wt only
+        (self.wt / "wt-only.txt").write_text("wt commit\n")
+        subprocess.run(["git", "add", "wt-only.txt"], cwd=self.wt, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "wt commit"], cwd=self.wt, check=True, capture_output=True)
+
+        # Change tracking branch on feature/wt via POST /api/git/tracking
+        s_trk, res_trk = self._req("git/tracking", method="POST", body={"upstream": "origin/feature/wt"}, workspace=self.wt)
+        self.assertEqual(s_trk, 200)
+        self.assertTrue(res_trk["ok"])
+        wt_upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=self.wt, capture_output=True, text=True).stdout.strip()
+        main_upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(wt_upstream, "origin/feature/wt")
+        self.assertEqual(main_upstream, "origin/main")
+
+        # Push from selected workspace pushes feature/wt, not main
+        s_push, res_push = self._req("runs", method="POST", body={"action": "git_push"}, workspace=self.wt)
+        self.assertEqual(s_push, 201)
+        run_id = (res_push.get("run") or res_push)["id"]
+        sess = self.server.sessions.get(run_id)
+        for _ in range(50):
+            if not sess.running:
+                break
+            import time
+            time.sleep(0.05)
+        self.assertEqual(Path(sess.cwd).resolve(), self.wt.resolve())
+        self.assertEqual(sess.exit_code, 0)
+        wt_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.wt, capture_output=True, text=True).stdout.strip()
+        remote_wt_head = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/feature/wt"], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(remote_wt_head, wt_head)
+
+    def test_builds_tests_and_new_jobs_respect_selected_workspace(self):
+        from unittest import mock
+        with mock.patch.object(self.server.sessions, "start", wraps=self.server.sessions.start) as start_spy:
+            for action_name, params in [
+                ("build", {}),
+                ("test", {}),
+                ("new_job", {"type": "bug", "summary": "Fix crash in worktree"}),
+            ]:
+                s, _ = self._req("runs", method="POST", body={"action": action_name, "params": params}, workspace=self.wt)
+                self.assertEqual(s, 201, f"{action_name} failed")
+                args, _kwargs = start_spy.call_args
+                # args: (key, title, argv, cwd, env, log_dir)
+                self.assertEqual(Path(args[3]).resolve(), self.wt.resolve(), f"{action_name} cwd was not wt")
+                self.assertEqual(Path(args[4]["ORCHESTRATOR_PROJECT_ROOT"]).resolve(), self.wt.resolve())
+                self.assertEqual(Path(args[4]["ORCHESTRATOR_RUNTIME_DIR"]).resolve(), (self.root / ".orchestrator").resolve())
+
+    def test_invalid_or_deleted_workspace_never_redirects_writes(self):
+        missing = Path(self.tmp.name) / "deleted-wt"
+        for method, path, body in [
+            ("POST", "git/tracking", {"upstream": "origin/main"}),
+            ("POST", "runs", {"action": "git_push"}),
+            ("POST", "runs", {"action": "build"}),
+            ("POST", "runs", {"action": "git_checkout", "params": {"branch": "main"}}),
+        ]:
+            status, err = self._req(path, method=method, body=body, workspace=missing)
+            self.assertEqual(status, 409, f"{path} did not reject missing workspace")
+            self.assertEqual(err.get("code"), "workspace_unavailable")
+        self.assertEqual(self.server.root.resolve(), self.root.resolve())
+
+    def test_authoritative_job_records_detect_ownership_and_branch_switch_preserves_jobs(self):
+        job_path = self.root / ".orchestrator" / "jobs" / "20261201-job-1.json"
+        job_path.write_text(json.dumps({
+            "id": "20261201-job-1",
+            "title": "Authoritative WT Job",
+            "status": "running",
+            "active_run": "run-abc",
+            "worktree": str(self.wt),
+        }))
+        _, st = self._req("state")
+        ws_info = st["project"]["workspaces"]["feature/wt"]
+        self.assertIsNotNone(ws_info["active_job"])
+        self.assertEqual(ws_info["active_job"]["id"], "20261201-job-1")
+        self.assertEqual(ws_info["active_job"]["title"], "Authoritative WT Job")
+
+        # Switching branches preserves existing job assignments
+        s_open, _ = self._req("workspace/open", method="POST", body={"branch": "feature/wt"})
+        self.assertEqual(s_open, 200)
+        saved_job = json.loads(job_path.read_text())
+        self.assertEqual(Path(saved_job["worktree"]).resolve(), self.wt.resolve())
+        self.assertEqual(saved_job["id"], "20261201-job-1")
+
+        # Conflicting checkout on that job-owned workspace is blocked
+        s_run, err = self._req("runs", method="POST", body={"action": "git_checkout", "params": {"branch": "main"}}, workspace=self.wt)
+        self.assertEqual(s_run, 409)
+        self.assertIn("Authoritative WT Job", err["error"])

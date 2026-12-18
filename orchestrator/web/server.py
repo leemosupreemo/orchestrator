@@ -5402,12 +5402,12 @@ def git_tracking(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
-def git_fetch(root: Path) -> dict[str, Any]:
+def git_fetch(root: Path, *, project_root: Path | None = None) -> dict[str, Any]:
     if not git(root, "remote"):
         raise UIError("Connect a remote before fetching updates.")
     git_checked(root, "fetch", "--all", "--prune", timeout=30)
     fetched = time.time()
-    write_json_file(runtime_dir(root) / "state" / "git-fetch.json", {"at": fetched})
+    write_json_file(runtime_dir(project_root or root) / "state" / "git-fetch.json", {"at": fetched})
     return {"ok": True, "last_fetch": fetched, "detail": "Remote branches updated. Your working files are unchanged."}
 
 
@@ -7632,39 +7632,51 @@ def branches_elsewhere(root: Path) -> dict[str, str]:
     return out
 
 
-def workspaces_elsewhere(root: Path, sessions: Any = None, project_root: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Workspace availability, active job ownership, and machine info for branches checked out in other worktrees."""
-    out: dict[str, dict[str, Any]] = {}
-    machine = product_sync.computer_name()
-    running_by_cwd: dict[Path, dict[str, str]] = {}
+def _active_job_workspaces(project_root: Path, sessions: Any = None) -> dict[Path, dict[str, str]]:
+    """Resolve active job ownership by workspace path from sessions and authoritative job records."""
+    by_path: dict[Path, dict[str, str]] = {}
     if sessions is not None:
         try:
             with sessions._lock:
                 active_sessions = list(sessions._sessions.values())
             for sess in active_sessions:
                 if getattr(sess, "running", False) and getattr(sess, "job_id", None) and getattr(sess, "cwd", None):
-                    running_by_cwd[safe_resolve(Path(sess.cwd))] = {
+                    by_path[safe_resolve(Path(sess.cwd))] = {
                         "id": str(sess.job_id),
                         "title": str(getattr(sess, "job_title", "") or sess.job_id),
                     }
         except Exception:
             pass
-    try:
-        for job in list_jobs(project_root or root):
+    directory = jobs_dir(project_root)
+    if directory.is_dir():
+        for path in directory.glob("*.json"):
+            if re.search(r"_task_\d+$", path.stem):
+                continue
+            job = read_json_file(path)
+            if not job:
+                continue
             wt = job.get("worktree")
             if not wt:
                 continue
-            is_active = (job.get("status") in ("running", "working")
-                         or bool(job.get("active_run"))
-                         or bool(controller_lease.blocking_holder(job))
-                         or worker_alive(job) is True)
+            is_active = (
+                job.get("status") in ("running", "working")
+                or bool(job.get("active_run"))
+                or bool(controller_lease.blocking_holder(job))
+                or worker_alive(job) is True
+            )
             if is_active:
-                running_by_cwd.setdefault(safe_resolve(Path(wt)), {
-                    "id": str(job.get("id") or ""),
-                    "title": str(job.get("title") or job.get("id") or ""),
+                by_path.setdefault(safe_resolve(Path(wt)), {
+                    "id": str(job.get("id") or path.stem),
+                    "title": str(job.get("title") or job.get("id") or path.stem),
                 })
-    except Exception:
-        pass
+    return by_path
+
+
+def workspaces_elsewhere(root: Path, sessions: Any = None, project_root: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Workspace availability, active job ownership, and machine info for branches checked out in other worktrees."""
+    out: dict[str, dict[str, Any]] = {}
+    machine = product_sync.computer_name()
+    running_by_cwd = _active_job_workspaces(project_root or root, sessions)
     for branch, raw_path in branches_elsewhere(root).items():
         ws_path = Path(raw_path)
         resolved = safe_resolve(ws_path)
@@ -7785,7 +7797,7 @@ def branch_choices(root: Path) -> dict[str, Any]:
     return {"branches": branches[:200], "download_branches": downloads[:200], "recent_branch": recent_branch}
 
 
-def build_git_checkout(params: dict[str, Any], root: Path) -> list[str]:
+def build_git_checkout(params: dict[str, Any], root: Path, *, remember: bool = True) -> list[str]:
     branch = _text(params, "branch", required=True, limit=250)
     if branch.startswith("remote:"):
         ref = branch.removeprefix("remote:")
@@ -7796,7 +7808,8 @@ def build_git_checkout(params: dict[str, Any], root: Path) -> list[str]:
         check = subprocess.run(["git", "check-ref-format", "--branch", name], cwd=root, capture_output=True, text=True)
         if check.returncode or name.startswith("-"):
             raise UIError("That isn't a valid branch name")
-        remember_branch(root, name)
+        if remember:
+            remember_branch(root, name)
         # Refs are allowlisted above and passed as positional arguments, never inserted into shell code.
         return ["sh", "-c", 'git fetch -- "$1" "$2:$3" && git checkout --track -b "$4" "$3"', "sh",
                 choice["remote"], f"refs/heads/{name}", f"refs/remotes/{ref}", name]
@@ -7806,25 +7819,27 @@ def build_git_checkout(params: dict[str, Any], root: Path) -> list[str]:
     if elsewhere:
         raise UIError(f"{branch} is checked out in another folder ({elsewhere}), and git keeps a branch in one place at a time. "
                       "Work on it in that folder, or choose another branch.")
-    remember_branch(root, branch)
+    if remember:
+        remember_branch(root, branch)
     return ["git", "checkout", branch]
 
 
-def build_stash_checkout(params: dict[str, Any], root: Path) -> list[str]:
+def build_stash_checkout(params: dict[str, Any], root: Path, *, remember: bool = True) -> list[str]:
     """Set uncommitted tracked changes aside (git stash), then switch. Branch and message
     are passed as arguments, never spliced into the shell string."""
-    checkout = build_git_checkout(params, root)
+    checkout = build_git_checkout(params, root, remember=remember)
     branch = checkout[-1]
     message = f"orchestrator: before switching to {branch}"
     return ["sh", "-c", 'git stash push -m "$1" && shift && "$@"', "sh", message, *checkout]
 
 
-def build_git_new_branch(params: dict[str, Any], root: Path) -> list[str]:
+def build_git_new_branch(params: dict[str, Any], root: Path, *, remember: bool = True) -> list[str]:
     name = _text(params, "name", required=True, limit=250)
     check = subprocess.run(["git", "check-ref-format", "--branch", name], cwd=root, capture_output=True, text=True)
     if check.returncode != 0 or name.startswith("-"):
         raise UIError("That isn't a valid branch name")
-    remember_branch(root, name)
+    if remember:
+        remember_branch(root, name)
     return ["git", "checkout", "-b", name]
 
 
@@ -9360,6 +9375,22 @@ SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review
 LOOKING_ACTIONS = frozenset({"check_resource"})
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).
 FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull"})
+# Actions that execute against the currently selected workspace rather than the main project checkout.
+WORKSPACE_ACTIONS = frozenset({
+    *FOLDER_GIT_ACTIONS,
+    "git_push",
+    "build",
+    "test",
+    "test_suite",
+    "test_command",
+    "test_probe",
+    "test_plan",
+    "coverage",
+    "new_job",
+    "dev_preview",
+    "web_preview",
+    "visual_check",
+})
 
 ACTIONS: dict[str, Action] = {
     "console": Action("Interactive console", lambda p, r: orchestrator_argv("console")),
@@ -13525,16 +13556,18 @@ class UIHandler(BaseHTTPRequestHandler):
             self._audit("settings_changed", part="git-connection")
         elif method == "POST" and parts == ["git", "tracking"]:
             self._require_owner("change Git tracking settings")
-            self._json(git_tracking(root, self._body()))
+            ws_root = self._workspace_root(root, strict=True)
+            self._json(git_tracking(ws_root, self._body()))
             self._audit("settings_changed", part="git-tracking")
         elif method == "POST" and parts == ["git", "fetch"]:
             self._body()
-            self._json(git_fetch(root))
+            ws_root = self._workspace_root(root, strict=True)
+            self._json(git_fetch(ws_root, project_root=root))
         elif method == "GET" and parts == ["git", "diff"]:
-            ws_root = self._workspace_root(root)
+            ws_root = self._workspace_root(root, strict=True)
             self._json(git_file_diff(ws_root, (query.get("path") or [""])[0], (query.get("kind") or [""])[0]))
         elif method == "GET" and parts == ["git"]:
-            ws_root = self._workspace_root(root)
+            ws_root = self._workspace_root(root, strict=True)
             state = git_state(ws_root, project_root=root, sessions=self.server.sessions)
             state["health"]["checking_task"] = start_repository_check(self.server, root, state)
             self._json(state)
@@ -13861,49 +13894,37 @@ class UIHandler(BaseHTTPRequestHandler):
         remember_project(candidate, active=True, source_type=s_type, source_label=s_label, github_repo=g_repo)
         self._json({"project": project_state(candidate)})
 
-    def _workspace_root(self, project_root: Path) -> Path:
+    def _workspace_root(self, project_root: Path, *, strict: bool = False) -> Path:
         raw = (self.headers.get("X-Orchestrator-Workspace") or "").strip()
         if not raw:
             return project_root
         try:
             candidate = safe_resolve(Path(raw).expanduser())
         except Exception:
+            if strict:
+                raise UIError("The selected workspace is no longer accessible. No changes were made.",
+                              HTTPStatus.CONFLICT, {"code": "workspace_unavailable", "workspace": raw})
             return project_root
         if candidate == safe_resolve(project_root):
             return project_root
         if not candidate.is_dir() or not is_path_accessible(candidate):
+            if strict:
+                raise UIError("The selected workspace is no longer accessible. No changes were made.",
+                              HTTPStatus.CONFLICT, {"code": "workspace_unavailable", "workspace": raw})
             return project_root
         root_common = _git_common_dir(project_root)
         target_common = _git_common_dir(candidate)
         if root_common is None or target_common is None or root_common != target_common:
+            if strict:
+                raise UIError("The selected workspace is no longer accessible. No changes were made.",
+                              HTTPStatus.CONFLICT, {"code": "workspace_unavailable", "workspace": raw})
             return project_root
         return candidate
 
     def _active_workspace_holder(self, project_root: Path, ws_root: Path) -> dict[str, Any] | None:
         if holder := folder_lock.holder(ws_root):
             return holder
-        ws_resolved = safe_resolve(ws_root)
-        try:
-            with self.server.sessions._lock:
-                active_sessions = list(self.server.sessions._sessions.values())
-            for sess in active_sessions:
-                if getattr(sess, "running", False) and getattr(sess, "job_id", None) and getattr(sess, "cwd", None):
-                    if safe_resolve(Path(sess.cwd)) == ws_resolved:
-                        return {"job": str(sess.job_id), "title": str(getattr(sess, "job_title", "") or sess.job_id)}
-        except Exception:
-            pass
-        try:
-            for job in list_jobs(project_root):
-                wt = job.get("worktree")
-                if wt and safe_resolve(Path(wt)) == ws_resolved:
-                    if (job.get("status") in ("running", "working")
-                            or bool(job.get("active_run"))
-                            or bool(controller_lease.blocking_holder(job))
-                            or worker_alive(job) is True):
-                        return {"job": str(job.get("id") or ""), "title": str(job.get("title") or job.get("id") or "")}
-        except Exception:
-            pass
-        return None
+        return _active_job_workspaces(project_root, self.server.sessions).get(safe_resolve(ws_root))
 
     def _open_workspace(self, body: dict[str, Any], root: Path | None = None) -> None:
         project_root = root or self.server.root
@@ -14125,21 +14146,25 @@ class UIHandler(BaseHTTPRequestHandler):
             if matches := job_overlap.similar_jobs(job_overlap.description_of(params), list_jobs(root)):
                 raise UIError(f"This looks like “{matches[0]['title']}”, which is still open.", HTTPStatus.CONFLICT,
                               {"duplicates": matches})
-        ws_root = self._workspace_root(root)
-        action_root = ws_root if key in FOLDER_GIT_ACTIONS else root
+        is_workspace_action = key in WORKSPACE_ACTIONS
+        ws_root = self._workspace_root(root, strict=is_workspace_action) if is_workspace_action else root
+        action_root = ws_root if is_workspace_action else root
         if key in FOLDER_GIT_ACTIONS and (busy := self._active_workspace_holder(root, ws_root)):
             # A job is building in this folder on its own branch: switching or pulling here would pull it out from under it.
             raise UIError(f"“{busy.get('title') or 'A job'}” is working in this workspace on its branch. "
                           "Switch branches or pull once it finishes.", HTTPStatus.CONFLICT)
         recovery_of = str(params.pop("recovery_of", "") or "").strip()[:120]  # bookkeeping: not part of what the action is asked to do
         request = dict(params) if key == "new_job" else None  # as asked, before building the run adds its own keys
-        is_branch_switch = key in ("git_checkout", "stash_checkout", "git_new_branch")
-        prev_settings = read_settings(action_root) if is_branch_switch else None
-        argv = action.build(params, action_root)
-        if is_branch_switch and prev_settings is not None:
-            # Record last_branch only after git checkout succeeds (in PtySession._after_exit).
-            if prev_settings.get("last_branch") != read_settings(action_root).get("last_branch"):
-                write_settings(action_root, prev_settings)
+        if key == "git_checkout":
+            argv = build_git_checkout(params, action_root, remember=False)
+        elif key == "stash_checkout":
+            argv = build_stash_checkout(params, action_root, remember=False)
+        elif key == "git_new_branch":
+            argv = build_git_new_branch(params, action_root, remember=False)
+        elif key == "new_job":
+            argv = action.build(params, root)
+        else:
+            argv = action.build(params, action_root)
         title = action.title
         job_title = ""
         job_id = str(params.get("job") or "") or None
@@ -14173,6 +14198,10 @@ class UIHandler(BaseHTTPRequestHandler):
         elif key == "new_job" and str(params.get("type") or "") == "coverage":
             title = "Coverage expanding"
         env = self.server.child_env(terminal=key in TERMINAL_ACTIONS)
+        if action_root != root:
+            env["ORCHESTRATOR_PROJECT_ROOT"] = str(action_root)
+            env["ORCHESTRATOR_RUNTIME_DIR"] = str(runtime_dir(root))
+            env["ORCHESTRATOR_CONFIG"] = str(runtime_dir(root) / "project.json")
         if action.env:
             env.update(action.env(params))
         with self.server._repository_lock:
