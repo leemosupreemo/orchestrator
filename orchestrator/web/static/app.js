@@ -3442,10 +3442,12 @@ function showPreConnectionCreateScreen() {
     </select>
     <input type="text" name="project_name" maxlength="80" autocomplete="off" value="${esc(draft?.intent?.targetProjectName || "")}" placeholder="Project name (optional)"${targetMode === "import" ? " hidden" : ""}>
   </div>`;
-  view.innerHTML = (typeof CreateComposer !== "undefined" ? CreateComposer : null).renderHeroShell({
+  const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
+  const preExamplesFor = (mode) => (mode === "import" ? cc?.JOB_EXAMPLES : cc?.PROJECT_EXAMPLES);
+  view.innerHTML = cc.renderHeroShell({
     heroHeading,
     summary: draft?.v?.summary || "",
-    placeholder: "Build an app that helps people plan their day",
+    placeholder: preExamplesFor(targetMode)?.[0] || "Build an app that helps people plan their meals for the week",
     yolo: Boolean(draft?.yolo),
     free: Boolean(draft?.free),
     canAddContext: false,
@@ -3465,9 +3467,15 @@ function showPreConnectionCreateScreen() {
   };
   box?.addEventListener("input", syncBoxHeight);
   syncBoxHeight();
-  (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.startTypewriterPlaceholder?.(box);
+  let stopPlaceholder = cc?.startTypewriterPlaceholder?.(box, { examples: preExamplesFor(targetMode) });
+  let lastTargetMode = targetMode;
   const saveLocal = () => {
     const mode = form?.elements.target_mode?.value || "create";
+    if (mode !== lastTargetMode) {
+      lastTargetMode = mode;
+      if (typeof stopPlaceholder === "function") stopPlaceholder();
+      stopPlaceholder = cc?.startTypewriterPlaceholder?.(box, { examples: preExamplesFor(mode) });
+    }
     const summary = String(box?.value || "");
     const name = String(form?.elements.project_name?.value || "").trim();
     if (form?.elements.project_name) form.elements.project_name.hidden = mode === "import";
@@ -10698,19 +10706,16 @@ pages.new = async (_, query) => {
   const capNames = Object.fromEntries(CAPS.filter(([, name]) => name).map(([id, name]) => [id, name]));  // what "Add context" can add
   // The request box's prompt for each shortcut.
   const PROMPTS = {
-    freestyle: "Build an app that helps people plan their day",
-    feature: "e.g. Let either player ask for a rematch",
-    bug: "e.g. Rejoining a lobby after backgrounding shows an empty seat",
-    design: "e.g. A profile screen with stats, recent matches and an edit button",
-    coverage: "e.g. Add tests for joining, leaving and reconnecting to a lobby",
-    quick: "e.g. Rename Foo to Bar everywhere and update the docs",
+    freestyle: "Add a way for users to save and share their favorites",
+    feature: "Let users save their progress and resume later…",
+    bug: "The app crashes when users upload a photo…",
+    design: "Redesign the profile screen to make it easier to navigate…",
+    coverage: "Add tests for sign-in and account recovery…",
+    quick: "Rename Settings to Preferences…",
   };
-  const examples = [
-    PROMPTS.freestyle,
-    "Make a game where friends solve puzzles together",
-    "Add a feature to save and share favorite items",
-    "Fix a problem with signing in",
-  ];
+  const examples = (typeof CreateComposer !== "undefined" && Array.isArray(CreateComposer.JOB_EXAMPLES))
+    ? CreateComposer.JOB_EXAMPLES
+    : [PROMPTS.freestyle];
   const shown = () => njShownCaps(st.type, st.added);
 
   const mine = () => st.attachments; // one list for the request, whatever the shortcut
@@ -15231,7 +15236,7 @@ pages.product = async (_, query) => {
             const row = document.createElement("div");
             row.className = "prd-feature-row";
             row.innerHTML = `<span class="prd-feature-bullet" aria-hidden="true">&bull;</span>
-              <input type="text" class="prd-feature-input" value="${esc(val)}" placeholder="Describe a feature…" aria-label="Feature item">
+              <input type="text" class="prd-feature-input" value="${esc(val)}" placeholder="Users can save items to a personal favorites list…" aria-label="Feature item">
               <button type="button" class="btn ghost prd-feature-del" title="Remove feature" aria-label="Remove feature">&times;</button>`;
             const input = row.querySelector(".prd-feature-input");
             const delBtn = row.querySelector(".prd-feature-del");
@@ -19781,8 +19786,10 @@ document.addEventListener("click", (e) => {
 const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];
 
 function npStepper(active) {
-  const idx = active === "ready" ? NP_STEPS.length : NP_STEPS.findIndex(([k]) => k === active);
-  const stepText = active === "ready" ? "Project ready" : `Step ${Math.max(1, idx + 1)} of ${NP_STEPS.length}`;
+  const isReady = active === "ready";
+  const isFinishGithub = active === "finish-github";
+  const idx = isReady ? NP_STEPS.length : isFinishGithub ? 1 : NP_STEPS.findIndex(([k]) => k === active);
+  const stepText = isReady ? "Project ready" : isFinishGithub ? "Step 2 of 2 · Finish GitHub" : `Step ${Math.max(1, idx + 1)} of ${NP_STEPS.length}`;
   return `<span class="np-stepper">${NP_STEPS.map(([k, label], i) =>
     `<span class="np-step ${i === idx ? "on" : i < idx ? "done" : ""}"><span class="np-dot">${i < idx ? "✓" : i + 1}</span>${esc(label)}</span>`).join('<span class="np-line"></span>')}<span class="muted">· ${esc(stepText)}</span></span>`;
 }
@@ -19867,47 +19874,47 @@ pages["new-project"] = async (_, query) => {
 
   if (step === "describe") {
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
-    const projectQs = data.questions.filter((q) => q.section === "project");
-    const prdQs = data.questions.filter((q) => q.section !== "project");
+    const isDescField = (q) => q.key === "pitch" || q.key === "description";
+    const projectQs = data.questions.filter((q) => q.section === "project" && !isDescField(q));
+    const prdQs = data.questions.filter((q) => q.section !== "project" && !isDescField(q));
     const pitchVal = draft.answers.pitch || "";
     const advancedHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
       <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
       <details class="advanced" id="np-advanced"><summary>Project details <span class="muted">(optional)</span></summary>
         <div class="stack">
-          ${projectQs.filter((q) => q.key !== "pitch" && q.key !== "description").map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
+          ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
           <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
             ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}</fieldset>
         </div>
       </details>
-      <div class="row gap-8 align-center">
+      <div class="row align-center">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
+        <button class="btn primary" type="submit" id="np-continue"${String(pitchVal).trim() ? "" : " disabled"}>Continue</button>
       </div>`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe your app, game or idea…">${esc(pitchVal)}</textarea></label>`;
 
     return {
       title: "Start a new project",
-      breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
+      back: { href: "#/projects", label: "Projects" },
       sub: npStepper("describe"),
       html: `<div class="np-shell">${resume}${cc?.renderHeroShell
         ? cc.renderHeroShell({
             showHeading: false,
             showModeToggles: false,
-            submitStyle: "button",
-            submitLabel: "Continue",
+            showSubmit: false,
             compact: true,
             noValidate: true,
             summary: pitchVal,
-            placeholder: "Describe your app, game or idea…",
+            placeholder: cc?.PROJECT_EXAMPLES?.[0] || "Build an app that helps people plan their meals for the week",
             canAddContext: true,
             contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add references</button>`,
             requestFieldHtml: reqField,
             afterEntryHtml: advancedHtml,
             formId: "np-describe",
             requestBoxId: "np-pitch-box",
-            submitId: "np-continue",
           })
-        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${advancedHtml}<div class="row"><a class="btn ghost" href="#/projects">Cancel</a><span class="spacer"></span><button class="btn primary" type="submit" id="np-continue">Continue</button></div></form>`}</div>`,
+        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${advancedHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
         const box = $("#np-pitch-box"), go = $("#np-continue");
@@ -19919,6 +19926,7 @@ pages["new-project"] = async (_, query) => {
         };
         syncGo();
         box?.addEventListener("input", syncGo);
+        cc?.startTypewriterPlaceholder?.(box, { examples: cc?.PROJECT_EXAMPLES });
         $("#np-add-context")?.addEventListener("click", () => {
           const panel = $("#np-context-panel");
           if (panel) panel.hidden = false;
@@ -19926,7 +19934,6 @@ pages["new-project"] = async (_, query) => {
         });
         const form = $("#np-describe");
         if (form) form.noValidate = true;
-        go?.addEventListener("click", () => form?.requestSubmit());
         // "Not sure" and a platform contradict each other: picking one clears the other.
         form?.addEventListener("change", (e) => {
           if (e.target.name !== "platform" || !e.target.checked) return;
@@ -19938,7 +19945,7 @@ pages["new-project"] = async (_, query) => {
           const picked = answersFrom(e.target);
           if (!String(picked.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
           if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
-          if (!picked.platform) picked.platform = "Not sure";
+          if (!picked.platform) picked.platform = "Not sure: recommend for me";
           try { await npSave({ ...draft, answers: picked, step: "where" }); location.hash = "#/new-project?step=where"; route(); } catch (err) { toast(err.message, true); }
         });
         $("#np-discard")?.addEventListener("click", async () => {
@@ -19988,7 +19995,7 @@ pages["new-project"] = async (_, query) => {
     const ready = host === "local" || !!gh.user;
     return {
       title: "Start a new project",
-      breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
+      back: { href: "#/projects", label: "Projects" },
       sub: npStepper("where"),
       html: `<div class="np-shell">${resume}<form class="card card-b stack np-form" id="np-where">
         <label class="field"><span>Project name</span><input type="text" name="name" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="my-project"></label>
@@ -20049,6 +20056,8 @@ pages["new-project"] = async (_, query) => {
         $("#np-signin")?.addEventListener("click", async () => { await npSave(collect({ waiting_on_github: true, step: "where" })); signInToGitHub(); });
         form.addEventListener("submit", async (e) => {
           e.preventDefault();
+          const projName = (form.name?.value || "").trim();
+          if (!projName) { toast("Enter a project name.", true); form.name?.focus(); return; }
           const btn = form.querySelector('button[type="submit"]'); btn.disabled = true; btn.textContent = "Creating…";
           try {
             await npSave(collect({ step: "create", waiting_on_github: false }));
@@ -20068,9 +20077,9 @@ pages["new-project"] = async (_, query) => {
   const steps = result?.steps || [{ name: "Created the folder and product requirements", ok: true, detail: draft.created_root }, { name: "Create the GitHub repository", ok: false, detail: "Waiting on GitHub." }];
   const githubPending = !!draft.created_root || (result && !result.github_ok);
   return {
-    title: result?.name ? `${result.name} is ready` : (githubPending ? "Finish GitHub" : "Project ready"),
-    breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
-    sub: npStepper("ready"),
+    title: githubPending ? "Finish GitHub" : (result?.name ? `${result.name} is ready` : "Project ready"),
+    back: { href: "#/projects", label: "Projects" },
+    sub: npStepper(githubPending ? "finish-github" : "ready"),
     html: `<div class="np-shell">${resume}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
         <span class="muted">GitHub publishing isn't done yet. Finish it here, or continue locally.</span>${ghPanel()}

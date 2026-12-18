@@ -21,7 +21,7 @@ window.DesktopSetup = {
       ? (typeof CreateComposer !== "undefined" ? CreateComposer : null).renderHeroShell({
           heroHeading: "Ready to create?",
           summary: pendingDraft?.v?.summary || "",
-          placeholder: "Build an app that helps people plan their day",
+          placeholder: (typeof CreateComposer !== "undefined" ? CreateComposer.PROJECT_EXAMPLES?.[0] : "") || "Build an app that helps people plan their meals for the week",
           yolo: Boolean(pendingDraft?.yolo),
           free: Boolean(pendingDraft?.free),
           canAddContext: false,
@@ -174,7 +174,9 @@ window.DesktopSetup = {
           };
           box?.addEventListener("input", syncBoxHeight);
           syncBoxHeight();
-          (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.startTypewriterPlaceholder?.(box);
+          (typeof CreateComposer !== "undefined" ? CreateComposer : null)?.startTypewriterPlaceholder?.(box, {
+            examples: (typeof CreateComposer !== "undefined" ? CreateComposer.PROJECT_EXAMPLES : undefined),
+          });
           const saveLocal = () => {
             const summary = String(box?.value || "");
             const name = String(createForm.elements.project_name?.value || "").trim();

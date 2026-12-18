@@ -28,13 +28,15 @@ console.log(JSON.stringify({ withProj, noProj }));
 """
     out = json.loads(_run_node(script, str(STATIC / "html.js"), str(STATIC / "create-composer.js")))
     assert "New job" in out["withProj"]
-    assert "Work on DAoC Mobile" in out["withProj"]
     assert "New project" in out["withProj"]
+    assert "Work on DAoC Mobile" not in out["withProj"]
+    assert "Start something new" not in out["withProj"]
     assert "#/new" in out["withProj"]
     assert "#/new-project" in out["withProj"]
 
     assert "New project" in out["noProj"]
-    assert "Import existing code" in out["noProj"]
+    assert "Import existing code" not in out["noProj"]
+    assert "Start something new" not in out["noProj"]
     assert "New job" not in out["noProj"]
 
 

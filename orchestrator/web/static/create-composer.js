@@ -217,11 +217,12 @@
     heroHeading = "Ready to create?",
     showHeading = true,
     showModeToggles = true,
+    showSubmit = true,
     submitStyle = "arrow",
     compact = false,
     noValidate = false,
     summary = "",
-    placeholder = "Build an app that helps people plan their day",
+    placeholder = "Add a way for users to save and share their favorites",
     yolo = false,
     free = false,
     projectFreeOnly = false,
@@ -239,21 +240,6 @@
   } = {}) {
     const hasText = String(summary || "").trim().length > 0;
     const fieldHtml = requestFieldHtml || `<label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="2" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>`;
-    const togglesHtml = showModeToggles
-      ? `<div class="nj-mode-toggles" id="nj-mode-toggles">
-                <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
-                  <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
-                  <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
-                </label>
-                <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
-                  <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
-                  <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
-                </label>
-              </div>`
-      : "";
-    const submitHtml = submitStyle === "button"
-      ? `<button class="btn primary" type="button" id="${esc(submitId)}"${hasText ? "" : " disabled"}>${esc(submitLabel)}</button>`
-      : `<button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>`;
     return `<div class="nj-hero${compact ? " nj-hero-compact" : ""}">
       <form class="nj-hero-form stack" id="${esc(formId)}"${noValidate ? " novalidate" : ""}>
         <div id="nj-disk-warning" hidden></div>
@@ -267,8 +253,19 @@
           <div class="nj-entry-footer">
             ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : `<div></div>`}
             <div class="nj-entry-right row gap-8 align-center">
-              ${togglesHtml}
-              ${submitHtml}
+              ${showModeToggles ? `<div class="nj-mode-toggles" id="nj-mode-toggles">
+                <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
+                  <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
+                  <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+                </label>
+                <label class="nj-toggle nj-toggle-free${projectFreeOnly ? " is-locked" : ""}" title="${projectFreeOnly ? "Use free AI only: on for this whole project (Configuration › AI)" : "Use free AI only: only uses free models"}">
+                  <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
+                  <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
+                </label>
+              </div>` : ""}
+              ${!showSubmit ? "" : submitStyle === "button"
+                ? `<button class="btn primary" type="button" id="${esc(submitId)}"${hasText ? "" : " disabled"}>${esc(submitLabel)}</button>`
+                : `<button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>`}
             </div>
           </div>
         </div>
@@ -277,15 +274,29 @@
     </div>`;
   }
 
-  const DEFAULT_EXAMPLES = [
-    "Build an app that helps people plan their day",
-    "Make a game where friends solve puzzles together",
-    "Add a feature to save and share favorite items",
-    "Fix a problem with signing in",
+  const PROJECT_EXAMPLES = [
+    "Build an app that helps people plan their meals for the week",
+    "Create a multiplayer game where friends compete in puzzles",
+    "Build a marketplace for local businesses",
+    "Create a tool that automatically organizes documents",
+    "Design a website for a photography portfolio",
   ];
 
-  function startTypewriterPlaceholder(box, { examples = DEFAULT_EXAMPLES, shouldPause = () => false } = {}) {
-    if (!box || root.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+  const JOB_EXAMPLES = [
+    "Add a way for users to save and share their favorites",
+    "Fix the issue that occurs when users sign in",
+    "Simplify the navigation and improve the layout",
+    "Improve the app’s loading performance",
+    "Add tests for the user registration flow",
+  ];
+
+  function startTypewriterPlaceholder(box, { examples = JOB_EXAMPLES, shouldPause = () => false } = {}) {
+    if (!box) return;
+    const list = Array.isArray(examples) && examples.length ? examples : JOB_EXAMPLES;
+    if (root.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      box.placeholder = list[0];
+      return;
+    }
     let exampleIndex = 0;
     let timer = null;
     const showNext = () => {
@@ -303,14 +314,14 @@
           timer = setTimeout(showNext, 400);
           return;
         }
-        exampleIndex = (exampleIndex + 1) % examples.length;
-        box.placeholder = examples[exampleIndex];
+        exampleIndex = (exampleIndex + 1) % list.length;
+        box.placeholder = list[exampleIndex];
         box.classList.remove("nj-example-conceal");
         box.classList.add("nj-example-reveal");
         timer = setTimeout(showNext, 3600);
       }, 700);
     };
-    box.placeholder = examples[exampleIndex] || DEFAULT_EXAMPLES[0];
+    box.placeholder = list[exampleIndex];
     box.classList.add("nj-example-reveal");
     timer = setTimeout(showNext, 3600);
     return () => {
@@ -319,15 +330,14 @@
     };
   }
 
-  function renderCreateMenuItems({ projectName = "", hasProject = false } = {}) {
+  function renderCreateMenuItems({ hasProject = false } = {}) {
     if (!hasProject) {
       return `
-        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new</small></a>
-        <a class="create-menu-item" role="menuitem" href="#/new-project?mode=import"><strong>Import existing code</strong><small>Connect an existing repository or folder</small></a>`;
+        <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
     }
     return `
-      <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong><small>Work on ${esc(projectName || "active project")}</small></a>
-      <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong><small>Start something new or import existing code</small></a>`;
+      <a class="create-menu-item" role="menuitem" href="#/new"><strong>New job</strong></a>
+      <a class="create-menu-item" role="menuitem" href="#/new-project"><strong>New project</strong></a>`;
   }
 
   function renderCreateMenu({ projectName = "", hasProject = false } = {}) {
@@ -349,7 +359,8 @@
   root.CreateComposer = {
     CREATE_DRAFT_KEY,
     LEGACY_IDEA_KEY,
-    DEFAULT_EXAMPLES,
+    PROJECT_EXAMPLES,
+    JOB_EXAMPLES,
     newDraftId,
     cleanDraft,
     migrateLegacyIdea,

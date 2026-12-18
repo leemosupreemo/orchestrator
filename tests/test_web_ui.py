@@ -6438,7 +6438,7 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
     def test_the_new_project_wizard_ends_with_an_optional_break_it_down_step(self):
         self.assertIn('const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];', self.js)
         done = self.js[self.js.index('// step === "create"'):][:2200]
-        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project', 'npStepper("ready")'):
+        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project', 'npStepper(githubPending ? "finish-github" : "ready")'):
             self.assertIn(part, done, part)
 
     def test_working_on_it_is_a_prominent_spinner_with_a_timer(self):
