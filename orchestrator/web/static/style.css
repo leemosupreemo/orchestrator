@@ -5897,6 +5897,8 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .home-status-blocker { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2-5) 0; }
 .home-status-blocker + .home-status-blocker { border-top: 1px solid var(--divider); }
 .home-status-blocker-name { font-size: var(--type-secondary); font-weight: var(--weight-semibold); color: var(--text); }
+.home-status-blocker .home-status-action .btn.small { min-height: var(--control-xs); padding: 0 var(--space-2-5); font-size: var(--type-tag); }
+@media (max-width: 760px) { .home-status-blocker .home-status-action .btn.small { min-height: var(--control-sm); } }
 .home-status-action { flex: none; }
 .home-status-cat { border-top: 1px solid var(--divider); }
 .home-status-cat:first-of-type { border-top: 0; }
@@ -5935,8 +5937,8 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .dep-row-body { padding: 0 var(--space-3) var(--space-3); border-top: 1px solid var(--divider); background: var(--panel-2); }
 .dep-computers { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--divider); }
 .dep-comp-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--type-secondary); padding: 2px 0; }
-.create-menu-pop { min-width: 260px; padding: var(--space-1); }
-.create-menu-item { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border-radius: var(--r-md); text-decoration: none; color: var(--text); }
+.create-menu-pop { width: max-content; min-width: 0; padding: var(--space-1); }
+.create-menu-item { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border-radius: var(--r-md); text-decoration: none; color: var(--text); white-space: nowrap; }
 .create-menu-item:hover { background: var(--panel-2); }
 .create-menu-item small { color: var(--muted); font-size: var(--type-secondary); }
 .nj-project-bar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
@@ -6622,7 +6624,8 @@ body.term-fullscreen-active .sidebar {
   left: 50%;
   transform: translateX(-50%);
   bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + 74px);
-  width: min(320px, calc(100vw - 2 * var(--space-4)));
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-4));
   z-index: var(--z-palette);
 }
 .archived-item-head {

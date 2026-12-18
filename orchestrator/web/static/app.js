@@ -19948,19 +19948,8 @@ document.addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------- start a new project
-// Describe it (a few lean questions) -> where it lives (GitHub preferred) -> create -> break it down into epics (optional).
-// Progress is saved server-side, so stopping to sign in to GitHub resumes where you were.
-
-const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];
-
-function npStepper(active) {
-  const isReady = active === "ready";
-  const isFinishGithub = active === "finish-github";
-  const idx = isReady ? NP_STEPS.length : isFinishGithub ? 1 : NP_STEPS.findIndex(([k]) => k === active);
-  const stepText = isReady ? "Project ready" : isFinishGithub ? "Step 2 of 2 · Finish GitHub" : `Step ${Math.max(1, idx + 1)} of ${NP_STEPS.length}`;
-  return `<span class="np-stepper">${NP_STEPS.map(([k, label], i) =>
-    `<span class="np-step ${i === idx ? "on" : i < idx ? "done" : ""}"><span class="np-dot">${i < idx ? "✓" : i + 1}</span>${esc(label)}</span>`).join('<span class="np-line"></span>')}<span class="muted">· ${esc(stepText)}</span></span>`;
-}
+// Single-page project creation: description + references, with Project settings (GitHub/local, name, folder, PRD)
+// collapsed by default under sensible defaults. Progress is saved server-side if GitHub sign-in interrupts.
 
 function npQuestion(q, value, { forceOptional = false } = {}) {
   const isRequired = !forceOptional && q.required;
@@ -20040,32 +20029,63 @@ pages["new-project"] = async (_, query) => {
       <div class="row mt-8"><button type="button" class="btn small primary" id="np-signin">Sign in to GitHub</button><button type="button" class="btn small" id="np-recheck">I've signed in: check again</button></div></div>`;
   };
 
-  if (step === "describe") {
+  if (step !== "create") {
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
-    const isDescField = (q) => q.key === "pitch" || q.key === "description";
+    const isDescField = (q) => q.key === "pitch" || q.key === "description" || q.key === "name";
     const projectQs = data.questions.filter((q) => q.section === "project" && !isDescField(q));
     const prdQs = data.questions.filter((q) => q.section !== "project" && !isDescField(q));
     const pitchVal = draft.answers.pitch || "";
-    const advancedHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
-      <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
-      <details class="advanced" id="np-advanced"><summary>Project details <span class="muted">(optional)</span></summary>
-        <div class="stack">
-          ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
-          <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
-            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}</fieldset>
+    const host = draft.host || "github";
+    const visibility = draft.visibility === "public" ? "public" : "private";
+    const ready = host === "local" || !!gh.user;
+    const settingsSummary = host === "local"
+      ? "On this computer"
+      : `${visibility === "public" ? "Public" : "Private"} · GitHub`;
+    const ghGateHtml = host === "github" && !gh.user
+      ? `<div class="stack gap-8">${ghPanel()}
+          <div class="row gap-8 align-center"><button type="button" class="btn small" id="np-local">Use local only for now</button></div>
+        </div>`
+      : "";
+    const projectSettingsHtml = `<details class="advanced" id="np-settings">
+      <summary>Project settings <span class="muted" id="np-settings-summary">${esc(settingsSummary)}</span></summary>
+      <div class="stack">
+        <label class="field"><span>Project name <span class="muted">(optional)</span></span><input type="text" name="name" id="np-name-input" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="Auto-suggested from description"></label>
+        <div class="np-hosts">
+          <label class="np-host ${host === "github" ? "on" : ""}"><input type="radio" name="host" value="github" ${host === "github" ? "checked" : ""}>
+            <strong>GitHub <span class="pill done">Recommended</span></strong>
+            <small>Backs your work up, tracks every job as an issue and pull request, and merges approved work on GitHub.</small></label>
+          <label class="np-host ${host === "local" ? "on" : ""}"><input type="radio" name="host" value="local" ${host === "local" ? "checked" : ""}>
+            <strong>On this computer</strong>
+            <small>Jobs run using local records and branches. Connect a Git host later to publish your work.</small></label>
         </div>
-      </details>
+        <div id="np-gh-fields"${host === "github" ? "" : " hidden"} class="stack">
+          <label class="field"><span>Who can see the repository?</span><select name="visibility"><option value="private" ${visibility !== "public" ? "selected" : ""}>Only me (private)</option><option value="public" ${visibility === "public" ? "selected" : ""}>Anyone (public)</option></select></label>
+          <label class="check"><input type="checkbox" name="share" ${(typeof draft.share === "boolean" ? draft.share : visibility !== "public") ? "checked" : ""}>
+            <span>Share its requirements and jobs with my other computers through this repository, with files attached to jobs if it's private</span></label>
+          <small class="hint-text" id="np-share-hint">${visibility === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer." : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page."}</small>
+        </div>
+        <small class="hint-text" id="np-local-hint"${host === "local" ? "" : " hidden"}>Its requirements and jobs stay on this computer until it has a Git remote; then they are shared with your other computers by default.</small>
+        <label class="field"><span>Where on this computer?</span><input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
+          <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small></label>
+        ${projectQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
+        ${prdQs.length ? `<fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
+          ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}</fieldset>` : ""}
+      </div>
+    </details>`;
+    const afterEntryHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
+      <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
+      ${projectSettingsHtml}
+      ${ghGateHtml}
       <div class="row align-center">
         <a class="btn ghost" href="#/projects">Cancel</a>
         <span class="spacer"></span>
-        <button class="btn primary" type="submit" id="np-continue" data-why="${String(pitchVal).trim() ? "" : "Describe what you want first."}"${String(pitchVal).trim() ? "" : " disabled"}>Continue</button>
+        <button class="btn primary" type="submit" id="np-continue" data-why="${!ready ? "Sign in to GitHub first." : String(pitchVal).trim() ? "" : "Describe what you want first."}"${(!ready || !String(pitchVal).trim()) ? " disabled" : ""}>Create project</button>
       </div>`;
-    const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe your app, game or idea…">${esc(pitchVal)}</textarea></label>`;
+    const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe the app, game or product you want to build…">${esc(pitchVal)}</textarea></label>`;
 
     return {
       title: "Start a new project",
       back: { href: "#/projects", label: "Projects" },
-      sub: npStepper("describe"),
       html: `<div class="np-shell">${resume}${cc?.renderHeroShell
         ? cc.renderHeroShell({
             showHeading: false,
@@ -20074,34 +20094,85 @@ pages["new-project"] = async (_, query) => {
             compact: true,
             noValidate: true,
             summary: pitchVal,
-            placeholder: cc?.PROJECT_EXAMPLES?.[0] || "Build an app that helps people plan their meals for the week",
+            placeholder: cc?.PROJECT_EXAMPLES?.[0] || "Describe the app, game or product you want to build…",
             canAddContext: true,
-            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add references</button>`,
+            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</button>`,
             requestFieldHtml: reqField,
-            afterEntryHtml: advancedHtml,
+            afterEntryHtml,
             formId: "np-describe",
             requestBoxId: "np-pitch-box",
           })
-        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${advancedHtml}</form>`}</div>`,
+        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${afterEntryHtml}</form>`}</div>`,
       after: () => {
         wireIdeaChoice();
-        const box = $("#np-pitch-box"), go = $("#np-continue");
+        const form = $("#np-describe"), box = $("#np-pitch-box"), nameInput = $("#np-name-input"), go = $("#np-continue");
+        if (form) form.noValidate = true;
+        let nameEdited = Boolean(String(draft.answers?.name || "").trim());
+        let currentHost = host;
+        const collect = (extra = {}) => {
+          const picked = answersFrom(form);
+          if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
+          if (!picked.platform) picked.platform = "Not sure: recommend for me";
+          return {
+            ...draft,
+            answers: picked,
+            host: form?.host?.value || currentHost,
+            visibility: form?.visibility?.value || draft.visibility || "private",
+            parent: (form?.parent?.value || draft.parent || "").trim(),
+            ...(form?.share ? { share: form.share.checked } : {}),
+            ...extra,
+          };
+        };
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
+          const isReady = currentHost === "local" || !!gh.user;
           if (!go) return;
-          go.disabled = !hasText;
-          go.dataset.why = hasText ? "" : "Describe what you want first.";
+          go.disabled = !hasText || !isReady;
+          go.dataset.why = !isReady ? "Sign in to GitHub first." : (hasText ? "" : "Describe what you want first.");
+        };
+        const syncSummary = () => {
+          const sumEl = $("#np-settings-summary");
+          const vis = form?.visibility?.value || "private";
+          if (sumEl) sumEl.textContent = currentHost === "local" ? "On this computer" : `${vis === "public" ? "Public" : "Private"} · GitHub`;
+          const hint = $("#np-folder-hint");
+          if (hint) hint.textContent = `A folder named “${answersSlug(collect())}” is created inside this one.`;
         };
         syncGo();
-        box?.addEventListener("input", syncGo);
+        box?.addEventListener("input", () => {
+          if (!nameEdited && nameInput && cc?.deriveProjectName) {
+            nameInput.value = cc.deriveProjectName(box.value || "");
+          }
+          syncGo();
+          syncSummary();
+        });
+        nameInput?.addEventListener("input", () => {
+          nameEdited = Boolean(nameInput.value.trim());
+          syncSummary();
+        });
         cc?.startTypewriterPlaceholder?.(box, { examples: cc?.PROJECT_EXAMPLES });
         $("#np-add-context")?.addEventListener("click", () => {
           const panel = $("#np-context-panel");
           if (panel) panel.hidden = false;
           $("#np-design-file")?.click();
         });
-        const form = $("#np-describe");
-        if (form) form.noValidate = true;
+        form?.querySelectorAll('input[name="host"]').forEach((r) => r.addEventListener("change", async () => {
+          currentHost = r.value;
+          await npSave(collect({ step: "describe" }));
+          route();
+        }));
+        form?.visibility?.addEventListener("change", () => {
+          if (typeof draft.share !== "boolean" && form.share) form.share.checked = form.visibility.value !== "public";
+          const hint = $("#np-share-hint");
+          if (hint) hint.textContent = form.visibility.value === "public"
+            ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer."
+            : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page.";
+          syncSummary();
+        });
+        form?.share?.addEventListener("change", () => { draft.share = form.share.checked; });
+        form?.parent?.addEventListener("input", syncSummary);
+        $("#np-recheck")?.addEventListener("click", () => route());
+        $("#np-local")?.addEventListener("click", async () => { await npSave(collect({ host: "local", waiting_on_github: false })); route(); });
+        $("#np-signin")?.addEventListener("click", async () => { await npSave(collect({ waiting_on_github: true, step: "describe" })); signInToGitHub(); });
         // "Not sure" and a platform contradict each other: picking one clears the other.
         form?.addEventListener("change", (e) => {
           if (e.target.name !== "platform" || !e.target.checked) return;
@@ -20110,11 +20181,20 @@ pages["new-project"] = async (_, query) => {
         });
         form?.addEventListener("submit", async (e) => {
           e.preventDefault();
-          const picked = answersFrom(e.target);
-          if (!String(picked.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
-          if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
-          if (!picked.platform) picked.platform = "Not sure: recommend for me";
-          try { await npSave({ ...draft, answers: picked, step: "where" }); location.hash = "#/new-project?step=where"; route(); } catch (err) { toast(err.message, true); }
+          const payload = collect({ step: "create", waiting_on_github: false });
+          if (!String(payload.answers?.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
+          if (go) { go.disabled = true; go.textContent = "Creating…"; }
+          try {
+            await npSave(payload);
+            const result = await api("new-project/create", { method: "POST", body: {} });
+            window.__npResult = result;
+            await refreshState();
+            location.hash = "#/new-project?step=create";
+            route();
+          } catch (err) {
+            if (go) { go.textContent = "Create project"; syncGo(); }
+            toast(err.message, true);
+          }
         });
         $("#np-discard")?.addEventListener("click", async () => {
           const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
@@ -20134,7 +20214,7 @@ pages["new-project"] = async (_, query) => {
         $("#np-design-chips")?.addEventListener("click", (e) => {
           const b = e.target.closest("[data-np-design-remove]"); if (!b) return;
           draft.designs.splice(Number(b.dataset.npDesignRemove), 1); chips();
-          npSave({ ...draft, answers: answersFrom($("#np-describe")) }).catch((err) => toast(err.message, true));
+          npSave(collect()).catch((err) => toast(err.message, true));
         });
         const input = $("#np-design-file"), drop = $("#np-design-drop");
         drop?.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
@@ -20146,94 +20226,13 @@ pages["new-project"] = async (_, query) => {
         input?.addEventListener("change", async () => {
           const files = [...input.files]; input.value = "";
           // The draft must exist before a file can be held with it; saving the answers so far also keeps them.
-          try { await npSave({ ...draft, answers: answersFrom($("#np-describe")) }); } catch (err) { toast(err.message, true); return; }
+          try { await npSave(collect()); } catch (err) { toast(err.message, true); return; }
           for (const f of files) {
             if (f.size > NJ_UPLOAD_LIMIT) { toast(`${f.name} is over ${NJ_UPLOAD_LIMIT / 1048576} MB`, "warning"); continue; }
             uploading += 1; chips();
             try { draft.designs = (await uploadFile(f, "new-project/design")).draft.designs; } catch (err) { toast(`${f.name}: ${err.message}`, true); }
             uploading -= 1; chips();
           }
-        });
-      },
-    };
-  }
-
-  if (step === "where") {
-    const host = draft.host || "github";
-    const ready = host === "local" || !!gh.user;
-    return {
-      title: "Start a new project",
-      back: { href: "#/projects", label: "Projects" },
-      sub: npStepper("where"),
-      html: `<div class="np-shell">${resume}<form class="card card-b stack np-form" id="np-where">
-        <label class="field"><span>Project name</span><input type="text" name="name" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="my-project"></label>
-        <div class="np-hosts">
-          <label class="np-host ${host === "github" ? "on" : ""}"><input type="radio" name="host" value="github" ${host === "github" ? "checked" : ""}>
-            <strong>GitHub <span class="pill done">Recommended</span></strong>
-            <small>Backs your work up, tracks every job as an issue and pull request, and merges approved work on GitHub.</small></label>
-          <label class="np-host ${host === "local" ? "on" : ""}"><input type="radio" name="host" value="local" ${host === "local" ? "checked" : ""}>
-            <strong>On this computer</strong>
-            <small>Jobs run using local records and branches. Connect a Git host later to publish your work.</small></label>
-        </div>
-        ${host === "github" ? `${ghPanel()}
-          <label class="field"><span>Who can see the repository?</span><select name="visibility"><option value="private" ${draft.visibility !== "public" ? "selected" : ""}>Only me (private)</option><option value="public" ${draft.visibility === "public" ? "selected" : ""}>Anyone (public)</option></select></label>
-          <label class="check"><input type="checkbox" name="share" ${(typeof draft.share === "boolean" ? draft.share : draft.visibility !== "public") ? "checked" : ""}>
-            <span>Share its requirements and jobs with my other computers through this repository, with files attached to jobs if it's private</span></label>
-          <small class="hint-text" id="np-share-hint">${draft.visibility === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer." : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page."}</small>`
-          : `<small class="hint-text">Its requirements and jobs stay on this computer until it has a Git remote; then they are shared with your other computers by default.</small>`}
-        <label class="field"><span>Where on this computer?</span><input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
-          <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small></label>
-        <div class="row"><button type="button" class="btn ghost" id="np-back">Back</button><span class="spacer"></span>
-          ${host === "github" && !ready ? `<button type="button" class="btn" id="np-local">Use local only for now</button>` : ""}
-          <button class="btn primary" type="submit" data-why="Sign in to GitHub first." ${ready ? "" : "disabled"}>Create project</button></div>
-        ${host === "github" && !ready ? `<small class="hint-text">Create is available once GitHub is signed in.</small>` : ""}</form></div>`,
-      after: () => {
-        wireIdeaChoice();
-        const form = $("#np-where");
-        const collect = (extra = {}) => ({
-          ...draft,
-          answers: { ...(draft.answers || {}), ...(form.name ? { name: form.name.value.trim() } : {}) },
-          host: form.host.value,
-          visibility: form.visibility?.value || draft.visibility,
-          parent: form.parent.value.trim(),
-          ...(form.share ? { share: form.share.checked } : {}),
-          ...extra,
-        });
-        form.name?.addEventListener("input", () => {
-          const hint = $("#np-folder-hint");
-          if (hint) hint.textContent = `A folder named “${answersSlug(collect())}” is created inside this one.`;
-        });
-        $("#np-discard")?.addEventListener("click", async () => {
-          const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
-          if (!ok) return;
-          await api("new-project/discard", { method: "POST", body: {} });
-          location.hash = "#/new-project";
-          route();
-        });
-        form.visibility?.addEventListener("change", () => {  // the default follows who can see it, until the person ticks it themselves
-          if (typeof draft.share !== "boolean" && form.share) form.share.checked = form.visibility.value !== "public";
-          const hint = $("#np-share-hint");
-          if (hint) hint.textContent = form.visibility.value === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer."
-            : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page.";
-        });
-        form.share?.addEventListener("change", () => { draft.share = form.share.checked; });
-        form.querySelectorAll('input[name="host"]').forEach((r) => r.addEventListener("change", async () => { await npSave(collect({ step: "where" })); route(); }));
-        $("#np-back").addEventListener("click", async () => { await npSave(collect({ step: "describe" })); location.hash = "#/new-project?step=describe"; route(); });
-        $("#np-recheck")?.addEventListener("click", () => route());
-        $("#np-local")?.addEventListener("click", async () => { await npSave(collect({ host: "local", waiting_on_github: false })); route(); });
-        $("#np-signin")?.addEventListener("click", async () => { await npSave(collect({ waiting_on_github: true, step: "where" })); signInToGitHub(); });
-        form.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const projName = (form.name?.value || "").trim();
-          if (!projName) { toast("Enter a project name.", true); form.name?.focus(); return; }
-          const btn = form.querySelector('button[type="submit"]'); btn.disabled = true; btn.textContent = "Creating…";
-          try {
-            await npSave(collect({ step: "create", waiting_on_github: false }));
-            const result = await api("new-project/create", { method: "POST", body: {} });
-            window.__npResult = result;
-            await refreshState();
-            location.hash = "#/new-project?step=create"; route();
-          } catch (err) { btn.disabled = false; btn.textContent = "Create project"; toast(err.message, true); }
         });
       },
     };
@@ -20247,7 +20246,6 @@ pages["new-project"] = async (_, query) => {
   return {
     title: githubPending ? "Finish GitHub" : (result?.name ? `${result.name} is ready` : "Project ready"),
     back: { href: "#/projects", label: "Projects" },
-    sub: npStepper(githubPending ? "finish-github" : "ready"),
     html: `<div class="np-shell">${resume}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
         <span class="muted">GitHub publishing isn't done yet. Finish it here, or continue locally.</span>${ghPanel()}

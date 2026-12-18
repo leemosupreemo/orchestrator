@@ -1921,7 +1921,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn("You were already starting", page)  # a different draft in progress: ask, don't drop the idea
         choice = page[page.index("const wireIdeaChoice"):][:600]
         self.assertLess(choice.index("new-project/discard"), choice.index("npSave({ answers: ideaAnswers"))
-        self.assertEqual(js.count("wireIdeaChoice();"), 2)  # describe and where steps both show the choice
+        self.assertEqual(js.count("wireIdeaChoice();"), 1)  # single-page create form shows and wires the choice
         enter = js[js.index("async function enterMachine"):][:2200]
         self.assertLess(enter.index("loadPendingDraft"), enter.index("await unlockWith"))  # routed before the page renders
 
@@ -6436,9 +6436,9 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertLess(page.index("Nothing is sent until you press the button"), page.index('id="epic-jira-panel"'))
 
     def test_the_new_project_wizard_ends_with_an_optional_break_it_down_step(self):
-        self.assertIn('const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];', self.js)
+        self.assertNotIn("const NP_STEPS", self.js)
         done = self.js[self.js.index('// step === "create"'):][:2200]
-        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project', 'npStepper(githubPending ? "finish-github" : "ready")'):
+        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project'):
             self.assertIn(part, done, part)
 
     def test_working_on_it_is_a_prominent_spinner_with_a_timer(self):
