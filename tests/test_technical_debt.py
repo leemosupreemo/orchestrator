@@ -145,3 +145,48 @@ class TechnicalDebtTests(unittest.TestCase):
         self.assertTrue(quality_gate.runtime_result(self.repo.root, dep_job, "main", cfg, final=True)["blocking"])
         self.repo.commit({"app/b.py": "VALUE = 1\n"})
         self.assertFalse(quality_gate.runtime_result(self.repo.root, dep_job, "main", cfg, final=True)["blocking"])
+
+    def test_scan_detects_csharp_and_multilang_complexity_js_cycles_and_exclusions(self) -> None:
+        branches = "\n".join(f"        if (x == {i}) {{ y += {i}; }}" for i in range(18))
+        self.repo.commit({
+            "Assets/Scripts/PlayerController.cs": f"public class PlayerController {{\n    public int Move(int x) {{\n        int y = 0;\n{branches}\n        return y;\n    }}\n}}\n",
+            "Library/PackageCache/Cached.cs": f"public class Cached {{\n    public int Run(int x) {{\n        int y = 0;\n{branches}\n        return y;\n    }}\n}}\n",
+            "web/a.ts": "import { b } from './b';\nexport const a = () => b;\n",
+            "web/b.ts": "import { a } from './a';\nexport const b = () => a;\n",
+        })
+        report = technical_debt.scan(self.repo.root, "main", refresh=True)
+        cov = report["coverage"]
+        self.assertEqual(cov["languages"].get("C#"), 1)
+        self.assertEqual(cov["languages"].get("TypeScript"), 2)
+        self.assertGreaterEqual(cov["complexity_supported_files"], 3)
+        self.assertGreaterEqual(cov["cycle_supported_files"], 2)
+        paths = {h["path"]: h for h in report["hotspots"]}
+        self.assertIn("Assets/Scripts/PlayerController.cs", paths)
+        self.assertNotIn("Library/PackageCache/Cached.cs", paths)
+        self.assertGreater(paths["Assets/Scripts/PlayerController.cs"]["complexity"]["decisions"], 15)
+        self.assertTrue(paths["web/a.ts"]["cycle"])
+        self.assertTrue(paths["web/b.ts"]["cycle"])
+
+    def test_qualifying_banner_filters_incomplete_and_minor_findings_and_fingerprints_files(self) -> None:
+        self.assertIsNone(technical_debt.qualifying_banner({"status": "partial", "hotspots": [{"path": "a.py", "severity": "high"}]}))
+        self.assertIsNone(technical_debt.qualifying_banner({"status": "checked", "hotspots": [{"path": "a.py", "severity": "medium", "complexity": {"decisions": 16}}]}))
+        b1 = technical_debt.qualifying_banner({
+            "status": "checked",
+            "hotspots": [
+                {"path": "a.py", "severity": "high", "complexity": {"decisions": 78}},
+                {"path": "b.py", "severity": "medium", "complexity": {"decisions": 16}},
+                {"path": "c.ts", "severity": "high", "cycle": ["c.ts", "d.ts"]},
+            ],
+        })
+        assert b1 is not None
+        self.assertEqual(b1["count"], 2)
+        self.assertEqual(b1["category"], "all")
+        b2 = technical_debt.qualifying_banner({
+            "status": "checked",
+            "hotspots": [
+                {"path": "c.ts", "severity": "high", "cycle": ["c.ts", "d.ts"]},
+                {"path": "a.py", "severity": "high", "complexity": {"decisions": 80}},
+            ],
+        })
+        assert b2 is not None
+        self.assertEqual(b1["fingerprint"], b2["fingerprint"])

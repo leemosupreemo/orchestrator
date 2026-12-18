@@ -2252,7 +2252,7 @@ process.stdout.write(JSON.stringify({entry, title: page.title, sub: page.sub, ht
         self.assertEqual(result["entry"]["label"], "Tester build setup")
         self.assertIn("Configure Firebase App Distribution", result["entry"]["description"])
         self.assertEqual(result["title"], "Tester build setup")
-        self.assertIn("App delivery", result["sub"])
+        self.assertIn("Delivery", result["sub"])
         self.assertNotIn('data-config-action="distribute-now"', result["html"])
 
     def test_build_the_plan_views(self):
@@ -6965,7 +6965,7 @@ class PackagesApiTests(ServerTestCase):
         self.research([answer])
         self.assertFalse(self.request("GET", "/api/packages")[1]["review_due"])  # reviewed, and nothing changed since
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn('<summary class="btn${data.review_due ? " primary" : ""} icon-only" aria-label="Package actions"', app)
+        self.assertIn('<summary class="btn primary icon-only" aria-label="Package actions"', app)
         self.assertIn('id="pkg-review">Recommend packages</button>', app)
 
     def test_it_says_when_the_model_could_not_search_and_retries_once_on_a_bad_answer(self):
@@ -7107,7 +7107,7 @@ const packages = ['suggested', 'planned'].map((status, i) => ({
 }));
 const data = {packages, installed: [], features: [], ecosystems: {unity: 'Unity packages'}};
 const requests = [], buttons = packages.map(p => ({
-  dataset: {id: p.id, pkg: 'accept'}, innerHTML: 'Accept', isConnected: true,
+  dataset: {id: p.id, pkg: 'accept'}, innerHTML: 'Add to project', isConnected: true,
   closest: () => null, setAttribute() {}, removeAttribute() {},
   addEventListener(event, handler) { this.click = handler; }
 }));
@@ -7116,6 +7116,7 @@ const context = {
   pages: {}, state: {you: {role: 'owner'}, actions: {}, runs: []}, location: {},
   api: async (path, options) => {
     if (path === 'packages' && !options) return data;
+    if (path === 'jobs' && !options) return {jobs: []};
     requests.push({path, ...options});
     return {run: {id: 'add-package'}};
   },
@@ -7129,13 +7130,13 @@ const context = {
 vm.createContext(context);
 vm.runInContext(app.slice(app.indexOf('async function runAction('), app.indexOf('\nfunction formDialog(')), context);
 vm.runInContext(app.slice(app.indexOf('function packageJobHref('), app.indexOf('// The runner checks')), context);
-vm.runInContext(app.slice(app.indexOf('pages.packages = async'), app.indexOf('pages.measure = async')), context);
+vm.runInContext(app.slice(app.indexOf('function RecommendationCard('), app.indexOf('pages.measure = async')), context);
 (async () => {
   const page = await context.pages.packages();
   assert(!page.html.includes('id="pkg-planned"'));
   assert(!page.html.includes('id="pkg-review-card"'));
   assert(!page.html.includes('id="pkg-auto"'));
-  for (const p of packages) assert(page.html.includes(`data-id="${p.id}">Accept</button>`));
+  for (const p of packages) assert(page.html.includes(`data-id="${p.id}">Add to project</button>`));
   page.after();
   for (const button of buttons) await button.click();
   assert.equal(requests.length, 2);
@@ -7157,7 +7158,7 @@ vm.runInContext(app.slice(app.indexOf('pages.packages = async'), app.indexOf('pa
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         page = app[app.index("pages.packages = async"):app.index("pages.measure = async")]
         for needle in ('api("packages")', 'api("packages/review"', "Recommend packages", "Researching…", ">Suggested<",
-                       ">Installed<", ">Rejected<", 'data-pkg="dismiss"', ">Accept</button>", ">Reject</button>", "Show all ${installed.length}"):
+                       ">Installed<", ">Dismissed<", 'data-pkg="dismiss"', ">Add to project</button>", ">Dismiss</button>", "Show all ${installed.length}"):
             self.assertTrue(needle in page, needle)
         self.assertNotIn('id="pkg-planned"', page)
         form = app[app.index("function packageFormBody("):app.index("pages.packages = async")]
@@ -9299,11 +9300,13 @@ console.log(JSON.stringify({{ fromHyp, fromDoc, bullets, html }}));
         for recovery in ('act("debug"', 'act("resume"', 'act("execute"'):  # what to do next is the status card's
             self.assertNotIn(recovery, fn)
         self.assertNotIn("Check on simulator", fn)
+        self.assertNotIn("Run visual check", fn)
         self.assertNotIn('act("run_visual_check"', fn)
         delivery_start = self.source.index("pages.delivery = async")
         delivery = self.source[delivery_start:self.source.index("\npages.", delivery_start + 1)]
-        self.assertIn("Check on simulator", delivery)
-        self.assertIn('act("run_visual_check"', delivery)
+        self.assertNotIn("Check on simulator", delivery)
+        self.assertIn("Run visual check", delivery)
+        self.assertIn('href="#/delivery/setup"', delivery)
         self.assertNotIn("issue_number", fn)  # finishing a job is the status card's, after verification; its issue is a link beside the title
         self.assertIn('["Share & export…", act("export_job_bundle"', fn)
         self.assertNotIn('["Download ZIP"', fn)

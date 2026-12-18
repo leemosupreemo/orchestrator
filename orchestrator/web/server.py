@@ -11590,6 +11590,37 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json(analytics_overview(root))
         elif method == "GET" and parts == ["health"]:
             self._json({**project_health.evaluate(project_facts(root)), "name": project_display_name(root)})
+        elif method == "GET" and parts == ["code-quality", "banner"]:
+            base = base_branch(root, read_settings(root))
+            report = technical_debt.scan(root, base, offset=0, limit=None, refresh=False)
+            banner = technical_debt.qualifying_banner(report)
+            if not banner:
+                self._json({"show": False})
+                return
+            state_path = runtime_dir(root) / "ui" / "code_quality_banner.json"
+            stored = read_json_file(state_path)
+            who = str(self._principal.get("email") or "owner").strip().lower()
+            entry = (stored.get(who) if isinstance(stored, dict) else None) or {}
+            same_fp = entry.get("fingerprint") == banner["fingerprint"]
+            suppressed = False
+            if same_fp:
+                act = entry.get("action")
+                if act in ("dismiss", "review"):
+                    suppressed = True
+                elif act == "remind_later" and time.time() < float(entry.get("remind_at") or 0):
+                    suppressed = True
+            self._json({"show": not suppressed, **banner})
+        elif method == "POST" and parts == ["code-quality", "banner"]:
+            body = self._body()
+            act = _choice(body, "action", ["dismiss", "remind_later", "review"])
+            fp = _text(body, "fingerprint", required=True, limit=40)
+            who = str(self._principal.get("email") or "owner").strip().lower()
+            state_path = runtime_dir(root) / "ui" / "code_quality_banner.json"
+            now = time.time()
+            rec = {"fingerprint": fp, "action": act, "at": now,
+                   **({"remind_at": now + 7 * 86400} if act == "remind_later" else {})}
+            private_files.update_json(state_path, lambda cur: {**(cur if isinstance(cur, dict) else {}), who: rec})
+            self._json({"ok": True})
         elif method == "GET" and parts == ["code-quality"]:
             base = base_branch(root, read_settings(root))
             try:
