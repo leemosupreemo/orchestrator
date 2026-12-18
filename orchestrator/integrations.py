@@ -230,6 +230,13 @@ class Context:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
+_SECTION_STOP_WORDS = (
+    "notes", "technical notes", "technical details", "out of scope", "in scope",
+    "design", "background", "context", "references", "testing", "dependencies",
+    "subtasks", "open questions", "implementation", "assumptions", "risks", "non-goals",
+)
+
+
 def extract_acceptance_criteria(text: str) -> list[str]:
     """Extract acceptance criteria bullets/checklist items from a Jira ticket description."""
     lines = str(text or "").splitlines()
@@ -243,11 +250,13 @@ def extract_acceptance_criteria(text: str) -> list[str]:
         if re.match(r"^(?:#+\s*)?(?:acceptance\s+criteria|ac|requirements)\s*:?$", unwrapped, re.I):
             in_ac = True
             continue
-        if in_ac and (
+        is_bullet = bool(re.match(r"^(?:[-*•]\s|\d+[.)]\s)", stripped))
+        if in_ac and not is_bullet and (
             re.match(r"^#+\s+\S", stripped)
             or re.match(r"^[-*_]{3,}\s*$", stripped)
             or re.match(r"^(?:\*\*|__)[^*_]+(?:\*\*|__):?\s*$", stripped)
-            or (not re.match(r"^(?:[-*•]\s|\d+[.)]\s)", stripped) and re.match(r"^[A-Z][A-Za-z0-9 &/_-]{1,40}:\s*$", unwrapped))
+            or re.match(r"^[A-Za-z][A-Za-z0-9 &/_-]{1,40}:\s*$", unwrapped)
+            or unwrapped.rstrip(":").strip().lower() in _SECTION_STOP_WORDS
         ):
             in_ac = False
             continue
@@ -255,8 +264,8 @@ def extract_acceptance_criteria(text: str) -> list[str]:
         if bullet and (in_ac or re.match(r"^[-*]\s*\[[ xX]\]\s+", stripped)):
             item = bullet.group(1).strip()
             if item and item not in criteria:
-                criteria.append(item[:300])
-    return criteria[:20]
+                criteria.append(item)
+    return criteria
 
 
 # --------------------------------------------------------------------------- providers
@@ -1334,6 +1343,9 @@ def spec_block(contexts: list[Context]) -> str:
         ac = (c.meta or {}).get("acceptance_criteria") or []
         if ac:
             req_lines.append(f"From {c.item.provider.title()} {c.item.ref} (map each to acceptance_criteria and verification evidence):")
-            req_lines.extend(f"- {item}" for item in ac)
+            shown = ac[:20]
+            req_lines.extend(f"- {item}" for item in shown)
+            if len(ac) > len(shown):
+                req_lines.append(f"- ... and {len(ac) - len(shown)} more criteria preserved in job external_requirements ({len(ac)} total).")
     req_section = ("\n\n### Required Verification Criteria\n" + "\n".join(req_lines)) if req_lines else ""
     return "\n\n---\n# Context from connected apps\n\n" + "\n\n".join(blocks) + req_section + "\n"

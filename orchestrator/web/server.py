@@ -6873,8 +6873,10 @@ def build_new_job(params: dict[str, Any], root: Path) -> list[str]:
     spec += block
     design_dir = _choice(params, "design_direction", {"match", "custom"})
     has_figma = any(isinstance(l, dict) and l.get("provider") == "figma" for l in linked)
-    if design_dir == "custom":
+    if design_dir == "custom" and has_figma:
         spec += "\n\n## Design Fidelity\nMatch the attached design closely: preserve the Figma layout, spacing, typography, and colors rather than adapting to existing styles.\n"
+    elif design_dir == "custom":
+        spec += "\n\n## Design Fidelity\nUse a custom visual design tailored to this feature rather than strictly matching existing styles.\n"
     elif design_dir == "match" and has_figma:
         spec += "\n\n## Design Fidelity\nAdapt the attached design to the project's existing design system, tokens, and component patterns while preserving layout structure.\n"
     if workflow:

@@ -88,10 +88,17 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
             return
         if key in found:
             found[key]["person"] = found[key]["person"] or person
-            if clean_id and not found[key].get("id"):
-                found[key]["id"] = clean_id
+            if clean_id:
+                sids = found[key].setdefault("source_ids", [found[key]["id"]] if found[key].get("id") else [])
+                if clean_id not in sids:
+                    sids.append(clean_id)
+                if not found[key].get("id"):
+                    found[key]["id"] = clean_id
         else:
-            found[key] = {"id": clean_id, "text": clean, "person": person}
+            entry: dict[str, Any] = {"id": clean_id, "text": clean, "person": person}
+            if clean_id:
+                entry["source_ids"] = [clean_id]
+            found[key] = entry
 
     if isinstance(job.get("intent_baseline"), dict):
         from orchestrator import living_spec
@@ -148,6 +155,9 @@ def criteria(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> list[d
             cid = _next_ac_id(used_ids)
             item["id"] = cid
             used_ids.add(cid)
+        sids = item.get("source_ids") or []
+        if len(sids) <= 1:
+            item.pop("source_ids", None)
     return ordered if limit is None else ordered[:limit]
 
 

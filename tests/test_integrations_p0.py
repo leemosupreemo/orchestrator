@@ -305,3 +305,71 @@ def test_app_js_figma_oauth_recovery_and_provider_param() -> None:
     assert "figmaPkce?.returnTo === \"new\"" in app_js
     assert 'query?.get("connect") || query?.get("provider")' in app_js
     assert "data-rec-connect-ref=" in app_js
+
+
+def test_ac_boundaries_no_truncation_and_source_id_preservation() -> None:
+    from orchestrator import acceptance
+    many = "\n".join(f"- Criterion {i}: " + ("x" * 320) for i in range(1, 26))
+    text = f"Acceptance Criteria\n{many}\nNotes\n- Ignore note without colon\nnotes:\n- Ignore lowercase note"
+    extracted = integrations.extract_acceptance_criteria(text)
+    assert len(extracted) == 25
+    assert len(extracted[0]) > 300
+    assert all("Ignore" not in item for item in extracted)
+
+    job = {
+        "external_requirements": [{"id": "PROJ-300:AC-1", "source": "jira", "ref": "PROJ-300", "text": "Display order total"}],
+        "plan": {"acceptance_criteria": [{"id": "AC-PLAN-1", "text": "Display order total"}]},
+    }
+    crit = acceptance.criteria(job)
+    assert len(crit) == 1
+    assert crit[0]["id"] == "PROJ-300:AC-1"
+    assert crit[0]["source_ids"] == ["PROJ-300:AC-1", "AC-PLAN-1"]
+
+
+def test_jira_to_job_verification_end_to_end(monkeypatch) -> None:
+    from orchestrator import acceptance
+    issue = {
+        "key": "PROJ-400",
+        "fields": {
+            "summary": "Add promo code",
+            "status": {"name": "To Do"},
+            "issuetype": {"name": "Story"},
+            "priority": {"name": "High"},
+            "description": {
+                "type": "doc",
+                "content": [
+                    {"type": "heading", "attrs": {"level": 3}, "content": [{"type": "text", "text": "Acceptance Criteria"}]},
+                    {"type": "bulletList", "content": [
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Apply valid promo code"}]}]},
+                    ]},
+                    {"type": "inlineCard", "attrs": {"url": "https://www.figma.com/design/Promo123/Cart?node-id=2-3"}},
+                ],
+            },
+            "comment": {"comments": []},
+        },
+    }
+    monkeypatch.setattr(integrations, "http_json", lambda url, headers=None, secrets=None: issue)
+    ctx = integrations.Jira({"site": "acme.atlassian.net", "email": "a@acme.com", "token": "tok"}).lookup("PROJ-400")
+    ext_reqs = [{"id": f"{ctx.item.ref}:AC-{i}", "source": "jira", "ref": ctx.item.ref, "text": t} for i, t in enumerate(ctx.meta["acceptance_criteria"], 1)]
+    job = {
+        "job_id": "j-400",
+        "status": "implemented",
+        "external_links": [ctx.item.as_dict(), {"provider": "figma", "ref": ctx.meta["linked_designs"][0]["ref"]}],
+        "external_requirements": ext_reqs,
+        "design_direction": "custom",
+        "plan": {"tasks": [{"id": "T1", "title": "Promo", "status": "done"}]},
+        "verification": {"records": []},
+    }
+    crit = acceptance.criteria(job)
+    assert {c["id"] for c in crit} == {"PROJ-400:AC-1", "AC-FIGMA-FIDELITY"}
+
+    # Unverified -> missing completion evidence
+    missing = acceptance.missing_completion_evidence(job)
+    assert missing
+
+    # Once verified for every criterion -> no missing criterion evidence
+    job["verification"] = {
+        "records": [{"id": c["id"], "status": "passed", "evidence": "verified"} for c in crit],
+    }
+    missing_after = acceptance.missing_completion_evidence(job)
+    assert not any("PROJ-400:AC-1" in m or "AC-FIGMA-FIDELITY" in m for m in missing_after)
