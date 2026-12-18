@@ -79,19 +79,8 @@ def run_smoke_delivery():
     test_id = f"quick-delivery-{timestamp()}"
     target_branch = os.environ.get("DISTRIBUTION_BRANCH")
     current_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT)).decode("utf-8").strip()
-    switched_from = None  # the branch to switch the folder back to once the build is sent
-    if target_branch and target_branch != current_branch:
-        print(f"Switching branch to '{target_branch}'...", flush=True)
-        try:
-            subprocess.check_call(["git", "checkout", target_branch], cwd=str(ROOT))
-            branch = target_branch
-            switched_from = current_branch
-        except subprocess.CalledProcessError:
-            print(f"\n\033[1;91m!!! Error: Failed to switch to branch '{target_branch}'.\033[0m", flush=True)
-            print("Please commit or stash any uncommitted changes and try again.", flush=True)
-            sys.exit(1)
-    else:
-        branch = current_branch
+    use_worktree = bool(target_branch and target_branch != current_branch)
+    branch = target_branch if use_worktree else current_branch
     job_file = JOBS_DIR / f"{test_id}.json"
     
     print("\033[1;36m[STEP 2/3]\033[0m \033[1;97mPreparing Delivery Metadata\033[0m", flush=True)
@@ -120,8 +109,14 @@ def run_smoke_delivery():
         print("   \033[90mℹ️ Using live Firebase and Xcode configuration (estimated time: 5-10 minutes)\033[0m\n", flush=True)
         
         deliver_script = SCRIPTS_DIR / "deliver_build.py"
-        # We pass the job file to deliver_build.py and stream output directly
-        res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(ROOT), stdout=sys.stdout, stderr=sys.stderr)
+        if use_worktree:
+            from orchestrator import worktrees
+            print(f"Preparing isolated worktree for '{branch}'...", flush=True)
+            with worktrees.scratch(ROOT, branch, prefix="orchestrator-delivery-") as work_root:
+                env = {**os.environ, "ORCHESTRATOR_DELIVERY_WORKTREE": str(work_root)}
+                res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(work_root), env=env, stdout=sys.stdout, stderr=sys.stderr)
+        else:
+            res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(ROOT), stdout=sys.stdout, stderr=sys.stderr)
 
         if res == 0:
             print_header("✨ Delivery Successful!")
@@ -144,11 +139,6 @@ def run_smoke_delivery():
             os.remove(job_file)
             print(f"   \033[92m✓ Cleaned up temporary delivery record ({job_file.name}).\033[0m\n", flush=True)
         sys.exit(1)
-    finally:
-        if switched_from:  # sending a build (say the plan's combined one) doesn't leave your folder on its branch
-            back = subprocess.run(["git", "checkout", switched_from], cwd=str(ROOT), capture_output=True, text=True)
-            print(f"Switched back to '{switched_from}'." if back.returncode == 0
-                  else f"Couldn't switch back to '{switched_from}': {back.stderr.strip()}", flush=True)
 
 if __name__ == "__main__":
     try:

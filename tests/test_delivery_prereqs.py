@@ -121,5 +121,41 @@ class UnityIosPrereqTests(unittest.TestCase):
             self.assertIn(bit, HELPERS)
 
 
+class DeliveryIdentityAndIsolationTests(unittest.TestCase):
+    def test_just_me_uses_authenticated_email_never_git_or_auth_sources(self):
+        from unittest import mock
+        import tempfile
+        from orchestrator.web import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".orchestrator").mkdir()
+            with mock.patch.object(server, "read_settings", return_value={}), \
+                 mock.patch.object(server, "list_jobs", return_value=[]), \
+                 mock.patch.object(server, "distribution_gaps", return_value=[]), \
+                 mock.patch.object(server, "repo_web_url", return_value=""), \
+                 mock.patch.object(server, "base_branch", return_value="main"), \
+                 mock.patch.object(server, "archived_feature_jobs", return_value=[]), \
+                 mock.patch.object(server, "allowed_auth_sources", return_value={"git@example.org": "git", "owner@example.org": "owner"}), \
+                 mock.patch.object(server.delivery_view, "overview", return_value={"testers": {"groups": []}}), \
+                 mock.patch.object(server, "git", return_value="abc123\x00subject\x00now\x00Author"):
+                res_member = server.delivery_overview(root, user_email="member@example.org")
+                self.assertEqual(res_member["user_email"], "member@example.org")
+                res_anon = server.delivery_overview(root, user_email=None)
+                self.assertEqual(res_anon["user_email"], "")
+
+    def test_delivery_uses_isolated_worktree_instead_of_checkout(self):
+        repo = Path(__file__).resolve().parents[1]
+        smoke = (repo / "orchestrator" / "scripts" / "smoke_test_delivery.py").read_text()
+        deliver = (repo / "orchestrator" / "scripts" / "deliver_build.py").read_text()
+        from orchestrator.web import server
+
+        self.assertIn("worktrees.scratch(ROOT, branch", smoke)
+        self.assertIn("ORCHESTRATOR_DELIVERY_WORKTREE", smoke)
+        self.assertNotIn('["git", "checkout"', smoke)
+        self.assertIn("ORCHESTRATOR_DELIVERY_WORKTREE", deliver)
+        self.assertNotIn("distribute", server.FOLDER_GIT_ACTIONS)
+
+
 if __name__ == "__main__":
     unittest.main()

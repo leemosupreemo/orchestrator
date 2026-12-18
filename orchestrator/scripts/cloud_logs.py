@@ -355,12 +355,28 @@ def list_sessions(client: SentryLogsClient, *, since: str = "24h", limit: int = 
     return list(seen.values())[:limit]
 
 
-def resolve_session(client: SentryLogsClient, session: str | None, since: str) -> str:
+def resolve_session(client: SentryLogsClient, session: str | None, since: str, *,
+                    build: str | None = None, version: str | None = None, device: str | None = None) -> str:
     if session and session != "latest":
         return session
-    sessions = list_sessions(client, since=since, limit=1)
+    sessions = list_sessions(client, since=since, limit=20)
     if not sessions:
         raise CloudLogsError(f"No app sessions found in the last {since}. Launch the app, wait ~5s, and retry.")
+    b = str(build or "").strip()
+    v = str(version or "").strip()
+    d = str(device or "").strip().lower()
+    if b:
+        match = next((s for s in sessions if str(s.build or "").strip() == b), None)
+        if match:
+            return match.session
+    if v:
+        match = next((s for s in sessions if str(s.version or "").strip() == v), None)
+        if match:
+            return match.session
+    if d:
+        match = next((s for s in sessions if d in str(s.device or "").strip().lower()), None)
+        if match:
+            return match.session
     return sessions[0].session
 
 
@@ -399,12 +415,13 @@ def write_pull(session: str, rows: list[dict[str, Any]], meta: dict[str, Any],
 
 def pull(session: str | None = "latest", *, since: str = "24h", min_level: str | None = None,
          extra_query: str = "", max_rows: int = DEFAULT_MAX_ROWS,
-         client: SentryLogsClient | None = None) -> Path:
+         client: SentryLogsClient | None = None,
+         build: str | None = None, version: str | None = None, device: str | None = None) -> Path:
     """Pulls one app session's logs to disk and returns the output directory."""
     if client is None:
         config = load_config()
         client = SentryLogsClient(config, config.token())
-    resolved = resolve_session(client, session, since)
+    resolved = resolve_session(client, session, since, build=build, version=version, device=device)
     rows = fetch_session_logs(client, resolved, since=since, min_level=min_level,
                               extra_query=extra_query, max_rows=max_rows)
     if not rows:
@@ -414,10 +431,10 @@ def pull(session: str | None = "latest", *, since: str = "24h", min_level: str |
     return write_pull(resolved, rows, meta)
 
 
-def resolve_log_ref(ref: str) -> str:
+def resolve_log_ref(ref: str, *, build: str | None = None, version: str | None = None, device: str | None = None) -> str:
     """Turns `cloud:latest` / `cloud:<session>` into a freshly pulled log directory."""
     session = ref[len(REF_PREFIX):].strip() or "latest"
-    out_dir = pull(session)
+    out_dir = pull(session, build=build, version=version, device=device)
     try:
         return str(out_dir.relative_to(ROOT))
     except ValueError:

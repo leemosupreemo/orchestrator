@@ -183,6 +183,7 @@
     let jobs = null; // null until loaded, then the list, or "error"
     let sentAsImprovement = false;
     let submitting = false;
+    let submitError = "";
     let deliveryState = "sent"; // 'sent' | 'queued' | 'failed'
     let queuedOffline = false;
     let currentUserName = "";
@@ -297,54 +298,59 @@
           </div>
         `;
       } else {
-        // One form for feedback, feature requests and Orchestrator improvements (an option, not a separate mode).
         const isFeature = currentCategory === "feature_request";
         const isSupport = currentCategory === "support";
         const hasEmail = contactEmail.trim().length > 0 && contactEmail.includes("@");
         const ready = hasText && (!improve || hasEmail) && !submitting;
+        const modalTitle = improve ? "Improve Orchestrator" : isSupport ? "Contact support" : isFeature ? "Suggest a feature" : "How can we improve?";
+        const modalSubtitle = improve
+          ? "Attach the job holding your improvement to submit it for review and prize eligibility."
+          : isSupport
+            ? `Tell us how we can help, or email <span class="feedback-email">${SUPPORT_EMAIL}</span>.`
+            : isFeature
+              ? "Describe the feature you would like to see in Orchestrator."
+              : "Share an issue, suggestion or idea with our team.";
+        const submitLabel = submitting ? "Sending…" : isSupport ? "Send message" : improve ? "Submit improvement" : "Send feedback";
         contentHtml = `
           <button type="button" class="feedback-close-btn" id="feedback-modal-close" aria-label="Close">✕</button>
-          <h2 class="feedback-title" style="text-align: center;">${isSupport ? "Contact support" : isFeature ? "What feature is missing?" : "How can we improve?"}</h2>
-          <p class="feedback-subtitle" style="text-align: left;">
-            ${isSupport ? "Tell us how we can help. Your message goes to" : isFeature ? "Tell us what feature you would want in Orchestrator. We prioritize our roadmap from your requests." : "Tell us what felt off or share any ideas. Your feedback gets sent directly to our team at"} <span class="feedback-email">${SUPPORT_EMAIL}</span>.
-          </p>
+          <h2 class="feedback-title">${modalTitle}</h2>
+          <p class="feedback-subtitle">${modalSubtitle}</p>
+          ${submitError ? `<div class="feedback-error" role="alert">${escapeHtml(submitError)}</div>` : ""}
           <div class="feedback-fields-stack">
             <label class="feedback-field">
-              <span>Contact Email ${improve ? '<strong class="accent-required">(required for prize delivery)</strong>' : '<span class="muted">(optional, for follow-up)</span>'}</span>
-              <input type="email" id="feedback-modal-email" class="feedback-input" value="${escapeHtml(contactEmail)}" placeholder="you@example.com${improve ? "" : " (optional)"}">
-            </label>
-            <label class="feedback-field">
-              <span>${isFeature ? "Feature Title" : "Topic or Feature"} <span class="muted">(optional)</span></span>
-              <input type="text" id="feedback-modal-title" class="feedback-input" value="${escapeHtml(title)}" placeholder="e.g. Missing feature, planning speed, UI suggestion...">
-            </label>
-            <label class="feedback-field">
-              <span>${improve ? "What you improved and how you tested it" : isFeature ? "Describe the missing feature" : "Your Feedback or Suggestion"}</span>
+              <span>${improve ? "What you improved and how you tested it" : isFeature ? "Feature description" : "Feedback"}</span>
               <textarea
                 id="feedback-modal-text"
                 class="feedback-textarea"
-                placeholder="${improve ? "Explain what you changed in Orchestrator, why it's valuable, and how you tested it..." : isFeature ? "Describe what this feature would do and why you'd like it..." : "Tell us what could be better, report an issue, or share any suggestions..."}"
+                placeholder="${improve ? "Explain what you changed and how you tested it…" : isFeature ? "Describe what this feature would do…" : "Tell us what could be better…"}"
               >${escapeHtml(text)}</textarea>
             </label>
-            ${!hasText ? '<p id="feedback-empty-hint" class="feedback-empty-hint">Write something above to send.</p>' : ""}
-            <label class="check feedback-improve-toggle"><input type="checkbox" id="feedback-improve-toggle" ${improve ? "checked" : ""}><span>I improved Orchestrator itself, tag it to attach</span></label>
+            <label class="feedback-field">
+              <span>${isFeature ? "Feature name" : "Topic"} <span class="muted">(optional)</span></span>
+              <input type="text" id="feedback-modal-title" class="feedback-input" value="${escapeHtml(title)}" placeholder="${isFeature ? "e.g. Offline mode" : "e.g. Job planning"}">
+            </label>
+            <label class="feedback-field">
+              <span>Email ${improve ? '<strong class="accent-required">(required for prize delivery)</strong>' : '<span class="muted">(optional)</span>'}</span>
+              <input type="email" id="feedback-modal-email" class="feedback-input" value="${escapeHtml(contactEmail)}" placeholder="you@example.com">
+              ${improve ? `<small class="feedback-field-help muted" id="feedback-email-hint"${hasText && !hasEmail ? "" : " hidden"}>Add a valid email so we can reach you about the prize.</small>` : `<small class="feedback-field-help muted">We’ll only use this to follow up on your feedback.</small>`}
+            </label>
             ${improve ? `<div class="feedback-improve-box" id="feedback-improve-box">
               <p class="feedback-prize-line"><span aria-hidden="true">🏆</span> Selected improvements win a prize and are added to Orchestrator for everyone.</p>
               ${improvementJobsHtml()}
-              <p id="feedback-email-hint" class="feedback-empty-hint" style="color: var(--warn);" ${hasText && !hasEmail ? "" : "hidden"}>Add a valid contact email so we can reach you about the prize.</p>
             </div>` : ""}
           </div>
           <div class="feedback-actions">
+            <button type="button" class="btn ghost" id="feedback-modal-cancel">Cancel</button>
             <button
               type="button"
               class="btn primary feedback-submit-btn"
               id="feedback-modal-send"
+              data-why="${submitting ? "Sending…" : !hasText ? "Write your feedback first." : "Enter your email first."}"
               ${ready ? "" : "disabled"}
-              ${ready ? "" : `title="${hasText ? "Enter a valid contact email to be eligible for the prize." : "Write something in the field above before sending."}"`}
             >
-              ${submitting ? root.RunProgressView?.renderLoading({ compact: true }) || "" : '<svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>'}
-              <span>${submitting ? "Sending…" : isSupport ? "Send message" : "Send feedback"}</span>
+              ${submitting ? (root.RunProgressView?.renderLoading({ compact: true }) || '<span class="spinner inline-spinner" aria-hidden="true"></span>') : ""}
+              <span>${submitLabel}</span>
             </button>
-            <button type="button" class="btn ghost" id="feedback-modal-cancel">Cancel</button>
           </div>
         `;
       }
@@ -495,6 +501,17 @@
           submitting = false;
           deliveryState = outcome;
           if (outcome === "queued") queuedOffline = !isOnline();
+          if (outcome === "failed") {
+            submitError = "Couldn’t send your feedback. Please try again.";
+            render();
+            return;
+          }
+          submitError = "";
+          if (!improve && typeof root.toast === "function") {
+            close();
+            root.toast("✓ Thanks for your feedback!");
+            return;
+          }
           currentStep = "thankyou";
           render();
         };
@@ -524,6 +541,7 @@
       attached = new Set(improve && detectedJobId ? [detectedJobId] : []);
       jobs = null;
       submitting = false;
+      submitError = "";
       deliveryState = "sent";
       queuedOffline = false;
       currentUserName = userName || (root.state?.you?.name || "");
@@ -546,8 +564,9 @@
       }
 
       if (improve) loadJobs();
+      const isCoarse = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
       const ta = dlg.querySelector("#feedback-modal-text");
-      if (ta) {
+      if (ta && !isCoarse) {
         ta.focus();
       }
     }

@@ -155,8 +155,23 @@ def sanitize_runtime_log(text: str) -> str:
     return sanitized
 
 
+_SENSITIVE_LOG_PATTERNS = [
+    (re.compile(r"(Authorization\s*:\s*Bearer\s+)[^\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\b(Bearer\s+)[A-Za-z0-9._\-]{12,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"((?:SENTRY_LOGS_TOKEN|SENTRY_AUTH_TOKEN|API_KEY|ACCESS_TOKEN|SECRET_KEY|PASSWORD)\s*[=:]\s*)[^\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\b(?:sntryu|sntrys|ghp|gho|github_pat|sk-ant|sk)-[A-Za-z0-9_\-]{10,}\b"), "[REDACTED_TOKEN]"),
+]
+
+
+def redact_sensitive_log_text(content: str) -> str:
+    text = content
+    for pattern, repl in _SENSITIVE_LOG_PATTERNS:
+        text = pattern.sub(repl, text)
+    return text
+
+
 def append_runtime_log(current: str, header: str, content: str) -> str:
-    cleaned = content.strip()
+    cleaned = redact_sensitive_log_text(content).strip()
     if not cleaned:
         return current
 
@@ -468,11 +483,21 @@ def run_propose(job: dict, job_path: Path, logs_path: str | None, feedback: str 
 
             section_header = f"\n=== LOG SOURCE: {source_description} [{label}] ===\n"
 
+            raw_ref = lp
             if is_log_ref(lp):
-                # `cloud:latest` / `cloud:<session>`: pull fresh device logs each iteration.
+                # `cloud:latest` / `cloud:<session>`: pull fresh device logs each iteration, preferring matching build/version/device.
                 try:
-                    lp = resolve_log_ref(lp)
+                    lp = resolve_log_ref(
+                        lp,
+                        build=str(job.get("build_number") or job.get("delivery_build") or "") or None,
+                        version=str(job.get("app_version") or "") or None,
+                        device=str(job.get("device") or "") or None,
+                    )
                     print(f"        [cloud] pulled -> {lp}")
+                    used_sources = job.setdefault("debug_log_sources", [])
+                    if isinstance(used_sources, list):
+                        used_sources.append({"ref": raw_ref, "resolved": lp, "at": int(time.time())})
+                        job["debug_log_sources"] = used_sources[-20:]
                 except CloudLogsError as exc:
                     print(f"        [skip] cloud logs unavailable: {exc}")
                     continue

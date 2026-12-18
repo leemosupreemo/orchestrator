@@ -33,17 +33,18 @@ class FeedbackFrontendFileTests(unittest.TestCase):
 
     def test_modal_ui_copy_and_layout(self):
         js = FEEDBACK_JS.read_text(encoding="utf-8")
-        # Centered title and left-aligned subtitle
         self.assertIn("How can we improve?", js)
-        self.assertIn("Tell us what felt off or share any ideas.", js)
-        self.assertIn("Write something above to send.", js)
+        self.assertIn("Share an issue, suggestion or idea with our team.", js)
+        self.assertNotIn("Write something above to send.", js)
         self.assertIn("Send feedback", js)
-        # Improving Orchestrator is an option inside the one form, with a brief line about the prize
-        self.assertIn("I improved Orchestrator itself, tag it to attach", js)
+        self.assertNotIn("I improved Orchestrator itself, tag it to attach", js)
         self.assertIn("Selected improvements win a prize", js)
         self.assertNotIn("feedback-tab-improve", js)  # no separate Improve tab
         self.assertNotIn("Prize Challenge", js)
-        self.assertIn("What feature is missing?", js)
+        self.assertIn("Suggest a feature", js)
+        self.assertIn("We’ll only use this to follow up on your feedback.", js)
+        self.assertIn("Couldn’t send your feedback. Please try again.", js)
+        self.assertIn("Thanks for your feedback!", js)
         # Emoji satisfaction prompt choices
         self.assertIn("Enjoying Orchestrator?", js)
         self.assertIn("Could be better", js)
@@ -58,7 +59,7 @@ class FeedbackFrontendFileTests(unittest.TestCase):
 
     def test_index_html_integration(self):
         html = INDEX_HTML.read_text(encoding="utf-8")
-        self.assertIn('id="feedback-btn"', html)
+        self.assertNotIn('id="feedback-btn"', html)
         self.assertNotIn('id="auto-improve-btn"', html)  # improving Orchestrator lives inside Feedback now
         self.assertIn('id="feedback-dialog"', html)
         self.assertIn('id="i-feedback"', html)
@@ -81,7 +82,7 @@ class FeedbackFrontendFileTests(unittest.TestCase):
 
     def test_app_js_integration(self):
         app = APP_JS.read_text(encoding="utf-8")
-        self.assertIn("#feedback-btn", app)
+        self.assertIn("#help-feedback-btn", app)
         self.assertNotIn("#auto-improve-btn", app)
         self.assertIn("Auto-improve Orchestrator", app)  # the page is still there, reached from Help and the palette
         self.assertIn("Feedback.open", app)

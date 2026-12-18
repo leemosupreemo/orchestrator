@@ -2804,7 +2804,7 @@ def web_previews(root: Path) -> list[dict[str, Any]]:
     return sorted(out, key=lambda p: p.get("at") or 0, reverse=True)
 
 
-def delivery_overview(root: Path, branch: str | None = None) -> dict[str, Any]:
+def delivery_overview(root: Path, branch: str | None = None, user_email: str | None = None) -> dict[str, Any]:
     settings = read_settings(root)
     config = read_json_file(runtime_dir(root) / "project.json")
     jobs = list_jobs(root)
@@ -2855,15 +2855,14 @@ def delivery_overview(root: Path, branch: str | None = None) -> dict[str, Any]:
             "updated": lj.get("updated"),
         }
 
-    auth_sources = allowed_auth_sources(root)
-    user_email = next(iter(auth_sources), "")
+    resolved_email = str(user_email or "").strip()
 
     data["branches"] = all_branches
     data["current_branch"] = current_git_branch
     data["selected_branch"] = target_branch
     data["branch_commit"] = branch_commit
     data["latest_job"] = latest_job
-    data["user_email"] = user_email
+    data["user_email"] = resolved_email
     return data
 
 
@@ -6071,7 +6070,7 @@ def get_project_languages(root: Path, github_repo: str | None = None, scan_local
 
 def is_mobile_app(root: Path, config: dict[str, Any]) -> bool:
     """True when the project builds an app for a phone or simulator, which is when device logs and simulator checks mean something."""
-    if config.get("xcode_project") or config.get("xcode_workspace") or config.get("app_bundle_id") or config.get("remote_logs"):
+    if config.get("xcode_project") or config.get("xcode_workspace") or config.get("app_bundle_id") or config.get("remote_logs") or saved_integrations(root).get("sentry", {}).get("org"):
         return True
     unity = unity_project_kind(root)
     if unity is not None:
@@ -6426,7 +6425,7 @@ def project_state(root: Path) -> dict[str, Any]:
         "dirty_files": len([l for l in status.splitlines() if l.strip()]),
         "scheme": config.get("scheme"),
         "firebase_distribution": bool(config.get("firebase_distribution")),
-        "remote_logs": bool(config.get("remote_logs")),
+        "remote_logs": bool(config.get("remote_logs") or saved_integrations(root).get("sentry", {}).get("org")),
         "mobile_app": is_mobile_app(root, config),
         "web_app": is_web_app(root, config),
         "kind": project_kind(root, config),
@@ -9198,7 +9197,7 @@ SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review
 # Runs that save what they saw on the job, so nothing else may work on it meanwhile, but that aren't work on it themselves.
 LOOKING_ACTIONS = frozenset({"check_resource"})
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).
-FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull", "distribute"})  # distribute checks out the branch it sends
+FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull"})
 
 ACTIONS: dict[str, Action] = {
     "console": Action("Interactive console", lambda p, r: orchestrator_argv("console")),
@@ -11721,7 +11720,8 @@ class UIHandler(BaseHTTPRequestHandler):
             from orchestrator import manifest_deps
             self._json({"items": items, "environment_setup": manifest_deps.summarize_environment_setup(items)})
         elif method == "GET" and parts == ["delivery"]:
-            self._json(delivery_overview(root, branch=(query.get("branch") or [None])[0]))
+            authed_email = str((getattr(self, "_principal", None) or {}).get("email") or "").strip()
+            self._json(delivery_overview(root, branch=(query.get("branch") or [None])[0], user_email=authed_email))
         elif parts == ["delivery", "release"] and method in {"GET", "POST"}:
             self._require_owner("create release tags")
             base = base_branch(root, read_settings(root))

@@ -24,6 +24,8 @@ from common import ROOT, read_json, write_json, format_markdown_for_terminal, Pr
 from orchestrator.project_config import PROJECT_CONFIG, locate_asc_key
 from orchestrator import delivery_adapters, test_commands
 
+BUILD_ROOT = Path(os.environ.get("ORCHESTRATOR_DELIVERY_WORKTREE") or ROOT).resolve()
+
 
 def distribution_script_options(script_path: Path) -> set[str]:
     """Return the long options declared by a project-local delivery script."""
@@ -212,9 +214,17 @@ def deliver_build(job_path: Path):
     else:
         print(f"   \033[1;93m⚠️ Keychain status: {keychain_msg}\033[0m", flush=True)
     
-    # 1. Ensure we are on the correct branch
-    current_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT)).decode("utf-8").strip()
-    if current_branch != branch:
+    # 1. Ensure we are on the correct branch (or isolated worktree pinned to it)
+    current_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(BUILD_ROOT)).decode("utf-8").strip()
+    in_isolated_worktree = bool(os.environ.get("ORCHESTRATOR_DELIVERY_WORKTREE")) and current_branch == "HEAD"
+    if in_isolated_worktree:
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(BUILD_ROOT)).decode("utf-8").strip()
+        branch_sha = subprocess.check_output(["git", "rev-parse", branch], cwd=str(ROOT)).decode("utf-8").strip()
+        if head_sha != branch_sha:
+            print(f"\n\033[1;91m!!! Error: Delivery worktree HEAD ({head_sha[:8]}) does not match '{branch}' ({branch_sha[:8]}).\033[0m", flush=True)
+            sys.exit(1)
+        print(f"\n   \033[1;92m✓ Branch Status:\033[0m \033[90mIsolated worktree at '{branch}' ({head_sha[:8]})\033[0m", flush=True)
+    elif current_branch != branch:
         print(
             f"\n\033[1;91m!!! Error: Delivery job targets branch '{branch}', "
             f"but the working tree is on '{current_branch}'.\033[0m",
@@ -239,7 +249,7 @@ Built: {built_at}
     
     # 3. Call the existing distribution script
     # We use subprocess.call to allow real-time streaming of Xcode and Firebase logs
-    dist_script = ROOT / (PROJECT_CONFIG.distribution_script_path or "scripts/distribute_ios.sh")
+    dist_script = BUILD_ROOT / (PROJECT_CONFIG.distribution_script_path or "scripts/distribute_ios.sh")
     
     if not dist_script.exists():
         print(f"\033[1;91m!!! Error: Distribution script not found at {dist_script}\033[0m", flush=True)
@@ -257,13 +267,13 @@ Built: {built_at}
         # Run the bash script and capture output to both console and file
         project_path = None
         if PROJECT_CONFIG.xcode_project:
-            project_path = ROOT / PROJECT_CONFIG.xcode_project
+            project_path = BUILD_ROOT / PROJECT_CONFIG.xcode_project
         else:
-            project_path = next(iter(sorted(ROOT.glob("*.xcodeproj"))), None)
+            project_path = next(iter(sorted(BUILD_ROOT.glob("*.xcodeproj"))), None)
             
         workspace_path = getattr(PROJECT_CONFIG, "xcode_workspace", None)
         if workspace_path:
-            workspace_path = ROOT / workspace_path
+            workspace_path = BUILD_ROOT / workspace_path
             
         if not project_path and not workspace_path:
             print("!!! Error: No Xcode project or workspace configured for distribution.")
@@ -332,7 +342,7 @@ Built: {built_at}
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                cwd=str(ROOT),
+                cwd=str(BUILD_ROOT),
                 text=True,
                 bufsize=1
             )

@@ -10,12 +10,12 @@
       id: "project",
       label: "Project",
       entries: [
-        {id: "checkup", label: "Project setup", description: "Readiness overview and required prerequisites.", route: "#/checkup", enabled: true, status: null},
-        {id: "git", label: "Git & repository", description: "Repository remote, branch settings, and GitHub connection.", route: "#/git", enabled: true, status: null},
+        {id: "checkup", label: "Project health", description: "Operational readiness and computer diagnostics.", route: "#/checkup", enabled: true, status: null},
+        {id: "git", label: "Repository", description: "Repository remote, branch settings, and GitHub connection.", route: "#/git", enabled: true, status: null},
         {id: "connections", label: "Integrations", description: "External services: Jira, Trello, Figma, Sentry, Datadog, and MCP servers.", route: "#/connections", enabled: true, status: null},
         {id: "projects", label: "Projects", description: "Add, remove, or switch the active project.", route: "#/projects", enabled: true, listed: false, status: null},
         {id: "firebase", label: "Tester build setup", description: "Configure Firebase App Distribution, signing, and tester groups.", route: "#/config/firebase", enabled: true, ownerOnly: true, listed: false, status: null},
-        {id: "xcode-cloud", label: "Xcode Cloud", description: "Cloud builds and CI workflows.", route: "#/config/xcode-cloud", enabled: true, listed: false, status: null},
+        {id: "verification", label: "Verification", description: "Automated checks, build commands, and cloud verification.", route: "#/config/verification", enabled: true, ownerOnly: true, status: null},
       ],
     },
     {
@@ -881,22 +881,45 @@
     };
   }
 
-  function renderXcodeCloud(state) {
+  function renderVerification(state) {
     const xc = state.xcode_cloud || {};
+    const autoVerify = state.auto_verify !== false;
     return {
-      title: "Xcode Cloud & CI",
-      sub: "Configure continuous integration workflows with Xcode Cloud.",
+      title: "Verification",
+      sub: "Automatically check changes after jobs and before delivery.",
       html: `<div class="configuration-page">
         <section class="card configuration-card">
-          <div class="card-h"><h2>Xcode Cloud Integration</h2></div>
-          <div class="card-b stack">
-            <div class="notice ${xc.configured ? "good" : ""}">
-              ${xc.configured ? "✓ Xcode Cloud CI scripts / config detected in this repository." : "ℹ️ No Xcode Cloud ci_scripts directory found in project root."}
-            </div>
-            <p>Orchestrator can automatically run pre-build checks and linting during Xcode Cloud runs via <code>ci_scripts/ci_post_clone.sh</code>.</p>
-            <div class="row">
-              <button type="button" class="btn small go" data-config-action="xcode-setup">Configure ci_scripts</button>
-            </div>
+          <div class="card-b stack gap-12">
+            <label class="yolo-switch">
+              <input type="checkbox" role="switch" id="verification-auto-toggle"${autoVerify ? " checked" : ""}>
+              <span>Automatically check changes</span>
+            </label>
+            <p class="muted t-secondary m-0">Run relevant tests and build checks after changes. Mandatory safety and completion checks remain enforced.</p>
+            <details class="fold">
+              <summary class="muted">Additional checks</summary>
+              <div class="stack gap-12 pt-8">
+                <div class="stack gap-4">
+                  <strong>Cloud verification</strong>
+                  <p class="muted t-secondary m-0">${xc.configured ? "Xcode Cloud configuration detected in this repository." : "Optional cloud builds and CI providers are managed under Integrations."}</p>
+                  <div><a class="btn small ghost" href="#/connections">Builds &amp; verification</a></div>
+                </div>
+                <div class="stack gap-4">
+                  <strong>Build and test commands</strong>
+                  <p class="muted t-secondary m-0">Configure test suites, frameworks, and automated checks.</p>
+                  <div><a class="btn small ghost" href="#/tests">Open Tests</a></div>
+                </div>
+                <div class="stack gap-4">
+                  <strong>Required checks before delivery</strong>
+                  <p class="muted t-secondary m-0">Manage build targets, signing, and pre-delivery prerequisites.</p>
+                  <div><a class="btn small ghost" href="#/delivery/setup">Delivery setup</a></div>
+                </div>
+                <div class="stack gap-4">
+                  <strong>Verification environment</strong>
+                  <p class="muted t-secondary m-0">Inspect installed tools, SDKs, and computer readiness.</p>
+                  <div><a class="btn small ghost" href="#/checkup">Project health</a></div>
+                </div>
+              </div>
+            </details>
           </div>
         </section>
       </div>`,
@@ -934,7 +957,7 @@
     if (section === "ai-instructions") return renderAiInstructions(state);
     if (section === "fleet") return renderFleet(state);
     if (section === "firebase") return renderFirebase(state);
-    if (section === "xcode-cloud") return renderXcodeCloud(state);
+    if (section === "verification") return renderVerification(state);
     if (section === "updates") return renderUpdates(state);
     return renderChooser(state);
   }

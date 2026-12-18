@@ -280,7 +280,7 @@ class SessionComputerTests(unittest.TestCase):
 class SmallLayoutFixesTests(unittest.TestCase):
     def test_the_analytics_provider_row_has_the_cards_padding(self):
         app = APP.read_text(encoding="utf-8")
-        self.assertIn('<div class="card-b row gap-12 wrap align-center analytics-provider-row">', app)
+        self.assertIn('id="success-primary-metric"', app)
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn(".analytics-summary .analytics-provider-row { padding: 0 var(--space-4) var(--space-4); }", css)
 
@@ -1103,9 +1103,8 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
     def test_analytics_page_includes_performance_metrics_subsection(self):
         app = APP.read_text(encoding="utf-8")
         srv = (APP.parents[3] / "orchestrator" / "web" / "server.py").read_text(encoding="utf-8")
-        self.assertIn('id="analytics-performance"', app)
-        self.assertIn("<h2>Performance metrics</h2>", app)
-        self.assertIn("API latency (p50 / p95)", app)
+        self.assertIn('title: "Success metrics"', app)
+        self.assertIn('id="success-guardrails"', app)
         self.assertIn("def performance_metrics(", srv)
         self.assertIn('"performance": performance_metrics(root)', srv)
 
@@ -1115,7 +1114,7 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
             self.assertIn(pid, integrations.PROVIDERS)
         app = APP.read_text(encoding="utf-8")
         self.assertIn('providers: ["sentry", "datadog", "new_relic"]', app)
-        self.assertIn('#/connections#connections-plugins-diagnostics', app)
+        self.assertIn('name: "Application monitoring"', app)
 
     def test_mixpanel_card_explains_project_token_vs_mcp_oauth(self):
         app = APP.read_text(encoding="utf-8")
@@ -1132,5 +1131,4 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
         app = APP.read_text(encoding="utf-8")
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn(".field-placeholder", css)
-        self.assertIn('class="field-placeholder">No KPIs yet', app)
         self.assertIn('class="field-placeholder">${esc(s.hint)}', app)

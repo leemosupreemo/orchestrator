@@ -4295,10 +4295,17 @@ function setHeader({ title, titleHtml = "", sub = "", actions = "", status = "" 
   const subEl = $("#page-sub");
   subEl.innerHTML = sub;
   subEl.hidden = !sub;
-  setHeaderActions(actions);
-  // A page's status control (Home's setup health) also sits at the right of the phone header, the very top of the screen.
+  const healthHtml = typeof homeHealthIndicator === "function" && typeof setupState !== "undefined" ? homeHealthIndicator(setupState) : "";
+  const desktopActions = actions && String(actions).includes("home-health-inline")
+    ? actions
+    : healthHtml
+      ? `<div class="global-topbar-tools row gap-8 align-center">${actions || ""}${healthHtml}</div>`
+      : actions;
+  setHeaderActions(desktopActions);
+  // A page's status control (setup health shield) also sits at the right of the phone header, the very top of the screen.
   const end = $("#mobile-header-end");
-  if (end) { end.innerHTML = status; end.toggleAttribute("aria-hidden", !status); }
+  const mobileStatus = status || healthHtml;
+  if (end) { end.innerHTML = mobileStatus; end.toggleAttribute("aria-hidden", !mobileStatus); }
   document.title = Notifications.tabTitle(`${title} · Orchestrator`, state.inbox_count || 0);
 }
 
@@ -8941,7 +8948,7 @@ pages.job = async ([id], _query, { asRemote = false, remoteReachable = false } =
       <label class="sr-only" for="job-steer-text">Tell the AI what to change</label>
       <textarea id="job-steer-text" name="text" rows="2"${steer.required ? " required" : ""} placeholder="Tell the AI what to change${steer.required ? "" : ", or what went wrong (optional)"}"></textarea>
       <div class="job-steer-foot">${steer.hint ? `<small class="muted">${esc(steer.hint)}</small>` : ""}
-        ${steer.mode === "debug" && state.project?.remote_logs ? `<label class="check"><input type="checkbox" name="device_logs" checked><span>Include newest device logs</span></label>` : ""}
+        ${steer.mode === "debug" && state.project?.remote_logs ? `<label class="check"><input type="checkbox" name="device_logs" checked><span>Include matching app logs</span></label>` : ""}
         <button type="submit" class="btn small${steer.primary ? " primary" : ""}">${esc(steer.button)}</button></div>
     </form>` : "";
   const listOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim().startsWith("[") ? (() => { try { return JSON.parse(v); } catch { return []; } })() : [])
@@ -12146,7 +12153,8 @@ async function loadServerCard(box, canSend = false, onState = () => {}, { homeMo
     box.hidden = !view?.servers?.length;
     const picked = pickDefaultServer(view);
     onState(picked ? { required: (view.app || []).some((a) => a.id === picked.id && a.machine === view.machine),
-      ready: view.docker !== false && picked.status?.state === "running" } : null);
+      ready: view.docker !== false && picked.status?.state === "running",
+      state: view.docker === false ? "failed" : (picked.status?.state || "stopped") } : null);
     box.querySelector("#server-machine")?.addEventListener("change", (e) => load(e.target.value));
     box.querySelectorAll("[data-server-action]").forEach((btn) => btn.addEventListener("click", async () => {
       const server = view.servers.find((x) => x.id === btn.closest("[data-server]").dataset.server);
@@ -12436,9 +12444,15 @@ function wireDeliveryPrereqs(view, d, { setupPage = false } = {}) {
         } else if (s?.ready) {
           statusEl.hidden = false;
           statusEl.innerHTML = `<span class="delivery-dot" data-state="ready"></span><span>Server ready</span>`;
+        } else if (s?.state === "starting") {
+          statusEl.hidden = false;
+          statusEl.innerHTML = `<span class="delivery-dot" data-state="auto"></span><span>Starting server…</span>`;
+        } else if (s?.state === "failed" || s?.state === "error") {
+          statusEl.hidden = false;
+          statusEl.innerHTML = `<span class="delivery-dot" data-state="failed"></span><span>Server couldn't start · <a href="#server-card">Fix</a></span>`;
         } else {
           statusEl.hidden = false;
-          statusEl.innerHTML = `<span class="delivery-dot" data-state="auto"></span><span>Server will start automatically</span>`;
+          statusEl.innerHTML = `<span class="delivery-dot" data-state="auto"></span><span>Starts automatically</span>`;
         }
       }
     });
@@ -12475,10 +12489,13 @@ pages.delivery = async (args, query) => {
   const { testers, branches = [], current_branch = "", selected_branch = "", latest_job = null, user_email = "" } = d;
   const targetPlatform = d.target?.delivery_platform || "ios";
   const platformLabel = { ios: "iOS", android: "Android", file: "Custom build", web: "Web preview" }[targetPlatform] || "App";
-  const recipientKey = `orchestrator_delivery_recipient_${state.project?.name || "default"}`;
-  let savedRecipient = "me";
-  try { savedRecipient = localStorage.getItem(recipientKey) || "me"; } catch {}
-  if (savedRecipient.startsWith("group:") && !testers.groups.includes(savedRecipient.slice(6))) savedRecipient = "me";
+  const recipientUser = state.you?.email || state.you?.kind || "anon";
+  const recipientProject = state.project?.id || state.project?.name || "default";
+  const recipientKey = `orchestrator_delivery_recipient_${recipientUser}_${recipientProject}`;
+  let savedRecipient = user_email ? "me" : (testers.groups[0] ? `group:${testers.groups[0]}` : "me");
+  try { savedRecipient = localStorage.getItem(recipientKey) || savedRecipient; } catch {}
+  if (savedRecipient === "me" && !user_email && testers.groups[0]) savedRecipient = `group:${testers.groups[0]}`;
+  if (savedRecipient.startsWith("group:") && !testers.groups.includes(savedRecipient.slice(6))) savedRecipient = user_email ? "me" : (testers.groups[0] ? `group:${testers.groups[0]}` : "me");
   const sourceJob = (jobParam && Array.isArray(state.jobs) ? state.jobs.find((j) => j.id === jobParam) : null) || latest_job;
   const draftNotes = sourceJob ? `${sourceJob.title || sourceJob.summary || ""}`.trim() : "";
 
@@ -12521,7 +12538,7 @@ pages.delivery = async (args, query) => {
           <div class="field">
             <label for="delivery-recipient-select"><span>Recipients</span></label>
             <select id="delivery-recipient-select" name="recipient">
-              <option value="me"${savedRecipient === "me" ? " selected" : ""}>Just me</option>
+              <option value="me"${savedRecipient === "me" ? " selected" : ""}${user_email ? "" : " disabled"}>${user_email ? "Just me" : "Just me (sign in to resolve email)"}</option>
               ${testers.groups.map((g) => `<option value="group:${esc(g)}"${savedRecipient === `group:${g}` ? " selected" : ""}>${esc(g)}</option>`).join("")}
               <option disabled>──────────</option>
               <option value="__new_group__">+ New group…</option>
@@ -12532,11 +12549,16 @@ pages.delivery = async (args, query) => {
           <div class="field">
             <div class="delivery-notes-head">
               <label for="delivery-notes"><span>Release notes <span class="muted">(optional)</span></span></label>
-              ${draftNotes ? `<button type="button" class="btn small ghost" id="delivery-generate-notes">Generate</button>` : ""}
+              ${draftNotes ? `<button type="button" class="btn small ghost" id="delivery-generate-notes">Use job summary</button>` : ""}
             </div>
             <textarea id="delivery-notes" name="notes" rows="2" placeholder="What's changed in this build?">${jobParam && draftNotes ? esc(draftNotes) : ""}</textarea>
           </div>
-          ${d.servers_for_app?.length ? `<div class="delivery-server-status muted t-secondary" id="delivery-server-status"><span class="delivery-dot" data-state="auto"></span><span>Server will start automatically</span></div>` : ""}
+          ${d.servers_for_app?.length ? `<div class="delivery-server-status muted t-secondary" id="delivery-server-status"><span class="delivery-dot" data-state="auto"></span><span>Checking server…</span></div>` : ""}
+          ${latest_job && ["failed", "blocked", "needs_you"].includes(latest_job.status)
+            ? `<div class="delivery-server-status t-secondary"><span class="delivery-dot" data-state="failed"></span><span>Verification incomplete · <a href="#/jobs/${encodeURIComponent(latest_job.id)}">Review issues</a></span></div>`
+            : latest_job && ["done", "completed"].includes(latest_job.status)
+              ? `<div class="delivery-server-status muted t-secondary"><span class="delivery-dot" data-state="ready"></span><span>Ready to distribute · All required checks passed.</span></div>`
+              : ""}
           <div class="row gap-12 align-center">
             <button type="submit" class="btn primary" ${act("distribute")}>Build &amp; send</button>
             ${testers.invite_url ? `
@@ -12653,6 +12675,10 @@ pages.delivery = async (args, query) => {
           const notes = (fd.get("notes") || "").trim();
           const group = recipient.startsWith("group:") ? recipient.slice(6).trim() : "";
           const testersTarget = recipient === "me" ? user_email : "";
+          if (recipient === "me" && !testersTarget) {
+            toast("Sign in or choose a tester group to send this build.", true);
+            return;
+          }
           const withServers = Boolean(d.servers_for_app?.length);
           const params = { branch: selected_branch, group, testers: testersTarget, notes, ...(withServers ? { with_servers: true } : {}) };
           runAction("distribute", params, { skipConfirm: false });
@@ -13059,73 +13085,82 @@ pages.packages = async () => {
 
 pages.measure = async (_, query) => {
   const data = await api("analytics");
-  const { features } = data;
-  const connected = data.provider && data.key_set;
-  const allKpis = features.flatMap((f) => f.kpis || []);
-  const measuredKpis = allKpis.filter((k) => k.measurements?.length);
-  const perf = data.performance || {};
-  const perfLatency = perf.api_p50_ms != null ? `${perf.api_p50_ms} ms / ${perf.api_p95_ms} ms` : "—";
-  const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${Math.round(s)}s` : `${(s / 60).toFixed(1)}m`);
-  const monitoring = Array.isArray(data.monitoring) && data.monitoring.length
-    ? data.monitoring
-    : [{ id: "sentry", name: "Sentry", connected: false }, { id: "datadog", name: "Datadog", connected: false }, { id: "new_relic", name: "New Relic", connected: false }];
-  const kpiRow = (f, k) => {
-    const st = k.status, [label, tone] = KPI_STATE[st.state];
-    const trend = st.trend === "better" ? "▲ better" : st.trend === "worse" ? "▼ worse" : st.trend === "flat" ? "▬ flat" : "";
-    return `<div class="item kpi-row"><div class="main-col"><div class="title">${esc(k.name)}</div>
-        <div class="meta"><span class="mono">${esc(k.event)}</span> · ${k.target === null ? "no target" : `${k.direction === "up" ? "at least" : "at most"} ${esc(k.target)}${k.unit ? ` ${esc(k.unit)}` : ""}`}</div></div>
-      <div class="kpi-latest">${st.latest ? `<strong>${esc(st.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}</strong><span class="muted">${esc(ago(st.latest.t))}${trend ? ` · ${trend}` : ""}</span>` : `<span class="muted">—</span>`}</div>
-      <span class="pill ${tone}">${esc(label)}</span>
-      <div class="side">${st.state === "behind" ? `<a class="btn small primary" href="#/new?type=feature&feature=${encodeURIComponent(f.id)}&summary=${encodeURIComponent(improveKpiSummary(k, st))}">Plan an improvement</a>` : ""}<button class="btn small" data-kpi="measure" data-f="${esc(f.id)}" data-k="${esc(k.id)}">Log result</button>
-        ${moreMenu([["Edit", `data-kpi="edit" data-f="${esc(f.id)}" data-k="${esc(k.id)}"`], ["Delete", `data-kpi="delete" data-f="${esc(f.id)}" data-k="${esc(k.id)}"`, "You can undo for 10 seconds", "danger"]])}</div>
-      ${k.measurements.length ? `<details class="kpi-log"><summary>Learning log (${k.measurements.length})</summary>${k.measurements.slice().reverse().map((m) => `<div class="kpi-entry"><span class="mono">${esc(m.value)}${k.unit ? ` ${esc(k.unit)}` : ""}</span> <span class="muted">${esc(ago(m.t))}</span>${m.decision ? ` <span class="pill ${m.decision === "drop" ? "failed" : m.decision === "iterate" ? "attention" : "done"}">${esc(DECISION_LABEL[m.decision])}</span>` : ""}${m.note ? ` <span>${esc(m.note)}</span>` : ""}</div>`).join("")}</details>` : ""}
+  const features = data.features || [];
+  const connected = Boolean(data.provider && data.key_set);
+  const allKpis = features.flatMap((f) => (f.kpis || []).map((k) => ({ ...k, _featureId: f.id, _featureName: f.name })));
+  const primary = allKpis.find((k) => k.role === "primary") || allKpis[0] || null;
+  const guardrails = allKpis.filter((k) => k !== primary).slice(0, 3);
+  const monitoring = (Array.isArray(data.monitoring) ? data.monitoring : []).filter((m) => m.connected);
+  const fmtTarget = (k) => k.target == null ? "" : `${k.direction === "up" ? "≥" : k.direction === "down" ? "≤" : ""}${esc(k.target)}${k.unit ? ` ${esc(k.unit)}` : ""}`;
+  const fmtValue = (k) => k.status?.latest ? `${esc(k.status.latest.value)}${k.unit ? ` ${esc(k.unit)}` : ""}` : "Awaiting data";
+  const firstFeatureId = features[0]?.id || "";
+
+  const guardrailRow = (k) => {
+    const st = k.status || {};
+    const dot = st.state === "on_track" || st.state === "ok" ? "ready" : st.state === "behind" ? "failed" : "auto";
+    const targetText = fmtTarget(k);
+    return `<div class="item kpi-row">
+      <div class="main-col">
+        <div class="title row gap-8 align-center"><span class="delivery-dot" data-state="${dot}"></span><span>${esc(k.name)}</span></div>
+        <div class="meta">${esc(fmtValue(k))}${targetText ? ` / ${targetText}` : ""}${k.event ? ` · <span class="mono">${esc(k.event)}</span>` : ""}</div>
+      </div>
+      <div class="side">
+        ${st.state === "behind" ? `<a class="btn small primary" href="#/new?type=feature&feature=${encodeURIComponent(k._featureId)}&summary=${encodeURIComponent(improveKpiSummary(k, st))}">Investigate</a>` : ""}
+        <button type="button" class="btn small ghost" data-kpi="edit" data-f="${esc(k._featureId)}" data-k="${esc(k.id)}">Edit</button>
+      </div>
     </div>`;
   };
-  const card = (f) => `<section class="card mb-16" id="analytics-feature-${esc(f.id)}"><div class="card-h"><h2>${esc(f.name)}</h2><div class="row"><button class="btn small" data-kpi="autofill" data-f="${esc(f.id)}" title="A model suggests the one metric that best shows this feature is working">Suggest a KPI</button><button class="btn small" data-kpi="add" data-f="${esc(f.id)}">Add KPI</button></div></div>
-    ${f.kpis.length ? `<div class="list">${f.kpis.map((k) => kpiRow(f, k)).join("")}</div>` : `<div class="card-b"><p class="field-placeholder">No KPIs yet — add one or let AI suggest one.</p></div>`}</section>`;
-  return {
-    title: "Analytics",
-    sub: "",
-    actions: features.some((f) => f.kpis.length) ? `<button class="btn" id="export-plan">Export tracking plan</button>` : "",
-    html: `
-      <section class="card mb-16 analytics-summary">
-        <div class="stats">
-          <div class="stat stat-hero"><div class="k">Feature KPIs</div><div class="v">${allKpis.length}</div></div>
-          <div class="stat"><div class="k">Analytics platform</div><div class="v">${data.provider ? esc(data.provider_name || data.provider) : "None connected"}</div></div>
+
+  let mainHtml = "";
+  if (!primary && !data.success_measures?.trim()) {
+    mainHtml = `<section class="card mb-16" id="success-metrics-empty">
+      <div class="card-b stack gap-12">
+        <h2 class="m-0">What does success look like?</h2>
+        <p class="muted m-0">Choose the main outcome you want to improve and any measures you want to protect.</p>
+        <div class="row gap-8 wrap">
+          <button type="button" class="btn primary" ${firstFeatureId ? `data-kpi="add" data-f="${esc(firstFeatureId)}"` : `id="edit-success-measures"`}>Define metrics</button>
+          ${firstFeatureId ? `<button type="button" class="btn" data-kpi="autofill" data-f="${esc(firstFeatureId)}">Suggest metrics</button>` : ""}
         </div>
-        <div class="card-b row gap-12 wrap align-center analytics-provider-row">${data.provider ? `<span class="muted">${esc((data.region || "us").toUpperCase())} region · ${connected ? "Connected" : "Key not configured"}</span>${connected && data.dashboard_url ? `<a class="btn small" href="${esc(data.dashboard_url)}" target="_blank" rel="noopener">Open ${esc(data.provider_name || "provider")} dashboard ↗</a>` : ""}` : ""}<span class="spacer"></span><button type="button" class="btn small" id="edit-success-measures">${data.success_measures?.trim() ? "Edit success measures" : "Add success measures"}</button></div>
-        ${data.success_measures?.trim() ? `<div class="card-b card-b-split md">${Markdown.render(data.success_measures)}</div>` : ""}
-      </section>
-      <section class="card mb-16" id="analytics-performance">
-        <div class="card-h"><h2>Performance metrics</h2></div>
-        <div class="stats">
-          <div class="stat"><div class="k">Completion rate</div><div class="v">${perf.pass_rate != null ? `${perf.pass_rate}%` : "—"}</div></div>
-          <div class="stat"><div class="k">Finished jobs</div><div class="v">${perf.jobs_completed ?? 0} / ${perf.jobs_finished ?? 0}</div></div>
-          <div class="stat"><div class="k">API latency (p50 / p95)</div><div class="v">${esc(perfLatency)}</div></div>
-          <div class="stat"><div class="k">Avg fix attempts</div><div class="v">${perf.avg_debug_attempts ?? 0}</div></div>
-          <div class="stat"><div class="k">Time to first experience (TTFE)</div><div class="v">${esc(fmtSecs(perf.avg_ttfe_seconds))}</div></div>
-          <div class="stat"><div class="k">Time per feedback iteration</div><div class="v">${esc(fmtSecs(perf.avg_iteration_seconds))}</div></div>
-          <div class="stat"><div class="k">Iterations to acceptance</div><div class="v">${perf.avg_iterations_to_accept ?? "—"}</div></div>
-          <div class="stat"><div class="k">Rework &amp; regression rate</div><div class="v">${perf.rework_regression_rate != null ? `${perf.rework_regression_rate}%` : "0%"}</div></div>
-          <div class="stat"><div class="k">User interaction burden</div><div class="v">${perf.avg_interaction_burden ?? 0}</div></div>
-        </div>
-        <div class="card-caption muted">Computed from local job history (${perf.jobs_total ?? 0} total jobs) and ${perf.api_samples ?? 0} recent UI API requests.</div>
-        <div class="card-b row wrap gap-8 align-center">
-          <span class="muted">Monitoring:</span>
-          ${monitoring.map((m) => `<a class="pill ${m.connected ? "done" : ""}" href="#/connections#connections-plugins-diagnostics">${esc(m.name)} · ${m.connected ? "Connected" : "Connect"}</a>`).join("")}
-        </div>
-      </section>
-      ${placementMeasuresHtml(data.placement)}
-      ${features.map(card).join("")}
-      <section class="card mb-16">
-        <div class="card-h"><h2>Analytics Connections</h2></div>
-        <div class="card-b stack">
-          <p class="muted">Event tracking via SDK; KPI results are logged above.</p>
-          <div class="conn-grid">
-            ${analyticsConnectionCards(data)}
+      </div>
+    </section>`;
+  } else {
+    const st = primary?.status || {};
+    const trend = st.trend === "better" ? "↑ improving" : st.trend === "worse" ? "↓ regressing" : "";
+    const targetText = primary ? fmtTarget(primary) : "";
+    mainHtml = `
+      ${primary ? `<section class="card mb-16" id="success-primary-metric">
+        <div class="card-h">
+          <h2>${esc(primary.name)}</h2>
+          <div class="row gap-8">
+            ${st.state === "behind" ? `<a class="btn small primary" href="#/new?type=feature&feature=${encodeURIComponent(primary._featureId)}&summary=${encodeURIComponent(improveKpiSummary(primary, st))}">Plan an improvement</a>` : ""}
+            <button type="button" class="btn small ghost" data-kpi="edit" data-f="${esc(primary._featureId)}" data-k="${esc(primary.id)}">Edit</button>
           </div>
         </div>
-      </section>`,
+        <div class="card-b stack gap-8">
+          ${connected ? `<div class="row gap-12 align-center wrap"><strong class="big-number">${esc(fmtValue(primary))}</strong>${trend ? `<span class="muted">${esc(trend)}</span>` : ""}</div>` : ""}
+          <p class="muted t-secondary m-0">${[targetText ? `Target ${targetText}` : "No target set", st.latest?.t ? `Updated ${ago(st.latest.t)}` : ""].filter(Boolean).join(" · ")}</p>
+          ${!connected ? `<div class="notice row wrap gap-8 align-center"><span>Connect analytics to track your progress.</span><span class="spacer"></span><a class="btn small primary" href="#/connections">Connect analytics</a></div>` : ""}
+        </div>
+      </section>` : ""}
+      ${guardrails.length ? `<section class="card mb-16" id="success-guardrails">
+        <div class="card-h"><h2>Guardrails</h2>${firstFeatureId && guardrails.length < 3 ? `<button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button>` : ""}</div>
+        <div class="list">${guardrails.map(guardrailRow).join("")}</div>
+      </section>` : (firstFeatureId && primary ? `<section class="card mb-16" id="success-guardrails">
+        <div class="card-h"><h2>Guardrails</h2><button type="button" class="btn small ghost" data-kpi="add" data-f="${esc(firstFeatureId)}">Add guardrail</button></div>
+        <div class="card-b"><p class="muted m-0">Protect reliability or latency alongside your primary metric (up to 3).</p></div>
+      </section>` : "")}
+      ${data.success_measures?.trim() ? `<section class="card mb-16"><div class="card-h"><h2>Success notes</h2><button type="button" class="btn small ghost" id="edit-success-measures">Edit</button></div><div class="card-b md">${Markdown.render(data.success_measures)}</div></section>` : ""}
+      ${(connected && data.dashboard_url) || monitoring.length ? `<div class="row gap-8 wrap mb-16">
+        ${connected && data.dashboard_url ? `<a class="btn small" href="${esc(data.dashboard_url)}" target="_blank" rel="noopener">View ${esc(data.provider_name || "analytics")} ↗</a>` : ""}
+        ${monitoring.map((m) => `<a class="btn small ghost" href="#/connections">${esc(m.name)} connected</a>`).join("")}
+      </div>` : ""}`;
+  }
+
+  return {
+    title: "Success metrics",
+    sub: "",
+    actions: allKpis.length ? `<button type="button" class="btn small ghost" id="export-plan">Export tracking plan</button>` : "",
+    html: mainHtml,
     after: () => {
       const selectedProvider = (data.providers || []).find((p) => p.id === query?.get("provider"));
       if (selectedProvider) view.querySelector(`[data-analytics-p="${selectedProvider.id}"]`)?.scrollIntoView({ block: "start" });
@@ -13557,45 +13592,52 @@ pages["ux-review"] = async (_, query) => {
   const evaluated = sections.reduce((n, sec) => n + sec.checked, 0), totalChecks = sections.reduce((n, sec) => n + sec.checks.length, 0);
 
   // What the project is set up to capture, from the saved settings (so a half-valid config still shows what was typed).
-  const set = { web: Boolean(saved.url), ios: Boolean(saved.simulator), android: Boolean(saved.android), mac: Boolean(saved.macos) };
-  const anySet = Object.values(set).some(Boolean);
+  const savedSet = { web: Boolean(saved?.url), ios: Boolean(saved?.simulator), android: Boolean(saved?.android), mac: Boolean(saved?.macos) };
+  const anySet = Object.values(savedSet).some(Boolean);
   // Nothing saved yet: start from Live preview or what the product requirements and code say the app runs on
   const preview = data.preview || null;
   const guess = anySet ? {} : { ...(data.inferred || {}) };
   if (!anySet && preview?.live?.url) {
     guess.web = { ...(guess.web || {}), url: preview.live.url, why: "Live preview" };
   }
-  for (const key of Object.keys(set)) set[key] = set[key] || Boolean(guess[key]);
+  const selected = { ...savedSet };
+  for (const key of Object.keys(selected)) selected[key] = selected[key] || Boolean(guess[key]);
   const guessed = Object.keys(guess);
-  const canSimulator = Boolean(set.ios || guess.ios || (state.project?.mobile_app !== false && state.project?.languages?.some((l) => l.name === "Swift")));
-  const summaryLine = [set.web && `Web ${saved.url}`, set.ios && "iOS simulator", set.android && `Android ${saved.android.package || ""}`, set.mac && `Mac ${saved.macos.app || ""}`].filter(Boolean).join(" · ");
+  const canSimulator = Boolean(selected.ios || guess.ios || (state.project?.mobile_app !== false && state.project?.languages?.some((l) => l.name === "Swift")));
+  const summaryLine = anySet ? [
+    savedSet.web && saved?.url ? `Web ${saved.url}` : "",
+    savedSet.ios ? "iOS simulator" : "",
+    savedSet.android ? `Android${saved?.android?.package ? ` ${saved.android.package}` : ""}` : "",
+    savedSet.mac ? `Mac${saved?.macos?.app ? ` ${saved.macos.app}` : ""}` : "",
+  ].filter(Boolean).join(" · ") : "";
   const field = (label, name, value, { hint = "", placeholder = "", optional = false } = {}) =>
     `<label class="field"><span>${label}${optional ? ` <span class="muted">(optional)</span>` : ""}</span><input type="text" name="${name}" value="${esc(value || "")}" placeholder="${esc(placeholder)}" spellcheck="false">${hint ? `<small class="hint-text">${hint}</small>` : ""}</label>`;
   const lines = (label, name, values, placeholder, hint = "") =>
     `<label class="field"><span>${label} <span class="muted">(one per line${hint ? "" : ", optional"})</span></span><textarea name="${name}" rows="3" spellcheck="false" placeholder="${esc(placeholder)}">${esc((values || []).join("\n"))}</textarea>${hint ? `<small class="hint-text">${hint}</small>` : ""}</label>`;
-  const platformBox = (key, title) => `<label class="check ux-platform-choice"><input type="checkbox" name="p_${key}" ${set[key] ? "checked" : ""}><span>${title}</span></label>`;
+  const platformBox = (key, title) => `<label class="check ux-platform-choice"><input type="checkbox" name="p_${key}" ${selected[key] ? "checked" : ""}><span>${title}</span></label>`;
   const platformFields = {
-    web: `${field("Address of your running app", "url", saved.url || guess.web?.url, { placeholder: "http://localhost:3000", hint: "Where the app runs during development. A sign-in token can come from an environment variable: <code class=\"nowrap\">?token=$MY_TOKEN</code>." })}
-      <label class="field"><span>Pages to capture <span class="muted">(one per line)</span></span><textarea name="routes" rows="3" spellcheck="false">${esc((saved.routes || ["/"]).join("\n"))}</textarea></label>
-      <label class="field"><span>Widths <span class="muted">(pixels)</span></span><input type="text" name="widths" value="${esc((saved.widths || [390, 1440]).join(" "))}"></label>
-      ${field("Command that starts the app", "start_command", saved.start_command || guess.web?.start_command, { optional: true, placeholder: "npm run dev", hint: "Used only when the address isn't answering; stopped afterwards." })}`,
+    web: `${field("Address of your running app", "url", saved?.url || guess.web?.url, { placeholder: "http://localhost:3000", hint: "Where the app runs during development. A sign-in token can come from an environment variable: <code class=\"nowrap\">?token=$MY_TOKEN</code>." })}
+      <label class="field"><span>Pages to capture <span class="muted">(one per line)</span></span><textarea name="routes" rows="3" spellcheck="false">${esc((saved?.routes || ["/"]).join("\n"))}</textarea></label>
+      <label class="field"><span>Widths <span class="muted">(pixels)</span></span><input type="text" name="widths" value="${esc((saved?.widths || [390, 1440]).join(" "))}"></label>
+      ${field("Command that starts the app", "start_command", saved?.start_command || guess.web?.start_command, { optional: true, placeholder: "npm run dev", hint: "Used only when the address isn't answering; stopped afterwards." })}`,
     ios: `<p class="muted">Builds and launches the app in the Xcode simulator.</p>
-      ${lines("Screens to open", "simulator_screens", saved.simulator_screens, "myapp://settings", "")}`,
-    android: `${field("App id", "android_package", saved.android?.package || guess.android?.package, { placeholder: "com.example.app", hint: "Needs adb (Android platform-tools) and a running emulator or device, or the name of one below." })}
-      ${field("Built app (.apk)", "android_apk", saved.android?.apk, { optional: true, placeholder: "app/build/outputs/apk/debug/app-debug.apk" })}
-      ${field("Build command", "android_build", saved.android?.build_command || guess.android?.build_command, { optional: true, placeholder: "./gradlew assembleDebug" })}
-      ${field("Emulator to start (AVD name)", "android_avd", saved.android?.avd, { optional: true, placeholder: "Pixel_8_API_34" })}
-      ${lines("Screens to open", "android_screens", saved.android?.screens, "myapp://settings", "")}`,
-    mac: `${field("Built app (.app)", "macos_app", saved.macos?.app, { placeholder: "build/Debug/MyApp.app", hint: "Its window is captured in light mode. The app running Orchestrator needs Screen Recording permission in System Settings." })}
-      ${field("Build command", "macos_build", saved.macos?.build_command, { optional: true, placeholder: "xcodebuild -scheme MyApp build" })}`,
+      ${lines("Screens to open", "simulator_screens", saved?.simulator_screens, "myapp://settings", "")}`,
+    android: `${field("App id", "android_package", saved?.android?.package || guess.android?.package, { placeholder: "com.example.app", hint: "Needs adb (Android platform-tools) and a running emulator or device, or the name of one below." })}
+      ${field("Built app (.apk)", "android_apk", saved?.android?.apk, { optional: true, placeholder: "app/build/outputs/apk/debug/app-debug.apk" })}
+      ${field("Build command", "android_build", saved?.android?.build_command || guess.android?.build_command, { optional: true, placeholder: "./gradlew assembleDebug" })}
+      ${field("Emulator to start (AVD name)", "android_avd", saved?.android?.avd, { optional: true, placeholder: "Pixel_8_API_34" })}
+      ${lines("Screens to open", "android_screens", saved?.android?.screens, "myapp://settings", "")}`,
+    mac: `${field("Built app (.app)", "macos_app", saved?.macos?.app || guess.mac?.app, { placeholder: "build/Debug/MyApp.app", hint: "Its window is captured in light mode. The app running Orchestrator needs Screen Recording permission in System Settings." })}
+      ${field("Build command", "macos_build", saved?.macos?.build_command || guess.mac?.build_command, { optional: true, placeholder: "xcodebuild -scheme MyApp build" })}`,
   };
   const platformTitles = { web: "Web app", ios: "iOS app", android: "Android app", mac: "Mac app" };
+  const detectedLabel = guessed.length ? `${guessed.map((k) => platformTitles[k] || k).join(", ")} detected · Setup optional` : "Not set up: reviewing code only";
   const setupCard = `<section class="card mb-16" id="ux-setup"><details class="fold"${query.get("setup") || !anySet ? " open" : ""}>
-      <summary class="card-h"><h2>Screens</h2><span class="muted">${anySet ? esc(summaryLine) : guessed.length ? "Detected: check and save" : "Not set up: reviewing code only"}</span></summary>
+      <summary class="card-h"><h2>Screens</h2><span class="muted">${anySet ? esc(summaryLine) : esc(detectedLabel)}</span></summary>
       <form class="card-b stack" id="ux-settings">
-        ${guessed.length ? `<p class="muted">Detected from ${esc([...new Set(guessed.map((k) => guess[k].why))].join(", "))}. Check it, then Save.</p>` : ""}
+        ${guessed.length ? `<p class="muted">Detected from ${esc([...new Set(guessed.map((k) => guess[k]?.why).filter(Boolean))].join(", ")) || "project files"}. Review your project's code now, or configure screenshots below.</p>` : ""}
         <fieldset class="ux-platforms"><legend>What does your app run on?</legend><div class="row gap-8">${Object.keys(platformTitles).map((key) => platformBox(key, platformTitles[key])).join("")}</div></fieldset>
-        ${Object.keys(platformTitles).map((key) => `<div class="ux-platform stack" data-platform="${key}"${set[key] ? "" : " hidden"}><strong>${platformTitles[key]}</strong>${platformFields[key]}</div>`).join("")}
+        ${Object.keys(platformTitles).map((key) => `<div class="ux-platform stack" data-platform="${key}"${selected[key] ? "" : " hidden"}><strong>${platformTitles[key]}</strong>${platformFields[key]}</div>`).join("")}
         <details class="np-more"><summary class="np-section-legend">More options</summary><div class="stack">
           ${field("Design rules file", "conventions", saved.conventions, { optional: true, placeholder: "docs/ui-conventions.md", hint: "Your spacing, type, colour and wording rules: screens are checked against them. Found by itself at docs/*ui*conventions*.md or DESIGN.md." })}
           <label class="check"><input type="checkbox" name="dark_mode" ${saved.dark_mode !== false ? "checked" : ""}><span>Check dark mode too <small class="hint-text">Each screen again in dark mode, for contrast</small></span></label>
@@ -13857,8 +13899,8 @@ pages["code-quality"] = async (_args, query) => {
             ${coverage.skipped_files ? `<div>Skipped files: ${coverage.skipped_files}</div>` : ""}
             ${coverage.python_parse_failures ? `<div>Python parse failures: ${coverage.python_parse_failures}</div>` : ""}
             <div>Commit history window: ${coverage.history_available ? `${coverage.history_limit || 100} commits` : "Unavailable"}</div>
-            <div>Function complexity: &gt; ${thresholds.complexity_max} decision points</div>
-            <div>File size: ≥ ${thresholds.oversized_file_lines.toLocaleString()} lines</div>
+            <div>Function complexity: &gt; ${thresholds.complexity_max ?? 15} decision points</div>
+            <div>File size: ≥ ${(thresholds.oversized_file_lines ?? 600).toLocaleString()} lines</div>
             <div>Circular dependencies: any detected cycle</div>
           </div>
         </details>
@@ -13921,7 +13963,7 @@ pages.checkup = async () => {
   const [health, setup, preflight, plugins, analytics, config, aiMachines] = responses.map((r) => r.status === "fulfilled" ? r.value : null);
   if (setup) setupState = setup; // existing setup buttons use the current checklist
   const d = health || {name: state.project?.name || "Project", stage: "Product status unavailable", items: []};
-  const product = d.items.map((i) => i.id === "prd" && i.status === "todo" ? {...i,
+  const product = (d.items || []).map((i) => i.id === "prd" && i.status === "todo" ? {...i,
     detail: "Tell the AI what you're building. Write a short description, generate a draft, or import a PRD.", label: "Define your product"}
     : i.id === "release" && i.status === "todo" ? {...i, hint: "", release: true, detail: "Mark a version as released so you can track changes since it shipped.", label: "Create release tag"} : i);
   const missing = (id, title, route) => ({id, title, status: "unknown", detail: "Status unavailable. Open settings to check.", route, label: "Check setup"});
@@ -13930,7 +13972,7 @@ pages.checkup = async () => {
   const coreNames = ["Project configuration", "Git repository", "An AI model is ready", "An enabled machine"];
   const coreRoutes = ["#/setup", "#/git", "#/config/ai", "#/config/fleet"];
   const required = coreIds.map((id, n) => {
-    const item = setup?.items.find((i) => i.id === id);
+    const item = setup?.items?.find((i) => i.id === id);
     return item ? fromSetup(item) : missing(id, coreNames[n], coreRoutes[n]);
   });
   // Older servers count disabled machines; use their public machine inventory when available.
@@ -14012,6 +14054,9 @@ pages.checkup = async () => {
     if (failing.length) {
       const lead = failing.length === 1 ? `${failing[0].title} needs attention.` : `${plural(failing.length, "check")} need attention.`;
       const alt = otherReadyComputer ? `<div class="mt-8"><a class="btn small" href="#/config/fleet">Use another computer</a></div>` : "";
+      if (otherReadyComputer) {
+        return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill attention">Limited availability</span><strong>Limited availability</strong></div><p class="muted m-0 mt-4">${esc(lead)} Another eligible computer can still run builds.</p>${alt}</div>`;
+      }
       return `<div class="card-b"><div class="row gap-8 align-center"><span class="pill failed">Action needed</span><strong>Not ready to build</strong></div><p class="muted m-0 mt-4">${esc(lead)}${passed.length ? " Other project checks have passed." : ""}</p>${alt}</div>`;
     }
     if (unverified.length) {
@@ -14030,12 +14075,26 @@ pages.checkup = async () => {
   };
   const environmentHtml = (items, available = Boolean(preflight)) => items.length ? items.map(environmentRow).join("") : `<div class="empty">${available ? "No build or machine checks are needed for this project." : "Environment checks are unavailable. Try again."}</div>`;
   const next = required.find((i) => i.status !== "ok") || workflows.find((i) => i.status !== "ok") || environmentChecks.find((i) => i.status !== "ok" && i.route);
+  const enabledMachines = (config?.machines || []).filter((m) => m.enabled !== false && m.takes_jobs !== false);
+  const computersHtml = enabledMachines.length ? `<section class="card mb-16" id="health-computers">
+      <div class="card-h"><h2>Computers</h2><span class="count">${enabledMachines.length}</span></div>
+      <div class="list">${enabledMachines.map((m) => {
+        const reachable = reachableMap.size ? reachableMap.get(m.name) !== false : true;
+        const isCurrent = currentComputer && m.name === currentComputer;
+        const hasFailingCheck = isCurrent && sortedEnvChecks.some((c) => c.status === "fail" || c.status === "todo");
+        const ok = reachable && (m.models > 0) && (!needsXcode || m.xcode || !isCurrent) && !hasFailingCheck;
+        const statusText = !reachable ? "Offline" : hasFailingCheck ? "Needs attention" : m.models <= 0 ? "No AI models" : ok ? "Ready to build" : "Needs attention";
+        return `<div class="item"><div class="main-col"><div class="title">${esc(m.name)}</div></div><span class="pill ${ok ? "done" : "attention"}">${esc(statusText)}</span></div>`;
+      }).join("")}</div>
+    </section>` : "";
   return {
-    title: "Project setup",
-    sub: `${esc(d.name)} · ${esc(d.stage)}`,
+    title: "Project health",
+    sub: `${esc(d.name)} · Checked just now`,
+    actions: `<button type="button" class="btn small" id="preflight-header-refresh">↻ Recheck</button>`,
     html: `
       ${group("Required to run jobs", required)}
       ${group("Required for selected workflows", workflows)}
+      ${computersHtml}
       <section class="card mb-16" id="computer-readiness">
         <div class="card-h"><h2>Computer readiness</h2><div class="row gap-8"><span id="preflight-setup-slot">${envCatchAllBtn}</span><button type="button" class="btn small" id="preflight-refresh">Recheck</button></div></div>
         <div id="preflight-summary">${readinessSummaryHtml(sortedEnvChecks)}</div>
@@ -14068,6 +14127,7 @@ pages.checkup = async () => {
         }
       };
       $("#preflight-refresh")?.addEventListener("click", () => paintPreflight(true));
+      $("#preflight-header-refresh")?.addEventListener("click", () => paintPreflight(true));
     },
   };
 };
@@ -14091,7 +14151,7 @@ pages.help = async (_args, query) => {
     <section class="card mb-16"><div class="card-h"><h2>Where things are</h2></div><div class="list">
       ${[["Home", "#/", "What's waiting on you (across projects), then all jobs."], ["Product", "#/product", "The one-page requirements every job reads, and the epics it breaks down into. Edit it, import a PRD, see its history, link epics to Jira."],
          ["Tests", "#/tests", "Test cases by area, suites, coverage."], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles."], ["Packages", "#/packages", "The libraries and plugins the project uses; an AI review suggests more, and adding one starts a job."], ["Delivery", "#/delivery", "What's live, what testers have, what's ready, pipeline."], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log."],
-         ["Project setup", "#/checkup", "Readiness overview and prerequisites."], ["Projects", "#/projects", "Switch, add or start a project."], ["Activity", "#/activity", "Commands and runs, with live output."],
+         ["Project health", "#/checkup", "Operational readiness and computer diagnostics."], ["Projects", "#/projects", "Switch, add or start a project."], ["Activity", "#/activity", "Commands and runs, with live output."],
          ["Configuration", "#/config", "Models, keys, machines, alerts, Firebase."]].map(([name, href, what]) => `<a class="item" href="${href}"><div class="main-col"><div class="title">${esc(name)}</div><div class="meta">${esc(what)}</div></div></a>`).join("")}
     </div></section>
     <section class="card mb-16"><div class="card-h"><h2>Words we use</h2></div><div class="card-b"><dl class="help-terms">
@@ -14120,6 +14180,12 @@ pages.help = async (_args, query) => {
     ${guides.length ? `<section class="card mb-16" id="help-guides"><div class="card-h"><h2>Orchestrator guides</h2><span class="count">${guides.length}</span></div>
       <div class="list">${guides.map((g) => `<div class="item"><div class="main-col"><div class="title">${esc(g.name)}</div></div>
         <div class="side"><button type="button" class="btn small" data-guide="${esc(g.id)}">Read</button></div></div>`).join("")}</div></section>` : ""}
+    <section class="card mb-16" id="help-tools-alerts"><div class="card-h"><h2>Tools &amp; alerts</h2></div><div class="card-b">
+      <div class="row gap-8 wrap">
+        <button type="button" class="btn small" data-action="console" data-owner-only><svg class="icon icon-sm" aria-hidden="true"><use href="#i-terminal"/></svg> Open full console</button>
+        <button type="button" class="btn small" id="help-notify-btn" hidden>Get alerts on this phone</button>
+      </div>
+    </div></section>
     <section class="card"><div class="card-h"><h2>Missing a feature or have feedback?</h2></div><div class="card-b">
       <p class="muted mb-12">Tell us what felt off, request a missing feature, or share ideas to make Orchestrator better. We read every message.</p>
       <div class="row gap-8">
@@ -14154,6 +14220,10 @@ pages.help = async (_args, query) => {
     }));
     $("#help-feedback-btn")?.addEventListener("click", () => {
       Feedback.open({ initialStep: "feedback", userName: state.you?.email || "" });
+    });
+    if (typeof renderNotifyBtn === "function") renderNotifyBtn();
+    $("#help-notify-btn")?.addEventListener("click", () => {
+      if (typeof toggleDeviceAlerts === "function") toggleDeviceAlerts();
     });
     $("#help-feature-btn")?.addEventListener("click", () => {
       Feedback.open({ initialStep: "feedback", category: "feature_request", userName: state.you?.email || "" });
@@ -14224,6 +14294,16 @@ pages.docs = async (args, query) => {
   return { title: "Help", sub: "", actions: "", html: "" };
 };
 
+function ActionableRow({ title, description = "", actionHtml = "" }) {
+  return `<div class="item">
+    <div class="main-col">
+      <div class="title">${esc(title)}</div>
+      ${description ? `<div class="meta">${esc(description)}</div>` : ""}
+    </div>
+    ${actionHtml ? `<div class="side">${actionHtml}</div>` : ""}
+  </div>`;
+}
+
 pages["project-docs"] = async () => {
   const data = await api("docs");
   const product = data.product || { exists: false, written: 0, total: 0, path: "docs/product/prd.md", pitch: "" };
@@ -14232,11 +14312,58 @@ pages["project-docs"] = async () => {
   const jobs = Array.isArray(data.jobs) ? data.jobs : [];
   const formatBytes = (n) => n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n || 0} B`;
 
-  // What's missing, each with a uniform right-aligned "Fix" button that opens a chooser (AI, write manually, or import).
   const gaps = Array.isArray(data.gaps) ? data.gaps : [];
-  const gapsHtml = gaps.length ? `<section class="card docs-gaps"><div class="card-h"><h2>Gaps <span class="count">${gaps.length}</span></h2></div>
-      <div class="list">${gaps.map((g, i) => `<div class="item"><div class="main-col"><div class="title">${esc(g.text)}</div></div>
-        <div class="side"><button type="button" class="btn small primary" data-doc-gap="${i}">Fix</button></div></div>`).join("")}</div></section>` : "";
+  const gapMeta = (g) => {
+    if (g.id === "architecture") return { title: "Missing architecture", description: "Describe how your project is structured." };
+    if (g.id === "commands") return { title: "Missing build and test instructions", description: "Document how to build and test your project." };
+    if (g.id === "readme" || g.id === "readme_stale") return { title: "README needs attention", description: "Keep project overview and setup steps up to date." };
+    if (g.id === "prd") return { title: "Missing product requirements", description: "Define what you're building and who it's for." };
+    return { title: g.title || g.text || "Documentation gap", description: g.description || g.detail || "" };
+  };
+  const allDocJobs = [...(state.jobs || []), ...jobs];
+  const findGapJob = (g) => {
+    const needle = String(g.text || g.id || "").trim().toLowerCase();
+    if (!needle) return null;
+    return allDocJobs.find((j) => {
+      if (["archived", "cancelled", "done", "completed"].includes(j.status)) return false;
+      const summary = `${j.title || ""} ${j.summary || ""}`.toLowerCase();
+      return summary.includes("docs:") && (summary.includes(needle) || (g.id && summary.includes(g.id.toLowerCase())));
+    }) || null;
+  };
+  const aiAddressableGaps = gaps.filter((g) => !["architecture", "prd"].includes(g.id) && !g.fix?.route);
+  const gapsHtml = gaps.length ? `<section class="card docs-gaps"><div class="card-h"><h2>Documentation gaps <span class="count">${gaps.length}</span></h2></div>
+      <div class="list">${gaps.map((g, i) => {
+        const meta = gapMeta(g);
+        const activeJob = findGapJob(g);
+        const gapMenu = (label = "Resolve ▾") => `<details class="more" data-doc-gap-menu>
+          <summary class="btn small ghost">${label}</summary>
+          <div class="more-menu">
+            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="ai">✦ Generate with AI</button>
+            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="write">Write manually</button>
+            <button type="button" class="btn" data-doc-gap="${i}" data-gap-mode="import">Import file…</button>
+          </div>
+        </details>`;
+        let actionHtml = g.id === "architecture"
+          ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/architecture")}">Set up ›</a>`
+          : g.id === "prd"
+            ? `<a class="btn small ghost" href="${esc(g.fix?.route || "#/product")}">Set up ›</a>`
+            : g.fix?.route
+              ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Review ›</a>`
+              : gapMenu("Resolve ▾");
+        if (activeJob) {
+          if (["queued", "running", "planning"].includes(activeJob.status)) {
+            actionHtml = `<span class="muted row gap-6 align-center"><span class="spinner inline-spinner" aria-hidden="true"></span>In progress</span>`;
+          } else if (["review-needed", "awaiting_approval"].includes(activeJob.status)) {
+            actionHtml = `<a class="btn small ghost" href="#/jobs/${encodeURIComponent(activeJob.id)}">Review ›</a>`;
+          } else if (["failed", "blocked"].includes(activeJob.status)) {
+            actionHtml = g.fix?.route ? `<a class="btn small ghost" href="${esc(g.fix.route)}">Retry ›</a>` : gapMenu("Retry ▾");
+          }
+        }
+        return ActionableRow({ title: meta.title, description: meta.description, actionHtml });
+      }).join("")}</div>
+      ${aiAddressableGaps.length ? `<div class="card-b"><button type="button" class="btn primary" id="doc-resolve-all-ai">Resolve gaps with AI</button></div>` : ""}
+    </section>`
+    : `<section class="card docs-gaps"><div class="card-b"><div class="row gap-8 align-center muted"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Documentation up to date</span></div></div></section>`;
 
   // One fold per kind of document, the core ones open: 160 files in one list hides the five that matter.
   const fileRow = (f) => `
@@ -14304,75 +14431,25 @@ pages["project-docs"] = async () => {
         if (g.id === "architecture") return "docs/architecture.md";
         return "docs/overview.md";
       };
-      const openDocGapModal = async (btn, g) => {
+      const resolveGapAction = async (btn, g, mode) => {
         const defaultPath = defaultGapPath(g);
-        const isPrd = g.id === "prd";
-        const bodyHtml = `
-          <p class="muted">${esc(g.text)}</p>
-          <fieldset class="field"><span>How would you like to fix this?</span>
-            <div class="segmented" role="radiogroup" aria-label="How to fix documentation gap">
-              <label><input type="radio" name="mode" value="ai" checked>Use AI</label>
-              <label><input type="radio" name="mode" value="write">Write manually</label>
-              <label><input type="radio" name="mode" value="import">Import file</label>
-            </div>
-          </fieldset>
-          <div id="doc-gap-ai-note" class="muted t-secondary">${esc(
-            isPrd ? "Opens Product requirements to draft with AI from your project docs."
-              : g.id === "architecture" ? "Opens the Architecture page to generate a proposal with AI."
-              : "Starts an AI job to inspect your codebase and write or update this documentation."
-          )}</div>
-          <div id="doc-gap-manual" class="stack" hidden>
-            ${isPrd ? `<p class="muted t-secondary">Opens the Product requirements editor so you can fill in each section manually.</p>` : `
-              <label class="field"><span>File path</span><input type="text" name="path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
-              <label class="field"><span>Markdown</span><textarea name="markdown" rows="10" spellcheck="false" placeholder="# Title&#10;&#10;Write documentation here…"></textarea></label>
-            `}
-          </div>
-          <div id="doc-gap-import" class="stack" hidden>
-            ${isPrd ? `<p class="muted t-secondary">Opens the Product requirements importer to load an existing PRD file.</p>` : `
-              <label class="field"><span>Save as</span><input type="text" name="import_path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
-              <label class="field"><span>Choose markdown or text file</span><input type="file" id="doc-gap-file" accept=".md,.markdown,.txt,text/markdown,text/plain"></label>
-            `}
-          </div>`;
-        const dlgPromise = formDialog("Fix documentation gap", bodyHtml, "Fix with AI");
-        const dlgBody = $("#dialog-body");
-        const submitBtn = $("#dialog-ok");
-        const aiNote = $("#doc-gap-ai-note");
-        const manualBox = $("#doc-gap-manual");
-        const importBox = $("#doc-gap-import");
-        let importedText = "";
-        let existingLoaded = false;
-        const sync = async () => {
-          const mode = dlgBody.querySelector('input[name="mode"]:checked')?.value || "ai";
-          if (aiNote) aiNote.hidden = mode !== "ai";
-          if (manualBox) manualBox.hidden = mode !== "write";
-          if (importBox) importBox.hidden = mode !== "import";
-          if (submitBtn) submitBtn.textContent = mode === "ai" ? "Fix with AI" : mode === "write" ? (isPrd ? "Open editor" : "Save document") : (isPrd ? "Open importer" : "Import document");
-          if (mode === "write" && !isPrd && !existingLoaded && files.some((f) => f.path === defaultPath)) {
-            existingLoaded = true;
-            try {
-              const doc = await api(`docs/file?path=${encodeURIComponent(defaultPath)}`);
-              const ta = dlgBody.querySelector('textarea[name="markdown"]');
-              if (ta && !ta.value) ta.value = doc?.markdown || "";
-            } catch {}
-          }
-        };
-        dlgBody.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", sync));
-        $("#doc-gap-file")?.addEventListener("change", async (ev) => {
-          const f = ev.target.files?.[0];
-          if (!f) { importedText = ""; return; }
-          try { importedText = await f.text(); } catch { importedText = ""; }
-        });
-        sync();
-        const res = await dlgPromise;
-        if (!res) return;
-        const mode = res.mode || "ai";
+        const meta = gapMeta(g);
         if (mode === "ai") {
-          if (g.fix?.route) { location.hash = g.fix.route; return; }
           await docsJob(btn, `Docs: ${g.text}`, `Fix this documentation gap: ${g.text}.`);
           return;
         }
         if (mode === "write") {
-          if (isPrd) { location.hash = "#/product"; return; }
+          let initialMarkdown = "";
+          if (files.some((f) => f.path === defaultPath)) {
+            try {
+              const doc = await api(`docs/file?path=${encodeURIComponent(defaultPath)}`);
+              initialMarkdown = doc?.markdown || "";
+            } catch {}
+          }
+          const res = await formDialog(meta.title, `
+            <label class="field"><span>File path</span><input type="text" name="path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
+            <label class="field"><span>Markdown</span><textarea name="markdown" rows="10" spellcheck="false" placeholder="# Title&#10;&#10;Write documentation here…">${esc(initialMarkdown)}</textarea></label>`, "Save document");
+          if (!res) return;
           const path = String(res.path || defaultPath).trim();
           const markdown = String(res.markdown || "").trim();
           if (!markdown) { toast("Write some markdown content before saving.", "warning"); return; }
@@ -14384,7 +14461,17 @@ pages["project-docs"] = async () => {
           return;
         }
         if (mode === "import") {
-          if (isPrd) { location.hash = "#/product?import=1"; return; }
+          let importedText = "";
+          const dlgPromise = formDialog(meta.title, `
+            <label class="field"><span>Destination</span><input type="text" name="import_path" value="${esc(defaultPath)}" spellcheck="false" autocapitalize="off" placeholder="docs/guide.md"></label>
+            <label class="field"><span>Choose markdown or text file</span><input type="file" id="doc-gap-file" accept=".md,.markdown,.txt,text/markdown,text/plain"></label>`, "Import document");
+          $("#doc-gap-file")?.addEventListener("change", async (ev) => {
+            const f = ev.target.files?.[0];
+            if (!f) { importedText = ""; return; }
+            try { importedText = await f.text(); } catch { importedText = ""; }
+          });
+          const res = await dlgPromise;
+          if (!res) return;
           const path = String(res.import_path || defaultPath).trim();
           if (!importedText.trim()) { toast("Choose a non-empty markdown or text file to import.", "warning"); return; }
           try {
@@ -14394,9 +14481,14 @@ pages["project-docs"] = async () => {
           } catch (err) { toast(err.message, true); }
         }
       };
+      $("#doc-resolve-all-ai")?.addEventListener("click", async (e) => {
+        const list = aiAddressableGaps.map((g) => `- ${g.text}`).join("\n");
+        await docsJob(e.currentTarget, "Docs: Resolve documentation gaps", `Resolve these documentation gaps:\n${list}`);
+      });
       view.querySelectorAll("[data-doc-gap]").forEach((btn) => btn.addEventListener("click", () => {
+        btn.closest("details.more")?.removeAttribute("open");
         const g = gaps[Number(btn.dataset.docGap)];
-        if (g) openDocGapModal(btn, g);
+        if (g) resolveGapAction(btn, g, btn.dataset.gapMode || "ai");
       }));
 
       $("#proj-docs-export")?.addEventListener("click", async (e) => {
@@ -15833,28 +15925,38 @@ function epicsSection(initial, { onPrdChanged }) {
 }
 
 pages.devlogs = async () => {
-  setHeader({ title: "Device logs" });
+  setHeader({ title: "App logs" });
   view.innerHTML = `<div class="empty">Loading app launches…</div>`;
   const { pulls, sessions } = await api("devlogs");
-  const base = { title: "Device logs" };
+  const base = { title: "App logs" };
   if (!sessions.configured || /token|setup/i.test(sessions.error || "")) {
     const reason = (sessions.error || "").replace(/\s*Run: orchestrator logs setup\.?/i, "").trim();
     return { ...base, html: `
       <section class="card"><div class="card-b stack">
+        <div class="row gap-8 align-center"><strong>Status</strong><span class="pill">Not connected</span></div>
         ${reason ? `<div class="notice bad">${esc(reason)}</div>` : ""}
-        <p>${sessions.configured ? "Finish setup to read logs." : "Not set up for this project yet."} Setup finds the Sentry project in your repo,
-        asks for a read-only token (scopes <code>org:read</code>, <code>project:read</code>, <code>event:read</code>), and checks it works.</p>
+        <p>${sessions.configured ? "Finish Sentry setup to read app logs." : "Connect Sentry to inspect recent app launches and diagnostic logs."}</p>
+        <details class="fold">
+          <summary class="muted">Technical setup details</summary>
+          <p class="muted t-secondary m-0">Uses your repository's Sentry project with a read-only token (scopes <code>org:read</code>, <code>project:read</code>, <code>event:read</code>).</p>
+        </details>
         <div data-owner-only><a class="btn primary" href="#/connections?connect=sentry">Connect Sentry</a></div>
       </div></section>` };
   }
   const ok = !sessions.error;
+  const hasSessions = Boolean(sessions.items?.length);
+  const statusPill = !ok
+    ? `<span class="pill failed">Connection issue</span>`
+    : hasSessions
+      ? `<span class="pill done">Connected · Receiving logs</span>`
+      : `<span class="pill attention">Connected · No logs received yet</span>`;
   return {
     ...base,
-    actions: `<button class="btn primary" ${act("logs_pull")} data-why="Device logs aren't reachable right now." ${ok ? "" : "disabled"}>Pull newest launch</button>
-              <button class="btn" ${act("logs_tail")} data-why="Device logs aren't reachable right now." ${ok ? "" : "disabled"}>Follow live</button>`,
+    actions: `<button class="btn primary" ${act("logs_pull")} data-why="App logs aren't reachable right now." ${ok ? "" : "disabled"}>Pull newest launch</button>
+              <button class="btn" ${act("logs_tail")} data-why="App logs aren't reachable right now." ${ok ? "" : "disabled"}>Follow live</button>`,
     html: `
       ${sessions.error ? `<div class="notice bad">${esc(sessions.error)}<div class="row" data-owner-only><a class="btn small" href="#/connections?connect=sentry">Reconnect Sentry</a></div></div>` : ""}
-      <section class="card"><div class="card-h"><h2>App launches, last 24h</h2></div>
+      <section class="card"><div class="card-h"><h2>App launches, last 24h</h2>${statusPill}</div>
         <div class="list">${sessions.items.map((s) => `
           <div class="item">
             <div class="main-col"><div class="title">${esc([s.device || "Unknown device", s.version && s.version !== "?" && `v${s.version} (${s.build})`].filter(Boolean).join(" · "))}</div>
@@ -16777,14 +16879,14 @@ pages.git = async (_, query) => {
     ${g.last_commit ? `<div class="card-caption git-commit-caption"><span>Last commit</span><span>${clamped(g.last_commit, 100)}</span></div>` : ""}
   </section>`;
   const changesCard = `<section class="card" id="git-changes">
-    <div class="card-h"><h2>Uncommitted changes${g.branch ? ` on <span class="mono">${esc(g.branch)}</span>` : ""} <span class="count">${g.changes_total}</span></h2></div>
+    <div class="card-h"><h2>Uncommitted changes${g.branch ? ` on <span class="mono">${esc(g.branch)}</span>` : ""} <span class="count">${g.changes_total ?? 0}</span></h2></div>
     ${(g.change_groups || []).map(group => `<section class="git-change-group">
       <h3>${esc(group.label)} <span class="count">${group.changes.length}</span></h3>
       <div class="diff-files">${group.changes.map(c => `<details class="diff-file" data-no-animate data-git-diff="${esc(c.path)}" data-kind="${esc(group.id)}">
         <summary><span class="pill">${esc(c.label)}</span> <span class="mono">${c.old_path ? `${esc(c.old_path)} → ` : ""}${esc(c.path)}</span></summary>
         <pre class="diff" aria-live="polite">Loading…</pre></details>`).join("")}</div>
     </section>`).join("") || `<div class="empty">${g.is_repo ? "Working tree clean." : "Initialize Git to inspect changes."}</div>`}
-    ${g.changes_total > g.changes.length ? `<div class="card-caption muted">Showing the first ${g.changes.length} changed files of ${g.changes_total}.</div>` : ""}
+    ${(g.changes_total ?? 0) > (g.changes || []).length ? `<div class="card-caption muted">Showing the first ${(g.changes || []).length} changed files of ${g.changes_total ?? 0}.</div>` : ""}
   </section>`;
   const health = g.health || {};
   const checked = health.checked;
@@ -16857,7 +16959,7 @@ pages.git = async (_, query) => {
   </section>` : "";
   const gitControls = g.is_repo ? `${branchCard}${changesCard}` : "";
   return {
-    title: "Git & repository",
+    title: "Repository",
     sub: !g.is_repo || !g.has_commits ? esc(branchLabel) : "", // the Source control dropdown says what's in use; only a repo that isn't ready needs a line here
     html: `<div class="git-page">${problemCard}${gitControls}${sourceControlCard}${connectionCard}${integrationCard}</div>`,
     after: () => {
@@ -18498,8 +18600,8 @@ pages.connections = async (_, query) => {
   const mcpData = await api("mcp/status").catch(() => null);
   const pluginGroups = [
     { id: "plan_design", name: "Plan & design", providers: ["figma", "jira", "trello"] },
-    { id: "monitor_fix", name: "Monitor & fix", providers: ["sentry", "datadog", "new_relic"] },
-    { id: "builds", name: "Builds", providers: ["unity_cloud_build", "unity"] },
+    { id: "monitor_fix", name: "Application monitoring", providers: ["sentry", "datadog", "new_relic"] },
+    { id: "builds", name: "Builds & verification", providers: ["unity_cloud_build", "unity"] },
   ];
   const knownPlugins = new Set(pluginGroups.flatMap((group) => group.providers));
   pluginGroups.push({ id: "other", name: "Other plugins", providers: list.filter((p) => !knownPlugins.has(p.id)).map((p) => p.id) });
@@ -18524,6 +18626,7 @@ pages.connections = async (_, query) => {
               <button type="button" class="btn small" data-conn-connect="${esc(p.id)}">Manual key &amp; token (backup)</button>`
             : `<button class="btn small ${p.rejected || p.expiry?.expired || p.expiry?.soon ? "primary" : ""}" data-conn-connect="${esc(p.id)}">${!p.connected ? "Connect" : p.rejected || p.expiry?.expired ? "Reconnect" : "Update"}</button>`}
             ${p.connected ? `<button class="btn small danger" data-conn-disconnect="${esc(p.id)}">Disconnect</button>` : ""}
+            ${p.id === "sentry" && p.connected ? `<a class="btn small ghost" href="#/devlogs">App logs</a>` : ""}
           </div>
         </div></section>`;
   return {
@@ -21398,7 +21501,7 @@ function runStatus(r, vc = null, jobData = null) {
     : ["install_tool", "setup_environment"].includes(r.action) && r.job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.job)}">Back to job</a>`
     : r.action === "coverage" ? `<a class="btn small primary" href="#/tests">View coverage</a>`
     : r.action === "plan_epic" && r.result_job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.result_job)}">Review plan</a>` // the epic's waiting job is gone: planning replaced it
-    : r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">See pulled logs</a>`
+    : r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">View app logs</a>`
     : r.result_job && !r.job ? `<a class="btn small primary" href="#/jobs/${encodeURIComponent(r.result_job)}">Open job</a>`
     : planReviewWaiting ? ""  // the plan card under it has Open job and the decision
     : doneNext ? `<button type="button" class="btn small primary" ${act(doneNext.action, recovery.kind === "next" ? { job: recovery.target, ...doneNext.params } : doneNext.params || {})}>${esc(doneNext.label)}</button>`
@@ -22389,7 +22492,7 @@ function nextStep(r) {
     : r.action === "logs_pull" ? "Logs pulled."
     : r.action === "coverage" ? "Coverage measurement complete."
     : "Done.";
-  const extra = !failed && r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">See pulled logs</a>`
+  const extra = !failed && r.action === "logs_pull" ? `<a class="btn small" href="#/devlogs">View app logs</a>`
     : !failed && r.action === "coverage" ? `<a class="btn small primary" href="#/tests">View coverage</a>`
     : failed && guidance ? `${guidance.action || ""}${guidance.secondary || ""}`
     : "";
@@ -23198,9 +23301,11 @@ function resolveRoute() {
   if (parts[0] === "tests" && parts[1] === "cases") return { page: "test-cases", args: [], nav: "tests", query }; // the case library, under Tests
   if (parts[0] === "delivery" && parts[1] === "setup") return { page: "delivery-setup", args: [], nav: "delivery", query };
   if (parts[0] === "jobs") return { page: "home", args: [], nav: "home", query }; // Jobs list lives on Home
+  if (parts[0] === "ci") return { page: "delivery-setup", args: [], nav: "delivery", query };
   if (parts[0] === "config") {
+    if (parts[1] === "xcode-cloud") return { page: "delivery-setup", args: [], nav: "delivery", query };
     const section = ConfigurationPages.resolve(parts[1]);
-    return { page: "config", args: section ? [section.id] : [], nav: section?.id === "xcode-cloud" ? "xcode-cloud" : "config", query };
+    return { page: "config", args: section ? [section.id] : [], nav: "config", query };
   }
   if (parts[0] === "connect" || parts[0] === "computers") return { page: parts[0], args: [], nav: null, query };
   if (parts[0] === "new-project") return { page: "new-project", args: [], nav: "config", query };
@@ -23532,11 +23637,11 @@ const navigationDrawer = NavigationDrawer.mount({document, window});
 
 // ---------------------------------------------------------------- command palette
 const PALETTE_PAGES = [["Home", "#/", "What needs you, and all jobs"], ["Product", "#/product", "Pitch, who it's for, features, look and feel, what not to build"], ["Epics", "#/product?section=epics", "Break the product down into epics, approve them, and link them to Jira"],
-  ["Projects", "#/projects", "Switch, add or start a project"], ["Activity", "#/activity", "Runs and live output"], ["Device logs", "#/devlogs", "Logs from test devices"], ["Tests", "#/tests", "Test cases, suites, coverage"], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles"],
+  ["Projects", "#/projects", "Switch, add or start a project"], ["Activity", "#/activity", "Runs and live output"], ["App logs", "#/devlogs", "Recent app launches and diagnostics"], ["Tests", "#/tests", "Test cases, suites, coverage"], ["Code quality", "#/code-quality", "Maintainability hotspots, complexity, size, and cycles"],
   ["Packages", "#/packages", "Libraries and plugins this project uses, and ones worth adding"],
   ["Architecture", "#/product?section=architecture", "The language, frameworks and structure this project is built with, and why"],
   ["Test cases", "#/tests/cases", "Manage test cases library, coverage and definitions"],
-  ["Git & repository", "#/git", "Repository remote, branch settings, and GitHub connection"], ["Delivery", "#/delivery", "What's live, with testers, pipeline"], ["Delivery setup", "#/delivery/setup", "Prerequisites, signing, build target, and tester setup"], ["Analytics", "#/measure", "Project KPIs, analytics platform, and learning log"], ["Documentation", "#/project-docs", "Project docs, feature specs, job records, and AI gap-filling"], ["Project setup", "#/checkup", "Readiness overview and prerequisites"], ["UX review", "#/ux-review", "Check screens against usability and design principles"],
+  ["Repository", "#/git", "Repository remote, branch settings, and GitHub connection"], ["Delivery", "#/delivery", "What's live, with testers, pipeline"], ["Delivery setup", "#/delivery/setup", "Prerequisites, signing, build target, and tester setup"], ["Success metrics", "#/measure", "Primary product metric, guardrails, and outcomes"], ["Documentation", "#/project-docs", "Project docs, feature specs, job records, and AI gap-filling"], ["Project health", "#/checkup", "Operational readiness and computer diagnostics"], ["UX review", "#/ux-review", "Check screens against usability and design principles"],
   ["Integrations", "#/connections", "Jira, Trello, Sentry, Figma, Datadog, MCP servers"], ["Settings", "#/config", "Project, AI & automation, and system settings"], ["AI providers & models", "#/config/ai", "Connected AI tools and model assignments"], ["Project instructions", "#/config/ai-instructions", "Instructions shared with AI agents working on this project"], ["Computers", "#/config/fleet", "Manage connected computers and execution eligibility"], ["Access & permissions", "#/config/access", "Who can sign in to this computer"], ["Notifications", "#/config/alerts", "Slack, email, and device notifications"], ["Software updates", "#/config/updates", "Update Orchestrator on this and your other computers"], ["Help", "#/help", "How it works, glossary"], ["New job", "#/new", "Describe work to be done"],
   ["Start a new project", "#/new-project", "Describe an idea and set it up"]];
 const palette = { open: false, entries: [], shown: [], active: 0, opener: null };
@@ -23551,7 +23656,7 @@ function paletteBase() {
   act_("Improve Orchestrator (Win a Prize!)", "Submit an Orchestrator improvement for permanent inclusion and prize", () => Feedback.open({ initialStep: "improve_orchestrator", category: "improve_orchestrator", userName: state.you?.email || "" }));
   act_("Create job to improve Orchestrator", "Start a new local AI job focused on enhancing Orchestrator itself", () => { location.hash = "#/auto-improve"; });
   act_("Sign out", "Sign out of this browser", () => $("#signout-btn")?.click());
-  if (Notifications.supported()) act_(Notifications.enabled() ? "Turn off browser alerts" : "Turn on browser alerts", "Alerts when a run finishes or needs you", () => $("#notify-btn")?.click());
+  if (Notifications.supported()) act_(Notifications.enabled() ? "Turn off browser alerts" : "Turn on browser alerts", "Alerts when a run finishes or needs you", () => toggleDeviceAlerts());
   return entries;
 }
 
@@ -23677,22 +23782,40 @@ async function disablePush() {
   try { await firebase.messaging().deleteToken(); } catch { /* already gone */ }
 }
 
-const notifyBtn = $("#notify-btn");
 function renderNotifyBtn() {
-  if (!notifyBtn) return;
+  const btn = $("#help-notify-btn") || $("#notify-btn");
+  if (!btn) return;
   if (needsHomeScreen()) {
-    notifyBtn.hidden = false;
-    notifyBtn.textContent = "Get alerts on this phone";
-    notifyBtn.title = "Add Orchestrator to your Home Screen first";
+    btn.hidden = false;
+    btn.textContent = "Get alerts on this phone";
+    btn.title = "Add Orchestrator to your Home Screen first";
     return;
   }
   if (!Notifications.supported()) return;
-  notifyBtn.hidden = false;
+  btn.hidden = false;
   const on = Notifications.enabled();
-  notifyBtn.textContent = on ? "Notifications on" : "Notify me when done";
-  notifyBtn.title = on ? "Click to turn off"
+  btn.textContent = on ? "Notifications on" : "Notify me when done";
+  btn.title = on ? "Click to turn off"
     : Account.active() ? "Alerts on this device when a run finishes, fails or needs you, even with Orchestrator closed"
     : "Browser alerts when a run finishes, fails or needs you";
+}
+async function toggleDeviceAlerts() {
+  if (needsHomeScreen()) {
+    showHomeScreenGuide();
+    return;
+  }
+  if (Notifications.enabled()) { Notifications.disable(); disablePush(); renderNotifyBtn(); return; }
+  const result = await Notifications.enable();
+  if (result !== "granted") toast("Allow notifications in your browser to turn this on.", "warning");
+  else if (Account.active()) {
+    try {
+      await enablePush();
+      toast("Alerts are on for this device, even when Orchestrator is closed.");
+    } catch (err) {
+      toast(`Alerts work while Orchestrator is open, but not when it's closed: ${err.message}`, "warning");
+    }
+  }
+  renderNotifyBtn();
 }
 // iPhone only allows web push for apps on the Home Screen, so say how, rather than just refusing.
 function showHomeScreenGuide() {
@@ -23738,35 +23861,11 @@ $("#slack-alerts-btn")?.addEventListener("click", async (event) => {
   }
 });
 
-notifyBtn?.addEventListener("click", async () => {
-  if (needsHomeScreen()) {
-    showHomeScreenGuide();
-    return;
-  }
-  if (Notifications.enabled()) { Notifications.disable(); disablePush(); renderNotifyBtn(); return; }
-  const result = await Notifications.enable();
-  if (result !== "granted") toast("Allow notifications in your browser to turn this on.", "warning");
-  else if (Account.active()) {
-    try {
-      await enablePush();
-      toast("Alerts are on for this device, even when Orchestrator is closed.");
-    } catch (err) {
-      toast(`Alerts work while Orchestrator is open, but not when it's closed: ${err.message}`, "warning");
-    }
-  }
-  renderNotifyBtn();
-});
 renderNotifyBtn();
 renderSlackBtn();
 const signOutBtn = $("#signout-btn");
 if (signOutBtn) {
   signOutBtn.addEventListener("click", signOut);
-}
-const feedbackBtn = $("#feedback-btn");
-if (feedbackBtn) {
-  feedbackBtn.addEventListener("click", () => {
-    Feedback.open({ initialStep: "feedback", userName: state.you?.email || "" });
-  });
 }
 // A tapped alert opens the computer it came from (?machine=…), at the page it is about (the hash).
 (function followAlertLink() {

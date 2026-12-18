@@ -211,6 +211,26 @@ if (updateUxReviewWhileEditing({html: ''})) throw new Error('Clean form blocked 
         self.assertNotIn('<details class="fold"><summary class="card-h"><h2>Usability heuristics', page["html"])
 
 
+    def test_inferred_platforms_never_crash_or_show_undefined_without_saved_settings(self):
+        cases = [
+            ("mac", {"mac": {"why": "macOS target"}}),
+            ("android", {"android": {"why": "build.gradle"}}),
+            ("web", {"web": {"url": "http://localhost:3000", "why": "package.json"}}),
+            ("ios", {"ios": {"why": "Xcode project"}}),
+            ("mixed", {"mac": {"why": "macOS"}, "android": {"why": "Gradle"}, "web": {"why": "Vite"}, "ios": {"why": "Xcode"}}),
+            ("empty", {}),
+        ]
+        for label, inferred in cases:
+            with self.subTest(label=label):
+                page = self.render(saved={}, inferred=inferred, has_interface=True)
+                self.assertNotIn("undefined", page["html"])
+                self.assertNotIn("disabled", page["actions"])
+                if inferred:
+                    self.assertIn("detected · Setup optional", page["html"])
+                else:
+                    self.assertIn("Not set up: reviewing code only", page["html"])
+
+
 class UxReviewWordingTests(unittest.TestCase):
     """Each finding names the UX shortcoming it breaks; counts are one line; the reviewer is asked for short text; the
     Screens form starts from what the project runs on."""
@@ -241,4 +261,4 @@ class UxReviewWordingTests(unittest.TestCase):
         self.assertEqual(ux_review.inferred_targets(root, [], ""), {})  # nothing to go on: nothing guessed
         app = (STATIC / "app.js").read_text(encoding="utf-8")
         self.assertIn('const guess = anySet ? {} : { ...(data.inferred || {}) };', app)  # only until something is saved
-        self.assertIn('"Detected: check and save"', app)
+        self.assertIn("detected · Setup optional", app)

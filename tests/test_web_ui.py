@@ -1148,7 +1148,7 @@ assert.match(arch, /Full review notes/);
     def test_device_logs_has_no_subtitle_and_its_connect_button_lines_up_with_the_text(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         page = js[js.index("pages.devlogs = async"):][:1600]
-        self.assertIn('const base = { title: "Device logs" };', page)
+        self.assertIn('const base = { title: "App logs" };', page)
         self.assertIn('<section class="card"><div class="card-b stack">', page)  # text and button in the same inset
         self.assertNotIn('<section class="card card-b stack">', page)
 
@@ -2499,7 +2499,7 @@ process.stdout.write(JSON.stringify(ids.filter((id) => globalThis.ConfigurationP
 
     def test_registry_exposes_all_configuration_entries_enabled(self):
         result = self.run_configuration_script("""
-const ids = ['models', 'ai-instructions', 'fleet', 'firebase', 'xcode-cloud', 'updates'];
+const ids = ['models', 'ai-instructions', 'fleet', 'firebase', 'verification', 'updates'];
 const active = Object.fromEntries(ids.map((id) => [id, globalThis.ConfigurationPages.resolve(id)]));
 process.stdout.write(JSON.stringify({active, menu: globalThis.ConfigurationPages.renderMenu()}));
 """)
@@ -5583,15 +5583,19 @@ class AccessibilityStaticTests(unittest.TestCase):
 
         sidebar = SidebarParser()
         sidebar.feed(self.html)
-        for href in ("#/", "#/activity", "#/product", "#/tests", "#/delivery", "#/config/xcode-cloud", "#/devlogs", "#/ux-review",
+        for href in ("#/", "#/activity", "#/product", "#/tests", "#/delivery", "#/ux-review",
                      "#/measure", "#/help"):
             self.assertIn(href, sidebar.links)
+        self.assertNotIn("#/config/xcode-cloud", sidebar.links)
+        self.assertNotIn("#/devlogs", sidebar.links)
         self.assertNotIn("#/docs", sidebar.links)  # no Docs item: the guides are on Help
         self.assertIn("#/config", sidebar.links)
         for relocated in ("#/connections", "#/checkup", "#/git", "#/config/ai", "#/config/fleet", "#/config/alerts", "#/projects", "#/config/firebase"):
             self.assertNotIn(relocated, sidebar.links)
-        for control in ("project-select", "search-btn", "notify-btn", "signout-btn"):
+        for control in ("project-select", "search-btn", "signout-btn"):
             self.assertIn(control, sidebar.controls)
+        for folded in ("feedback-btn", "notify-btn"):
+            self.assertNotIn(folded, sidebar.controls)
 
     def test_copy_stays_plain_and_consistent(self):
         """Words casual users understand, one case style, real plurals (docs/web-ui-github-audit.md #21)."""
@@ -5764,7 +5768,9 @@ class AccessibilityStaticTests(unittest.TestCase):
 
     def test_measure_leads_with_the_kpis_and_each_feature_can_auto_fill_one(self):
         measure = self.js[self.js.index("pages.measure = async"):self.js.index("// ---------------------------------------------------------------- UX and design review")]
-        self.assertLess(measure.index("${features.map(card).join"), measure.index("<h2>Analytics Connections</h2>"))
+        self.assertIn('title: "Success metrics"', measure)
+        self.assertIn("What does success look like?", measure)
+        self.assertIn("Connect analytics to track your progress.", measure)
         self.assertIn('data-kpi="autofill"', measure)
         self.assertIn("/suggest", measure)
         self.assertIn("Choosing a metric…", measure)  # progress while the model works
@@ -10231,7 +10237,7 @@ class MenuParityTests(unittest.TestCase):
     """The web Configuration menu and the terminal console's Configuration menu use the same groups and names."""
     STATIC = PACKAGE_ROOT / "orchestrator" / "web" / "static"
     # Settings both menus have: registry id -> the console letter that opens it.
-    SHARED = {"firebase": "D", "xcode-cloud": "X", "models": "M", "ai-instructions": "I",
+    SHARED = {"firebase": "D", "models": "M", "ai-instructions": "I",
               "fleet": "F", "updates": "U", "email": "E"}
 
     def registry(self):
@@ -10291,7 +10297,7 @@ class SidebarLayoutTests(unittest.TestCase):
                               "process.stdout.write(JSON.stringify(globalThis.ConfigurationPages.groups('owner')[0]))",
                               str(self.STATIC / "configuration.js")], capture_output=True, text=True)
         first = json.loads(out.stdout)
-        self.assertEqual((first["label"], [e["route"] for e in first["entries"]]), ("Project", ["#/checkup", "#/git", "#/connections"]))
+        self.assertEqual((first["label"], [e["route"] for e in first["entries"]]), ("Project", ["#/checkup", "#/git", "#/connections", "#/config/verification"]))
 
 
 class ConnectionsAndModalLayoutConsistencyTests(unittest.TestCase):
