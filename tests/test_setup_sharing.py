@@ -102,7 +102,8 @@ class PageTests(unittest.TestCase):
         self.assertIn('${setupSharingHtml(info?.sharing, { id: "ip-share" })}', APP)
         self.assertIn('share: $("#ip-share").checked', APP)
         self.assertIn('<input type="checkbox" name="share"', APP)               # the new-project wizard
-        self.assertIn('form.share.checked = form.visibility.value !== "public"', APP)  # its default follows the visibility
+        self.assertIn('if (form.visibility.value === "public") {', APP)
+        self.assertIn("form.share.checked = false;", APP)  # public repos require explicit opt-in
 
 
 if __name__ == "__main__":
