@@ -4466,7 +4466,7 @@ def handle_job_selection(job: dict[str, Any], session_allowed_machines: list[str
             f_tests = test_summary["failing_tests"]
             t_status = test_summary["status"]
 
-            created_suffix = f" \033[90m|\033[0m \033[1;97m{created_cnt} created\033[0m" if created_cnt > 0 else ""
+            created_suffix = f" \033[90m|\033[0m \033[1;97m{created_cnt} created\033[0m" if isinstance(created_cnt, int) and created_cnt > 0 else ""
 
             if t_status == "failing" and failed_cnt > 0:
                 fail_badge = f"\033[1;91m❌ {failed_cnt} failing\033[0m"

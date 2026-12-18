@@ -57,7 +57,8 @@ CORE_MODULES = [
 # Runs the suite the way `python3 -m unittest discover -s tests` does (or the named modules) and writes what happened as JSON, so
 # nothing has to be parsed out of unittest's text: tests that run unittest themselves print their own "Ran N tests" lines.
 RUNNER = """
-import json, sys, unittest
+import json, os, sys, unittest
+sys.path.insert(0, os.path.join(os.getcwd(), "orchestrator", "scripts"))
 out, names = sys.argv[1], sys.argv[2:]
 loader = unittest.TestLoader()
 suite = loader.loadTestsFromNames(names) if names else loader.discover("tests")

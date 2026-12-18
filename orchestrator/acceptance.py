@@ -206,6 +206,8 @@ def requirement_evidence(job: dict[str, Any]) -> list[dict[str, Any]]:
     for c in items:
         cid = c["id"]
         rec = lookup(c)
+        if rec and not _record_matches_req(rec, c):
+            rec = None
         if not rec:
             cand = ver_by_id.get(cid)
             if cand and _record_matches_req(cand, c):
@@ -423,7 +425,7 @@ def _unmapped_requirements(job: dict[str, Any]) -> str | None:
 
 
 def verification_records(job: dict[str, Any]) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
-    """Looks up the review's record of a requirement, by its id, else its wording, ignoring invalidated/stale records."""
+    """Looks up the review's record of a requirement, by its id, else its wording, ignoring invalidated records."""
     by_id: dict[str, dict[str, Any]] = {}
     by_text: dict[str, dict[str, Any]] = {}
     ov = job.get("outcome_verification")
@@ -436,15 +438,7 @@ def verification_records(job: dict[str, Any]) -> Callable[[dict[str, Any]], dict
             by_id[rid] = rec
         if rtxt:
             by_text[rtxt] = rec
-
-    def find(req: dict[str, Any]) -> dict[str, Any] | None:
-        rec = by_id.get(str(req.get("id") or "").strip())
-        if rec and _record_matches_req(rec, req):
-            return rec
-        rec = by_text.get(_text(req.get("text"), max_chars=None).lower())
-        return rec if rec and _record_matches_req(rec, req) else None
-
-    return find
+    return lambda req: by_id.get(str(req.get("id") or "").strip()) or by_text.get(_text(req.get("text"), max_chars=None).lower())
 
 
 def _require_binding(job: dict[str, Any], mandatory: list[dict[str, Any]], head: str | None) -> bool:

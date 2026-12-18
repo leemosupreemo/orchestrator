@@ -3862,7 +3862,7 @@ def preflight_overview(root: Path, refresh: bool = False) -> list[dict[str, str]
     except OSError:
         free = None
     from orchestrator.code_host import origin_url, resolve_mode
-    github = resolve_mode(config.get("code_host"), config.get("git_remote") or origin_url(root)) == "github"
+    github = resolve_mode(config.get("code_host"), config.get("git_remote") or (origin_url(root) if (root / ".git").exists() else "")) == "github"
     try:
         from orchestrator import claude_plugins
         plugin_findings = claude_plugins.findings(root)

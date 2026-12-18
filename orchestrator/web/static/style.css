@@ -78,6 +78,7 @@
   --type-body: 14px;      /* running text, field labels */
   --type-secondary: 13px; /* page subtitle, row meta, hints, explanations, timestamps */
   --type-code: 13px;      /* logs, code and run IDs */
+  --type-caption: 12px;   /* compact captions */
   --type-tag: 11px;       /* small upper-case labels */
   --weight-regular: 400;
   --weight-meta: 450;
@@ -5824,7 +5825,7 @@ body[data-page="preview"] .job-preview .job-preview-frame { flex: 1; height: aut
 .nj-project-pill { display: inline-flex; align-items: center; font-weight: var(--weight-semibold); color: var(--text); font-size: var(--type-secondary); }
 .nj-override-chips { margin-top: var(--space-2); }
 .nj-override-chip { display: inline-flex; align-items: center; gap: 4px; }
-.nj-override-remove { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px; }
+.nj-override-remove { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: var(--type-body); line-height: 1; padding: 0 2px; }
 .nj-override-remove:hover { color: var(--text); }
 .nj-mismatch { margin-top: var(--space-2); }
 .nj-ref-thumb { max-width: 100%; max-height: 180px; border-radius: var(--r-sm); border: 1px solid var(--border); margin-top: var(--space-1); object-fit: contain; }

@@ -132,7 +132,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.combined = self.composer + "\n" + self.page
 
     def test_the_request_is_drawn_once_and_shortcuts_only_redraw_context(self):
-        self.assertIn('field("What do you want to build or do?"', self.page)
+        self.assertIn('field("What would you like to do?"', self.page)
         self.assertEqual(self.page.count('name="summary"'), 1)                    # no per-kind request box
         self.assertIn('$("#nj-fields").innerHTML = gapNote + ids.map(', self.page)   # only the context is redrawn
         self.assertIn('data-nj-menu="reference">Add reference</button>', self.page)   # files, documents, links and text: the shared dialog
@@ -150,7 +150,7 @@ class AdaptiveIntakeFormTests(unittest.TestCase):
         self.assertIn('nj-toggle-yolo', self.combined)
         self.assertIn('nj-toggle-free', self.combined)
         self.assertNotIn('orchestrator_nj_toggle_seen:', self.page)  # switching gives no message
-        self.assertLess(self.page.index('<details class="advanced"><summary>Advanced'), self.page.index('<span>Shortcuts'))
+        self.assertLess(self.page.index('<details class="advanced" id="nj-advanced"><summary>Advanced</summary>'), self.page.index('<span>Work type</span>'))
 
     def test_mode_toggles_share_the_bottom_row_with_submit(self):
         composer = (self.APP.parent / "create-composer.js").read_text()

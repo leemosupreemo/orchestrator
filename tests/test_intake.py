@@ -73,7 +73,8 @@ class PageTests(unittest.TestCase):
         from orchestrator.web import server
         api = inspect.getsource(server.UIHandler._api)
         self.assertIn('parts == ["new-job", "suggest"]', api)
-        self.assertIn("intake.suggest(str(body.get(\"text\") or \"\")[:20_000]", api)
+        self.assertIn('text = str(body.get("text") or "")[:20_000]', api)
+        self.assertIn("intake.suggest(text,", api)
 
 
 LEADERBOARD = """Sure! {"summary": "A global leaderboard for photo mode", "classification": {"intent": ["create"],

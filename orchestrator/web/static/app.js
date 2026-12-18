@@ -10879,7 +10879,7 @@ pages.new = async (_, query) => {
           const alreadyAttached = st.attachments.some((u) => u.source === "app" && u.link?.provider === r.provider && ((u.link?.canonical_ref || u.link?.ref) === (r.canonical_ref || r.ref)));
           const actionBtn = canImport
             ? (prev
-                ? `<button type="button" class="btn small primary" data-rec-attach="${idx}"${alreadyAttached ? " disabled" : ""}>${alreadyAttached ? "Attached" : "Attach"}</button>`
+                ? `<button type="button" class="btn small primary" data-rec-attach="${idx}"${alreadyAttached ? ' disabled data-why="Already attached"' : ""}>${alreadyAttached ? "Attached" : "Attach"}</button>`
                 : `<button type="button" class="btn small primary" data-rec-preview="${idx}">Preview</button>`)
             : `<button type="button" class="btn small primary" data-rec-connect="${esc(r.provider)}">${r.health === "reconnect" ? `Reconnect ${esc(r.provider_name)}` : `Connect ${esc(r.provider_name)}`}</button>`;
           const openLink = prev?.url ? `<a class="btn small ghost" href="${esc(prev.url)}" target="_blank" rel="noopener">Open in ${esc(r.provider_name)} ↗</a>` : "";
@@ -19302,7 +19302,7 @@ pages["new-project"] = async (_, query) => {
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
           if (!go) return;
-          go.hidden = !hasText; go.disabled = !hasText; go.setAttribute("aria-hidden", hasText ? "false" : "true");
+          go.hidden = !hasText; go.disabled = !hasText; go.dataset.why = hasText ? "" : "Describe what you want first."; go.setAttribute("aria-hidden", hasText ? "false" : "true");
         };
         syncGo();
         box?.addEventListener("input", syncGo);

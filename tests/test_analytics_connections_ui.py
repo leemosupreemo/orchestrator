@@ -78,8 +78,8 @@ pages.connections(undefined, new URLSearchParams()).then(page => console.log(JSO
                    for pid in ("jira", "figma", "sentry", "trello", "future-provider")]
         html = self.render(self.data(), plugins=plugins)
         expected = {
-            "design": ["figma"], "planning": ["jira", "trello"],
-            "diagnostics": ["sentry"], "other": ["future-provider"],
+            "plan_design": ["jira", "figma", "trello"],
+            "monitor_fix": ["sentry"], "other": ["future-provider"],
         }
         for group, providers in expected.items():
             self.assertIn(f'id="connections-plugins-{group}"', html)

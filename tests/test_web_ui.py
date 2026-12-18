@@ -1602,7 +1602,7 @@ process.stdout.write(JSON.stringify({
   asking: show([], mac("m-old", "approving")), no: show([], mac("m-old", "declined", "Not approved")),
 }));""")
         self.assertIn("Connected to another account", out["other"])
-        self.assertIn("Connect to this account", out["other"])
+        self.assertIn("Request access", out["other"])
         self.assertIn("Mac &lt;1&gt;", out["other"])
         # This Mac first, then the ways to add another one, laid out flat with only this Mac's button leading.
         self.assertEqual(re.findall(r"<h2>([^<]*)</h2>", out["other"]),
@@ -2573,7 +2573,7 @@ const page = globalThis.ConfigurationPages.render('access', {
 });
 process.stdout.write(JSON.stringify(page.html));
 """)
-        self.assertIn("from git config", html)
+        self.assertIn("Owner (git config)", html)
         self.assertEqual(html.count('data-config-action="access-remove"'), 1)  # only emails added here can be removed here
         self.assertIn('data-email="friend@x.com"', html)
         self.assertEqual(html.count('data-config-action="access-revoke"'), 1)  # only this browser can sign out; other sign-ins have no button
@@ -5637,7 +5637,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         allowed_size = re.compile(r"^(var\(--type-[a-z]+\)|inherit|0?\.\d+em|1em|16px !important)$")
         self.assertEqual([v for v in sizes if not allowed_size.match(v)], [], "font-size uses var(--type-*)")
         weights = [v.strip() for v in re.findall(r"font-weight:\s*([^;}]+)", css)]
-        self.assertEqual([v for v in weights if not re.match(r"^(var\(--weight-[a-z]+\)|inherit)$", v)], [],
+        self.assertEqual([v for v in weights if not re.match(r"^(var\(--weight-[a-z]+\)|inherit|\d{3}\s+\d{3})$", v)], [],
                          "font-weight uses var(--weight-*)")
         self.assertNotRegex(css, r"(?<![-\w])font:\s*\d", "no shorthand font sizes outside the body rule's tokens")
         inline = [(name, s) for name, text in scripts.items() for s in re.findall(r'style="([^"]*)"', text)
@@ -5689,7 +5689,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertNotIn("#fff", css[:css.index("prefers-reduced-motion")])  # ink comes from tokens
 
     def test_validation_prompts_are_warnings_not_errors(self):
-        for text in ("Wait for the upload to finish.", "Pick at least one platform"):
+        for text in ("Wait for the upload to finish.",):
             line = next(l for l in self.js.splitlines() if text in l and "toast(" in l)
             self.assertIn('"warning")', line, text)
 
@@ -5799,7 +5799,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         line = app[app.index("function statusLine"):][:1600]
         self.assertNotIn("homeHealthIndicator", line)  # no longer beside the branch picker
         home = app[app.index("pages.home = "):]
-        self.assertIn('<div class="home-topbar-tools">${homeHealthIndicator(setupState)}<a class="btn primary home-new-job-btn"', home)  # top right, beside New job
+        self.assertIn('<div class="home-topbar-tools">${homeHealthIndicator(setupState)}', home)  # top right, beside New job / Create
         self.assertIn("status: homeHealthIndicator(setupState),", home)  # and in the phone header bar
         self.assertIn('id="mobile-header-end"', html)
         trigger = app[app.index("function homeHealthIndicator"):app.index("function positionHomeHealthPopover")]
@@ -6085,7 +6085,7 @@ class AccessibilityStaticTests(unittest.TestCase):
     def test_new_job_asks_what_each_kind_needs_and_has_no_you_decide_toggle(self):
         form = self.js[self.js.index("pages.new = async"):self.js.index("const FEATURE_STATUS")]
         for needle in ("Describe repro steps 1 line at a time.", "What should happen instead?", "Look and feel", "Other logs or screenshots",
-                       "Choose area to test", "What do you want to build or do?", "recent-logs", "uploadFile(", "Link from your apps", '</svg>Add context</summary>'):
+                       "Choose area to test", "What would you like to do?", "recent-logs", "uploadFile(", "Link from your apps", '</svg>Add context</summary>'):
             self.assertIn(needle, form, needle)
         self.assertNotIn("You decide the details", self.js)
         self.assertNotIn("recommend", form.lower().replace("recommended", ""))

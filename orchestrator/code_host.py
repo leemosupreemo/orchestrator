@@ -24,7 +24,7 @@ _REMOTE = re.compile(r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?P<host1>[^/:]+)(?:
 def origin_url(root: Path) -> str:
     try:
         result = subprocess.run(["git", "remote", "get-url", "origin"], cwd=str(root), capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return ""
     return result.stdout.strip() if result.returncode == 0 else ""
 

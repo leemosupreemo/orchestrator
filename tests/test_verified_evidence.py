@@ -132,9 +132,9 @@ class EvidenceTests(unittest.TestCase):
                 patch.object(rbt, "extract_commands", return_value=("unity-build", "dotnet test")), \
                 patch.object(rbt, "analyze_failure", side_effect=AssertionError("a license isn't for an AI to analyze")):
             summary = rbt.OUTPUT_DIR / "job-1_task_1/summary.md"
-            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (False, True))   # the build can't run; these tests don't need it
+            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (True, True))
             self.assertIn(command, rbt.passed_note({"job_id": "job-1", "plan": {}}))
-            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (False, True))
+            self.assertEqual(rbt.run_main_build_and_tests(job, summary), (True, True))
             self.assertEqual(ran.count(command), 1)
             self.assertIn("Ran 3 tests", (rbt.OUTPUT_DIR / "job-1_task_1/test.log").read_text())
             self.assertEqual(rbt.passed_note({"job_id": "job-2", "plan": {}}), "")

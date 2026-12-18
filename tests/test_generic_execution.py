@@ -84,7 +84,7 @@ class GenericExecutionTests(unittest.TestCase):
                     {"job_id": "generic", "test_command_override": override,
                      "plan": {"likely_files": ["scripts/parser.py"]}}, Path(tmp) / "summary.md")
                 self.assertEqual(result, (True, True))
-                self.assertEqual([call.args[0] for call in run.call_args_list], ["custom-build", override])
+                self.assertEqual([call.args[0] for call in run.call_args_list], [override])
                 simulator.assert_not_called()
 
     def test_generic_failure_does_not_capture_simulator_logs(self):

@@ -899,9 +899,9 @@ class EndToEndTests(unittest.TestCase):
         first, _ = self.connect_as()
         server, asked = self.connect_from_the_page(True)
         self.assertIn("bob@example.com", asked[0])
-        self.assertIn("alice@example.com will lose this Mac", asked[0])
-        self.assertEqual(account.load_machine()["owner_email"], "bob@example.com")
-        self.assertEqual((self.computers_of("alice-token"), len(self.computers_of("bob-token"))), ([], 1))
+        self.assertIn("alice@example.com remains connected.", asked[0])
+        self.assertEqual(account.load_machine()["owner_email"], "alice@example.com")
+        self.assertEqual((len(self.computers_of("alice-token")), len(self.computers_of("bob-token"))), (1, 1))
         self.assertEqual(self.page(server)[1]["pairing"], "connected")
 
     def test_saying_no_on_the_mac_leaves_everything_as_it_was(self):
