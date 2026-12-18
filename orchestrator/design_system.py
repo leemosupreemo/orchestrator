@@ -224,17 +224,24 @@ def ensure_standard(root: Path, configured: str = "", *, write: bool = True) -> 
     if not target.is_relative_to(root.resolve()):
         return "", ""
     target.parent.mkdir(parents=True, exist_ok=True)
+    import tempfile
+    tmp_path: str | None = None
     try:
-        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(target.parent), delete=False) as fh:
+            tmp_path = fh.name
+            fh.write(content)
+        os.chmod(tmp_path, 0o644)
+        os.link(tmp_path, str(target))
     except FileExistsError:
         return discover(root, configured)
     except OSError:
         return "", ""
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-    except OSError:
-        return "", ""
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return CANONICAL_PATH, content[:MAX_CONTEXT_CHARS]
 
 
