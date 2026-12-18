@@ -19335,87 +19335,6 @@ async function linkPickerHtml({ prefer = [], label = "Link from your apps", empt
   return { connected: true, html, wire: () => document.querySelectorAll(".link-picker").forEach((r) => { if (!r.dataset.wired) { r.dataset.wired = "1"; wire(r); } }) };
 }
 
-// ---- References: the files, links and text a person gives the AI. One dialog adds them everywhere (a new job and an existing
-// one); the job page lists them. The server says what each one is and what may be done with it (orchestrator/references.py).
-
-const REF_ICON = { folder: "i-folder", file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
-
-// `at`: where its list lives on the server, jobs/<id>/references or project-references.
-// `needed`: every required resource it is said to have, each with what is known about it. Being here lets the work go on; whether that
-// proved anything is Verification's to say.
-const RESOURCE_IN = { added: "Not checked yet", available: "Found", not_found: "Not found here", unclear: "Couldn't be confirmed", unavailable: "Can't be read here", elsewhere: "Found in another reference" };
-function referenceRowHtml(at, r, readOnly, needed = [], jobId = "") {
-  const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
-  const name = esc(r.name || "Untitled");
-  const meta = [needed.length ? "Required" : "", r.detail, r.storage === "local" && r.available ? "Available" : "", r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
-  const can = readOnly ? [] : r.can || [];
-  const unsure = needed.find((n) => ["added", "not_found", "unclear"].includes(n.state));  // one look covers all of them
-  const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
-  return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
-    ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
-    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
-      <div class="meta">${esc(meta)}</div>
-      ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
-      ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}
-      ${r.has?.length ? `<div class="reference-why muted">Found to have: ${esc(r.has.join(", "))}. Added by itself to jobs that need it.</div>` : ""}
-      ${needed.map((n) => `<div class="reference-why">${esc(n.name)} · <span class="${n.state === "not_found" || n.state === "unavailable" ? "warn" : "muted"}">${RESOURCE_IN[n.state] || ""}</span></div>`).join("")}</div>
-    ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
-      <div class="more-menu">${unsure && jobId ? `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: unsure.id, ask: "availability" })}>Check again</button>` : ""}${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
-}
-
-const RESOURCE_OPEN = { not_found: "Not found in what was added", unclear: "Couldn't be confirmed" };
-const RESOURCE_MET = { ready: "On this computer", available: "Found" };
-const openResource = (r) => ["missing", "not_found"].includes(r.state) || (r.state === "unclear" && !r.references.length);
-
-// `usable`: whether something else on the job could have it, so nothing has to be attached again.
-// `otherWay`: how the plan would be updated to do without what is missing, where the AI saw a way (resource_recovery.other_way).
-function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
-  const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
-  const install = installToolButtonHtml(r.install, { jobId });
-  const get = r.source ? `<a class="btn small" href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">Get it from ${esc(new URL(r.source.url).hostname.replace(/^www\./, ""))} ↗</a>` : "";
-  const other = r.reassessed;
-  const more = `${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${
-    other?.possible && otherWay ? `<button type="button" class="btn small" ${act("revise", { job: jobId, ...otherWay })}>Update plan</button>`
-      : `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask: "need" })} title="The AI looks for it again, then for a way to meet the same requirements without it">Find alternative</button>`}`;
-  const said = r.install ? "Can be installed" : RESOURCE_OPEN[r.state];
-  return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
-    ${requirementIcon("missing")}
-    <div class="main-col"><div class="title">${esc(r.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
-      ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
-      ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
-      ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
-      ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
-      ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
-      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
-    </div>`;
-}
-
-// Whether one requirement is there: amber while it's missing, green once it is. Red is for work that failed, never for something to set up.
-const requirementIcon = (is) => `<svg class="icon requirement-icon is-${is}" aria-hidden="true"><use href="#${is === "met" ? "i-check" : "i-alert"}"/></svg><span class="sr-only">${is === "met" ? "Done:" : is === "added" ? "Waiting to be checked:" : "Missing:"}</span>`;
-
-const DEPENDENCY_STATE_LABELS = { missing: "Missing", unverified: "Unverified", resolving: "Resolving", ready: "Ready" };
-
-// What stopped the job, as one of its requirements: { title, why, how: [steps], actions, met, status }.
-function blockerRowHtml(b) {
-  const iconState = b.met || b.status === "ready" ? "met" : (b.status === "resolving" ? "added" : "missing");
-  const stateLabel = b.status && DEPENDENCY_STATE_LABELS[b.status] ? `<span class="badge">${esc(DEPENDENCY_STATE_LABELS[b.status])}</span>` : "";
-  return `<div class="item reference-item" data-requirement>
-    ${requirementIcon(iconState)}
-    <div class="main-col"><div class="title">${esc(String(b.title || "Blocked").replace(/ required$/, ""))}${stateLabel ? ` ${stateLabel}` : ""}</div>
-      ${b.met || !b.why ? "" : `<div class="reference-why">${esc(b.why)}</div>`}
-      ${b.met || !b.how?.length ? "" : `<details class="fold"><summary>How to set it up</summary>${b.how.map((step) => `<p class="reference-why">${esc(step)}</p>`).join("")}</details>`}
-      ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
-}
-
-// What still has to be there before the job can go on: preserve full canonical dependency records from `data.dependencies`
-// when present, falling back to `data.prerequisites` or local setup rows on older servers.
-function prerequisitesLeft(data, setupRows) {
-  if (Array.isArray(data.dependencies)) return data.dependencies.filter((d) => d.status !== "ready").map((d) => ({ ...d }));
-  if (data.prerequisites) return data.prerequisites;
-  return [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title, status: "missing", impact: "job", impact_label: "Blocks job" })),
-    ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, resource_id: r.id, name: r.name, reason: r.why || "", status: "missing", impact: "job", impact_label: "Blocks job" }))];
-}
-
 async function openLicenseSetupModal({ jobId = "", dep = {} } = {}) {
   let jobData = null;
   if (jobId) {
@@ -19575,6 +19494,87 @@ if (typeof document !== "undefined") {
       await runAction("confirm_prerequisite", { job: params.job, id: params.id });
     }
   });
+}
+
+// ---- References: the files, links and text a person gives the AI. One dialog adds them everywhere (a new job and an existing
+// one); the job page lists them. The server says what each one is and what may be done with it (orchestrator/references.py).
+
+const REF_ICON = { folder: "i-folder", file: "i-doc", link: "i-globe", app: "i-external", log: "i-log" };
+
+// `at`: where its list lives on the server, jobs/<id>/references or project-references.
+// `needed`: every required resource it is said to have, each with what is known about it. Being here lets the work go on; whether that
+// proved anything is Verification's to say.
+const RESOURCE_IN = { added: "Not checked yet", available: "Found", not_found: "Not found here", unclear: "Couldn't be confirmed", unavailable: "Can't be read here", elsewhere: "Found in another reference" };
+function referenceRowHtml(at, r, readOnly, needed = [], jobId = "") {
+  const href = r.url || (r.file && r.available !== false ? `#/file?path=${encodeURIComponent(r.file)}` : "");
+  const name = esc(r.name || "Untitled");
+  const meta = [needed.length ? "Required" : "", r.detail, r.storage === "local" && r.available ? "Available" : "", r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · ");
+  const can = readOnly ? [] : r.can || [];
+  const unsure = needed.find((n) => ["added", "not_found", "unclear"].includes(n.state));  // one look covers all of them
+  const item = (what, label) => can.includes(what) ? `<button type="button" class="btn small" data-ref-do="${what}">${label}</button>` : "";
+  return `<div class="item reference-item" data-ref-at="${esc(at)}" data-ref-id="${esc(r.id)}" data-ref-name="${esc(r.name || "")}" data-ref-kind="${esc(r.kind)}" data-ref-description="${esc(r.description || "")}">
+    ${r.image && r.available !== false ? `<img class="context-thumb" alt="" data-auth-src="job-image?path=${encodeURIComponent(r.image)}">` : `<svg class="icon" aria-hidden="true"><use href="#${REF_ICON[r.kind] || "i-doc"}"/></svg>`}
+    <div class="main-col"><div class="title">${href ? `<a href="${esc(href)}"${r.url ? ' target="_blank" rel="noopener"' : ""}>${name}${r.url ? " ↗" : ""}</a>` : name}</div>
+      <div class="meta">${esc(meta)}</div>
+      ${r.available === false ? `<div class="meta warn">${r.storage === "local" ? "Can't be read on this computer now. Check it's still there and its folder is allowed" : "File not found on this computer. Replace it, or remove it"}.</div>` : ""}
+      ${r.description ? `<div class="reference-why">${esc(r.description)}</div>` : ""}
+      ${r.has?.length ? `<div class="reference-why muted">Found to have: ${esc(r.has.join(", "))}. Added by itself to jobs that need it.</div>` : ""}
+      ${needed.map((n) => `<div class="reference-why">${esc(n.name)} · <span class="${n.state === "not_found" || n.state === "unavailable" ? "warn" : "muted"}">${RESOURCE_IN[n.state] || ""}</span></div>`).join("")}</div>
+    ${can.length ? `<details class="more"><summary class="btn small icon-only" aria-label="Actions for ${name}" title="Actions"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-more"/></svg></summary>
+      <div class="more-menu">${unsure && jobId ? `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: unsure.id, ask: "availability" })}>Check again</button>` : ""}${item("edit", "Edit…")}${item("locate", "Choose on this computer…")}${item("replace", "Replace…")}${item("remove", at === "project-references" ? "Remove from project" : "Remove from job")}</div></details>` : ""}</div>`;
+}
+
+const RESOURCE_OPEN = { not_found: "Not found in what was added", unclear: "Couldn't be confirmed" };
+const RESOURCE_MET = { ready: "On this computer", available: "Found" };
+const openResource = (r) => ["missing", "not_found"].includes(r.state) || (r.state === "unclear" && !r.references.length);
+
+// `usable`: whether something else on the job could have it, so nothing has to be attached again.
+// `otherWay`: how the plan would be updated to do without what is missing, where the AI saw a way (resource_recovery.other_way).
+function missingResourceHtml(jobId, r, readOnly, usable, otherWay = null) {
+  const held = (r.tasks || []).length ? ` ${r.tasks.length === 1 ? `Task ${r.tasks[0]} waits` : `Tasks ${r.tasks.join(", ")} wait`} for it.` : "";
+  const install = installToolButtonHtml(r.install, { jobId });
+  const get = r.source ? `<a class="btn small" href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">Get it from ${esc(new URL(r.source.url).hostname.replace(/^www\./, ""))} ↗</a>` : "";
+  const other = r.reassessed;
+  const more = `${r.finding && !r.addable ? `<button type="button" class="btn small" ${act("confirm_prerequisite", { job: jobId, id: r.finding })}>Confirm prerequisite</button>` : ""}${
+    other?.possible && otherWay ? `<button type="button" class="btn small" ${act("revise", { job: jobId, ...otherWay })}>Update plan</button>`
+      : `<button type="button" class="btn small" ${act("check_resource", { job: jobId, id: r.id, ask: "need" })} title="The AI looks for it again, then for a way to meet the same requirements without it">Find alternative</button>`}`;
+  const said = r.install ? "Can be installed" : RESOURCE_OPEN[r.state];
+  return `<div class="item reference-item" data-resource="${esc(r.id)}" data-resource-job="${esc(jobId)}">
+    ${requirementIcon("missing")}
+    <div class="main-col"><div class="title">${esc(r.name)}</div>${said ? `<div class="meta warn">${said}</div>` : ""}
+      ${r.why || held ? `<div class="reference-why">${esc(`${r.why}${held}`.trim())}</div>` : ""}
+      ${r.note ? `<div class="reference-why">${esc(`Last check: ${r.note}`)}</div>` : ""}
+      ${other?.how ? `<div class="reference-why">${esc(`${other.possible ? "Another way" : "Still needed"}: ${other.how}`)}</div>` : ""}
+      ${r.source?.note ? `<div class="reference-why">${esc(r.source.note)}</div>` : ""}
+      ${r.here ? `<div class="reference-why">On this computer, where the project's docs say: <span class="mono">${esc(r.here.path)}</span></div>` : ""}
+      ${readOnly ? "" : `<div class="row gap-8 wrap mt-8">${r.here && (!r.here.allow || state.you?.role !== "member") ? `<button type="button" class="btn small primary" data-resource-here="${esc(JSON.stringify(r.here))}">Use this folder</button>` : ""}${install}${get}${install ? "" : r.addable ? `<button type="button" class="btn small${r.here ? "" : " primary"}" data-resource-add>${r.here ? "Choose another" : "Locate folder"}</button>${usable ? `<button type="button" class="btn small" data-resource-use>Use existing reference</button>` : ""}` : ""}${more}</div>`}</div>
+    </div>`;
+}
+
+// Whether one requirement is there: amber while it's missing, green once it is. Red is for work that failed, never for something to set up.
+const requirementIcon = (is) => `<svg class="icon requirement-icon is-${is}" aria-hidden="true"><use href="#${is === "met" ? "i-check" : "i-alert"}"/></svg><span class="sr-only">${is === "met" ? "Done:" : is === "added" ? "Waiting to be checked:" : "Missing:"}</span>`;
+
+const DEPENDENCY_STATE_LABELS = { missing: "Missing", unverified: "Unverified", resolving: "Resolving", ready: "Ready" };
+
+// What stopped the job, as one of its requirements: { title, why, how: [steps], actions, met, status }.
+function blockerRowHtml(b) {
+  const iconState = b.met || b.status === "ready" ? "met" : (b.status === "resolving" ? "added" : "missing");
+  const stateLabel = b.status && DEPENDENCY_STATE_LABELS[b.status] ? `<span class="badge">${esc(DEPENDENCY_STATE_LABELS[b.status])}</span>` : "";
+  return `<div class="item reference-item" data-requirement>
+    ${requirementIcon(iconState)}
+    <div class="main-col"><div class="title">${esc(String(b.title || "Blocked").replace(/ required$/, ""))}${stateLabel ? ` ${stateLabel}` : ""}</div>
+      ${b.met || !b.why ? "" : `<div class="reference-why">${esc(b.why)}</div>`}
+      ${b.met || !b.how?.length ? "" : `<details class="fold"><summary>How to set it up</summary>${b.how.map((step) => `<p class="reference-why">${esc(step)}</p>`).join("")}</details>`}
+      ${b.met || !b.actions ? "" : `<div class="row gap-8 wrap mt-8">${b.actions}</div>`}</div></div>`;
+}
+
+// What still has to be there before the job can go on: preserve full canonical dependency records from `data.dependencies`
+// when present, falling back to `data.prerequisites` or local setup rows on older servers.
+function prerequisitesLeft(data, setupRows) {
+  if (Array.isArray(data.dependencies)) return data.dependencies.filter((d) => d.status !== "ready").map((d) => ({ ...d }));
+  if (data.prerequisites) return data.prerequisites;
+  return [...Object.entries(setupRows).filter(([, row]) => row && !row.met).map(([id, row]) => ({ id, name: row.title, status: "missing", impact: "job", impact_label: "Blocks job" })),
+    ...(data.required_resources || []).filter(openResource).map((r) => ({ id: r.id, resource_id: r.id, name: r.name, reason: r.why || "", status: "missing", impact: "job", impact_label: "Blocks job" }))];
 }
 
 // Unified, prioritized, expandable dependency list for Job blocked cards.

@@ -395,7 +395,7 @@ console.log(JSON.stringify(runStatus(run, null, data)));""")
         self.assertIn("Locate files ›", shown)
         self.assertIn('href="#/checkup#computer-readiness"', shown)
         self.assertIn('href="#/jobs/job-1?locate=res-client#references"', shown)
-        self.assertIn('href="#/jobs/job-1#needed"', shown)
+        self.assertIn('data-action="open-requirements-modal"', shown)
         self.assertNotIn("tone-done", html)
         self.assertNotIn("Run completed", shown)
         for internal in ("[run-event]", "Ownership", "run-20261217-exit0"):
