@@ -179,7 +179,7 @@ class MessagesAndStoppingTests(unittest.TestCase):
     def test_live_run_cards_say_details_not_open_log(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
         self.assertNotIn(">Open log<", app)
-        self.assertIn('href="#/runs/${encodeURIComponent(r.id)}">Details</a>', app)
+        self.assertIn('href="${runHref}">View progress</a>', app)
 
 
 class DialogCloseSizeTests(unittest.TestCase):
@@ -1055,7 +1055,7 @@ console.log(JSON.stringify({{ withIndex, fallback }}));
         app = APP.read_text(encoding="utf-8")
         css = (APP.parent / "style.css").read_text(encoding="utf-8")
         self.assertIn('<div class="run-stream">', app)
-        self.assertIn('<div class="run-stream-head">', app)
+        self.assertIn('<div class="run-stream-head"', app)
         self.assertIn('.run-stream {', css)
         self.assertIn('.run-stream-head {', css)
 

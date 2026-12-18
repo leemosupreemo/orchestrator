@@ -488,7 +488,7 @@ const job = {id: 'job-1', title: 'Sign-in', updated: 999, kind: 'Feature', activ
 const row = jobTableRow({...job, branch: 'feature/x', tasks_total: 4, tasks_done: 1, feature: 'f', feature_name: 'Accounts', part_of: {id: 'p', title: 'Parent'}});
 assert.doesNotMatch(row, /job-tests/);
 assert.doesNotMatch(row, /job-row-num|feature\/x|1\/4|Accounts|Parent/); // title, status and when: the rest is on the job page
-assert.match(row, /is-running-card/);
+assert.match(row, /data-running="1"/);
 assert.match(row, /Add &lt;login&gt; · 2m/);
 assert.match(row, /job-row-progress/);
 // Idle or waiting jobs do not get the running sheen or fabricated progress

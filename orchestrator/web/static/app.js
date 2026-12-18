@@ -4572,10 +4572,9 @@ function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
   const meta = isActivelyRunning
     ? [cleanDoing || "Running", activeRun?.started ? elapsed(activeRun.started) : "", note, awayNote(j)].filter(Boolean).join(" · ")
     : [j.updated ? ago(j.updated) : "", note, awayNote(j)].filter(Boolean).join(" · ");
-  const runningClass = isActivelyRunning ? " is-running-card" : "";
-  const sheenStyle = isActivelyRunning ? ` style="--sheen-delay:${((index % 5) * -1.8).toFixed(1)}s"` : "";
+  const runningAttr = isActivelyRunning ? ` data-running="1"` : "";
   return `
-    <a class="job-table-row job-summary-row${testsClass(j)}${runningClass}"${sheenStyle}${hidden ? " hidden" : ""} href="${rowHref}">
+    <a class="job-table-row job-summary-row${testsClass(j)}"${runningAttr}${hidden ? " hidden" : ""} href="${rowHref}">
       <div class="col-job"><div class="col-job-main">
         <div class="job-title">${esc(j.title)}</div>
         <div class="job-mobile-info">${jobPill(j)}</div>
@@ -21525,7 +21524,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
       label: "Session ended",
       tone: "done",
       dot: "var(--muted)",
-      action: `<button type="button" class="btn small primary" ${act("console")}>Open console</button>`,
+      action: `<a class="btn small primary" href="#/console">Open console</a>`,
     };
   }
   return {
@@ -21533,7 +21532,7 @@ function consoleSessionState(r, { connected = true, connectionLost = false } = {
     label: "Couldn’t start console",
     tone: "bad",
     dot: "var(--bad)",
-    action: `<button type="button" class="btn small primary" ${act("console")}>Try again</button>`,
+    action: `<a class="btn small primary" href="#/console">Try again</a>`,
   };
 }
 
@@ -23019,11 +23018,11 @@ function wireConsoleHeaderControls(id, { machineName, onClose, onReconnect }) {
   const statusEl = $("#term-header-status");
   const reconnectBtn = $("#console-reconnect-btn");
   const closeBtn = $("#console-close-btn");
-  const setStatus = (label, dot, { canReconnect = false } = {}) => {
+  const setStatus = (label, tone, { canReconnect = false } = {}) => {
     if (statusEl) {
       const d = statusEl.querySelector(".term-status-dot");
       const t = statusEl.querySelector(".term-status-text");
-      if (d) d.style.background = dot;
+      if (d) d.className = `term-status-dot tone-${tone}`;
       if (t) t.textContent = label;
     }
     const subEl = $("#page-sub");
@@ -23062,7 +23061,7 @@ pages.console = async () => {
   const handleCloseClick = async () => {
     if (sessionId) {
       const info = await api(`console/${encodeURIComponent(sessionId)}`).catch(() => null);
-      if (info?.foreground_busy && !window.confirm("A command is still running in the console. Close it anyway? Independently submitted Orchestrator jobs will continue.")) {
+      if (info?.foreground_busy && !(await formDialog("Close developer console?", "<p>A command is still running in the console. Close it anyway? Independently submitted Orchestrator jobs will continue.</p>", "Close console", { danger: true, compact: true }))) {
         return;
       }
     }
@@ -23081,7 +23080,7 @@ pages.console = async () => {
             run: { id: "console", running: true },
             isConsole: true,
             machineName,
-            consoleState: { dot: "var(--warn)", label: "Connecting…" },
+            consoleState: { tone: "attention", label: "Connecting…" },
             standaloneConsole: true,
           })}
         </div>
@@ -23101,12 +23100,12 @@ pages.console = async () => {
         onClose: handleCloseClick,
         onReconnect: () => {
           if (!sessionId) return;
-          setStatus("Reconnecting…", "var(--warn)", { canReconnect: false });
+          setStatus("Reconnecting…", "attention", { canReconnect: false });
           attachTerminal(sessionId, {
             ephemeral: true,
-            onConnected: () => setStatus("Connected", "var(--ok)", { canReconnect: false }),
-            onDisconnected: () => setStatus("Connection lost", "var(--warn)", { canReconnect: true }),
-            onEnded: () => setStatus("Session ended", "var(--muted)", { canReconnect: false }),
+            onConnected: () => setStatus("Connected", "done", { canReconnect: false }),
+            onDisconnected: () => setStatus("Connection lost", "attention", { canReconnect: true }),
+            onEnded: () => setStatus("Session ended", "neutral", { canReconnect: false }),
           });
         },
       });
@@ -23130,12 +23129,12 @@ pages.console = async () => {
           return;
         }
         sessionId = res.session.id;
-        setStatus("Connected", "var(--ok)", { canReconnect: false });
+        setStatus("Connected", "done", { canReconnect: false });
         attachTerminal(sessionId, {
           ephemeral: true,
-          onConnected: () => setStatus("Connected", "var(--ok)", { canReconnect: false }),
-          onDisconnected: () => setStatus("Connection lost", "var(--warn)", { canReconnect: true }),
-          onEnded: () => setStatus("Session ended", "var(--muted)", { canReconnect: false }),
+          onConnected: () => setStatus("Connected", "done", { canReconnect: false }),
+          onDisconnected: () => setStatus("Connection lost", "attention", { canReconnect: true }),
+          onEnded: () => setStatus("Session ended", "neutral", { canReconnect: false }),
         });
         const hb = setInterval(() => {
           if (sessionId && !closedExplicitly) {
@@ -23144,7 +23143,7 @@ pages.console = async () => {
         }, 20000);
         cleanup.push(() => clearInterval(hb));
       } catch (err) {
-        setStatus("Couldn’t start console", "var(--bad)", { canReconnect: false });
+        setStatus("Couldn’t start console", "failed", { canReconnect: false });
         toast(err.message || "Couldn’t start developer console.", true);
       }
     },
@@ -23158,7 +23157,7 @@ function renderTerminalBodyHtml({ run, isConsole, machineName, consoleState, sta
           <div class="term-header" id="term-header">
             <div class="term-header-meta">
               <span class="term-header-machine">${esc(machineName)}</span>
-              ${isConsole ? `<span class="term-header-status" id="term-header-status"><span class="term-status-dot" style="background:${consoleState.dot}"></span><span class="term-status-text">${esc(consoleState.label)}</span></span>` : ""}
+              ${isConsole ? `<span class="term-header-status" id="term-header-status"><span class="term-status-dot tone-${esc(consoleState.tone || "neutral")}"></span><span class="term-status-text">${esc(consoleState.label)}</span></span>` : ""}
               ${standaloneConsole ? `<button type="button" class="btn small primary" id="console-reconnect-btn" hidden>Reconnect</button>` : ""}
             </div>
             <div class="term-header-actions">
@@ -23232,7 +23231,7 @@ pages.run = async ([id]) => {
       <div id="run-activity-announcement" class="sr-only" role="status"></div>
       <div id="next-step">${runStatus(run, vc, jobData)}</div>
       <div id="run-plan-review"></div>
-      <div class="run-stream${isConsole ? " is-console" : ""}">
+      <div class="run-stream">
         <div class="run-stream-head"${isConsole ? " hidden" : ""}>
           <div class="run-tabs" id="run-tabs" role="tablist" aria-label="How to show the run">
             <button type="button" class="on" role="tab" aria-selected="true" data-run-tab="timeline"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-checklist"/></svg>Timeline</button>

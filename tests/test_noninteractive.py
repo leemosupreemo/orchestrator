@@ -115,7 +115,7 @@ class TheAppNeverOpensTerminalMenusTests(unittest.TestCase):
         for tool in ("wizard", "config_menu", "console"):
             self.assertNotIn(f'runAction("{tool}"', app, tool)
             self.assertNotIn(f'act("{tool}"', app, tool)
-        self.assertIn('data-action="console"', (static / "index.html").read_text())  # the one labelled way in
+        self.assertIn('route: "#/console"', (static / "configuration.js").read_text())  # Settings -> System entry
         self.assertIn('href="#/connections?connect=sentry">Connect Sentry</a>', app)  # device logs use the one Sentry connection
         self.assertIn("async function signInToGitHub()", app)
 
