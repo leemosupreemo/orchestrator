@@ -33,7 +33,7 @@ def test_secondary_account_access_keeps_original_owner_and_revokes_independently
          mock.patch.object(account, "call") as mock_call:
         granted = account.authorize_secondary_account(primary)
         assert granted["email"] == "neemaa@example.com"
-        assert granted["role"] == "operator"
+        assert granted["role"] == "member"
         # Primary owner remains intact in machine.json and was never asked to leave
         assert json.loads(machine_file.read_text(encoding="utf-8"))["owner_email"] == "owner@example.com"
         mock_call.assert_not_called()
@@ -58,7 +58,7 @@ def test_local_pairing_secondary_prompt_does_not_disconnect_owner(tmp_path: Path
     def fake_authorize(prev, **opts):
         opts["on_code"]("ABCD1234")
         assert opts["approve"]("neemaa@example.com") is True
-        return {"email": "neemaa@example.com", "role": "operator"}
+        return {"email": "neemaa@example.com", "role": "member"}
 
     pairing = local_connect.LocalPairing(ask=fake_ask, poll_every=0.01)
     with mock.patch.object(account, "load_machine", return_value=primary), \
@@ -97,3 +97,32 @@ console.log(JSON.stringify({ searching, other }));
     assert "Connected to another account" in out["other"]
     assert "Request access" in out["other"]
     assert "Use a different computer" in out["other"]
+
+
+def test_configuration_render_access_allows_removing_secondary_member_and_hides_internal_labels() -> None:
+    if not shutil.which("node"):
+        return
+    script = r"""
+require(process.argv[1]);
+require(process.argv[2]);
+const html = ConfigurationPages.render('access', {
+  allowed_emails: [
+    { email: 'owner@example.com', source: 'account' },
+    { email: 'neemaa@example.com', source: 'authorized_operator' },
+  ],
+  sign_ins: [],
+  audit: [],
+}).html;
+console.log(html);
+"""
+    res = subprocess.run(["node", "-e", script, str(STATIC / "html.js"), str(STATIC / "configuration.js")], capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    assert "Owner" in res.stdout
+    assert "Member" in res.stdout
+    assert "authorized_operator" not in res.stdout
+    assert 'data-config-action="access-remove" data-email="neemaa@example.com"' in res.stdout
+
+
+def test_style_css_has_single_font_face_declaration_per_font() -> None:
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert css.count("@font-face") == 3

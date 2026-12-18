@@ -217,7 +217,7 @@ def load_authorized_accounts() -> list[dict[str, Any]]:
 def grant_authorized_account(
     email: str,
     *,
-    role: str = "operator",
+    role: str = "member",
     granted_by: str = "",
     machine: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -228,7 +228,7 @@ def grant_authorized_account(
         raise ValueError("Email is required.")
     entry: dict[str, Any] = {
         "email": norm,
-        "role": role if role in ("operator", "viewer") else "operator",
+        "role": "member" if role not in ("owner", "member") else role,
         "granted_at": time.time(),
         "granted_by": str(granted_by or "").strip().lower(),
     }
@@ -280,7 +280,7 @@ def authorize_secondary_account(previous: dict[str, Any], name: str | None = Non
     email = str(secondary.get("owner_email") or "").lower()
     return grant_authorized_account(
         email,
-        role="operator",
+        role="member",
         granted_by=str(previous.get("owner_email") or ""),
         machine=secondary,
     )

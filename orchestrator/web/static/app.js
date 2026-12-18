@@ -10363,6 +10363,13 @@ pages.new = async (_, query) => {
     Object.assign(st.v, draft.v);
     if (!wanted && JOB_TYPE_INFO.some(([v]) => v === draft.type)) st.type = draft.type;
     if (draft.overrides && typeof draft.overrides === "object") st.overrides = { ...draft.overrides };
+    if (Array.isArray(draft.attachments)) {
+      const sameProj = !draft.intent?.targetProjectRoot || draft.intent.targetProjectRoot === (state.project?.root || "");
+      st.attachments = draft.attachments.filter((u) => u && (sameProj || !["project", "reference"].includes(u.source)));
+    }
+    if (draft.pendingPreviewRef && typeof draft.pendingPreviewRef === "object") {
+      st.pendingPreviewRef = { ...draft.pendingPreviewRef };
+    }
     (draft.added || []).forEach((c) => st.added.add(c));
   }
   st.overrides = st.overrides || { deliverable: "auto", designDirection: "match", branch: "", workflow: "" };
@@ -10374,7 +10381,10 @@ pages.new = async (_, query) => {
     const targetRoot = overrideTarget?.root ?? (state.project?.root || "");
     const targetName = overrideTarget?.name ?? (state.project?.name || "");
     const targetKey = `orchestrator_new_job_draft:${targetRoot}`;
-    const payload = { v: st.v, type: st.type, overrides: st.overrides, added: [...st.added], at: Date.now() };
+    const payload = {
+      v: st.v, type: st.type, overrides: st.overrides, added: [...st.added],
+      attachments: st.attachments, pendingPreviewRef: st.pendingPreviewRef || null, at: Date.now(),
+    };
     try { localStorage.setItem(targetKey, JSON.stringify(payload)); } catch { /* storage full or off */ }
     cc?.savePendingDraft?.({
       ...(pendingCreateDraft || {}),
@@ -10383,6 +10393,8 @@ pages.new = async (_, query) => {
       type: st.type,
       overrides: st.overrides,
       added: [...st.added],
+      attachments: st.attachments,
+      pendingPreviewRef: st.pendingPreviewRef || null,
       yolo: Boolean(form()?.elements.yolo?.checked),
       free: Boolean(form()?.elements.free?.checked),
     });
@@ -10519,7 +10531,15 @@ pages.new = async (_, query) => {
       if (seq !== suggestSeq) return;
       st.suggest = out; showSuggestions(); renderNudge();
       renderMismatchBanner();
-      if (typeof renderRecognizedRefs === "function") renderRecognizedRefs();
+      renderRecognizedRefs();
+      if (st.pendingPreviewRef && Array.isArray(out?.recognized_refs)) {
+        const idx = out.recognized_refs.findIndex((r) => r.provider === st.pendingPreviewRef.provider && (r.canonical_ref === st.pendingPreviewRef.canonical_ref || r.ref === st.pendingPreviewRef.ref));
+        if (idx >= 0 && out.recognized_refs[idx].connected && out.recognized_refs[idx].health !== "reconnect") {
+          st.pendingPreviewRef = null;
+          saveDraft();
+          $("#nj-recognized-refs")?.querySelector(`[data-rec-preview="${idx}"]`)?.click();
+        }
+      }
     }, 400);
   };
 
@@ -10812,7 +10832,23 @@ pages.new = async (_, query) => {
             : "";
           const previewHtml = prev ? `<div class="stack mt-8">
               <div><strong>${esc(prev.title || r.ref)}</strong>${prev.detail ? ` <span class="muted">· ${esc(prev.detail)}</span>` : ""}</div>
+              ${prev.meta?.acceptance_criteria?.length || prev.meta?.subtasks?.length || prev.meta?.linked_designs?.length ? `<div class="muted t-secondary">${[
+                prev.meta.acceptance_criteria?.length ? `${prev.meta.acceptance_criteria.length} acceptance criteria` : "",
+                prev.meta.subtasks?.length ? `${prev.meta.subtasks.length} subtasks` : "",
+                prev.meta.linked_designs?.length ? `${prev.meta.linked_designs.length} linked design` : "",
+              ].filter(Boolean).join(" · ")}</div>` : ""}
               ${prev.image_data_url ? `<img src="${esc(prev.image_data_url)}" alt="${esc(prev.title || "Design preview")}" class="nj-ref-thumb">` : ""}
+              ${r.provider === "figma" ? `<div class="row gap-8 align-center wrap"><label class="t-secondary">Design fidelity <select class="nj-figma-fidelity" data-rec-fidelity="${idx}">
+                <option value="custom"${st.overrides?.designDirection === "custom" ? " selected" : ""}>Match design closely</option>
+                <option value="match"${(st.overrides?.designDirection || "match") === "match" ? " selected" : ""}>Adapt to existing design system</option>
+              </select></label>${!r.has_frame ? `<button type="button" class="btn small" data-rec-frames="${idx}">Choose frame</button>` : ""}</div>` : ""}
+              ${Array.isArray(r._frames) && r._frames.length ? `<div class="stack gap-4"><span class="muted t-secondary">Select a frame:</span><div class="row gap-8 wrap">${r._frames.slice(0, 8).map((fr, fidx) => `<button type="button" class="btn small" data-rec-pick-frame="${idx}:${fidx}">${esc(fr.name)}</button>`).join("")}</div></div>` : ""}
+              ${(prev.meta?.linked_designs || []).map((ld, lidx) => `<div class="row gap-8 align-center wrap">
+                <span class="t-secondary">Linked Figma design detected</span>
+                ${ld.connected && ld.health !== "reconnect"
+                  ? `<button type="button" class="btn small" data-rec-linked-figma="${idx}:${lidx}">Preview &amp; attach Figma</button>`
+                  : `<button type="button" class="btn small" data-rec-connect="figma">Connect Figma</button>`}
+              </div>`).join("")}
               ${prev.markdown ? `<details class="fold"><summary>Preview requirements</summary><pre class="hero-error-pre">${esc(prev.markdown)}</pre></details>` : ""}
             </div>` : "";
           return `<div class="notice nj-recognized-ref mb-8">
@@ -10839,15 +10875,55 @@ pages.new = async (_, query) => {
           const retrievableRef = prev?.ref || r.ref;
           if (!st.attachments.some((u) => u.source === "app" && u.link?.provider === r.provider && ((u.link?.canonical_ref || u.link?.ref) === canon))) {
             st.attachments.push({ source: "app", name: `${r.provider_name}: ${prev?.title || canon}`, link: { provider: r.provider, ref: retrievableRef, canonical_ref: canon } });
-            chips();
-            saveDraft();
+            syncAttachments();
+          } else {
+            renderRecognizedRefs();
           }
+        }));
+        box.querySelectorAll("[data-rec-fidelity]").forEach((sel) => sel.addEventListener("change", () => {
+          st.overrides.designDirection = sel.value;
+          if ($("#nj-design-direction")) $("#nj-design-direction").value = sel.value;
+          syncOverrideChips(); saveDraft();
+        }));
+        box.querySelectorAll("[data-rec-frames]").forEach((btn) => btn.addEventListener("click", async () => {
+          const r = refs[Number(btn.dataset.recFrames)];
+          if (!r || btn.disabled) return;
+          btn.disabled = true;
+          try {
+            const res = await api(`integrations/figma/frames?ref=${encodeURIComponent(r.ref)}`);
+            r._frames = res.frames || [];
+            if (!r._frames.length) toast("No frames found in this Figma file.", "warning");
+            renderRecognizedRefs();
+          } catch (err) { toast(err.message, true); btn.disabled = false; }
+        }));
+        box.querySelectorAll("[data-rec-pick-frame]").forEach((btn) => btn.addEventListener("click", async () => {
+          const [ri, fi] = btn.dataset.recPickFrame.split(":").map(Number);
+          const r = refs[ri], fr = r?._frames?.[fi];
+          if (!r || !fr) return;
+          r.ref = fr.url; r.has_frame = true; r.note = ""; r._frames = null;
+          const prevRes = await api("integrations/preview", { method: "POST", body: { provider: "figma", ref: fr.url } }).catch(() => null);
+          if (prevRes?.ok) { r._preview = prevRes; r.canonical_ref = prevRes.canonical_ref; }
           renderRecognizedRefs();
         }));
+        box.querySelectorAll("[data-rec-linked-figma]").forEach((btn) => btn.addEventListener("click", async () => {
+          const [ri, li] = btn.dataset.recLinkedFigma.split(":").map(Number);
+          const ld = refs[ri]?._preview?.meta?.linked_designs?.[li];
+          if (!ld || btn.disabled) return;
+          btn.disabled = true;
+          try {
+            const res = await api("integrations/preview", { method: "POST", body: { provider: "figma", ref: ld.ref } });
+            if (!res.ok) { toast(res.error || "Could not preview Figma design.", "warning"); btn.disabled = false; return; }
+            refs.push({ provider: "figma", provider_name: "Figma", kind_label: "Figma design", ref: res.ref, canonical_ref: res.canonical_ref, has_frame: ld.has_frame, connected: true, health: "connected", _preview: res });
+            renderRecognizedRefs();
+          } catch (err) { toast(err.message, true); btn.disabled = false; }
+        }));
         box.querySelectorAll("[data-rec-connect]").forEach((btn) => btn.addEventListener("click", () => {
+          const provider = btn.dataset.recConnect;
+          const targetRef = refs.find((r) => r.provider === provider);
+          st.pendingPreviewRef = targetRef ? { provider: targetRef.provider, ref: targetRef.ref, canonical_ref: targetRef.canonical_ref } : null;
           capture();
           saveDraft();
-          location.hash = `#/connections?provider=${encodeURIComponent(btn.dataset.recConnect)}&return_to=new`;
+          location.hash = `#/connections?provider=${encodeURIComponent(provider)}&return_to=new`;
         }));
         box.querySelector("[data-rec-bug]")?.addEventListener("click", () => {
           st.type = "bug";
@@ -11084,7 +11160,9 @@ pages.new = async (_, query) => {
         saveDraft(); await render(); chips();
       }));
       // One list for the request, wired once.
-      $("#nj-chips")?.addEventListener("click", (e) => { if (e.target.closest("[data-nj-workflow-remove]")) { st.v.workflow = ""; chips(); saveDraft(); } const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); chips(); } });
+      const syncAttachments = () => { chips(); renderRecognizedRefs(); saveDraft(); };
+      $("#nj-chips")?.addEventListener("click", (e) => { if (e.target.closest("[data-nj-workflow-remove]")) { st.v.workflow = ""; syncAttachments(); } const b = e.target.closest("[data-nj-remove]"); if (b) { mine().splice(Number(b.dataset.njRemove), 1); syncAttachments(); } });
+      if (st.pendingPreviewRef || (st.v.summary && /\b[A-Z]{2,10}-\d+\b|https?:\/\//.test(st.v.summary))) { askSuggestions(); }
       const updateFeatureMeasurement = () => {
         const feature = features.find((f) => f.id === $("#nj-feature-select")?.value);
         const note = $("#nj-feature-measurement");
@@ -18201,8 +18279,12 @@ pages.connections = async (_, query) => {
       ConfigurationPages.applyRole(state.you?.role || "owner", view);
       if (query?.get("card") === "chat") location.replace("#/config/alerts"); // old links to the Slack card
       const section = query?.get("section");
-      if (["plugins", "alerts", "git", "analytics", "mobile", "mcp"].includes(section)) {
-        view.querySelector(`#connections-${section}`)?.scrollIntoView({ block: "start" });
+      const reqProvider = query?.get("provider");
+      if (reqProvider) {
+        const card = view.querySelector(`[data-conn="${CSS.escape(reqProvider)}"]`);
+        card?.scrollIntoView({ block: "center" });
+        const targetBtn = card?.querySelector(`[data-conn-connect="${CSS.escape(reqProvider)}"], [data-figma-authorize], [data-trello-authorize]`);
+        if (targetBtn) setTimeout(() => targetBtn.click(), 50);
       }
       const onClick = async (ev) => {
         const install = ev.target.closest("[data-mcp-install]");
@@ -18395,7 +18477,11 @@ pages.connections = async (_, query) => {
           const v = await dialogPromise;
           if (!v) return;
           const btn = connect; btn.disabled = true; btn.textContent = "Checking…";
-          try { const r = await api(`integrations/${p.id}/connect`, { method: "POST", body: { values: v } }); toast(`${p.name} connected${r.who ? ` as ${r.who}` : ""}`); route(); }
+          const finishConn = () => {
+            if (query?.get("return_to") === "new") location.hash = "#/new?resume_draft=1";
+            else route();
+          };
+          try { const r = await api(`integrations/${p.id}/connect`, { method: "POST", body: { values: v } }); toast(`${p.name} connected${r.who ? ` as ${r.who}` : ""}`); finishConn(); }
           catch (e) { btn.disabled = false; btn.textContent = p.connected ? "Update" : "Connect"; toast(e.message, true); }
         }
       };
@@ -18423,7 +18509,7 @@ pages.connections = async (_, query) => {
       const trello = list.find((x) => x.id === "trello");
       if (trelloToken && trello?.authorize_key) {
         api("integrations/trello/connect", { method: "POST", body: { values: { key: trello.authorize_key, token: trelloToken } } })
-          .then((r) => { toast(`Trello connected${r.who ? ` as ${r.who}` : ""}`); route(); })
+          .then((r) => { toast(`Trello connected${r.who ? ` as ${r.who}` : ""}`); if (query?.get("return_to") === "new") location.hash = "#/new?resume_draft=1"; else route(); })
           .catch((e) => toast(e.message, true));
       }
       // Back from Figma's OAuth page with authorization code: exchange and save it.

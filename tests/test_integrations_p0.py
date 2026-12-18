@@ -59,6 +59,18 @@ def test_recognize_reference_url_covers_all_supported_providers() -> None:
     assert len(short_found) == 1
     assert (short_found[0]["provider"], short_found[0]["ref"]) == ("jira", "ABC-12")
 
+    # Lowercase Jira URL normalizes to uppercase key
+    lower_jira = integrations.recognize_reference_url("https://acme.atlassian.net/browse/proj-142")
+    assert len(lower_jira) == 1
+    assert (lower_jira[0]["provider"], lower_jira[0]["ref"]) == ("jira", "PROJ-142")
+
+    # Figma URL without a page-name segment preserves frame node-id
+    no_slug_figma = integrations.recognize_reference_url("https://www.figma.com/design/FileKey456?node-id=1-2")
+    assert len(no_slug_figma) == 1
+    assert no_slug_figma[0]["has_frame"] is True
+    assert no_slug_figma[0]["canonical_ref"] == "FileKey456#1:2"
+    assert no_slug_figma[0]["ref"] == "https://www.figma.com/design/FileKey456?node-id=1-2"
+
     figma_items = [r for r in found if r["provider"] == "figma"]
     assert len(figma_items) == 2
     assert figma_items[0]["has_frame"] is False
@@ -90,8 +102,35 @@ def test_app_js_uses_st_attachments_and_chips_with_inline_preview() -> None:
     assert "st.uploads" not in new_fn
     assert "renderChips" not in new_fn
     assert "st.attachments.push(" in new_fn
+    assert "syncAttachments()" in new_fn
     assert "Preview requirements" in new_fn
     assert "/\\b[A-Z]{2,10}-\\d+\\b|https?:\\/\\//.test(text)" in new_fn
+
+
+def test_create_composer_preserves_attachments_and_pending_preview_ref() -> None:
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        return
+    static = Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "static"
+    script = r"""
+require(process.argv[1]);
+require(process.argv[2]);
+const saved = CreateComposer.cleanDraft({
+  draftId: 'd-attach',
+  intent: { mode: 'active', targetProjectRoot: '/p/daoc', originalRequest: 'Check PROJ-142 and figma' },
+  v: { summary: 'Check PROJ-142 and figma' },
+  attachments: [{ source: 'app', name: 'Jira: PROJ-142', link: { provider: 'jira', ref: 'PROJ-142', canonical_ref: 'PROJ-142' } }],
+  pendingPreviewRef: { provider: 'figma', ref: 'https://www.figma.com/design/FileKey456?node-id=1-2', canonical_ref: 'FileKey456#1:2' },
+});
+console.log(JSON.stringify(saved));
+"""
+    res = subprocess.run(["node", "-e", script, str(static / "html.js"), str(static / "create-composer.js")], capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    assert len(out["attachments"]) == 1
+    assert out["attachments"][0]["link"]["ref"] == "PROJ-142"
+    assert out["pendingPreviewRef"]["canonical_ref"] == "FileKey456#1:2"
 
 
 def test_find_linked_jobs_detects_open_duplicates_only(tmp_path: Path) -> None:
@@ -113,3 +152,94 @@ def test_find_linked_jobs_detects_open_duplicates_only(tmp_path: Path) -> None:
     matches = ui.find_linked_jobs(tmp_path, "jira", "PROJ-142")
     assert len(matches) == 1
     assert matches[0]["id"] == "j-open"
+
+
+def test_jira_lookup_extracts_acceptance_criteria_subtasks_and_linked_figma(monkeypatch) -> None:
+    issue = {
+        "key": "PROJ-142",
+        "fields": {
+            "summary": "Improve character selection",
+            "status": {"name": "In Progress"},
+            "issuetype": {"name": "Story"},
+            "priority": {"name": "High"},
+            "labels": ["ui"],
+            "subtasks": [
+                {"key": "PROJ-143", "fields": {"summary": "Add avatar grid", "status": {"name": "To Do"}}},
+            ],
+            "description": {
+                "type": "doc",
+                "content": [
+                    {"type": "heading", "attrs": {"level": 3}, "content": [{"type": "text", "text": "Acceptance Criteria"}]},
+                    {"type": "bulletList", "content": [
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Show 3 character slots"}]}]},
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Highlight selected class"}]}]},
+                    ]},
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Design: https://www.figma.com/design/FileKey123/CharSelect?node-id=10-20"}]},
+                ],
+            },
+            "comment": {"comments": []},
+        },
+    }
+    monkeypatch.setattr(integrations, "http_json", lambda url, headers=None, secrets=None: issue)
+    ctx = integrations.Jira({"site": "acme.atlassian.net", "email": "a@acme.com", "token": "tok"}).lookup("PROJ-142")
+    assert ctx.meta["acceptance_criteria"] == ["Show 3 character slots", "Highlight selected class"]
+    assert ctx.meta["subtasks"] == [{"key": "PROJ-143", "summary": "Add avatar grid", "status": "To Do"}]
+    assert len(ctx.meta["linked_designs"]) == 1
+    assert ctx.meta["linked_designs"][0]["canonical_ref"] == "FileKey123#10:20"
+    assert "### Subtasks" in ctx.markdown
+    assert "### Linked Designs" in ctx.markdown
+
+
+def test_figma_list_frames_and_describe_typography_padding(monkeypatch) -> None:
+    doc = {
+        "name": "CharSelect",
+        "lastModified": "2026-01-01T00:00:00Z",
+        "document": {
+            "id": "0:0",
+            "name": "Document",
+            "type": "DOCUMENT",
+            "children": [
+                {
+                    "id": "0:1",
+                    "name": "Page 1",
+                    "type": "CANVAS",
+                    "children": [
+                        {
+                            "id": "10:20",
+                            "name": "Character Screen",
+                            "type": "FRAME",
+                            "absoluteBoundingBox": {"x": 0, "y": 0, "width": 390, "height": 844},
+                            "layoutMode": "VERTICAL",
+                            "itemSpacing": 12,
+                            "paddingTop": 16,
+                            "paddingRight": 16,
+                            "paddingBottom": 16,
+                            "paddingLeft": 16,
+                            "children": [
+                                {
+                                    "id": "10:21",
+                                    "name": "Title",
+                                    "type": "TEXT",
+                                    "characters": "Select Hero",
+                                    "style": {"fontFamily": "Mona Sans", "fontSize": 24, "fontWeight": 600},
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    monkeypatch.setattr(integrations, "http_json", lambda url, headers=None, secrets=None: doc)
+    figma = integrations.Figma({"token": "figd_123"})
+    frames = figma.list_frames("https://www.figma.com/design/FileKey123/CharSelect")
+    assert len(frames) == 1
+    assert frames[0]["id"] == "10:20"
+    assert frames[0]["name"] == "Page 1 / Character Screen"
+    assert "node-id=10-20" in frames[0]["url"]
+
+    lines: list[str] = []
+    figma._describe(doc["document"]["children"][0]["children"][0], 0, lines)
+    joined = "\n".join(lines)
+    assert "layout=vertical gap=12 pad=16" in joined
+    assert "font=Mona Sans 24px/600" in joined

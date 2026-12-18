@@ -667,10 +667,12 @@
   }
 
   const EMAIL_SOURCES = {
-    git: "from git config",
+    account: "Owner",
+    git: "Owner (git config)",
     environment: "from ORCHESTRATOR_ALLOWED_EMAILS",
     project: "from project.json",
-    settings: "added here",
+    settings: "Member",
+    authorized_operator: "Member",
   };
 
   function shortDate(seconds) {
@@ -682,7 +684,7 @@
     const signIns = Array.isArray(state.sign_ins) ? state.sign_ins : [];
     const emailRows = emails.map(({email, source}) => `<div class="configuration-setting-row">
       <span><span class="mono">${escapeHtml(email)}</span> <span class="muted">${escapeHtml(EMAIL_SOURCES[source] || source)}</span></span>
-      ${source === "settings" ? `<button type="button" class="btn small danger" data-config-action="access-remove" data-email="${escapeHtml(email)}">Remove</button>` : ""}
+      ${(source === "settings" || source === "authorized_operator") ? `<button type="button" class="btn small danger" data-config-action="access-remove" data-email="${escapeHtml(email)}">Remove</button>` : ""}
     </div>`).join("");
     const signInRow = (s) => `<div class="configuration-setting-row">
       <span><span class="mono">${escapeHtml(s.email)}</span>${s.current ? ` <span class="pill">This browser</span>` : ""}
@@ -699,8 +701,8 @@
       if (entry.event === "sign_in_refused") return `${who} was refused sign-in`;
       if (entry.event === "sign_out") return `${who} signed out`;
       if (entry.event === "sign_in_ended") return `${who} ended a sign-in`;
-      if (entry.event === "email_allowed") return `${who} allowed ${escapeHtml(entry.email || "an email")}`;
-      if (entry.event === "email_removed") return `${who} removed ${escapeHtml(entry.email || "an email")}`;
+      if (entry.event === "email_allowed" || entry.event === "access_granted") return `${who} granted access to ${escapeHtml(entry.email || "an email")}`;
+      if (entry.event === "email_removed" || entry.event === "access_revoked") return `${who} revoked access for ${escapeHtml(entry.email || "an email")}`;
       if (entry.event === "settings_changed") return `${who} changed ${escapeHtml(entry.part || "configuration")} settings`;
       if (entry.event === "run_started") return `${who} started ${escapeHtml(entry.action || "a run")}`;
       if (entry.event === "denied") return `${who} was denied permission to ${escapeHtml(entry.what || "perform an owner action")}`;

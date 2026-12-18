@@ -19,7 +19,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Callable
 
@@ -174,11 +174,33 @@ class Item:
 
 @dataclass
 class Context:
-    """An item rendered for a job: markdown for any LLM, plus optional image bytes."""
+    """An item rendered for a job: markdown for any LLM, plus optional image bytes and structured metadata."""
     item: Item
     markdown: str
     image: bytes | None = None
     image_name: str = ""
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def extract_acceptance_criteria(text: str) -> list[str]:
+    """Extract acceptance criteria bullets/checklist items from a Jira ticket description."""
+    lines = str(text or "").splitlines()
+    criteria: list[str] = []
+    in_ac = False
+    for line in lines:
+        stripped = line.strip()
+        if re.match(r"^(?:#+\s*)?(?:acceptance\s+criteria|ac|requirements)\s*:?$", stripped, re.I):
+            in_ac = True
+            continue
+        if in_ac and re.match(r"^#+\s+\S", stripped):
+            in_ac = False
+            continue
+        bullet = re.match(r"^(?:[-*•]\s*(?:\[[ xX]\]\s*)?|\d+[.)]\s+)(.+)$", stripped)
+        if bullet and (in_ac or re.match(r"^[-*]\s*\[[ xX]\]\s+", stripped)):
+            item = bullet.group(1).strip()
+            if item and item not in criteria:
+                criteria.append(item[:300])
+    return criteria[:20]
 
 
 # --------------------------------------------------------------------------- providers
@@ -362,7 +384,7 @@ class Jira(Provider):
         if not match:
             raise IntegrationError("That doesn't look like a Jira ticket. Use a key like ABC-123 or its link.")
         key = match.group(1)
-        d = self._get(f"/rest/api/3/issue/{urllib.parse.quote(key)}?fields=summary,description,status,issuetype,priority,labels,assignee,comment")
+        d = self._get(f"/rest/api/3/issue/{urllib.parse.quote(key)}?fields=summary,description,status,issuetype,priority,labels,assignee,comment,subtasks")
         f = d.get("fields", {})
         title = f.get("summary", key)
         url = f"{self._site()}/browse/{key}"
@@ -372,11 +394,34 @@ class Jira(Provider):
             lines.append(f"- Labels: {', '.join(f['labels'])}")
         body = _adf_to_text(f.get("description")).strip()
         lines += ["", body or "_No description._"]
+        subtasks = [
+            {
+                "key": st.get("key", ""),
+                "summary": ((st.get("fields") or {}).get("summary") or "").strip(),
+                "status": (((st.get("fields") or {}).get("status") or {}).get("name") or "").strip(),
+            }
+            for st in (f.get("subtasks") or []) if isinstance(st, dict) and st.get("key")
+        ]
+        if subtasks:
+            lines += ["", "### Subtasks"]
+            lines += [f"- **{st['key']}** ({st['status'] or '?'}): {st['summary']}" for st in subtasks[:15]]
         comments = ((f.get("comment") or {}).get("comments") or [])[-5:]
+        comment_texts = [_adf_to_text(c.get("body")).strip()[:600] for c in comments]
         if comments:
             lines += ["", "### Recent comments"]
-            lines += [f"- **{(c.get('author') or {}).get('displayName', 'Someone')}**: {_adf_to_text(c.get('body')).strip()[:600]}" for c in comments]
-        return Context(Item("jira", key, title, url, (f.get("status") or {}).get("name", "")), _clip("\n".join(lines)))
+            lines += [f"- **{(c.get('author') or {}).get('displayName', 'Someone')}**: {txt}" for c, txt in zip(comments, comment_texts)]
+        ac = extract_acceptance_criteria(body)
+        linked_designs = [r for r in recognize_reference_url("\n".join([body, *comment_texts])) if r["provider"] == "figma"]
+        if linked_designs:
+            lines += ["", "### Linked Designs"]
+            lines += [f"- Figma: {d['ref']}" for d in linked_designs]
+        meta = {
+            "acceptance_criteria": ac,
+            "subtasks": subtasks,
+            "linked_designs": linked_designs,
+            "priority": (f.get("priority") or {}).get("name", ""),
+        }
+        return Context(Item("jira", key, title, url, (f.get("status") or {}).get("name", "")), _clip("\n".join(lines)), meta=meta)
 
 
 class Trello(Provider):
@@ -709,6 +754,28 @@ class Figma(Provider):
         node = urllib.parse.parse_qs(urllib.parse.urlparse(ref).query).get("node-id", [None])[0]
         return match.group(1), (node.replace("-", ":") if node else None)
 
+    def list_frames(self, ref: str) -> list[dict[str, str]]:
+        """List top-level pages and frames in a Figma file so users can pick individual screens."""
+        key, _ = self.parse(ref)
+        data = self._get(f"/v1/files/{key}?depth=2")
+        pages = ((data.get("document") or {}).get("children") or [])
+        frames: list[dict[str, str]] = []
+        for page in pages:
+            if not isinstance(page, dict):
+                continue
+            page_name = str(page.get("name") or "Page")
+            for child in page.get("children") or []:
+                if not isinstance(child, dict) or not child.get("id"):
+                    continue
+                if child.get("type") in ("FRAME", "COMPONENT", "COMPONENT_SET", "SECTION"):
+                    nid = str(child["id"])
+                    frames.append({
+                        "id": nid,
+                        "name": f"{page_name} / {child.get('name') or nid}",
+                        "url": f"https://www.figma.com/design/{key}?node-id={nid.replace(':', '-')}",
+                    })
+        return frames[:50]
+
     def lookup(self, ref: str) -> Context:
         key, node_id = self.parse(ref)
         if node_id:
@@ -754,11 +821,15 @@ class Figma(Provider):
             bits.append(f"{round(box.get('width', 0))}x{round(box.get('height', 0))}")
         if node.get("characters"):
             bits.append(f"text={node['characters'][:120]!r}")
+        style = node.get("style") if isinstance(node.get("style"), dict) else {}
+        if style.get("fontFamily"):
+            bits.append(f"font={style['fontFamily']} {round(style.get('fontSize', 0))}px/{style.get('fontWeight', 400)}")
         fills = [self._hex(f["color"]) for f in node.get("fills", []) if f.get("type") == "SOLID" and f.get("visible", True) and f.get("color")]
         if fills:
             bits.append("fill=" + ",".join(fills[:2]))
         if node.get("layoutMode"):
-            bits.append(f"layout={node['layoutMode'].lower()} gap={node.get('itemSpacing', 0)}")
+            pad = node.get("paddingTop") or node.get("paddingLeft") or 0
+            bits.append(f"layout={node['layoutMode'].lower()} gap={node.get('itemSpacing', 0)} pad={round(pad)}")
         out.append("  " * depth + " · ".join(bits))
         for child in node.get("children", []) or []:
             self._describe(child, depth + 1, out, budget)
@@ -1123,7 +1194,7 @@ _RECOGNIZERS: list[tuple[str, re.Pattern[str], str]] = [
     ("jira", re.compile(r"https?://[^\s/]+/browse/([A-Z][A-Z0-9]+-\d+)\b", re.I), "Jira issue"),
     ("jira", re.compile(r"\b([A-Z]{2,10}-\d+)\b"), "Jira issue"),
     ("trello", re.compile(r"https?://trello\.com/c/([A-Za-z0-9]+)(?:/[^\s]*)?", re.I), "Trello card"),
-    ("figma", re.compile(r"https?://(?:www\.)?figma\.com/(?:design|file|proto|board)/([A-Za-z0-9]+)(/[^\s,)>]*)?", re.I), "Figma design"),
+    ("figma", re.compile(r"https?://(?:www\.)?figma\.com/(?:design|file|proto|board)/([A-Za-z0-9]+)(?:[/?][^\s,)>]*)?", re.I), "Figma design"),
     ("sentry", re.compile(r"https?://(?:[A-Za-z0-9-]+\.)?sentry\.io/(?:organizations/[^/]+/)?issues/(\d+)", re.I), "Sentry issue"),
     ("datadog", re.compile(r"https?://app\.[A-Za-z0-9.-]+/monitors/(\d+)", re.I), "Datadog monitor"),
     ("unity", UnityBuild.BUILD, "Unity build"),
@@ -1138,7 +1209,7 @@ def canonical_ref(provider: str, ref: str) -> str:
         return raw
     try:
         if pid == "jira":
-            m = Jira.KEY.search(raw)
+            m = Jira.KEY.search(raw) or re.search(r"(?:/browse/)?([A-Za-z][A-Za-z0-9]+-\d+)\b", raw)
             return m.group(1).upper() if m else raw.upper()
         if pid == "trello":
             m = Trello.CARD.search(raw)

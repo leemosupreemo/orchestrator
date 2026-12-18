@@ -40,17 +40,44 @@
     };
   }
 
+  function cleanAttachments(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((u) => u && typeof u === "object" && (u.name || u.path || u.link)).slice(0, 30).map((u) => ({
+      source: u.source ? String(u.source).slice(0, 40) : undefined,
+      name: String(u.name || "").slice(0, 300),
+      path: u.path ? String(u.path).slice(0, 500) : undefined,
+      size: typeof u.size === "number" ? u.size : undefined,
+      note: u.note ? String(u.note).slice(0, 500) : undefined,
+      computer: u.computer ? String(u.computer).slice(0, 200) : undefined,
+      folder: u.folder ? String(u.folder).slice(0, 500) : undefined,
+      link: u.link && typeof u.link === "object" ? {
+        provider: String(u.link.provider || "").slice(0, 40),
+        ref: String(u.link.ref || "").slice(0, 500),
+        canonical_ref: u.link.canonical_ref ? String(u.link.canonical_ref).slice(0, 200) : undefined,
+      } : undefined,
+    }));
+  }
+
   function cleanDraft(raw, now = Date.now()) {
     if (!raw || typeof raw !== "object") return null;
     if (raw.at && !(now - Number(raw.at) < DRAFT_MAX_AGE_MS)) return null;
     const v = cleanValues(raw.v);
     const intent = cleanIntent(raw.intent, v.summary || "");
+    const attachments = cleanAttachments(raw.attachments);
     const hasContent = Boolean(
       Object.entries(v).some(([k, val]) => k !== "vibe" && String(val || "").trim())
       || intent.originalRequest.trim()
+      || attachments.length
       || intent.mode === "import"
     );
     if (!hasContent) return null;
+    const pendingPreviewRef = raw.pendingPreviewRef && typeof raw.pendingPreviewRef === "object" && raw.pendingPreviewRef.provider && raw.pendingPreviewRef.ref
+      ? {
+          provider: String(raw.pendingPreviewRef.provider).slice(0, 40),
+          ref: String(raw.pendingPreviewRef.ref).slice(0, 500),
+          canonical_ref: raw.pendingPreviewRef.canonical_ref ? String(raw.pendingPreviewRef.canonical_ref).slice(0, 200) : undefined,
+        }
+      : null;
     return {
       draftId: String(raw.draftId || newDraftId()),
       idempotencyKey: String(raw.idempotencyKey || raw.draftId || newDraftId()),
@@ -59,6 +86,8 @@
       type: typeof raw.type === "string" ? raw.type : "freestyle",
       overrides: raw.overrides && typeof raw.overrides === "object" ? { ...raw.overrides } : {},
       added: Array.isArray(raw.added) ? raw.added.filter((x) => typeof x === "string") : [],
+      attachments,
+      pendingPreviewRef,
       yolo: Boolean(raw.yolo),
       free: Boolean(raw.free),
       projectCreatedRoot: String(raw.projectCreatedRoot || "").trim(),

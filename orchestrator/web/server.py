@@ -12794,6 +12794,18 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif method == "GET" and len(parts) == 3 and parts[0] == "integrations" and parts[2] == "search":
             self._json({"items": search_integration(root, parts[1], (query.get("q") or [""])[0])})
+        elif method == "GET" and parts == ["integrations", "figma", "frames"]:
+            ref = (query.get("ref") or [""])[0].strip()
+            if not ref:
+                raise UIError("Figma URL is required.")
+            saved = saved_integrations(root)
+            if "figma" not in saved:
+                raise UIError("Figma isn't connected.", HTTPStatus.CONFLICT)
+            try:
+                frames = integrations.Figma(saved["figma"]).list_frames(ref)
+                self._json({"frames": frames})
+            except integrations.IntegrationError as exc:
+                raise UIError(str(exc)) from exc
         elif method == "POST" and parts == ["integrations", "preview"]:
             body = self._body()
             pid = _text(body, "provider", required=True, limit=40)
@@ -12813,6 +12825,18 @@ class UIHandler(BaseHTTPRequestHandler):
                     if getattr(ctx, "image", None) else ""
                 )
                 canon = integrations.canonical_ref(pid, ref)
+                meta = dict(getattr(ctx, "meta", None) or {})
+                if meta.get("linked_designs"):
+                    settings = read_settings(root)
+                    catalog = {
+                        c["id"]: c for c in integrations.public_catalog(
+                            saved, settings.get("integration_options"), status=settings.get("integration_status"), settings=settings,
+                        )
+                    }
+                    for ld in meta["linked_designs"]:
+                        info = catalog.get(ld.get("provider", ""), {})
+                        ld["connected"] = bool(info.get("connected"))
+                        ld["health"] = info.get("health", "not_connected")
                 self._json({
                     "ok": True,
                     "provider": pid,
@@ -12825,6 +12849,7 @@ class UIHandler(BaseHTTPRequestHandler):
                     "markdown": ctx.markdown[:2000],
                     "image_data_url": image_data_url,
                     "existing_jobs": find_linked_jobs(root, pid, canon),
+                    "meta": meta,
                 })
             except integrations.RejectedCredentials as exc:
                 self._json({"ok": False, "provider": pid, "ref": ref, "status": "access_needed", "error": str(exc)})
