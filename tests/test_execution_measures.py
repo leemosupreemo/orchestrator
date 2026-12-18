@@ -104,22 +104,10 @@ class MeasureTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "Node.js required")
 class PageTests(unittest.TestCase):
     def test_the_activity_page_shows_it(self):
-        harness = r"""
-const fs = require('fs'), vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = { esc: (s) => String(s) }; vm.createContext(ctx);
-vm.runInContext(src.slice(src.indexOf('function executionMeasuresHtml('), src.indexOf('pages.activity = async')), ctx);
-console.log(JSON.stringify([vm.runInContext(process.argv[2], ctx), vm.runInContext('executionMeasuresHtml({ jobs: 0 })', ctx)]));"""
-        body = "executionMeasuresHtml(" + json.dumps(em.measures(JOBS)) + ")"
-        out = subprocess.run(["node", "-e", harness, str(APP), body], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        html, empty = json.loads(out.stdout)
-        self.assertIn("<span>Questions answered without stopping</span><strong>1</strong>", html)
-        self.assertIn("<span>Typical time to a verified outcome</span><strong>6 h</strong>", html)
-        self.assertIn("<span>Verified without any correction</span><strong>1 of 1</strong>", html)
-        self.assertIn("<span>Problems that came back</span><strong>0</strong>", html)
-        self.assertIn("No jobs yet", empty)
-        self.assertIn('api("activity/measures")', APP.read_text())
+        src = APP.read_text()
+        activity = src[src.index("pages.activity = async"):src.index("pages.file = async")]
+        self.assertNotIn("execution-measures", activity)
+        self.assertNotIn("How jobs are running", activity)
 
 
 if __name__ == "__main__":

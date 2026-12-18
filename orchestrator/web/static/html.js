@@ -19,7 +19,7 @@
     const part = (name, html) => (has(html) ? `<div class="status-${name}">${html}</div>` : "");
     const text = (html) => (has(html) ? `<p class="status-text">${html}</p>` : "");
     const topRight = has(corner) ? corner : overflowMenu;
-    const actionBar = has(actions) ? actions : [primaryAction, secondaryAction].filter(has).join("");
+    const actionBar = has(actions) ? actions : [secondaryAction, primaryAction].filter(has).join("");
     const statusRow = has(statusLabel)
       ? `<div class="status-card-status${statusTone ? ` tone-${statusTone}` : ""}">${statusIcon}<span>${statusLabel}</span></div>`
       : "";

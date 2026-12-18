@@ -638,7 +638,7 @@ details.more[open] > .more-menu { z-index: var(--z-menu); }
 .requirement-reason { display: block; }
 .requirement-group[open] > summary .when-closed, .requirement-group:not([open]) > summary .when-open { display: none; }
 .requirement-group[open] > summary:not(.card-h) { align-items: flex-start; padding-top: 10px; }
-.requirement-group[open] > summary::before { margin-top: 5px; }
+.requirement-group[open] > summary::after { margin-top: 5px; }
 .requirement-plain { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-lg); padding: 4px 0 4px 18px; }
 .requirement-group > .assumptions { margin: 4px 0 8px; }
 .list { display: flex; flex-direction: column; }
@@ -881,12 +881,12 @@ details.advanced > summary { cursor: pointer; padding: var(--container-header-y)
 /* Every fold uses the same chevron (see .fold), not the browser's triangle. */
 details.advanced > summary, details.raw > summary, .account-card details > summary { display: flex; align-items: center; gap: var(--space-2); list-style: none; }
 details.advanced > summary::-webkit-details-marker, details.raw > summary::-webkit-details-marker, .account-card details > summary::-webkit-details-marker { display: none; }
-details.advanced > summary::before, details.raw > summary::before, .account-card details > summary::before {
-  content: ""; flex: none; width: 7px; height: 7px; margin: 0 var(--space-1) 0 var(--space-0);
+details.advanced > summary::after, details.raw > summary::after, .account-card details > summary::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
   border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform var(--motion-fast) ease;
 }
-details.advanced[open] > summary::before, details.raw[open] > summary::before, .account-card details[open] > summary::before { transform: rotate(45deg); }
-@media (prefers-reduced-motion: reduce) { details.advanced > summary::before, details.raw > summary::before, .account-card details > summary::before { transition: none; } }
+details.advanced[open] > summary::after, details.raw[open] > summary::after, .account-card details[open] > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { details.advanced > summary::after, details.raw > summary::after, .account-card details > summary::after { transition: none; } }
 .upload-drop { gap: var(--space-2); }
 #ref-files:focus-visible + .upload-drop { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
 details.advanced > .stack { padding: var(--container-title-gap) var(--container-pad-x) var(--container-pad-y); }
@@ -1256,6 +1256,7 @@ dialog h2 {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .topbar-actions:has(.home-topbar-tools) { display: none; } /* phones: New job is in the tab bar, health in the header */
+  .topbar-actions .home-health-inline { display: none; } /* phones: health shield lives only in .mobile-header-end */
   .mobile-header-end { display: flex; justify-content: flex-end; }
   .tabbar {
     display: grid; grid-template-columns: repeat(5, 1fr); align-items: stretch;
@@ -3444,11 +3445,11 @@ body[data-page="new-project"] #page-sub { margin-top: var(--space-2); }
 }
 .np-more > summary { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-md); padding: 0; cursor: pointer; list-style: none; }
 .np-more > summary::-webkit-details-marker { display: none; }
-.np-more > summary::before {
-  content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+.np-more > summary::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
   transform: rotate(-45deg); transition: transform var(--motion-fast) ease;
 }
-.np-more[open] > summary::before { transform: rotate(45deg); }
+.np-more[open] > summary::after { transform: rotate(45deg); }
 .np-more[open] > summary { margin-bottom: var(--space-3); }
 .np-section-desc {
   font-size: var(--type-secondary);
@@ -3680,24 +3681,15 @@ textarea.code-editor.tall { min-height: 220px; }
 .fold > summary { min-height: var(--control-lg); }
 :is(.fold, .task-detail, .hero-error-details) > summary:not(.card-h) { display: flex; align-items: center; gap: var(--space-1); }
 :is(.fold, .task-detail, .hero-error-details) > summary::-webkit-details-marker { display: none; }
-/* Disclosure: a chevron before the title (it turns when open) and the count beside the title, as in Primer. */
+/* Disclosure: a chevron after the title/content (it turns when open) and the count beside the title. */
 .fold > summary.card-h { justify-content: flex-start; flex-wrap: nowrap; gap: var(--space-2); min-height: calc(var(--control-sm) + 2 * var(--space-3)); }
-:is(.fold, .task-detail, .hero-error-details) > summary::before {
-  content: ""; flex: none; width: 7px; height: 7px; margin: 0 var(--space-1) 0 var(--space-0);
-  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
-  transition: transform var(--motion-fast) ease;
-}
-:is(.fold, .task-detail, .hero-error-details)[open] > summary::before { transform: rotate(45deg); }
-@media (prefers-reduced-motion: reduce) { :is(.fold, .task-detail, .hero-error-details) > summary::before { transition: none; } }
-
-:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::before { display: none; }
-:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::after {
+:is(.fold, .task-detail, .hero-error-details) > summary::after {
   content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
   border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg);
   transition: transform var(--motion-fast) ease;
 }
-:is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details)[open] > summary:not(.card-h)::after { transform: rotate(45deg); }
-@media (prefers-reduced-motion: reduce) { :is(.status-card .fold, .job-hero .fold, .run-fold, .requirement-group, .hero-error-details) > summary:not(.card-h)::after { transition: none; } }
+:is(.fold, .task-detail, .hero-error-details)[open] > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { :is(.fold, .task-detail, .hero-error-details) > summary::after { transition: none; } }
 
 @media (min-width: 761px) and (max-height: 860px) {
   .sidebar { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
@@ -4653,9 +4645,9 @@ a.ticket-chip:hover { border-color: var(--accent); color: var(--accent); }
 .task-row { align-items: flex-start; position: relative; }
 .fold.task-card > summary:not(.card-h) { min-height: var(--control-sm); }
 .task-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
-.task-card > summary::after { content: ""; position: absolute; inset: 0; }
+.task-card > summary::before { content: ""; position: absolute; inset: 0; }
 .task-card > summary:focus-visible { outline: none; }
-.task-card > summary:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.task-card > summary:focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; }
 .task-instructions { position: relative; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; overflow-wrap: anywhere; }
 .task-instructions .meta { white-space: normal; }
 .task-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding-left: var(--space-5); }
@@ -6318,7 +6310,7 @@ body[data-page="new"] #page-title[data-title="Create"] { position: absolute; wid
 .btn.ghost.account-profile-trigger:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-soft); } /* light blue, hovered too */
 .btn.ghost.account-profile-trigger:hover { border-color: var(--accent); }
 .account-profile-trigger::-webkit-details-marker { display: none; }
-.account-card details > summary.account-profile-trigger::before { content: none; } /* the picture or initials alone: no fold chevron */
+.account-card details > summary.account-profile-trigger::after { content: none; } /* the picture or initials alone: no fold chevron */
 .account-profile-menu { max-width: min(280px, 80vw); overflow-wrap: anywhere; }
 .account-profile-identity { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); min-width: 0; }
 .account-profile-who { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
@@ -6580,19 +6572,27 @@ body.term-fullscreen-active .sidebar {
   overflow: hidden;
 }
 .status-card.variant-compact {
-  padding: var(--space-3) var(--space-4);
-  gap: var(--space-2);
+  padding: var(--container-pad-y) var(--container-pad-x);
+  gap: var(--space-3);
 }
 .status-card.variant-compact .status-title {
   font-size: var(--type-card);
   font-weight: var(--weight-semibold);
 }
+.status-card.variant-compact .status-actions {
+  justify-content: flex-end;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--divider);
+}
 .status-card-progress {
   width: 100%;
 }
 
+.tabbar-create-pop[hidden] { display: none; }
 .tabbar-create-pop {
   position: fixed;
+  top: auto;
+  right: auto;
   left: 50%;
   transform: translateX(-50%);
   bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + 74px);

@@ -512,7 +512,10 @@ assert(!liveRunCard(run, {showDoing: false}).includes('Add &lt;login&gt;')); // 
 assert(!liveRunCard({...run, progress: {}}).includes('Step '));
 assert.match(liveRunCard({...run, waiting: true}), /Waiting for you/);
 assert.match(liveRunCard({...run, waiting: true}), /Respond/);
+assert.doesNotMatch(liveRunCard({...run, waiting: true}), /Needs a response to continue/);
 assert.doesNotMatch(liveRunCard({...run, waiting: true}), /is-running-card/);
+const waitingCard = liveRunCard({...run, waiting: true});
+assert(waitingCard.indexOf('>Stop<') < waitingCard.indexOf('>Respond<'), 'primary action on the right');
 assert.match(liveRunCard(run), /is-running-card/);
 assert.match(liveRunCard(run), /View progress/);
 const customCompact = Html.statusCard({

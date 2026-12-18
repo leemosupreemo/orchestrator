@@ -4607,9 +4607,9 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
     p.spec_stage ? `${p.spec_stage}${p.planning_depth ? ` (${p.planning_depth})` : ""}` : "",
     p.feedback_impact || "",
     p.gate_state || "",
-    `${elapsed(r.started)} elapsed`,
     !r.waiting && r.idle > 30 ? `Quiet for ${elapsed(Date.now() / 1000 - r.idle)}` : "",
   ].filter(Boolean);
+  const elapsedLabel = `${elapsed(r.started)} elapsed`;
   const rawDoing = p.activity || p.task || p.label || "";
   const isUpdatingIssue = (text) => /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(text || "").trim());
   const doing = isUpdatingIssue(rawDoing) ? "" : rawDoing;
@@ -4624,11 +4624,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
     onJobPage || !target ? "" : `<a class="btn small" href="#/jobs/${encodeURIComponent(target)}">Job</a>`,
     `<button class="btn small ${r.waiting ? "ghost" : "danger"}" data-stop="${esc(r.id)}" data-why="Already stopping." ${isStopping ? 'disabled aria-busy="true"' : ""}>${isStopping ? "Stopping…" : "Stop"}</button>`,
   ].filter(Boolean).join("");
-  const description = r.waiting
-    ? "Needs a response to continue."
-    : doing && showDoing
-      ? esc(doing)
-      : "";
+  const description = !r.waiting && doing && showDoing ? esc(doing) : "";
   const tone = r.waiting ? "attention" : isStopping ? "" : "working";
   const running = Boolean(r.running && !r.waiting && !isStopping && (typeof runConnected !== "function" || runConnected()));
   if (typeof Html !== "undefined" && Html.statusCard) {
@@ -4639,6 +4635,7 @@ function liveRunCard(r, { onJobPage = false, showDetails = !onJobPage, showDoing
       running,
       attrs: `data-run-id="${esc(r.id)}"${isStopping ? ' aria-busy="true"' : ""}`,
       title: esc(r.title),
+      corner: `<span class="status-meta">${esc(elapsedLabel)}</span>`,
       statusLabel: runPill(r),
       description,
       progress: progressHtml,
@@ -20363,37 +20360,6 @@ function answersSlug(draft) {
   return (draft.answers?.name || "your-project").trim().replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "your-project";
 }
 
-// How jobs are running toward their outcomes (execution_measures, GET activity/measures): pauses avoided, the person's
-// interventions, carrying on instead of stopping, and verified outcomes.
-function executionMeasuresHtml(m) {
-  if (!m?.jobs) return `<p class="muted">No jobs yet.</p>`;
-  const hrs = (n) => (n == null ? "—" : n < 1 ? `${Math.round(n * 60)} min` : n < 48 ? `${Math.round(n * 10) / 10} h` : `${Math.round(n / 24)} days`);
-  const rows = [
-    ["Questions answered without stopping", m.pauses_avoided],
-    ["Answered by YOLO", m.yolo_answers],
-    ["Your answers and approvals", m.person_interventions],
-    ["Times a builder was told to carry on", m.continuations],
-    ["Plans the Senior Architect reviewed twice", m.architect_second_rounds],
-    ["Outcomes verified", m.outcomes_verified],
-    ["Final checks that failed", m.final_checks_failed],
-    ["Typical time to a verified outcome", hrs(m.median_hours_to_verified)],
-    ["Your interventions per verified outcome", m.median_interventions_per_verified ?? "—"],
-    ["Verified without any correction", m.outcomes_verified ? `${m.verified_first_pass} of ${m.outcomes_verified}` : "—"],
-    ["Corrections per verified outcome", m.corrections_per_verified ?? "—"],
-    ["Typical AI tokens per verified outcome", m.median_tokens_per_verified == null ? "—" : `about ${Math.round(m.median_tokens_per_verified).toLocaleString()}`],
-    ["AI attempts by a model that couldn't do the work", m.model_attempts ? `${m.capability_failures} of ${m.model_attempts}` : "—"],
-    ["AI attempts ruling a model out first would have saved", m.model_attempts ? `${m.avoidable_attempts} of ${m.model_attempts}` : "—"],
-    ["Jobs that needed rework or hit a regression", m.jobs_needing_rework],
-    ["Lessons kept (recovered, with an established remedy)", `${m.lessons} (${m.lessons_recovered}, ${m.lessons_with_remedy})`],
-    ["Verified work kept for similar jobs to start from", m.solutions_kept ?? "—"],
-    ["Problems that came back", m.problems_that_came_back],
-    ["Verified fixes that did not hold", m.fixes_that_did_not_hold],
-  ];
-  const t = m.trend;
-  const trend = t ? `<p class="muted">First-pass rate ${Math.round(t.earlier.first_pass_rate * 100)}% earlier, ${Math.round(t.later.first_pass_rate * 100)}% later; corrections per outcome ${t.earlier.corrections_per_outcome} earlier, ${t.later.corrections_per_outcome} later. ${esc(t.note)}</p>` : "";
-  return `<ul class="part-list">${rows.map(([k, v]) => `<li class="part-row"><span>${esc(k)}</span><strong>${esc(String(v))}</strong></li>`).join("")}</ul>${trend}`;
-}
-
 pages.activity = async () => {
   const running = state.runs.filter((r) => r.running && !isBackgroundRun(r));
   const finished = state.runs.filter((r) => !r.running && !isBackgroundRun(r));
@@ -20408,16 +20374,7 @@ pages.activity = async () => {
       ${finished.length || !earlier.length ? `<section class="card mb-16"><div class="card-h"><h2>Finished</h2><span class="count">${finished.length || ""}</span></div><div class="list">${finished.map(runItem).join("") || `<div class="empty">Nothing has run yet. Start one with New job, or run your tests from Tests.</div>`}</div></section>` : ""}
       ${earlier.length ? `<section class="card"><div class="card-h"><h2>Earlier runs</h2><span class="count">${earlier.length}</span></div>
         <div class="list" id="earlier-runs">${earlier.map((r, n) => n < 10 ? earlierRow(r) : earlierRow(r).replace("<a ", "<a hidden ")).join("")}</div>
-        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}
-      <details class="fold mt-16" id="execution-measures"><summary class="muted">How jobs are running</summary><div class="card card-b mt-8" id="execution-measures-body"><span class="muted">Loading…</span></div></details>`,
-    after: () => {
-      $("#execution-measures")?.addEventListener("toggle", async (e) => {
-        if (!e.target.open || e.target.dataset.loaded) return;
-        e.target.dataset.loaded = "1";
-        try { $("#execution-measures-body").innerHTML = executionMeasuresHtml(await api("activity/measures")); }
-        catch (err) { $("#execution-measures-body").textContent = err.message; }
-      });
-    },
+        ${earlier.length > 10 ? `<div class="card-b"><button type="button" class="btn small" data-show-all="earlier-runs">Show all ${earlier.length}</button></div>` : ""}</section>` : ""}`,
   };
 };
 

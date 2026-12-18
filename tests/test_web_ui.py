@@ -5894,10 +5894,20 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn("const knownProjects =", new_fn)
         self.assertIn("tabbar-create-pop", self.js)
         self.assertIn("CreateComposer.renderCreateMenuItems", self.js)
+        self.assertIn(".tabbar-create-pop[hidden] { display: none; }", self.css)
+        pop_rule = self.css[self.css.index(".tabbar-create-pop {"):][:220]
+        self.assertIn("top: auto;", pop_rule)
         cc_js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "create-composer.js").read_text()
         self.assertIn("renderCreateMenuItems", cc_js)
         err_block = self.js[self.js.index('setHeader({ title: missing ?'):self.js.index('setHeader({ title: missing ?') + 450]
         self.assertIn('${missing ? `<a class="btn small" href="#/">Go to Home</a>` : `<button type="button" class="btn small" data-retry-route>Try again</button>`}', err_block)
+
+    def test_disclosure_chevrons_are_trailing(self):
+        self.assertNotIn("summary::before {\n  content:", self.css)
+        self.assertIn(":is(.fold, .task-detail, .hero-error-details) > summary::after", self.css)
+        self.assertIn("details.advanced > summary::after", self.css)
+        self.assertIn(".np-more > summary::after", self.css)
+        self.assertIn(".topbar-actions .home-health-inline { display: none; }", self.css)
 
     def test_job_page_names_test_files_that_were_added_but_not_validated(self):
         self.assertIn("test file\")} added, not yet validated", self.js)
