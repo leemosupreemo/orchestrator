@@ -976,7 +976,7 @@ class SignInPrivacyTests(unittest.TestCase):
             self.assertIn(text, fn)
         self.assertIn('renderComputerSelect($("#computer-select"))', js)
         # Manage computers… keeps the list up: only a list shown because nothing could be opened opens one on its own
-        self.assertIn("showAccountScreen(machines, message, troubleshoot, { chosen: list })", js)
+        self.assertIn("showAccountScreen(machines, message, troubleshoot, { chosen: list, invitations })", js)
         self.assertIn("const pick = !chosen && ", js)
 
     def test_every_context_menu_closes_on_a_tap_outside_it(self):
@@ -1078,7 +1078,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Account.pickMachine(machines, remembered)", fn)
         self.assertIn("for (let attempt = 0; attempt < 3; attempt++)", fn)
         self.assertIn("accountMachines = machines", fn)
-        self.assertIn("showAccountScreen(machines, message, troubleshoot, { chosen: list })", fn)
+        self.assertIn("showAccountScreen(machines, message, troubleshoot, { chosen: list, invitations })", fn)
 
     def test_freestyle_is_a_job_type_with_one_box_and_its_questions_read_as_a_conversation(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
@@ -1478,7 +1478,7 @@ process.stdout.write(JSON.stringify({
         self.assertNotIn('download href=', result['missing'])
         self.assertIn('Copy install command', result['missing'])
         self.assertIn('data-account-form="code"', result['missing'])
-        self.assertNotIn('<details', result['missing'])  # both ways to add a Mac are in plain sight
+        self.assertIn('Manual setup (Terminal)', result['missing'])
 
     def run_account_script(self, source: str, preload: str = ""):
         static = PACKAGE_ROOT / "orchestrator" / "web" / "static"
