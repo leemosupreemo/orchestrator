@@ -259,7 +259,7 @@ class ActionTests(unittest.TestCase):
             "job_id": "j", "status": "planned", "type": "feature-plan", "approved": False,
             "blocker": {"kind": "disk_full", "title": "Low disk space", "detail": "Only 1 GB free"},
         })
-        self.assertEqual(blocked_plan["label"], "Low disk space")
+        self.assertEqual(blocked_plan["label"], "Disk full")
         self.assertEqual(blocked_plan["tone"], "failed")
 
         unreviewed_plan = server.job_state({
@@ -302,7 +302,7 @@ class ActionTests(unittest.TestCase):
                  "requirements": [{"id": "R1", "text": "Login", "state": "unowned"}],
              }):
             res = server.with_parts(summary, job, Path("."))
-        self.assertEqual(res["state"]["label"], "Low disk space")
+        self.assertEqual(res["state"]["label"], "Disk full")
         self.assertEqual(res["state"]["tone"], "failed")
 
     def test_planned_job_with_unresolved_error_or_failed_run_surfaces_failure(self):

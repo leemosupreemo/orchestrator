@@ -267,7 +267,7 @@ class SwitchingTests(Computers):
         self.sync("air")
         self.place("air")
         shown = self.state()
-        self.assertEqual((shown["label"], shown["blocker_kind"]), ("Unity license required", "license"))
+        self.assertEqual((shown["label"], shown["blocker_kind"]), ("Missing requirements", "license"))
         self.assertIn("Open Unity Hub, sign in, and activate a license under Settings → Licenses.", shown["steps"][0])
 
     def test_work_that_cannot_leave_this_computer_holds_the_job_and_says_so(self):

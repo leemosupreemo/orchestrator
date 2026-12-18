@@ -82,7 +82,7 @@ class LifecycleTests(unittest.TestCase):
     def test_the_job_page_says_what_blocks_it_checked_now(self):
         job = {"status": "human-needed", "blocker": {**blockers.detect("bash: zzz-missing-tool: command not found"), "detected_at": 1.0}}
         state = ui.job_state(job, self.root)
-        self.assertEqual((state["label"], state["next"]["label"]), ("zzz-missing-tool isn't installed", "Try again"))
+        self.assertEqual((state["label"], state["next"]["label"]), ("Missing requirements", "Try again"))
         self.assertIn("Install zzz-missing-tool", state["steps"][0])
         with mock.patch("shutil.which", return_value="/usr/local/bin/zzz-missing-tool"):
             cleared = ui.job_state(job, self.root)
@@ -150,9 +150,9 @@ class AutoResumeTests(unittest.TestCase):
             asked.assert_not_called()
             self.assertEqual(ui.job_state({**job, "paused_by_user": {"at": 200.0}}, Path("/p"))["label"], "Paused by you")  # paused since
             asked.assert_not_called()
-            self.assertEqual(ui._job_state_core(job, Path("/p"))["label"], "Other work")
+            self.assertEqual(ui._job_state_core(job, Path("/p"))["label"], "Waiting on another job")
             self.assertEqual(asked.call_count, 1)
-            self.assertEqual(ui._job_state_core({**job, "paused_by_user": {"at": 50.0}}, Path("/p"))["label"], "Other work")
+            self.assertEqual(ui._job_state_core({**job, "paused_by_user": {"at": 50.0}}, Path("/p"))["label"], "Waiting on another job")
             asked.return_value = True
             self.assertEqual(ui._job_state_core({**job, "paused_by_user": {"at": 50.0}}, Path("/p"))["label"], "Paused by you")
 

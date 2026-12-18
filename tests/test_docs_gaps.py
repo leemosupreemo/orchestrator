@@ -85,12 +85,11 @@ class GapTests(unittest.TestCase):
         self.assertNotIn('runAction("new_job", { type: "infra"', app)
         self.assertIn('runAction("new_job", { type: "freestyle", summary, spec })', app)
         self.assertIn("freestyle", ui.JOB_TYPES)
-        # Uniform right-aligned primary "Fix" button opens the AI / manual / import modal
-        self.assertIn('<div class="side"><button type="button" class="btn small primary" data-doc-gap="${i}">Fix</button></div>', app)
+        # Contextual Resolve menu / direct setup links replace the old primary Fix modal
+        self.assertIn('data-doc-gap="${i}"', app)
         self.assertNotIn('id="proj-docs-fill"', app)
-        self.assertIn("Fix documentation gap", app)
-        self.assertIn('value="write">Write manually', app)
-        self.assertIn('value="import">Import file', app)
+        self.assertIn("Write manually", app)
+        self.assertIn("Import file", app)
 
     def test_write_project_file_saves_docs_and_rejects_unsafe_paths(self):
         with tempfile.TemporaryDirectory() as d:

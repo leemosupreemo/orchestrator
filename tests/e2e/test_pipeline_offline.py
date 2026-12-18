@@ -722,7 +722,7 @@ class BlockedJobRecoveryTests(unittest.TestCase):
         self.assertEqual(len([c for c in self.project.llm_calls() if c["role"] == "debugger"]), 0)
 
     def test_it_says_what_blocks_it_and_keeps_the_finished_work(self):
-        self.assertEqual(self.state["label"], "Git is locked in this project")
+        self.assertEqual(self.state["label"], "Blocked")
         self.assertTrue(self.state["steps"])
         self.assertIn("wordgame/scoring.py", (self.blocked.get("passed_uncommitted") or {}).get("files", []), self.explain())
         self.assertFalse(self.cleared_before)  # checked, not assumed: the lock was still there

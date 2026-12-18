@@ -4556,8 +4556,8 @@ function jobTableRow(j, { hidden = false, note = "", index = 0 } = {}) {
   const rowHref = j.remote_machine
     ? `#/remote-job/${encodeURIComponent(j.remote_machine.id)}/${encodeURIComponent(j.id)}`
     : `#/jobs/${encodeURIComponent(j.id)}`;
-  const activeRun = runningRunForJob(j);
-  const isActivelyRunning = isActivelyExecutingRun(activeRun);
+  const activeRun = typeof runningRunForJob === "function" ? runningRunForJob(j) : null;
+  const isActivelyRunning = typeof isActivelyExecutingRun === "function" ? isActivelyExecutingRun(activeRun) : false;
   const p = activeRun?.progress || {};
   const rawDoing = p.activity || p.task || p.label || "";
   const cleanDoing = /^(?:\[\d+\/\d+\]\s*)?updating (?:github )?issue\b/i.test(String(rawDoing).trim()) ? "" : String(rawDoing).trim();
@@ -5833,7 +5833,7 @@ function homeGroupOpen(group, filter, saved) {
 // ---- end Home grouping -----------------------------------------------------------------------------------------------
 
 function jobSwipeRow(j, { hidden = false, note = "", index = 0 } = {}) {
-  if (j.active_run || runningRunForJob(j)) return jobTableRow(j, { hidden, note, index });
+  if (j.active_run || (typeof runningRunForJob === "function" && runningRunForJob(j))) return jobTableRow(j, { hidden, note, index });
   const remote = j.remote_machine ? ` data-archive-remote="${esc(j.remote_machine.name || "another computer")}"` : "";
   const where = j.remote_machine ? ` on ${j.remote_machine.name || "another computer"}` : "";
   return `<div class="job-swipe-wrap"${hidden ? " hidden" : ""} data-swipe-job="${esc(j.id)}">
@@ -6407,7 +6407,7 @@ pages.home = async (_, query) => {
   const HOME_FILTERS = {
     all: ["All", (j) => !isFinished(j)],
     needs_you: ["Needs you", (j) => j.state.group === "needs_you" && !j.active_run],
-    working: ["Running", (j) => Boolean(runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
+    working: ["Running", (j) => Boolean(typeof runningRunForJob === "function" && runningRunForJob(j)) || j.state.group === "working" || Boolean(j.active_run) || j.state.label === "Paused"], // active or paused mid-build
     backlog: ["Backlog", (j) => j.state.group === "backlog"],
   };
   const requested = (query && query.get("filter")) || "all";
@@ -8559,7 +8559,7 @@ function verificationStatusHtml(v, jobId = "") {
   const headline = v.headline.replace(/^Verification (\w)/, (_, first) => first.toUpperCase());
   const details = [...(v.verified || []).map((name) => `${name}: passed`), ...(v.details || [])].filter((d, i, all) => d && all.indexOf(d) === i);
   const uncertain = (v.uncertain || []).filter((u) => !String(v.why || "").includes(u.reason));  // the line above already says the first
-  const visualBtn = jobId && supportsSimulatorVisualCheck() && typeof act === "function"
+  const visualBtn = jobId && typeof supportsSimulatorVisualCheck === "function" && supportsSimulatorVisualCheck() && typeof act === "function"
     ? `<span class="spacer"></span><button type="button" class="btn small ghost" ${act("run_visual_check", { job: jobId })} title="Boot the simulator and capture screenshots">Run visual check</button>`
     : "";
   return card(`<div class="row wrap gap-8 align-center"><h3>Verification</h3><span class="pill ${tone}">${esc(headline)}</span>${
@@ -22660,6 +22660,13 @@ function refreshRunJob(r, container, targetJob, { every = 0 } = {}) {
   }).catch(() => {}).finally(() => { container._jobRefreshPending = false; });
 }
 
+function hideTerminalControls() {
+  for (const sel of ["#keybar", "#term-input", "#term-keyboard-toggle", "#term-end-menu-item"]) {
+    const el = $(sel);
+    if (el) el.hidden = true;
+  }
+}
+
 function updateRunStatus(r) {
   const container = $("#next-step");
   if (!container) return;
@@ -22701,20 +22708,9 @@ function updateRunStatus(r) {
         if (typeof document !== "undefined") document.body?.classList?.remove("run-failed");
       }
       refreshRunJob(r, container, targetJob);  // every finished run of a job reads where the job stands now, not only a stopped one
-      if ($("#keybar")) $("#keybar").hidden = true;
-      if ($("#term-input")) $("#term-input").hidden = true;
-      if ($("#term-keyboard-toggle")) $("#term-keyboard-toggle").hidden = true;
-      if ($("#term-end-menu-item")) $("#term-end-menu-item").hidden = true;
+      hideTerminalControls();
     } else {
       refreshRunJob(r, container, targetJob, { every: 10000 });  // the job moves on without this run changing: its status and action are read again together
-    }
-    const termStatus = $("#term-header-status");
-    if (termStatus && r.action === "console") {
-      const cs = consoleSessionState(r, { connected: typeof runConnected === "function" ? runConnected() : true });
-      const dot = termStatus.querySelector(".term-status-dot");
-      const text = termStatus.querySelector(".term-status-text");
-      if (dot) dot.style.background = cs.dot;
-      if (text) text.textContent = cs.label;
     }
     return;
   }

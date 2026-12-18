@@ -9279,7 +9279,7 @@ SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review
 # Runs that save what they saw on the job, so nothing else may work on it meanwhile, but that aren't work on it themselves.
 LOOKING_ACTIONS = frozenset({"check_resource"})
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).
-FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull"})
+FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull", "distribute"})
 
 ACTIONS: dict[str, Action] = {
     "console": Action("Interactive console", lambda p, r: orchestrator_argv("console")),

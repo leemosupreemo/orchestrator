@@ -1095,13 +1095,16 @@ class ExperienceApiAndUiTests(unittest.TestCase):
             "Architectural refactor guardrail active",
             "data-run-experience-version",
             "data-run-feedback-impact",
+        ):
+            self.assertIn(expected, app_js)
+        for removed in (
             "Time to first experience (TTFE)",
             "Time per feedback iteration",
             "Iterations to acceptance",
             "Rework &amp; regression rate",
             "User interaction burden",
         ):
-            self.assertIn(expected, app_js)
+            self.assertNotIn(removed, app_js)
         self.assertNotIn('id="experience-workspace"', app_js)
         self.assertNotIn("Experience &amp; Refine · Version", app_js)
         self.assertNotIn("continue setup", app_js)

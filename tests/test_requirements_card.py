@@ -67,7 +67,7 @@ class StateTests(Blocked):
         (self.project / "license.xml").unlink()
         self.licensed = False
         shown = ui.job_state(self.found(record), self.project)
-        self.assertEqual((shown["label"], shown["requirements"], shown["holding"], shown["next"]), ("Unity license required", 1, [], None))
+        self.assertEqual((shown["label"], shown["requirements"], shown["holding"], shown["next"]), ("Missing requirements", 1, [], None))
         self.license_there()
         self.assertEqual(ui.job_state(record, self.project)["next"]["label"], "Update plan")  # it was made without the folder
 

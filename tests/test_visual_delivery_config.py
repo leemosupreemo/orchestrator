@@ -162,6 +162,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
 
             with (
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 patch.object(deliver_build, "PROJECT_CONFIG", config),
                 self.assertRaises(SystemExit) as exit_context,
             ):
@@ -218,6 +219,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
 
             with (
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 patch.object(deliver_build, "PROJECT_CONFIG", config),
                 self.assertRaises(SystemExit) as exit_context,
             ):
@@ -235,6 +237,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
 
             with (
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 self.assertRaises(SystemExit) as exit_context,
             ):
                 deliver_build.deliver_build(job_path)
@@ -266,6 +269,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
 
             with (
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 patch.object(deliver_build, "PROJECT_CONFIG", config),
                 self.assertRaises(SystemExit) as exit_context,
             ):
@@ -386,6 +390,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
             with (
                 patch("builtins.print") as mock_print,
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 patch.object(deliver_build, "PROJECT_CONFIG", config),
                 self.assertRaises(SystemExit) as exit_context,
             ):
@@ -461,6 +466,7 @@ class VisualDeliveryConfigTests(unittest.TestCase):
             with (
                 patch("builtins.print") as mock_print,
                 patch.object(deliver_build, "ROOT", root),
+                patch.object(deliver_build, "BUILD_ROOT", root),
                 patch.object(deliver_build, "PROJECT_CONFIG", config),
                 self.assertRaises(SystemExit) as exit_context,
             ):

@@ -183,7 +183,8 @@ class StopLifecycleBackendTests(unittest.TestCase):
         self.assertEqual(usage_interrupted["next"]["label"], "Resume run")
         self.assertIn("Resolve 128 missing textures", usage_interrupted["work_remaining"])
         self.assertIn("Raw dump-NOT_RUN comments here", usage_interrupted["technical_details"])
-        self.assertEqual(usage_interrupted["issues"], [])
+        self.assertEqual(len(usage_interrupted["issues"]), 1)
+        self.assertEqual(usage_interrupted["issues"][0]["title"], "Usage limit reached")
 
         interrupted = srv.job_state({
             "job_id": "j5",

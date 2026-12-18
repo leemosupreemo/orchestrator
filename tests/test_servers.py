@@ -780,8 +780,9 @@ class PageBehaviourTests(unittest.TestCase):
         self.assertIn('api("servers/app"', handler)
         self.assertLess(handler.index('api("servers/app"'), handler.index("draw(view, true);"))
         form = app[app.index("const withServers = Boolean(d.servers_for_app?.length);"):][:1300]
+        delivery_page = app[app.index("pages.delivery = async"):app.index('pages["delivery-setup"]')]
         self.assertIn("with_servers: true", form)
-        self.assertIn("Start and send", form)
+        self.assertIn("Build &amp; send", delivery_page)
 
     def test_parameterized_compose_ports_labeled_containers_smart_default_and_port_conflict_copy(self):
         from orchestrator import cli, run_result
