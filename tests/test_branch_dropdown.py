@@ -191,15 +191,15 @@ process.stdout.write(context.branchOptions(input.branches, input.current, input.
     def test_branch_with_most_recent_commit_has_subtle_highlight_and_subtext(self):
         rendered = self.render(['main', 'feature/recent'], 'main', [], recent='feature/recent')
         self.assertIn('class="branch-recent"', rendered)
-        self.assertIn('feature/recent (Last used)', rendered)
-        self.assertNotIn('main (Last used)', rendered)
+        self.assertIn('feature/recent (Recent commit)', rendered)
+        self.assertNotIn('main (Recent commit)', rendered)
 
     def test_download_branch_with_most_recent_commit_has_subtle_highlight_and_subtext(self):
         rendered = self.render(['main'], 'main', [
             {'name': 'feature/download', 'ref': 'origin/feature/download', 'remote': 'origin'},
         ], recent='remote:origin/feature/download')
         self.assertIn('class="branch-recent"', rendered)
-        self.assertIn('feature/download (origin) (Last used)', rendered)
+        self.assertIn('feature/download (origin) (Recent commit)', rendered)
 
 
 class WorkspaceBranchSwitchingTests(unittest.TestCase):
@@ -230,4 +230,134 @@ class WorkspaceBranchSwitchingTests(unittest.TestCase):
         self.assertIn('api("workspace/open"', fn)
         self.assertIn("Job in progress", fn)
         self.assertIn("Workspace unavailable", fn)
+        self.assertIn('"Retry"', fn)
         self.assertNotIn("is open in another folder", fn)
+
+
+class WorkspaceIntegrationTests(unittest.TestCase):
+    """End-to-end HTTP tests for project_root vs workspace_root separation and branch switching."""
+
+    def setUp(self):
+        import tempfile, threading, urllib.request, urllib.error
+        from orchestrator.web import server as ui
+        from orchestrator import folder_lock
+
+        self.ui = ui
+        self.folder_lock = folder_lock
+        self.urllib_request = urllib.request
+        self.urllib_error = urllib.error
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.root = base / "repo"
+        self.root.mkdir()
+        subprocess.run(["git", "init", "-b", "main"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True, capture_output=True)
+        (self.root / "app.txt").write_text("main\n")
+        subprocess.run(["git", "add", "app.txt"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=self.root, check=True, capture_output=True)
+
+        # Create .orchestrator project config and a job in project_root
+        orch = self.root / ".orchestrator"
+        (orch / "jobs").mkdir(parents=True)
+        (orch / "project.json").write_text(json.dumps({"scheme": "DemoScheme"}))
+        (orch / "jobs" / "20261201-job-1.json").write_text(json.dumps({
+            "id": "20261201-job-1",
+            "title": "Main project job",
+            "status": "planned",
+        }))
+
+        self.wt = base / "repo-wt"
+        subprocess.run(["git", "worktree", "add", "-b", "feature/wt", str(self.wt)], cwd=self.root, check=True, capture_output=True)
+
+        # Uncommitted changes in both workspaces
+        (self.root / "dirty-main.txt").write_text("main dirty\n")
+        (self.wt / "dirty-wt.txt").write_text("wt dirty\n")
+
+        self.server = ui.UIServer(("127.0.0.1", 0), self.root)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base_url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def _req(self, path: str, method: str = "GET", body: dict | None = None, workspace: Path | None = None):
+        headers = {"Authorization": f"Bearer {self.server.token}"}
+        if workspace is not None:
+            headers["X-Orchestrator-Workspace"] = str(workspace)
+        data = None
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
+            headers["X-Orchestrator-UI"] = "1"
+            data = json.dumps(body or {}).encode()
+        req = self.urllib_request.Request(f"{self.base_url}/api/{path}", data=data, headers=headers, method=method)
+        try:
+            with self.urllib_request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode())
+        except self.urllib_error.HTTPError as err:
+            return err.code, json.loads(err.read().decode())
+
+    def test_open_worktree_preserves_project_root_jobs_settings_and_dirty_files(self):
+        status, res = self._req("workspace/open", method="POST", body={"branch": "feature/wt"})
+        self.assertEqual(status, 200)
+        self.assertEqual(Path(res["project_root"]).resolve(), self.root.resolve())
+        self.assertEqual(Path(res["workspace_root"]).resolve(), self.wt.resolve())
+        # Shared server.root MUST NOT mutate
+        self.assertEqual(self.server.root.resolve(), self.root.resolve())
+        self.assertEqual(res["project"]["branch"], "feature/wt")
+        self.assertEqual(res["project"]["scheme"], "DemoScheme")
+        self.assertTrue(res["project"]["configured"])
+
+        # Session 1 with X-Orchestrator-Workspace sees feature/wt + dirty-wt.txt, but still sees project jobs
+        s1, st1 = self._req("state", workspace=self.wt)
+        self.assertEqual(s1, 200)
+        self.assertEqual(st1["project"]["branch"], "feature/wt")
+        self.assertEqual(Path(st1["project"]["root"]).resolve(), self.root.resolve())
+        s_jobs, jobs_res = self._req("jobs", workspace=self.wt)
+        self.assertEqual(s_jobs, 200)
+        self.assertTrue(any(j["id"] == "20261201-job-1" for j in jobs_res.get("jobs", [])))
+        _, git1 = self._req("git", workspace=self.wt)
+        self.assertEqual(git1["branch"], "feature/wt")
+        self.assertTrue(any(c["path"] == "dirty-wt.txt" for c in git1["changes"]))
+
+        # Session 2 without workspace header independently stays on main
+        s2, st2 = self._req("state")
+        self.assertEqual(s2, 200)
+        self.assertEqual(st2["project"]["branch"], "main")
+        _, git2 = self._req("git")
+        self.assertEqual(git2["branch"], "main")
+        self.assertTrue(any(c["path"] == "dirty-main.txt" for c in git2["changes"]))
+
+        # Switch back from worktree to main
+        status_back, res_back = self._req("workspace/open", method="POST", body={"branch": "main"}, workspace=self.wt)
+        self.assertEqual(status_back, 200)
+        self.assertEqual(Path(res_back["workspace_root"]).resolve(), self.root.resolve())
+        self.assertEqual(res_back["project"]["branch"], "main")
+        self.assertTrue((self.root / "dirty-main.txt").exists())
+        self.assertTrue((self.wt / "dirty-wt.txt").exists())
+
+    def test_active_job_workspace_viewable_but_write_protected(self):
+        with self.folder_lock.hold(self.wt, job="20261201-job-1", title="Active WT Job"):
+            _, st = self._req("state")
+            ws_info = st["project"]["workspaces"]["feature/wt"]
+            self.assertEqual(ws_info["active_job"]["id"], "20261201-job-1")
+            # Viewing the active job's workspace still works
+            s_open, _ = self._req("workspace/open", method="POST", body={"branch": "feature/wt"})
+            self.assertEqual(s_open, 200)
+            s_git, git_wt = self._req("git", workspace=self.wt)
+            self.assertEqual(s_git, 200)
+            self.assertEqual(git_wt["branch"], "feature/wt")
+            # Conflicting git checkout on that active workspace is rejected with 409
+            s_run, err = self._req("runs", method="POST", body={"action": "git_checkout", "params": {"branch": "main"}}, workspace=self.wt)
+            self.assertEqual(s_run, 409)
+            self.assertIn("Active WT Job", err["error"])
+
+    def test_failed_workspace_switch_leaves_context_unchanged(self):
+        status, err = self._req("workspace/open", method="POST", body={"branch": "nonexistent-branch"})
+        self.assertEqual(status, 404)
+        self.assertEqual(self.server.root.resolve(), self.root.resolve())
+        _, st = self._req("state")
+        self.assertEqual(st["project"]["branch"], "main")

@@ -545,6 +545,13 @@ class PtySession:
         """What the job and the saved history are told once a run is over."""
         if getattr(self, "ephemeral", False) or self.action in EPHEMERAL_ACTIONS:
             return
+        if code == 0 and self.action in ("git_checkout", "stash_checkout", "git_new_branch"):
+            try:
+                checked_out = git(self.cwd, "branch", "--show-current")
+                if checked_out:
+                    remember_branch(getattr(self, "project_root", None) or self.cwd, checked_out)
+            except Exception:
+                pass
         was_stopped = self.stopped
         if self.action in LOOKING_ACTIONS:
             pass  # stopping or failing a look leaves the job's own state as it was
@@ -1064,6 +1071,22 @@ def git(root: Path, *args: str, timeout: float = 5.0) -> str:
         return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=timeout, env=env).stdout.strip()
     except Exception:
         return ""
+
+
+def _git_common_dir(path: Path, timeout: float = 5.0) -> Path | None:
+    """Return the resolved shared .git common directory when `path` is a valid Git worktree."""
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=path, capture_output=True, text=True, timeout=timeout, env=env,
+        )
+    except Exception:
+        return None
+    out = (res.stdout or "").strip()
+    if res.returncode != 0 or not out:
+        return None
+    return safe_resolve(Path(out))
 
 
 def is_path_accessible(path: Path, timeout: float = 1.0) -> bool:
@@ -5454,10 +5477,11 @@ def git_file_diff(root: Path, path: str, kind: str) -> dict[str, Any]:
             "truncated": truncated or len(text) > MAX_DIFF_CHARS}
 
 
-def git_state(root: Path) -> dict[str, Any]:
+def git_state(root: Path, *, project_root: Path | None = None, sessions: Any = None) -> dict[str, Any]:
     from orchestrator.code_host import host_kind, parse_remote, resolve_mode
     from orchestrator.setup_checklist import github_cli_state
-    config = read_json_file(runtime_dir(root) / "project.json")
+    proj = project_root or root
+    config = read_json_file(runtime_dir(proj) / "project.json")
     origin = git(root, "remote", "get-url", "origin")
     parsed = parse_remote(origin)
     provider = {"github": "GitHub", "gitlab": "GitLab", "bitbucket": "Bitbucket", "azure": "Azure DevOps"}.get(
@@ -5507,7 +5531,7 @@ def git_state(root: Path) -> dict[str, Any]:
         "change_groups": git_change_groups(changes[:100]),
         **branch_choices(root),
         "elsewhere": branches_elsewhere(root),
-        "workspaces": workspaces_elsewhere(root),
+        "workspaces": workspaces_elsewhere(root, sessions=sessions, project_root=proj),
         "web_url": repo_web_url(root),
         "origin": re.sub(r"(https?://)[^/@]+@", r"\1", origin),
         "provider": provider,
@@ -5516,7 +5540,7 @@ def git_state(root: Path) -> dict[str, Any]:
         "github": github_cli_state() if mode == "github" else None,
         "source_control": {"current": source_control.current_key(host_kind(origin), origin, config.get("code_host")),
                            "blurb": source_control.BLURB, "options": source_control.OPTIONS},
-        "base_branch": base_branch(root, read_settings(root)),
+        "base_branch": base_branch(root, read_settings(proj)),
         "parallel_jobs": jobs_at_once(root),
         "sync_remote": sync_remote,
         "sync_ref": sync_ref,
@@ -6443,9 +6467,10 @@ def auto_discover_local_projects() -> None:
         pass
 
 
-def project_state(root: Path) -> dict[str, Any]:
+def project_state(root: Path, *, workspace_root: Path | None = None, sessions: Any = None) -> dict[str, Any]:
+    ws = workspace_root or root
     config = _safe_read_json_file(runtime_dir(root) / "project.json")
-    status = git(root, "status", "--porcelain", timeout=2.0)
+    status = git(ws, "status", "--porcelain", timeout=2.0)
     saved = load_recent_projects()
     recent = saved.get("projects", [])
     machines = [m for m in _safe_read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) if isinstance(m, dict)]
@@ -6501,10 +6526,11 @@ def project_state(root: Path) -> dict[str, Any]:
         "model_count": len({model for m in machines for model in m.get("models", [])}),
         "name": project_display_name(root),
         "root": str(root),
-        "branch": git(root, "branch", "--show-current"),
-        **branch_choices(root),
-        "elsewhere": branches_elsewhere(root),
-        "workspaces": workspaces_elsewhere(root),
+        "workspace_root": str(ws),
+        "branch": git(ws, "branch", "--show-current"),
+        **branch_choices(ws),
+        "elsewhere": branches_elsewhere(ws),
+        "workspaces": workspaces_elsewhere(ws, sessions=sessions, project_root=root),
         "last_branch": last_branch(root),
         "dirty_files": len([l for l in status.splitlines() if l.strip()]),
         "scheme": config.get("scheme"),
@@ -7606,7 +7632,7 @@ def branches_elsewhere(root: Path) -> dict[str, str]:
     return out
 
 
-def workspaces_elsewhere(root: Path, sessions: Any = None) -> dict[str, dict[str, Any]]:
+def workspaces_elsewhere(root: Path, sessions: Any = None, project_root: Path | None = None) -> dict[str, dict[str, Any]]:
     """Workspace availability, active job ownership, and machine info for branches checked out in other worktrees."""
     out: dict[str, dict[str, Any]] = {}
     machine = product_sync.computer_name()
@@ -7623,6 +7649,22 @@ def workspaces_elsewhere(root: Path, sessions: Any = None) -> dict[str, dict[str
                     }
         except Exception:
             pass
+    try:
+        for job in list_jobs(project_root or root):
+            wt = job.get("worktree")
+            if not wt:
+                continue
+            is_active = (job.get("status") in ("running", "working")
+                         or bool(job.get("active_run"))
+                         or bool(controller_lease.blocking_holder(job))
+                         or worker_alive(job) is True)
+            if is_active:
+                running_by_cwd.setdefault(safe_resolve(Path(wt)), {
+                    "id": str(job.get("id") or ""),
+                    "title": str(job.get("title") or job.get("id") or ""),
+                })
+    except Exception:
+        pass
     for branch, raw_path in branches_elsewhere(root).items():
         ws_path = Path(raw_path)
         resolved = safe_resolve(ws_path)
@@ -10722,7 +10764,7 @@ class UIHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.NO_CONTENT)
         self._cors_headers()
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD, DELETE")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Orchestrator-UI")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Orchestrator-UI, X-Orchestrator-Workspace")
         self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -11256,7 +11298,8 @@ class UIHandler(BaseHTTPRequestHandler):
             disk_report = disk_space.status(root, runtime_dir(root))
             disk_low = bool((disk_report.get("needed_bytes") or 0) > 0)
             webhook = slack_alerts.connection(root, read_settings(root))
-            self._json({"project": project_state(root), "runs": visible_runs, "disk_low": disk_low,
+            ws_root = self._workspace_root(root)
+            self._json({"project": project_state(root, workspace_root=ws_root, sessions=self.server.sessions), "runs": visible_runs, "disk_low": disk_low,
                         "disk_free_bytes": disk_report.get("free_bytes"),
                         "disk_required_bytes": disk_report.get("required_bytes"),
                         "disk_needed_bytes": disk_report.get("needed_bytes"),
@@ -13488,9 +13531,11 @@ class UIHandler(BaseHTTPRequestHandler):
             self._body()
             self._json(git_fetch(root))
         elif method == "GET" and parts == ["git", "diff"]:
-            self._json(git_file_diff(root, (query.get("path") or [""])[0], (query.get("kind") or [""])[0]))
+            ws_root = self._workspace_root(root)
+            self._json(git_file_diff(ws_root, (query.get("path") or [""])[0], (query.get("kind") or [""])[0]))
         elif method == "GET" and parts == ["git"]:
-            state = git_state(root)
+            ws_root = self._workspace_root(root)
+            state = git_state(ws_root, project_root=root, sessions=self.server.sessions)
             state["health"]["checking_task"] = start_repository_check(self.server, root, state)
             self._json(state)
         elif method == "GET" and parts == ["tests"]:
@@ -13816,27 +13861,78 @@ class UIHandler(BaseHTTPRequestHandler):
         remember_project(candidate, active=True, source_type=s_type, source_label=s_label, github_repo=g_repo)
         self._json({"project": project_state(candidate)})
 
+    def _workspace_root(self, project_root: Path) -> Path:
+        raw = (self.headers.get("X-Orchestrator-Workspace") or "").strip()
+        if not raw:
+            return project_root
+        try:
+            candidate = safe_resolve(Path(raw).expanduser())
+        except Exception:
+            return project_root
+        if candidate == safe_resolve(project_root):
+            return project_root
+        if not candidate.is_dir() or not is_path_accessible(candidate):
+            return project_root
+        root_common = _git_common_dir(project_root)
+        target_common = _git_common_dir(candidate)
+        if root_common is None or target_common is None or root_common != target_common:
+            return project_root
+        return candidate
+
+    def _active_workspace_holder(self, project_root: Path, ws_root: Path) -> dict[str, Any] | None:
+        if holder := folder_lock.holder(ws_root):
+            return holder
+        ws_resolved = safe_resolve(ws_root)
+        try:
+            with self.server.sessions._lock:
+                active_sessions = list(self.server.sessions._sessions.values())
+            for sess in active_sessions:
+                if getattr(sess, "running", False) and getattr(sess, "job_id", None) and getattr(sess, "cwd", None):
+                    if safe_resolve(Path(sess.cwd)) == ws_resolved:
+                        return {"job": str(sess.job_id), "title": str(getattr(sess, "job_title", "") or sess.job_id)}
+        except Exception:
+            pass
+        try:
+            for job in list_jobs(project_root):
+                wt = job.get("worktree")
+                if wt and safe_resolve(Path(wt)) == ws_resolved:
+                    if (job.get("status") in ("running", "working")
+                            or bool(job.get("active_run"))
+                            or bool(controller_lease.blocking_holder(job))
+                            or worker_alive(job) is True):
+                        return {"job": str(job.get("id") or ""), "title": str(job.get("title") or job.get("id") or "")}
+        except Exception:
+            pass
+        return None
+
     def _open_workspace(self, body: dict[str, Any], root: Path | None = None) -> None:
-        root = root or self.server.root
+        project_root = root or self.server.root
+        ws_root = self._workspace_root(project_root)
         branch = str(body.get("branch") or "").strip()
         if not branch:
             raise UIError("Branch name is required")
-        ws = workspaces_elsewhere(root, self.server.sessions).get(branch)
+        ws = (workspaces_elsewhere(ws_root, self.server.sessions, project_root=project_root).get(branch)
+              or workspaces_elsewhere(project_root, self.server.sessions, project_root=project_root).get(branch))
         if not ws:
             raise UIError(f"{branch} is not open in another workspace.", HTTPStatus.NOT_FOUND)
         target = safe_resolve(Path(ws["path"]))
         if not ws["accessible"] or not target.is_dir():
             raise UIError(f"Workspace for {branch} is unavailable at {ws['path']}.", HTTPStatus.CONFLICT)
-        try:
-            root_common = safe_resolve(Path(git(root, "rev-parse", "--git-common-dir")))
-            target_common = safe_resolve(Path(git(target, "rev-parse", "--git-common-dir")))
-        except Exception:
+        root_common = _git_common_dir(project_root)
+        target_common = _git_common_dir(target)
+        if root_common is None or target_common is None:
             raise UIError("Workspace could not be verified as part of this Git repository.", HTTPStatus.CONFLICT)
         if root_common != target_common:
             raise UIError("Workspace belongs to a different Git repository.", HTTPStatus.CONFLICT)
-        self.server.set_root(target)
-        remember_branch(target, branch)
-        self._json({"ok": True, "branch": branch, "workspace": ws, "project": project_state(target)})
+        remember_branch(project_root, branch)
+        self._json({
+            "ok": True,
+            "branch": branch,
+            "workspace": ws,
+            "workspace_root": str(target),
+            "project_root": str(project_root),
+            "project": project_state(project_root, workspace_root=target, sessions=self.server.sessions),
+        })
 
     def _resume_cleared_jobs(self, root: Path, force: bool = False) -> list[str]:
         return self.server.resume_cleared_jobs(root, force=force)
@@ -14029,13 +14125,21 @@ class UIHandler(BaseHTTPRequestHandler):
             if matches := job_overlap.similar_jobs(job_overlap.description_of(params), list_jobs(root)):
                 raise UIError(f"This looks like “{matches[0]['title']}”, which is still open.", HTTPStatus.CONFLICT,
                               {"duplicates": matches})
-        if key in FOLDER_GIT_ACTIONS and (busy := folder_lock.holder(root)):
+        ws_root = self._workspace_root(root)
+        action_root = ws_root if key in FOLDER_GIT_ACTIONS else root
+        if key in FOLDER_GIT_ACTIONS and (busy := self._active_workspace_holder(root, ws_root)):
             # A job is building in this folder on its own branch: switching or pulling here would pull it out from under it.
-            raise UIError(f"“{busy.get('title') or 'A job'}” is working in the project folder on its branch. "
+            raise UIError(f"“{busy.get('title') or 'A job'}” is working in this workspace on its branch. "
                           "Switch branches or pull once it finishes.", HTTPStatus.CONFLICT)
         recovery_of = str(params.pop("recovery_of", "") or "").strip()[:120]  # bookkeeping: not part of what the action is asked to do
         request = dict(params) if key == "new_job" else None  # as asked, before building the run adds its own keys
-        argv = action.build(params, root)
+        is_branch_switch = key in ("git_checkout", "stash_checkout", "git_new_branch")
+        prev_settings = read_settings(action_root) if is_branch_switch else None
+        argv = action.build(params, action_root)
+        if is_branch_switch and prev_settings is not None:
+            # Record last_branch only after git checkout succeeds (in PtySession._after_exit).
+            if prev_settings.get("last_branch") != read_settings(action_root).get("last_branch"):
+                write_settings(action_root, prev_settings)
         title = action.title
         job_title = ""
         job_id = str(params.get("job") or "") or None
@@ -14078,8 +14182,9 @@ class UIHandler(BaseHTTPRequestHandler):
                 held: list[dict[str, Any]] = []
                 update_job_file(resolve_job_path(root, job_id), lambda job: held.extend(references.settle(runtime_dir(root), job, job_id)))
                 references.settled(runtime_dir(root), job_id, held)
-            session = self.server.sessions.start(key, title, argv, root, env,
+            session = self.server.sessions.start(key, title, argv, action_root, env,
                                                  runtime_dir(root) / "logs" / "ui", cols=cols, rows=rows)
+            session.project_root = root
             session.job_id = job_id
             session.job_title = job_title if job_id else ""
             session.recovery_of = recovery_of if job_id and not side else ""

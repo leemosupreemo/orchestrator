@@ -275,15 +275,30 @@ const ConnectionLog = (() => {
   return { add, flush };
 })();
 
+function getWorkspaceRoot(projectRoot = state.project?.root) {
+  if (!projectRoot) return "";
+  try { return sessionStorage.getItem(`orch.workspace:${projectRoot}`) || ""; } catch { return ""; }
+}
+function setWorkspaceRoot(projectRoot, workspaceRoot) {
+  if (!projectRoot) return;
+  try {
+    const key = `orch.workspace:${projectRoot}`;
+    if (!workspaceRoot || workspaceRoot === projectRoot) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, workspaceRoot);
+  } catch {}
+}
+
 async function api(path, { method = "GET", body, signal } = {}) {
   const backend = getBackendUrl();
   const token = getToken();
+  const workspaceRoot = getWorkspaceRoot();
   const url = `${backend ?? ""}/api/${path}`;
   const hasBody = body !== undefined;
   const isMutation = ["POST", "PUT", "DELETE", "PATCH"].includes(method.toUpperCase());
   const headers = {
     ...(hasBody || isMutation ? { "Content-Type": "application/json", "X-Orchestrator-UI": "1" } : {}),
     ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+    ...(workspaceRoot && workspaceRoot !== state.project?.root ? { "X-Orchestrator-Workspace": workspaceRoot } : {}),
   };
   const started = performance.now();
   const logged = path !== "client-log";
@@ -5285,17 +5300,20 @@ function branchOptions(branches, current, elsewhere = {}, downloads = [], recent
   return (!branches.includes(current) ? `<option value="" selected disabled>${esc(current || "no branch")}</option>` : "")
     + (sortedBranches.length ? `<optgroup label="Installed locally">${sortedBranches.map(b => branchOption(b, current, elsewhere, last, recent)).join("")}</optgroup>` : "")
     + (downloads.length ? `<optgroup label="Download">${downloads.map(b => {
-        const isLast = recent === ("remote:" + b.ref) || recent === b.name || last === b.name;
-        return `<option value="${esc("remote:" + b.ref)}"${isLast ? ' class="branch-recent"' : ""}>${esc(b.name)} (${esc(b.remote)})${isLast ? " (Last used)" : ""}</option>`;
+        const isLast = last === b.name;
+        const isRecent = !isLast && (recent === ("remote:" + b.ref) || recent === b.name);
+        const tag = isLast ? " (Last used)" : isRecent ? " (Recent commit)" : "";
+        return `<option value="${esc("remote:" + b.ref)}"${isLast || isRecent ? ' class="branch-recent"' : ""}>${esc(b.name)} (${esc(b.remote)})${tag}</option>`;
       }).join("")}</optgroup>` : "");
 }
 
 // A branch checked out in another worktree is labelled Existing workspace so selecting it opens that workspace.
 function branchOption(b, current, elsewhere = {}, last = state.project?.last_branch, recent = state.project?.recent_branch) {
-  const isLast = last === b || recent === b;
-  const tag = isLast ? " (Last used)" : "";
+  const isLast = last === b;
+  const isRecent = !isLast && recent === b;
+  const tag = isLast ? " (Last used)" : isRecent ? " (Recent commit)" : "";
   const ws = elsewhere?.[b] ? " (Existing workspace)" : "";
-  return `<option value="${esc(b)}" ${b === current ? "selected" : ""}${isLast ? ' class="branch-recent"' : ""}>${esc(b)}${tag}${ws}</option>`;
+  return `<option value="${esc(b)}" ${b === current ? "selected" : ""}${isLast || isRecent ? ' class="branch-recent"' : ""}>${esc(b)}${tag}${ws}</option>`;
 }
 
 // The branch you last chose for a project goes back on when you open the app, sign in, or come back after a while (a job
@@ -5330,9 +5348,13 @@ async function switchBranch(branch) {
   const folder = ws?.path || state.project?.elsewhere?.[branch];
   if (folder) {
     if (ws && ws.accessible === false) {
-      await formDialog("Workspace unavailable", `<p>The workspace for <code class="mono">${esc(branch)}</code> isn’t accessible right now.</p>
+      const retry = await formDialog("Workspace unavailable", `<p>The workspace for <code class="mono">${esc(branch)}</code> isn’t accessible right now.</p>
         <p class="muted">Check that the folder still exists on this computer or choose another branch.</p>
-        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "OK");
+        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry");
+      if (retry) {
+        await refreshState();
+        return switchBranch(branch);
+      }
       return;
     }
     if (ws?.active_job) {
@@ -5343,6 +5365,7 @@ async function switchBranch(branch) {
     }
     try {
       const res = await api("workspace/open", { method: "POST", body: { branch } });
+      setWorkspaceRoot(res?.project_root || state.project?.root, res?.workspace_root || folder);
       if (res?.project) state.project = res.project;
       await refreshState();
       await route();

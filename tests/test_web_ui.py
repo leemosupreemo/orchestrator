@@ -3790,7 +3790,8 @@ class WorktreeBranchTests(unittest.TestCase):
 
     def test_the_page_puts_the_last_used_branch_back(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn('last === b ? " (latest)" : ""', js)
+        self.assertIn('const isLast = last === b;', js)
+        self.assertIn(' (Last used)', js)
         self.assertIn('class="kind-pill kind-latest"', js)
         restore = js[js.index("async function restoreLastBranch"):][:2500]
         for guard in ("p.dirty_files", "p.elsewhere", "r.running", "(p.branches || []).includes(last)", "RESTORED_BRANCH.has(p.root)"):
@@ -3803,9 +3804,9 @@ class WorktreeBranchTests(unittest.TestCase):
 
     def test_the_page_labels_them_and_explains(self):
         js = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        switch = js[js.index("async function switchBranch"):][:900]
+        switch = js[js.index("async function switchBranch"):][:2000]
         self.assertLess(switch.index("state.project?.elsewhere?.[branch]"), switch.index("runAction"))  # explained, never run
-        self.assertIn('" (in another folder)"', js)
+        self.assertIn('" (Existing workspace)"', js)
         self.assertEqual(js.count("branchOptions("), 3)  # shared groups in Home and Git
         self.assertEqual(js.count("branchOption("), 2)  # local option labels stay shared inside the groups
 
