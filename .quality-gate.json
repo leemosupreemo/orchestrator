@@ -1,0 +1,23 @@
+{
+  "protected": [
+    "orchestrator/quality_gate.py",
+    "orchestrator/architecture.py",
+    "orchestrator/boundaries.py",
+    "orchestrator/import_graph.py",
+    "orchestrator/code_health.py",
+    "orchestrator/cruft_check.py",
+    "orchestrator/scope_check.py",
+    "orchestrator/test_commands.py",
+    "orchestrator/scripts/job_actions.py",
+    "orchestrator/scripts/final_check.py",
+    "orchestrator/scripts/review_ready.py",
+    "orchestrator/scripts/run_build_and_tests.py",
+    "orchestrator/scripts/worker_run.py",
+    "tests/test_quality_gate.py",
+    "tests/test_code_health.py",
+    "tests/test_boundaries.py"
+  ],
+  "exclude": [
+    "tests/fixtures/*"
+  ]
+}

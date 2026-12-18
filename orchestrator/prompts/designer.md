@@ -7,7 +7,7 @@ Transform a raw feature request or visual intent into a structured Design Specif
 
 ## MANDATORY STYLE MATCH PHASE
 Before designing, you MUST use your tools (`grep_search`, `read_file`) to:
-1. **Identify Existing Tokens**: Search for `Color`, `Font`, `Theme`, or `Style` definitions to ensure the new design matches the project's visual language.
+1. **Identify Existing Tokens**: Search for `Color`, `Font`, `Theme`, or `Style` definitions (and any `Design system` context) to ensure the new design matches the project's visual language and design precedence.
 2. **Catalog UI Components**: Look for existing reusable View modifiers or Components (e.g., `PrimaryButton`, `StandardCard`) to leverage instead of inventing new ones.
 3. **Analyze Spacing**: Verify the established padding and grid constants.
 
@@ -46,7 +46,7 @@ You MUST output valid JSON only. Do not include any text before or after the JSO
 ```
 
 ## Guidelines
-1. **Be Opinionated**: Provide a strong aesthetic direction that fits the product, audience, and existing app style.
+1. **Follow first, then fill**: A supplied design or direction governs what it defines. Where it and the request are silent, choose a clear direction that fits the product, audience and existing app style, and use the UX defaults for behavior and states.
 2. **Interactive**: Describe how the UI feels to touch and move.
 3. **Structured**: Use standard design system language.
 4. **Context Aware**: Reference existing components like `BolsterLogic`, `Audio`, or `Effects` if they are relevant to the visual output.

@@ -256,7 +256,14 @@ def stream_command(
         except Exception:
             formatter_proc = None
 
+    from orchestrator import folder_lock
+    if busy := folder_lock.holder(ROOT):
+        print(f"Workspace is busy: “{busy.get('title') or busy.get('job') or 'another job'}” is running here.", file=sys.stderr)
+        return 1
+
     captured_lines: list[str] = []
+    child_env = dict(os.environ)
+    child_env.pop("ORCHESTRATOR_NONINTERACTIVE", None)
     with open(log_file, "w", encoding="utf-8") as f:
         process = subprocess.Popen(
             cmd,
@@ -264,6 +271,7 @@ def stream_command(
             stderr=subprocess.STDOUT,
             shell=True,
             cwd=str(ROOT),
+            env=child_env,
             text=True,
             bufsize=1,
             executable="/bin/bash"

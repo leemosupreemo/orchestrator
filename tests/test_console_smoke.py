@@ -27,6 +27,8 @@ else:
 
 class ConsoleSmokeTests(unittest.TestCase):
     def setUp(self) -> None:
+        for name in ("CONFIG_DIR", "PROJECT_CONFIG"):  # put back, or the fake ones reach whatever test runs next
+            self.addCleanup(setattr, dev_console, name, getattr(dev_console, name))
         self.old_root = dev_console.ROOT
         self.temp_root = Path("/tmp/orchestrator-smoke-root")
         self.temp_root.mkdir(parents=True, exist_ok=True)
@@ -176,6 +178,15 @@ class AuthTests: XCTestCase {
         self.assertEqual(len(suites), 1)
         self.assertEqual(suites[0]["name"], "AuthTests")
         self.assertEqual(suites[0]["test_count"], 3)
+
+    def test_discovery_skips_tests_shipped_inside_installed_libraries(self):
+        mine = self.temp_root / "tests"
+        theirs = self.temp_root / "functions" / "venv" / "lib" / "python3.12" / "site-packages" / "certifi" / "tests"
+        for folder in (mine, theirs):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "test_core.py").write_text("import unittest\nclass CoreTests(unittest.TestCase):\n    def test_a(self):\n        pass\n")
+        paths = [str(s.get("rel_path")) for s in dev_console.discover_test_suites(self.temp_root)]
+        self.assertEqual(paths, ["tests/test_core.py"])
 
     @patch("dev_console.prompt_input")
     @patch("dev_console.input")

@@ -79,8 +79,9 @@ def run_model_check(model: str, prompt: str, timeout_sec: int) -> dict[str, Any]
         f.write(prompt)
         prompt_file = f.name
 
-    cmd = get_llm_command(model, prompt_file)
-    env = get_llm_env()
+    from orchestrator import permissions
+    cmd = permissions.enforce(get_llm_command(model, prompt_file), None, ROOT)
+    env = permissions.environment(get_llm_env())
 
     try:
         result = subprocess.run(

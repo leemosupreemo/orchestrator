@@ -229,6 +229,30 @@ class SetupTests(unittest.TestCase):
         with patch.dict("os.environ", {"SENTRY_LOGS_TOKEN": "read", "SENTRY_AUTH_TOKEN": "upload"}):
             self.assertEqual(CONFIG.token(), "read")
 
+    def test_resolve_session_prefers_matching_build_over_newer_unrelated_session(self):
+        s_newer = cloud_logs.SessionInfo(session="sess-other", started="2026-12-17T10:00:00Z", version="1.1", build="999", device="iPhone 15")
+        s_match = cloud_logs.SessionInfo(session="sess-match", started="2026-12-17T09:00:00Z", version="1.0", build="124", device="iPhone 16 Pro")
+        with patch.object(cloud_logs, "list_sessions", return_value=[s_newer, s_match]):
+            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", build="124"), "sess-match")
+            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", version="1.0"), "sess-match")
+            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h", device="16 Pro"), "sess-match")
+            self.assertEqual(cloud_logs.resolve_session(object(), "latest", "24h"), "sess-other")
+            with self.assertRaises(CloudLogsError):
+                cloud_logs.resolve_session(object(), "latest", "24h", build="777")
+
+    def test_debug_job_redacts_sensitive_tokens_before_prompt_ingestion(self):
+        import debug_job
+        raw = "Authorization: Bearer supersecret123456\nSENTRY_LOGS_TOKEN=sntryu_abcdefghijk\nsk-ant-secret1234567890"
+        out = debug_job.append_runtime_log("", "=== LOG ===", raw)
+        self.assertNotIn("supersecret123456", out)
+        self.assertNotIn("sntryu_abcdefghijk", out)
+        self.assertNotIn("sk-ant-secret1234567890", out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_server_unifies_sentry_integration_with_remote_logs_flag(self):
+        server_src = (Path(__file__).resolve().parents[1] / "orchestrator" / "web" / "server.py").read_text()
+        self.assertIn('"remote_logs": bool(config.get("remote_logs") or saved_integrations(root).get("sentry", {}).get("org"))', server_src)
+
 
 if __name__ == "__main__":
     unittest.main()

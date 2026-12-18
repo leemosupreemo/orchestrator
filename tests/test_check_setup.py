@@ -98,6 +98,8 @@ class TestCheckSetup(unittest.TestCase):
 command = "npx"
 [mcp_servers.playwright]
 command = "npx"
+[mcp_servers.unity-mcp]
+command = "uvx"
 [plugins."github@openai-curated"]
 enabled = true
 [plugins."sentry@openai-curated"]
@@ -113,6 +115,7 @@ enabled = true
         self.assertIn("✅ XcodeBuildMCP / iOS plugin", output)
         self.assertIn("✅ Sentry MCP/plugin", output)
         self.assertIn("✅ Playwright MCP", output)
+        self.assertIn("✅ Unity MCP", output)
 
     @patch("shutil.which")
     @patch("sys.stdout", new_callable=io.StringIO)
@@ -202,9 +205,11 @@ enabled = true
         self.assertIn("Provisioning Profile (My Test Profile)", output)
         self.assertIn("NOT FOUND", output)
 
+    # is_file() goes through the mocked stat() before Python 3.14, which would put a key in the secure folders.
+    @patch("pathlib.Path.is_file", return_value=False)
     @patch("pathlib.Path.exists")
     @patch("pathlib.Path.stat")
-    def test_check_signing_asc_key_insecure(self, mock_stat, mock_exists) -> None:
+    def test_check_signing_asc_key_insecure(self, mock_stat, mock_exists, _mock_is_file) -> None:
         mock_config = MagicMock()
         mock_config.firebase_distribution = True
         mock_config.project_name = "SampleApp"

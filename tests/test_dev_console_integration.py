@@ -63,6 +63,10 @@ class DevConsoleIntegrationTests(unittest.TestCase):
         self.patcher_clear.start()
         self.patcher_sleep = patch("time.sleep")
         self.patcher_sleep.start()
+        # The start-up check asks a question on a computer without gh or an AI tool, using up the scripted keys.
+        startup = patch("dev_console.check_essential_environment")
+        startup.start()
+        self.addCleanup(startup.stop)
 
     def tearDown(self) -> None:
         dev_console.ROOT = self.old_root

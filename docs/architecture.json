@@ -1,0 +1,194 @@
+{
+  "summary": "Inferred from the code: Python (548 files), Swift (33 files), JavaScript (28 files), C# (12 files).",
+  "chosen": "Python (unittest)",
+  "candidates": [
+    {
+      "name": "Python (unittest)",
+      "best_for": "",
+      "fit": null,
+      "pros": [],
+      "cons": [],
+      "profile": {},
+      "diagram": {
+        "nodes": [],
+        "edges": []
+      }
+    }
+  ],
+  "profile": {},
+  "diagram": {
+    "nodes": [],
+    "edges": []
+  },
+  "stack": {
+    "language": "python",
+    "framework": "unittest",
+    "build_command": "python3 -m compileall -q .",
+    "test_command": "python3 -m unittest discover tests"
+  },
+  "platforms": [],
+  "layers": [],
+  "structure": [
+    "tests/",
+    "orchestrator/",
+    "orchestrator/scripts/",
+    "orchestrator/web/",
+    "desktop/macos/",
+    "orchestrator/unity_plugin/",
+    "tests/e2e/",
+    "cloud/functions/"
+  ],
+  "packages": [
+    {
+      "name": "firebase-functions",
+      "ecosystem": "pip",
+      "purpose": ""
+    },
+    {
+      "name": "firebase-admin",
+      "ecosystem": "pip",
+      "purpose": ""
+    },
+    {
+      "name": "Sparkle",
+      "ecosystem": "swiftpm",
+      "purpose": ""
+    }
+  ],
+  "decisions": [],
+  "prd_links": [],
+  "prd_gaps": [],
+  "risks": [],
+  "open_questions": [],
+  "revisit_when": [],
+  "notes": "",
+  "sources": [],
+  "fingerprint": "7ba4d396294f",
+  "origin": "inferred",
+  "status": "provisional",
+  "recorded_at": "2026-12-06T15:26:00-06:00",
+  "version": "0.1",
+  "history": [
+    {
+      "version": "0.1",
+      "kind": "working assumption",
+      "at": "2026-12-06T15:26:00-06:00",
+      "summary": "Inferred stack with module boundaries drafted from the import graph",
+      "note": "Module boundaries for the engineering-quality work; not approved yet",
+      "changes": []
+    }
+  ],
+  "modules": [
+    {
+      "name": "core",
+      "responsibility": "Domain rules and shared services: jobs, plans, parts, quality checks, placement, sync and settings",
+      "paths": [
+        "orchestrator/*.py",
+        "orchestrator/config/**",
+        "orchestrator/prompts/**"
+      ],
+      "public": [
+        "orchestrator.private_files",
+        "orchestrator.job_parts",
+        "orchestrator.quality_gate",
+        "orchestrator.boundaries",
+        "orchestrator.reuse_brief"
+      ],
+      "shared": true
+    },
+    {
+      "name": "worker",
+      "responsibility": "The job pipeline run as scripts: planning, building, testing, review and delivery",
+      "paths": [
+        "orchestrator/scripts/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "web",
+      "responsibility": "The local web server and the browser app",
+      "paths": [
+        "orchestrator/web/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "unity",
+      "responsibility": "The Unity editor plugin",
+      "paths": [
+        "orchestrator/unity_plugin/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "cloud",
+      "responsibility": "The hosted control plane's functions",
+      "paths": [
+        "cloud/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "desktop",
+      "responsibility": "The macOS app and its packaging",
+      "paths": [
+        "desktop/**",
+        "packaging/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "tooling",
+      "responsibility": "Repository scripts for releasing and republishing",
+      "paths": [
+        "scripts/**"
+      ],
+      "public": [],
+      "shared": false
+    },
+    {
+      "name": "tests",
+      "responsibility": "Unit, integration and end-to-end tests",
+      "paths": [
+        "tests/**",
+        "firebase-tests/**"
+      ],
+      "public": [],
+      "shared": false
+    }
+  ],
+  "rules": [
+    {
+      "kind": "forbidden",
+      "source": "core",
+      "forbidden": [
+        "web",
+        "worker"
+      ],
+      "why": "domain rules stay usable from the CLI, the web server and the workers alike"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "I1",
+      "text": "One authoritative implementation of each domain rule: the web app, the CLI and the workers call it rather than re-implementing it."
+    },
+    {
+      "id": "I2",
+      "text": "Persistent JSON and text state is written through orchestrator.private_files."
+    },
+    {
+      "id": "I3",
+      "text": "Project content shared between computers travels through the repository (refs/orchestrator/state), never the control plane."
+    },
+    {
+      "id": "I4",
+      "text": "Quality-gate settings and module boundaries are read from a job's baseline; changing them needs a person's approval."
+    }
+  ]
+}

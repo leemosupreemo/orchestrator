@@ -53,6 +53,7 @@ from typing import Any, Callable, Iterable
 
 from common import OUTPUT_DIR, ROOT, ORCHESTRATOR_RUNTIME_DIR, load_secrets, timestamp, write_json, write_text
 from orchestrator.project_config import PROJECT_CONFIG
+from orchestrator.sentry_dsn import DSN_RE, DSN_SCAN_SKIP_DIRS, DSN_SCAN_SUFFIXES, TEST_PATH_RE, detect_dsn, parse_dsn  # noqa: F401
 
 CLOUD_LOGS_DIR = OUTPUT_DIR / "cloud_logs"
 SESSION_START_MARKER = "remote_log.session_start"
@@ -63,12 +64,6 @@ DEFAULT_MAX_ROWS = 5000
 LEVELS = ["trace", "debug", "info", "warn", "error", "fatal"]
 LEVEL_ALIASES = {"warning": "warn", "critical": "fatal", "fault": "fatal", "notice": "info"}
 REF_PREFIX = "cloud:"
-
-DSN_RE = re.compile(r"https://[0-9a-f]{16,}@[A-Za-z0-9.\-]+(?::\d+)?/\d+")
-DSN_SCAN_SUFFIXES = {".swift", ".m", ".plist", ".xcconfig", ".json", ".js", ".ts", ".kt", ".java", ".py", ".dart", ".env"}
-# Hidden directories (.git, .swiftpm, .worktrees, ...) are skipped too.
-DSN_SCAN_SKIP_DIRS = {"DerivedData", "node_modules", "Pods", "build", "SPM"}
-
 
 class CloudLogsError(RuntimeError):
     pass
@@ -116,7 +111,7 @@ class RemoteLogsConfig:
     def token(self) -> str:
         load_secrets()
         # SENTRY_AUTH_TOKEN is often an upload-only token, so it is only a fallback.
-        token = os.environ.get(self.token_env) or os.environ.get("SENTRY_AUTH_TOKEN")
+        token = os.environ.get(self.token_env) or connected_sentry().get("token") or os.environ.get("SENTRY_AUTH_TOKEN")
         if not token:
             raise CloudLogsError(
                 f"No Sentry read token found in ${self.token_env}. Run: orchestrator logs setup"
@@ -127,55 +122,26 @@ class RemoteLogsConfig:
         return f"{self.api_base}/settings/account/api/auth-tokens/"
 
 
+def connected_sentry() -> dict[str, Any]:
+    """The Sentry account saved under Connections (address, org, project, token), or {}."""
+    try:
+        settings = json.loads((ORCHESTRATOR_RUNTIME_DIR / "config" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sentry = (settings.get("integrations") or {}).get("sentry")
+    return sentry if isinstance(sentry, dict) else {}
+
+
 def load_config() -> RemoteLogsConfig:
+    """Device logs' own settings, or else the Sentry account from Connections: one Sentry setup serves both."""
+    if PROJECT_CONFIG.remote_logs:
+        return RemoteLogsConfig.from_dict(PROJECT_CONFIG.remote_logs)
+    sentry = connected_sentry()
+    if sentry.get("org"):
+        host = (sentry.get("host") or "sentry.io").strip().rstrip("/")
+        return RemoteLogsConfig.from_dict({"provider": "sentry", "org": sentry["org"], "project": sentry.get("project"),
+                                           "api_base": host if host.startswith("https://") else f"https://{host}"})
     return RemoteLogsConfig.from_dict(PROJECT_CONFIG.remote_logs)
-
-
-def parse_dsn(dsn: str) -> dict[str, str | None]:
-    """Maps a Sentry DSN to API coordinates.
-
-    SaaS DSNs look like https://<key>@o<org_id>.ingest[.<region>].sentry.io/<project_id>;
-    the API for that org lives at https://[<region>.]sentry.io. Self-hosted DSNs
-    carry no org, so `org` comes back None and must be supplied.
-    """
-    parsed = urllib.parse.urlparse(dsn.strip())
-    host = parsed.hostname or ""
-    project = parsed.path.strip("/").split("/")[-1] or None
-    match = re.match(r"^o(\d+)\.ingest\.(?:([a-z0-9-]+)\.)?sentry\.io$", host)
-    if match:
-        org_id, region = match.groups()
-        api_host = f"{region}.sentry.io" if region else "sentry.io"
-        return {"api_base": f"https://{api_host}", "org": org_id, "project": project}
-    port = f":{parsed.port}" if parsed.port else ""
-    return {"api_base": f"{parsed.scheme}://{host}{port}", "org": None, "project": project}
-
-
-TEST_PATH_RE = re.compile(r"test|spec|fixture|mock|sample|example", re.IGNORECASE)
-
-
-def detect_dsn(root: Path) -> tuple[str, Path] | None:
-    """Finds the app's Sentry DSN. Test code often carries fake DSNs, so a hit
-    under a test/fixture/mock path is only used when nothing else matches."""
-    fallback: tuple[str, Path] | None = None
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames
-                             if d not in DSN_SCAN_SKIP_DIRS and not d.startswith(".") and not d.endswith(".xcassets"))
-        for name in sorted(filenames):
-            path = Path(dirpath) / name
-            if path.suffix not in DSN_SCAN_SUFFIXES:
-                continue
-            try:
-                if path.stat().st_size > 2_000_000:
-                    continue
-                match = DSN_RE.search(path.read_text(encoding="utf-8", errors="ignore"))
-            except OSError:
-                continue
-            if not match:
-                continue
-            if not TEST_PATH_RE.search(str(path.relative_to(root))):
-                return match.group(0), path
-            fallback = fallback or (match.group(0), path)
-    return fallback
 
 
 # --------------------------------------------------------------------------- API client
@@ -389,12 +355,32 @@ def list_sessions(client: SentryLogsClient, *, since: str = "24h", limit: int = 
     return list(seen.values())[:limit]
 
 
-def resolve_session(client: SentryLogsClient, session: str | None, since: str) -> str:
+def resolve_session(client: SentryLogsClient, session: str | None, since: str, *,
+                    build: str | None = None, version: str | None = None, device: str | None = None) -> str:
     if session and session != "latest":
         return session
-    sessions = list_sessions(client, since=since, limit=1)
+    sessions = list_sessions(client, since=since, limit=20)
     if not sessions:
         raise CloudLogsError(f"No app sessions found in the last {since}. Launch the app, wait ~5s, and retry.")
+    b = str(build or "").strip()
+    v = str(version or "").strip()
+    d = str(device or "").strip().lower()
+    if b:
+        match = next((s for s in sessions if str(s.build or "").strip() == b), None)
+        if match:
+            return match.session
+    if v:
+        match = next((s for s in sessions if str(s.version or "").strip() == v), None)
+        if match:
+            return match.session
+    if d:
+        match = next((s for s in sessions if d in str(s.device or "").strip().lower()), None)
+        if match:
+            return match.session
+    if b or v or d:
+        raise CloudLogsError(
+            f"No app sessions matched build={b or '-'} version={v or '-'} device={d or '-'} in the last {since}."
+        )
     return sessions[0].session
 
 
@@ -433,12 +419,13 @@ def write_pull(session: str, rows: list[dict[str, Any]], meta: dict[str, Any],
 
 def pull(session: str | None = "latest", *, since: str = "24h", min_level: str | None = None,
          extra_query: str = "", max_rows: int = DEFAULT_MAX_ROWS,
-         client: SentryLogsClient | None = None) -> Path:
+         client: SentryLogsClient | None = None,
+         build: str | None = None, version: str | None = None, device: str | None = None) -> Path:
     """Pulls one app session's logs to disk and returns the output directory."""
     if client is None:
         config = load_config()
         client = SentryLogsClient(config, config.token())
-    resolved = resolve_session(client, session, since)
+    resolved = resolve_session(client, session, since, build=build, version=version, device=device)
     rows = fetch_session_logs(client, resolved, since=since, min_level=min_level,
                               extra_query=extra_query, max_rows=max_rows)
     if not rows:
@@ -448,10 +435,10 @@ def pull(session: str | None = "latest", *, since: str = "24h", min_level: str |
     return write_pull(resolved, rows, meta)
 
 
-def resolve_log_ref(ref: str) -> str:
+def resolve_log_ref(ref: str, *, build: str | None = None, version: str | None = None, device: str | None = None) -> str:
     """Turns `cloud:latest` / `cloud:<session>` into a freshly pulled log directory."""
     session = ref[len(REF_PREFIX):].strip() or "latest"
-    out_dir = pull(session)
+    out_dir = pull(session, build=build, version=version, device=device)
     try:
         return str(out_dir.relative_to(ROOT))
     except ValueError:
@@ -551,8 +538,12 @@ def run_setup(args: argparse.Namespace) -> int:
     print(f"  api_base: {config.api_base}\n  org:      {config.org}\n  project:  {config.project or '(all)'}")
 
     load_secrets()
-    token = os.environ.get(config.token_env)
-    if not token and not args.no_prompt and sys.stdin.isatty():
+    token = os.environ.get(config.token_env) or os.environ.get("SENTRY_AUTH_TOKEN")
+    if token and getattr(args, "save_token", False):  # from the web app's form, through the environment
+        env_file = save_token(config.token_env, token)
+        os.environ[config.token_env] = token
+        print(f"Saved the token to {env_file} (chmod 600)")
+    if not token and not args.no_prompt and sys.stdin.isatty() and os.environ.get("ORCHESTRATOR_NONINTERACTIVE") != "1":
         print(f"\nCreate a Sentry token with scopes org:read, project:read, event:read:\n  {config.token_settings_url()}")
         token = getpass.getpass(f"Paste token for ${config.token_env} (input hidden, Enter to skip): ").strip()
         if token:
@@ -594,6 +585,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     setup.add_argument("--api-base", dest="api_base", help="e.g. https://us.sentry.io")
     setup.add_argument("--token-env", dest="token_env", help=f"Env var holding the read token (default {DEFAULT_TOKEN_ENV})")
     setup.add_argument("--no-prompt", action="store_true", help="Never prompt for a token")
+    setup.add_argument("--save-token", action="store_true", help="Save the token given in $SENTRY_AUTH_TOKEN")
     setup.add_argument("--no-verify", action="store_true", help="Skip the live API check")
 
     sessions = sub.add_parser("sessions", help="List recent app launches")

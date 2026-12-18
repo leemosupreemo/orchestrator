@@ -11,7 +11,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.append(str(SCRIPTS_DIR))
 
-from common import ROOT, JOBS_DIR, write_json, timestamp, prompt_confirm, print_header, ensure_keychain_unlocked
+from common import ROOT, JOBS_DIR, write_json, timestamp, prompt_confirm, print_header, ensure_keychain_unlocked, web_run
 from orchestrator.project_config import PROJECT_CONFIG
 
 def run_smoke_delivery():
@@ -28,6 +28,17 @@ def run_smoke_delivery():
         print(f"\n\033[93mYou must configure signing and accounts in the config file before distributing:\033[0m", flush=True)
         print(f"      \033[1;97m{config_file}\033[0m", flush=True)
         
+        if any("isn't on this computer" in err for err in dist_errors):
+            # The settings are fine; this computer just doesn't have the key. The wizard and the options below wouldn't help.
+            print("\nDistribution stopped before building: the signing key isn't on this computer.", flush=True)
+            print("Copy the key file named above into ~/.private_keys/ on this computer (AirDrop or scp, never git), then retry Distribution. The settings don't need to change.", flush=True)
+            sys.exit(1)
+
+        if web_run():
+            print("\nDistribution stopped before building. Signing setup cannot run interactively from the web app.", flush=True)
+            print("Run 'orchestrator wizard' in a terminal for this project, complete distribution and signing setup, then retry Distribution.", flush=True)
+            sys.exit(1)
+
         print("\n\033[1;93mManual configuration is required. Please choose one of the options below:\033[0m", flush=True)
         print("\n\033[1;96mOption A: Headless Auto-Signing (Recommended)\033[0m", flush=True)
         print("  1. Go to App Store Connect -> Users and Access -> Integrations -> Keys.", flush=True)
@@ -57,17 +68,19 @@ def run_smoke_delivery():
     else:
         print("   \033[1;92m✅ Distribution configuration is valid.\033[0m\n", flush=True)
 
-    unlocked, keychain_msg = ensure_keychain_unlocked(prompt_if_missing=True)
-    if unlocked:
-        print(f"   \033[1;92m✓ Keychain status: {keychain_msg}\033[0m", flush=True)
-    else:
-        print(f"   \033[1;93m⚠️ Keychain status: {keychain_msg}\033[0m", flush=True)
+    if getattr(PROJECT_CONFIG, "delivery_platform", "ios") not in ("android", "web", "file"):  # signing is an Apple thing
+        unlocked, keychain_msg = ensure_keychain_unlocked(prompt_if_missing=True)
+        if unlocked:
+            print(f"   \033[1;92m✓ Keychain status: {keychain_msg}\033[0m", flush=True)
+        else:
+            print(f"   \033[1;93m⚠️ Keychain status: {keychain_msg}\033[0m", flush=True)
 
     # 1. Setup metadata
     test_id = f"quick-delivery-{timestamp()}"
-    # Just use current branch, don't change anything
-    branch_output = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT)).decode("utf-8").strip()
-    branch = branch_output
+    target_branch = os.environ.get("DISTRIBUTION_BRANCH")
+    current_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT)).decode("utf-8").strip()
+    use_worktree = bool(target_branch and target_branch != current_branch)
+    branch = target_branch if use_worktree else current_branch
     job_file = JOBS_DIR / f"{test_id}.json"
     
     print("\033[1;36m[STEP 2/3]\033[0m \033[1;97mPreparing Delivery Metadata\033[0m", flush=True)
@@ -96,8 +109,14 @@ def run_smoke_delivery():
         print("   \033[90mℹ️ Using live Firebase and Xcode configuration (estimated time: 5-10 minutes)\033[0m\n", flush=True)
         
         deliver_script = SCRIPTS_DIR / "deliver_build.py"
-        # We pass the job file to deliver_build.py and stream output directly
-        res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(ROOT), stdout=sys.stdout, stderr=sys.stderr)
+        if use_worktree:
+            from orchestrator import worktrees
+            print(f"Preparing isolated worktree for '{branch}'...", flush=True)
+            with worktrees.scratch(ROOT, branch, prefix="orchestrator-delivery-") as work_root:
+                env = {**os.environ, "ORCHESTRATOR_DELIVERY_WORKTREE": str(work_root)}
+                res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(work_root), env=env, stdout=sys.stdout, stderr=sys.stderr)
+        else:
+            res = subprocess.call([sys.executable, str(deliver_script), str(job_file)], cwd=str(ROOT), stdout=sys.stdout, stderr=sys.stderr)
 
         if res == 0:
             print_header("✨ Delivery Successful!")
