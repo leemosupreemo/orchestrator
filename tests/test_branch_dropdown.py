@@ -280,6 +280,16 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
 
     def tearDown(self):
+        try:
+            with self.server.sessions._lock:
+                active = list(self.server.sessions._sessions.values())
+            for sess in active:
+                try:
+                    sess.stop(reason="test")
+                except Exception:
+                    pass
+        except Exception:
+            pass
         self.server.shutdown()
         self.server.server_close()
         self.tmp.cleanup()
@@ -400,7 +410,12 @@ class WorkspaceIntegrationTests(unittest.TestCase):
 
     def test_builds_tests_and_new_jobs_respect_selected_workspace(self):
         from unittest import mock
-        with mock.patch.object(self.server.sessions, "start", wraps=self.server.sessions.start) as start_spy:
+        from types import SimpleNamespace
+        fake_sess = SimpleNamespace(
+            id="run-test", running=False, exit_code=0, stopped=False,
+            summary=lambda: {"id": "run-test", "running": False},
+        )
+        with mock.patch.object(self.server.sessions, "start", return_value=fake_sess) as start_spy:
             for action_name, params in [
                 ("build", {}),
                 ("test", {}),
