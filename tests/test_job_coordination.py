@@ -130,9 +130,9 @@ class ServerTests(ServerTestCase):
             res, data = self.request("POST", "/api/runs", body={"action": "git_checkout", "params": {"branch": "main"}}, headers=UI_HEADERS)
         self.assertEqual(res.status, 409)
         self.assertIn("Add login page", data["error"])
-        with folder_lock.hold(self.root, job="j1", title="Add login page"):  # sending a build checks its branch out too
-            res, data = self.request("POST", "/api/runs", body={"action": "distribute", "params": {"branch": "integration/plan-ab12"}}, headers=UI_HEADERS)
-        self.assertEqual(res.status, 409)
+        with folder_lock.hold(self.root, job="j1", title="Add login page"):  # delivery uses an isolated worktree instead of mutating the main folder
+            res, _data = self.request("POST", "/api/runs", body={"action": "distribute", "params": {"branch": "integration/plan-ab12"}}, headers=UI_HEADERS)
+        self.assertNotEqual(res.status, 409)
         source = (PACKAGE_ROOT / "orchestrator" / "scripts" / "smoke_test_delivery.py").read_text()
         self.assertIn("ORCHESTRATOR_DELIVERY_WORKTREE", source)  # uses isolated worktree instead of mutating main folder
 

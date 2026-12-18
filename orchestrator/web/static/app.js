@@ -22708,7 +22708,7 @@ function updateRunStatus(r) {
         if (typeof document !== "undefined") document.body?.classList?.remove("run-failed");
       }
       refreshRunJob(r, container, targetJob);  // every finished run of a job reads where the job stands now, not only a stopped one
-      hideTerminalControls();
+      if (typeof hideTerminalControls === "function") hideTerminalControls();
     } else {
       refreshRunJob(r, container, targetJob, { every: 10000 });  // the job moves on without this run changing: its status and action are read again together
     }
