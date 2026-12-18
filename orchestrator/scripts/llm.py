@@ -48,7 +48,9 @@ def model_cli(model: str) -> str:
         return "codex"
     if model.startswith("claude"):
         return "claude"
-    if meta and meta.family in ("pool", "hermes"):
+    if model.startswith("muse"):
+        return "muse"
+    if meta and meta.family in ("pool", "hermes", "muse"):
         return meta.family
     return "copilot" if model == "copilot" else ""
 
@@ -1916,6 +1918,9 @@ def get_llm_command(model: str, prompt_file: str, role: str | None = None, sessi
         cmd_base = "pool exec --unsafe-auto-allow -p -"
     elif model_id == "hermes" or (m_meta and m_meta.family == "hermes"):
         cmd_base = "hermes chat --query-file - -Q"  # refused before it starts (permissions._OUTSIDE)
+    elif model_id == "muse" or (m_meta and m_meta.family == "muse"):
+        cmd_base = f"muse exec --yolo --prompt-file {shlex.quote(prompt_file)}"
+        return f"{cmd_base}{image_args(cmd_base, images)}"
     else:
         cmd_base = f"{model_id}"
 

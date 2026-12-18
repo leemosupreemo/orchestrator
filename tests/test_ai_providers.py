@@ -127,6 +127,22 @@ class AiProviderTests(unittest.TestCase):
         finally:
             _shutil.rmtree(home, ignore_errors=True)
 
+    def test_muse_provider_yolo_and_readiness(self):
+        from orchestrator.setup_checklist import _cli_ready
+        by_id = {p["id"]: p for p in self.status(installed=("muse",), keys=("meta_api_key",))["providers"]}
+        self.assertIn("muse", by_id)
+        self.assertTrue(by_id["muse"]["ready"])
+        self.assertTrue(ai_providers.yolo_on({}, "muse"))
+        self.assertEqual(ai_providers.without_yolo("muse exec --yolo --prompt-file p.txt", "muse"),
+                         "muse exec --prompt-file p.txt")
+        with patch("orchestrator.setup_checklist.shutil.which", return_value="/usr/local/bin/muse"):
+            with patch.dict("os.environ", {"MODEL_API_KEY": "", "META_API_KEY": ""}, clear=False):
+                self.assertFalse(_cli_ready("muse"))
+            with patch.dict("os.environ", {"MODEL_API_KEY": "LLM_123_abc", "META_API_KEY": ""}, clear=False):
+                self.assertTrue(_cli_ready("muse"))
+            with patch.dict("os.environ", {"MODEL_API_KEY": "", "META_API_KEY": "LLM_456_def"}, clear=False):
+                self.assertTrue(_cli_ready("muse"))
+
 
 if __name__ == "__main__":
     unittest.main()

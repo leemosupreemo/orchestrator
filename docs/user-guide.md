@@ -48,7 +48,7 @@ The package has no Python runtime dependencies outside the standard library. Som
 - Xcode project build/test: `xcodebuild`, `xcrun`
 - GitHub issue and pull request workflow: `gh` (not needed for GitLab, Bitbucket or plain git; see [Code hosts](code-hosts.md))
 - Remote workers: `ssh`, `scp`, `rsync`
-- AI providers: at least one of `codex`, `antigravity`, `claude`, `opencode`, `ollama`, or matching API key configuration
+- AI providers: at least one of `codex`, `antigravity`, `claude`, `opencode`, `ollama`, `pool`, `muse` (Meta Muse Code, using `MODEL_API_KEY` / `META_API_KEY` for `muse-spark-1.3` and `muse-spark-1.2`), or matching API key configuration
 - Firebase delivery: `firebase` plus a project-local distribution script
 
 Optional Codex-side MCP servers and plugins can improve repo, GitHub, iOS Simulator, Sentry, and browser inspection workflows. See [Recommended MCP Servers, Plugins, and Extensions](recommended-mcp-plugins.md).

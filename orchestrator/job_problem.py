@@ -22,7 +22,8 @@ from orchestrator import builder_check, run_result, test_stages
 MAX_LINE = 1200
 _AUTH = re.compile(r"oauth|\b401\b|authenticate|unauthori[sz]ed|sign[- ]?in|session expired|token (?:has )?expired|api key|credentials", re.I)
 _TOOLS = (("claude", "Claude", re.compile(r"claude|anthropic", re.I)), ("codex", "Codex", re.compile(r"codex|openai", re.I)),
-          ("agy", "Antigravity", re.compile(r"antigravity|\bagy\b", re.I)), ("pool", "Pool", re.compile(r"\bpool\b|poolside", re.I)))
+          ("agy", "Antigravity", re.compile(r"antigravity|\bagy\b", re.I)), ("pool", "Pool", re.compile(r"\bpool\b|poolside", re.I)),
+          ("muse", "Muse Code", re.compile(r"\bmuse\b|muse-spark", re.I)))
 
 
 def _signins_file() -> Path:

@@ -8077,6 +8077,8 @@ AVAILABLE_MODELS = [
     {"id": "deepseek", "label": "DeepSeek Coder", "provider": "Ollama"},
     {"id": "pool", "label": "Pool", "provider": "Poolside"},
     {"id": "hermes", "label": "Hermes", "provider": "NousResearch"},
+    {"id": "muse-spark-1.3", "label": "Muse Spark 1.3", "provider": "Meta"},
+    {"id": "muse-spark-1.2", "label": "Muse Spark 1.2", "provider": "Meta"},
 ]
 
 
@@ -8091,7 +8093,7 @@ def tool_search_path() -> str:
     return ai_providers.tool_path()
 
 
-PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "pool": ["pool"], "hermes": ["hermes"]}
+PROVIDER_MODEL_CLIS = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini"], "agy": ["gemini"], "ollama": ["ollama"], "opencode": ["opencode"], "pool": ["pool"], "hermes": ["hermes"], "muse": ["muse"]}
 
 
 def provider_models() -> dict[str, list[dict[str, Any]]]:
@@ -8121,7 +8123,7 @@ def _product_model(settings: dict[str, Any]) -> str:
 def available_models() -> list[dict[str, str]]:
     """The model choices for roles: only models that can run here now (installed tool, offered by the account)."""
     from orchestrator.scripts.model_registry import get_all_models, runnable_here
-    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "ollama": "Ollama", "qwen": "Ollama", "pool": "Poolside", "hermes": "NousResearch"}
+    labels = {"claude": "Anthropic", "gemini": "Google", "openai": "OpenAI", "opencode": "OpenCode", "ollama": "Ollama", "qwen": "Ollama", "pool": "Poolside", "hermes": "NousResearch", "muse": "Meta"}
     names = {m["id"]: m["label"] for m in AVAILABLE_MODELS}
     usable = [m for m in get_all_models() if runnable_here(m)]
     return [{"id": m.id, "label": names.get(m.id, m.id), "provider": labels[m.family], "free": m.cost_factor == 0.0}

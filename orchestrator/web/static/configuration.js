@@ -344,7 +344,8 @@
       {id: "o3-mini", name: "o3-mini", provider: "OpenAI"},
       {id: "opencode/big-pickle", name: "Big Pickle (Free)", provider: "OpenCode"},
       {id: "deepseek", name: "DeepSeek Coder", provider: "Ollama"},
-      {id: "pool", name: "Pool", provider: "Poolside"}
+      {id: "pool", name: "Pool", provider: "Poolside"},
+      {id: "muse-spark-1.3", name: "Muse Spark 1.3", provider: "Meta"}
     ];
     const roles = [
       {id: "architect", label: "Architect", desc: "Checks the plan and sets the standards it must meet"},

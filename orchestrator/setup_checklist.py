@@ -105,6 +105,8 @@ def _cli_ready(cli: str) -> bool:
         # that `pool login` writes (the path `pool config` reports, honouring XDG_CONFIG_HOME).
         config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "poolside"
         return (config_dir / "credentials.json").exists()
+    if cli == "muse":
+        return bool(os.environ.get("MODEL_API_KEY") or os.environ.get("META_API_KEY"))
     return True
 
 

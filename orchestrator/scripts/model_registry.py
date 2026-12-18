@@ -423,6 +423,23 @@ MODELS = [
         cost_factor=5.0,  # whatever model it was set up with, paid ones included
         required_clis=["hermes"]
     ),
+    ModelMetadata(
+        id="muse-spark-1.3",
+        family="muse",
+        tier=ModelTier.HIGH,
+        capabilities=[ModelCapability.CODING, ModelCapability.REASONING],
+        cost_factor=2.0,
+        aliases=["muse", "muse-spark"],
+        required_clis=["muse"]
+    ),
+    ModelMetadata(
+        id="muse-spark-1.2",
+        family="muse",
+        tier=ModelTier.MEDIUM,
+        capabilities=[ModelCapability.CODING, ModelCapability.REASONING],
+        cost_factor=1.5,
+        required_clis=["muse"]
+    ),
 ]
 
 import json

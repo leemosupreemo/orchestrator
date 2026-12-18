@@ -59,6 +59,12 @@ PROVIDERS: list[dict[str, str]] = [
      "install": "curl -fsSL https://downloads.poolside.ai/pool/install.sh | sh",
      "sign_in": "Run `pool login` once in a terminal and follow the prompts (Poolside Platform, a deployment, OpenRouter, or an OpenAI-compatible endpoint).",
      "link": "https://poolside.ai"},
+    {"id": "muse", "name": "Muse Code (Meta)", "cli": "muse", "cost": "pay-per-use",
+     "what": "Meta's terminal coding agent powered by Muse Spark models. Requires a Meta Model API key.",
+     "install": "curl -fsSL https://dev.meta.ai/install.sh | bash", "install_alt": "",
+     "sign_in": "Generate an API key at dev.meta.ai and add it below, or run `muse` once in a terminal.",
+     "link": "https://dev.meta.ai",
+     "key": "meta_api_key", "env": "MODEL_API_KEY", "key_label": "Meta / Muse"},
 ]
 
 CLIS = [p["cli"] for p in PROVIDERS]
@@ -102,7 +108,7 @@ API_KEYS = [(p["key"], p["key_label"], p["env"]) for p in PROVIDERS if p.get("ke
 # may change is decided by orchestrator/permissions.py, the same for every provider and whatever this is set to.
 # Providers not listed here don't need one (claude -p, codex exec, ollama) or aren't used in headless runs (copilot). This is surfaced on the AI tools page so a user can pick
 # a yolo provider for fully-unattended jobs.
-YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto"}
+YOLO_FLAGS = {"agy": "--dangerously-skip-permissions", "gemini": "--yolo", "pool": "--unsafe-auto-allow", "opencode": "--auto", "muse": "--yolo"}
 AUTO_APPROVE_CLIS = set(YOLO_FLAGS)
 
 

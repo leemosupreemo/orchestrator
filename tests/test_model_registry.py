@@ -348,6 +348,12 @@ opencode/north-mini-code-free
         self.assertIn("--unsafe-auto-allow", cmd_pool)
         self.assertIn("-p -", cmd_pool)
 
+        # 6. Test Muse Code routing (Meta Muse Spark models)
+        self.assertIsNotNone(model_registry.get_model("muse-spark-1.3"))
+        self.assertIsNotNone(model_registry.get_model("muse-spark-1.2"))
+        self.assertIn("muse exec --yolo --prompt-file prompt.txt", get_llm_command("muse-spark-1.3", "prompt.txt"))
+        self.assertIn("muse exec --yolo --prompt-file prompt.txt", get_llm_command("muse", "prompt.txt"))
+
     def test_copilot_has_reasoning_and_is_not_free(self) -> None:
         from orchestrator.scripts.llm import get_llm_command
         copilot = model_registry.get_model("copilot")
