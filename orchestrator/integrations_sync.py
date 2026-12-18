@@ -26,12 +26,24 @@ def _done_before(log: list[dict[str, Any]], provider: str, ref: str, event: str,
                and e.get("event") == event and e.get("key") == key for e in log)
 
 
+def _evidence_summary(job: dict[str, Any]) -> str:
+    from orchestrator import acceptance
+    rows = acceptance.requirement_evidence(job)
+    if not rows:
+        return ""
+    verified = sum(1 for r in rows if r.get("status") == "Verified")
+    parts = [f"- {r['text']} [{r['status']}: {r['evidence']}]" for r in rows[:10]]
+    if len(rows) > 10:
+        parts.append(f"- ... and {len(rows) - 10} more")
+    return f"\n\nVerification evidence ({verified}/{len(rows)} verified):\n" + "\n".join(parts)
+
+
 def _message(job: dict[str, Any], event: str, pr_url: str | None, pr_number: Any) -> str:
     title = job.get("title") or job.get("job_id") or "this job"
     pr = f"PR #{pr_number}" if pr_number else "a pull request"
     if event == "pr_opened":
         return f"Orchestrator opened {pr} for \"{title}\"" + (f": {pr_url}" if pr_url else ".")
-    return f"Orchestrator merged {pr} for \"{title}\"" + (f": {pr_url}" if pr_url else ".")
+    return f"Orchestrator merged {pr} for \"{title}\"" + (f": {pr_url}" if pr_url else ".") + _evidence_summary(job)
 
 
 def writeback(job: dict[str, Any], event: str, settings: dict[str, Any], *,

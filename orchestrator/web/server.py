@@ -60,6 +60,7 @@ from urllib.parse import parse_qs, urlparse, urlsplit, quote
 import urllib.error
 import urllib.request
 
+from orchestrator import acceptance
 from orchestrator import account
 from orchestrator import architecture
 from orchestrator import audit
@@ -2350,6 +2351,7 @@ def job_summary(path: Path, job: dict[str, Any], feature_names: dict[str, str] |
         "auto_passed_gates": bool(job.get("auto_passed_gates")),
         "iteration_version": experience_loop.current_version_label(job),
         "experience_iteration": int(job.get("experience_iteration") or (len(job.get("experience_versions") or []) or 1)),
+        "requirement_evidence": acceptance.requirement_evidence(job) if (job.get("external_requirements") or job.get("external_links")) else [],
     }
     summary["state"] = _proven_state(summary["state"], job, job_root, find)
     return with_parts(summary, job, job_root, find)
@@ -12826,6 +12828,37 @@ class UIHandler(BaseHTTPRequestHandler):
                 self._json({"frames": frames})
             except integrations.IntegrationError as exc:
                 raise UIError(str(exc)) from exc
+        elif method == "POST" and parts == ["integrations", "check-job-changes"]:
+            body = self._body()
+            jid = _text(body, "job_id", required=True, limit=120)
+            apply_sync = bool(body.get("apply"))
+            path = resolve_job_path(root, jid)
+            job = read_json_file(path)
+            if not job:
+                raise UIError("Job not found.", HTTPStatus.NOT_FOUND)
+            jira_links = [l for l in (job.get("external_links") or []) if isinstance(l, dict) and l.get("provider") == "jira" and l.get("ref")]
+            if not jira_links:
+                self._json({"ok": True, "changed": False, "tickets": []})
+                return
+            saved = saved_integrations(root)
+            if "jira" not in saved:
+                raise UIError("Jira isn't connected.", HTTPStatus.CONFLICT)
+            provider = integrations.Jira(saved["jira"])
+            tickets = []
+            any_changed = False
+            updated_reqs = [r for r in (job.get("external_requirements") or []) if isinstance(r, dict) and r.get("source") != "jira"]
+            for link in jira_links:
+                ctx = provider.lookup(link["ref"])
+                live_ac = (ctx.meta or {}).get("acceptance_criteria") or []
+                diff = integrations.diff_external_requirements(job.get("external_requirements") or [], live_ac, ref=ctx.item.ref)
+                if diff["changed"]:
+                    any_changed = True
+                tickets.append({"ref": ctx.item.ref, **diff})
+                for idx, text in enumerate(live_ac, 1):
+                    updated_reqs.append({"id": f"{ctx.item.ref}:AC-{idx}", "source": "jira", "ref": ctx.item.ref, "text": text})
+            if apply_sync and any_changed:
+                update_job_file(path, lambda j: {**j, "external_requirements": updated_reqs})
+            self._json({"ok": True, "changed": any_changed, "synced": bool(apply_sync and any_changed), "tickets": tickets})
         elif method == "POST" and parts == ["integrations", "preview"]:
             body = self._body()
             pid = _text(body, "provider", required=True, limit=40)

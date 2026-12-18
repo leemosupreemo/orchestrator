@@ -171,6 +171,62 @@ def block(job: dict[str, Any], *, limit: int | None = MAX_CRITERIA) -> str:
             "does not satisfy them:\n" + "\n".join(lines) + "\n")
 
 
+def requirement_evidence(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """Traceability table rows mapping job requirements (Jira/Figma/Spec) to verification evidence and status."""
+    items = criteria(job, limit=None)
+    if not items:
+        return []
+    lookup = verification_records(job)
+    ext_by_id = {
+        str(r.get("id") or "").strip(): r
+        for r in (job.get("external_requirements") or []) if isinstance(r, dict) and r.get("id")
+    }
+    raw_ver = (job.get("verification") or {}).get("records") if isinstance(job.get("verification"), dict) else None
+    ver_by_id = {str(r.get("id") or "").strip(): r for r in (raw_ver or []) if isinstance(r, dict) and r.get("id")}
+    rows: list[dict[str, Any]] = []
+    for c in items:
+        cid = c["id"]
+        rec = lookup(c) or ver_by_id.get(cid)
+        if not rec:
+            for sid in c.get("source_ids") or []:
+                rec = ver_by_id.get(sid)
+                if rec:
+                    break
+        ext = ext_by_id.get(cid)
+        if not ext:
+            for sid in c.get("source_ids") or []:
+                if sid in ext_by_id:
+                    ext = ext_by_id[sid]
+                    break
+        if cid == "AC-FIGMA-FIDELITY":
+            source = "Figma"
+        elif ext:
+            source = f"{str(ext.get('source') or 'External').title()} {ext.get('ref') or ''}".strip()
+        else:
+            source = "Spec" if c.get("person") else "Plan"
+        if isinstance(rec, dict):
+            r_status = str(rec.get("status") or "").lower()
+            if r_status in ("passed", "verified", "met") or rec.get("verified") is True or rec.get("met") is True:
+                status = "Verified"
+            elif r_status in ("failed", "unmet") or rec.get("met") is False:
+                status = "Failed"
+            else:
+                status = "Pending"
+            evidence = str(rec.get("evidence") or rec.get("kind") or rec.get("method") or ("Screenshot comparison" if cid == "AC-FIGMA-FIDELITY" else "Verification check"))
+        else:
+            status = "Pending"
+            evidence = "Screenshot comparison" if cid == "AC-FIGMA-FIDELITY" else "Pending verification"
+        rows.append({
+            "id": cid,
+            "source_ids": c.get("source_ids") or [cid],
+            "source": source,
+            "text": c["text"],
+            "evidence": evidence,
+            "status": status,
+        })
+    return rows
+
+
 def changed_files(job: dict[str, Any]) -> list[str]:
     """Files the job changed or added, without local tool state."""
     files = [*(job.get("ai_modified_files") or []), *(job.get("ai_untracked_files") or [])]

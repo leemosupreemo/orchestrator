@@ -10854,8 +10854,11 @@ pages.new = async (_, query) => {
               ${r.provider === "figma" ? `<div class="row gap-8 align-center wrap"><label class="t-secondary">Design fidelity <select class="nj-figma-fidelity" data-rec-fidelity="${idx}">
                 <option value="custom"${st.overrides?.designDirection === "custom" ? " selected" : ""}>Match design closely</option>
                 <option value="match"${(st.overrides?.designDirection || "match") === "match" ? " selected" : ""}>Adapt to existing design system</option>
-              </select></label>${!r.has_frame ? `<button type="button" class="btn small" data-rec-frames="${idx}">Choose frame</button>` : ""}</div>` : ""}
-              ${Array.isArray(r._frames) && r._frames.length ? `<div class="stack gap-4"><span class="muted t-secondary">Select a frame:</span><div class="row gap-8 wrap">${r._frames.slice(0, 8).map((fr, fidx) => `<button type="button" class="btn small" data-rec-pick-frame="${idx}:${fidx}">${esc(fr.name)}</button>`).join("")}</div></div>` : ""}
+              </select></label><button type="button" class="btn small" data-rec-frames="${idx}">${r._frames ? "Hide frames" : "Choose frames"}</button></div>` : ""}
+              ${Array.isArray(r._frames) && r._frames.length ? `<div class="stack gap-4"><span class="muted t-secondary">Select one or more frames${r._selectedFrames?.length ? ` (${r._selectedFrames.length} selected)` : ""}:</span><div class="row gap-8 wrap">${r._frames.slice(0, 12).map((fr, fidx) => {
+                const picked = (r._selectedFrames || []).some((sf) => sf.id === fr.id);
+                return `<button type="button" class="btn small${picked ? " primary" : ""}" data-rec-pick-frame="${idx}:${fidx}" aria-pressed="${picked}">${picked ? "✓ " : ""}${esc(fr.name)}</button>`;
+              }).join("")}</div>${r._selectedFrames?.length ? `<div class="row gap-8"><button type="button" class="btn small primary" data-rec-attach-frames="${idx}">Attach ${r._selectedFrames.length} frame${r._selectedFrames.length === 1 ? "" : "s"}</button></div>` : ""}</div>` : ""}
               ${(prev.meta?.linked_designs || []).map((ld, lidx) => `<div class="row gap-8 align-center wrap">
                 <span class="t-secondary">Linked Figma design detected</span>
                 ${ld.connected && ld.health !== "reconnect"
@@ -10901,21 +10904,44 @@ pages.new = async (_, query) => {
         box.querySelectorAll("[data-rec-frames]").forEach((btn) => btn.addEventListener("click", async () => {
           const r = refs[Number(btn.dataset.recFrames)];
           if (!r || btn.disabled) return;
+          if (r._frames) { r._frames = null; renderRecognizedRefs(); return; }
           btn.disabled = true;
           try {
             const res = await api(`integrations/figma/frames?ref=${encodeURIComponent(r.ref)}`);
             r._frames = res.frames || [];
+            r._selectedFrames = r._selectedFrames || [];
             if (!r._frames.length) toast("No frames found in this Figma file.", "warning");
             renderRecognizedRefs();
           } catch (err) { toast(err.message, true); btn.disabled = false; }
         }));
-        box.querySelectorAll("[data-rec-pick-frame]").forEach((btn) => btn.addEventListener("click", async () => {
+        box.querySelectorAll("[data-rec-pick-frame]").forEach((btn) => btn.addEventListener("click", () => {
           const [ri, fi] = btn.dataset.recPickFrame.split(":").map(Number);
           const r = refs[ri], fr = r?._frames?.[fi];
           if (!r || !fr) return;
-          r.ref = fr.url; r.has_frame = true; r.note = ""; r._frames = null;
-          const prevRes = await api("integrations/preview", { method: "POST", body: { provider: "figma", ref: fr.url } }).catch(() => null);
-          if (prevRes?.ok) { r._preview = prevRes; r.canonical_ref = prevRes.canonical_ref; }
+          r._selectedFrames = r._selectedFrames || [];
+          const pos = r._selectedFrames.findIndex((sf) => sf.id === fr.id);
+          if (pos >= 0) r._selectedFrames.splice(pos, 1);
+          else r._selectedFrames.push(fr);
+          renderRecognizedRefs();
+        }));
+        box.querySelectorAll("[data-rec-attach-frames]").forEach((btn) => btn.addEventListener("click", async () => {
+          const r = refs[Number(btn.dataset.recAttachFrames)];
+          const selected = r?._selectedFrames || [];
+          if (!r || !selected.length) return;
+          btn.disabled = true;
+          for (const fr of selected) {
+            const canon = `${(r.canonical_ref || "").split("#")[0] || "figma"}#${fr.id}`;
+            if (!st.attachments.some((u) => u.source === "app" && u.link?.provider === "figma" && ((u.link?.canonical_ref || u.link?.ref) === canon || u.link?.ref === fr.url))) {
+              st.attachments.push({ source: "app", name: `Figma: ${fr.name}`, link: { provider: "figma", ref: fr.url, canonical_ref: canon } });
+            }
+          }
+          if (selected.length === 1) {
+            r.ref = selected[0].url; r.has_frame = true; r.note = "";
+            const prevRes = await api("integrations/preview", { method: "POST", body: { provider: "figma", ref: selected[0].url } }).catch(() => null);
+            if (prevRes?.ok) { r._preview = prevRes; r.canonical_ref = prevRes.canonical_ref; }
+          }
+          r._frames = null; r._selectedFrames = [];
+          syncAttachments();
           renderRecognizedRefs();
         }));
         box.querySelectorAll("[data-rec-linked-figma]").forEach((btn) => btn.addEventListener("click", async () => {

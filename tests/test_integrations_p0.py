@@ -373,3 +373,53 @@ def test_jira_to_job_verification_end_to_end(monkeypatch) -> None:
     }
     missing_after = acceptance.missing_completion_evidence(job)
     assert not any("PROJ-400:AC-1" in m or "AC-FIGMA-FIDELITY" in m for m in missing_after)
+
+
+def test_p1_requirement_evidence_change_detection_writeback_and_multiframe() -> None:
+    from orchestrator import acceptance, integrations_sync
+    job = {
+        "job_id": "j-500",
+        "title": "Checkout screen",
+        "external_links": [
+            {"provider": "jira", "ref": "PROJ-500"},
+            {"provider": "figma", "ref": "https://www.figma.com/design/Key5/Checkout?node-id=1-2"},
+        ],
+        "external_requirements": [
+            {"id": "PROJ-500:AC-1", "source": "jira", "ref": "PROJ-500", "text": "Display order total"},
+        ],
+        "design_direction": "custom",
+        "verification": {
+            "records": [{"id": "PROJ-500:AC-1", "status": "passed", "evidence": "Automated test"}],
+        },
+    }
+    rows = acceptance.requirement_evidence(job)
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["PROJ-500:AC-1"] == {
+        "id": "PROJ-500:AC-1",
+        "source_ids": ["PROJ-500:AC-1"],
+        "source": "Jira PROJ-500",
+        "text": "Display order total",
+        "evidence": "Automated test",
+        "status": "Verified",
+    }
+    assert by_id["AC-FIGMA-FIDELITY"]["source"] == "Figma"
+    assert by_id["AC-FIGMA-FIDELITY"]["evidence"] == "Screenshot comparison"
+    assert by_id["AC-FIGMA-FIDELITY"]["status"] == "Pending"
+
+    diff = integrations.diff_external_requirements(
+        job["external_requirements"],
+        ["Display order total", "Support Apple Pay"],
+        ref="PROJ-500",
+    )
+    assert diff["changed"] is True
+    assert diff["added"] == ["Support Apple Pay"]
+    assert diff["removed"] == []
+    assert diff["unchanged"] == ["Display order total"]
+
+    msg = integrations_sync._message(job, "merged", "https://github.com/org/repo/pull/9", 9)
+    assert "Verification evidence (1/2 verified):" in msg
+    assert "Display order total [Verified: Automated test]" in msg
+
+    app_js = (Path(__file__).resolve().parent.parent / "orchestrator" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "data-rec-attach-frames" in app_js
+    assert "_selectedFrames" in app_js

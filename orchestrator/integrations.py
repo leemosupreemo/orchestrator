@@ -1334,6 +1334,22 @@ def recognize_reference_url(text: str) -> list[dict[str, Any]]:
 
 
 
+def diff_external_requirements(stored: list[dict[str, Any]], live_ac: list[str], *, ref: str = "") -> dict[str, Any]:
+    """Compare stored job external_requirements against live acceptance criteria from Jira."""
+    prev_texts = [
+        str(r.get("text") or "").strip()
+        for r in (stored or [])
+        if isinstance(r, dict) and str(r.get("text") or "").strip() and (not ref or str(r.get("ref") or "") == ref)
+    ]
+    prev_keys = {t.lower(): t for t in prev_texts}
+    live_clean = [str(t or "").strip() for t in (live_ac or []) if str(t or "").strip()]
+    live_keys = {t.lower(): t for t in live_clean}
+    added = [t for k, t in live_keys.items() if k not in prev_keys]
+    removed = [t for k, t in prev_keys.items() if k not in live_keys]
+    unchanged = [t for k, t in live_keys.items() if k in prev_keys]
+    return {"changed": bool(added or removed), "added": added, "removed": removed, "unchanged": unchanged}
+
+
 def spec_block(contexts: list[Context]) -> str:
     if not contexts:
         return ""
