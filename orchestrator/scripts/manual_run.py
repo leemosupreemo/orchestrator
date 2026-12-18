@@ -256,6 +256,11 @@ def stream_command(
         except Exception:
             formatter_proc = None
 
+    from orchestrator import folder_lock
+    if busy := folder_lock.holder(ROOT):
+        print(f"Workspace is busy: “{busy.get('title') or busy.get('job') or 'another job'}” is running here.", file=sys.stderr)
+        return 1
+
     captured_lines: list[str] = []
     child_env = dict(os.environ)
     child_env.pop("ORCHESTRATOR_NONINTERACTIVE", None)

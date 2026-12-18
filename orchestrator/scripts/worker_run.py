@@ -619,7 +619,7 @@ def prepare_git_branch(job: dict, issue_number: int | None) -> Tuple[str, str]:
         except Exception:
             pass
         run(["git", "fetch", "origin"], cwd=ROOT)
-        branch = _checkout_branch_with_recovery(branch, base_branch, job, allow_current_fallback=True)
+        branch = _checkout_branch_with_recovery(branch, base_branch, job, allow_current_fallback=False)
         _pull_branch_with_recovery(branch, allow_missing_remote=True)
         return branch, base_branch
 

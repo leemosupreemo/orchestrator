@@ -417,13 +417,14 @@ class WorkspaceIntegrationTests(unittest.TestCase):
     def test_invalid_or_deleted_workspace_never_redirects_writes(self):
         missing = Path(self.tmp.name) / "deleted-wt"
         for method, path, body in [
+            ("GET", "state", None),
             ("POST", "git/tracking", {"upstream": "origin/main"}),
             ("POST", "runs", {"action": "git_push"}),
             ("POST", "runs", {"action": "build"}),
             ("POST", "runs", {"action": "git_checkout", "params": {"branch": "main"}}),
         ]:
             status, err = self._req(path, method=method, body=body, workspace=missing)
-            self.assertEqual(status, 409, f"{path} did not reject missing workspace")
+            self.assertEqual(status, 409, f"{method} {path} did not reject missing workspace")
             self.assertEqual(err.get("code"), "workspace_unavailable")
         self.assertEqual(self.server.root.resolve(), self.root.resolve())
 
@@ -449,7 +450,80 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.assertEqual(Path(saved_job["worktree"]).resolve(), self.wt.resolve())
         self.assertEqual(saved_job["id"], "20261201-job-1")
 
-        # Conflicting checkout on that job-owned workspace is blocked
-        s_run, err = self._req("runs", method="POST", body={"action": "git_checkout", "params": {"branch": "main"}}, workspace=self.wt)
-        self.assertEqual(s_run, 409)
-        self.assertIn("Authoritative WT Job", err["error"])
+        # Conflicting mutating operations on that job-owned workspace are blocked
+        for method, path, body in [
+            ("POST", "git/tracking", {"upstream": "origin/main"}),
+            ("POST", "runs", {"action": "git_checkout", "params": {"branch": "main"}}),
+            ("POST", "runs", {"action": "git_push"}),
+            ("POST", "runs", {"action": "build"}),
+            ("POST", "runs", {"action": "test"}),
+            ("POST", "runs", {"action": "new_job", "params": {"type": "bug", "summary": "Conflicting job"}}),
+        ]:
+            s_run, err = self._req(path, method=method, body=body, workspace=self.wt)
+            self.assertEqual(s_run, 409, f"{path} was not blocked on occupied workspace")
+            self.assertIn("Authoritative WT Job", err["error"])
+
+        # Independent work in the unoccupied main checkout still works
+        from unittest import mock
+        with mock.patch.object(self.server.sessions, "start", wraps=self.server.sessions.start) as start_spy:
+            s_main, _ = self._req("runs", method="POST", body={"action": "build"})
+            self.assertEqual(s_main, 201)
+            self.assertEqual(Path(start_spy.call_args[0][3]).resolve(), self.root.resolve())
+
+    def test_job_lifecycle_preserves_workspace_across_pause_branch_switch_and_resume(self):
+        from unittest import mock
+        from orchestrator import parallel_jobs
+
+        # 1. Open existing worktree
+        s_open, _ = self._req("workspace/open", method="POST", body={"branch": "feature/wt"})
+        self.assertEqual(s_open, 200)
+
+        # 2. Create a job on feature/wt and verify workspace/branch fields are persisted
+        created_job_id = "20261218-job-2"
+        job_file = self.root / ".orchestrator" / "jobs" / f"{created_job_id}.json"
+        captured_fields: list[dict] = []
+        orig_watch = self.ui.UIHandler._watch_for_created_job
+
+        def fake_watch(handler_self, session, root, linked=None, attachments=None, tag=None, defect_of=None, fields=None):
+            captured_fields.append(dict(fields or {}))
+            job_file.write_text(json.dumps({
+                "id": created_job_id,
+                "title": "Lifecycle WT Job",
+                "status": "paused",
+                "branch": "feature/wt",
+                "branch_mode": "current",
+                **(fields or {}),
+            }))
+
+        with mock.patch.object(self.ui.UIHandler, "_watch_for_created_job", fake_watch), \
+             mock.patch.object(self.server.sessions, "start", wraps=self.server.sessions.start):
+            s_new, _ = self._req(
+                "runs", method="POST",
+                body={"action": "new_job", "params": {"type": "bug", "summary": "Fix bug in wt", "branch_mode": "current"}},
+                workspace=self.wt,
+            )
+            self.assertEqual(s_new, 201)
+
+        self.assertTrue(captured_fields)
+        self.assertEqual(Path(captured_fields[0]["workspace_root"]).resolve(), self.wt.resolve())
+        self.assertTrue(captured_fields[0]["user_workspace"])
+        self.assertEqual(captured_fields[0]["branch_override"], "feature/wt")
+
+        # 3. Switch the UI back to main
+        s_back, _ = self._req("workspace/open", method="POST", body={"branch": "main"}, workspace=self.wt)
+        self.assertEqual(s_back, 200)
+
+        # 4. Resume the original job while UI is on main; verify it executes in self.wt
+        with mock.patch.object(self.server.sessions, "start", wraps=self.server.sessions.start) as start_spy:
+            s_res, _ = self._req("runs", method="POST", body={"action": "resume", "params": {"job": created_job_id}})
+            self.assertEqual(s_res, 201)
+            args, _ = start_spy.call_args
+            self.assertEqual(Path(args[3]).resolve(), self.wt.resolve())
+            self.assertEqual(Path(args[4]["ORCHESTRATOR_PROJECT_ROOT"]).resolve(), self.wt.resolve())
+            self.assertEqual(Path(args[4]["ORCHESTRATOR_RUNTIME_DIR"]).resolve(), (self.root / ".orchestrator").resolve())
+
+        # 5. Cleanup never removes a user-managed workspace
+        saved = json.loads(job_file.read_text())
+        saved["worktree"] = str(self.wt)
+        self.assertFalse(parallel_jobs.remove(self.root, saved, force=True))
+        self.assertTrue(self.wt.is_dir())

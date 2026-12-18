@@ -335,7 +335,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
     }
     if (res.status === 409 && data.code === "workspace_unavailable") {
       const retry = await formDialog("Branch unavailable", `<p>The selected workspace is no longer accessible.</p>
-        <p class="muted">No changes were made.</p>`, "Retry", "Choose another branch");
+        <p class="muted">No changes were made.</p>`, "Retry", { cancelLabel: "Choose another branch" });
       if (retry) return api(path, { method, body, signal });
       setWorkspaceRoot(state.project?.root, "");
       await refreshState().catch(() => {});
@@ -5361,7 +5361,7 @@ async function switchBranch(branch) {
     if (ws && ws.accessible === false) {
       const retry = await formDialog("Branch unavailable", `<p>The selected workspace for <code class="mono">${esc(branch)}</code> is no longer accessible.</p>
         <p class="muted">No changes were made.</p>
-        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry", "Choose another branch");
+        <details class="fold"><summary class="muted">Technical details</summary><div class="setup-hint"><code>${esc(folder)}</code><button type="button" class="btn small ghost" data-setup-copy="${esc(folder)}">Copy</button></div></details>`, "Retry", { cancelLabel: "Choose another branch" });
       if (retry) {
         await refreshState();
         return switchBranch(branch);

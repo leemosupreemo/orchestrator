@@ -2861,20 +2861,21 @@ class RemotePreviews:
 REMOTE_PREVIEWS = RemotePreviews()
 
 
-def project_preview(root: Path, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """A web project's previews of its current build (the branch checked out in the project folder), for Home: the
+def project_preview(root: Path, config: dict[str, Any] | None = None, *, project_root: Path | None = None) -> dict[str, Any] | None:
+    """A web project's previews of its current build (the branch checked out in the workspace), for Home: the
     published link and the live one."""
-    config = read_json_file(runtime_dir(root) / "project.json") if config is None else config
-    branch = git(root, "branch", "--show-current") or base_branch(root, read_settings(root))
+    proj = project_root or root
+    config = read_json_file(runtime_dir(proj) / "project.json") if config is None else config
+    branch = git(root, "branch", "--show-current") or base_branch(root, read_settings(proj))
     if not branch or not is_web_app(root, config):
         return None
     head = git(root, "rev-parse", "--short", branch)
-    hosted = next((p for p in web_previews(root) if p.get("branch") == branch), None)
+    hosted = next((p for p in web_previews(proj) if p.get("branch") == branch), None)
     return {"branch": branch, "branch_exists": bool(head), "gaps": web_preview_gaps(root, config), "hosted": hosted,
             "preview_url": str(config.get("preview_url") or ""),  # an app already running here that the preview shows
             "hosted_current": bool(hosted and head and hosted.get("commit") == head),
-            "live": next((p for p in live_previews(root) if p.get("branch") == branch), None),
-            "auto": bool(read_settings(root).get("auto_preview"))}
+            "live": next((p for p in live_previews(proj) if p.get("branch") == branch), None),
+            "auto": bool(read_settings(proj).get("auto_preview"))}
 
 
 def save_preview_shot(root: Path, job_id: str, image: str) -> str:
@@ -9375,8 +9376,8 @@ SIDE_ACTIONS = frozenset({"export_job", "web_preview", "dev_preview", "ai_review
 LOOKING_ACTIONS = frozenset({"check_resource"})
 # Git actions on the project folder itself, refused while a job holds the folder (see folder_lock).
 FOLDER_GIT_ACTIONS = frozenset({"git_checkout", "stash_checkout", "git_new_branch", "git_pull"})
-# Actions that execute against the currently selected workspace rather than the main project checkout.
-WORKSPACE_ACTIONS = frozenset({
+# Mutating workspace actions rejected when an active job owns the target workspace.
+WORKSPACE_MUTATING_ACTIONS = frozenset({
     *FOLDER_GIT_ACTIONS,
     "git_push",
     "build",
@@ -9387,6 +9388,10 @@ WORKSPACE_ACTIONS = frozenset({
     "test_plan",
     "coverage",
     "new_job",
+})
+# Actions that execute against the currently selected workspace rather than the main project checkout.
+WORKSPACE_ACTIONS = frozenset({
+    *WORKSPACE_MUTATING_ACTIONS,
     "dev_preview",
     "web_preview",
     "visual_check",
@@ -11329,7 +11334,7 @@ class UIHandler(BaseHTTPRequestHandler):
             disk_report = disk_space.status(root, runtime_dir(root))
             disk_low = bool((disk_report.get("needed_bytes") or 0) > 0)
             webhook = slack_alerts.connection(root, read_settings(root))
-            ws_root = self._workspace_root(root)
+            ws_root = self._workspace_root(root, strict=True)
             self._json({"project": project_state(root, workspace_root=ws_root, sessions=self.server.sessions), "runs": visible_runs, "disk_low": disk_low,
                         "disk_free_bytes": disk_report.get("free_bytes"),
                         "disk_required_bytes": disk_report.get("required_bytes"),
@@ -13009,8 +13014,9 @@ class UIHandler(BaseHTTPRequestHandler):
             self._json({"computer": session_computer(read_json_file(runtime_dir(root) / "config" / "machines.json").get("machines", []) or [], root),
                         "status": status})
         elif method == "GET" and parts == ["preview"]:
+            ws_root = self._workspace_root(root)
             REMOTE_PREVIEWS.reap(root, live_previews(root))  # a preview that stopped takes its tunnel with it
-            self._json({"preview": project_preview(root)})
+            self._json({"preview": project_preview(ws_root, project_root=root)})
         elif method == "POST" and parts == ["preview", "remote"]:
             # The live preview on another device: a tunnel of its own, opened now (RemotePreviews).
             branch = str(self._body().get("branch") or "")
@@ -13557,6 +13563,9 @@ class UIHandler(BaseHTTPRequestHandler):
         elif method == "POST" and parts == ["git", "tracking"]:
             self._require_owner("change Git tracking settings")
             ws_root = self._workspace_root(root, strict=True)
+            if busy := self._active_workspace_holder(root, ws_root):
+                raise UIError(f"“{busy.get('title') or 'A job'}” is working in this workspace on its branch. "
+                              "Wait for it to finish before changing tracking settings.", HTTPStatus.CONFLICT)
             self._json(git_tracking(ws_root, self._body()))
             self._audit("settings_changed", part="git-tracking")
         elif method == "POST" and parts == ["git", "fetch"]:
@@ -14146,13 +14155,27 @@ class UIHandler(BaseHTTPRequestHandler):
             if matches := job_overlap.similar_jobs(job_overlap.description_of(params), list_jobs(root)):
                 raise UIError(f"This looks like “{matches[0]['title']}”, which is still open.", HTTPStatus.CONFLICT,
                               {"duplicates": matches})
+        job_id = str(params.get("job") or "") or None
         is_workspace_action = key in WORKSPACE_ACTIONS
         ws_root = self._workspace_root(root, strict=is_workspace_action) if is_workspace_action else root
         action_root = ws_root if is_workspace_action else root
-        if key in FOLDER_GIT_ACTIONS and (busy := self._active_workspace_holder(root, ws_root)):
-            # A job is building in this folder on its own branch: switching or pulling here would pull it out from under it.
+        if job_id:
+            job_rec = read_json_file(resolve_job_path(root, job_id, include_archived=True))
+            if job_ws := (job_rec.get("workspace_root") or job_rec.get("worktree")):
+                try:
+                    ws_candidate = safe_resolve(Path(job_ws))
+                except Exception:
+                    ws_candidate = None
+                if (ws_candidate and ws_candidate.is_dir() and is_path_accessible(ws_candidate)
+                        and _git_common_dir(root) == _git_common_dir(ws_candidate)):
+                    action_root = ws_candidate
+                elif job_rec.get("workspace_root") and key not in ("delete_job", "discard", "export_job"):
+                    raise UIError(f"This job’s workspace ({job_ws}) is no longer accessible.",
+                                  HTTPStatus.CONFLICT, {"code": "workspace_unavailable", "workspace": str(job_ws)})
+        if key in WORKSPACE_MUTATING_ACTIONS and (busy := self._active_workspace_holder(root, action_root)):
+            # A job is building in this workspace on its own branch: mutating operations here would conflict with it.
             raise UIError(f"“{busy.get('title') or 'A job'}” is working in this workspace on its branch. "
-                          "Switch branches or pull once it finishes.", HTTPStatus.CONFLICT)
+                          "Wait for it to finish or switch to another workspace.", HTTPStatus.CONFLICT)
         recovery_of = str(params.pop("recovery_of", "") or "").strip()[:120]  # bookkeeping: not part of what the action is asked to do
         request = dict(params) if key == "new_job" else None  # as asked, before building the run adds its own keys
         if key == "git_checkout":
@@ -14163,11 +14186,20 @@ class UIHandler(BaseHTTPRequestHandler):
             argv = build_git_new_branch(params, action_root, remember=False)
         elif key == "new_job":
             argv = action.build(params, root)
+            if ws_root != root:
+                fields = dict(params.get("_fields") or {})
+                fields["workspace_root"] = str(ws_root)
+                fields["user_workspace"] = True
+                if ws_branch := git(ws_root, "branch", "--show-current"):
+                    fields.setdefault("branch_override", ws_branch)
+                    fields.setdefault("base_branch", ws_branch)
+                params["_fields"] = fields
+        elif job_id:
+            argv = action.build(params, root)
         else:
             argv = action.build(params, action_root)
         title = action.title
         job_title = ""
-        job_id = str(params.get("job") or "") or None
         side = key in SIDE_ACTIONS  # an errand about the job (export, preview) runs alongside work on it
         if job_id and not side and key not in ("delete_job", "discard") and (moved := read_json_file(resolve_job_path(root, job_id)).get("moved_to")):
             raise UIError(f"This job moved to {moved} and is worked on there now. Open it from that computer, or use Continue here on "

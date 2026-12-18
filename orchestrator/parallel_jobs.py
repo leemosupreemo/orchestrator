@@ -125,6 +125,8 @@ def remove(main_root: Path, job: dict[str, Any], force: bool = False) -> bool:
     path = job.get("worktree")
     if not path or not Path(path).exists():
         return False
+    if job.get("user_workspace") or (job.get("workspace_root") and Path(job["workspace_root"]).resolve() == Path(path).resolve()):
+        return False
     removed = worktrees.remove(main_root, path, force=force)
     if not removed:
         print(f"Kept this job's own checkout ({path}): it has uncommitted changes. Remove it with `git worktree remove` once they're saved.")
