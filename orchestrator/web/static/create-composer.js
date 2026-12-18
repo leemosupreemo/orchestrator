@@ -215,6 +215,11 @@
   // Shared hero composer markup (same classes and structure as #/new).
   function renderHeroShell({
     heroHeading = "Ready to create?",
+    showHeading = true,
+    showModeToggles = true,
+    submitStyle = "arrow",
+    compact = false,
+    noValidate = false,
     summary = "",
     placeholder = "Build an app that helps people plan their day",
     yolo = false,
@@ -234,20 +239,8 @@
   } = {}) {
     const hasText = String(summary || "").trim().length > 0;
     const fieldHtml = requestFieldHtml || `<label class="field"><span>What do you want to build or do?</span><textarea name="summary" id="${esc(requestBoxId)}" required rows="2" maxlength="20000" placeholder="${esc(placeholder)}">${esc(summary)}</textarea></label>`;
-    return `<div class="nj-hero">
-      <form class="nj-hero-form stack" id="${esc(formId)}">
-        <div id="nj-disk-warning" hidden></div>
-        ${noticeHtml}
-        <div class="nj-hero-head">
-          <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
-        </div>
-        ${targetHtml}
-        <div class="nj-entry">
-          ${fieldHtml}
-          <div class="nj-entry-footer">
-            ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : `<div></div>`}
-            <div class="nj-entry-right row gap-8 align-center">
-              <div class="nj-mode-toggles" id="nj-mode-toggles">
+    const togglesHtml = showModeToggles
+      ? `<div class="nj-mode-toggles" id="nj-mode-toggles">
                 <label class="nj-toggle nj-toggle-yolo" title="YOLO (Autopilot): runs without confirmations or review pauses">
                   <input type="checkbox" class="sr-only" aria-label="YOLO (Autopilot)" name="yolo"${yolo ? " checked" : ""}>
                   <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
@@ -256,8 +249,26 @@
                   <input type="checkbox" class="sr-only" aria-label="Use free AI only" name="free"${(projectFreeOnly || free) ? " checked" : ""}${projectFreeOnly ? " disabled" : ""}>
                   <svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg>
                 </label>
-              </div>
-              <button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+              </div>`
+      : "";
+    const submitHtml = submitStyle === "button"
+      ? `<button class="btn primary" type="button" id="${esc(submitId)}"${hasText ? "" : " disabled"}>${esc(submitLabel)}</button>`
+      : `<button class="btn primary icon-only nj-submit-arrow" type="button" id="${esc(submitId)}" aria-label="${esc(submitTitle)}" title="${esc(submitTitle)}"${hasText ? "" : ' hidden disabled aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>`;
+    return `<div class="nj-hero${compact ? " nj-hero-compact" : ""}">
+      <form class="nj-hero-form stack" id="${esc(formId)}"${noValidate ? " novalidate" : ""}>
+        <div id="nj-disk-warning" hidden></div>
+        ${noticeHtml}
+        ${showHeading ? `<div class="nj-hero-head">
+          <h2 class="nj-hero-title">${esc(heroHeading)}</h2>
+        </div>` : ""}
+        ${targetHtml}
+        <div class="nj-entry">
+          ${fieldHtml}
+          <div class="nj-entry-footer">
+            ${canAddContext ? `<div class="nj-entry-actions row gap-8">${contextMenuHtml}</div>` : `<div></div>`}
+            <div class="nj-entry-right row gap-8 align-center">
+              ${togglesHtml}
+              ${submitHtml}
             </div>
           </div>
         </div>

@@ -3425,7 +3425,10 @@ body[data-page="new-project"] #page-sub { margin-top: var(--space-2); }
 .np-step.on .np-dot { border-color: var(--accent); }
 .np-step.done .np-dot { background: var(--ok-solid); border-color: var(--ok-solid); color: var(--ok-solid-ink); }
 .np-line { width: 24px; height: 2px; background: var(--border); }
-.np-form { max-width: 720px; }
+.np-form { max-width: 720px; width: 100%; }
+.np-shell { max-width: 720px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--container-section-gap); }
+.np-step-meta { font-size: var(--type-secondary); color: var(--muted); margin: 0; }
+.nj-hero.nj-hero-compact { max-width: none; padding-top: 0; }
 .np-section-card {
   border: 1px solid var(--border);
   border-radius: var(--radius);

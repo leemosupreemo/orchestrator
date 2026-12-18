@@ -19778,24 +19778,26 @@ document.addEventListener("click", (e) => {
 // Describe it (a few lean questions) -> where it lives (GitHub preferred) -> create -> break it down into epics (optional).
 // Progress is saved server-side, so stopping to sign in to GitHub resumes where you were.
 
-const NP_STEPS = [["describe", "Describe it"], ["where", "Where it lives"], ["create", "Create"], ["breakdown", "Break it down"]];
+const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];
 
 function npStepper(active) {
-  const idx = NP_STEPS.findIndex(([k]) => k === active);
+  const idx = active === "ready" ? NP_STEPS.length : NP_STEPS.findIndex(([k]) => k === active);
+  const stepText = active === "ready" ? "Project ready" : `Step ${Math.max(1, idx + 1)} of ${NP_STEPS.length}`;
   return `<span class="np-stepper">${NP_STEPS.map(([k, label], i) =>
-    `<span class="np-step ${i === idx ? "on" : i < idx ? "done" : ""}"><span class="np-dot">${i < idx ? "✓" : i + 1}</span>${esc(label)}</span>`).join('<span class="np-line"></span>')}</span>`;
+    `<span class="np-step ${i === idx ? "on" : i < idx ? "done" : ""}"><span class="np-dot">${i < idx ? "✓" : i + 1}</span>${esc(label)}</span>`).join('<span class="np-line"></span>')}<span class="muted">· ${esc(stepText)}</span></span>`;
 }
 
-function npQuestion(q, value) {
-  const label = `<span>${esc(q.label)}${q.required ? "" : ` <span class="muted">(optional)</span>`}</span>`;
+function npQuestion(q, value, { forceOptional = false } = {}) {
+  const isRequired = !forceOptional && q.required;
+  const label = `<span>${esc(q.label)}${isRequired ? "" : ` <span class="muted">(optional)</span>`}</span>`;
   const help = q.help ? `<small class="hint-text">${esc(q.help)}</small>` : "";
-  if (q.kind === "area") return `<label class="field">${label}<textarea name="${q.key}" rows="3" ${q.required ? "required" : ""}>${esc(value)}</textarea>${help}</label>`;
+  if (q.kind === "area") return `<label class="field">${label}<textarea name="${q.key}" rows="3" ${isRequired ? "required" : ""}>${esc(value)}</textarea>${help}</label>`;
   if (q.kind === "multi") {
     const chosen = new Set(value.split(",").map((v) => v.trim()).filter(Boolean));
-    return `<fieldset class="field np-multi${q.required ? " is-required" : ""}"${q.required ? ' aria-required="true"' : ""}><span>${esc(q.label)}</span>${q.options.map((o) => `<label class="check"><input type="checkbox" name="${q.key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}${help}</fieldset>`;
+    return `<fieldset class="field np-multi${isRequired ? " is-required" : ""}"${isRequired ? ' aria-required="true"' : ""}><span>${esc(q.label)}</span>${q.options.map((o) => `<label class="check"><input type="checkbox" name="${q.key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}${help}</fieldset>`;
   }
-  if (q.kind === "choice") return `<label class="field">${label}<select name="${q.key}" required><option value="" disabled ${value ? "" : "selected"}>Choose…</option>${q.options.map((o) => `<option ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${help}</label>`;
-  return `<label class="field">${label}<input type="text" name="${q.key}" value="${esc(value)}" maxlength="200" ${q.required ? "required" : ""}>${help}</label>`;
+  if (q.kind === "choice") return `<label class="field">${label}<select name="${q.key}"${isRequired ? " required" : ""}><option value="" disabled ${value ? "" : "selected"}>Choose…</option>${q.options.map((o) => `<option ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${help}</label>`;
+  return `<label class="field">${label}<input type="text" name="${q.key}" value="${esc(value)}" maxlength="200" ${isRequired ? "required" : ""}>${help}</label>`;
 }
 
 const npSave = (draft) => api("new-project/draft", { method: "POST", body: draft });
@@ -19845,14 +19847,14 @@ pages["new-project"] = async (_, query) => {
   const gh = data.github;
   const step = draft.created_root ? "create" : (query.get("step") || draft.step || "describe");
   const answersFrom = (form) => Object.fromEntries(data.questions.map((q) => [q.key, q.kind === "multi" ? new FormData(form).getAll(q.key).join(", ") : (new FormData(form).get(q.key) || "").toString().trim()]));
-  const resume = ideaChoice ? ideaChoice : data.draft && !query.get("step") && draft.step !== "describe"
-    ? `<div class="banner attention np-resume"><p><strong>Picking up where you left off</strong>${draft.answers.name ? ` on “${esc(draft.answers.name)}”` : ""}.${draft.waiting_on_github ? " You were finishing GitHub." : ""}</p></div>` : "";
-  const discard = data.draft ? `<button type="button" class="btn ghost" id="np-discard">Start over</button>` : "";
+  const draftSummary = data.draft
+    ? `<div class="banner attention np-resume row align-center wrap gap-12"><div class="main-col"><p><strong>Draft saved</strong>${draft.answers.name ? ` · ${esc(draft.answers.name)}` : ""}${draft.waiting_on_github ? " · Waiting on GitHub." : ""}</p></div><button type="button" class="btn small ghost" id="np-discard">Start over</button></div>` : "";
+  const resume = ideaChoice ? ideaChoice : draftSummary;
 
-  const npDesignPicker = () => `<div class="field"><span>Design references <span class="muted">(optional)</span></span>
-      <input type="file" id="np-design-file" class="sr-only" multiple accept="image/*,.pdf,.fig,.html,.htm" aria-label="Upload design references">
-      <label class="prd-drop upload-drop file-picker" for="np-design-file" id="np-design-drop">${filePickerContent("Add design references", "Images, a PDF, a .fig file or an HTML mockup: screens you like, a sketch, an existing design.")}</label>
-      <div class="upload-chips row" id="np-design-chips" aria-live="polite"></div></div>`;
+  const hasSavedDesigns = Array.isArray(draft.designs) && draft.designs.length > 0;
+  const npDesignPicker = () => `<div class="field"><span>References <span class="muted">(optional)</span></span>
+      <input type="file" id="np-design-file" class="sr-only" multiple accept="image/*,.pdf,.fig,.html,.htm" aria-label="Upload references">
+      <label class="prd-drop upload-drop file-picker" for="np-design-file" id="np-design-drop">${filePickerContent("Add references", "Images, a PDF, a .fig file or an HTML mockup: screens you like, a sketch, an existing design.")}</label></div>`;
 
   const ghPanel = () => {
     if (gh.user) return `<div class="np-gh ok">✓ Signed in to GitHub as <strong>${esc(gh.user)}</strong></div>`;
@@ -19865,48 +19867,55 @@ pages["new-project"] = async (_, query) => {
 
   if (step === "describe") {
     const cc = (typeof CreateComposer !== "undefined" ? CreateComposer : null);
-  const knownProjects = cc?.knownProjects?.({ project: state.project, projects: state.projects || state.project?.recent || [] })
-    || [state.project, ...(state.project?.recent || [])].filter((p, i, arr) => p?.root && arr.findIndex((x) => x?.root === p.root) === i);
     const projectQs = data.questions.filter((q) => q.section === "project");
     const prdQs = data.questions.filter((q) => q.section !== "project");
     const pitchVal = draft.answers.pitch || "";
-    const advancedHtml = `<div id="np-context-panel" hidden>${npDesignPicker()}</div>
-      <details class="advanced" id="np-advanced"><summary>Advanced</summary>
+    const advancedHtml = `<div class="upload-chips row" id="np-design-chips" aria-live="polite"${hasSavedDesigns ? "" : " hidden"}></div>
+      <div id="np-context-panel"${hasSavedDesigns ? "" : " hidden"}>${npDesignPicker()}</div>
+      <details class="advanced" id="np-advanced"><summary>Project details <span class="muted">(optional)</span></summary>
         <div class="stack">
-          ${projectQs.filter((q) => q.key !== "pitch").map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}
+          ${projectQs.filter((q) => q.key !== "pitch" && q.key !== "description").map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}
           <fieldset class="np-section-card stack"><legend class="np-section-legend">Product requirements <span class="muted">(optional)</span></legend>
-            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "")).join("")}</fieldset>
+            ${prdQs.map((q) => npQuestion(q, draft.answers[q.key] || "", { forceOptional: true })).join("")}</fieldset>
         </div>
       </details>
-      <div class="row gap-8 wrap align-center">
-        <a class="linklike" href="#/add">Import existing code</a>
-        ${discard}
+      <div class="row gap-8 align-center">
+        <a class="btn ghost" href="#/projects">Cancel</a>
+        <span class="spacer"></span>
       </div>`;
     const reqField = `<label class="field"><span>What would you like to build?</span><textarea name="pitch" id="np-pitch-box" required rows="2" maxlength="20000" placeholder="Describe your app, game or idea…">${esc(pitchVal)}</textarea></label>`;
 
     return {
-      title: "Start a new project", sub: npStepper("describe"),
-      html: cc?.renderHeroShell
-        ? `${resume}${cc.renderHeroShell({
-            heroHeading: "Start a new project",
+      title: "Start a new project",
+      breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
+      sub: npStepper("describe"),
+      html: `<div class="np-shell">${resume}${cc?.renderHeroShell
+        ? cc.renderHeroShell({
+            showHeading: false,
+            showModeToggles: false,
+            submitStyle: "button",
+            submitLabel: "Continue",
+            compact: true,
+            noValidate: true,
             summary: pitchVal,
             placeholder: "Describe your app, game or idea…",
             canAddContext: true,
-            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add context</button>`,
+            contextMenuHtml: `<button class="btn small" type="button" id="np-add-context"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>Add references</button>`,
             requestFieldHtml: reqField,
             afterEntryHtml: advancedHtml,
             formId: "np-describe",
             requestBoxId: "np-pitch-box",
             submitId: "np-continue",
-          })}`
-        : `${resume}<form class="card card-b stack np-form" id="np-describe"><p class="muted">Short answers are fine.</p>${reqField}${advancedHtml}<div class="row"><span class="spacer"></span><button class="btn primary" type="submit">Continue →</button></div></form>`,
+          })
+        : `<form class="card card-b stack np-form" id="np-describe" novalidate>${reqField}${advancedHtml}<div class="row"><a class="btn ghost" href="#/projects">Cancel</a><span class="spacer"></span><button class="btn primary" type="submit" id="np-continue">Continue</button></div></form>`}</div>`,
       after: () => {
         wireIdeaChoice();
         const box = $("#np-pitch-box"), go = $("#np-continue");
         const syncGo = () => {
           const hasText = String(box?.value || "").trim().length > 0;
           if (!go) return;
-          go.hidden = !hasText; go.disabled = !hasText; go.dataset.why = hasText ? "" : "Describe what you want first."; go.setAttribute("aria-hidden", hasText ? "false" : "true");
+          go.disabled = !hasText;
+          go.dataset.why = hasText ? "" : "Describe what you want first.";
         };
         syncGo();
         box?.addEventListener("input", syncGo);
@@ -19915,25 +19924,35 @@ pages["new-project"] = async (_, query) => {
           if (panel) panel.hidden = false;
           $("#np-design-file")?.click();
         });
-        go?.addEventListener("click", () => $("#np-describe")?.requestSubmit());
+        const form = $("#np-describe");
+        if (form) form.noValidate = true;
+        go?.addEventListener("click", () => form?.requestSubmit());
         // "Not sure" and a platform contradict each other: picking one clears the other.
-        $("#np-describe").addEventListener("change", (e) => {
+        form?.addEventListener("change", (e) => {
           if (e.target.name !== "platform" || !e.target.checked) return;
           const notSure = e.target.value.startsWith("Not sure");
           e.currentTarget.querySelectorAll('input[name="platform"]').forEach((boxEl) => { if (boxEl !== e.target && boxEl.value.startsWith("Not sure") !== notSure) boxEl.checked = false; });
         });
-        $("#np-describe").addEventListener("submit", async (e) => {
+        form?.addEventListener("submit", async (e) => {
           e.preventDefault();
           const picked = answersFrom(e.target);
+          if (!String(picked.pitch || "").trim()) { toast("Describe what you want first.", true); box?.focus(); return; }
           if (!picked.name && picked.pitch && cc?.deriveProjectName) picked.name = cc.deriveProjectName(picked.pitch);
           if (!picked.platform) picked.platform = "Not sure";
           try { await npSave({ ...draft, answers: picked, step: "where" }); location.hash = "#/new-project?step=where"; route(); } catch (err) { toast(err.message, true); }
         });
-        $("#np-discard")?.addEventListener("click", async () => { await api("new-project/discard", { method: "POST", body: {} }); route(); });
+        $("#np-discard")?.addEventListener("click", async () => {
+          const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
+          if (!ok) return;
+          await api("new-project/discard", { method: "POST", body: {} });
+          route();
+        });
         let uploading = 0;
         const chips = () => {
-          const box = $("#np-design-chips"); if (!box) return;
-          box.innerHTML = (draft.designs || []).map((d, i) => `<span class="chip">${esc(d.name)}<button type="button" data-np-design-remove="${i}" aria-label="Remove ${esc(d.name)}">✕</button></span>`).join("")
+          const chipsBox = $("#np-design-chips"); if (!chipsBox) return;
+          const list = draft.designs || [];
+          chipsBox.hidden = !list.length && !uploading;
+          chipsBox.innerHTML = list.map((d, i) => `<span class="chip">${esc(d.name)}<button type="button" data-np-design-remove="${i}" aria-label="Remove ${esc(d.name)}">✕</button></span>`).join("")
             + (uploading ? `<span class="muted">Uploading…</span>` : "");
         };
         chips();
@@ -19968,8 +19987,11 @@ pages["new-project"] = async (_, query) => {
     const host = draft.host || "github";
     const ready = host === "local" || !!gh.user;
     return {
-      title: "Start a new project", sub: npStepper("where"),
-      html: `${resume}<form class="card card-b stack np-form" id="np-where">
+      title: "Start a new project",
+      breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
+      sub: npStepper("where"),
+      html: `<div class="np-shell">${resume}<form class="card card-b stack np-form" id="np-where">
+        <label class="field"><span>Project name</span><input type="text" name="name" value="${esc(draft.answers?.name || "")}" maxlength="200" placeholder="my-project"></label>
         <div class="np-hosts">
           <label class="np-host ${host === "github" ? "on" : ""}"><input type="radio" name="host" value="github" ${host === "github" ? "checked" : ""}>
             <strong>GitHub <span class="pill done">Recommended</span></strong>
@@ -19985,16 +20007,34 @@ pages["new-project"] = async (_, query) => {
           <small class="hint-text" id="np-share-hint">${draft.visibility === "public" ? "The repository is public, so anyone could read them. Leave this off to keep them on this computer." : "Kept in the repository on a hidden ref: anyone who can read the repository can read them. Change it any time on the Product page."}</small>`
           : `<small class="hint-text">Its requirements and jobs stay on this computer until it has a Git remote; then they are shared with your other computers by default.</small>`}
         <label class="field"><span>Where on this computer?</span><input type="text" name="parent" value="${esc(draft.parent)}" required spellcheck="false" autocapitalize="off">
-          <small class="hint-text">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small></label>
+          <small class="hint-text" id="np-folder-hint">A folder named “${esc(answersSlug(draft))}” is created inside this one.</small></label>
         <div class="row"><button type="button" class="btn ghost" id="np-back">Back</button><span class="spacer"></span>
           ${host === "github" && !ready ? `<button type="button" class="btn" id="np-local">Use local only for now</button>` : ""}
           <button class="btn primary" type="submit" data-why="Sign in to GitHub first." ${ready ? "" : "disabled"}>Create project</button></div>
-        ${host === "github" && !ready ? `<small class="hint-text">Create is available once GitHub is signed in.</small>` : ""}</form>`,
+        ${host === "github" && !ready ? `<small class="hint-text">Create is available once GitHub is signed in.</small>` : ""}</form></div>`,
       after: () => {
         wireIdeaChoice();
         const form = $("#np-where");
-        const collect = (extra = {}) => ({ ...draft, host: form.host.value, visibility: form.visibility?.value || draft.visibility, parent: form.parent.value.trim(),
-          ...(form.share ? { share: form.share.checked } : {}), ...extra });
+        const collect = (extra = {}) => ({
+          ...draft,
+          answers: { ...(draft.answers || {}), ...(form.name ? { name: form.name.value.trim() } : {}) },
+          host: form.host.value,
+          visibility: form.visibility?.value || draft.visibility,
+          parent: form.parent.value.trim(),
+          ...(form.share ? { share: form.share.checked } : {}),
+          ...extra,
+        });
+        form.name?.addEventListener("input", () => {
+          const hint = $("#np-folder-hint");
+          if (hint) hint.textContent = `A folder named “${answersSlug(collect())}” is created inside this one.`;
+        });
+        $("#np-discard")?.addEventListener("click", async () => {
+          const ok = await formDialog("Start over?", "<p>Discard your saved project draft and start fresh?</p>", "Start over", { danger: true });
+          if (!ok) return;
+          await api("new-project/discard", { method: "POST", body: {} });
+          location.hash = "#/new-project";
+          route();
+        });
         form.visibility?.addEventListener("change", () => {  // the default follows who can see it, until the person ticks it themselves
           if (typeof draft.share !== "boolean" && form.share) form.share.checked = form.visibility.value !== "public";
           const hint = $("#np-share-hint");
@@ -20022,52 +20062,26 @@ pages["new-project"] = async (_, query) => {
     };
   }
 
-  // step === "create": show what happened, and what's left
+  // step === "create" / Project ready: show what was created and one primary next action.
   const result = window.__npResult;
   const created = result?.root || draft.created_root;
   const steps = result?.steps || [{ name: "Created the folder and product requirements", ok: true, detail: draft.created_root }, { name: "Create the GitHub repository", ok: false, detail: "Waiting on GitHub." }];
   const githubPending = !!draft.created_root || (result && !result.github_ok);
-  const productBasics = [
-    ["pitch", "What the product does"],
-    ["audience", "Who it is for"],
-    ["features", "What users need to do"],
-  ];
-  const missingProductBasics = productBasics.filter(([key]) => !String(draft.answers?.[key] || "").trim());
-  // The last, optional step: split what they described into epics. Offered once GitHub is done, and only if they described something.
-  const offerBreakdown = !githubPending && result?.prd_filled !== false;
   return {
-    title: result?.name ? `${result.name} is ready` : "Finish GitHub", sub: npStepper(offerBreakdown ? "breakdown" : "create"),
-    html: `${resume}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
-      <section class="card card-b stack mt-16"><strong>${missingProductBasics.length ? "Product brief needs a little more detail" : "Product brief has the essentials"}</strong>
-        ${missingProductBasics.length
-          ? `<span class="muted">Before planning the first feature, add: ${missingProductBasics.map(([, label]) => esc(label.toLowerCase())).join(", ")}. You can do that now or later on the Product page.</span>`
-          : `<span class="muted">You have described the product, its audience and the core user needs. Review the brief on the Product page before planning.</span>`}
-        ${created ? `<a class="btn small" href="#/product">Review product requirements</a>` : ""}</section>
+    title: result?.name ? `${result.name} is ready` : (githubPending ? "Finish GitHub" : "Project ready"),
+    breadcrumbs: [["Projects", "#/projects"], ["Start a new project"]],
+    sub: npStepper("ready"),
+    html: `<div class="np-shell">${resume}<section class="card"><div class="list">${steps.map((s) => `<div class="item"><span>${s.ok ? "✅" : "⚠️"}</span><div class="main-col"><div class="title">${esc(s.name)}</div><div class="meta">${esc(s.detail || "")}</div></div></div>`).join("")}</div></section>
       ${githubPending ? `<div class="card card-b stack"><strong>Your project is saved on this computer.</strong>
-        <span class="muted">GitHub publishing isn't done yet. Finish it here, or use a local Git workflow from Git &amp; repository.</span>${ghPanel()}
-        <div class="row"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create the GitHub repository</button></div></div>` : ""}
-      ${created ? `<section class="card mt-16" id="np-architecture"><div class="card-b stack"><strong>Next: choose the architecture</strong>
-        <span class="muted">${result?.recommend_platform ? "You asked for a platform recommendation. " : ""}A model reads your product requirements${result?.recommend_platform ? "" : ", the platforms you picked"} and the build tools on this Mac, then proposes the language, frameworks, structure and packages that fit this product, with the alternatives it weighed. You approve it before the first feature is planned, so the first job builds on a deliberate choice.</span>
-        <div class="row"><a class="btn primary big" href="#/product?section=architecture">Choose the architecture</a><button type="button" class="btn ghost big" id="np-arch-skip">Skip for now</button></div></div></section>` : ""}
-      ${(result?.platform_needs || []).map((n) => `<section class="card mt-16"><div class="card-h"><h2>${esc(n.platform)}: what it needs</h2></div><div class="card-b"><ul class="assumptions">${n.needs.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div></section>`).join("")}
-      ${offerBreakdown ? `<section class="card mt-16" id="np-breakdown"><div class="card-b stack"><strong>Then: break it down into epics</strong>
-        <span class="muted">Optional. Orchestrator reads what you've told it and suggests the big pieces of the product, as detailed as your answers, using a story map or a top-down work breakdown. You approve the ones you want, and they become jobs that wait until you plan them.</span>
-        <div class="row"><a class="btn big" href="#/product?start=1" data-np-breakdown>Break it down</a><a class="btn ghost big" href="#/checkup" data-np-breakdown>Skip for now</a></div></div></section>`
-        : `<div class="row mt-16"><a class="btn primary big" href="#/checkup">Set up this project</a></div>`}`,
+        <span class="muted">GitHub publishing isn't done yet. Finish it here, or continue locally.</span>${ghPanel()}
+        <div class="row gap-8 align-center"><button class="btn primary" id="np-publish" data-why="Sign in to GitHub first." ${gh.user ? "" : "disabled"}>Create the GitHub repository</button><a class="btn ghost" href="#/home">Open project</a></div></div>`
+        : `<section class="card card-b stack"><strong>Next: continue to architecture and planning</strong>
+          <span class="muted">Review your product requirements or choose an architecture before starting your first job.</span>
+          <div class="row gap-8 wrap align-center"><a class="btn primary" href="#/product?section=architecture">Choose architecture</a><a class="btn ghost" href="#/home">Open project</a></div></section>`}
+      ${(result?.platform_needs || []).map((n) => `<section class="card"><div class="card-h"><h2>${esc(n.platform)}: what it needs</h2></div><div class="card-b"><ul class="assumptions">${n.needs.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div></section>`).join("")}</div>`,
     after: () => {
-      // Either choice counts as having been asked, so the Product page doesn't ask again.
-      document.querySelectorAll("[data-np-breakdown]").forEach((link) => link.addEventListener("click", () => {
-        api("product/settings", { method: "POST", body: { breakdown_offered: true } }).catch(() => {});
-      }));
       $("#np-recheck")?.addEventListener("click", () => route());
       $("#np-signin")?.addEventListener("click", () => signInToGitHub());
-      $("#np-arch-skip")?.addEventListener("click", async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await api("architecture/skip", { method: "POST", body: {} });
-          $("#np-architecture").innerHTML = `<div class="card-b stack"><strong>Architecture: decide later</strong><span class="muted">A working assumption is kept so jobs stay consistent. Choose or change it any time at the bottom of the Product page.</span></div>`;
-        } catch (err) { e.currentTarget.disabled = false; toast(err.message, true); }
-      });
       $("#np-publish")?.addEventListener("click", async (e) => {
         e.target.disabled = true; e.target.textContent = "Creating…";
         try {

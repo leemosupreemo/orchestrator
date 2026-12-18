@@ -6144,7 +6144,7 @@ class AccessibilityStaticTests(unittest.TestCase):
         self.assertIn('<script src="markdown.js">', self.html)
         self.assertIn('class="product-pitch"', self.js)
         self.assertNotIn("Product requirements ready", self.js)  # the new-project result goes straight to setup instead
-        self.assertIn('href="#/checkup">Set up this project', self.js)
+        self.assertIn('href="#/product?section=architecture">Choose architecture', self.js)
         self.assertIn("How do I get better plans?", self.js)
         self.assertNotIn("#/product/", self.js)  # one document, no sub-pages
 
@@ -6436,9 +6436,9 @@ signOut().then(() => { process.stdout.write(JSON.stringify(card)); process.exit(
         self.assertLess(page.index("Nothing is sent until you press the button"), page.index('id="epic-jira-panel"'))
 
     def test_the_new_project_wizard_ends_with_an_optional_break_it_down_step(self):
-        self.assertIn('["breakdown", "Break it down"]', self.js)
-        done = self.js[self.js.index("// step === \"create\""):][:5200]
-        for part in ("offerBreakdown", 'href="#/product?start=1"', "Skip for now", "data-np-breakdown", "breakdown_offered: true"):
+        self.assertIn('const NP_STEPS = [["describe", "Describe"], ["where", "Set up"]];', self.js)
+        done = self.js[self.js.index('// step === "create"'):][:2200]
+        for part in ('href="#/product?section=architecture">Choose architecture', 'href="#/home">Open project', 'npStepper("ready")'):
             self.assertIn(part, done, part)
 
     def test_working_on_it_is_a_prominent_spinner_with_a_timer(self):
