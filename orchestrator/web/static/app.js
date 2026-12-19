@@ -8668,7 +8668,8 @@ function architectLineHtml(o) {
     concerns: "Raised concerns", rejected: "Rejected", stale: "Approved an earlier version of this plan" }[o.state] || o.state;
   const round = o.round > 1 ? ` after one revision` : "";
   const by = o.verifier ? ` · ${o.verifier}` : "";
-  const approval = o.approved_by ? (o.approval_current ? ` · approved by ${o.approved_by === "person" ? "you" : o.approved_by === "gate" ? "the Plan Gate" : "the architect"}`
+  const redundantArch = o.state === "approved" && o.approved_by === "architect" && o.approval_current;
+  const approval = o.approved_by && !redundantArch ? (o.approval_current ? ` · approved by ${o.approved_by === "person" ? "you" : o.approved_by === "gate" ? "the Plan Gate" : "the architect"}`
     : " · changed since it was approved") : "";
   const tone = o.state === "approved" && (o.approval_current || !o.approved_by) ? "" : " plan-flag";
   return `<span class="plan-architect${tone}" title="Senior Architect: an independent review of consequential plans">Senior Architect: ${esc(said + round + by + approval)}</span>`;

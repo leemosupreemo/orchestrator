@@ -80,6 +80,30 @@ def normalize_item(
     return {"text": text, "provenance": default_provenance, "source": default_source}
 
 
+_DEDUP_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "by", "at",
+    "from", "as", "is", "are", "be", "will", "should", "must", "use", "using", "used",
+    "this", "that", "it", "its", "their", "our", "all", "no", "not", "only", "game",
+})
+
+
+def _item_tokens(text: str) -> frozenset[str]:
+    words = re.findall(r"[a-z0-9]+", str(text or "").lower())
+    filtered = {w for w in words if len(w) > 1 and w not in _DEDUP_STOPWORDS}
+    return frozenset(filtered or words)
+
+
+def _is_near_duplicate(a: frozenset[str], b: frozenset[str]) -> bool:
+    if not a or not b:
+        return False
+    inter = len(a & b)
+    if inter == 0:
+        return False
+    smaller = min(len(a), len(b))
+    union = len(a | b)
+    return (inter / union) >= 0.6 or (smaller >= 2 and (inter / smaller) >= 0.8)
+
+
 def _normalize_items(
     raw_list: Any,
     *,
@@ -89,15 +113,31 @@ def _normalize_items(
 ) -> list[dict[str, str]]:
     items = raw_list if isinstance(raw_list, list) else [raw_list] if isinstance(raw_list, (str, dict)) else []
     out: list[dict[str, str]] = []
-    seen: set[str] = set()
+    seen_exact: set[str] = set()
+    seen_tokens: list[frozenset[str]] = []
     for entry in items:
         norm = normalize_item(entry, default_provenance=default_provenance, default_source=default_source)
         if not norm:
             continue
         key = norm["text"].lower()
-        if key in seen:
+        if key in seen_exact:
             continue
-        seen.add(key)
+        toks = _item_tokens(norm["text"])
+        dup_idx = next((i for i, prev in enumerate(seen_tokens) if _is_near_duplicate(prev, toks)), None)
+        if dup_idx is not None:
+            # Keep the more specific compatible version (prefer explicit provenance or more detailed text).
+            cur = out[dup_idx]
+            prefer_new = (
+                (norm.get("provenance") == "explicit" and cur.get("provenance") != "explicit")
+                or (norm.get("provenance") == cur.get("provenance") and len(norm["text"]) > len(cur["text"]))
+            )
+            if prefer_new:
+                out[dup_idx] = norm
+                seen_tokens[dup_idx] = toks
+                seen_exact.add(key)
+            continue
+        seen_exact.add(key)
+        seen_tokens.append(toks)
         out.append(norm)
         if len(out) >= limit:
             break

@@ -308,6 +308,19 @@ class PlanGateAndTwoPassTests(unittest.TestCase):
         risky = risk_engine.evaluate(risky_spec)
         self.assertFalse(risk_engine.evaluate_plan_gate(risky_spec, risky, medium_plan, verification=approved, yolo=True)["auto_pass"])
 
+    def test_normalize_items_deduplicates_equivalent_assumptions(self):
+        raw = [
+            "Use TypeScript, Vite, and Vitest.",
+            "Stack uses TypeScript, Vite, and Vitest for the browser app",
+            "Wall collision ends the game immediately.",
+            "Wall collision ends the game",
+            "Keyboard arrow keys control movement.",
+        ]
+        deduped = living_spec._normalize_items(raw)
+        self.assertEqual(len(deduped), 3, deduped)
+        self.assertIn("Stack uses TypeScript, Vite, and Vitest for the browser app", [d["text"] for d in deduped])
+        self.assertIn("Wall collision ends the game immediately.", [d["text"] for d in deduped])
+
     def test_two_pass_execution_runs_pass_a_then_pass_b_and_stops_early_on_intent_gate(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state_tmp:
             root = Path(tmp)

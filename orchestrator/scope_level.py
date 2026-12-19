@@ -73,6 +73,16 @@ def require_review(intake: Any, job_type: str) -> bool:
     return job_type == "feature" or needs_oversight(seen.get("classification"))
 
 
+# Soft planning budgets per scope level: keep planning proportional to complexity without truncating real requirements.
+PLANNING_BUDGETS = {
+    "S1": {"tasks": "1", "assumptions": 2, "constraints": 2, "risks": 1, "rounds": "0-1"},
+    "S2": {"tasks": "1-3", "assumptions": 5, "constraints": 5, "risks": 3, "rounds": "0-1"},
+    "S3": {"tasks": "1-5", "assumptions": 5, "constraints": 5, "risks": 3, "rounds": "0-1"},
+    "S4": {"tasks": "3-8", "assumptions": 10, "constraints": 10, "risks": 5, "rounds": "1-2"},
+    "S5": {"tasks": "3-8", "assumptions": None, "constraints": None, "risks": None, "rounds": "risk-based"},
+}
+
+
 def block(classification: Any) -> str:
     """The planner's instruction for this request's level ("" for no reading, which leaves planning exactly as it was).
 
@@ -89,6 +99,7 @@ def block(classification: Any) -> str:
         lines.append("Keep it to one coherent feature; no product-level documents.")
     elif lv == "S3":
         lines.append("Plan the whole small product as a single job with coordinated tasks; split into multiple jobs only when justified by genuine dependencies, complexity, or execution limits. Keep the specification short.")
+        lines.append("Soft budget (do not drop real requirements): aim for <=5 assumptions, <=5 constraints, <=3 material risks, and 1-5 tasks. Define verification outcomes rather than prescribing every test function name.")
         lines.append("Distinguish explicit requirements, essential inferred functionality, and optional enhancements. Keep optional enhancements as suggestions; do not create deferred jobs or unrequested delivery phases.")
     else:
         lines.append("Plan only the first increment in detail and keep every later one as a one-line headline with what it "
