@@ -76,7 +76,7 @@ class WebProjectDeliveryTests(unittest.TestCase):
 
     def test_delivery_shows_a_preview_in_place_of_sending_to_devices(self):
         app = (PACKAGE_ROOT / "orchestrator" / "web" / "static" / "app.js").read_text()
-        self.assertIn('<h2>${web ? "Publish preview" : "Distribute build"}</h2>', app)
+        self.assertIn('<h2>${web ? "Web preview" : "Test builds"}</h2>', app)
         self.assertIn("${web ? previewBlock : `", app)  # a web project shows the preview, never the send setup
         self.assertIn('id="delivery-send"${!web && !targetReady ? " hidden" : ""}', app)
         self.assertIn('runAction("web_preview", { branch: selected_branch })', app)

@@ -2862,7 +2862,8 @@ dialog h2 {
 .status-card .fold > :not(summary) { margin-top: var(--space-1); margin-bottom: var(--container-sub-gap); }
 @media (max-width: 760px) {
   .status-actions { flex-direction: column; align-items: stretch; }
-  .status-actions .btn:not(.text) { width: 100%; justify-content: center; }
+  .status-actions .btn { width: 100%; justify-content: center; }
+  .status-actions .btn.text { width: auto; justify-content: flex-start; }
   .status-card .fold > summary:not(.card-h) { width: auto; min-height: var(--control-lg); }
   .status-foot { gap: 0; }
 }
